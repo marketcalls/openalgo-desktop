@@ -55,7 +55,7 @@ impl D {
         }
     }
 
-    /// The first save of /trading, through the session.
+    /// The first save of /charts, through the session.
     async fn save_setup(&self) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/chart_sync/put_first_run.json");

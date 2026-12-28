@@ -2,7 +2,7 @@
 //! `e3488c2a2`): TradeSmart intraday history never carries a candle the
 //! chart refuses. TPSeries reports NSE closing-session bars with a
 //! negative volume (BHEL 1m 30-11-2026 15:20 `intv=-6,740,114`), and
-//! `/trading` refused the whole series with "History contains an invalid
+//! `/charts` refused the whole series with "History contains an invalid
 //! candle".
 //!
 //! The web repairs a frame (`_repair_candles`) after parsing prices to NaN;

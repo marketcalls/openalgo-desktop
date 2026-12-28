@@ -17,7 +17,7 @@ In scope, in the desktop app and the server build alike:
 
 Out of scope: order placement itself ([orders.md](orders.md)), quotes, history
 and the master contract ([market-data.md](market-data.md)), the scalping
-strike lists ([scalping.md](scalping.md)), charts at `/trading`
+strike lists ([scalping.md](scalping.md)), charts at `/charts`
 ([charting-terminal.md](charting-terminal.md)) and downloaded history
 ([historify.md](historify.md)).
 

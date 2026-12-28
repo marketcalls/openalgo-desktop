@@ -13,7 +13,7 @@ WebSocket: ws://127.0.0.1:8765
 
 These are the defaults, the same as OpenAlgo web.
 
-- **Another port.** If you changed the ports in **Server Settings** (profile menu), use the new ones.
+- **Another port.** If you changed the ports in **Server Settings** (side menu, System), use the new ones.
 - **Another device on your network.** Turn on **Allow access from other devices** in Server Settings, restart the app, and use `http://<this computer's IP address>:5000`.
 - **From the internet** (TradingView, Chartink, GoCharting alerts). Run a tunnel such as ngrok or Cloudflare Tunnel to `http://127.0.0.1:5000` and enter its address as **Host Server URL** under **Server Configuration** on the Broker tab in Profile.
 

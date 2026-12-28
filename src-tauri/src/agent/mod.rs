@@ -1,4 +1,4 @@
-//! The Agent (`/agent`, the `/trading` Assistant panel): an LLM that
+//! The Agent (`/agent`, the `/charts` Assistant panel): an LLM that
 //! answers from OpenAlgo's own services, at parity with OpenAlgo web's
 //! `services/agent` (its build contract is the web's
 //! `docs/design/55-agent/README.md`; where the two disagree the web code is
@@ -18,9 +18,9 @@
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
 //! - `attachments`: files on a turn, the vision check's input.
-//! - `chart_catalogue`: the indicators the `/trading` chart can draw, from
+//! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
-//! - `chart_contract`: the `/trading` chart wire contract both ways, the
+//! - `chart_contract`: the `/charts` chart wire contract both ways, the
 //!   context the panel sends and the commands the chart tools send back;
 //!   `chart_geometry`: levels, rails, zones and patterns from real bars.
 //! - `tool_guard`: a call's arguments read, checked and coerced before the

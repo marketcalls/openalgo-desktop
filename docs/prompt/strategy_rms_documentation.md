@@ -899,7 +899,7 @@ approval for orders, so nothing was sent. Try again in a moment." The web does
 the same since openalgo#2702 (it failed open before). Because strategy orders never read the order mode, an
 unreadable mode cannot hold a strategy's stop.
 
-### Live runs from the /trading terminal (OpenScript)
+### Live runs from the /charts terminal (OpenScript)
 
 OpenScript Live runs (`trading/runner/`) are a different runner from this
 module, but they share the order path and the ownership model:

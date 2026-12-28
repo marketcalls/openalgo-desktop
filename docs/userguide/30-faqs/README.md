@@ -184,7 +184,7 @@ See [Sandbox mode](../../user/sandbox.md) and
 ### Can I backtest?
 
 OpenScript strategies backtest in the charting terminal (**Terminals**,
-**Trading**), over history fetched from your broker. The pandas backtesters of OpenAlgo web
+**Charts**), over history fetched from your broker. The pandas backtesters of OpenAlgo web
 (Portfolio Backtester, SIP Backtester, Portfolio Analyzer) are not in the
 desktop.
 

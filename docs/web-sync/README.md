@@ -14,7 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
-| 2026-12-27 | `060664993..ba90f6957` | 1.0.16 (domutils, the advice after an unclear order answer; Fyers #2929 and #2932 fixed ahead of the web; its one Agent commit deferred) | [sync-2026-12-27.md](sync-2026-12-27.md) |
+| 2026-12-27 | `060664993..a7798cddc` | 1.0.16 (domutils, the advice after an unclear order answer; the side menu and scroll bars, the account menu, the 2027 holidays, Charts at `/charts`; Fyers #2929 and #2932 fixed ahead of the web; its one Agent commit deferred) | [sync-2026-12-27.md](sync-2026-12-27.md) |
 | 2026-12-25 | `adeb23997..060664993` | 1.0.15 (Dhan's broken daily candles) | [sync-2026-12-25.md](sync-2026-12-25.md) |
 | 2026-12-24 | `5bc37c2d9..adeb23997` | 1.0.15 (Nubra's Market Data V2; its 3 Agent commits deferred to 1.0.16) | [sync-2026-12-24.md](sync-2026-12-24.md) |
 | 2026-12-23 | `e82472bb4..5bc37c2d9` | 1.0.15 (Nubra after the close, 30 and 200-level depth, Fyers daily history; its one Agent commit deferred to 1.0.16) | [sync-2026-12-23.md](sync-2026-12-23.md) |

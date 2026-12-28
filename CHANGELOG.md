@@ -3,6 +3,19 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### The look, as in OpenAlgo web (openalgo#2958)
+
+- **The side menu folds from its top.** The button is beside the OpenAlgo
+  name. Folded, the logo is the button that opens it again, so it no longer
+  leads to the Dashboard: that is the first icon under it.
+- **Scroll bars show only while they are in use**: while you scroll, and while
+  the mouse is on their place at the edge, so you can still drag them.
+- **The striped line along the top edge in analyzer mode is gone.** The dark
+  petrol blue, the dashed lines and the **Analyze** badge still tell it from
+  Live. If you looked for the line before an order, look at the badge.
+
 ## 1.0.16
 
 **If you trade commodities or currency at Fyers, read this before you

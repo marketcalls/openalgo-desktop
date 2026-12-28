@@ -246,6 +246,16 @@ async fn a_signal_exit_on_a_leg_does_not_end_the_session_run() {
     signal(&t, &s, "long_entry", 1).await;
     assert_eq!(current_run(&t, &s), run);
     assert!((t.leg(run, 1).realized_pnl - 100.0).abs() < 1e-9);
+    // The leg entered again is closed like any other, and its orders name
+    // another position than the first ones (the page tells them apart so).
+    t.m.apply_fill(run, 1, Some(1005.0), true, FillOpts::default())
+        .await;
+    assert!(t.m.close_leg(run, 1, USER).await.ok);
+    let orders = t.orders(run);
+    let refs: Vec<_> = orders.iter().map(|o| o.position_ref.clone()).collect();
+    assert_eq!(orders.len(), 4);
+    assert_eq!((&refs[0], &refs[2]), (&refs[1], &refs[3]));
+    assert_ne!(refs[0], refs[2]);
 }
 
 #[tokio::test]

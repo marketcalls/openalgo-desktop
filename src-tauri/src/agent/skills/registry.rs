@@ -67,7 +67,7 @@ pub const OPENSCRIPT: SkillSpec = SkillSpec {
 compiles here. Check every name against reference/library.md (a planned name \
 fails with OS2020) and reference/pitfalls.md, show the operator the full \
 source, then save it with save_openscript. It is stored as source only: the \
-trader opens it in the OpenScript editor on /trading, where it compiles, and \
+trader opens it in the OpenScript editor on /charts, where it compiles, and \
 saving it there stores the compiled program a strategy needs to run.",
     // The worked examples are the files known to compile, and the skill tells
     // its reader to study them, so they are served as text.

@@ -57,7 +57,7 @@ describe('removed from this version: the Python Strategy Host and the pandas bac
   it('declares no route for them in the router', () => {
     const paths = routerPaths()
     // The parse found the router, so an empty list cannot pass by accident.
-    expect(paths).toContain('/trading')
+    expect(paths).toContain('/charts')
     expect(paths).toContain('*')
     expect(paths.filter((path) => REMOVED.test(path))).toEqual([])
   })

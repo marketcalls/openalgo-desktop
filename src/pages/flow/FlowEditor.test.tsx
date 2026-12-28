@@ -38,7 +38,7 @@ vi.mock('@/api/flow', async (importOriginal) => {
 vi.mock('@/lib/serverMode', () => ({ readServerMode: async () => 'analyzer' }))
 
 vi.mock('@/hooks/useProfileMenuItems', () => ({
-  useProfileMenuItems: () => [{ href: '/positions', label: 'Positions', icon: () => null }],
+  useProfileMenuItems: () => [{ href: '/holdings', label: 'Holdings', icon: () => null }],
 }))
 
 const toast = vi.hoisted(() => ({
@@ -96,7 +96,7 @@ function renderEditor() {
             <Route path="/flow/shortcuts" element={<p>shortcuts page</p>} />
             <Route path="/flow" element={<p>workflow list</p>} />
             <Route path="/dashboard" element={<p>dashboard page</p>} />
-            <Route path="/positions" element={<p>positions page</p>} />
+            <Route path="/holdings" element={<p>holdings page</p>} />
           </Routes>
         </QueryClientProvider>
       </MemoryRouter>
@@ -567,10 +567,10 @@ describe('the editor header is the app account controls (desktop)', () => {
     const user = userEvent.setup()
     await user.type(await loaded(), ' v2')
     await user.click(account('Open user menu'))
-    await user.click(await screen.findByRole('menuitem', { name: 'Positions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Holdings' }))
     expect(await screen.findByText('Leave without saving?')).toBeInTheDocument()
-    expect(screen.queryByText('positions page')).not.toBeInTheDocument()
+    expect(screen.queryByText('holdings page')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Leave without saving' }))
-    expect(await screen.findByText('positions page')).toBeInTheDocument()
+    expect(await screen.findByText('holdings page')).toBeInTheDocument()
   })
 })

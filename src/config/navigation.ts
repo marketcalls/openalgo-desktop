@@ -47,7 +47,7 @@ export const navItems: NavItem[] = [
   { href: '/orderbook', label: 'Orderbook', icon: ClipboardList },
   { href: '/tradebook', label: 'Tradebook', icon: FileText, collapseBelow: 'lg' },
   { href: '/positions', label: 'Positions', icon: TrendingUp },
-  { href: '/trading', label: 'Trading', icon: CandlestickChart, collapseBelow: 'lg' },
+  { href: '/charts', label: 'Charts', icon: CandlestickChart, collapseBelow: 'lg' },
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },
   { href: '/logs', label: 'Logs', icon: FileBarChart, collapseBelow: 'xl' },
@@ -55,15 +55,17 @@ export const navItems: NavItem[] = [
 ]
 
 // Items shown in mobile bottom navigation, before its Menu button. Tradebook
-// is reached from Menu, so Trading fits in the bar.
+// is reached from Menu, so Charts fits in the bar.
 export const bottomNavItems: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/orderbook', label: 'Orderbook', icon: ClipboardList },
   { href: '/positions', label: 'Positions', icon: TrendingUp },
-  { href: '/trading', label: 'Trading', icon: CandlestickChart },
+  { href: '/charts', label: 'Charts', icon: CandlestickChart },
 ]
 
-// Profile dropdown menu items
+// The pages the top bar has no tab for. Historify and the Playground list them
+// all in their own profile menus; `useAccountMenu` decides which of them the
+// shared menu shows.
 export const profileMenuItems: NavItem[] = [
   { href: '/profile', label: 'Profile', icon: User },
   { href: '/apikey', label: 'API Key', icon: Key },
@@ -139,7 +141,7 @@ export const navGroups: NavGroup[] = [
       entry('/action-center'),
     ],
   },
-  { label: 'Terminals', items: [entry('/trading'), entry('/scalping'), entry('/agent')] },
+  { label: 'Terminals', items: [entry('/charts'), entry('/scalping'), entry('/agent')] },
   { label: 'Tools', items: [entry('/tools')] },
   {
     label: 'Automate',

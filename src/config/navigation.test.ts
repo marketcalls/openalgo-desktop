@@ -20,7 +20,7 @@ describe('Navigation Config', () => {
       expect(labels).toContain('Orderbook')
       expect(labels).toContain('Positions')
       expect(labels).toContain('Platforms')
-      expect(labels).toContain('Trading')
+      expect(labels).toContain('Charts')
       expect(labels).toContain('Strategies')
 
       // Strategies sits directly after Platforms. Asserting the position, not
@@ -45,11 +45,11 @@ describe('Navigation Config', () => {
       expect(bottomNavItems).toHaveLength(4)
     })
 
-    it('has the correct order: Dashboard, Orderbook, Positions, Trading', () => {
+    it('has the correct order: Dashboard, Orderbook, Positions, Charts', () => {
       const labels = bottomNavItems.map((item) => item.label)
-      // Trading is in the bar and Tradebook sits behind its Menu button, which
+      // Charts is in the bar and Tradebook sits behind its Menu button, which
       // is not a link and so not in this list.
-      expect(labels).toEqual(['Dashboard', 'Orderbook', 'Positions', 'Trading'])
+      expect(labels).toEqual(['Dashboard', 'Orderbook', 'Positions', 'Charts'])
     })
   })
 

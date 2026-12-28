@@ -5,7 +5,7 @@ clients to a simulated account instead of your broker. Use it to check that a
 strategy, webhook or API client sends what you expect before you trade live.
 Turn it on with the mode switch at the top right. While it is on, the badge
 beside the switch reads **Analyze**, the app is dark petrol blue with cyan, and
-a striped tape runs along the top edge.
+the lines between its parts are dashed.
 
 The sandbox is an order and account simulator that prices fills from your
 broker's live data. It is not an exchange simulator and not a backtester, so

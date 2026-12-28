@@ -1,6 +1,6 @@
 # Custom chart indicators
 
-Write your own indicators for the `/trading` charting terminal.
+Write your own indicators for the `/charts` charting terminal.
 
 Put a `.js` file in the `indicators` folder of your OpenAlgo Desktop data
 folder, open the indicator picker, and it is there beside the built-in
@@ -59,7 +59,7 @@ exists once OpenAlgo has started once.
 The chart loads your files at runtime, from OpenAlgo's own server:
 
 ```
-/trading  ->  terminal.ts loadIndicators()
+/charts  ->  terminal.ts loadIndicators()
                  1. import 'openalgo-charts/indicators'   (the built-in indicators)
                  2. GET /custom-indicators/index.json     (your files, with their times)
                  3. import each /custom-indicators/<file>.js?v=<time>
@@ -112,7 +112,7 @@ export default function ({ registerIndicator, sourceValues }) {
 }
 ```
 
-Open the indicator picker on `/trading`: **My SMA** is under **Library**, in a
+Open the indicator picker on `/charts`: **My SMA** is under **Library**, in a
 **Custom** category (the descriptor's `category`). **Yours**, **My scripts**
 in the picker lists your OpenScript studies, not these files.
 
@@ -157,7 +157,7 @@ from `settings`, and every input needs a `default`.
 | `interval` | Timeframe dropdown | `''` means the chart's own interval |
 | `time` | Date and time text | `YYYY-MM-DD HH:MM` in the chart's time zone |
 
-Those eight are all `/trading` accepts; a descriptor with any other input
+Those eight are all `/charts` accepts; a descriptor with any other input
 type is refused with a message. You do not need colour or line-width inputs:
 the dialog's **Style** tab already has them for every plot. A cleared field
 arrives as `''`, so read settings defensively (`Number(settings.length) ||

@@ -273,7 +273,7 @@ pub(crate) fn ist_day(ts: i64) -> Option<NaiveDate> {
 }
 
 /// Candles a chart accepts (web `_repair_candles` of the Shoonya, Kotak and
-/// Tradejini adapters): `/trading` refuses a whole series over one bar
+/// Tradejini adapters): `/charts` refuses a whole series over one bar
 /// outside `low <= open, close <= high` ("History contains an invalid
 /// candle"). A bar whose open, high, low or close is missing (NaN) or
 /// infinite is dropped, since nothing honest can stand in for it; the high

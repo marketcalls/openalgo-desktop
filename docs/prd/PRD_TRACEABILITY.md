@@ -134,9 +134,10 @@ scenarios that name an automated test; the others are tagged
 | FR-APP-31 | `src-tauri/src/services/latency_service.rs` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 2 of 2 |
 | FR-APP-32 | `src-tauri/src/services/error_log.rs` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 4 of 4 |
 | FR-APP-33 | `src-tauri/src/db/sqlite/monitor/mod.rs` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 2 of 2 |
-| FR-APP-34 | `src/config/navigation.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 2 of 2 |
+| FR-APP-34 | `src/config/navigation.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 3 of 3 |
 | FR-APP-37 | `src/components/layout/AppChrome.tsx` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-38 | `src/components/layout/AppChrome.tsx` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
+| FR-APP-39 | `src/lib/scrollbars.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-35 | `src/stores/themeStore.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-36 | `src-tauri/tauri.conf.json` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
 
@@ -322,8 +323,8 @@ scenarios that name an automated test; the others are tagged
 | FR-MKT-15 | `src-tauri/src/services/market_data_service.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
 | FR-MKT-16 | `src-tauri/src/services/market_data_service.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
 | FR-MKT-17 | `src-tauri/src/services/market_data_service.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
-| FR-MKT-18 | `src-tauri/src/db/sqlite/market_calendar.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
-| FR-MKT-19 | `src-tauri/src/services/market_calendar_service.rs` | [market_data](../bdd/market_data.feature) | 2 of 2 |
+| FR-MKT-18 | `src-tauri/src/db/sqlite/market_calendar.rs` | [market_data](../bdd/market_data.feature) | 2 of 2 |
+| FR-MKT-19 | `src-tauri/src/services/market_calendar_service.rs` | [market_data](../bdd/market_data.feature) | 3 of 3 |
 | FR-MKT-20 | `src-tauri/src/services/market_calendar_service.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
 | FR-MKT-21 | `src-tauri/src/feed/server/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 3 of 3 |
 | FR-MKT-22 | `src-tauri/src/feed/server/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |

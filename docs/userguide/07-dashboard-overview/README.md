@@ -106,7 +106,7 @@ See [Troubleshooting](../../user/troubleshooting.md#master-contract-errors).
 With analyzer mode on:
 
 - the badge at the top right reads **Analyze**, and the window turns petrol
-  blue with a striped tape along the top;
+  blue with dashed lines;
 - the funds cards show the **sandbox** account (1 crore of simulated capital
   to start), not your broker's.
 

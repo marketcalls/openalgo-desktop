@@ -88,12 +88,12 @@ export const CHART = cn('py-3 xl:py-4', INSET)
 
 /*
  * A strip of tabs that scrolls sideways when they do not fit. The 1px under the tabs keeps the
- * whole 2px underline inside the clip, and the scrollbar stays visible for a pointer. A fade at
+ * whole 2px underline inside the clip, and the scrollbar shows while it is in use. A fade at
  * the right edge shows there is more: it is the strip's last item, sticky at the edge, so at the
  * end of the strip it sits after the last tab rather than over it. The caller sets the display
  * and the hairline under the strip, which a TabsList draws for itself.
  */
 export const TAB_STRIP = cn(
-  'bg-surface overflow-x-auto px-1 pb-px [scrollbar-width:thin] xl:px-2',
+  'bg-surface overflow-x-auto px-1 pb-px xl:px-2',
   "after:pointer-events-none after:sticky after:right-0 after:z-[1] after:w-12 after:flex-none after:bg-linear-to-l after:from-surface after:to-transparent after:content-['']"
 )

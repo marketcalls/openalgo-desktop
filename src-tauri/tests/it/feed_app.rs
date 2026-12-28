@@ -3,6 +3,7 @@
 //! restart on a port change, port-in-use reporting and stop. Ports are
 //! ephemeral; 5000/8765 are never used.
 
+use crate::broker_session_e2e::free_ports;
 use crate::feed_support;
 
 use feed_support::Client;
@@ -159,7 +160,8 @@ async fn authenticated_clients_are_closed_when_their_authentication_ends() {
     let key = trader_with_key(&ctx);
     // Pinned, not just set: a broker sign-in reloads the settings, which
     // would otherwise move the feed back to its stored port.
-    ctx.pin_listener_ports(free_port().await, free_port().await);
+    let (http, ws) = free_ports();
+    ctx.pin_listener_ports(http, ws);
     let feed = FeedService::new(ctx.clone());
     assert!(matches!(feed.start().await, ServerStatus::Running { .. }));
     let url = format!("ws://{}", feed.local_addr().await.unwrap());
@@ -250,7 +252,8 @@ async fn new_broker_credentials_close_only_the_clients_authenticated_before() {
     let ctx = open_ctx(&dir);
     let key = trader_with_key(&ctx);
     // Pinned, not just set: a broker sign-in reloads the settings.
-    ctx.pin_listener_ports(free_port().await, free_port().await);
+    let (http, ws) = free_ports();
+    ctx.pin_listener_ports(http, ws);
     BrokerAuthService::persist(&ctx, &broker_session("zerodha", "token-1")).unwrap();
     let feed = FeedService::new(ctx.clone());
     assert!(matches!(feed.start().await, ServerStatus::Running { .. }));
@@ -619,8 +622,8 @@ async fn a_session_without_a_live_feed_says_so_for_each_item() {
         .await,
         "the session start records that nothing can stream"
     );
-    h.ctx
-        .pin_listener_ports(free_port().await, free_port().await);
+    let (http, ws) = free_ports();
+    h.ctx.pin_listener_ports(http, ws);
     let feed = FeedService::new(h.ctx.clone());
     assert!(matches!(feed.start().await, ServerStatus::Running { .. }));
     let mut c = Client::connect(&format!("ws://{}", feed.local_addr().await.unwrap())).await;

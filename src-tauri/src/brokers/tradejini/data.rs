@@ -505,7 +505,7 @@ pub async fn get_history(
             Body::None,
         )
         .await?;
-    // Tradejini's chart API sends bars /trading refuses (MCX
+    // Tradejini's chart API sends bars /charts refuses (MCX
     // GOLDPETAL30NOV26FUT 1m at 2026-10-27 09:00: open 14328 under low
     // 14334), web openalgo#2341.
     let what = format!("{}:{} {}", req.key.exchange, req.key.symbol, req.interval);

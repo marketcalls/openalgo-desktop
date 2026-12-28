@@ -25,7 +25,7 @@
 //! Numbers from a run are recorded in `docs/audit/soak.md`.
 
 use crate::broker_session_e2e::{
-    free_port, pin_ports, sbin, settled_fds, state_from_kite_url, until,
+    free_ports, pin_ports, sbin, settled_fds, state_from_kite_url, until,
 };
 use crate::feed_support::Client;
 use futures_util::{SinkExt, StreamExt};
@@ -544,7 +544,8 @@ async fn soak_session_cycles_hold_descriptors_rss_and_tasks_flat() {
 
     // HTTP (with Socket.IO) and the feed server on ephemeral ports, pinned
     // so the sign-in's settings reload keeps them.
-    pin_ports(&ctx, free_port().await, free_port().await);
+    let (http, ws) = free_ports();
+    pin_ports(&ctx, http, ws);
     let server = openalgo_desktop_lib::server::start(ctx.clone())
         .await
         .expect("HTTP server starts");

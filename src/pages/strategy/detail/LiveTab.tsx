@@ -193,6 +193,48 @@ function LegPhoneRow({
   )
 }
 
+/**
+ * Where a run's orders leave one leg. A run can enter a leg again, and a flip
+ * opens the new side while the old one is still being closed, so each entry
+ * is read with the exits placed for its own position. The leg is open while
+ * any of those positions is held: an exit that ended cancelled or rejected
+ * closed nothing, and a refused new entry leaves the old side as it was.
+ */
+function legFromOrders(orders: Order[]) {
+  // By id, the order they were placed in: one the socket brings is put first.
+  const placed = [...orders].sort((a, b) => a.id - b.id)
+  const entries = placed.filter((order) => order.kind === 'entry')
+  const opened = entries.filter(
+    (order) => !['cancelled', 'rejected'].includes(order.status) || !!order.filled_qty
+  )
+  const closed = new Set<Order>()
+  const exiting = new Set<Order>()
+  for (const exit of placed.filter((order) => order.kind !== 'entry')) {
+    // The position it was placed for: the one it names, else the last one
+    // opened before it.
+    const position = opened
+      .filter((entry) =>
+        exit.position_ref && entry.position_ref
+          ? exit.position_ref === entry.position_ref
+          : exit.id > entry.id
+      )
+      .at(-1)
+    if (!position) continue
+    if (exit.status === 'complete') closed.add(position)
+    else if (!['cancelled', 'rejected'].includes(exit.status)) exiting.add(position)
+  }
+
+  const held = opened.filter((entry) => !closed.has(entry))
+  const newest = entries.at(-1)
+  const ended = newest && opened.includes(newest) ? 'closed' : 'rejected'
+  return {
+    entry: held.at(-1) ?? newest,
+    status: !newest ? 'configured' : held.length > 0 ? 'open' : ended,
+    // Close leg closes every position without an exit, so one is enough.
+    isExiting: held.length > 0 && held.every((entry) => exiting.has(entry)),
+  }
+}
+
 export function LiveTab({
   strategy,
   orders,
@@ -223,15 +265,6 @@ export function LiveTab({
           (order.kind === 'entry' || order.kind.startsWith('exit'))
       )
     : []
-  const entryByLeg = new Map<number, Order>()
-  const exitByLeg = new Map<number, Order>()
-  for (const order of currentRunOrders) {
-    if (order.kind === 'entry') {
-      if (!entryByLeg.has(order.leg_id)) entryByLeg.set(order.leg_id, order)
-    } else if (order.status !== 'rejected') {
-      exitByLeg.set(order.leg_id, order)
-    }
-  }
 
   const liveByLegId = new Map<number, LegState>()
   for (const leg of live.legs) liveByLegId.set(Number(leg.leg_id), leg)
@@ -255,13 +288,11 @@ export function LiveTab({
 
   const legRows = strategy.legs.map((leg) => {
     const legLive = isRunning ? liveByLegId.get(leg.id) : undefined
-    const entry = entryByLeg.get(leg.id)
-    const exit = exitByLeg.get(leg.id)
-    const isOpen = !!entry && entry.status !== 'rejected' && !exit
-    const isExiting = !!exit && exit.status !== 'complete' && exit.status !== 'cancelled'
-    const state =
-      legLive?.status ??
-      (!entry ? 'configured' : entry.status === 'rejected' ? 'rejected' : exit ? 'closed' : 'open')
+    const { entry, status, isExiting } = legFromOrders(
+      currentRunOrders.filter((order) => order.leg_id === leg.id)
+    )
+    const isOpen = status === 'open'
+    const state = legLive?.status ?? status
     const symbol = legLive?.symbol ?? entry?.symbol ?? leg.symbol ?? '--'
     // A resolved quantity is already the number of shares or contracts sent.
     // Only the configured fallback still needs saying: leg.lots is a share
@@ -297,7 +328,7 @@ export function LiveTab({
     <Button
       size={phone ? 'touch' : 'xs'}
       variant="danger-outline"
-      disabled={!row.isOpen || closingLegId === row.leg.id || !isRunning}
+      disabled={!row.isOpen || row.isExiting || closingLegId === row.leg.id || !isRunning}
       onClick={() => onCloseLeg(row.leg.id)}
       title={closeLegReason(row)}
     >

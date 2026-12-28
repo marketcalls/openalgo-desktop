@@ -4,13 +4,13 @@
 //!
 //! **Source only, by necessity.** The OpenScript compiler is TypeScript and
 //! runs in the page; the Agent can store a script's source and nothing more.
-//! A source with no compiled program beside it opens in the /trading
+//! A source with no compiled program beside it opens in the /charts
 //! editor, which compiles and plots it, and nothing runs it until the
 //! trader saves it from that editor with a clean console. Every result says
 //! so, because "saved" must not be read as "compiled" or "deployed".
 //!
 //! **One write path.** The file work is [`ScriptStore::save`], the same
-//! function the /trading editor's route calls: one name rule, one size
+//! function the /charts editor's route calls: one name rule, one size
 //! limit, one per-file lock and the same replace sequence with a backup.
 //! The Agent asks it never to replace a script that has a compiled program:
 //! that program is what a deployed strategy starts from.
@@ -56,7 +56,7 @@ pub const GROUP: ToolGroup = ToolGroup {
     surfaces: Surfaces::CHAT_AND_CHART,
     requires: &[],
     order: 65,
-    description: "Save an OpenScript source to strategies/openscript/ for the /trading editor to compile. Never compiles or runs it.",
+    description: "Save an OpenScript source to strategies/openscript/ for the /charts editor to compile. Never compiles or runs it.",
     build,
 };
 
@@ -76,7 +76,7 @@ fn build(_ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
 /// What the trader does next, stated in every successful save.
 fn next_step(file: &str) -> String {
     format!(
-        "Saved as source only. Nothing has compiled it yet, so it may still have errors, and it cannot run as a strategy until it is compiled. The trader opens /trading and picks {} in the OpenScript editor: it compiles there, plots on the chart and lists any errors in the console. Saving it from that editor once the console is clean stores the compiled program a strategy needs before it can be backtested or deployed.",
+        "Saved as source only. Nothing has compiled it yet, so it may still have errors, and it cannot run as a strategy until it is compiled. The trader opens /charts and picks {} in the OpenScript editor: it compiles there, plots on the chart and lists any errors in the console. Saving it from that editor once the console is clean stores the compiled program a strategy needs before it can be backtested or deployed.",
         file
     )
 }
@@ -191,7 +191,7 @@ async fn list(ctx: &ToolCtx) -> ToolOutcome {
             total_on_disk: entries.len(),
             truncated: entries.len() > MAX_LISTED_FILES,
             scripts,
-            note: "A script with compiled=false opens in the /trading OpenScript editor but cannot run as a strategy until it is saved from there with a clean console.",
+            note: "A script with compiled=false opens in the /charts OpenScript editor but cannot run as a strategy until it is saved from there with a clean console.",
         },
     )
 }
@@ -330,8 +330,8 @@ fn taken(name: &str, compiled: bool) -> ToolOutcome {
     if compiled {
         return ToolOutcome::invalid_argument(
             "filename",
-            &format!("{} has been compiled and saved from the /trading editor, so it may be deployed and running as a strategy, and saving source over it would stop it from starting next time. replace=true does not override this.", name),
-            Some("Save under a new name, or tell the operator to make this change in the OpenScript editor on /trading."),
+            &format!("{} has been compiled and saved from the /charts editor, so it may be deployed and running as a strategy, and saving source over it would stop it from starting next time. replace=true does not override this.", name),
+            Some("Save under a new name, or tell the operator to make this change in the OpenScript editor on /charts."),
         );
     }
     ToolOutcome::invalid_argument(

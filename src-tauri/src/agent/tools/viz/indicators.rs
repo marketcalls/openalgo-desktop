@@ -30,7 +30,7 @@ const MAX_SUGGESTIONS: usize = 6;
 /// their period.
 const LENGTH_KEY: &str = "length";
 
-/// The shapes `/trading` draws, so the chat chart and the terminal chart
+/// The shapes `/charts` draws, so the chat chart and the terminal chart
 /// are the same picture.
 pub const CHART_TYPES: [&str; 9] = [
     "candlestick",

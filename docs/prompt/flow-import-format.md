@@ -454,7 +454,7 @@ sandbox mode, your SDK clients or another workflow hold, and a named symbol is
 dropped from the feed only when no other workflow still holds it.
 
 **Subscriptions are released with the workflow.** A subscribe node opens a
-subscription on the app's market data feed, the one `/trading` and sandbox
+subscription on the app's market data feed, the one `/charts` and sandbox
 mode use too, so one left behind counts against the broker's symbol limit for
 as long as it is held. Deactivating or deleting a workflow gives back
 everything it opened. You still do not need an `unsubscribe` node for cleanup;
@@ -1650,7 +1650,8 @@ of this month", which the exchange calendar answers on its own.
 | `outputVariable` | string | - | |
 
 Not exchange-aware: a date is a trading holiday if the exchange calendar lists
-one. MCX differs from NSE on a few days a year.
+one that closes NSE. MCX differs from NSE on a few days a year, and a day on
+which only currency closes is a trading day.
 
 Use `{{cal.is_new_month}}` rather than `{{month}}`-based arithmetic or
 `{{day}} == 1`. The 1st can fall on a Sunday, and a week's Monday can be a

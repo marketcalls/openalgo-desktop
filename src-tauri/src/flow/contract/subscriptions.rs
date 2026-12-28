@@ -6,7 +6,7 @@
 //! The subscribe nodes open a subscription on the shared feed that outlives
 //! the run. Without this record a workflow reading `{{webhook.symbol}}`
 //! gathered one per distinct symbol until the adapter's ceiling, after which
-//! `/trading`, the sandbox and the API could not subscribe.
+//! `/charts`, the sandbox and the API could not subscribe.
 //!
 //! A release that the feed did not confirm keeps the entry, so the same
 //! deactivate or delete can be retried; a subscription another workflow

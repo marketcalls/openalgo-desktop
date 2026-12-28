@@ -270,7 +270,7 @@ wrong API key counts against that caller's failure budget.
   logout, the session's end), with close 1012 and no error frame, and keeps
   them through a new API key; the desktop closes them on every change, so a
   key from before a sign-out or a key change cannot keep streaming. The
-  Python SDK and the `/trading` terminal (openalgo-charts' `OpenAlgoWsFeed`)
+  Python SDK and the `/charts` terminal (openalgo-charts' `OpenAlgoWsFeed`)
   connect again after any close, which authenticates and subscribes again
   without help only after a broker login or a broker switch: after a new
   key the one they hold is refused, after a sign-out the feed is locked and

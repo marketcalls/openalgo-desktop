@@ -2,14 +2,16 @@
 
 ## Introduction
 
-The charting terminal at `/trading` is where you read a chart and trade from
+The charting terminal at `/charts` is where you read a chart and trade from
 it. It uses `openalgo-charts` 2.7.5, the same charting engine as OpenAlgo web:
 19 chart types, 113 built-in indicators plus your own, and 90 drawing tools,
 on the same broker session and market data feed as the rest of the app. It
 also runs OpenScript studies, backtests and live strategies.
 
-Open it with **Terminals**, **Trading** in the side menu, or
-`http://127.0.0.1:5000/trading`. It is a full-screen terminal: instead of the
+Open it with **Terminals**, **Charts** in the side menu, or
+`http://127.0.0.1:5000/charts`. Before 1.0.16 the page was called Trading, at
+`/trading`; old links and bookmarks still open it, with the symbol they name.
+It is a full-screen terminal: instead of the
 side menu and the top bar it has its own toolbar, with your broker, the badge
 **Live** or **Analyze**, the mode switch, light or dark, and your initial at the
 right. **Dashboard** at the left end leads back to the rest of the app.
@@ -229,7 +231,7 @@ A message may carry placeholders such as `{{ticker}}`, `{{price}}`,
 The **Alerts** panel on the right rail lists your alerts, with a **Log** tab of
 what fired. The log is kept in OpenAlgo's database for 90 days, so it survives
 a restart. Alerts are checked by the open terminal: they fire only while
-`/trading` is open in OpenAlgo Desktop (or a browser tab), and they never place
+`/charts` is open in OpenAlgo Desktop (or a browser tab), and they never place
 orders.
 
 ## Market replay

@@ -48,6 +48,30 @@ pub fn tool(name: &str) -> &'static Value {
         .unwrap_or_else(|| panic!("the web has no tool {:?}", name))
 }
 
+/// Toolkit descriptions the web changed after the capture, as
+/// `carried.json` lists them for tools: the toolkit, the web commit, and the
+/// words it changed. An entry goes with the next capture that has it.
+const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 1] = [(
+    "openscript_gen",
+    "08a402652",
+    "for the /trading editor",
+    "for the /charts editor",
+)];
+
+/// The web's description of toolkit `key`, with what is carried onto it.
+fn toolkit_description(key: &str) -> String {
+    let mut text = toolkit(key)["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    for (_, commit, from, to) in CARRIED_TOOLKITS.iter().filter(|c| c.0 == key) {
+        assert_ne!(fixture()["web_commit"], *commit, "{key} is in the capture");
+        assert_eq!(text.matches(from).count(), 1, "{key}: {from:?}");
+        text = text.replacen(from, to, 1);
+    }
+    text
+}
+
 fn capability_name(c: Capability) -> &'static str {
     match c {
         Capability::Trading => "trading_enabled",
@@ -111,8 +135,8 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
         group.key
     );
     assert_eq!(
-        Some(group.description),
-        web["description"].as_str(),
+        group.description,
+        toolkit_description(group.key),
         "description of toolkit {}",
         group.key
     );

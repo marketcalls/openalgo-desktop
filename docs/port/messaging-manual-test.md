@@ -26,7 +26,7 @@ What only a real account can prove is below. Run it on a development build
 8. Place an order from the API (`/api/v1/placeorder`) live and in sandbox
    mode: alerts arrive with "LIVE MODE - Real Order" and "ANALYZE MODE - No
    Real Order".
-9. `/telegram`: Test message, Broadcast. `/trading` alert with Telegram on.
+9. `/telegram`: Test message, Broadcast. `/charts` alert with Telegram on.
 10. Stop the bot: alerts stop, `/api/v1/telegram/notify` answers 409.
 11. Quit and relaunch the app with the bot started: it comes back by itself.
 12. Disconnect the network for two minutes while started, reconnect: the bot

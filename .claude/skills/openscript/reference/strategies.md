@@ -34,9 +34,9 @@ one that trades is the one somebody has to be able to audit at speed.
 If the answer is "it should draw, and also trade", it is a strategy. Every
 strategy can plot.
 
-## What `/trading` draws of a study
+## What `/charts` draws of a study
 
-From openalgo-script 0.8.0 (the pin is 0.9.0), `/trading` draws two things
+From openalgo-script 0.8.0 (the pin is 0.9.0), `/charts` draws two things
 0.5.0 did not, because the platform tells the chart adapter which chart version
 it draws on:
 
@@ -197,7 +197,7 @@ from the compiler, so it is right for the version actually installed.
 A strategy started from the Strategies panel runs live in the app's hidden
 runner window, on the same engine as the backtest, and the app turns each order
 it decides into a single order for the deployment's instrument. Two shapes that
-compile and backtest on `/trading` do not trade there. Neither is refused when
+compile and backtest on `/charts` do not trade there. Neither is refused when
 the run starts; each is met on the bar that asks for it:
 
 - **`exit` and `order.bracket`.** The app cannot send a stop and a target as
@@ -222,7 +222,7 @@ A compile is not a backtest and a backtest is not a live run.
 
 1. `validate.mjs` says the compiler accepted it. That is all it says. Nothing
    here has run a single bar.
-2. Backtest it in `/trading`. Read the trade list, not the equity curve: the
+2. Backtest it in `/charts`. Read the trade list, not the equity curve: the
    curve hides a strategy that took three trades. A `"lookahead"` read
    (`OS8005`) gives the backtest a higher timeframe bar's final value from its
    first bar, so a strategy that trades on one is tested on numbers it could

@@ -32,7 +32,7 @@ pub const MAX_RESULT_CHARS: usize = 12_000;
 pub enum Surface {
     /// The `/agent` conversation page.
     Chat,
-    /// The `/trading` Assistant panel.
+    /// The `/charts` Assistant panel.
     Chart,
     /// A spoken turn (`docs/design/56-voice-agent`); shares chat's tools.
     Voice,
@@ -298,7 +298,7 @@ pub struct ToolCtx {
     /// addresses from them too, never from a reply or a file. Empty where
     /// a surface has none.
     pub operator_history: String,
-    /// What the `/trading` panel sent about its chart (chart surface).
+    /// What the `/charts` panel sent about its chart (chart surface).
     pub chart_context: Option<Map<String, Value>>,
     /// Where a rendering tool leaves its frame (charts, cards, OpenUI,
     /// chart commands), so the payload never travels through the model.

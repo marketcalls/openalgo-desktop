@@ -261,7 +261,7 @@ try {
   console.error(`  ${cause.message}`)
   console.error('')
   console.error('Either connect to the network once so the one package can be cached, or say')
-  console.error('so and write the script through the editor at /trading, which compiles it in')
+  console.error('so and write the script through the editor at /charts, which compiles it in')
   console.error('the browser. Do not install a script that has not been compiled: the runner')
   console.error('reads the compiled program and never the source.')
   process.exit(1)
@@ -452,11 +452,11 @@ console.log(`  ${programAt}`)
 console.log('')
 const appFolder = join(appDataDir(), 'openscript')
 if (resolve(INSTALL_DIR) === resolve(appFolder)) {
-  console.log('It is in the editor at /trading now. A study can be added to a chart from the')
+  console.log('It is in the editor at /charts now. A study can be added to a chart from the')
   console.log('indicator list; a strategy is deployed on an instrument from the Strategies')
   console.log('panel, which is what decides the instrument, the timeframe and the product.')
 } else {
   console.log(`The app reads only ${appFolder}, so it will not see`)
   console.log('these files. Install with --into appdata, or paste the script into the editor')
-  console.log('at /trading and save it.')
+  console.log('at /charts and save it.')
 }

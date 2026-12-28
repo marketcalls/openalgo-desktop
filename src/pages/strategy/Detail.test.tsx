@@ -1372,7 +1372,6 @@ describe('strategy exit action toasts describe proven state only', () => {
   it.each([
     { status: 'open', reason: 'An exit for this leg is already under way' },
     { status: 'complete', reason: 'Leg is not open' },
-    { status: 'cancelled', reason: 'Leg is not open' },
   ] as const)('says why Close leg is unavailable when the exit is $status', async (exit) => {
     mockRunningDetailReads([
       localOrder({ status: 'complete', filled_qty: 50, avg_fill_price: 100 }),
@@ -1389,6 +1388,144 @@ describe('strategy exit action toasts describe proven state only', () => {
     )
     expect(screen.getByRole('button', { name: 'Close leg' })).toBeDisabled()
   })
+
+  const filledEntry = localOrder({ status: 'complete', filled_qty: 50, avg_fill_price: 100 })
+  const filledExit = localOrder({
+    id: 2,
+    kind: 'exit_leg_manual',
+    action: 'SELL',
+    status: 'complete',
+    filled_qty: 50,
+  })
+  const secondEntry = localOrder({
+    id: 3,
+    position_ref: 'position-b',
+    status: 'complete',
+    filled_qty: 50,
+  })
+  const refusedEntry = { ...secondEntry, status: 'rejected' as const, filled_qty: 0 }
+
+  // The server gives a leg back when its exit ends without closing it, and a
+  // new entry of the run opens it again: Close leg follows the leg, not the
+  // run's first entry or last exit.
+  it.each([
+    {
+      name: 'its exit was cancelled',
+      orders: [filledEntry, { ...filledExit, status: 'cancelled' }],
+    },
+    { name: 'its exit was refused', orders: [filledEntry, { ...filledExit, status: 'rejected' }] },
+    { name: 'the run entered it again', orders: [filledEntry, filledExit, secondEntry] },
+    // An order the socket brings is put first in the list, not last.
+    { name: 'the new entry is listed first', orders: [secondEntry, filledEntry, filledExit] },
+    {
+      name: 'the run entered it again and the orders name no position',
+      orders: [filledEntry, filledExit, secondEntry].map((o) => ({ ...o, position_ref: null })),
+    },
+    {
+      // A flip places the new entry while the old side is still being closed.
+      name: 'the exit under way closes the position before it',
+      orders: [filledEntry, secondEntry, { ...filledExit, id: 4, status: 'open' }],
+    },
+    // A flip refused on both sides leaves the first position held.
+    {
+      name: 'the exit and the new entry of a flip were refused',
+      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry],
+    },
+    {
+      name: 'the exit of a flip was cancelled and its new entry refused',
+      orders: [filledEntry, { ...filledExit, status: 'cancelled' }, refusedEntry],
+    },
+    {
+      name: 'a flip was refused and the orders name no position',
+      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry].map((o) => ({
+        ...o,
+        position_ref: null,
+      })),
+    },
+    {
+      name: 'the old side is still held after the new entry of a flip was closed',
+      orders: [
+        filledEntry,
+        { ...filledExit, status: 'rejected' },
+        secondEntry,
+        { ...filledExit, id: 4, position_ref: 'position-b' },
+      ],
+    },
+    {
+      name: 'a part of the entry filled before the rest was refused',
+      orders: [{ ...filledEntry, status: 'rejected', filled_qty: 25 }],
+    },
+  ] as { name: string; orders: Order[] }[])('offers Close leg when $name', async ({ orders }) => {
+    mockRunningDetailReads(orders)
+
+    renderDetail()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close leg' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Close leg' })).not.toHaveAttribute('title')
+    expect(screen.queryByText('closed')).not.toBeInTheDocument()
+  })
+
+  const closedOldSide = { ...filledExit, id: 4 }
+  it.each([
+    {
+      name: 'the second exit filled',
+      orders: [
+        filledEntry,
+        filledExit,
+        secondEntry,
+        { ...closedOldSide, position_ref: 'position-b' },
+      ],
+    },
+    {
+      name: 'the second entry was cancelled before it filled',
+      orders: [
+        filledEntry,
+        filledExit,
+        { ...secondEntry, id: 4, status: 'cancelled', filled_qty: 0 },
+      ],
+    },
+    {
+      name: 'the second entry was refused',
+      orders: [filledEntry, filledExit, refusedEntry],
+    },
+    {
+      name: 'the old side was closed after a refused flip',
+      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry, closedOldSide],
+    },
+    {
+      name: 'the old side was closed after a refused flip and the orders name no position',
+      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry, closedOldSide].map(
+        (o) => ({ ...o, position_ref: null })
+      ),
+    },
+    {
+      name: 'the exit of a flip is under way and its new entry was refused',
+      orders: [filledEntry, { ...filledExit, status: 'open' }, refusedEntry],
+      reason: 'An exit for this leg is already under way',
+    },
+    {
+      name: 'both positions of a flip have an exit under way',
+      orders: [
+        filledEntry,
+        { ...filledExit, status: 'open' },
+        secondEntry,
+        { ...closedOldSide, status: 'open', position_ref: 'position-b' },
+      ],
+      reason: 'An exit for this leg is already under way',
+    },
+  ] as { name: string; orders: Order[]; reason?: string }[])(
+    'keeps Close leg off when $name',
+    async ({ orders, reason = 'Leg is not open' }) => {
+      mockRunningDetailReads(orders)
+
+      renderDetail()
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Close leg' })).toHaveAttribute('title', reason)
+      )
+      expect(screen.getByRole('button', { name: 'Close leg' })).toBeDisabled()
+    }
+  )
 
   it('uses confirmed-flat wording only when close-leg reports run_stopped', async () => {
     mockRunningDetailReads([

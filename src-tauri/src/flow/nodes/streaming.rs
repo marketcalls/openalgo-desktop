@@ -16,7 +16,7 @@
 //!   whole result dict, so `{{ltp}}` printed a dict (N-subscribeLtp-05,
 //!   N-subscribeQuote-04, N-subscribeDepth-04). The run log is unchanged.
 //! - `unsubscribe all` gives back this workflow's own subscriptions, never
-//!   the feed's others (`/trading`, the sandbox, the SDK clients); a named
+//!   the feed's others (`/charts`, the sandbox, the SDK clients); a named
 //!   symbol drops this workflow's claim, and the feed only when no other
 //!   workflow holds it (N-unsubscribe-03, N-unsubscribe-05). The refusal
 //!   of a mode with no symbol says so, instead of the web's warning that

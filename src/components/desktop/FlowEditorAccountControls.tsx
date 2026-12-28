@@ -18,7 +18,7 @@ export function FlowEditorAccountControls({ className }: { className?: string })
   return (
     <div className={cn('flex shrink-0 items-center gap-1 md:max-xl:[&_button]:size-9', className)}>
       <span aria-hidden="true" className={cn('mr-1 hidden h-5 border-l xl:block', RULE_LINE)} />
-      <AccountControls variant="toolbar" onNavigate={(href) => navigate(href)} />
+      <AccountControls variant="toolbar" menu="pages" onNavigate={(href) => navigate(href)} />
     </div>
   )
 }

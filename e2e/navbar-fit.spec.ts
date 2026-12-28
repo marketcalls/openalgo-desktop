@@ -148,7 +148,7 @@ for (const nav of ['rail', 'top'] as const) {
 }
 
 /** Pages that draw their own header in place of the app's bar. */
-const OWN_HEADERS = ['/trading', '/flow/editor/1', '/playground', '/historify']
+const OWN_HEADERS = ['/charts', '/flow/editor/1', '/playground', '/historify']
 
 test.describe('The update badge on a page with its own header', () => {
   for (const path of OWN_HEADERS) {

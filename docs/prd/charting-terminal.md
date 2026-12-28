@@ -1,6 +1,6 @@
 # Charting terminal
 
-The full-screen page at `/trading` where a trader reads charts and trades from
+The full-screen page at `/charts` where a trader reads charts and trades from
 them: one to eight charts, a watchlist, an order dock, drawings, indicators,
 price alerts, market replay and OpenScript. It draws with the same charting
 engine as OpenAlgo web (`openalgo-charts` 2.7.5). It is for the trader at the

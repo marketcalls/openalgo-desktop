@@ -8,7 +8,7 @@
 //! 09:14 bar on a normal day, and on Muhurat 2026 (session 14:20) 14:05 to
 //! 14:19, the previous close as a placeholder and then the discovered
 //! price, some stamped with seconds (14:14:05). None is a trade in the
-//! session, and the `/trading` chart refuses a whole page over one bar
+//! session, and the `/charts` chart refuses a whole page over one bar
 //! before the open ("Could not load older history"). The discovered price
 //! is the exchange's opening price, where the broker's daily candle opens,
 //! so each day's first session bar opens at the last pre-open close, its

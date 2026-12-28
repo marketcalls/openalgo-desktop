@@ -1,0 +1,1794 @@
+{
+ "source": "OpenAlgo web 867e5740d, scripts/record_market_calendar_answers.py",
+ "years": [
+  2025,
+  2027
+ ],
+ "weekday": {
+  "timings": {
+   "NSE": [
+    "09:15",
+    "15:30"
+   ],
+   "BSE": [
+    "09:15",
+    "15:30"
+   ],
+   "NFO": [
+    "09:15",
+    "15:45"
+   ],
+   "BFO": [
+    "09:15",
+    "15:45"
+   ],
+   "MCX": [
+    "09:00",
+    "23:55"
+   ],
+   "BCD": [
+    "09:00",
+    "17:00"
+   ],
+   "CDS": [
+    "09:00",
+    "17:00"
+   ],
+   "NCO": [
+    "09:00",
+    "23:55"
+   ],
+   "CRYPTO": [
+    "00:00",
+    "23:59"
+   ]
+  },
+  "windows": {
+   "NSE": [
+    "09:15",
+    "15:30"
+   ],
+   "BSE": [
+    "09:15",
+    "15:30"
+   ],
+   "NFO": [
+    "09:15",
+    "15:45"
+   ],
+   "BFO": [
+    "09:15",
+    "15:45"
+   ],
+   "MCX": [
+    "09:00",
+    "23:55"
+   ],
+   "BCD": [
+    "09:00",
+    "17:00"
+   ],
+   "CDS": [
+    "09:00",
+    "17:00"
+   ],
+   "NCO": [
+    "09:00",
+    "23:55"
+   ],
+   "CRYPTO": [
+    "00:00",
+    "23:59"
+   ]
+  },
+  "holiday_for": [],
+  "holiday": false,
+  "flow_trading_day": true
+ },
+ "weekend": {
+  "timings": {
+   "CRYPTO": [
+    "00:00",
+    "23:59"
+   ]
+  },
+  "windows": {
+   "CRYPTO": [
+    "00:00",
+    "23:59"
+   ]
+  },
+  "holiday_for": [
+   "NSE",
+   "BSE",
+   "NFO",
+   "BFO",
+   "MCX",
+   "BCD",
+   "CDS",
+   "NCO"
+  ],
+  "holiday": true,
+  "flow_trading_day": false
+ },
+ "days": {
+  "2025-02-26": {
+   "timings": {
+    "MCX": [
+     "11:20",
+     "02:15"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "11:20",
+     "02:15"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-03-14": {
+   "timings": {
+    "MCX": [
+     "20:30",
+     "11:25"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "20:30",
+     "11:25"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-03-31": {
+   "timings": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-04-10": {
+   "timings": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-04-14": {
+   "timings": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-04-18": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-05-01": {
+   "timings": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "20:40",
+     "11:35"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-08-15": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-08-27": {
+   "timings": {
+    "MCX": [
+     "17:40",
+     "08:35"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:40",
+     "08:35"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-10-02": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-10-21": {
+   "timings": {
+    "MCX": [
+     "05:40",
+     "20:35"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "05:40",
+     "20:35"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-11-01": {
+   "timings": {
+    "NSE": [
+     "19:20",
+     "20:35"
+    ],
+    "BSE": [
+     "19:20",
+     "20:35"
+    ],
+    "NFO": [
+     "19:20",
+     "20:35"
+    ],
+    "BFO": [
+     "19:20",
+     "20:35"
+    ],
+    "CDS": [
+     "19:20",
+     "20:35"
+    ],
+    "BCD": [
+     "19:20",
+     "20:35"
+    ],
+    "MCX": [
+     "19:20",
+     "01:35"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "19:20",
+     "20:35"
+    ],
+    "BSE": [
+     "19:20",
+     "20:35"
+    ],
+    "NFO": [
+     "19:20",
+     "20:35"
+    ],
+    "BFO": [
+     "19:20",
+     "20:35"
+    ],
+    "MCX": [
+     "19:20",
+     "01:35"
+    ],
+    "BCD": [
+     "19:20",
+     "20:35"
+    ],
+    "CDS": [
+     "19:20",
+     "20:35"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2025-11-14": {
+   "timings": {
+    "MCX": [
+     "02:00",
+     "16:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "02:00",
+     "16:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2025-12-25": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-01-15": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-01-26": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-03-03": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-03-26": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-03-31": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-04-03": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-04-14": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-05-01": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-05-28": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-06-26": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-09-14": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-10-02": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-10-20": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-11-08": {
+   "timings": {
+    "NSE": [
+     "14:20",
+     "15:30"
+    ],
+    "BSE": [
+     "14:20",
+     "15:30"
+    ],
+    "NFO": [
+     "14:20",
+     "15:40"
+    ],
+    "BFO": [
+     "14:20",
+     "15:40"
+    ],
+    "CDS": [
+     "14:20",
+     "15:30"
+    ],
+    "BCD": [
+     "14:20",
+     "15:30"
+    ],
+    "MCX": [
+     "14:20",
+     "15:30"
+    ],
+    "NCO": [
+     "14:20",
+     "15:30"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "14:20",
+     "15:30"
+    ],
+    "BSE": [
+     "14:20",
+     "15:30"
+    ],
+    "NFO": [
+     "14:20",
+     "15:40"
+    ],
+    "BFO": [
+     "14:20",
+     "15:40"
+    ],
+    "MCX": [
+     "14:20",
+     "15:30"
+    ],
+    "BCD": [
+     "14:20",
+     "15:30"
+    ],
+    "CDS": [
+     "14:20",
+     "15:30"
+    ],
+    "NCO": [
+     "14:20",
+     "15:30"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2026-11-10": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-11-24": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2026-12-25": {
+   "timings": {},
+   "windows": {
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-01-01": {
+   "timings": {
+    "MCX": [
+     "09:00",
+     "17:00"
+    ],
+    "NCO": [
+     "09:00",
+     "17:00"
+    ],
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BCD": [
+     "09:00",
+     "17:00"
+    ],
+    "CDS": [
+     "09:00",
+     "17:00"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "17:00"
+    ],
+    "BCD": [
+     "09:00",
+     "17:00"
+    ],
+    "CDS": [
+     "09:00",
+     "17:00"
+    ],
+    "NCO": [
+     "09:00",
+     "17:00"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2027-01-26": {
+   "timings": {},
+   "windows": {
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS",
+    "NCO"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-02-19": {
+   "timings": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "BCD",
+    "CDS"
+   ],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2027-03-10": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-03-22": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-03-26": {
+   "timings": {},
+   "windows": {
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS",
+    "NCO"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-04-01": {
+   "timings": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "BCD",
+    "CDS"
+   ],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2027-04-07": {
+   "timings": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "BCD",
+    "CDS"
+   ],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2027-04-14": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-04-15": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-04-19": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-05-17": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-05-20": {
+   "timings": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "windows": {
+    "NSE": [
+     "09:15",
+     "15:30"
+    ],
+    "BSE": [
+     "09:15",
+     "15:30"
+    ],
+    "NFO": [
+     "09:15",
+     "15:45"
+    ],
+    "BFO": [
+     "09:15",
+     "15:45"
+    ],
+    "MCX": [
+     "09:00",
+     "23:55"
+    ],
+    "NCO": [
+     "09:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "BCD",
+    "CDS"
+   ],
+   "holiday": false,
+   "flow_trading_day": true
+  },
+  "2027-06-16": {
+   "timings": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ]
+   },
+   "windows": {
+    "MCX": [
+     "17:00",
+     "23:55"
+    ],
+    "NCO": [
+     "17:00",
+     "23:55"
+    ],
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "BCD",
+    "CDS"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  },
+  "2027-10-29": {
+   "timings": {},
+   "windows": {
+    "CRYPTO": [
+     "00:00",
+     "23:59"
+    ]
+   },
+   "holiday_for": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "MCX",
+    "BCD",
+    "CDS",
+    "NCO"
+   ],
+   "holiday": true,
+   "flow_trading_day": false
+  }
+ }
+}

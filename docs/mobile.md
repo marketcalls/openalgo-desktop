@@ -296,7 +296,7 @@ does, so the app's "turned off" button can open that path on Desktop too.
 
 ## 7. Chart sync (optional)
 
-OpenAlgo web's `/trading` saves its chart setup (studies and their settings,
+OpenAlgo web's `/charts` saves its chart setup (studies and their settings,
 chart settings, drawings, OpenScript studies) to the server, and a phone with
 the Charts permission reads it through `GET /chart-sync/api/state`,
 `/chart-sync/api/modules/<hash>` and `/chart-sync/api/instrument`. If Desktop

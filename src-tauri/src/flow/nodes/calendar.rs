@@ -5,14 +5,16 @@
 //!
 //! Holidays come from the desktop's market calendar (the data behind
 //! `/api/v1/market/holidays`), read once per year per run; an unreadable
-//! year degrades to weekends only, as on the web. Not exchange-aware: any
-//! trading holiday closes the day.
+//! year degrades to weekends only, as on the web. Not exchange-aware: a
+//! trading holiday closes the day when NSE is one of the exchanges it
+//! closes (openalgo#2968).
 //!
 //! One web defect is fixed (N-calendar-05): only a `SPECIAL_SESSION` entry
 //! is a special session and only a `TRADING_HOLIDAY` closes the market. The
-//! web also counted any entry without closed exchanges as a special session,
-//! so a settlement holiday falling on a Saturday read as a trading day.
+//! web also counts a settlement holiday as a special session, so one falling
+//! on a Saturday reads as a trading day there.
 
+use crate::db::sqlite::market_calendar::CASH_EXCHANGE;
 use crate::flow::contract::env::TradingCalendar;
 use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome};
 use crate::flow::contract::pyfmt;
@@ -96,7 +98,7 @@ impl<'a> TradingDays<'a> {
                 "SPECIAL_SESSION" => {
                     out.special.insert(day);
                 }
-                "TRADING_HOLIDAY" => {
+                "TRADING_HOLIDAY" if closes_nse(&entry) => {
                     out.closed.insert(day);
                 }
                 _ => {}
@@ -260,6 +262,13 @@ impl<'a> TradingDays<'a> {
             .map(|(k, v)| (k.to_string(), v))
             .collect()
     }
+}
+
+fn closes_nse(entry: &Value) -> bool {
+    entry
+        .get("closed_exchanges")
+        .and_then(Value::as_array)
+        .is_some_and(|closed| closed.iter().any(|e| e == CASH_EXCHANGE))
 }
 
 /// The first and last calendar day of the period holding `day`; weeks run

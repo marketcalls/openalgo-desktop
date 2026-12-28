@@ -969,7 +969,7 @@ mod tests {
         assert!(margin_asked(&mock));
     }
 
-    /// The `/trading` chart builds W and M from daily bars and asks for up
+    /// The `/charts` chart builds W and M from daily bars and asks for up
     /// to 2000 days of D a call (web openalgo#2384, 6c9d35b61; the change is
     /// the chart's alone). The window reaches the broker whole, in one call,
     /// and every daily bar comes back as the broker sent it, including one

@@ -277,7 +277,7 @@ describe('beforeBroker', () => {
     ]) {
       expect(beforeBroker(p), p).toBe(true)
     }
-    for (const p of ['/dashboard', '/scalping', '/positions', '/orderbook', '/trading']) {
+    for (const p of ['/dashboard', '/scalping', '/positions', '/orderbook', '/charts']) {
       expect(beforeBroker(p), p).toBe(false)
     }
   })
