@@ -384,7 +384,7 @@ async fn samco_app(carried: (u16, &str)) -> App {
 impl App {
     /// Close All's status and message, and the side and size of each order
     /// it sent.
-    async fn close_all(&self) -> (String, String, Vec<(String, String)>) {
+    async fn press_close_all(&self) -> (String, String, Vec<(String, String)>) {
         let v = self.page("/scalping/api/close_all", json!({})).await;
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let sent = self.fake.bodies_to(self.place);
@@ -406,7 +406,7 @@ async fn close_all_at_samco_closes_a_position_of_an_earlier_day() {
     let (_, book) = app.post("/api/v1/positionbook", json!({})).await;
     assert_eq!(book, json!({"status": "success", "data": []}));
     assert_eq!(app.fake.sent(NET), 0);
-    let (status, said, sent) = app.close_all().await;
+    let (status, said, sent) = app.press_close_all().await;
     assert_eq!(status, "success", "{said}");
     assert_eq!(said, "Closed 1 scalping position(s)");
     assert_eq!(sent, [("SELL".to_string(), "75".to_string())]);
@@ -435,7 +435,7 @@ async fn close_all_at_samco_says_when_an_earlier_days_positions_are_not_known() 
     ] {
         let app = samco_app(carried).await;
         app.fake.route("/order/orderBook", 200, orders);
-        let (status, said, sent) = app.close_all().await;
+        let (status, said, sent) = app.press_close_all().await;
         assert_eq!(status, "error", "{carried:?} {orders}: {said}");
         let named = said.contains(CALL) && said.contains("did not return");
         assert!(named, "{carried:?} {orders}: {said}");
@@ -453,14 +453,14 @@ async fn a_samco_position_traded_today_is_as_the_day_book_says() {
     let app = samco_app((200, &held)).await;
     let day = option_row("NRML", "BUY", 75);
     app.fake.route(DAY, 200, &day);
-    let (_, said, sent) = app.close_all().await;
+    let (_, said, sent) = app.press_close_all().await;
     assert_eq!(sent, [("SELL".to_string(), "75".to_string())], "{said}");
     app.shutdown().await;
 
     let app = samco_app((200, &held)).await;
     app.fake.route(DAY, 200, &option_row("NRML", "BUY", 0));
     let closed_none = ("success", "Closed 0 scalping position(s)", Vec::new());
-    let (status, said, sent) = app.close_all().await;
+    let (status, said, sent) = app.press_close_all().await;
     assert_eq!((&*status, &*said, sent), closed_none);
     app.shutdown().await;
 
@@ -469,7 +469,7 @@ async fn a_samco_position_traded_today_is_as_the_day_book_says() {
     let app = samco_app((200, shares)).await;
     let store = &app.ctx.scalping.store;
     store.track("SBIN", "NSE", "CNC", "live").unwrap();
-    let (status, said, sent) = app.close_all().await;
+    let (status, said, sent) = app.press_close_all().await;
     assert_eq!((&*status, &*said, sent), closed_none);
     app.shutdown().await;
 }
