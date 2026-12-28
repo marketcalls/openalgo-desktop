@@ -163,6 +163,51 @@ async fn a_rest_the_stop_protects_again_is_told() {
     assert_eq!(m.sent(), [-130], "as the message says");
 }
 
+/// Without a stop it is a Close that sends the rest, or does not any more.
+#[tokio::test]
+async fn a_rest_without_a_stop_is_told_as_what_a_close_sends() {
+    let m = monitor();
+    *m.gw.net.lock() = 260;
+    m.presses("SELL", 130, None).await;
+    m.clock.advance(chrono::Duration::seconds(11));
+    m.order_book(vec![]).await;
+    let said = m.heard(0, &[OPT, "A Close still sends the other 130"]);
+    assert_eq!(said, 1, "{:?}", m.alerts.lock());
+    *m.gw.net.lock() = 130;
+    for _ in 0..4 {
+        m.clock.advance(chrono::Duration::seconds(5));
+        // The page reads its list.
+        drop(m.mon.positions("live").await);
+        m.order_book(vec![]).await;
+    }
+    let words = [OPT, "SELL of 130", NOTHING_MORE, "a Close sends nothing"];
+    assert_eq!(m.heard(0, &words), 1, "{:?}", m.alerts.lock());
+}
+
+/// Bought from flat, and the answer to a Sell of a part is lost. The position
+/// book was read last before the Buy, so by it nothing is left for the stop.
+/// The stop reads it again when it is hit, and sends the rest: the trader is
+/// told that, not that nothing is sent, or they would sell it a second time.
+#[tokio::test]
+async fn the_hit_is_told_by_the_position_book_the_stop_has_just_read() {
+    let m = monitor();
+    *m.gw.net.lock() = 0;
+    m.presses("BUY", 130, Some("E1")).await;
+    m.save_stop().await;
+    m.presses("SELL", 65, None).await;
+    *m.gw.net.lock() = 130;
+    m.clock.advance(chrono::Duration::seconds(6));
+    let bought = order_row("E1", "BUY", 130, "complete");
+    m.order_book(vec![bought]).await;
+    m.price_after(0, 94.0).await;
+    assert_eq!(m.sent(), [-65], "the rest");
+    let words = [OPT, "stop was reached", "SELL of 65"];
+    let the_rest = "The stop still protects the other 65";
+    let said = m.heard(0, &[words[0], words[1], words[2], the_rest]);
+    assert_eq!(said, 1, "{:?}", m.alerts.lock());
+    assert_eq!(m.heard(0, &[NOTHING_MORE]), 0, "{:?}", m.alerts.lock());
+}
+
 /// A stop of a long is there while the position is short, and a Buy that may
 /// close a part of it rests: that stop sends nothing for a short, and no
 /// message leans on it.
