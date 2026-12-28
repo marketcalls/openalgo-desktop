@@ -119,10 +119,13 @@ options split included, stops at the first chunk whose answer was lost and
 reports the rest as not sent (the web keeps sending). An error the broker did
 state, and only its words or a 408 leave open that the chunk was placed
 (`UncertainOrder::stated_error`: "Something went wrong"), holds back nothing in
-`/api/v1` and the options orders, as up to 1.0.15; the reply still names that
-chunk to in-process callers. A Close on the scalping page stops after either,
-as the trader decides about the rest; a stop goes on with it, as each order is
-in the position's record (`scalping::monitor::sending`). The legs of a
+`/api/v1` and the options orders, as on the web; the reply still names that
+chunk to in-process callers. 1.0.15 still held the rest back after an EC code
+of IIFL Capital without an order number, and after Angel One's rate limit (429,
+or 403 "exceeding access rate"), which is a refusal now. A Close on the scalping
+page stops after either, as the trader decides about the rest; a stop goes on
+with it, as each order is in the position's record
+(`scalping::monitor::sending`). The legs of a
 multi-leg options order are independent orders, like a basket's: a lost leg
 holds back nothing, and the reply names it (PROD-TR-02). This is the web's
 behaviour and the maintainer's decision (2026-10-23): the desktop keeps

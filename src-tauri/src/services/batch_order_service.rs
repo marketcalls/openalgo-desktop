@@ -43,12 +43,12 @@ pub const SPLIT_PAUSE: Duration = Duration::from_millis(100);
 pub const SPLIT_HELD: &str = "Not sent: an earlier order of this split has no definite answer from the broker and may have been placed. Check the order book before sending the rest.";
 
 /// The rows of a split sent chunk by chunk, one row per chunk. A chunk whose
-/// answer was lost, or says nothing about the order, may have been placed, so
-/// nothing more is sent after it until the order book says (LOG-08 P1-5).
-/// Each held chunk still gets its row. An error the broker stated lets the
-/// rest go out, unclear or not, as up to 1.0.15
-/// (`UncertainOrder::stated_error`). The web never holds back. The exits of
-/// the scalping page do not split here (`scalping::monitor::sending`).
+/// answer was lost, came with a server error (5xx), or says nothing about the
+/// order, may have been placed, so nothing more is sent after it until the
+/// order book says (LOG-08 P1-5). Each held chunk still gets its row. Any
+/// other error the broker stated lets the rest go out, unclear or not, as on
+/// the web, which never holds back (`UncertainOrder::stated_error`). The exits
+/// of the scalping page do not split here (`scalping::monitor::sending`).
 pub(crate) struct SplitRows {
     chunks: usize,
     holding: bool,

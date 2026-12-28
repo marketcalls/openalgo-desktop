@@ -107,17 +107,25 @@ async fn a_close_stops_at_an_order_in_doubt_and_is_not_sent_again() {
     }
 }
 
-/// HDFC Sky's order book for the exit order X1, as the reconciler reads it.
-async fn hdfcsky_book(status: &str, now: chrono::DateTime<chrono::Utc>) -> BookSnapshot {
+/// An exit order of 65 at HDFC Sky: its number, contract, status and what
+/// has filled.
+type SkyRow<'a> = (&'a str, &'a str, &'a str, i64);
+
+/// HDFC Sky's order book, as the reconciler reads it.
+async fn hdfcsky_book(rows: &[SkyRow<'_>], now: chrono::DateTime<chrono::Utc>) -> BookSnapshot {
     let f = fake().await;
     let none = r#"{"status":"success","data":{"orders":[]}}"#;
     f.route("type=completed", 200, none);
-    let row = json!({
-        "oms_order_id": "X1", "order_status": status, "exchange": "NFO",
-        "trading_symbol": OPT, "order_side": "SELL", "order_type": "MARKET",
-        "product": "MIS", "quantity": 65, "filled_quantity": 0, "pending_quantity": 65,
-    });
-    let body = json!({"status": "success", "data": {"orders": [row]}});
+    let row = |(id, symbol, status, filled): &SkyRow| {
+        json!({
+            "oms_order_id": id, "order_status": status, "exchange": "NFO",
+            "trading_symbol": symbol, "order_side": "SELL", "order_type": "MARKET",
+            "product": "MIS", "quantity": 65, "filled_quantity": filled,
+            "pending_quantity": 65 - filled,
+        })
+    };
+    let rows: Vec<Value> = rows.iter().map(row).collect();
+    let body = json!({"status": "success", "data": {"orders": rows}});
     f.reply(200, &body.to_string());
     let b = HdfcSkyBroker::with_base_url(
         SymbolResolver::new(),
@@ -146,7 +154,7 @@ async fn an_exit_whose_change_or_cancel_was_refused_is_not_sent_again() {
         m.mon.wait_idle().await;
         assert_eq!(m.gw.placed.lock().len(), 1);
         for ltp in [93.0, 92.0] {
-            let book = hdfcsky_book(status, m.clock.now()).await;
+            let book = hdfcsky_book(&[("X1", OPT, status, 0)], m.clock.now()).await;
             m.mon.reconcile_book(RunMode::Live, &book).await;
             let a = m.mon.exit_attempt("live", OPT, "NFO", "MIS").unwrap();
             assert_eq!(a.children[0].state, ChildState::Working, "{status}");
@@ -300,6 +308,80 @@ async fn a_close_held_back_by_a_refused_cancel_says_what_to_do() {
     }
 }
 
+/// Two stops wait behind refused cancels at the same time. Each has an alert
+/// of its own on the Health page: with one between them, the stop named
+/// first waited without the trader being told. The end of one exit leaves the
+/// other's alert as it is.
+#[tokio::test]
+async fn two_exits_behind_refused_cancels_are_an_alert_each() {
+    const PUT: &str = "NIFTY06OCT2622000PE";
+    let h = H::new().await;
+    // Passes run by hand here.
+    h.ctx.reconciler.stop();
+    let (cookie, _) = session(&h);
+    let long = |call: i32| {
+        Some(Ok(vec![
+            pos(OPT, "NFO", "MIS", call),
+            pos(PUT, "NFO", "MIS", 65),
+        ]))
+    };
+    *h.mock.positions.lock() = long(65);
+    let owner = LiveOwner::of_session(&h.ctx);
+    let monitor = &h.ctx.scalping.monitor;
+    let mut exits = Vec::new();
+    for symbol in [OPT, PUT] {
+        let mut stop = leg("live");
+        stop.symbol = symbol.into();
+        stop.owner = owner.clone();
+        h.ctx.scalping.store.upsert_sl(&stop).unwrap();
+        monitor.sync().await;
+        monitor.process_tick(symbol, "NFO", 94.0).await;
+        monitor.wait_idle().await;
+        let exit = monitor.exit_attempt("live", symbol, "NFO", "MIS").unwrap();
+        exits.push(exit.children[0].order_id.clone().unwrap());
+    }
+    let pass = async |call_filled: i64| {
+        let refused = "CANCEL_REJECTED";
+        let rows = [
+            (&*exits[0], OPT, refused, call_filled),
+            (&*exits[1], PUT, refused, 0),
+        ];
+        let book = hdfcsky_book(&rows, h.clock.now()).await;
+        monitor
+            .reconcile_book(RunMode::Live, &book.with_session(owner.clone()))
+            .await;
+    };
+    // The open alerts that name the order `id`.
+    let naming = async |id: &str| {
+        let alerts = req(Method::GET, "/health/api/alerts", None, Some(&cookie), None);
+        let (_, open) = call(&h, alerts).await;
+        let order = format!("order {id} ");
+        let ours = |a: &&Value| a["message"].as_str().unwrap().contains(&order);
+        let open = open.as_array().unwrap().iter().filter(ours).cloned();
+        open.collect::<Vec<Value>>()
+    };
+
+    pass(0).await;
+    pass(0).await;
+    for (id, symbol) in exits.iter().zip([OPT, PUT]) {
+        let told = naming(id).await;
+        assert_eq!(told.len(), 1, "{symbol}, order {id}: {told:?}");
+        assert!(
+            told[0]["message"].as_str().unwrap().contains(symbol),
+            "{told:?}"
+        );
+        assert_eq!(told[0]["resolvable"], true, "the trader resolves it");
+    }
+    let put = naming(&exits[1]).await;
+
+    // The call's exit fills after all, and its stop is cleared.
+    *h.mock.positions.lock() = long(0);
+    pass(65).await;
+    assert_eq!(monitor.leg_count(), 1, "the put is still protected");
+    assert_eq!(naming(&exits[1]).await, put);
+    h.shutdown().await;
+}
+
 /// The order's own rejection still ends the exit, and the next breach sends
 /// it again. The trader is told of the rejection, not of a refused cancel.
 #[tokio::test]
@@ -309,7 +391,7 @@ async fn an_exit_the_broker_rejected_is_sent_again() {
     m.mon.sync().await;
     m.mon.process_tick(OPT, "NFO", 94.0).await;
     m.mon.wait_idle().await;
-    let book = hdfcsky_book("REJECTED", m.clock.now()).await;
+    let book = hdfcsky_book(&[("X1", OPT, "REJECTED", 0)], m.clock.now()).await;
     m.mon.reconcile_book(RunMode::Live, &book).await;
     m.clock.advance(chrono::Duration::seconds(4));
     m.mon.process_tick(OPT, "NFO", 93.0).await;

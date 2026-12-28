@@ -1,9 +1,9 @@
 //! What is done with the rest of a split after an order that the broker
 //! answered without making clear whether it took it. A split asked for through
 //! `/api/v1` (`splitorder`, and a `splitsize` on `optionsorder` or a leg of
-//! `optionsmultiorder`) stops only after an answer that was lost, as up to
-//! 1.0.15: after an error the broker did state, unclear as it is, the rest
-//! goes out (the web never stops). A Close on the scalping page stops there,
+//! `optionsmultiorder`) stops only after an answer that was lost: after an
+//! error the broker did state, unclear as it is, the rest goes out, as on
+//! the web, which never stops. A Close on the scalping page stops there,
 //! whatever the broker said (`scalping::answers`). Against the whole app at
 //! Angel One.
 
