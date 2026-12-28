@@ -402,7 +402,10 @@ impl RiskMonitor {
             ));
         }
         self.none_in_doubt(leg, net).await?;
-        let unshown = known.as_ref().map_or(0, |a| a.unshown(net, read_at));
+        // The trader knows of one that was not confirmed: it says nothing here.
+        let answered = |c: &ExitChild| c.state != ChildState::Unconfirmed;
+        let unshown = known.as_ref();
+        let unshown = unshown.map_or(0, |a| a.unshown(net, read_at, answered));
         let (quantity, anew) = match due(known.as_ref(), net, read_at) {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
@@ -531,7 +534,7 @@ fn held(
     pos: LegPosition,
     (blind, read_at): (bool, DateTime<Utc>),
 ) -> Result<i64, NotClosed> {
-    let unshown = || known.map_or(0, |a| a.unshown(0, read_at));
+    let unshown = || known.map_or(0, |a| a.unshown(0, read_at, |_| true));
     match pos {
         LegPosition::Net(n) if n != 0 => Ok(n),
         _ if known.is_some_and(ExitAttempt::working) => {

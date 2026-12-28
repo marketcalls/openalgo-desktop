@@ -621,6 +621,7 @@ async fn stop_loss_states_round_trip_with_validation() {
         let fields = row.as_object_mut().unwrap();
         assert!(fields.remove("watched").is_some());
         assert_eq!(fields.remove("last_price_at"), Some(Value::Null));
+        assert_eq!(fields.remove("waits_for"), Some(Value::Null));
     };
     let mut saved = b.clone();
     page_only(&mut saved["data"]);

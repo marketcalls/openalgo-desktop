@@ -133,10 +133,15 @@ impl RiskMonitor {
                 ..l
             }),
         };
+        let at_stake = stop.map(|(gen, _)| gen);
         let (now, saved) = self
             .update_attempt(&leg, None, |slot| {
                 // As it is now: another key may have been pressed meanwhile.
-                let goes_on = |a: &ExitAttempt| a.counts() && !a.of_another(&leg.owner);
+                // One whose own predefined stop is still there goes on too,
+                // though its orders came to nothing: that stop goes with it.
+                let brought = |a: &ExitAttempt| a.set.is_some_and(|set| at_stake == Some(set));
+                let goes_on =
+                    |a: &ExitAttempt| (a.counts() || brought(a)) && !a.of_another(&leg.owner);
                 if !slot.as_ref().is_some_and(goes_on) {
                     let held = held_before(held, stop, side);
                     *slot = Some(ExitAttempt::of_the_page(held, leg.owner.clone()));

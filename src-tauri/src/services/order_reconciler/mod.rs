@@ -65,6 +65,7 @@ mod session;
 
 pub use held::{held_message, refused_change_message, HeldOrder, STILL_ON_ITS_WAY};
 pub use matching::*;
+pub use seen::FirstSeen;
 
 /// How often open orders are checked against the broker's order book.
 pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
