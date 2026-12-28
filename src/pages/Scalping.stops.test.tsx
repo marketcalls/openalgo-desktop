@@ -298,7 +298,8 @@ describe('A carried position that the broker shows as CNC', () => {
     await openPage([held(75, { product: 'CNC' })])
     // One row, of the fills and the position together, with the stop's level.
     expect(await screen.findAllByRole('button', { name: 'Close' })).toHaveLength(1)
-    await userEvent.click(await screen.findByText('95.00'))
+    expect(await screen.findByText('95.00')).toBeInTheDocument()
+    await press('Edit')
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Qty').parentElement).toHaveTextContent('Qty75')
     await userEvent.keyboard('{Escape}')

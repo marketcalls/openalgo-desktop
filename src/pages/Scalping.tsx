@@ -537,25 +537,21 @@ export default function Scalping() {
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
-    () => new Set((trackedResp?.data ?? []).map((t) => `${t.exchange}:${t.symbol}:${t.product}`)),
+    () => new Set((trackedResp?.data ?? []).map((t) => slKey(t.symbol, t.exchange, t.product))),
     [trackedResp]
   )
   // Order Book / Trade Book scoped to the scalping list AND to today only.
   const scopedOrders = useMemo(
     () =>
       orders.filter(
-        (o) =>
-          isTodayTs(o.timestamp) &&
-          trackedKeys.has(`${o.exchange}:${o.symbol}:${(o.product || '').toUpperCase()}`)
+        (o) => isTodayTs(o.timestamp) && trackedKeys.has(slKey(o.symbol, o.exchange, o.product))
       ),
     [orders, trackedKeys]
   )
   const scopedTrades = useMemo(
     () =>
       trades.filter(
-        (t) =>
-          isTodayTs(t.timestamp) &&
-          trackedKeys.has(`${t.exchange}:${t.symbol}:${(t.product || '').toUpperCase()}`)
+        (t) => isTodayTs(t.timestamp) && trackedKeys.has(slKey(t.symbol, t.exchange, t.product))
       ),
     [trades, trackedKeys]
   )
@@ -767,9 +763,8 @@ export default function Scalping() {
   const slDialogPos = slDialogTarget
     ? positions.find(
         (p) =>
-          p.symbol === slDialogTarget.symbol &&
-          p.exchange === slDialogTarget.exchange &&
-          p.product === slDialogTarget.product
+          slKey(p.symbol, p.exchange, p.product) ===
+          slKey(slDialogTarget.symbol, slDialogTarget.exchange, slDialogTarget.product)
       )
     : undefined
   // A stop-loss is only meaningful for an actual open position — qty is 0 when
@@ -909,9 +904,7 @@ export default function Scalping() {
   const doCloseAll = useCallback(async () => {
     // Desktop (#253): what the terminal holds as the close is sent.
     const held = positions.filter(
-      (p) =>
-        p.quantity &&
-        trackedKeys.has(`${p.exchange}:${p.symbol}:${(p.product || '').toUpperCase()}`)
+      (p) => p.quantity && trackedKeys.has(slKey(p.symbol, p.exchange, p.product))
     )
     try {
       const res = await scalpingApi.closeAll(requestMode(appMode))

@@ -10,6 +10,7 @@
 //! two ([`due`]) until the book had time to catch up.
 
 use super::{Levels, BOOK_LAG_GRACE_MS};
+use crate::brokers::common::mapping::same_product;
 use crate::services::live_owner::LiveOwner;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -28,34 +29,36 @@ pub enum LegPosition {
     Unreadable,
 }
 
+fn word<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The net quantity of a position row.
+fn net_of(row: &Value) -> LegPosition {
+    let quantity = match row.get("quantity") {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    match quantity.filter(|q| q.is_finite()) {
+        Some(q) => LegPosition::Net(q as i64),
+        None => LegPosition::Unreadable,
+    }
+}
+
 /// One leg in a position book body.
 pub fn leg_position(book: &Value, symbol: &str, exchange: &str, product: &str) -> LegPosition {
-    let rows = book
-        .get("data")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for p in rows {
-        let field = |k: &str| {
-            p.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_ascii_uppercase()
-        };
-        if p.get("symbol").and_then(Value::as_str) == Some(symbol)
-            && field("exchange") == exchange.to_ascii_uppercase()
-            && field("product") == product.to_ascii_uppercase()
-        {
-            let q = match p.get("quantity") {
-                Some(Value::Number(n)) => n.as_f64(),
-                Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
-                _ => None,
-            };
-            return match q.filter(|q| q.is_finite()) {
-                Some(q) => LegPosition::Net(q as i64),
-                None => LegPosition::Unreadable,
-            };
-        }
+    let rows = book.get("data").and_then(Value::as_array);
+    let mine = rows.into_iter().flatten().filter(|p| {
+        word(p, "symbol") == symbol
+            && word(p, "exchange").eq_ignore_ascii_case(exchange)
+            && same_product(exchange, word(p, "product"), product)
+    });
+    let nets: Vec<LegPosition> = mine.map(net_of).collect();
+    // Beside a flat row, one that is not flat is the position.
+    let open = nets.iter().find(|net| **net != LegPosition::Net(0));
+    if let Some(net) = open.or(nets.first()) {
+        return *net;
     }
     let unread = book.get("unread").and_then(Value::as_array);
     let not_returned = |e: &Value| e.as_str().is_some_and(|e| e.eq_ignore_ascii_case(exchange));

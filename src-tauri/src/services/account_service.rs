@@ -10,6 +10,7 @@
 use super::core::{
     analyze_mode, analyzer_logged, broker_handle, float, round2, s, BrokerHandle, Reply, UNEXPECTED,
 };
+use crate::brokers::common::mapping::same_product;
 use crate::brokers::common::order_poll;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade, Traded};
@@ -578,7 +579,11 @@ pub async fn open_position(ctx: &AppState, req: &Value) -> Reply {
         Ok(rows) => {
             let q = rows
                 .iter()
-                .find(|p| p.symbol == symbol && p.exchange == exchange && p.product == product)
+                .find(|p| {
+                    p.symbol == symbol
+                        && p.exchange == exchange
+                        && same_product(&exchange, &p.product, &product)
+                })
                 .map(|p| p.quantity)
                 .unwrap_or(0);
             Reply::ok(json!({"quantity": q, "status": "success"}))

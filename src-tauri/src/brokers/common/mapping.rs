@@ -137,6 +137,28 @@ oa_enum!(
     }
 );
 
+/// The one word for the product of a position, whatever its broker calls it.
+/// A derivative that is carried is NRML; a broker may have one word for all
+/// that is carried (Nubra takes NRML and shows CNC on every exchange). On NSE
+/// and BSE a CNC row is shares that are owned, and on CRYPTO a coin: there the
+/// two stay apart. MIS is never the carried one.
+pub fn position_product<'a>(exchange: &str, product: &'a str) -> &'a str {
+    let on = |e: Exchange| exchange.trim().eq_ignore_ascii_case(e.as_str());
+    let owned = on(Exchange::Nse) || on(Exchange::Bse) || on(Exchange::Crypto);
+    let told = product.trim();
+    if !owned && told.eq_ignore_ascii_case(Product::Cnc.as_str()) {
+        Product::Nrml.as_str()
+    } else {
+        told
+    }
+}
+
+/// Whether two product words name the same position of a contract on
+/// `exchange` ([`position_product`]).
+pub fn same_product(exchange: &str, a: &str, b: &str) -> bool {
+    position_product(exchange, a).eq_ignore_ascii_case(position_product(exchange, b))
+}
+
 oa_enum!(
     /// OpenAlgo price types.
     PriceType, "pricetype", {
@@ -259,6 +281,25 @@ mod tests {
         let p: Product = serde_json::from_str("\"NRML\"").unwrap();
         assert_eq!(p, Product::Nrml);
         assert!(serde_json::from_str::<Product>("\"BO\"").is_err());
+    }
+
+    /// Off NSE and BSE a carried position is one position under both words;
+    /// shares and coins that are owned, and an intraday position, are not it.
+    #[test]
+    fn a_carried_derivative_has_one_product_word() {
+        for exchange in ["NFO", "BFO", "MCX", "CDS", "BCD", "NCO", "nfo "] {
+            assert_eq!(position_product(exchange, "CNC"), "NRML", "{exchange}");
+            assert!(same_product(exchange, "NRML", " cnc"), "{exchange}");
+            for carried in ["NRML", "CNC"] {
+                assert!(!same_product(exchange, "MIS", carried), "{exchange}");
+            }
+            assert!(!same_product(exchange, "", "NRML"), "{exchange}");
+        }
+        for exchange in ["NSE", "BSE", "CRYPTO"] {
+            assert_eq!(position_product(exchange, "CNC"), "CNC", "{exchange}");
+            assert!(!same_product(exchange, "NRML", "CNC"), "{exchange}");
+            assert!(same_product(exchange, "CNC", "cnc"), "{exchange}");
+        }
     }
 
     #[test]

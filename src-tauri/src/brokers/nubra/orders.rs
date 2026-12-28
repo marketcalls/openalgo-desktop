@@ -8,7 +8,7 @@
 use super::mapping;
 use super::{refused, NubraBroker};
 use crate::brokers::common::book_read::{self, Book};
-use crate::brokers::common::mapping::{Exchange, PriceType, Product};
+use crate::brokers::common::mapping::{same_product, Exchange, PriceType, Product};
 use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
@@ -245,7 +245,10 @@ pub async fn get_open_position(
         let (s, e) = mapping::resolve_position(symbols, &p);
         let prod =
             mapping::product_from(p.get("deliveryType").and_then(Value::as_str).unwrap_or(""));
-        if s == symbol && e == exchange.as_str() && prod == product.as_str() {
+        // The web compares the words, and so finds no NRML position: Nubra's
+        // own word for it is CNC.
+        let same = same_product(exchange.as_str(), &prod, product.as_str());
+        if s == symbol && e == exchange.as_str() && same {
             return Ok(mapping::position_net_qty(&p));
         }
     }

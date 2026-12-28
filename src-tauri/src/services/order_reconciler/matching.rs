@@ -6,6 +6,7 @@ use super::{
     Absence, BookSnapshot, HeldOrder, ABSENT_READS, ABSENT_SPAN_SECS, LIVE_RELEASE_SECS,
     TIMESTAMP_SLACK_SECS,
 };
+use crate::brokers::common::mapping::same_product;
 use crate::brokers::common::outcome::compare::{row_time, same_shape, Shape};
 use crate::brokers::types::{Standing, TiedBy};
 use crate::services::tools_service::CRYPTO;
@@ -130,14 +131,6 @@ pub(super) fn names_another(
 pub(super) fn in_units_everywhere(exchange: &str) -> bool {
     let units = ["NSE", "BSE", "NFO", "BFO"];
     units.iter().any(|e| same(exchange, e))
-}
-
-/// Whether two products are the same. A broker may have one word for a
-/// derivative position that is carried: Nubra takes NRML and answers CNC.
-fn same_product(exchange: &str, a: &str, b: &str) -> bool {
-    let carried = |p: &str| same(p, "NRML") || same(p, "CNC");
-    let shares = same(exchange, "NSE") || same(exchange, "BSE");
-    same(a, b) || !shares && carried(a) && carried(b)
 }
 
 /// Whether a row has the order's symbol, exchange, side, quantity, product

@@ -16,6 +16,7 @@ use super::{
     ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
     POSITION_REREADS, POSITION_REREAD_MS,
 };
+use crate::brokers::common::mapping::position_product;
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{
     mode_word, repeat_refusal, way_out, ORDERS_UNREAD, REMOVE_IT_FIRST,
@@ -248,7 +249,8 @@ fn refused<T>(status: u16, why: impl Into<String>) -> Result<T, NotClosed> {
 }
 
 impl RiskMonitor {
-    /// The leg an exit from the page is for. A Live one goes through the
+    /// The leg an exit from the page is for, by the one word for its product:
+    /// a page may name it as the broker does. A Live one goes through the
     /// session signed in now.
     pub fn exit_leg(&self, mode: &str, symbol: &str, exchange: &str, product: &str) -> ExitLeg {
         let live = mode == MODE_LIVE;
@@ -257,7 +259,7 @@ impl RiskMonitor {
         ExitLeg {
             symbol: symbol.to_string(),
             exchange: exchange.to_string(),
-            product: product.to_string(),
+            product: position_product(exchange, product).to_string(),
             mode: mode.to_string(),
             owner,
         }

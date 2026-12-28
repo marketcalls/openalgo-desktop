@@ -5,7 +5,7 @@
 //! other test crates through the `test-support` feature.
 
 use super::common::history::SessionReader;
-use super::common::mapping::{Exchange, Product};
+use super::common::mapping::{same_product, Exchange, Product};
 use super::common::outcome;
 use super::common::session_refusal;
 use super::common::streaming::{
@@ -648,7 +648,7 @@ impl Broker for MockBroker {
             .find(|p| {
                 p.symbol == symbol
                     && p.exchange == exchange.as_str()
-                    && p.product == product.as_str()
+                    && same_product(exchange.as_str(), &p.product, product.as_str())
             })
             .map(|p| i64::from(p.quantity))
             .unwrap_or(0))

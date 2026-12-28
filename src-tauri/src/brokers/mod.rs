@@ -59,7 +59,7 @@ pub mod zerodha;
 
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
-use common::mapping::{Exchange, OrderStatus, PriceType, Product};
+use common::mapping::{position_product, same_product, Exchange, OrderStatus, PriceType, Product};
 use common::streaming::{BrokerFeed, OrderFeed};
 use common::symbols::SymbolResolver;
 use std::collections::HashMap;
@@ -341,6 +341,7 @@ pub trait Broker: Send + Sync {
     /// order or a close holds it from reading the position until its order
     /// is placed, so two that name one position differently must share it.
     fn position_key(&self, symbol: &str, exchange: Exchange, product: Product) -> String {
+        let product = position_product(exchange.as_str(), product.as_str());
         format!("{}:{}:{}", exchange, symbol, product)
     }
 
@@ -359,7 +360,7 @@ pub trait Broker: Send + Sync {
             .find(|p| {
                 p.symbol == symbol
                     && p.exchange == exchange.as_str()
-                    && p.product == product.as_str()
+                    && same_product(exchange.as_str(), &p.product, product.as_str())
             })
             .map(|p| i64::from(p.quantity))
             .unwrap_or(0))

@@ -14,6 +14,7 @@
 
 use super::services::RunnerServices;
 use super::store::{holdings, Holding, OrderRow};
+use crate::brokers::common::mapping::same_product;
 use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{Book, RunMode};
 use serde_json::{json, Value};
@@ -306,7 +307,7 @@ pub fn destination_net(
                 && contract
                     .product
                     .as_ref()
-                    .is_none_or(|p| text(&r["product"]).eq_ignore_ascii_case(p))
+                    .is_none_or(|p| same_product(exchange, &text(&r["product"]), p))
         },
         &mut net,
     )?;

@@ -17,6 +17,7 @@
  */
 import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
+import { positionProduct } from '@/lib/positionProduct'
 import { followStoredMode, modeRefusal, requestMode } from '@/lib/scalpingMode'
 import { isBookOf } from '@/lib/trading/bookMode'
 import type { AppMode } from '@/stores/themeStore'
@@ -75,8 +76,9 @@ export type StopToSave = Omit<SLState, TrailLevel | 'watched' | 'waitsFor' | 'ex
 
 // Keyed by exchange:symbol:product to match the DB uniqueness
 // (database/scalping_db.py UniqueConstraint) and avoid MIS/NRML collisions.
+// Desktop: by the one word for the product, as a broker's row may have another.
 export function slKey(symbol: string, exchange: string, product: string): string {
-  return `${exchange}:${symbol}:${product}`
+  return `${exchange}:${symbol}:${positionProduct(exchange, product)}`
 }
 
 // Find the active SL for a specific leg + product (matches the DB scoping, so an

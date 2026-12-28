@@ -43,6 +43,7 @@
 //! never applies one session's facts after another began. Owners are held
 //! weakly. Every per-order map is pruned to the orders still unconfirmed.
 
+use crate::brokers::common::mapping::same_product;
 use crate::clock::Clock;
 use crate::events::{Event, EventBus, Lane, Subscriber, Topic};
 use crate::strategy::dispatch::{BookOrder, OrderGateway, RunMode};
@@ -125,6 +126,11 @@ fn slot(mode: RunMode) -> usize {
 
 const MODES: [RunMode; 2] = [RunMode::Live, RunMode::Sandbox];
 
+/// Where a Live position book, inside the app, lists the exchanges of its rows
+/// in contracts that the contract list does not have; empty for a row whose
+/// exchange is not known either.
+pub const UNLISTED: &str = "unlisted";
+
 /// The trade book and positions of one destination, read at most once per
 /// pass and only when a Live absence needs corroborating (P0-3).
 #[derive(Debug, Clone, Default)]
@@ -134,15 +140,17 @@ pub struct Corroboration {
     pub trades: Vec<Value>,
     /// Position book rows (`symbol`, `exchange`, `product`, `quantity`).
     pub positions: Vec<Value>,
-    /// Exchanges whose positions the broker did not return.
+    /// Exchanges whose positions the broker did not return, or with one in a
+    /// contract that the contract list does not have, which may be any of
+    /// that exchange. An empty one is every exchange.
     unread: Vec<String>,
     /// Exchanges whose trades it did not return.
     trades_unread: Vec<String>,
 }
 
-/// The exchanges that `book` says were not returned.
-fn unread_of(book: &Value) -> Vec<String> {
-    let unread = book.get("unread").and_then(Value::as_array);
+/// The exchanges that `book` lists under `key`.
+fn exchanges_of(book: &Value, key: &str) -> Vec<String> {
+    let unread = book.get(key).and_then(Value::as_array);
     let unread = unread.into_iter().flatten().filter_map(Value::as_str);
     unread.map(str::to_string).collect()
 }
@@ -185,17 +193,21 @@ impl Corroboration {
         Self {
             trades: envelope_rows(trades, "trades"),
             positions: envelope_rows(positions, "positions"),
-            unread: unread_of(positions),
-            trades_unread: unread_of(trades),
+            unread: ["unread", UNLISTED]
+                .iter()
+                .flat_map(|key| exchanges_of(positions, key))
+                .collect(),
+            trades_unread: exchanges_of(trades, "unread"),
         }
     }
 
     /// The net position on this instrument (product when given, and when the
     /// venue's books tell it), or `None` when a matching row's quantity
-    /// cannot be read, or its exchange's positions were not returned.
+    /// cannot be read, its exchange's positions were not returned, or one of
+    /// them is in a contract that nobody knows.
     pub fn net(&self, symbol: &str, exchange: &str, product: Option<&str>) -> Option<i64> {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-        if leaves_out(&self.unread, exchange) {
+        if leaves_out(&self.unread, exchange) || leaves_out(&self.unread, "") {
             return None;
         }
         let mut net = 0i64;
@@ -208,7 +220,7 @@ impl Corroboration {
                 .filter(|_| matching::product_told(exchange));
             if let Some(want) = told {
                 let have = text_of(p, "product");
-                if !have.is_empty() && !same(&have, want) {
+                if !have.is_empty() && !same_product(exchange, &have, want) {
                     continue;
                 }
             }
@@ -1844,6 +1856,21 @@ mod tests {
         assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), Some(75));
         assert_eq!(c.net("NIFTY24500CE", "NFO", Some("MIS")), Some(10));
         assert_eq!(c.net("SBIN", "NSE", Some("NRML")), Some(0));
+    }
+
+    /// A position in a contract that nobody knows may be this one, so the net
+    /// of its exchange is not known; without an exchange, that of none is.
+    #[test]
+    fn an_unlisted_position_leaves_the_net_unknown() {
+        let net = |unlisted: Value, exchange: &str| {
+            let positions = json!({"data": [], "unlisted": unlisted});
+            let c = Corroboration::from_books(&json!({}), &positions);
+            c.net("NIFTY24500CE", exchange, Some("NRML"))
+        };
+        assert_eq!(net(json!(["NFO"]), "NFO"), None);
+        assert_eq!(net(json!(["NFO"]), "MCX"), Some(0));
+        assert_eq!(net(json!([""]), "MCX"), None);
+        assert_eq!(net(json!([]), "NFO"), Some(0));
     }
 
     /// An accepted order the order book no longer shows, long enough and with
