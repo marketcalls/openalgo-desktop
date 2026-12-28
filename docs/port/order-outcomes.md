@@ -382,10 +382,14 @@ monitor (`scalping/monitor`):
   without an answer is never settled like this. Otherwise the trader is told once
   per order.
 - **The predefined levels travel with the order** and stay on it in the record
-  until one rule has decided them (`monitor/predefined.rs`, `verdict`): the stop
+  until its last order has ended (`monitor/predefined.rs`, `verdict`): the stop
   is set for a side that is proven to be held, by the order's own fill or by the
-  position book, and at once only from a proven flat position. An order that only
-  takes from the position sets nothing. A stop the trader saved meanwhile for the
+  position book, and at once only from a proven flat position. The position book
+  proves it only with a position that neither what was held before nor another
+  order explains, as it can be from before the order. The latest order on the side
+  that is held has its stop in force: when an order still open turns the position
+  back, that order's own stop is set. An order that only takes from the position
+  sets nothing. A stop the trader saved meanwhile for the
   same side stays.
 - **An order without a definite answer** holds the position: a Close is refused
   until the order book settles it, and the trader is told after 10 seconds
@@ -400,7 +404,8 @@ monitor (`scalping/monitor`):
 - **The record ends** when the position book shows what the orders left, or 45
   seconds after the last of them ended, when the book can be read then. After
   fills on both sides only the 45 seconds end it: a book from before them can show
-  the same quantity by chance, and then another on its way there. It never
+  the same quantity by chance, and then another on its way there. The record then
+  outlives its stop, which goes at once when these orders left nothing. It never
   stays beside a stop as proof about a later position; only one whose orders took
   nothing does, so that a stale zero is not believed. A pass reads the position
   book once for all of them. A stop saved while an exit was on
