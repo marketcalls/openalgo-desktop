@@ -331,6 +331,50 @@ fn braces_that_hold_no_name_do_not_hide_what_is_beside_them() {
     found_at(json!({"body": text}), "body.a[0]", &s);
 }
 
+/// A value a placeholder is only a part of, such as `-{{qty}}`, is read like
+/// one it is the whole of.
+#[test]
+fn a_placeholder_with_more_beside_it_does_not_hide_the_json_around_it() {
+    let s = secret();
+    for value in [
+        "-{{qty}}",
+        "- {{qty}}",
+        "{{lots}}{{lot_size}}",
+        "{{lots}} * {{lot_size}}",
+        "{{}}",
+        "{{ltp}}5",
+        "1.05*{{ltp}}",
+        "({{high}} + {{low}}) / 2",
+    ] {
+        for (field, place, secret) in [
+            (r#""mpin": "1234""#.to_string(), "body.mpin", "1234"),
+            (r#""mpin": 1234"#.to_string(), "body.mpin", "1234"),
+            (
+                format!(r#""password": {{"value": "{}"}}"#, s),
+                "body.password.value",
+                s.as_str(),
+            ),
+            (
+                format!(r#""credentials": {{"user": "me", "word": "{}"}}"#, s),
+                "body.credentials.word",
+                s.as_str(),
+            ),
+        ] {
+            for text in [
+                format!("{{\"x\": {}, {}}}", value, field),
+                format!("{{{},\n \"x\":{}\n}}", field, value),
+            ] {
+                found_at(json!({"body": text}), place, secret);
+            }
+        }
+        let text = format!(
+            "{{\"qty\": {}, \"list\": [{}, 2], \"password\": {{\"value\": {{{{p}}}}}}}}",
+            value, value
+        );
+        left_alone(json!({"body": text}));
+    }
+}
+
 /// These names are a credential's whatever stands under them: no instrument
 /// is called an access token.
 #[test]

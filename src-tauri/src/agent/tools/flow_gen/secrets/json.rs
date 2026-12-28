@@ -8,13 +8,22 @@ use std::fmt;
 use std::sync::LazyLock;
 
 /// A quoted string of JSON, or doubled braces outside one, with whatever
-/// Flow looks up between them.
-static QUOTED_OR_PLACEHOLDER: Pattern =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*"|\{\{[^{}]+\}\}"#).ok());
+/// Flow looks up between them and the rest of the value they are part of:
+/// `-{{qty}}`, `{{lots}}{{lot_size}}`, `{{ltp}} * 1.05`.
+static QUOTED_OR_PLACEHOLDER: Pattern = LazyLock::new(|| {
+    Regex::new(
+        r#"(?x)
+        " (?: [^"\\] | \\. )* "
+      | [^",:{}\[\]]* (?: \{\{ [^{}]* \}\} [^",:{}\[\]]* )+
+        "#,
+    )
+    .ok()
+});
 
 /// `text` as JSON, or `None` when it is not an object or a list. A
 /// placeholder where a value would stand, as in `{"quantity": {{quantity}}}`,
-/// is read as text, so what stands between its braces is judged too. A
+/// is read as text with what is beside it, so what stands between its braces
+/// is judged too. A
 /// repeated key keeps every value it was given, as a list:
 /// `serde_json` alone keeps the last, and the text that is saved has them
 /// all.
@@ -27,7 +36,7 @@ pub fn read(text: &str) -> Option<Value> {
         .or_else(|| {
             whole(&replaced(&QUOTED_OR_PLACEHOLDER, text, |c| match &c[0] {
                 quoted if quoted.starts_with('"') => quoted.to_string(),
-                braces => Value::from(braces).to_string(),
+                value => Value::from(value.trim()).to_string(),
             }))
         })
         // A placeholder alone is no JSON.
