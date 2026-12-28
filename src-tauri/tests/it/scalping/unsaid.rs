@@ -73,6 +73,9 @@ async fn may_be_there(d: &Desk, sent: &Unconfirmed<'_>) -> (bool, bool) {
     )
 }
 
+/// A broker's row, of the contracts that it has.
+type Row = fn(&Desk) -> Value;
+
 /// `row` without its field `key`.
 fn without(row: &Value, key: &str) -> Value {
     let mut row = row.clone();
@@ -406,7 +409,6 @@ fn mstock_order(d: &Desk) -> Value {
 /// names another contract. A row that names one holds nothing.
 #[tokio::test]
 async fn a_contract_that_mstock_does_not_name_may_be_the_orders() {
-    type Row = fn(&Desk) -> Value;
     let trade = (MSTOCK_TRADES, mstock_trade as Row, "trade book shows");
     let order = (MSTOCK_ORDERS, mstock_order as Row, "order book shows");
     let mut held = Vec::new();
@@ -489,10 +491,9 @@ fn paytm_order(d: &Desk) -> Value {
 /// name no other contract: neither the order nor its trade.
 #[tokio::test]
 async fn a_contract_that_paytm_does_not_name_may_be_the_orders() {
-    let unknown = |d: &Desk| with(&paytm_order(d), "security_id", json!("99999999"));
-    let untyped = |d: &Desk| without(&without(&paytm_order(d), "instrument"), "segment");
-    let cases: [(&str, &dyn Fn(&Desk) -> Value); 2] =
-        [("no such number", &unknown), ("no instrument", &untyped)];
+    let unknown: Row = |d| with(&paytm_order(d), "security_id", json!("99999999"));
+    let untyped: Row = |d| without(&without(&paytm_order(d), "instrument"), "segment");
+    let cases = [("no such number", unknown), ("no instrument", untyped)];
     let mut held = Vec::new();
     for (case, row) in cases {
         let d = at_paytm().await;
