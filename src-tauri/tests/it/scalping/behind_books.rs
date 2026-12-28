@@ -391,6 +391,54 @@ async fn close_all_says_what_the_book_does_not_show_yet() {
     assert!(why(&b).contains("65 more"), "{b}");
 }
 
+/// Finding 3 of 29 December: the position book did not answer in time before the
+/// Sell key's order, so what was held before it is not known, and for half a
+/// minute an exit counts that sale off what the book shows once more. 130 are
+/// held and 65 are sent: no way to close says that the position is closed. Half
+/// a minute later the rest goes.
+#[tokio::test]
+async fn a_close_says_what_it_held_back_for_an_order_the_book_may_not_show() {
+    for way in ["F6", "Close", "Positions"] {
+        let p = holding(195).await;
+        p.lists(&[OPT], "live");
+        let slow = p.hold_positions();
+        p.order("SELL", 65).await;
+        slow.release.notify_one();
+        let record =
+            p.h.ctx
+                .scalping
+                .monitor
+                .exit_attempt("live", OPT, "NFO", "MIS");
+        assert!(record.is_some_and(|a| a.net0_unknown), "not known before");
+        let sold = ("MOCK-1", "SELL", 65, DONE);
+        p.holds(&[(OPT, 130)]);
+        p.pass(4, &[sold]).await;
+        let presses = |quantity| {
+            let contract = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
+            let p = &p;
+            async move {
+                match way {
+                    "F6" => p.close_all().await.1,
+                    "Close" => p.close(OPT, quantity).await.1,
+                    _ => p.post("/close_position", contract).await.1,
+                }
+            }
+        };
+        let b = presses(130).await;
+        assert_eq!(p.sold(OPT), 130, "{way}: {b}");
+        assert_eq!(b["status"], "error", "{way}: {b}");
+        for part in ["65 was sent", "65 more may still be open"] {
+            assert!(why(&b).contains(part), "{way}: {b}");
+        }
+        p.holds(&[(OPT, 65)]);
+        p.pass(1, &[sold, ("MOCK-2", "SELL", 65, DONE)]).await;
+        p.h.clock.advance(chrono::Duration::seconds(31));
+        let b = presses(65).await;
+        assert_eq!(b["status"], "success", "{way}: {b}");
+        assert_eq!(p.sold(OPT), 195, "{way}");
+    }
+}
+
 /// A note of 28 December: the position has turned, and the row the trader sets
 /// a stop on is from before. That stop is for a side that is not held any
 /// more, so it does not take the place of the right one.
