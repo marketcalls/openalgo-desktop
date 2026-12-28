@@ -17,11 +17,13 @@
 //! from the paired owner run on a worker task owned by the same run.
 //!
 //! Both tasks are `tasks`; this module keeps the service that owns them.
+//! Messages about a scalping stop wait for the connection in `stop_notices`.
 
 pub mod commands;
 pub mod db;
 pub mod http;
 pub mod page;
+mod stop_notices;
 pub mod store;
 mod tasks;
 #[cfg(test)]
@@ -375,6 +377,7 @@ pub struct WhatsAppService {
     settings: RwLock<ConnSettings>,
     /// Clients built so far (pairing and bot), for tests.
     builds: AtomicU64,
+    stop_notices: stop_notices::StopNotices,
     /// The device, when a test plays it.
     #[cfg(test)]
     pub(crate) phone: RwLock<Option<Arc<testkit::Phone>>>,
@@ -397,6 +400,7 @@ impl WhatsAppService {
             client: RwLock::new(None),
             settings: RwLock::new(ConnSettings::default()),
             builds: AtomicU64::new(0),
+            stop_notices: stop_notices::StopNotices::default(),
             #[cfg(test)]
             phone: RwLock::new(None),
         }
@@ -424,6 +428,18 @@ impl WhatsAppService {
             t.pair.as_ref().map(Run::alive).unwrap_or(false),
             t.bot.as_ref().map(Run::alive).unwrap_or(false),
         )
+    }
+
+    /// Whether WhatsApp is connected and signed in now. `is_ready` is true
+    /// already while a started bot is still connecting.
+    fn connected(&self) -> bool {
+        #[cfg(test)]
+        if let Some(phone) = &*self.phone.read() {
+            return phone.answers();
+        }
+        let client = self.client.read();
+        let live = |c: &Arc<Client>| c.is_connected() && c.is_logged_in();
+        self.is_running() && client.as_ref().is_some_and(live)
     }
 
     /// Web `is_ready`: paired and connected.
@@ -844,18 +860,31 @@ impl WhatsAppService {
             alerts::is_analyze(meta),
             &alerts::local_time(ctx),
         );
-        self.send_notice(ctx, &message).await;
+        let text = render_whatsapp(&message);
+        for to in Self::alert_recipients(ctx) {
+            self.send_alert(ctx, &to, &text).await;
+        }
     }
 
-    /// An alert to those an order alert goes to.
-    pub async fn send_notice(&self, ctx: &AppState, message: &AlertMessage) {
-        let Some(username) = crate::messaging::account_username(ctx) else {
-            return;
-        };
+    /// An alert about a scalping stop, to those an order alert goes to: it
+    /// waits for WhatsApp to connect, and the caller does not wait for it.
+    pub fn send_stop_notice(&self, ctx: &Arc<AppState>, message: &AlertMessage) {
         let text = render_whatsapp(message);
+        for to in Self::alert_recipients(ctx) {
+            self.stop_notices.send(ctx, to, text.clone());
+        }
+    }
+
+    /// Who the trader's alerts go to, one send each: the paired owner (no
+    /// address: the device itself), and a linked user.
+    fn alert_recipients(ctx: &AppState) -> Vec<Vec<String>> {
+        let mut recipients = Vec::new();
+        let Some(username) = crate::messaging::account_username(ctx) else {
+            return recipients;
+        };
         let cfg = Self::config(ctx);
         if cfg.is_paired && cfg.owner_username.as_deref() == Some(username.as_str()) {
-            self.send_alert(ctx, &[], &text).await;
+            recipients.push(Vec::new());
         }
         let linked = ctx
             .sqlite
@@ -864,8 +893,9 @@ impl WhatsAppService {
             .ok()
             .flatten();
         if let Some(u) = linked.filter(|u| u.notifications_enabled) {
-            self.send_alert(ctx, &[u.whatsapp_jid], &text).await;
+            recipients.push(vec![u.whatsapp_jid]);
         }
+        recipients
     }
 
     /// Fan a message out to linked users (web `send_broadcast_alert`):
