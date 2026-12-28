@@ -16,7 +16,7 @@
 //! from here, so that the trader can mark it once the order book is back.
 
 use super::reconcile::exit_unconfirmed;
-use super::telling::{begins, late, named, notice, subject, taker, Alert};
+use super::telling::{begins, late, named, notice, resting_reason, subject, taker, Alert};
 use super::{
     child_key, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Inner, LegPosition,
     RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
@@ -165,7 +165,8 @@ impl Inner {
     }
 
     /// The first order that holds a Close and the stop back because the order
-    /// book has not been read for a while: told once per order. `net`: the
+    /// book has not been read for a while: told once per order, and once more
+    /// when the trader has bought again since (`resting_reason`). `net`: the
     /// position the position book shows.
     pub(super) fn blind_rests(
         &self,
@@ -185,13 +186,17 @@ impl Inner {
         let side = self.shown_side(key, &e.attempt, net);
         let resting = || e.attempt.taking(side).filter(holds_up);
         let first = resting().next()?;
-        let id = first.order_id.as_deref().unwrap_or_default();
         let open: i64 = resting().map(ExitChild::open_qty).sum();
+        let beside = match self.of_the_rest(key, side).as_str() {
+            "" => "No Close and no stop sends anything beside it.".to_string(),
+            rest => format!("That part is not sent again.{}", rest),
+        };
         let message = format!(
-            "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. No Close and no stop sends anything beside it. {}",
-            subject(key, first.by), taker(key), named(resting()), open, what_to_check(key)
+            "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. {} {}",
+            subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
         );
-        Some((key.to_string(), format!("resting {}", id), message))
+        let reason = resting_reason(&e.attempt, side, first);
+        Some((key.to_string(), reason, message))
     }
 }
 

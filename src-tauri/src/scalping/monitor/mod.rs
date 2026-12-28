@@ -859,10 +859,13 @@ impl RiskMonitor {
             for (key, gen, sl, reason) in breached {
                 alerts.extend(inner.close_unanswered(&key, &sl, now));
                 alerts.extend(inner.page_order_unanswered(&key, now));
-                alerts.extend(inner.exit_rests(&key, &sl, now));
                 alerts.extend(self.held_back(inner, &key, &sl));
-                if let Some(claim) = self.claim_breach(inner, &key, &sl, now) {
-                    exits.push((claim, gen, sl, reason));
+                match self.claim_breach(inner, &key, &sl, now) {
+                    Some(claim) => exits.push((claim, gen, sl, reason)),
+                    None if inner.inflight.contains_key(&key) => {}
+                    // By the position book as it was read last. An exit that
+                    // is decided now says so itself, once it has read it.
+                    None => alerts.extend(inner.exit_rests(&key, &sl, now)),
                 }
             }
         }

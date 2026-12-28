@@ -139,7 +139,8 @@ impl Inner {
     /// The stop is hit and an order that takes from its position, placed a
     /// while ago, has not filled: no second one is sent beside it, and the
     /// trader is told once per order (a market order can rest as a limit
-    /// order at some brokers).
+    /// order at some brokers), and once more when they have bought again
+    /// since: it may hold another position up now.
     pub(super) fn exit_rests(&self, key: &str, sl: &SlState, now: DateTime<Utc>) -> Option<Alert> {
         let a = &self
             .attempts
@@ -153,7 +154,7 @@ impl Inner {
             taking.filter(move |c| open(c) && late(c, now))
         };
         let first = resting().next()?;
-        let reason = format!("resting {}", first.order_id.as_deref()?);
+        let reason = resting_reason(a, protected_side(sl), first);
         if self.raised(key, &reason) {
             return None;
         }
@@ -205,10 +206,14 @@ impl Inner {
         let blind = self.is_blind(mode_of(key));
         let mut waiting = self.page_unanswered(key, a);
         let (akey, c, takes) = waiting.find(|(_, c, takes)| late(c, now) && (*takes || blind))?;
-        let what = if takes {
-            "It may have closed the position, so no Close and no stop sends anything beside it."
-        } else {
-            "It may have opened a position, and no stop-loss is set for that until the order is found."
+        let rest = self.of_the_rest(key, self.held_side(key, a));
+        let what = match (takes, rest.as_str()) {
+            (false, _) => "It may have opened a position, and no stop-loss is set for that until the order is found.".to_string(),
+            (true, "") => "It may have closed the position, so no Close and no stop sends anything beside it.".to_string(),
+            (true, rest) => format!(
+                "It may have closed {} of the position, so that part is not sent again.{}",
+                c.open_qty(), rest
+            ),
         };
         let message = format!(
             "{}: no answer from {} yet for {}. {} {}",
@@ -280,11 +285,20 @@ impl Inner {
             "Check the order book. If the order is not there, mark it as not placed on the Health page and the stop protects all of the position again."
         };
         let message = format!(
-            "{}: the stop was reached, but {} has not confirmed {}, so that quantity is not sent again. {}",
-            subject(key, SentBy::Stop), taker(key), order_words(c), next
+            "{}: the stop was reached, but {} has not confirmed {}, so that quantity is not sent again.{} {}",
+            subject(key, SentBy::Stop), taker(key), order_words(c), self.of_the_rest(key, self.held_side(key, a)), next
         );
         Some((key.to_string(), format!("page_hit {}", akey), message))
     }
+}
+
+/// The reason of the alerts about the order `c` that holds back what is sent
+/// for a position on `side`. The page's orders for that side so far are in it:
+/// after another one the trader is told once more, as the first alert may have
+/// come while nothing was held.
+pub(super) fn resting_reason(a: &ExitAttempt, side: i64, c: &ExitChild) -> String {
+    let id = c.order_id.as_deref().unwrap_or_default();
+    format!("resting {} {}", id, a.entries(side))
 }
 
 /// The mode of the leg `key`.
@@ -314,7 +328,8 @@ pub(super) fn waiting_part(
     if waiting <= 0 {
         return None;
     }
-    let added = net.abs() - a.most(net.signum());
+    // Without the position before the orders nobody can say what was added.
+    let added = a.expected().map_or(0, |_| net.abs() - a.most(net.signum()));
     let ended = a.settled_at.filter(|_| a.ended());
     let what = if added > 0 {
         format!(

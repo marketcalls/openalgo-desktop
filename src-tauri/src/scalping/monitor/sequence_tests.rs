@@ -491,16 +491,17 @@ impl Play {
         let alerts = [
             self.inner.close_unanswered(&self.key, &sl, now),
             self.inner.page_order_unanswered(&self.key, now),
-            self.inner.exit_rests(&self.key, &sl, now),
         ];
         self.hears(alerts.into_iter().flatten());
         if self.inner.tries_now(&self.key, &sl, now) {
-            self.decides(gen);
+            return self.decides(gen, &sl);
         }
+        let rests = self.inner.exit_rests(&self.key, &sl, now);
+        self.hears(rests);
     }
 
     /// `RiskMonitor::decide_exit`.
-    fn decides(&mut self, gen: Gen) {
+    fn decides(&mut self, gen: Gen, sl: &SlState) {
         let (now, known) = (self.now(), self.record().cloned());
         let known = known.as_ref();
         let pos = self.reads();
@@ -539,7 +540,10 @@ impl Play {
                 self.exits += 1;
                 self.sells(SentBy::Stop, net, (quantity, anew), fate);
             }
-            Due::Covered => {}
+            Due::Covered => {
+                let rests = self.inner.exit_rests(&self.key, sl, now);
+                self.hears(rests);
+            }
             Due::Flat => self.clears(gen),
         }
     }

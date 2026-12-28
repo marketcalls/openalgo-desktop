@@ -8,6 +8,7 @@
 //! the trader is told who is at work, and nothing is sent.
 
 use super::blind::may_have_filled;
+use super::exits::protected_side;
 use super::sending::{Halt, Sending, Sent};
 use super::telling::Alert;
 use super::{
@@ -130,15 +131,40 @@ impl Inner {
             .retain(|_, at| (now - *at).num_milliseconds() < ROW_OLD_MS);
     }
 
-    /// Orders under way cover all of the position the stop `sl` protects, so
-    /// it sends nothing beside them.
+    /// The orders sent for the leg of the stop `sl`. Orders of another session
+    /// say nothing of its position. A stop saved before sessions were recorded
+    /// is any session's.
+    fn sent_for(&self, key: &str, sl: &SlState) -> Option<&LegExit> {
+        let own = |e: &&LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
+        self.attempts.get(key).filter(own)
+    }
+
+    /// Orders under way leave nothing of the position the stop `sl` protects,
+    /// by what is known of it now, so it sends nothing beside them.
     pub(super) fn covered(&self, key: &str, sl: &SlState) -> bool {
-        let short = sl.side.eq_ignore_ascii_case("SELL");
-        // Orders of another session cover nothing of this stop's position. A
-        // stop saved before sessions were recorded is any session's.
-        let own = |e: &LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
-        let sent = self.attempts.get(key);
-        sent.is_some_and(|e| own(e) && e.attempt.covers(short))
+        self.sent_for(key, sl).is_some_and(|e| {
+            let shown = self.reads.shown(&e.leg);
+            e.attempt.covers(protected_side(sl), shown)
+        })
+    }
+
+    /// The same whatever the position book shows, so it need not be asked.
+    fn covered_anyway(&self, key: &str, sl: &SlState) -> bool {
+        let sent = self.sent_for(key, sl).map(|e| &e.attempt);
+        sent.is_some_and(|a| a.expected().is_some() && a.covers(protected_side(sl), None))
+    }
+
+    /// What is said of the part of a position on `side` that the orders under
+    /// way leave; nothing when they leave none.
+    pub(super) fn of_the_rest(&self, key: &str, side: i64) -> String {
+        let free = |e: &LegExit| e.attempt.free(side, self.reads.shown(&e.leg));
+        match self.attempts.get(key).and_then(free) {
+            None | Some(0) => String::new(),
+            Some(rest) if self.states.contains_key(key) => {
+                format!(" The stop still protects the other {}.", rest)
+            }
+            Some(rest) => format!(" A Close still sends the other {}.", rest),
+        }
     }
 
     /// A stop was hit while the broker has not confirmed the Close of its
@@ -157,8 +183,8 @@ impl Inner {
             return None;
         }
         let message = format!(
-            "Scalping stop for {} {}: the stop was reached, but the broker has not confirmed your Close of {}, so that quantity is not sent again. Check the order book at the broker. If the Close is not there, mark it as not placed on the Health page and the stop protects all of the position again.",
-            sl.symbol, sl.exchange, close.qty
+            "Scalping stop for {} {}: the stop was reached, but the broker has not confirmed your Close of {}, so that quantity is not sent again.{} Check the order book at the broker. If the Close is not there, mark it as not placed on the Health page and the stop protects all of the position again.",
+            sl.symbol, sl.exchange, close.qty, self.of_the_rest(key, protected_side(sl))
         );
         Some((
             key.to_string(),
@@ -173,7 +199,7 @@ impl Inner {
         let gen = (sl.id, sl.version);
         let tries = !self.inflight.contains_key(key)
             && !self.broken.contains(key)
-            && !self.covered(key, sl)
+            && !self.covered_anyway(key, sl)
             && self.may_try(key, gen, now);
         if tries {
             self.begin_try(key, gen, now);

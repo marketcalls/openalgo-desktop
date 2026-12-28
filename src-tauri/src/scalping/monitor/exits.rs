@@ -95,13 +95,16 @@ impl Inner {
     /// never touched, nor the stop while an order on it may still fill, the
     /// page's own included, or one filled so lately that the position book may
     /// not show it yet. The orders go with the stop, unless the position book
-    /// may yet show a position they have closed: a Close would sell it again.
+    /// may yet show a position they have closed, which a Close would sell
+    /// again, or does not show yet what they left: the next order would begin
+    /// on a position that is not there.
     pub(super) fn lets_go(&self, key: &str, gen: Gen, now: DateTime<Utc>) -> Option<bool> {
         let stop = self.states.get(key).filter(|l| l.gen == gen)?;
         let side = protected_side(&stop.sl);
         let sent = self.attempts.get(key).map(|e| &e.attempt);
         let goes = !sent.is_some_and(|a| !a.ended() || a.unseen(side, now));
-        goes.then(|| sent.is_some_and(|a| may_turn_back(a, now)))
+        let unseen_yet = |a: &ExitAttempt| a.expected() != Some(0) && !a.had_time(now);
+        goes.then(|| sent.is_some_and(|a| may_turn_back(a, now) || unseen_yet(a)))
     }
 }
 
@@ -411,6 +414,8 @@ impl RiskMonitor {
             Due::Covered => {
                 // What covers it may have ended: ask the order book now.
                 self.ask_for_a_pass();
+                let rests = self.inner.lock().exit_rests(key, sl, read_at);
+                self.raise(rests);
                 return Err(ExitOutcome::Waiting);
             }
             Due::Flat => return Err(ExitOutcome::Flat),
