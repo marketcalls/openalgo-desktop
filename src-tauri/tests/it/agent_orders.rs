@@ -1267,6 +1267,41 @@ async fn a_position_the_agent_closes_ends_the_workflows_share() {
     h.shutdown().await;
 }
 
+/// The same in analyzer mode, where the sandbox reports its own fills.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sandbox_position_the_agent_closes_ends_the_workflows_share() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(true);
+    let mut entry = h.with_key(buy("SBIN"));
+    entry["strategy"] = json!("RSI");
+    entry["pricetype"] = json!("MARKET");
+    let (s, v) = h.post("/api/v1/placeorder", entry).await;
+    assert_eq!(s.as_u16(), 200, "{}", v);
+    let held_now = || {
+        let sandbox = openalgo_desktop_lib::strategy::RunMode::Sandbox;
+        let (legs, _) = h.ctx.strategy.book.counted_legs(sandbox, None).unwrap();
+        let held = legs.into_iter().filter(|leg| leg.quantity != 0.0);
+        held.map(|leg| (leg.strategy, leg.quantity))
+            .collect::<Vec<_>>()
+    };
+    let becomes = async |wanted: Vec<(String, f64)>| {
+        for _ in 0..200 {
+            if held_now() == wanted {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{:?} never became {:?}", held_now(), wanted);
+    };
+    becomes(vec![("RSI".to_string(), 1.0)]).await;
+    let out = call(&run(&h, "close"), "close_position", close_sbin()).await;
+    assert_eq!(out["ok"], true, "{}", out);
+    becomes(Vec::new()).await;
+    assert_eq!(placed(&h), 0, "nothing went to the broker");
+    h.shutdown().await;
+}
+
 /// In Semi-Auto the close waits in the Action Center and is still a close
 /// when the trader approves it there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

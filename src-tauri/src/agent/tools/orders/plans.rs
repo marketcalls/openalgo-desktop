@@ -40,7 +40,8 @@ pub(super) enum Dispatch {
         payload: Map<String, Value>,
     },
     /// Square one position off: read the held quantity, then a smart order
-    /// to a target of zero (the platform's own square-off).
+    /// to a target of zero (the platform's own square-off), which ends what
+    /// each strategy holds of it.
     SquareOff {
         symbol: String,
         exchange: String,
@@ -528,10 +529,7 @@ pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
                 ("trigger_price", json!(0.0)),
                 ("disclosed_quantity", json!(0)),
             ]);
-            Sent::of(
-                ctx.api_post("placesmartorder", order, DISPATCH_TIMEOUT)
-                    .await,
-            )
+            Sent::of(ctx.api_square_off(order, DISPATCH_TIMEOUT).await)
         }
     }
 }
