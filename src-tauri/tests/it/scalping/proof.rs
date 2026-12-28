@@ -212,7 +212,8 @@ async fn a_part_that_is_known_does_not_keep_the_trader_from_marking_it() {
         p.h.ctx.reconciler.pass().await;
         let part = ("MOCK-1", "T1", "SELL", 65);
         let more = ("MOCK-1", "T2", "SELL", 65);
-        p.trades(if went_on { &[part, more] } else { &[part] });
+        let fills = if went_on { vec![part, more] } else { vec![part] };
+        p.trades(&fills);
         p.holds(&[(OPT, if went_on { 0 } else { 65 })]);
         p.passes_for(30, &[]).await;
         let marked = p.marks_the_held_one().await;
