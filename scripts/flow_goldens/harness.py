@@ -400,10 +400,25 @@ def _install_service_fakes() -> None:
         STATE["feed"].append({"op": "strategy_book", "strategy": strategy})
         return [copy.deepcopy(leg) for leg in book if not strategy or leg.get("strategy") == strategy]
 
+    # From web 7ac002ca3 on the book keeps Live and Sandbox apart: a leg
+    # counts in the mode it names, and in both when it names none or is
+    # undecided.
+    def get_counted_legs(mode, user_id=None, strategy=None):
+        legs = [
+            leg
+            for leg in get_strategy_legs(user_id, strategy)
+            if leg.get("mode", mode) in (mode, "undecided")
+        ]
+        undecided = sum(leg.pop("mode", mode) == "undecided" for leg in legs)
+        return legs, undecided
+
     _mod(
         "database.strategy_book_db",
         StrategyBookUnavailable=StrategyBookUnavailable,
         get_strategy_legs=get_strategy_legs,
+        get_counted_legs=get_counted_legs,
+        LIVE="live",
+        SANDBOX="sandbox",
     )
 
     # Feed (the subscribe and unsubscribe nodes): the session, the broker

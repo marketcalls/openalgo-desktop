@@ -119,7 +119,7 @@ async fn the_node_reports_and_refuses_as_the_web() {
     assert_eq!(v["total"], 175.0);
     assert_eq!(
         logs(&ctx)[0].1,
-        "Strategy P&L [Gap fade]: realized=50.0 unrealized=125.0 total=175.0 openQty=10.0"
+        "Strategy P&L [Gap fade, Live]: realized=50.0 unrealized=125.0 total=175.0 openQty=10.0"
     );
     assert_eq!(ctx.vars.get("pnl"), Some(v));
 

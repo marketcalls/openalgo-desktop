@@ -9,7 +9,7 @@
 
 use super::db::OrderRow;
 use super::types::{float, money, OrderStatus};
-use crate::events::{Event, EventBus, GttKind, Mode, OrderMeta, OrderUpdate};
+use crate::events::{ClosingOrder, Event, EventBus, GttKind, Mode, OrderMeta, OrderUpdate};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -128,6 +128,23 @@ pub fn fill_events(order: &OrderRow, tradeid: &str, price: Decimal) -> [Event; 2
         ..OrderUpdate::default()
     });
     [filled, update]
+}
+
+/// The orders that close a whole position carry this name.
+pub(crate) const SQUARE_OFF: &str = "AUTO_SQUARE_OFF";
+
+/// `position.closing` for a square-off order, which no caller names.
+pub fn squared_off(order: &OrderRow) -> Event {
+    Event::PositionClosing {
+        mode: Mode::Analyze,
+        symbol: order.symbol.clone(),
+        exchange: order.exchange.clone(),
+        product: order.product.as_str().to_string(),
+        orders: vec![ClosingOrder {
+            orderid: order.orderid.clone(),
+            quantity: order.quantity as f64,
+        }],
+    }
 }
 
 /// `sandbox.auto_squareoff` after a sweep changed something.

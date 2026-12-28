@@ -547,6 +547,18 @@ fn search_and_orders() -> Vec<RouteSpec> {
             User,
             orders::close_all_positions
         ),
+        r!(
+            GET,
+            "/positions/strategies",
+            User,
+            orders::position_strategies
+        ),
+        r!(
+            POST,
+            "/positions/strategies/undecided",
+            User,
+            orders::settle_undecided_positions
+        ),
         r!(POST, "/cancel_all_orders", User, orders::cancel_all_orders),
         r!(POST, "/cancel_order", User, orders::cancel_order),
         r!(GET, "/order_prices", User, orders::order_prices),

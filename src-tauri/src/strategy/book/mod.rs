@@ -11,25 +11,56 @@
 //!   quantity and notional are watermarked per order, so duplicates and
 //!   partials are exact).
 //!
+//! **Live and Sandbox are two books.** Every row carries the mode its order
+//! was sent in, and every read names one: a strategy tried in the sandbox
+//! and then run Live under the same name would otherwise answer one figure
+//! mixed from both, and an exit would act on it with real money. An order is
+//! known by its id and its mode together, because a sandbox id has the form
+//! some brokers use. A leg from before the two were kept apart may be
+//! undecided (`undecided`).
+//!
+//! **A leg ends with its position.** An intraday leg is flat from the next
+//! exchange day on, delivery shares are holdings from then on (`figures`),
+//! and an order that closes a whole position ends what every leg held in it
+//! (`closes`).
+//!
 //! A fill that beats its tag (a sandbox MARKET order fills before
 //! `order.placed` is published) is buffered and drained when the tag lands;
 //! buffered fills expire after 10 minutes and tags after 30 days, so neither
 //! table grows without bound. Tagging and booking share one lock, so the two
 //! orderings are the only possible ones and both are handled.
+//!
+//! OpenAlgo Desktop has one trader, so the web's filters by owner are not
+//! here: every row is theirs, whichever name it was stored under.
 
+mod closes;
+mod figures;
+mod read;
+mod rows;
 mod schema;
+mod sorting;
 mod subscriber;
+mod undecided;
 
-pub use schema::migrate;
-pub use subscriber::register;
+#[cfg(test)]
+mod tests;
 
+pub use figures::{nearer_to_zero, net_fill, new_part, position_contract, total, without_speck};
+pub use read::{OpenBook, StrategyLeg, UnfilledOrder};
+pub use schema::{migrate, migrate_modes};
+pub use sorting::sort_undecided;
+pub use subscriber::{register, SCALPING_EXIT};
+
+use super::dispatch::RunMode;
 use crate::db::sqlite::symbol_renames::{rename_rows, RenameTally, SavedNames, SymbolRename};
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
-use chrono::{DateTime, Utc};
+use crate::events::ClosingOrder;
+use chrono::{DateTime, Duration, Utc};
+use closes::CloseFill;
+use figures::{Contract, Figures, Today};
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use serde_json::{json, Value};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::sync::Arc;
 
 pub const TAG_RETENTION_DAYS: i64 = 30;
@@ -45,59 +76,54 @@ pub struct StrategyBook {
     lock: Mutex<()>,
 }
 
-/// An order's strategy tag: its row id, user, strategy, symbol, exchange,
-/// product, and the quantity and notional already booked.
-type Tag = (i64, String, String, String, String, String, f64, f64);
-
-fn order_tag(conn: &Connection, orderid: &str) -> rusqlite::Result<Option<Tag>> {
-    conn.query_row(
-        "SELECT id, user_id, strategy, symbol, exchange, product, applied_quantity, \
-         applied_notional FROM strategy_order_tags WHERE orderid = ?1",
-        [orderid],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-                r.get(7)?,
-            ))
-        },
-    )
-    .optional()
+/// An order as the book remembers it.
+#[derive(Debug, Clone, Copy)]
+pub struct BookOrder<'a> {
+    pub orderid: &'a str,
+    /// The mode it was sent in.
+    pub mode: RunMode,
+    pub user_id: &'a str,
+    pub strategy: &'a str,
+    pub symbol: &'a str,
+    pub exchange: &'a str,
+    pub product: &'a str,
 }
 
-/// A fill netted into a leg's (quantity, average, realized, today's
-/// realized): adding averages in, reducing realizes against the average,
-/// and a reversal starts the new side at the fill price.
-fn net_fill(
-    (mut qty, mut avg, mut realized, mut today_realized): (f64, f64, f64, f64),
-    signed: f64,
-    price: f64,
-) -> (f64, f64, f64, f64) {
-    if qty == 0.0 || (qty > 0.0) == (signed > 0.0) {
-        let total = qty.abs() + signed.abs();
-        avg = (avg * qty.abs() + price * signed.abs()) / total;
-        qty += signed;
-    } else {
-        let closing = signed.abs().min(qty.abs());
-        let direction = if qty > 0.0 { 1.0 } else { -1.0 };
-        let r = closing * (price - avg) * direction;
-        realized += r;
-        today_realized += r;
-        let remaining = signed.abs() - closing;
-        qty += signed;
-        if qty.abs() < 1e-9 {
-            qty = 0.0;
-            avg = 0.0;
-        } else if remaining > 0.0 {
-            avg = price;
-        }
-    }
-    (qty, avg, realized, today_realized)
+/// A close of the whole position in a contract, sent as one order or in
+/// parts.
+#[derive(Debug, Clone, Copy)]
+pub struct BookClose<'a> {
+    pub mode: RunMode,
+    /// The name its orders carry.
+    pub placed_by: &'a str,
+    pub symbol: &'a str,
+    pub exchange: &'a str,
+    pub product: &'a str,
+    pub orders: &'a [ClosingOrder],
+}
+
+/// A fill as an order update reports it: cumulative, so it may be reported
+/// again.
+#[derive(Debug, Clone, Copy)]
+pub struct BookFill<'a> {
+    pub orderid: &'a str,
+    pub mode: RunMode,
+    pub filled_quantity: f64,
+    pub average_price: f64,
+    pub action: &'a str,
+    /// Whether it leaves nothing of the order open. It matters for an order
+    /// that closes a whole position.
+    pub completes_order: bool,
+}
+
+/// What booking a fill did to its strategy's leg.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Booked {
+    pub strategy: String,
+    pub symbol: String,
+    pub quantity: f64,
+    pub average_price: f64,
+    pub today_realized_pnl: f64,
 }
 
 impl StrategyBook {
@@ -118,8 +144,22 @@ impl StrategyBook {
         self.clock.now()
     }
 
-    fn session_date(&self) -> String {
-        super::session::session_day(self.now(), self.session.0, self.session.1).to_string()
+    fn today(&self) -> Today {
+        Today::at(self.now(), self.session)
+    }
+
+    fn stamp(&self) -> String {
+        super::store::ts(self.now())
+    }
+
+    /// One change of the book: under its lock, in one transaction.
+    fn write<T>(&self, change: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let _g = self.lock.lock();
+        let mut conn = self.db.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let done = change(&tx)?;
+        tx.commit()?;
+        Ok(done)
     }
 
     /// Move legs and order tags saved under a symbol the master renamed
@@ -128,13 +168,11 @@ impl StrategyBook {
     /// one beside it. One transaction under the book's lock: a fill is
     /// booked wholly before the move or after it.
     pub(crate) fn rename_symbols(&self, renames: &[SymbolRename]) -> Result<RenameTally> {
-        let _g = self.lock.lock();
-        let mut conn = self.db.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut tally = rename_rows(&tx, "strategy_positions", renames)?;
-        tally.add(rename_rows(&tx, "strategy_order_tags", renames)?);
-        tx.commit()?;
-        Ok(tally)
+        self.write(|tx| {
+            let mut tally = rename_rows(tx, "strategy_positions", renames)?;
+            tally.add(rename_rows(tx, "strategy_order_tags", renames)?);
+            Ok(tally)
+        })
     }
 
     /// The names AliceBlue's master gave BSE contracts that legs and order
@@ -151,221 +189,252 @@ impl StrategyBook {
 
     /// Drop tags past retention and buffered fills past their TTL.
     pub fn prune(&self) -> Result<()> {
-        let conn = self.db.conn()?;
-        let tags = super::store::ts(self.now() - chrono::Duration::days(TAG_RETENTION_DAYS));
-        let fills =
-            super::store::ts(self.now() - chrono::Duration::minutes(PENDING_FILL_TTL_MINUTES));
-        conn.execute(
-            "DELETE FROM strategy_order_tags WHERE created_at < ?1",
-            [tags],
-        )?;
+        let tags = super::store::ts(self.now() - Duration::days(TAG_RETENTION_DAYS));
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM strategy_order_tags WHERE created_at < ?1",
+                [tags],
+            )?;
+            self.prune_pending_fills(tx)
+        })
+    }
+
+    /// Drop buffered fills whose tag never arrived: ordinary orders placed
+    /// outside any strategy.
+    fn prune_pending_fills(&self, conn: &Connection) -> Result<()> {
+        let expired = self.now() - Duration::minutes(PENDING_FILL_TTL_MINUTES);
         conn.execute(
             "DELETE FROM strategy_pending_fills WHERE created_at < ?1",
-            [fills],
+            [super::store::ts(expired)],
         )?;
         Ok(())
     }
 
     /// Remember which strategy placed an order (ignores duplicates), then
     /// apply any fills that arrived before the tag.
-    pub fn record_order_tag(
-        &self,
-        orderid: &str,
-        user_id: &str,
-        strategy: &str,
-        symbol: &str,
-        exchange: &str,
-        product: &str,
-    ) -> Result<bool> {
-        if orderid.is_empty() || strategy.is_empty() {
+    pub fn record_order(&self, order: &BookOrder) -> Result<bool> {
+        if order.orderid.is_empty() || order.strategy.is_empty() {
             return Ok(false);
         }
         let _g = self.lock.lock();
         let mut conn = self.db.conn()?;
-        conn.execute(
-            "INSERT OR IGNORE INTO strategy_order_tags (orderid, user_id, strategy, symbol, \
-             exchange, product, applied_quantity, applied_notional, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7)",
-            params![
-                orderid,
-                user_id,
-                strategy,
-                symbol,
-                exchange,
-                product,
-                super::store::ts(self.now())
-            ],
-        )?;
-        let pending: Vec<(i64, f64, f64, String)> = {
-            let mut stmt = conn.prepare(
-                "SELECT id, filled_quantity, average_price, action FROM strategy_pending_fills \
-                 WHERE orderid = ?1 ORDER BY id",
-            )?;
-            let rows = stmt
-                .query_map([orderid], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        for (id, qty, price, action) in pending {
-            // The position, its watermark and the buffered row move together
-            // (DB-02): a failure or crash part-way leaves all three as they
-            // were, so the next drain books the fill once, never twice.
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            self.apply_fill_locked(&tx, orderid, qty, price, &action)?;
-            tx.execute("DELETE FROM strategy_pending_fills WHERE id = ?1", [id])?;
-            tx.commit()?;
+        rows::insert_tag(&conn, order, None, &self.stamp())?;
+        self.drain_pending_fills(&mut conn, order.orderid, order.mode)?;
+        Ok(true)
+    }
+
+    /// Remember the orders of a close (ignores duplicates). Each ends its
+    /// share of what the legs in that contract and mode hold now, once it has
+    /// filled completely: all of it, when the close is one order.
+    ///
+    /// Refused when any part of the contract is not known, because the legs
+    /// it ended could then be another position's.
+    pub fn record_close(&self, close: &BookClose) -> Result<bool> {
+        if close.symbol.is_empty() || close.exchange.is_empty() || close.product.is_empty() {
+            tracing::warn!(
+                "Strategy book: a close order does not name its position (symbol={:?} exchange={:?} product={:?}), so it ends no leg",
+                close.symbol,
+                close.exchange,
+                close.product
+            );
+            return Ok(false);
+        }
+        let _g = self.lock.lock();
+        let mut conn = self.db.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = self.stamp();
+        let contract = position_contract(close.symbol, close.exchange, close.product, close.mode);
+        let held = closes::held_in(&tx, &contract, close.mode, &self.today(), &now)?;
+        let shares = closes::shares(&held, close.orders);
+        let sent = close.orders.iter().zip(&shares);
+        for (order, share) in sent.filter(|(order, _)| !order.orderid.is_empty()) {
+            let tag = BookOrder {
+                orderid: &order.orderid,
+                mode: close.mode,
+                user_id: "",
+                strategy: close.placed_by,
+                symbol: close.symbol,
+                exchange: close.exchange,
+                product: close.product,
+            };
+            rows::insert_tag(&tx, &tag, Some(share), &now)?;
+        }
+        tx.commit()?;
+        for order in close.orders {
+            self.drain_pending_fills(&mut conn, &order.orderid, close.mode)?;
         }
         Ok(true)
     }
 
-    /// Book the unseen portion of a fill. `None` when the order is unknown
-    /// (buffered) or the fill adds nothing new.
-    pub fn apply_fill(
+    /// Apply the fills that arrived before this order's tag.
+    fn drain_pending_fills(
         &self,
+        conn: &mut Connection,
         orderid: &str,
-        filled_quantity: f64,
-        average_price: f64,
-        action: &str,
-    ) -> Result<Option<Value>> {
-        let _g = self.lock.lock();
-        let mut conn = self.db.conn()?;
+        mode: RunMode,
+    ) -> Result<()> {
+        type Buffered = (i64, f64, f64, String, bool);
+        let pending: Vec<Buffered> = conn
+            .prepare(
+                "SELECT id, filled_quantity, average_price, action, completes_order \
+                 FROM strategy_pending_fills WHERE orderid = ?1 AND mode = ?2 ORDER BY id",
+            )?
+            .query_map([orderid, mode.as_str()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, filled_quantity, average_price, action, completes_order) in pending {
+            // The position, its watermark and the buffered row move together
+            // (DB-02): a failure or crash part-way leaves all three as they
+            // were, so the next drain books the fill once, never twice.
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let fill = BookFill {
+                orderid,
+                mode,
+                filled_quantity,
+                average_price,
+                action: &action,
+                completes_order,
+            };
+            self.apply_fill_locked(&tx, &fill)?;
+            tx.execute("DELETE FROM strategy_pending_fills WHERE id = ?1", [id])?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Book the unseen portion of a fill. `None` when the order is unknown
+    /// (buffered), closes a position, or the fill adds nothing new.
+    pub fn apply_fill(&self, fill: &BookFill) -> Result<Option<Booked>> {
         // One transaction for the position and the watermark (DB-02): the
         // process lock orders callers, but only the transaction keeps a crash
         // between the two writes from booking the same fill again on replay.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let booked =
-            self.apply_fill_locked(&tx, orderid, filled_quantity, average_price, action)?;
-        tx.commit()?;
-        Ok(booked)
+        self.write(|tx| self.apply_fill_locked(tx, fill))
     }
 
-    /// Fold one fill. Callers run it inside a transaction: the position
-    /// upsert and the watermark update below must commit together.
-    fn apply_fill_locked(
-        &self,
-        conn: &Connection,
-        orderid: &str,
-        filled_quantity: f64,
-        average_price: f64,
-        action: &str,
-    ) -> Result<Option<Value>> {
-        let tag = order_tag(conn, orderid)?;
-        let Some((tag_id, user, strategy, symbol, exchange, product, applied_q, applied_n)) = tag
-        else {
-            if !orderid.is_empty() {
-                conn.execute(
-                    "INSERT INTO strategy_pending_fills (orderid, filled_quantity, average_price, \
-                     action, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        orderid,
-                        filled_quantity.abs(),
-                        average_price,
-                        action,
-                        super::store::ts(self.now())
-                    ],
-                )?;
-            }
+    /// Fold one fill. Callers run it inside a transaction: the position and
+    /// the watermark below must commit together.
+    fn apply_fill_locked(&self, conn: &Connection, fill: &BookFill) -> Result<Option<Booked>> {
+        let Some(tag) = rows::order_tag(conn, fill.orderid, fill.mode)? else {
+            self.buffer_fill(conn, fill)?;
             return Ok(None);
         };
-        let filled = filled_quantity.abs();
-        let delta = filled - applied_q;
+        let filled = fill.filled_quantity.abs();
+        let buys = fill.action.eq_ignore_ascii_case("BUY");
+        if tag.closes_position {
+            let part = CloseFill {
+                filled,
+                price: fill.average_price,
+                buys,
+                completes: fill.completes_order,
+            };
+            closes::end_legs(conn, &tag, part, fill.mode, &self.today(), &self.stamp())?;
+            return Ok(None);
+        }
+        let delta = filled - tag.applied_quantity;
         if delta <= 0.0 {
             return Ok(None);
         }
         // `average_price` is cumulative: price the delta from the change in
         // notional, or partials at different levels corrupt the cost basis.
-        let cumulative_notional = filled * average_price;
-        let price = (cumulative_notional - applied_n) / delta;
-        let signed = if action.eq_ignore_ascii_case("BUY") {
-            delta
-        } else {
-            -delta
-        };
-        let today = self.session_date();
-        let leg: Option<(f64, f64, f64, f64, Option<String>)> = conn
-            .query_row(
-                "SELECT quantity, average_price, realized_pnl, today_realized_pnl, trade_date \
-                 FROM strategy_positions WHERE user_id = ?1 AND strategy = ?2 AND symbol = ?3 \
-                 AND exchange = ?4 AND product = ?5",
-                params![user, strategy, symbol, exchange, product],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .optional()?;
-        let (mut qty, mut avg, mut realized, mut today_realized, trade_date) =
-            leg.unwrap_or((0.0, 0.0, 0.0, 0.0, Some(today.clone())));
-        if trade_date.as_deref() != Some(today.as_str()) {
-            today_realized = 0.0;
-        }
-        (qty, avg, realized, today_realized) =
-            net_fill((qty, avg, realized, today_realized), signed, price);
+        let cumulative_notional = filled * fill.average_price;
+        let price = (cumulative_notional - tag.applied_notional) / delta;
+        let signed = if buys { delta } else { -delta };
+        let figures = self.book_into_leg(conn, &tag.contract, fill.mode, signed, price)?;
         conn.execute(
-            "INSERT INTO strategy_positions (user_id, strategy, symbol, exchange, product, \
-             quantity, average_price, realized_pnl, today_realized_pnl, trade_date, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
-             ON CONFLICT(user_id, strategy, symbol, exchange, product) DO UPDATE SET \
-             quantity = excluded.quantity, average_price = excluded.average_price, \
-             realized_pnl = excluded.realized_pnl, today_realized_pnl = excluded.today_realized_pnl, \
-             trade_date = excluded.trade_date, updated_at = excluded.updated_at",
-            params![
-                user,
-                strategy,
-                symbol,
-                exchange,
-                product,
-                qty,
-                avg,
-                realized,
-                today_realized,
-                today,
-                super::store::ts(self.now())
-            ],
+            "UPDATE strategy_order_tags SET mode = ?2, applied_quantity = ?3, \
+             applied_notional = ?4 WHERE id = ?1",
+            params![tag.id, fill.mode.as_str(), filled, cumulative_notional],
         )?;
-        conn.execute(
-            "UPDATE strategy_order_tags SET applied_quantity = ?1, applied_notional = ?2 WHERE id = ?3",
-            params![filled, cumulative_notional, tag_id],
-        )?;
-        let r4 = |v: f64| (v * 10000.0).round() / 10000.0;
-        Ok(Some(json!({
-            "strategy": strategy, "symbol": symbol, "exchange": exchange, "product": product,
-            "quantity": r4(qty), "average_price": r4(avg), "realized_pnl": r4(realized),
-            "today_realized_pnl": r4(today_realized), "booked_quantity": r4(delta),
-        })))
+        Ok(Some(Booked {
+            strategy: tag.contract.strategy,
+            symbol: tag.contract.symbol,
+            quantity: figures.quantity,
+            average_price: figures.average_price,
+            today_realized_pnl: figures.today_realized_pnl,
+        }))
     }
 
-    /// Every tracked leg, optionally narrowed. `today_realized_pnl` reads 0
-    /// once the session date rolls over.
-    pub fn get_strategy_legs(
+    /// Net a trade into the strategy's own leg of the mode, and into what an
+    /// undecided leg of the contract has come to there.
+    fn book_into_leg(
         &self,
-        user_id: Option<&str>,
-        strategy: Option<&str>,
-    ) -> Result<Vec<Value>> {
-        let today = self.session_date();
-        let conn = self.db.conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT strategy, symbol, exchange, product, quantity, average_price, realized_pnl, \
-             today_realized_pnl, trade_date, updated_at FROM strategy_positions \
-             WHERE (?1 IS NULL OR user_id = ?1) AND (?2 IS NULL OR strategy = ?2) ORDER BY id",
+        conn: &Connection,
+        contract: &Contract,
+        mode: RunMode,
+        signed: f64,
+        price: f64,
+    ) -> Result<Figures> {
+        let (today, now) = (self.today(), self.stamp());
+        let mut own = None;
+        for mut leg in rows::legs_of(conn, contract, mode)? {
+            leg.figures.book(contract, &today, signed, price, 1.0);
+            leg.save(conn, mode, &now)?;
+            if !leg.undecided() {
+                own = Some(leg.figures);
+            }
+        }
+        if let Some(figures) = own {
+            return Ok(figures);
+        }
+        let mut figures = Figures::default();
+        figures.book(contract, &today, signed, price, 1.0);
+        rows::insert_leg(conn, contract, mode, &figures, &now)?;
+        Ok(figures)
+    }
+
+    /// Hold a fill until its order's tag is recorded. Most have none coming:
+    /// they are orders placed outside any strategy, and expire.
+    fn buffer_fill(&self, conn: &Connection, fill: &BookFill) -> Result<()> {
+        if fill.orderid.is_empty() {
+            return Ok(());
+        }
+        self.prune_pending_fills(conn)?;
+        conn.execute(
+            "INSERT INTO strategy_pending_fills (orderid, mode, filled_quantity, average_price, \
+             action, completes_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                fill.orderid,
+                fill.mode.as_str(),
+                fill.filled_quantity.abs(),
+                fill.average_price,
+                fill.action,
+                fill.completes_order,
+                self.stamp()
+            ],
         )?;
-        let rows = stmt
-            .query_map(params![user_id, strategy], |r| {
-                let trade_date: Option<String> = r.get(8)?;
-                let today_pnl: f64 = r.get(7)?;
-                Ok(json!({
-                    "strategy": (r.get::<_, String>(0)?),
-                    "symbol": (r.get::<_, String>(1)?),
-                    "exchange": (r.get::<_, String>(2)?),
-                    "product": (r.get::<_, String>(3)?),
-                    "quantity": (r.get::<_, f64>(4)?),
-                    "average_price": (r.get::<_, f64>(5)?),
-                    "realized_pnl": (r.get::<_, f64>(6)?),
-                    "today_realized_pnl": if trade_date.as_deref() == Some(today.as_str()) { today_pnl } else { 0.0 },
-                    "updated_at": super::store::iso((r.get::<_, Option<String>>(9)?).as_deref()),
-                }))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        Ok(())
+    }
+
+    /// Forget what the strategies hold in Sandbox, when the sandbox itself is
+    /// reset.
+    ///
+    /// `orders_deleted` says whether the reset removed the sandbox orders
+    /// too. If it did, their tags go with them; if not, an order still
+    /// resting there keeps its tag and its fill is booked to its strategy.
+    ///
+    /// An undecided leg is kept, because it may be Live, and no longer counts
+    /// in Sandbox.
+    pub fn clear_sandbox(&self, orders_deleted: bool) -> Result<()> {
+        let sandbox = RunMode::Sandbox;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM strategy_positions WHERE mode = ?1",
+                [sandbox.as_str()],
+            )?;
+            for leg in rows::legs_as_left(tx, sandbox)? {
+                rows::save_carried(tx, leg.id, sandbox, &Figures::default(), &self.stamp())?;
+            }
+            if orders_deleted {
+                for table in ["strategy_order_tags", "strategy_pending_fills"] {
+                    tx.execute(
+                        &format!("DELETE FROM {table} WHERE mode = ?1"),
+                        [sandbox.as_str()],
+                    )?;
+                }
+            }
+            Ok(())
+        })
     }
 
     pub fn pending_fill_count(&self) -> Result<i64> {

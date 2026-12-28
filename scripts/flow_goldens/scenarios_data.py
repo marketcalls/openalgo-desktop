@@ -103,9 +103,35 @@ node(F, "strategyPnl", "last_price_fallback", {"outputVariable": "pnl"}, env={"s
                                              "quantity": 10}]))], parity=["N-strategyPnl-03"])
 node(F, "strategyPnl", "book_unavailable", {"outputVariable": "pnl"},
      env={"strategy_book": {"unavailable": "Strategy book is not initialized; per-strategy P&L is unavailable"}},
+     script=[reply("positionbook", ok(data=[]))],
      parity=["N-strategyPnl-02", "N-strategyPnl-05"])
 node(F, "strategyPnl", "positions_unavailable", {"outputVariable": "pnl"}, env={"strategy_book": LEGS},
      script=[reply("positionbook", SESSION_EXPIRED)], parity=["N-strategyPnl-02", "N-strategyPnl-05"])
+
+
+def _leg(mode, quantity, average_price, realized):
+    return {"strategy": "Golden Flow", "symbol": "SBIN", "exchange": "NSE", "product": "MIS", "quantity": quantity,
+            "average_price": average_price, "realized_pnl": realized, "today_realized_pnl": realized, "mode": mode}
+
+
+_HELD = [{"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "quantity": 100, "average_price": 500.0,
+          "ltp": 510.0, "pnl": 1000.0}]
+# From web 7ac002ca3 on: the book keeps Live and Sandbox apart.
+node(F, "strategyPnl", "each_mode_apart", {"outputVariable": "pnl"}, analyzer=True,
+     env={"strategy_book": [_leg("live", 10.0, 600.0, 7.0), _leg("sandbox", 100.0, 500.0, 0.0)]},
+     script=[reply("positionbook", ok(data=_HELD, mode="analyze"))], parity=["N-strategyPnl-03"],
+     note="The position book answered from the sandbox, so only the Sandbox leg counts.")
+node(F, "strategyPnl", "undecided_legs", {"outputVariable": "pnl"},
+     env={"strategy_book": [_leg("undecided", 100.0, 500.0, 50.0)]},
+     script=[reply("positionbook", ok(data=_HELD))], parity=["N-strategyPnl-03"],
+     note="A leg from before Live and Sandbox were kept apart counts in both and is named in the log.",
+     desktop_expected={
+         "parity": ["N-strategyPnl-03"],
+         "why": "The web's line names a command of its upgrade folder; the desktop asks on the Positions page.",
+         "logs": [["info", "Strategy P&L [Golden Flow, Live]: realized=50.0 unrealized=1000.0 total=1050.0 openQty=100.0"],
+                  ["warning", {"$prefix": "1 leg(s) from before Live and Sandbox trades were kept apart are included and "
+                                          "may hold trades of the other mode. "}],
+                  ["info", "Stored result in variable: pnl"]]})
 
 # --- priorPeriodOhlc --------------------------------------------------------------
 

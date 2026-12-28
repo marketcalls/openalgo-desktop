@@ -7,9 +7,13 @@ use super::app::ctx;
 use super::support::run;
 use crate::agent::tools::testkit::Kit;
 use crate::brokers::types::{Position, Quote};
-use crate::events::{Event, Mode, OrderMeta, OrderUpdate};
+use crate::events::{ClosingOrder, Event, Mode, OrderMeta, OrderUpdate};
+use crate::services::broker_auth_service::BrokerAuthService;
 use crate::services::order_service::{self, Route};
 use crate::services::ui_order_service;
+use crate::state::{AppState, BrokerSession};
+use crate::strategy::book::SCALPING_EXIT;
+use crate::strategy::RunMode;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -136,7 +140,7 @@ async fn close_on_the_positions_page_ends_the_leg_in_live() {
     trade(&kit, Mode::Live, "1", "BUY", 100, 500.0);
     kit.mock.order_ids.lock().push_back(Ok("2".into()));
 
-    let reply = ui_order_service::close_position(kit.app(), "SBIN", "NSE", "MIS").await;
+    let reply = ui_order_service::close_position(kit.app(), "SBIN", "NSE", "MIS", None).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     kit.app()
         .bus
@@ -148,63 +152,199 @@ async fn close_on_the_positions_page_ends_the_leg_in_live() {
     assert_eq!(left["realized"], 1000.0);
 }
 
-/// Web `test_close_on_the_positions_page_ends_the_leg_in_the_sandbox`, and
-/// the same for Close All and for the close a Flow node sends.
+/// Buy 100 for the workflow in the sandbox, `close` them ten rupees higher,
+/// and answer what the node then says.
+async fn after_a_sandbox_close<F, R>(close: F) -> Value
+where
+    F: FnOnce(std::sync::Arc<AppState>) -> R,
+    R: std::future::Future<Output = crate::services::core::Reply>,
+{
+    let kit = Kit::new();
+    kit.analyzer(true);
+    let quote = |ltp: f64| Quote {
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        ltp,
+        ..Default::default()
+    };
+    kit.mock.set_quote(quote(500.0));
+    let order = json!({
+        "strategy": WORKFLOW, "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
+        "product": "MIS", "pricetype": "MARKET", "quantity": 100, "price": 0.0,
+        "trigger_price": 0.0, "disclosed_quantity": 0,
+    });
+    let reply = order_service::place_order(kit.app(), &order, Route::INTERNAL).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    settled(&kit).await;
+    assert_eq!(figures(&kit).await["open_quantity"], 100.0);
+
+    kit.mock.set_quote(quote(510.0));
+    let reply = close(kit.app().clone()).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    settled(&kit).await;
+    figures(&kit).await
+}
+
+fn assert_closed(left: &Value) {
+    assert_eq!(left["open_quantity"], 0.0, "{left}");
+    assert_eq!(left["today_realized"], left["realized"], "{left}");
+    assert_ne!(left["realized"], 0.0, "{left}");
+}
+
+/// Web `test_close_on_the_positions_page_ends_the_leg_in_the_sandbox`.
 #[tokio::test]
-async fn a_sandbox_close_ends_the_leg_however_it_is_sent() {
-    for close in ["page", "all", "flow"] {
-        let kit = Kit::new();
-        kit.analyzer(true);
-        let quote = |ltp: f64| Quote {
-            symbol: "SBIN".into(),
-            exchange: "NSE".into(),
-            ltp,
-            ..Default::default()
-        };
-        kit.mock.set_quote(quote(500.0));
-        let order = json!({
-            "strategy": WORKFLOW, "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
-            "product": "MIS", "pricetype": "MARKET", "quantity": 100, "price": 0.0,
-            "trigger_price": 0.0, "disclosed_quantity": 0,
-        });
-        let reply = order_service::place_order(kit.app(), &order, Route::INTERNAL).await;
-        assert_eq!(reply.status, 200, "{}", reply.body);
-        settled(&kit).await;
-        assert_eq!(figures(&kit).await["open_quantity"], 100.0);
+async fn close_on_the_positions_page_ends_the_leg_in_the_sandbox() {
+    let left = after_a_sandbox_close(|app| async move {
+        ui_order_service::close_position(&app, "SBIN", "NSE", "MIS", Some(RunMode::Sandbox)).await
+    });
+    assert_closed(&left.await);
+}
 
-        kit.mock.set_quote(quote(510.0));
-        let app = kit.app();
-        let reply = match close {
-            "page" => ui_order_service::close_position(app, "SBIN", "NSE", "MIS").await,
-            "all" => order_service::close_position(app, &json!({}), Route::INTERNAL).await,
-            _ => {
-                let one = json!({"strategy": "Another flow", "symbol": "SBIN",
-                    "exchange": "NSE", "product": "MIS"});
-                order_service::close_one_position(app, &one, Route::INTERNAL).await
+/// Web `test_closing_every_sandbox_position_ends_the_leg`: a square-off order is
+/// named by nobody.
+#[tokio::test]
+async fn close_all_ends_the_leg_in_the_sandbox() {
+    let left = after_a_sandbox_close(|app| async move {
+        ui_order_service::close_all_positions(&app, Some(RunMode::Sandbox)).await
+    });
+    assert_closed(&left.await);
+}
+
+/// The Close Positions node of another workflow closes this one's shares.
+#[tokio::test]
+async fn a_flow_that_closes_a_position_ends_every_strategys_leg() {
+    let left = after_a_sandbox_close(|app| async move {
+        let one = json!({"strategy": "Another flow", "symbol": "SBIN",
+            "exchange": "NSE", "product": "MIS"});
+        order_service::close_one_position(&app, &one, Route::INTERNAL).await
+    });
+    assert_closed(&left.await);
+}
+
+/// The scalping terminal sends a large exit in parts, and says which orders
+/// they were after the last one. The book takes them for the close they are,
+/// in either mode and whether they filled before that or after, and the
+/// share of a part that was refused stays open.
+#[tokio::test]
+async fn an_exit_of_the_terminal_in_parts_ends_the_leg_when_all_have_filled() {
+    for (mode, filled_first) in [(Mode::Live, false), (Mode::Analyze, true)] {
+        for (second, left_open, realized) in [("3", 0.0, 800.0), ("", 40.0, 600.0)] {
+            let kit = Kit::new();
+            kit.analyzer(mode == Mode::Analyze);
+            *kit.mock.positions.lock() = Some(Ok(Vec::new()));
+            trade(&kit, mode, "1", "BUY", 100, 500.0);
+            let bus = &kit.app().bus;
+            let sent = [("2", 60_i32, 510.0), (second, 40, 505.0)];
+            let accepted = || sent.iter().filter(|(orderid, ..)| !orderid.is_empty());
+            let fill_all = || {
+                for (orderid, quantity, price) in accepted() {
+                    bus.publish(filled(mode, orderid, "SELL", i64::from(*quantity), *price));
+                }
+            };
+            for (orderid, ..) in accepted() {
+                bus.publish(placed(mode, orderid, SCALPING_EXIT));
             }
-        };
-        assert_eq!(reply.status, 200, "{}", reply.body);
-        settled(&kit).await;
-
-        let left = figures(&kit).await;
-        assert_eq!(left["open_quantity"], 0.0, "{close}: {left}");
-        assert_eq!(left["today_realized"], left["realized"], "{close}: {left}");
-        assert_ne!(left["realized"], 0.0, "{close}: {left}");
+            if filled_first {
+                fill_all();
+            }
+            let orders = sent.map(|(orderid, quantity, _)| ClosingOrder {
+                orderid: orderid.into(),
+                quantity: f64::from(quantity),
+            });
+            bus.publish(Event::PositionClosing {
+                mode,
+                symbol: "SBIN".into(),
+                exchange: "NSE".into(),
+                product: "MIS".into(),
+                orders: orders.into(),
+            });
+            if !filled_first {
+                settled(&kit).await;
+                assert_eq!(figures(&kit).await["open_quantity"], 100.0);
+                fill_all();
+            }
+            settled(&kit).await;
+            let left = figures(&kit).await;
+            assert_eq!(left["open_quantity"], left_open, "{mode:?}: {left}");
+            assert_eq!(left["realized"], realized, "{mode:?}: {left}");
+        }
     }
 }
 
-/// Web `test_an_intraday_leg_is_flat_from_the_next_day_on`: the broker
+/// Web `test_an_intraday_leg_ends_with_its_day_except_on_a_crypto_venue`: the broker
 /// squares it off with no order of the strategy's.
 #[tokio::test]
 async fn an_intraday_leg_is_flat_from_the_next_day_on() {
     let kit = Kit::new();
     kit.analyzer(false);
+    *kit.mock.positions.lock() = Some(Ok(Vec::new()));
     trade(&kit, Mode::Live, "1", "BUY", 100, 500.0);
     settled(&kit).await;
     assert_eq!(figures(&kit).await["open_quantity"], 100.0);
 
     kit.t.clock.advance(chrono::Duration::days(3));
+    // Friday's broker session ended, so the trader has signed in again.
+    let session = BrokerSession {
+        broker_id: "zerodha".into(),
+        auth_token: "mock-access-token".into(),
+        feed_token: None,
+        user_id: "AB1234".into(),
+        user_name: None,
+        authenticated_at: kit.app().now(),
+    };
+    BrokerAuthService::persist(kit.app(), &session).unwrap();
     let monday = figures(&kit).await;
     assert_eq!(monday["open_quantity"], 0.0, "{monday}");
     assert_eq!(monday["unpriced_legs"], 0);
+}
+
+/// IIFL Capital reports a trade as "complete" with the size of that trade.
+/// It is no more than a part of the exit (web `fill_only`).
+#[tokio::test]
+async fn a_trade_reported_as_complete_is_a_part_of_its_order() {
+    let kit = Kit::new();
+    kit.analyzer(false);
+    *kit.mock.positions.lock() = Some(Ok(vec![position(60, 510.0)]));
+    trade(&kit, Mode::Live, "1", "BUY", 100, 500.0);
+    let bus = &kit.app().bus;
+    bus.publish(Event::PositionClosing {
+        mode: Mode::Live,
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        product: "MIS".into(),
+        orders: vec![ClosingOrder {
+            orderid: "2".into(),
+            quantity: 0.0,
+        }],
+    });
+    let Event::OrderUpdate(mut one_trade) = filled(Mode::Live, "2", "SELL", 40, 510.0) else {
+        unreachable!("a fill is an order update")
+    };
+    one_trade.fill_only = true;
+    bus.publish(Event::OrderUpdate(one_trade));
+    settled(&kit).await;
+    assert_eq!(figures(&kit).await["open_quantity"], 60.0);
+
+    bus.publish(filled(Mode::Live, "2", "SELL", 100, 510.0));
+    settled(&kit).await;
+    assert_eq!(figures(&kit).await["open_quantity"], 0.0);
+}
+
+/// Web `test_the_reset_on_the_sandbox_page_clears_the_sandbox_legs`.
+#[tokio::test]
+async fn a_reset_of_the_sandbox_leaves_the_live_position() {
+    let kit = Kit::new();
+    kit.analyzer(true);
+    *kit.mock.positions.lock() = Some(Ok(vec![position(10, 610.0)]));
+    trade(&kit, Mode::Analyze, "26100900000001", "BUY", 100, 500.0);
+    trade(&kit, Mode::Live, "261009000000001", "BUY", 10, 600.0);
+    settled(&kit).await;
+    assert_eq!(figures(&kit).await["open_quantity"], 100.0);
+
+    kit.app().sandbox.reset().await.unwrap();
+    settled(&kit).await;
+    let sandbox = figures(&kit).await;
+    assert_eq!(sandbox["legs"], json!([]), "{sandbox}");
+    kit.analyzer(false);
+    assert_eq!(figures(&kit).await["open_quantity"], 10.0);
 }

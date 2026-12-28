@@ -1,6 +1,6 @@
 {
  "format": 1,
- "web_commit": "96e5927e5",
+ "web_commit": "7ac002ca3",
  "kind": "node",
  "family": "data",
  "type": "strategyPnl",
@@ -60,10 +60,24 @@
    "unavailable": "Strategy book is not initialized; per-strategy P&L is unavailable"
   }
  },
- "script": [],
+ "script": [
+  {
+   "endpoint": "positionbook",
+   "reply": {
+    "status": "success",
+    "data": []
+   }
+  }
+ ],
  "alert_reply": null,
  "expected": {
-  "calls": [],
+  "calls": [
+   {
+    "method": "positionbook",
+    "endpoint": "positionbook",
+    "payload": {}
+   }
+  ],
   "outputs": {
    "status": "error",
    "message": "Strategy book unavailable: Strategy book is not initialized; per-strategy P&L is unavailable"

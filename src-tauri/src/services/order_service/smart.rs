@@ -13,7 +13,7 @@
 use super::{action, broker_error_reply, is_crypto, opt_dec, place_live, placed_event};
 use super::{route_to_pending, Route, FRACTIONAL_REFUSED};
 use crate::brokers::common::mapping::{Exchange, Product};
-use crate::events::{Event, Mode};
+use crate::events::{ClosingOrder, Event, Mode};
 use crate::services::core::{
     analyzer_request, broker_handle, f, meta, order_failed, publish, s, safe_request, BrokerHandle,
     Reply,
@@ -173,9 +173,47 @@ fn no_action_event(mode: Mode, req: &Value, request: Value, reply: &Reply) -> Ev
     }
 }
 
+/// What a smart order is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// A trade of the strategy it names.
+    Trade,
+    /// Closing the whole position, whoever holds what of it.
+    Close,
+}
+
+/// Tell that the order in `reply` closes the whole position `req` names.
+/// Published before the order's own event, which would otherwise make it a
+/// trade of the strategy named on it.
+pub(crate) fn announce_close(ctx: &AppState, mode: Mode, req: &Value, reply: &Reply) {
+    let orderid = s(&reply.body, "orderid");
+    if orderid.is_empty() {
+        return;
+    }
+    let order = ClosingOrder {
+        orderid,
+        quantity: f(req, "quantity"),
+    };
+    publish(
+        ctx,
+        Event::PositionClosing {
+            mode,
+            symbol: s(req, "symbol"),
+            exchange: s(req, "exchange"),
+            product: s(req, "product"),
+            orders: vec![order],
+        },
+    );
+}
+
 /// `placesmartorder` in analyzer mode: the sandbox decides and places,
 /// with the web's analyze-mode events.
-async fn smart_order_in_sandbox(ctx: &AppState, req: &Value, target: i64, quantity: i64) -> Reply {
+async fn smart_order_in_sandbox(
+    ctx: &AppState,
+    req: &Value,
+    (target, quantity): (i64, i64),
+    purpose: Purpose,
+) -> Reply {
     let sreq = crate::sandbox::SmartOrderRequest {
         symbol: s(req, "symbol"),
         exchange: s(req, "exchange"),
@@ -192,6 +230,9 @@ async fn smart_order_in_sandbox(ctx: &AppState, req: &Value, target: i64, quanti
     match ctx.sandbox.place_smart_order(sreq).await {
         Ok(crate::sandbox::replies::SmartOrderReply::Placed(p)) => {
             let reply = Reply::from_ser(&p);
+            if purpose == Purpose::Close {
+                announce_close(ctx, Mode::Analyze, req, &reply);
+            }
             publish(
                 ctx,
                 placed_event(Mode::Analyze, "placesmartorder", req, request, &reply),
@@ -219,13 +260,43 @@ pub async fn place_smart_order(ctx: &AppState, req: &Value, route: Route) -> Rep
     if let Some(r) = route_to_pending(ctx, "smartorder", req, route) {
         return r;
     }
-    let analyze = match route.analyze(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    match route.analyze(ctx) {
+        Ok(analyze) => smart_order_decided(ctx, req, analyze, Purpose::Trade).await,
+        Err(r) => r,
+    }
+}
+
+/// Close the one position `req` names with a smart order to size 0, on the
+/// side the caller decided (`analyze`: the sandbox). The mode is not read
+/// again, so a switch between Live and Sandbox meanwhile cannot send the
+/// close to the other one.
+pub async fn close_one_decided(ctx: &AppState, req: &Value, analyze: bool) -> Reply {
+    let mut order = req.clone();
+    if let Some(m) = order.as_object_mut() {
+        for (k, v) in [
+            ("action", json!("BUY")),
+            ("quantity", json!(0)),
+            ("position_size", json!(0)),
+            ("pricetype", json!("MARKET")),
+            ("price", json!(0.0)),
+            ("trigger_price", json!(0.0)),
+        ] {
+            m.insert(k.into(), v);
+        }
+    }
+    smart_order_decided(ctx, &order, analyze, Purpose::Close).await
+}
+
+/// A smart order on the side its caller decided.
+async fn smart_order_decided(
+    ctx: &AppState,
+    req: &Value,
+    analyze: bool,
+    purpose: Purpose,
+) -> Reply {
     if analyze {
         return match whole_sizes(req) {
-            Ok((target, quantity)) => smart_order_in_sandbox(ctx, req, target, quantity).await,
+            Ok(sizes) => smart_order_in_sandbox(ctx, req, sizes, purpose).await,
             Err(refused) => refused,
         };
     }
@@ -243,7 +314,7 @@ pub async fn place_smart_order(ctx: &AppState, req: &Value, route: Route) -> Rep
         Ok(h) => h,
         Err(r) => return r,
     };
-    smart_order_live(ctx, &h, req, target, quantity).await
+    smart_order_live(ctx, &h, req, (target, quantity), purpose).await
 }
 
 /// `placesmartorder` on the live broker, in exact sizes (whole units unless
@@ -253,8 +324,8 @@ async fn smart_order_live(
     ctx: &AppState,
     h: &BrokerHandle,
     req: &Value,
-    target: Decimal,
-    quantity: Decimal,
+    (target, quantity): (Decimal, Decimal),
+    purpose: Purpose,
 ) -> Reply {
     let symbol = s(req, "symbol");
     let (Ok(exchange), Ok(product)) = (
@@ -302,6 +373,9 @@ async fn smart_order_live(
             }
             let reply = place_live(h, ctx, &order).await;
             if reply.is_success() {
+                if purpose == Purpose::Close {
+                    announce_close(ctx, Mode::Live, &order, &reply);
+                }
                 publish(
                     ctx,
                     placed_event(

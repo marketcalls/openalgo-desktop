@@ -12,9 +12,10 @@
 
 mod smart;
 
-pub(crate) use smart::stripe;
+pub(crate) use smart::{announce_close, stripe};
 pub use smart::{
-    place_smart_order, smart_decision, SmartDecision, ALREADY_MATCHED, NO_OPEN_POSITION,
+    close_one_decided, place_smart_order, smart_decision, SmartDecision, ALREADY_MATCHED,
+    NO_OPEN_POSITION,
 };
 
 use super::core::{
@@ -774,33 +775,19 @@ pub async fn close_one_position(ctx: &AppState, req: &Value, route: Route) -> Re
         publish(ctx, Event::PositionClosed { meta, message });
         return reply;
     }
-    let mut order = req.clone();
-    if let Some(m) = order.as_object_mut() {
-        for (k, v) in [
-            ("action", json!("BUY")),
-            ("quantity", json!(0)),
-            ("position_size", json!(0)),
-            ("pricetype", json!("MARKET")),
-            ("price", json!(0.0)),
-            ("trigger_price", json!(0.0)),
-        ] {
-            m.insert(k.into(), v);
-        }
-    }
-    // The destination was read above; Semi-Auto does not apply again.
-    let decided = Route {
-        force_live: route.force_live || !analyze,
-        internal: true,
-    };
-    place_smart_order(ctx, &order, decided).await
+    close_one_decided(ctx, req, analyze).await
 }
 
 /// `closeposition`.
 pub async fn close_position(ctx: &AppState, req: &Value, route: Route) -> Reply {
-    let analyze = match route.analyze(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    match route.analyze(ctx) {
+        Ok(analyze) => close_all_decided(ctx, req, route, analyze).await,
+        Err(r) => r,
+    }
+}
+
+/// `closeposition` on the side the caller decided (`analyze`: the sandbox).
+pub async fn close_all_decided(ctx: &AppState, req: &Value, route: Route, analyze: bool) -> Reply {
     let closed = |mode: Mode, request: Value, reply: &Reply| Event::PositionClosed {
         meta: meta(mode, "closeposition", request, &reply.body),
         message: Some(reply.message()),

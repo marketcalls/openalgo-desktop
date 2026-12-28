@@ -18,7 +18,7 @@
 use super::clock::{ts, IST};
 use super::config::SandboxConfig;
 use super::core::{blocking, Core};
-use super::events::{auto_squareoff, Outbox};
+use super::events::{auto_squareoff, Outbox, SQUARE_OFF};
 use super::expiry;
 use super::funds;
 use super::holdings;
@@ -70,7 +70,7 @@ fn cancel_due_orders(
         // square-off itself: the backup sweep keeps it rather than
         // cancelling it and placing another.
         let own_close =
-            o.strategy.as_deref() == Some("AUTO_SQUARE_OFF") && o.price_type == PriceType::Market;
+            o.strategy.as_deref() == Some(SQUARE_OFF) && o.price_type == PriceType::Market;
         if own_close && !expired {
             continue;
         }
@@ -618,6 +618,7 @@ pub(crate) async fn run_job(core: &Arc<Core>, kind: JobKind) -> SbResult<()> {
                     let cfg = SandboxConfig::load(tx)?;
                     reset_all_funds(tx, cfg.starting_capital, &now)
                 })?;
+                c.announce_cleared(false);
                 tracing::info!("Sandbox funds auto-reset to the starting capital");
                 Ok(())
             })

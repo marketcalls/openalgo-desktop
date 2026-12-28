@@ -776,6 +776,8 @@ fn order_and_trade_packets_normalise() {
         (t.filled_quantity, t.average_price, t.product.as_str()),
         (10, 812.35, "MIS")
     );
+    // A trade is one fill, so its "complete" is not the order's.
+    assert!(t.fill_only && !u.fill_only);
     // Unknown instrument: raw trading symbol, no exchange.
     let raw = streaming::order_packet(&json!({"instrumentId":"1","tradingSymbol":"ABC"}), &r);
     assert_eq!(

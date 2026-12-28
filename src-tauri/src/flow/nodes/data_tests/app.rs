@@ -14,6 +14,8 @@ use crate::flow::contract::node::{NodeCtx, NodeCtxParts};
 use crate::flow::contract::subscriptions::Subscriptions;
 use crate::flow::contract::vars::DEFAULT_BOUNDARY;
 use crate::security::Secret;
+use crate::strategy::book::{BookFill, BookOrder};
+use crate::strategy::RunMode;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -478,10 +480,25 @@ async fn strategy_pnl_reads_the_legs_the_apps_book_holds() {
         ("OID-3", "trader", "Other Flow", "TCS"),
     ];
     for (oid, user, strategy, symbol) in legs {
-        book.record_order_tag(oid, user, strategy, symbol, "NSE", "MIS")
-            .unwrap_or_else(|e| panic!("tag: {:?}", e));
-        book.apply_fill(oid, 10.0, 100.0, "BUY")
-            .unwrap_or_else(|e| panic!("fill: {:?}", e));
+        book.record_order(&BookOrder {
+            orderid: oid,
+            mode: RunMode::Sandbox,
+            user_id: user,
+            strategy,
+            symbol,
+            exchange: "NSE",
+            product: "MIS",
+        })
+        .unwrap_or_else(|e| panic!("tag: {:?}", e));
+        book.apply_fill(&BookFill {
+            orderid: oid,
+            mode: RunMode::Sandbox,
+            filled_quantity: 10.0,
+            average_price: 100.0,
+            action: "BUY",
+            completes_order: true,
+        })
+        .unwrap_or_else(|e| panic!("fill: {:?}", e));
     }
     let symbols = |v: &Value| -> Vec<Value> {
         v["legs"]

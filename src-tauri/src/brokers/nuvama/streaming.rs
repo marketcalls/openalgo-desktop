@@ -474,6 +474,7 @@ pub fn order_update(d: &Value, symbols: &SymbolResolver) -> Option<OrderUpdate> 
             status
         },
         still_working: is_refused_change(&shown),
+        fill_only: false,
     })
 }
 

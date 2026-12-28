@@ -135,6 +135,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "109_pending_orders_client_tag",
         super::action_center::migrate_client_tag,
     ),
+    (
+        "111_strategy_book_modes",
+        crate::strategy::book::migrate_modes,
+    ),
 ];
 
 /// Run all database migrations

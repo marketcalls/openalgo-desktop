@@ -10,12 +10,13 @@
 
 use super::core::{broker_handle, meta, publish, Reply};
 use super::order_service::{
-    self as orders, place_live, smart_decision, stripe, Route, SmartDecision,
+    self as orders, announce_close, place_live, smart_decision, stripe, Route, SmartDecision,
 };
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::types::{ExactRow, Position};
 use crate::events::{Event, Mode};
 use crate::state::AppState;
+use crate::strategy::RunMode;
 use rust_decimal::Decimal;
 use serde_json::{json, Map, Value};
 
@@ -53,8 +54,48 @@ fn text(v: Option<&Value>) -> Value {
     }
 }
 
+/// What the page says of itself when OpenAlgo changed its mode under an open
+/// Positions page.
+fn other_mode(now: RunMode) -> Reply {
+    let label = match now {
+        RunMode::Live => "Live",
+        RunMode::Sandbox => "Sandbox",
+    };
+    Reply::new(
+        409,
+        json!({
+            "status": "error",
+            "code": "mode_changed",
+            "mode": now.as_str(),
+            "message": format!("OpenAlgo is now in {label} mode. Nothing was closed."),
+        }),
+    )
+}
+
+/// Whether a close goes to the sandbox. `shown` is the mode of the positions
+/// the trader was looking at, when the page says it: a close pressed in the
+/// other one is refused. The mode is read once, here, and passed down.
+fn close_in_sandbox(ctx: &AppState, shown: Option<RunMode>) -> Result<bool, Reply> {
+    let analyze = super::core::analyze_mode(ctx)?;
+    let now = if analyze {
+        RunMode::Sandbox
+    } else {
+        RunMode::Live
+    };
+    match shown {
+        Some(shown) if shown != now => Err(other_mode(now)),
+        _ => Ok(analyze),
+    }
+}
+
 /// `/close_position`: exit one position with a smart order to zero.
-pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, product: &str) -> Reply {
+pub async fn close_position(
+    ctx: &AppState,
+    symbol: &str,
+    exchange: &str,
+    product: &str,
+    shown: Option<RunMode>,
+) -> Reply {
     let order = json!({
         "strategy": "UI Exit Position",
         "exchange": exchange,
@@ -68,13 +109,11 @@ pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, produc
         "disclosed_quantity": 0,
         "position_size": 0,
     });
-    let analyze = match super::core::analyze_mode(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    if analyze {
+    match close_in_sandbox(ctx, shown) {
         // Web: the sandbox smart order with quantity 0 and position size 0.
-        return orders::place_smart_order(ctx, &order, Route::INTERNAL).await;
+        Ok(true) => return orders::close_one_decided(ctx, &order, true).await,
+        Ok(false) => {}
+        Err(r) => return r,
     }
     if let Some(r) = require_broker(ctx) {
         return r;
@@ -118,6 +157,7 @@ pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, produc
                 m.insert("quantity".into(), quantity);
             }
             let placed = place_live(&h, ctx, &req).await;
+            announce_close(ctx, Mode::Live, &order, &placed);
             close_reply(ctx, &order, placed)
         }
     }
@@ -191,11 +231,15 @@ pub fn crypto_close_decision(
 }
 
 /// `/close_all_positions`.
-pub async fn close_all_positions(ctx: &AppState) -> Reply {
+pub async fn close_all_positions(ctx: &AppState, shown: Option<RunMode>) -> Reply {
     if let Some(r) = require_broker(ctx) {
         return r;
     }
-    let r = orders::close_position(ctx, &json!({}), Route::INTERNAL).await;
+    let analyze = match close_in_sandbox(ctx, shown) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let r = orders::close_all_decided(ctx, &json!({}), Route::INTERNAL, analyze).await;
     if r.status == 200 && r.body.get("status").and_then(Value::as_str) != Some("error") {
         let msg = r
             .body
