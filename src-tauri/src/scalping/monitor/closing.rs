@@ -18,6 +18,7 @@ use super::{
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{mode_word, repeat_refusal, ORDERS_UNREAD};
 use crate::services::live_owner::LiveOwner;
+use crate::services::order_reconciler::Corroboration;
 use crate::strategy::dispatch::{Book, RunMode};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -264,6 +265,15 @@ impl RiskMonitor {
         let (at, moves) = (self.clock.now(), self.inner.lock().moves);
         let body = in_good_time(self.position_book(run_mode(mode))).await?;
         Ok(Positions { body, at, moves })
+    }
+
+    /// `mode`'s trade book, read in good time or not at all.
+    pub(super) async fn trades(&self, mode: RunMode) -> Result<Corroboration, String> {
+        let read = in_good_time(async {
+            let read = self.gateway.book(mode, Book::Trades).await;
+            read.map_err(|reply| read_error(&reply))
+        });
+        Ok(Corroboration::from_books(&read.await?, &Value::Null))
     }
 
     /// Where one leg stands in the position book, read again (bounded) while

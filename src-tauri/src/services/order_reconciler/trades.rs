@@ -1,12 +1,14 @@
 //! What the trade book proves of one order. A trade under the order's own
-//! number is proof that it was placed. A trade under another number says
-//! something only while nobody is known to have that order. Not every broker's
-//! trade book names the order as its order book does (5paisa and INDmoney give
-//! the exchange's number): such a trade is nobody's, so by its details it still
-//! counts against "not placed".
+//! number is proof that it was placed, and trades that add up to all of it are
+//! proof that it has filled. A trade under another number says something only
+//! while nobody is known to have that order. Not every broker's trade book
+//! names the order as its order book does (5paisa and INDmoney give the
+//! exchange's number): such a trade is nobody's, so it proves no fill, and by
+//! its details it still counts against "not placed".
 
 use super::{book_time, qty_of, text_of, Corroboration, Unconfirmed, TIMESTAMP_SLACK_SECS};
 use serde_json::Value;
+use std::collections::HashSet;
 
 fn same(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
@@ -58,6 +60,21 @@ impl Corroboration {
                     _ => true,
                 }
         })
+    }
+
+    /// Whether the order has filled by its own trades: they add up to exactly
+    /// its quantity. A row listed twice is one trade. Less may be a part of
+    /// it, more is a book that counts otherwise, and neither is proof.
+    pub fn shows_filled(&self, u: &Unconfirmed<'_>) -> bool {
+        let mut seen = HashSet::new();
+        let each = self
+            .trades_of(u)
+            .filter(|t| match text_of(t, "tradeid").as_str() {
+                "" => seen.insert(t.to_string()),
+                id => seen.insert(id.to_string()),
+            });
+        let traded = quantity_of(each);
+        traded == Some(u.quantity) && self.trades_of(u).all(|t| alike(t, u))
     }
 
     /// The orders the trades belong to.
@@ -132,5 +149,32 @@ mod tests {
     fn a_trade_without_an_order_number_counts_by_its_details() {
         let nameless = book(vec![trade("", "T1", json!(130))]);
         assert!(nameless.trade_seen(&a1(0), &|_| true));
+        assert!(!nameless.shows_filled(&a1(0)));
+        let unanswered = Unconfirmed {
+            order_id: Some(""),
+            ..a1(0)
+        };
+        assert!(!nameless.shows_filled(&unanswered));
+    }
+
+    #[test]
+    fn an_order_has_filled_when_its_own_trades_add_up_to_it() {
+        let two = || vec![trade("A1", "T1", json!(65)), trade("A1", "T2", json!(65))];
+        assert!(book(two()).shows_filled(&a1(0)));
+        let beside = [two(), vec![trade("B2", "T3", json!(65))]].concat();
+        assert!(book(beside).shows_filled(&a1(0)));
+        assert!(!book(vec![]).shows_filled(&a1(0)));
+        assert!(!book(vec![trade("A1", "T1", json!(65))]).shows_filled(&a1(0)));
+        // The same trade twice, with its number or without one.
+        for id in ["T1", ""] {
+            let twice = vec![trade("A1", id, json!(65)); 2];
+            assert!(!book(twice).shows_filled(&a1(0)), "{id}");
+        }
+        let too_much = [two(), vec![trade("A1", "T3", json!(65))]].concat();
+        assert!(!book(too_much).shows_filled(&a1(0)));
+        // An order of that number that is not this one.
+        let mut bought = two();
+        bought[0]["action"] = json!("BUY");
+        assert!(!book(bought).shows_filled(&a1(0)));
     }
 }

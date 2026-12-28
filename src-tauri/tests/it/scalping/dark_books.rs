@@ -46,8 +46,8 @@ impl Page {
 }
 
 /// Finding 1: out with a Close and in again 5 or 25 seconds later. Both have
-/// filled, and the position book has shown for half a minute what they leave:
-/// the new position can be closed, and its stop sells it.
+/// filled, and the trade book shows it: the new position can be closed, and
+/// its stop sells it.
 #[tokio::test]
 async fn in_again_soon_after_a_close_can_be_sold_after_half_a_minute() {
     for way in WAYS {
@@ -59,6 +59,7 @@ async fn in_again_soon_after_a_close_can_be_sold_after_half_a_minute() {
             p.dark_for(pause).await;
             p.order("BUY", 65).await;
             p.holds(&[(OPT, 65)]);
+            p.trades(&[("MOCK-1", "T1", "SELL", 65), ("MOCK-2", "T2", "BUY", 65)]);
             p.dark_for(40).await;
             assert_eq!(p.stop(), long(95.0), "{way}, in after {pause} s");
             p.sells_by(way, 65).await;
@@ -68,8 +69,8 @@ async fn in_again_soon_after_a_close_can_be_sold_after_half_a_minute() {
 }
 
 /// Finding 1, nothing held and no order book from the start: in, out, and in
-/// again two minutes later. The first two are over by then, and the stop of
-/// the new position sells it at once.
+/// again two minutes later. The trade book shows that the first two are over
+/// by then, and the stop of the new position sells it at once.
 #[tokio::test]
 async fn in_and_out_in_the_dark_does_not_hold_the_next_position_up() {
     for way in WAYS {
@@ -82,6 +83,7 @@ async fn in_and_out_in_the_dark_does_not_hold_the_next_position_up() {
         p.dark_for(5).await;
         p.sells_by("Close", 65).await;
         p.holds(&[(OPT, 0)]);
+        p.trades(&[("MOCK-1", "T1", "BUY", 65), ("MOCK-2", "T2", "SELL", 65)]);
         p.dark_for(120).await;
         assert_eq!(p.stop(), None, "{way}: flat");
         p.order("BUY", 65).await;
