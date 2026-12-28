@@ -572,6 +572,12 @@ pub(super) fn held(
             let filled = known.is_some_and(ExitAttempt::ended);
             refused(409, not_shown_yet(leg, unshown(), filled))
         }
+        LegPosition::Net(_) if known.is_some_and(|a| a.may_have_opened(read_at)) => {
+            refused(409, format!(
+                "The position book shows no position in {}, but it may not show your last order yet. Nothing was sent. Press Close again in half a minute.",
+                leg.symbol
+            ))
+        }
         LegPosition::Net(_) | LegPosition::AtLeast(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
             Err(NotClosed::Flat(nothing_open(leg)))

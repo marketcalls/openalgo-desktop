@@ -465,6 +465,18 @@ impl ExitAttempt {
         missing.clamp(0, added) * side
     }
 
+    /// The page's orders may have opened a position that a book which shows
+    /// none does not have yet. What was held before them is not known, and they
+    /// did not cancel out: nothing is held if the book shows them already, and
+    /// what they filled if it is behind them.
+    pub(super) fn may_have_opened(&self, now: DateTime<Utc>) -> bool {
+        let entered = |c: &ExitChild| c.by == SentBy::Entry && c.filled > 0;
+        self.net0_unknown
+            && self.children.iter().any(entered)
+            && self.fills(self.children.len()) != 0
+            && !self.had_time(now)
+    }
+
     /// The most of a position on `side` (1 long, -1 short) the position book
     /// can show by what is known here: the one before the first order, and the
     /// page's entries since.
@@ -839,6 +851,28 @@ mod tests {
         };
         assert_eq!(left(&unknown(record(0, sold(Filled, 65))), 130), 65);
         assert_eq!(left(&unknown(record(0, sold(Working, 0))), 130), 0);
+    }
+
+    /// No position is shown, and what was held before the page's orders is not
+    /// known: a Buy may have opened one. Not once it was sold again, nor when
+    /// the book had its time, nor when the position before is known (`unshown`
+    /// says how much then).
+    #[test]
+    fn an_order_may_have_opened_what_the_book_does_not_show() {
+        let bought = || order(SentBy::Entry, 65, 65, Filled);
+        let unknown = |children| {
+            let mut a = record(0, children);
+            a.net0_unknown = true;
+            a.settled_at = Some(at(0));
+            a
+        };
+        let a = unknown(vec![bought()]);
+        assert!(a.may_have_opened(at(29)));
+        assert!(!a.may_have_opened(at(30)));
+        let sold = |by| order(by, -65, 65, Filled);
+        assert!(!unknown(vec![bought(), sold(SentBy::Entry)]).may_have_opened(at(1)));
+        assert!(!unknown(vec![sold(SentBy::Close)]).may_have_opened(at(1)));
+        assert!(!record(0, vec![bought()]).may_have_opened(at(1)));
     }
 
     /// What the page's orders added that the position book does not show: of

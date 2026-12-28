@@ -568,7 +568,9 @@ mode does not hold up the Close of the same contract in the other.
   later for that part.
 - **Right after an entry** the position book may not show it yet. Close and F6 then
   say so, and how much was not closed, instead of reporting that all is closed.
-  Press again in a few seconds.
+  Press again in a few seconds. If the book did not answer in time before the
+  entry and shows no position after it, they say that it may not show your last
+  order yet: press again in half a minute.
 - **Cancel All Orders** (F7) cancels every open order, not only the
   scalping list's, as the API's cancel-all does.
 
