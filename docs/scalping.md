@@ -203,8 +203,8 @@ your Sell key is selling already, and neither does a Close.
 Each order is written down before it is sent. If it cannot be saved, it is not
 sent, and the message says so.
 
-A key press does not wait for your broker. What you held before an order comes from
-the last read of the position book, and the page reads that book again every 20
+As a rule a key press does not wait for your broker. What you held before an order
+comes from the last read of the position book, and the page reads that book again every 20
 seconds and after every order. Only when nobody has read it in the last 30 seconds,
 or not since your last order in that contract ended, is it read before the order
 goes out, for at most half a second. A trade you make in your broker's own app is
@@ -284,8 +284,9 @@ be left with nothing watching it.
   not sent again, and a stop you save meanwhile says that it waits for it. It is
   over once the position book has shown for 30 seconds that nothing is left of its
   position, or when you mark it as not placed.
-- **A part you add while the exit is on its way waits.** The stop sells it about
-  half a minute after that exit has ended, once the position book can be
+- **A part you add elsewhere while the exit is on its way waits.** OpenAlgo does
+  not know of an order in your broker's own app. The stop sells that part about half
+  a minute after that exit has ended, once the position book can be
   trusted. You are told that it waits.
 - **A decision is acted on only for the stop it was made on.** Each stop has
   a version; the monitor checks the stop's row and version before placing an
