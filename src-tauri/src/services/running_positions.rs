@@ -34,6 +34,9 @@ pub(crate) enum Stage {
     /// An order has no answer. Until that is settled nothing more is sent for
     /// the position, and neither Close leg nor Stop closes it.
     Unanswered,
+    /// An OpenScript order waits for approval. The run sends its next orders
+    /// meanwhile, and its Stop closes nothing until that one is settled.
+    Waiting,
     /// The run could not be read back from its orders, so OpenAlgo sends
     /// nothing for it.
     Unwatched,

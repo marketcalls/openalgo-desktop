@@ -492,6 +492,8 @@ Feature: Books, funds, margin and P&L
   # Test: src/lib/trading/runningStrategies.test.ts "tells of an exit that is already on its way, and offers no second one"
   # Test: src/lib/trading/runningStrategies.test.ts "promises no stop-loss and no way out while an order has no answer"
   # Test: src/lib/trading/runningStrategies.test.ts "says the same of an OpenScript strategy, also of what it is known to hold"
+  # Test: src/lib/trading/runningStrategies.test.ts "does not say that a script sends nothing while an order of it waits for approval"
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_that_waits_for_approval_is_told_as_that"
   # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_without_an_answer_may_be_a_position"
   @FR-ACC-26
   Scenario Outline: Close while an order of the strategy is not settled
@@ -504,6 +506,7 @@ Feature: Books, funds, margin and P&L
       | entry has filled in part       | to press Stop, and that Close leg works only once the entry has filled   |
       | exit has been sent             | that both orders can fill, and to check that exit in the Order Book      |
       | entry has had no answer        | that no stop-loss is sent and that Close leg and Stop cannot close it    |
+      | exit waits for approval        | that it can still be sent, and to approve or reject it before Stop       |
 
   # Source: src-tauri/src/strategy/held.rs
   # Test: src-tauri/tests/it/strategy/still_held.rs "a_run_that_could_not_be_read_back_is_named_for_its_own_contracts"

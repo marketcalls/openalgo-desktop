@@ -73,7 +73,7 @@ function holdersInWords(held: RunningHolding[], what: string): string {
   ].join(' ')
 }
 
-type Unsettled = Exclude<RunningStage, 'holds'>
+type Unsettled = Exclude<RunningStage, 'holds' | 'waiting'>
 
 /** One strategy on the Strategies page whose position cannot simply be closed there. */
 function strategyInWords(name: string, stage: Unsettled, what: string): string {
@@ -81,20 +81,23 @@ function strategyInWords(name: string, stage: Unsettled, what: string): string {
     case 'entering':
       return `${name} is running and may hold ${what}: its entry has not filled completely yet, as far as OpenAlgo knows. It does not know of this close: its ${AUTOMATIC} can send the same quantity again, ${AGAIN} To avoid that, press Stop on the page of ${name} instead: it cancels the rest of the entry and closes what has filled. Close leg works only once the entry has filled.`
     case 'leaving':
-      return `${name} has already sent an exit for ${what}, which has not filled completely yet, as far as OpenAlgo knows. If you close here too, both orders can fill, ${AGAIN} Check that exit in the Order Book first.`
+      return `${name} has already sent an exit for ${what}, which has not filled completely yet, as far as OpenAlgo knows. If you close here too, both orders can fill, ${AGAIN} Check that exit in the Order Book first. If it is cancelled or refused, ${name} still counts the position as its own and can send another exit.`
     case 'unanswered':
       return `${name} is running and may hold ${what}: an entry it sent has had no answer yet. Until that is settled, no ${AUTOMATIC} is sent for it, and Close leg and Stop cannot close it. If the order is found after you close here, ${name} counts the position as its own and can send the same quantity again, ${AGAIN} Check Unconfirmed Orders on the Health page first.`
     case 'unwatched':
-      return `${name} may hold ${what}, but OpenAlgo does not watch it: its run could not be read back from its orders. No ${AUTOMATIC} is sent for it, and Close leg and Stop cannot close it. Closing here does not end the run. OpenAlgo tries to read it back at its next start, so look at the page of ${name} then.`
+      return `${name} may hold ${what}, but OpenAlgo does not watch it: its run could not be read back from its orders. No ${AUTOMATIC} is sent for it, and Close leg and Stop cannot close it. Closing here does not end the run. OpenAlgo tries to read it back at its next start. If it can, ${name} counts the position as its own again and can send the same quantity again, ${AGAIN.slice(0, -1)}, so look at the page of ${name} then.`
   }
 }
 
 /** The same for an OpenScript strategy. Its Stop cancels what is open, so an exit on its way is no case of its own. */
 function scriptInWords({ name, quantity, stage }: RunningHolding, what: string): string {
   const who = `The OpenScript strategy ${name} is running and`
+  const holds = quantity === null ? `may hold ${what}:` : `still holds ${what}, but`
   if (stage === 'unanswered') {
-    const holds = quantity === null ? `may hold ${what}:` : `still holds ${what}, but`
-    return `${who} ${holds} an order it sent has had no answer yet, or waits for your approval. Until that is settled, it sends no other order, and Stop cannot close its position. Once it is settled, its next exit can send the same quantity again, ${AGAIN} Check the Action Center, and Unconfirmed Orders on the Health page, first.`
+    return `${who} ${holds} an order it sent has had no answer yet. Until that is settled, it sends no other order, and Stop cannot close its position. Once it is settled, its next exit can send the same quantity again, ${AGAIN} Check Unconfirmed Orders on the Health page first.`
+  }
+  if (stage === 'waiting') {
+    return `${who} ${holds} an order of it waits for your approval in the Action Center. It does not know of this close: an exit that you approve there later, or its next exit, can send the same quantity again, ${AGAIN} Stop cannot close its position while an order waits. To avoid that, approve or reject what waits, then press Stop for it in the Strategies panel in Charts instead.`
   }
   return `${who} may hold ${what}: an order of it has not filled completely yet, as far as OpenAlgo knows. It does not know of this close: its next exit can send the same quantity again, ${AGAIN} To avoid that, press Stop for it in the Strategies panel in Charts instead: it cancels what is still open and closes what has filled.`
 }

@@ -143,8 +143,9 @@ without a message.
   what your strategies hold, it asks too. The scalping terminal does not ask.
 - **That question says what is true at that moment.** It also comes while the
   strategy's entry has not filled yet, or has had no answer, and while its exit
-  is on its way. If Close leg or Stop cannot close the position then, or OpenAlgo
-  does not watch it, the question says so instead of sending you there.
+  is on its way or waits for your approval. If Close leg or Stop cannot close the
+  position then, or OpenAlgo does not watch it, the question says so instead of
+  sending you there.
 - **A Close never replaces a question that is open.** If you press Close on two
   positions quickly and both need a question, OpenAlgo asks about the first and
   then says that the other was not closed.

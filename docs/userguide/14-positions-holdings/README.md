@@ -170,12 +170,15 @@ what you can do is different:
 | What the question says | What is sent on its own, and what to do |
 | --- | --- |
 | Its entry has not filled completely yet | **Close leg** does not work yet. Press **Stop**: it cancels the rest of the entry and closes what has filled |
-| It has already sent an exit | If you close as well, both orders can fill. Look at that exit in the **Order Book** first |
+| It has already sent an exit | If you close as well, both orders can fill. Look at that exit in the **Order Book** first. If it is cancelled or refused, the strategy still counts the position as its own and can send another exit |
 | An order had no answer yet | No stop-loss, target or square-off is sent for it, and **Close leg** and **Stop** cannot close it. See **Unconfirmed Orders** on the **Health** page. If OpenAlgo finds the order after you closed here, the strategy counts the position as its own again |
-| OpenAlgo does not watch it | The run could not be read back when OpenAlgo started. Nothing is sent for it, and **Close leg** and **Stop** cannot close it, so close it here or at your broker. OpenAlgo tries again at its next start: look at the strategy's page then |
+| OpenAlgo does not watch it | The run could not be read back when OpenAlgo started. Nothing is sent for it, and **Close leg** and **Stop** cannot close it, so close it here or at your broker. OpenAlgo tries again at its next start. If it can read the run back then, the strategy counts the position as its own again and can send the same quantity again, so look at its page |
 
-An OpenScript strategy sends nothing either while an order of it waits for your
-approval in the **Action Center**, and its **Stop** then closes nothing.
+An OpenScript strategy whose order had no answer sends nothing either until that
+is settled. While an order of it only **waits for your approval** in the **Action
+Center**, it goes on: it can send more orders, and an exit you approve there after
+you closed here sends the same quantity again. Its **Stop** closes nothing in both
+cases, so approve or reject what waits first, and press **Stop** then.
 
 You can still go on and close it here. A strategy on the Strategies page then
 still sends its own exit later, also when you press its **Stop**: look at

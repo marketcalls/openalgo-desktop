@@ -35,17 +35,21 @@ fn name_of(run: &RunInfo) -> String {
 /// One entry for each position, and one of unknown size for each other
 /// contract with an order that may have filled since the run last read it.
 ///
-/// One order without a number keeps the whole run from sending anything, and
-/// its Stop from closing anything (`Runner::settle`).
+/// One order without a number keeps the run's Stop from closing anything
+/// (`Runner::settle`). It keeps the run from sending anything too, unless it
+/// only waits for approval (`Runner::bar_gate`).
 fn held_by(orders: &[store::OrderRow]) -> Vec<HeldContract> {
     let open = orders
         .iter()
         .filter(|o| !store::TERMINAL.contains(&o.status.as_str()));
-    let is_stuck = open.clone().any(|o| o.orderid.is_none());
-    let stage = |otherwise| match is_stuck {
-        true => Stage::Unanswered,
-        false => otherwise,
+    let unnumbered = open.clone().filter(|o| o.orderid.is_none());
+    let waits = |o: &store::OrderRow| o.status == "working" && o.pending_order_id.is_some();
+    let stuck = match unnumbered.map(waits).reduce(|all, one| all && one) {
+        Some(true) => Some(Stage::Waiting),
+        Some(false) => Some(Stage::Unanswered),
+        None => None,
     };
+    let stage = |otherwise| stuck.unwrap_or(otherwise);
     let held = store::holdings(orders);
     let held = held
         .into_iter()

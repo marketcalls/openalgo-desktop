@@ -79,9 +79,10 @@ export interface RunningStrategy {
 
 /**
  * How far a strategy is with a position: it holds it, its order has not filled completely, its exit
- * was sent, an order has no answer, or its run could not be read back and nothing watches it.
+ * was sent, an order has no answer, an order of a script waits for approval, or its run could not be
+ * read back and nothing watches it.
  */
-export type RunningStage = 'holds' | 'entering' | 'leaving' | 'unanswered' | 'unwatched'
+export type RunningStage = 'holds' | 'entering' | 'leaving' | 'unanswered' | 'waiting' | 'unwatched'
 
 /** A position that a running strategy counts as its own, or may hold. */
 export interface RunningHolding extends RunningStrategy {
