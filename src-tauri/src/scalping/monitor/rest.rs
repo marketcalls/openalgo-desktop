@@ -18,7 +18,7 @@ use super::blind::what_to_check;
 use super::exits::protected_side;
 use super::idle::Idle;
 use super::telling::{order_words, sentence, subject, Alert};
-use super::{ChildState, ExitAttempt, ExitChild, Inner, LegExit, SentBy};
+use super::{ChildState, ExitAttempt, ExitChild, Inner, LegExit, LegPosition, SentBy};
 use crate::scalping::store::MODE_LIVE;
 use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use chrono::{DateTime, Utc};
@@ -71,10 +71,10 @@ pub(super) struct Open {
     stop: Option<bool>,
     /// It is on the other side than its orders, or its stop, were for.
     turned: bool,
-    /// How much is held, signed, when that is known: from the position book, or
-    /// from the fills of the orders.
-    net: Option<i64>,
-    by_book: bool,
+    /// The position book shows it like this.
+    book: Option<LegPosition>,
+    /// Without that: how much is held by the fills of the orders, signed.
+    by_orders: Option<i64>,
     /// Why nothing is sent whatever is left.
     idle: Option<Idle>,
 }
@@ -87,8 +87,8 @@ impl Rest {
             left: Left::Beside(0),
             stop: Some(true),
             turned: false,
-            net: None,
-            by_book: false,
+            book: None,
+            by_orders: None,
             idle: None,
         })
     }
@@ -139,7 +139,7 @@ impl Rest {
         };
         let same = match word {
             Self::Open(word) if word.side == now.side => word,
-            _ => return now.by_book,
+            _ => return now.book.is_some(),
         };
         let idle = same.stop == now.stop && same.idle != now.idle;
         now.left != same.left || (idle && !now.left.is_nothing())
@@ -159,18 +159,18 @@ impl Open {
     /// How much is held, and that no stop protects it.
     fn is_there(&self) -> String {
         let words = |side: i64| if side < 0 { "short" } else { "long" };
-        let held = match self.net {
-            Some(net) if self.by_book => format!(
+        let held = match (self.book, self.by_orders) {
+            (Some(pos), _) => format!(
                 " The position book shows {} {}.",
-                net.abs(),
+                pos.amount(),
                 words(self.side)
             ),
-            Some(net) => format!(
+            (None, Some(net)) => format!(
                 " By the orders that have filled, you hold {} {}.",
                 net.abs(),
                 words(self.side)
             ),
-            None => String::new(),
+            (None, None) => String::new(),
         };
         let stop = match self.stop {
             Some(true) => String::new(),
@@ -186,19 +186,29 @@ impl Open {
     /// What is sent for it beside the orders under way: what they leave of it,
     /// unless something keeps every exit back.
     fn is_sent(&self) -> String {
-        let close = match self.left {
-            Left::Beside(0) => return " Nothing more is sent for this position.".to_string(),
-            Left::Beside(rest) => format!(" A Close still sends the other {}.", rest),
-            Left::All => " A Close still closes all that is open.".to_string(),
+        // All that is certain of it, when the broker states it in two sizes.
+        let certain = match self.book {
+            Some(LegPosition::AtLeast(n)) => Some(n.abs()),
+            _ => None,
+        };
+        let close = match (self.left, certain) {
+            (Left::Beside(0), _) => return " Nothing more is sent for this position.".to_string(),
+            (Left::Beside(rest), _) => format!(" A Close still sends the other {}.", rest),
+            (Left::All, Some(n)) => format!(" A Close still sends {}, all that is certain.", n),
+            (Left::All, None) => " A Close still closes all that is open.".to_string(),
         };
         match (&self.idle, self.left) {
             (Some(idle), _) => idle.says(self.has_stop(), &close),
             (None, Left::Beside(rest)) if self.has_stop() => {
                 format!(" The stop still protects the other {}.", rest)
             }
-            (None, Left::All) if self.has_stop() => {
-                " The stop still protects the position.".to_string()
-            }
+            (None, Left::All) if self.has_stop() => match certain {
+                Some(n) => format!(
+                    " The stop still protects {} of the position, all that is certain.",
+                    n
+                ),
+                None => " The stop still protects the position.".to_string(),
+            },
             _ => close,
         }
     }
@@ -249,16 +259,18 @@ impl Inner {
         let sent = self.attempts.get(key);
         let orders = sent.map(|e| &e.attempt);
         let is_open = orders.is_some_and(|a| !a.ended());
-        let shown = sent.and_then(|e| self.reads.shown(&e.leg));
-        let shown = shown.filter(|net| !orders.is_some_and(|a| is_behind(a, *net, now)));
+        let is_so = |net: i64| !orders.is_some_and(|a| is_behind(a, net, now));
+        let book = sent.and_then(|e| self.reads.stands(&e.leg));
+        let book = book.filter(|pos| pos.shown().is_some_and(is_so));
+        let shown = book.and_then(LegPosition::shown);
         if shown == Some(0) {
             let takes = orders.is_some_and(|a| a.taking(was).next().is_some());
             let waits = takes || (was == 0 && is_open);
             return Rest::Gone { waits };
         }
-        let net = shown.or_else(|| orders.and_then(ExitAttempt::expected));
-        let net = net.filter(|net| *net != 0);
-        let side = net.map_or(was, i64::signum);
+        let by_orders = orders.and_then(ExitAttempt::expected);
+        let by_orders = by_orders.filter(|net| *net != 0);
+        let side = shown.or(by_orders).map_or(was, i64::signum);
         if side == 0 && is_open {
             return Rest::Unknown;
         }
@@ -268,8 +280,8 @@ impl Inner {
             left: self.left(key, side),
             stop,
             turned: stop == Some(false) || (stop.is_none() && was != 0 && was != side),
-            net,
-            by_book: shown.is_some(),
+            book,
+            by_orders,
             idle: self.idle(key, side, now),
         })
     }
@@ -452,4 +464,47 @@ pub(super) fn without_a_book(key: &str, rest: &Rest) -> String {
         _ => "Check the order and the position in your broker's app.".to_string(),
     };
     format!("The order book cannot be read. {}", what)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A broker states the position in two sizes, 75 the smaller: neither how
+    /// much is held nor what is sent for it is said to be all of it.
+    #[test]
+    fn a_position_of_two_sizes_is_told_by_what_is_certain() {
+        let says = |book, stop| {
+            let open = Open {
+                side: 1,
+                left: Left::All,
+                stop,
+                turned: stop == Some(false),
+                book: Some(book),
+                by_orders: Some(150),
+                idle: None,
+            };
+            Rest::Open(open).says()
+        };
+        let least = LegPosition::AtLeast(75);
+        for (stop, want) in [
+            (
+                Some(true),
+                " The stop still protects 75 of the position, all that is certain.",
+            ),
+            (None, " A Close still sends 75, all that is certain."),
+            (
+                Some(false),
+                " The position book shows at least 75 long. The stop here was set for a short position and does not protect it. A Close still sends 75, all that is certain.",
+            ),
+        ] {
+            assert_eq!(says(least, stop), want);
+        }
+        let known = LegPosition::Net(75);
+        assert_eq!(
+            says(known, Some(true)),
+            " The stop still protects the position."
+        );
+        assert_eq!(says(known, None), " A Close still closes all that is open.");
+    }
 }

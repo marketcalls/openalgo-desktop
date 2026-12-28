@@ -121,21 +121,23 @@ impl Reads {
     /// was sent since is not in it: the record of the orders is counted beside
     /// it (`ExitAttempt::free`).
     pub(super) fn shown(&self, leg: &ExitLeg) -> Option<i64> {
+        self.stands(leg).and_then(LegPosition::shown)
+    }
+
+    /// What that read says of `leg`; none without one of its session.
+    pub(super) fn stands(&self, leg: &ExitLeg) -> Option<LegPosition> {
         let (read, book) = self.last.get(&leg.mode)?;
         let own = leg.mode != MODE_LIVE || leg.owner.refusal(Some(&read.owner)).is_none();
-        let pos = leg_position(book, &leg.symbol, &leg.exchange, &leg.product);
-        pos.shown().filter(|_| own)
+        own.then(|| leg_position(book, &leg.symbol, &leg.exchange, &leg.product))
     }
 
     /// Where `leg` stands by the last read; none when it says nothing.
     pub(super) fn says(&self, leg: &ExitLeg, now: DateTime<Utc>) -> Option<LegPosition> {
-        let (read, book) = self.last.get(&leg.mode)?;
+        let (read, _) = self.last.get(&leg.mode)?;
         let recent = now.signed_duration_since(read.at).num_milliseconds() < RECENT_MS;
         let contract = (leg.symbol.clone(), leg.exchange.clone());
         let ended = self.traded.get(&contract).map_or(0, |(turn, _)| *turn);
-        let own = leg.mode != MODE_LIVE || leg.owner.refusal(Some(&read.owner)).is_none();
-        (recent && ended < read.turn && own)
-            .then(|| leg_position(book, &leg.symbol, &leg.exchange, &leg.product))
+        self.stands(leg).filter(|_| recent && ended < read.turn)
     }
 }
 
