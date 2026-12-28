@@ -137,7 +137,9 @@ your filters hide.
 
 **While a question is open** its quantities and holders follow each refresh,
 and your answer closes whatever is open by then. If the last refresh failed, it
-says since when, and you can still close. The question goes away by itself only
+says since when, and you can still close. Another **Close** you pressed just
+before does not replace it: OpenAlgo says afterwards that this one was not
+closed, so press **Close** on it again. The question goes away by itself only
 when OpenAlgo changes between Live and Sandbox, or when the one position it is
 about is already closed. Nothing is sent then, and a message says why.
 
@@ -161,6 +163,19 @@ which opens a new position the other way. So OpenAlgo asks first, for example:
 | --- | --- |
 | A strategy on the Strategies page | **Close leg** or **Stop** on the strategy's page |
 | An OpenScript strategy in Charts | **Stop** in the **Strategies** panel. It reads your position first and sends nothing when there is none |
+
+**When an order of the strategy is not settled yet**, the question says so, and
+what you can do is different:
+
+| What the question says | What is sent on its own, and what to do |
+| --- | --- |
+| Its entry has not filled completely yet | **Close leg** does not work yet. Press **Stop**: it cancels the rest of the entry and closes what has filled |
+| It has already sent an exit | If you close as well, both orders can fill. Look at that exit in the **Order Book** first |
+| An order had no answer yet | No stop-loss, target or square-off is sent for it, and **Close leg** and **Stop** cannot close it. See **Unconfirmed Orders** on the **Health** page. If OpenAlgo finds the order after you closed here, the strategy counts the position as its own again |
+| OpenAlgo does not watch it | The run could not be read back when OpenAlgo started. Nothing is sent for it, and **Close leg** and **Stop** cannot close it, so close it here or at your broker. OpenAlgo tries again at its next start: look at the strategy's page then |
+
+An OpenScript strategy sends nothing either while an order of it waits for your
+approval in the **Action Center**, and its **Stop** then closes nothing.
 
 You can still go on and close it here. A strategy on the Strategies page then
 still sends its own exit later, also when you press its **Stop**: look at

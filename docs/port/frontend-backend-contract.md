@@ -74,7 +74,7 @@ which order events it listens to.
 - `/api/v1/` placeorder :22, basketorder :26, quotes :23, multiquotes :23, depth :23, funds :24, orderbook :23, tradebook :23, positionbook :23, holdings :23, gttorderbook :19, all POST (restx_api/*)
 - `/close_position` :504, `/close_all_positions` :650, `/cancel_all_orders` :696, `/cancel_order` :752, `/modify_gtt_order` :795, `/cancel_gtt_order` :853, `/modify_order` :890, all POST (blueprints/orders.py). The two closes take an optional `mode` (`live` or `sandbox`): 400 for any other value, 409 with `code: "mode_changed"` when OpenAlgo is in the other mode
 - `/positions/strategies` GET with `mode`; `/positions/strategies/undecided` POST with `strategy` and `mode` (blueprints/orders.py; Positions)
-- `/positions/running` GET with `mode`: which running strategies and OpenScript strategies hold a position. Desktop only (Positions, Trading, Agent)
+- `/positions/running` GET with `mode`: which running strategies and OpenScript strategies hold a position or may hold one, each with a `stage` (`holds`, `entering`, `leaving`, `unanswered`, `unwatched`). Desktop only (Positions, Trading, Agent)
 
 **hooks/useMarketStatus.ts** (Positions, Holdings, OptionChain, Trading)
 - `/admin/api/holidays` GET :312; `/admin/api/timings` GET :476 (blueprints/admin.py)

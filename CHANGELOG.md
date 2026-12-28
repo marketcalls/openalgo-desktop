@@ -138,14 +138,21 @@ without a message.
   way. The question names the strategy, says that, and says where to close the
   position instead: Close leg or Stop on the strategy's page, or Stop in the
   Strategies panel in Charts. You can still go on; the strategy then still sends
-  its own exit later. Close All names every such
-  strategy. This is so on the Positions page and in Charts, in Live and in
-  Sandbox. If OpenAlgo cannot read what your strategies hold, it asks too. The
-  scalping terminal does not ask.
+  its own exit later. Close All names every such strategy. This is so on the
+  Positions page and in Charts, in Live and in Sandbox. If OpenAlgo cannot read
+  what your strategies hold, it asks too. The scalping terminal does not ask.
+- **That question says what is true at that moment.** It also comes while the
+  strategy's entry has not filled yet, or has had no answer, and while its exit
+  is on its way. If Close leg or Stop cannot close the position then, or OpenAlgo
+  does not watch it, the question says so instead of sending you there.
+- **A Close never replaces a question that is open.** If you press Close on two
+  positions quickly and both need a question, OpenAlgo asks about the first and
+  then says that the other was not closed.
 - **What filled of a cancelled or rejected order counts.** If 40 of 100 shares had
   filled before an order ended, Strategy P&L and Positions counted none of them.
-  The same holds for an order that had no answer at first and was found in the
-  broker's order book later.
+  An order of a strategy on the Strategies page or of an OpenScript strategy
+  that had no answer at first counts too, once it is found in the broker's order
+  book. A workflow's order without an answer is still not counted.
 - **After Close All in Live, stop or check workflows that sell what they hold.** A
   delivery or NRML position still counts as held there, because the broker does
   not say which orders it sent, and their exit could sell it again.

@@ -80,13 +80,17 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
   one holder, and Close All names those strategies: a run does not know of a
   close, and its next exit can send the same quantity again. The page reads this
   from `GET /positions/running` (desktop only), which asks the strategy engine
-  and the OpenScript runner, not the strategy book. The web closes at once. That
+  and the OpenScript runner, not the strategy book. Each position comes with how
+  far the run is with it, because an order without an answer, or a run that could
+  not be read back, sends nothing and cannot be closed there, and the question
+  has to say so. The web closes at once. That
   a run itself takes such a close into account is planned for 1.0.17.
 - **What filled of an order counts, whatever its status.** The book here takes the
   filled quantity of a cancelled, rejected or open order, at the average price
   the broker names, never at the limit price. The mark per order keeps the same
   fill from counting twice. What the order reconciler reads in the broker's
-  order book is told to the book too. The web's subscriber takes only complete
+  order book is told to the book too, under the same leg as the strategy's other
+  orders. The web's subscriber takes only complete
   and partly filled orders.
 - **A workflow's Close Positions node with a symbol** closes that symbol only,
   since 1.0.5, and now ends the legs of every strategy in it, in Live and in

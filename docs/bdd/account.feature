@@ -405,6 +405,7 @@ Feature: Books, funds, margin and P&L
   # Source: src-tauri/src/strategy/order_events/book.rs
   # Source: src-tauri/src/trading/runner/share.rs
   # Test: src-tauri/tests/it/strategy/book_told.rs "an_order_found_without_its_answer_is_the_strategys_in_the_book"
+  # Test: src-tauri/tests/it/strategy/book_told.rs "an_entry_that_was_found_and_its_exit_are_one_leg"
   # Test: src-tauri/tests/it/strategy/book_told.rs "a_fill_the_order_book_shows_reaches_the_strategys_share_once"
   # Test: src-tauri/tests/it/trading_runner/book_told.rs "an_order_found_without_its_answer_is_the_runs_in_the_book"
   @FR-ACC-24
@@ -413,6 +414,7 @@ Feature: Books, funds, margin and P&L
     When OpenAlgo finds the order filled in the broker's order book
     Then Positions shows it under the strategy, once
     And not under "Manual"
+    And the strategy's own exit ends that share, with the profit or loss of both orders
 
   # Source: src-tauri/src/strategy/book/subscriber.rs
   # Test: src-tauri/src/server/tests/position_strategies/pages.rs "the_order_of_a_triggered_sandbox_gtt_belongs_to_who_placed_the_gtt"
@@ -465,8 +467,10 @@ Feature: Books, funds, margin and P&L
     Then the question names both, and where to close what each of them holds
 
   # Source: src-tauri/src/strategy/held.rs
-  # Test: src-tauri/tests/it/strategy/still_held.rs "a_strategy_is_named_from_its_first_fill_until_it_is_flat"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_strategy_is_named_from_its_entry_until_it_is_flat"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_refused_entry_is_not_named"
   # Test: src-tauri/tests/it/strategy/still_held.rs "an_entry_without_an_answer_may_be_a_position"
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_that_works_may_be_a_position"
   # Test: src-tauri/tests/it/strategy/still_held.rs "each_mode_names_its_own_runs"
   @FR-ACC-26
   Scenario Outline: When a strategy counts as holding a position
@@ -475,10 +479,52 @@ Feature: Books, funds, margin and P&L
 
     Examples:
       | state                                 | does                                          |
+      | works and has not been seen to fill   | asks first and says that it may hold it       |
       | has filled a first part               | asks first and names it                       |
       | was sent and has no answer yet        | asks first and says that it may hold it       |
+      | was refused by the broker             | does not name it                              |
       | was closed by its own exit in full    | does not name it                              |
       | was made in the other mode            | does not name it                              |
+
+  # Source: src/lib/trading/runningStrategies.ts
+  # Source: src-tauri/src/services/running_positions.rs
+  # Test: src/lib/trading/runningStrategies.test.ts "points to Stop alone while the entry has not filled completely"
+  # Test: src/lib/trading/runningStrategies.test.ts "tells of an exit that is already on its way, and offers no second one"
+  # Test: src/lib/trading/runningStrategies.test.ts "promises no stop-loss and no way out while an order has no answer"
+  # Test: src/lib/trading/runningStrategies.test.ts "says the same of an OpenScript strategy, also of what it is known to hold"
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_without_an_answer_may_be_a_position"
+  @FR-ACC-26
+  Scenario Outline: Close while an order of the strategy is not settled
+    Given the strategy "EMA Cross" runs and its <order>
+    When the trader presses Close on that position
+    Then the question says <what>
+
+    Examples:
+      | order                          | what                                                                     |
+      | entry has filled in part       | to press Stop, and that Close leg works only once the entry has filled   |
+      | exit has been sent             | that both orders can fill, and to check that exit in the Order Book      |
+      | entry has had no answer        | that no stop-loss is sent and that Close leg and Stop cannot close it    |
+
+  # Source: src-tauri/src/strategy/held.rs
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_run_that_could_not_be_read_back_is_named_for_its_own_contracts"
+  # Test: src/lib/trading/runningStrategies.test.ts "does not advise against closing what nothing watches"
+  @FR-ACC-26
+  Scenario: Close on what a run holds that could not be read back
+    Given a run of "EMA Cross" that sold a NIFTY option could not be read back after a restart
+    When the trader presses Close on that option
+    Then the question says that OpenAlgo does not watch it and sends nothing for it
+    And it does not advise against the close
+    And Close on any other position does not name "EMA Cross"
+
+  # Source: src/components/books-a/useCloseQuestion.ts
+  # Test: src/pages/Positions.running.test.tsx "leaves the open question as it is, and says afterwards what was not closed"
+  # Test: src/pages/Positions.running.test.tsx "asks about it when it is pressed again"
+  @FR-ACC-26
+  Scenario: Close pressed on two positions at once
+    Given running strategies hold SBIN and INFY
+    When the trader presses Close on SBIN and at once on INFY
+    Then the question about SBIN stays until it is answered
+    And a message then says that INFY was not closed
 
   # Source: src/lib/trading/runningStrategies.ts
   # Test: src/pages/Positions.running.test.tsx "asks when that could not be read, and never closes without a word"

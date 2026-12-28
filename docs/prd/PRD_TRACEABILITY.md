@@ -51,7 +51,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 6 of 6 |
 | FR-ACC-25 | `src-tauri/src/strategy/book/undecided.rs` | [account](../bdd/account.feature) | 1 of 1 |
-| FR-ACC-26 | `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 4 of 4 |
+| FR-ACC-26 | `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 7 of 7 |
 
 ## [The Agent, the chart Assistant and MCP](agent-and-mcp.md)
 
