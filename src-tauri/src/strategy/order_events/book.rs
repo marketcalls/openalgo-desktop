@@ -30,7 +30,9 @@ impl StrategyModule {
                 let order = BookOrder {
                     orderid: &found.orderid,
                     mode,
-                    user_id: &strategy.user_id,
+                    // As `order.placed` tells of a strategy's orders: a name
+                    // here would open a second leg beside theirs.
+                    user_id: "",
                     strategy: &strategy.name,
                     symbol: &row.symbol,
                     exchange: &row.exchange,
