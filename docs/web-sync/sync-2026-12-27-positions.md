@@ -7,6 +7,27 @@ not merged.** Compare its final version with ours before the release round;
 the line in [README.md](README.md) stays where it is, and the next sync finds
 the merged commits after it as usual.
 
+## Newer on the web, not carried yet
+
+On 28 December the pull request went on to `4126f19f4` (13:25 IST) and was
+still being changed. These six commits are to be carried before the release
+round, once they have settled:
+
+| Web commit | What it changes |
+| --- | --- |
+| `ae2335528` | An order from Charts, Scalping, Option Chain, Holdings, GTT, Calendar Arbitrage or Positions goes by that page's name; "Manual" is only what no order of OpenAlgo explains, and an order without a strategy name is OpenAlgo's own. The order of a triggered sandbox GTT belongs to whoever placed the GTT |
+| `a82873427` | OpenAlgo's own pages count as one holder |
+| `25c6cfd5d` | A share shows an average price and P&L only when they are known to be true, otherwise the reason |
+| `cfe43b119` | The pages' own average and P&L beside a strategy |
+| `7a87e59d9`, `4126f19f4` | Two strategies of one name on one contract carry their ids, so Close asks |
+
+They change `position_strategies_service.py`, `strategy_book_db.py` (filled
+orders of the pages, closed legs), the subscriber, `sandbox/gtt_manager.py`,
+`lib/positionStrategies.ts`, `usePositionRows.ts` and the Positions page. The
+recorded histories have to be made again then, because the answer gains
+`newest`, `alone` and `own_figures`. No rule for a Close or for Live and
+Sandbox changes.
+
 ## What came over
 
 | Web | Desktop |
