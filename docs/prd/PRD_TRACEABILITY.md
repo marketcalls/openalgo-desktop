@@ -48,7 +48,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-20 | `src/hooks/useRequestGeneration.ts` | [account](../bdd/account.feature), [gtt_orders](../bdd/gtt_orders.feature) | 3 of 3 |
 | FR-ACC-21 | `src-tauri/src/services/position_strategies_service.rs` | [account](../bdd/account.feature) | 4 of 4 |
 | FR-ACC-22 | `src/components/books-a/useCloseQuestion.ts` | [account](../bdd/account.feature) | 1 of 1 |
-| FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
+| FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature), [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 6 of 6 |
 | FR-ACC-25 | `src-tauri/src/strategy/book/undecided.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-26 | `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 7 of 7 |
@@ -513,7 +513,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-39 | `src-tauri/src/state.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 5 of 5 |
 | FR-ORD-40 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-41 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
-| FR-ORD-42 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
+| FR-ORD-42 | `src-tauri/src/strategy/reconcile.rs`, `src-tauri/src/scalping/monitor/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 
 ## [REST API](rest-api.md)
 
@@ -634,12 +634,22 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-45 | `src/components/scalping/StopNote.tsx` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-46 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-47 | `src-tauri/src/scalping/monitor/reads.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
-| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 5 of 5 |
+| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 6 of 6 |
 | FR-SCL-49 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-50 | `src-tauri/src/scalping/monitor/closing.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-51 | `src-tauri/src/scalping/monitor/reconcile.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-52 | `src-tauri/src/scalping/monitor/telling.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
-| FR-SCL-61 | `src-tauri/src/brokers/common/mapping.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-53 | `src-tauri/src/scalping/monitor/closing.rs`, `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-54 | `src-tauri/src/scalping/monitor/unfinished.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-55 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-56 | `src-tauri/src/scalping/monitor/unfinished.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-57 | `src-tauri/src/scalping/monitor/unfinished.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-58 | `src-tauri/src/scalping/monitor/rest.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-59 | `src-tauri/src/scalping/monitor/held_orders.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-60 | `src-tauri/src/scalping/unconfirmed.rs`, `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-61 | `src-tauri/src/brokers/common/mapping.rs`, `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-62 | `src-tauri/src/services/order_service/close_all.rs`, `src-tauri/src/services/order_service/smart.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
+| FR-SCL-63 | `src-tauri/src/scalping/monitor/shares.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 
 ## [The server build](server-build.md)
 
@@ -755,7 +765,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-17 | `src-tauri/src/risk/mod.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-18 | `src-tauri/src/risk/position.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-19 | `src-tauri/src/risk/aggregate.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
-| FR-RMS-20 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
+| FR-RMS-20 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-21 | `src-tauri/src/strategy/engine/ticks.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
 | FR-RMS-22 | `src-tauri/src/strategy/engine/ticks.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
 | FR-RMS-23 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
@@ -771,7 +781,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-33 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-34 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-35 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
-| FR-RMS-36 | `src-tauri/src/strategy/recovery.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
+| FR-RMS-36 | `src-tauri/src/strategy/recovery.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 4 of 4 |
 | FR-RMS-37 | `src-tauri/src/strategy/recovery.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-38 | `src-tauri/src/strategy/signals.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-39 | `src-tauri/src/strategy/signals/entries.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |

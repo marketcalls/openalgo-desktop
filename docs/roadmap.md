@@ -4,7 +4,7 @@ What the next OpenAlgo Desktop releases will carry. Each item points at the Open
 
 The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated 2026-12-27. Web triaged up to `ba90f6957` (2026-12-27).
+Last updated 2026-12-29. Web triaged up to `d043002c9` (2026-12-28).
 
 ## Released
 
@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent's new layout in 1.0.18.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent's new layout, in 1.0.17 or later.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -106,7 +106,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.18 with the Agent's engines. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 come with the Agent's engines, after 1.0.17. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
@@ -199,7 +199,7 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 - **An order cut off by a crash is not recognised where the broker's book shows order tags** (Zerodha, Angel One, Kotak, XTS), because its tag is stored only with the answer; it stays held for the trader. The tag could be stored with the order before it is sent (left out of 1.0.15, 2026-12-24). Estimated size: 150 to 200 lines in about 10 files for strategies (a nullable `client_tag` column in `sm_strategy_order`, the four places that record an order, the adapters that make the tag), 40 to 60 more for OpenScript, and about as many again in tests. Kotak's tag has a form of its own.
 - **An unconfirmed order of the scalping page records no account**, so after a change of saved keys an identical order in the other account's book can be taken for it ([order-outcomes](port/order-outcomes.md#when-the-book-does-not-show-it-p0-3)). It needs two columns in `scalping_unconfirmed`, as `scalping_sl_state` has: about 40 lines and a migration.
-- **Some ways to close a position do not ask the scalping stop first** (as on the web): close-all from the Positions page, the API, Telegram, the Agent and MCP, and any order with its own quantity. Used in the seconds a stop's exit is on its way they can sell a position twice ([order-outcomes](port/order-outcomes.md#one-sender-per-scalping-position)). Later: a close-all that closes a position with a scalping stop through the monitor and the rest as today.
+- **An order with a quantity of its own does not ask the scalping stop first** (as on the web): one from a chart or the order ticket, a strategy's own exit, and an API client's order, a smart order included. Used in the seconds a stop's exit is on its way it can sell a position twice ([order-outcomes](port/order-outcomes.md#one-sender-per-scalping-position)). Every close of a whole position asks since 1.0.16.
 - **Two orders that could be the same unanswered scalping exit cannot be told apart by the trader in the app.** The exit is held until both have filled or the next trading day begins. A stop on that contract sends only what the exit leaves of the position meanwhile (it says how much). Later: choose the right order in the list of unconfirmed orders.
 - **A message about a scalping stop is not shown again on a page opened later.** The Health page and the alert channels have it, and the row of the position says what is still open. The web sends such messages again when a page connects (#2909).
 - **"Not placed" is checked in the books of the account that is signed in.** For an order sent through another account at the same broker it should be refused until that account is signed in again.
@@ -218,18 +218,21 @@ A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) an
 - **The Scalping page:** the stop window opens on a Live position, the page acts only in the mode it shows, its books are only ever those of that mode, and a second press of Close sends nothing.
 - **The server owns a scalping stop, a Close and the orders of the Buy and Sell keys.** Each order of the page is written down before it is sent, they share one record, and a predefined stop is set once the position is proved by the order book or the position book. Every stop shown is watched, or the trader is told. An order without an answer holds back only its own quantity, and the row says while an exit has not got through ([scalping](scalping.md)).
 - **One Health alert for each position whose exit waits behind a refused change or cancel**, and the trader can say that such an order has ended.
+- **Every way to close a whole position asks the scalping stop first**: Close and Close All on the Positions page and in Charts, `closeposition`, Telegram, WhatsApp, Flow and the Agent. A stop and a close never sell it twice.
+- **A position book that was not read is never taken for an empty one**, and Samco's second position list, the one of positions carried over, is read too.
+- **Positions by strategy** (web #2972), and Close asks first when a running strategy holds the position.
+- **A strategy keeps its stop when the broker refuses to turn a position**, and does not close a partly filled entry twice.
+- **Four small faults of the released Agent:** the month a combination of MCX or currency options is measured against, the whole text on a save's approval card, a password written in a workflow, and the same order from two chats at once.
+- The web's side menu, scroll bars and account menu, Charts at `/charts`, and the 2027 holidays.
 - Today's daily bar of the Noren brokers waits for a full quote; domutils 4.1.2.
 
-## 1.0.17: smaller faults
+## 1.0.17 and later: the AI Agent
 
-- **Four small faults of the released Agent:** the month a combination of MCX or currency options is measured against, the whole text on a save's approval card, a password written in a workflow, and the same order from two chats at once.
-- Items under [Left for a later release](#left-for-a-later-release) that are ready in time. The rest stay there.
-
-## 1.0.18 and later: the AI Agent
+1.0.17 begins with the Agent's chat and settings. It also takes the items under [Left for a later release](#left-for-a-later-release) that are ready in time, and lets a running strategy know of a close pressed elsewhere.
 
 Every feature of the web's Agent pages and their settings is carried (maintainer, 2026-12-26), in three parts, each a release of its own: chat and settings, then bots, then the engines.
 
-This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first, and on 2026-12-26 behind the scalping fixes. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
+This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first, and on 2026-12-26 behind the scalping fixes, which became 1.0.16. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
 - The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /charts Assistant's model, switched-off skills, uploads, prompt wording).
 

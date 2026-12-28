@@ -158,6 +158,74 @@ Feature: The scalping terminal
     Then 65 are sold
     And the message says that 65 more are not in the position book yet and to close again
 
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Source: src-tauri/src/services/order_service/smart.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "no_way_out_sells_again_what_the_stop_has_sold"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_stop_that_fires_during_any_close_sells_nothing_more"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "in_the_sandbox_no_way_out_sells_again_what_the_stop_has_sold"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "in_the_sandbox_a_stop_sells_nothing_beside_a_close_that_waits"
+  # Test: src-tauri/tests/it/agent_orders.rs "the_agents_close_sells_nothing_more_than_the_stop_did"
+  # Test: src-tauri/tests/it/agent_orders.rs "a_stop_that_fires_during_the_agents_close_sells_nothing_more"
+  @FR-SCL-62
+  Scenario Outline: A stop and a close from another page never sell the same position twice
+    Given the trader holds 65 of a call with a stop on it, and a put without one
+    And the price goes beyond the stop <when> the trader closes with <way>
+    When both have been answered and the position book still shows the 65
+    Then 65 of the call were sold, once
+    And Close All has closed the put too
+
+    Examples:
+      | way                              | when        |
+      | Close on the Positions page      | just before |
+      | Close on the Positions page      | while       |
+      | Close All on the Positions page  | just before |
+      | Close All on the Positions page  | while       |
+      | closeposition from an API client | just before |
+      | closeposition from an API client | while       |
+      | the Agent's close                | just before |
+      | the Agent's close                | while       |
+
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_beside_a_stop_says_what_is_still_open"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_in_the_sandbox_counts_the_position_with_a_stop"
+  @FR-SCL-62
+  Scenario: Close All beside a stop says what is still open
+    Given the trader holds a call with a stop on it, and a put without one
+    And the broker refuses the exit of both
+    When the trader presses Close All on the Positions page
+    Then the message names both, that they are still open, and why
+
+  # Source: src-tauri/src/services/ui_order_service.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_close_pressed_before_a_mode_switch_sends_nothing_in_either_mode"
+  @FR-SCL-62 @FR-ACC-23
+  Scenario: A close pressed before a mode switch touches neither stop
+    Given a call is held in Live and in Sandbox, with a stop on it in both
+    And the Positions page shows Live while OpenAlgo was switched to Sandbox
+    When the trader presses Close or Close All
+    Then nothing is sent in either mode and the trader is told of the switch
+
+  # Source: src-tauri/src/scalping/monitor/shares.rs
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "whoever_closes_the_position_ends_the_workflows_share"
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "whoever_closes_the_sandbox_position_ends_the_workflows_share"
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_stop_and_a_close_end_the_share_once"
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_part_that_is_closed_is_the_terminals_own_trade"
+  @FR-SCL-63
+  Scenario: What a workflow holds ends when the terminal closes the position
+    Given a workflow bought 65 of a call and the trader set a stop on it
+    When the stop, a Close, F6 or a Sell of all 65 closes the position
+    Then the workflow's Strategy P&L holds nothing of it any more
+    And a Close or a Sell of only a part leaves the workflow what it bought
+
+  # Source: src-tauri/src/scalping/monitor/shares.rs
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_refused_part_leaves_its_share_until_the_next_exit"
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "an_order_found_later_is_booked_once"
+  @FR-SCL-63
+  Scenario: A share ends with the orders that were filled, and once
+    Given a workflow holds a call that a stop closes in two orders
+    When the broker refuses the second, or answers one of them only later
+    Then the workflow keeps the share of the refused order until the next exit
+    And an order found in the order book later is counted once
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "takes net qty from the positionbook (authoritative), not trade imbalance"
   # Test: src/lib/scalpingRows.test.ts "scopes rows to trackedKeys"

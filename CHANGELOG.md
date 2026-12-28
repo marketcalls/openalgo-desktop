@@ -200,11 +200,16 @@ without a message.
   your trades have been read.
 - **The stop-loss window says when saving moves a trailed stop back** to the
   price it was set at, with both prices.
-
-**Other ways to close do not ask the stop first:** Close All on the Positions
-page, close all over the API or Telegram, and an order from a chart. Right after
-a stop has fired or after a Close, wait for the position to go before you use
-them.
+- **Every way to close a position asks its scalping stop first**: Close and
+  Close All on the Positions page and in Charts, `closeposition` over the API,
+  Telegram, WhatsApp, a workflow and the Agent. A stop that fires at the same
+  moment and one of these no longer sell the position twice, in Live and in
+  Sandbox. An order with a quantity of its own does not ask, such as one from a
+  chart: right after a stop has fired or after a Close, wait for the position to
+  go before you send one.
+- **What a workflow holds ends when a scalping stop, a Close, F6 or a Sell of all
+  of it closes the position.** Its Strategy P&L went on holding what was sold,
+  and its own exit could sell it again.
 
 ### The look, as in OpenAlgo web (openalgo#2958)
 

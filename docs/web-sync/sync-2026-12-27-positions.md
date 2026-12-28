@@ -4,8 +4,7 @@ Ported on 27 December from the open pull request marketcalls/openalgo#2972 at
 `7ac002ca3`, on top of web `08a402652`, and brought to its merged form on
 28 December: **merged on the web as `522b777f5`** (28 December, 14:19 IST, one
 squashed commit). The end state here was compared with that commit, not with
-the branch. The line in [README.md](README.md) stays where it is; the next sync
-passes over `522b777f5`.
+the branch.
 
 What the pull request gained after `7ac002ca3`, all carried:
 

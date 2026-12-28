@@ -560,12 +560,19 @@ mode does not hold up the Close of the same contract in the other.
 - **Cancel All Orders** (F7) cancels every open order, not only the
   scalping list's, as the API's cancel-all does.
 
-The Positions page's **Close** and a Flow that closes one symbol check with the
-stop first, as Close does here. Other ways to close (the Positions page's Close
-All, `closeposition` from an API client, Telegram, a chart order)
-do not: right after a stop was hit or a Close was pressed, wait for the position
-to go before you use one of them, or it can be sold twice. OpenAlgo web has the
-same limit ([order outcomes](port/order-outcomes.md#one-sender-per-scalping-position)).
+**Close** and **Close All** on the Positions page and in Charts, `closeposition`
+from an API client, Telegram and WhatsApp, a Flow and the AI Agent check with the
+stop first, as Close does here: a position whose exit is on its way is not sold
+again, and Close All names it. An order with a quantity of its own does not,
+such as one from a chart, a strategy's own exit, or a client's order: right after
+a stop was hit or a Close was pressed, wait for the position to go before you
+send one, or it can be sold twice. OpenAlgo web has this limit for Close All too
+([order outcomes](port/order-outcomes.md#one-sender-per-scalping-position)).
+
+**What your strategies hold ends with the position.** When a stop, a Close, F6 or
+a Sell of all of it closes a position that a workflow or another strategy holds a
+part of, that part ends there too, so its Strategy P&L does not go on holding
+what was sold. A Close or a Sell of a part is counted as Scalping's own trade.
 
 All of them work in the mode the page shows: sandbox positions and orders in
 analyzer mode, those at your broker in Live mode.

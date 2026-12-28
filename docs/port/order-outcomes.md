@@ -675,21 +675,25 @@ These ask for the same claim:
 | --- | --- |
 | Stop, target, trailing stop | the monitor |
 | Close on a row, Close All and F6 on the scalping page | `scalping/service/closes.rs` |
-| Close on the Positions page and in the terminal's dock | `ui_order_service::close_position`, for a position with a scalping stop or exit orders under way |
-| Flow's Close Positions node with a symbol | `order_service::close_one_position`, the same |
+| Close on the Positions page and in the dock of Charts | `ui_order_service::close_position`, for a position with a scalping stop or exit orders under way |
+| Flow's Close Positions node with a symbol, the Agent's close (also one approved in the Action Center) | `order_service::smart`, for every smart order that is a close of the whole position, the same |
+| `/api/v1/closeposition`, Close All on the Positions page and in the dock, Telegram's and WhatsApp's close-all, Flow's Close Positions without a symbol, the Agent's and MCP's close-all | `order_service::close_all`: which positions the monitor manages is asked before the position book is read; those are closed by it, each of the others with an order of its own. With none managed the broker's own close-all runs, as on the web |
 
-**These do not**, as on the web (#2909, "Not changed"). Each reads the position
-book, or is given a quantity, and sends without asking the monitor, so used
-within the seconds a stop's exit or a Close is on its way it can sell a position
-twice:
+The web's close-all does not ask (#2909, "Not changed").
 
-- `/api/v1/closeposition`, Close All on the Positions page and in the dock,
-  Telegram's and WhatsApp's close-all, Flow's Close Positions without a symbol,
-  the Agent's and MCP's close-all: the broker's own close-all, or the adapter's
-  over the whole book.
-- Any order with a quantity of its own: `/api/v1/placeorder`, smart, basket and
-  split orders, chart and order-ticket orders, the scalping page's Sell key, a
-  strategy, an OpenScript run, an order placed at the broker.
+**Orders with a quantity of their own do not ask**, here as on the web:
+`/api/v1/placeorder`, smart, basket and split orders, chart and order-ticket
+orders, a strategy, an OpenScript run, an order placed at the broker. Used
+within the seconds a stop's exit or a Close is on its way, one of them can sell
+a position twice. The scalping page's Sell key is counted in the same record, so
+the stop and a Close do not sell what it is selling.
+
+**The strategy book** (`monitor/shares.rs`): an exit that closes all of a
+position, and a Sell of exactly what is held, carry the name `Scalping exit` and
+are told as one close (`position.closing`) after their last order, so they end
+what every strategy holds of it. A part that was refused, or has no number yet,
+keeps its share. An order without an answer is told once the order reconciler
+finds it in the order book, with what it filled.
 
 The stop's side of it is safe afterwards: a position that turned the other way
 is never closed by a stop set for the old one (the trader is told), and a flat
@@ -698,8 +702,7 @@ the same record, so the new position is protected as soon as the order book
 shows the entry filled; one placed elsewhere is protected once the position book
 has shown the old position closed, or 30 seconds after the exit ended.
 
-The sandbox's square-off reads and closes under the position's lock, and an exit
-that no longer reduces a position is refused there.
+The sandbox's square-off reads and closes under the position's lock.
 
 ## Per adapter
 
