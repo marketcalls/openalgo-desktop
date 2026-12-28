@@ -225,6 +225,43 @@ impl Inner {
         Some((key.to_string(), format!("page_late {}", akey), message))
     }
 
+    /// What the trader is to be told of orders the broker has not answered for
+    /// a while. Not when the same order was told of already.
+    pub(super) fn unanswered(&self, now: DateTime<Utc>) -> Vec<Alert> {
+        let legs = || self.attempts.iter();
+        let of_the_page = legs()
+            .filter_map(|(key, e)| self.page_order_late(key, &e.attempt, now))
+            .filter(|(key, reason, _)| !self.raised(key, reason));
+        let exits = legs().filter_map(|(key, e)| self.exit_late(key, &e.attempt, now));
+        of_the_page.chain(exits).collect()
+    }
+
+    /// Exit orders of the leg are without an answer for a while: told once,
+    /// until all of them are answered (`RiskMonitor::tell_answered`).
+    fn exit_late(&self, key: &str, a: &ExitAttempt, now: DateTime<Utc>) -> Option<Alert> {
+        let lost = |c: &&ExitChild| {
+            c.state == ChildState::Unconfirmed && c.by != SentBy::Entry && late(c, now)
+        };
+        let first = a.children.iter().find(lost)?;
+        let n = a.children.iter().filter(lost).count();
+        if self.was_told(key, UNANSWERED) {
+            return None;
+        }
+        let message = format!(
+            "{}: no answer from {} yet for {} {} of this exit. Check the order book. Wait for the next message before you close anything yourself.",
+            subject(key, first.by), taker(key), n, if n == 1 { "order" } else { "orders" }
+        );
+        Some((key.to_string(), "no_answer".to_string(), message))
+    }
+
+    /// The order the stop of a leg waits for (`RiskMonitor::waits_for`).
+    pub(super) fn waits_for(&self, key: &str, now: DateTime<Utc>) -> Option<String> {
+        let sl = &self.states.get(key)?.sl;
+        let sent = self.attempts.get(key).filter(|_| self.covered(key, sl))?;
+        let mut taking = sent.attempt.taking(protected_side(sl));
+        taking.find(|c| late(c, now)).map(order_words)
+    }
+
     /// The stop is hit while an order of the page that may have closed the
     /// position has no answer: that quantity is not sent beside it, and the
     /// trader is told once per order. Not in the first seconds, when the
@@ -265,6 +302,43 @@ fn without_a_book(key: &str) -> &'static str {
     }
 }
 
+/// More is held than the exit orders under way, or just filled, were for:
+/// that part waits until they have ended and the position book has caught up,
+/// which the trader cannot see.
+pub(super) fn waiting_part(
+    key: &str,
+    a: &ExitAttempt,
+    waiting: i64,
+    (net, now): (i64, DateTime<Utc>),
+) -> Option<Alert> {
+    if waiting <= 0 {
+        return None;
+    }
+    let added = net.abs() - a.most(net.signum());
+    let ended = a.settled_at.filter(|_| a.ended());
+    let what = if added > 0 {
+        format!(
+            "the position is now {}, {} more than its exit is for. The stop closes the added {}",
+            net.abs(),
+            added,
+            added
+        )
+    } else if ended.is_some_and(|t| (now - t).num_milliseconds() >= LATE_MS) {
+        format!(
+            "its exit has filled, but the position book still shows {}. If you added to the position, the stop closes that part",
+            net.abs()
+        )
+    } else {
+        return None;
+    };
+    let message = format!(
+        "{}: {} about half a minute after that exit has ended, if the price is still beyond the stop.",
+        subject(key, SentBy::Stop),
+        what
+    );
+    Some((key.to_string(), format!("added {}", a.id), message))
+}
+
 impl RiskMonitor {
     /// Send trader notices here (set once, by the app).
     pub fn set_alert_sink(&self, sink: MonitorAlert) {
@@ -292,6 +366,13 @@ impl RiskMonitor {
             inner.troubled.insert(key.to_string());
         }
         self.tell(notice(key, message, true));
+    }
+
+    /// Raise each of these alerts, unless it was raised before.
+    pub(super) fn raise(&self, alerts: impl IntoIterator<Item = Alert>) {
+        for (key, reason, message) in alerts {
+            self.alert_once(&key, &reason, message);
+        }
     }
 
     /// Tell the trader something about every stop: a problem, or that it is
@@ -401,51 +482,12 @@ impl RiskMonitor {
         }
     }
 
-    /// More is held than the exit orders under way, or just filled, were
-    /// for: that part waits until they have ended and the position book has
-    /// caught up, which the trader cannot see.
-    pub(super) fn tell_waiting_part(
-        &self,
-        key: &str,
-        a: &ExitAttempt,
-        waiting: i64,
-        (net, now): (i64, DateTime<Utc>),
-    ) {
-        if waiting <= 0 {
-            return;
-        }
-        let added = net.abs() - a.most(net.signum());
-        let ended = a.settled_at.filter(|_| a.ended());
-        let what = if added > 0 {
-            format!(
-                "the position is now {}, {} more than its exit is for. The stop closes the added {}",
-                net.abs(), added, added
-            )
-        } else if ended.is_some_and(|t| (now - t).num_milliseconds() >= LATE_MS) {
-            format!(
-                "its exit has filled, but the position book still shows {}. If you added to the position, the stop closes that part",
-                net.abs()
-            )
-        } else {
-            return;
-        };
-        let message = format!(
-            "{}: {} about half a minute after that exit has ended, if the price is still beyond the stop.",
-            subject(key, SentBy::Stop), what
-        );
-        self.alert_once(key, &format!("added {}", a.id), message);
-    }
-
     /// What the stop of the leg `key` waits for before it sends anything: an
     /// order placed a while ago that may still close the position. None while
     /// it acts at its price.
     pub fn waits_for(&self, key: &str) -> Option<String> {
         let now = self.clock.now();
-        let inner = self.inner.lock();
-        let sl = &inner.states.get(key)?.sl;
-        let sent = inner.attempts.get(key).filter(|_| inner.covered(key, sl))?;
-        let mut taking = sent.attempt.taking(protected_side(sl));
-        taking.find(|c| late(c, now)).map(order_words)
+        self.inner.lock().waits_for(key, now)
     }
 
     /// Tell the trader of orders the broker has not answered for a while.
@@ -453,36 +495,8 @@ impl RiskMonitor {
     /// book cannot be read. Not when the same order was told of already.
     pub(super) fn tell_unanswered(&self) {
         let now = self.clock.now();
-        let of_the_page: Vec<Alert> = {
-            let inner = self.inner.lock();
-            let legs = inner.attempts.iter();
-            legs.filter_map(|(key, e)| inner.page_order_late(key, &e.attempt, now))
-                .filter(|(key, reason, _)| !inner.raised(key, reason))
-                .collect()
-        };
-        for (key, reason, message) in of_the_page {
-            self.alert_once(&key, &reason, message);
-        }
-        let waiting: Vec<(String, SentBy, usize)> = {
-            let inner = self.inner.lock();
-            let legs = inner.attempts.iter().filter_map(|(key, e)| {
-                let lost = |c: &&ExitChild| {
-                    c.state == ChildState::Unconfirmed && c.by != SentBy::Entry && late(c, now)
-                };
-                let first = e.attempt.children.iter().find(lost)?;
-                let n = e.attempt.children.iter().filter(lost).count();
-                (!inner.was_told(key, UNANSWERED)).then(|| (key.clone(), first.by, n))
-            });
-            legs.collect()
-        };
-        for (key, by, n) in waiting {
-            let orders = if n == 1 { "order" } else { "orders" };
-            let message = format!(
-                "{}: no answer from {} yet for {} {} of this exit. Check the order book. Wait for the next message before you close anything yourself.",
-                subject(&key, by), taker(&key), n, orders
-            );
-            self.alert_once(&key, "no_answer", message);
-        }
+        let late = self.inner.lock().unanswered(now);
+        self.raise(late);
     }
 
     /// Once no order of the leg is without a definite answer any more: if
@@ -589,9 +603,7 @@ impl RiskMonitor {
             legs.filter_map(|(key, l)| self.held_back(&inner, key, &l.sl))
                 .collect()
         };
-        for (key, reason, message) in alerts {
-            self.alert_once(&key, &reason, message);
-        }
+        self.raise(alerts);
     }
 }
 

@@ -45,7 +45,7 @@ struct Followed {
 
 /// What the position book makes of an attempt whose orders have all ended.
 #[derive(Debug, PartialEq)]
-enum Settled {
+pub(super) enum Settled {
     /// Nothing yet: the book is behind the orders, or they filled nothing.
     Wait,
     /// It shows what the orders left of the position: they have no more say.
@@ -69,7 +69,7 @@ impl Inner {
 
 /// The orders of `a` ended so long ago that the position book is not behind
 /// them any more.
-fn past_following(a: &ExitAttempt, now: DateTime<Utc>) -> bool {
+pub(super) fn past_following(a: &ExitAttempt, now: DateTime<Utc>) -> bool {
     a.settled_at
         .is_none_or(|t| (now - t).num_milliseconds() >= FOLLOW_MS)
 }
@@ -707,7 +707,12 @@ impl RiskMonitor {
 /// never showed for certain is over once it had its time: the trader has traded
 /// elsewhere since, and it must prove nothing about that later. One with
 /// predefined levels stays until they are decided.
-fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: bool) -> Settled {
+pub(super) fn settled(
+    a: &ExitAttempt,
+    stop: Option<Gen>,
+    pos: Option<LegPosition>,
+    past: bool,
+) -> Settled {
     if a.has_levels() {
         return Settled::Wait;
     }

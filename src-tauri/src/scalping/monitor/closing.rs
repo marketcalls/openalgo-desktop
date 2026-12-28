@@ -166,6 +166,20 @@ impl Inner {
             message,
         ))
     }
+
+    /// Whether the exit of a stop that was hit is decided now, which starts
+    /// its retry clock.
+    pub(super) fn tries_now(&mut self, key: &str, sl: &SlState, now: DateTime<Utc>) -> bool {
+        let gen = (sl.id, sl.version);
+        let tries = !self.inflight.contains_key(key)
+            && !self.broken.contains(key)
+            && !self.covered(key, sl)
+            && self.may_try(key, gen, now);
+        if tries {
+            self.begin_try(key, gen, now);
+        }
+        tries
+    }
 }
 
 impl RiskMonitor {
@@ -181,16 +195,9 @@ impl RiskMonitor {
         sl: &SlState,
         now: DateTime<Utc>,
     ) -> Option<Claim> {
-        let busy = inner.inflight.contains_key(key) || self.exiting.is_closed();
-        let gen = (sl.id, sl.version);
-        if busy
-            || inner.broken.contains(key)
-            || inner.covered(key, sl)
-            || !inner.may_try(key, gen, now)
-        {
+        if self.exiting.is_closed() || !inner.tries_now(key, sl, now) {
             return None;
         }
-        inner.begin_try(key, gen, now);
         Some(Claim::take(self, inner, key, SentBy::Stop))
     }
 }
@@ -538,7 +545,7 @@ impl RiskMonitor {
 
 /// The signed position to close, or that there is none. `blind`: the order
 /// book cannot be read; `read_at`: when the position book was.
-fn held(
+pub(super) fn held(
     leg: &ExitLeg,
     known: Option<&ExitAttempt>,
     pos: LegPosition,
