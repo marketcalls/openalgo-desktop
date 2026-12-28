@@ -90,6 +90,11 @@ without a message.
   read, not that there is none. Close All closes the contracts and tells you
   that no spot balance was sold; `/api/v1/closeposition` then answers with an
   error (500), where OpenAlgo web answers with success.
+- **Nubra: a position you carry in F&O, MCX or currency is found again.** Nubra
+  calls an NRML position CNC, and OpenAlgo took it for another one. A scalping
+  stop that was hit was removed without an order, the Scalping page and its
+  Close All left the position out, and a smart order that asks for 65 bought 65
+  more each time it was sent. The position book still shows Nubra's word.
 - **Samco: Close All and F6 on the scalping page also close a position you
   carried over from an earlier day.** They said that nothing was open.
 - **Samco: when its two position lists show such a position in different sizes,
@@ -141,6 +146,12 @@ without a message.
   for it. When you may have to close it in your broker's app, the message says
   to remove the stop in OpenAlgo first, because the stop could sell it once
   more.
+- **What a message says of your position is what the position book shows.** If
+  an order without an answer has turned it, the message says how much is held
+  on the other side and that no stop protects it. A stop is not said to protect
+  while no prices reach OpenAlgo, you are not signed in to that account, or the
+  position book cannot be read: you are told that you have to watch the
+  position yourself.
 - **The predefined stop-loss and target are set by OpenAlgo itself**, also when
   you leave the page or close the browser right after the order, and only for a
   position that is really there. Selling a part of a position, or an order the
