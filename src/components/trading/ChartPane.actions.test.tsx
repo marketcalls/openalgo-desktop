@@ -230,7 +230,7 @@ describe('order rows in the chart menu', () => {
     expect(fake.warning.mock.calls[0][0]).toBe('Open stop orders could not be checked.')
   })
 
-  it('says sandbox in analyzer mode and leaves the destination to the server', async () => {
+  it('says sandbox in analyzer mode, and the server is told so', async () => {
     const bridge = bridgeWith({ orders: [], positions: [position()] })
     const { view, owner } = await mount(bridge, 'analyzer')
     act(() => owner.options.callbacks.onContextMenu?.(menu()))

@@ -200,9 +200,9 @@ scenarios that name an automated test; the others are tagged
 | FR-CHT-04 | `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 0 of 1 |
 | FR-CHT-05 | `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 2 of 2 |
 | FR-CHT-06 | `src/lib/trading/semiAutoQueue.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
-| FR-CHT-07 | `src/components/trading/ChartPane.tsx`, `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 3 of 3 |
+| FR-CHT-07 | `src/components/trading/ChartPane.tsx`, `src/components/trading/dock/useWithdrawOnSwitch.ts`, `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 4 of 4 |
 | FR-CHT-08 | `src/components/trading/ChartPane.tsx` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
-| FR-CHT-09 | `src/components/trading/dock/orderActions.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
+| FR-CHT-09 | `src/components/trading/dock/orderActions.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 2 of 2 |
 | FR-CHT-10 | `src/lib/chart/layouts.tsx` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 | FR-CHT-11 | `src/lib/trading/workspaceTransition.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 | FR-CHT-12 | `src/lib/trading/timeframeFeed.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |

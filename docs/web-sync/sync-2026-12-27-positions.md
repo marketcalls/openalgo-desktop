@@ -109,8 +109,20 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 - **The page keeps the rows last read** when a refresh fails, with a note, and
   only the latest request counts, as on the desktop's other book pages. The
   messages for orders still resting behind a stop stay.
-- **The chart's own Close** sends no mode, on the web too. It acts in the mode
-  OpenAlgo is in, which the chart shows.
+- **A close from the terminal names its mode too.** Close and Close all in the
+  dock, and Close position and Reverse position in the chart's menu, send the
+  mode the terminal shows and are refused in the other one, as on the Positions
+  page. A question that is open when the mode changes is taken back. On the web
+  they name none and act in the mode OpenAlgo is in. Close half and the close
+  button on the chart's position line are orders like any other, here as on the
+  web.
+- **Two order names mean something here when an API caller sends them.** An
+  order with the strategy name "Scalping exit" is no strategy's trade: Positions
+  shows it as Manual and no Strategy P&L counts it, because the scalping
+  terminal gives that name to the orders that close a whole position. A smart
+  order named "UI Exit Position" with a quantity and a target of 0 counts as a
+  trade of the Positions page, where the web takes it for its Close button and
+  ends every holder's share.
 - A desktop has one trader, so the web's filter by owner is left out.
 
 ## For OpenAlgo web

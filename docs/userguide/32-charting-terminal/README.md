@@ -120,6 +120,15 @@ as they are and tells you which are still open on the symbol
 ([chapter 14](../14-positions-holdings/README.md#closing-a-position)). Rows update from your broker's
 order stream and are checked against the order book shortly after.
 
+**A close acts only in the mode the terminal shows.** This holds for **Close**
+and **Close all** in the dock, and for **Close position** and **Reverse
+position** in a chart's right-click menu. If OpenAlgo was switched between Live
+and Sandbox somewhere else, such as on your phone, nothing is closed, a message
+says so, and the terminal changes to the mode OpenAlgo is in. A question that is
+open during the switch goes away. **Close half** and the close button on the
+chart's own position line send an ordinary order, which goes to the mode
+OpenAlgo is in at that moment.
+
 The dock's cancel, modify and close are the app acting for you, so Semi-Auto
 does not hold them.
 
