@@ -53,7 +53,7 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 
 ## The figures are the web's
 
-- Every call that the web's own tests make on the strategy book, 313
+- Every call that the web's own tests make on the strategy book, 312
   histories with the answers the web gave, is replayed on ours, and so are 40
   random order histories and 1,200 throws of the web's dice test for the pages'
   newest orders (`src-tauri/tests/fixtures/strategy_book/`). All were recorded
