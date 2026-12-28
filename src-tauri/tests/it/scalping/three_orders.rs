@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 
 /// Sequences of one kind, and in one run of the monitor. For a longer search
 /// by hand, `SCALPING_SEQUENCES=401-4000` plays those instead.
-const SEQUENCES: std::ops::RangeInclusive<u64> = 1..=400;
+const SEQUENCES: std::ops::RangeInclusive<u64> = 401..=1600;
 const IN_ONE_RUN: u64 = 40;
 /// The longest the position book is behind while the order book cannot be
 /// read: five seconds a pass, and it has 30 to catch up.
