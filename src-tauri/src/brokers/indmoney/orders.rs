@@ -694,6 +694,15 @@ async fn enrich_ltp(b: &IndmoneyBroker, auth: &AuthToken, rows: &mut [Value]) {
 }
 
 pub async fn get_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<Position>> {
+    Ok(get_positions_and_unread(b, auth).await?.0)
+}
+
+/// The position book, and the exchanges of each segment INDmoney did not
+/// return: the page shows the other segments' rows alone.
+pub async fn get_positions_and_unread(
+    b: &IndmoneyBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
     let (mut rows, failed) = fetch_positions(b, auth).await?;
     if failed.len() == POSITION_SEGMENTS && rows.is_empty() {
         return Err(AppError::Broker(
@@ -701,10 +710,18 @@ pub async fn get_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<P
         ));
     }
     enrich_ltp(b, auth, &mut rows).await;
-    Ok(rows
-        .iter()
-        .map(|p| mapping::map_position(b.resolver(), p))
-        .collect())
+    let rows = rows.iter().map(|p| mapping::map_position(b.resolver(), p));
+    let unread = [
+        Exchange::Nse,
+        Exchange::Bse,
+        Exchange::Nfo,
+        Exchange::Bfo,
+        Exchange::Mcx,
+    ]
+    .into_iter()
+    .filter(|e| segment_of(*e).is_some_and(|s| failed.contains(s)))
+    .map(Exchange::as_str);
+    Ok((rows.collect(), unread.collect()))
 }
 
 /// A position segment as a trader names it.

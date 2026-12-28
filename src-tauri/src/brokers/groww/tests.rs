@@ -2463,7 +2463,7 @@ mod http_round_trip {
         // The book still shows cash positions, and which are missing.
         assert_eq!(b.get_positions(&auth).await.unwrap().len(), 2);
         let (rows, unread) = b.get_positions_and_unread(&auth).await.unwrap();
-        assert_eq!((rows.len(), unread), (2, &["NFO", "BFO"][..]));
+        assert_eq!((rows.len(), unread), (2, vec!["NFO", "BFO"]));
         assert_eq!(
             b.get_open_position(&auth, "SBIN", Exchange::Nse, Product::Cnc)
                 .await

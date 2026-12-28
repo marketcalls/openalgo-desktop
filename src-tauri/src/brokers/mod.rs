@@ -388,14 +388,17 @@ pub trait Broker: Send + Sync {
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>>;
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>>;
 
-    /// The position book, and the exchanges whose positions the broker did
-    /// not return this time: a position missing there may still be open.
-    /// Most brokers answer the whole book or none of it.
+    /// The position book as `get_positions` shows it, and the exchanges
+    /// whose positions the broker did not return this time: a position
+    /// missing there may still be open. Most brokers answer the whole book
+    /// or an error. An adapter whose `get_positions` shows a read that
+    /// failed, all of it or one segment, as a book without those rows says
+    /// so here.
     async fn get_positions_and_unread(
         &self,
         auth: &AuthToken,
-    ) -> Result<(Vec<Position>, &'static [&'static str])> {
-        Ok((self.get_positions(auth).await?, &[]))
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        Ok((self.get_positions(auth).await?, Vec::new()))
     }
 
     /// Whether this adapter tags every order with its own client tag and

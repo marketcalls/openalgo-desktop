@@ -702,9 +702,9 @@ impl Broker for MockBroker {
     async fn get_positions_and_unread(
         &self,
         auth: &AuthToken,
-    ) -> Result<(Vec<Position>, &'static [&'static str])> {
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
         let rows = self.get_positions(auth).await?;
-        Ok((rows, *self.unread_positions.lock()))
+        Ok((rows, self.unread_positions.lock().to_vec()))
     }
     async fn get_holdings(&self, _: &AuthToken) -> Result<Vec<Holding>> {
         self.record(MockCall::Holdings);

@@ -576,6 +576,15 @@ impl Broker for IndmoneyBroker {
         orders::get_positions(self, auth).await.map_err(redact)
     }
 
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth)
+            .await
+            .map_err(redact)
+    }
+
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {
         orders::close_all_positions(self, auth)
             .await

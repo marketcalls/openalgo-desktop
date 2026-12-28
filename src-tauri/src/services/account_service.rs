@@ -356,7 +356,7 @@ pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
         Ok((p, unread)) => {
             let body = json!({"status": "success",
                 "data": p.iter().map(position_row).collect::<Vec<_>>()});
-            monitor.positions_read(reading, &body, unread);
+            monitor.positions_read(reading, &body, &unread);
             Reply::ok(body)
         }
         Err(e) => broker_fail(&e),

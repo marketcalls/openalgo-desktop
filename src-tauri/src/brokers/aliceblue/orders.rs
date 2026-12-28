@@ -8,9 +8,10 @@ use super::{broker_error, status_ok, text, AliceBlueBroker};
 use crate::brokers::common::book_read;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, OrderStatus, PriceType, Product};
+use crate::brokers::common::position_read::unread_unless;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
 pub const PLACE: &str = "/open-api/od/v1/orders/placeorder";
@@ -31,9 +32,10 @@ pub enum Book {
     /// is an empty book; "Failed to retrieve" (EC915) is a failed read.
     OrdersStrict,
     Trades,
-    /// The Positions page and close-all (`strict=False`).
+    /// The Positions page (`strict=False`).
     Positions,
-    /// The smart-order read (`strict=True`): a failed read is an error.
+    /// The smart-order read (`strict=True`), close all, and whether the
+    /// book was read at all: a failed read is an error.
     PositionsStrict,
     Holdings,
 }
@@ -70,8 +72,11 @@ pub fn means_empty(book: Book, message: &str) -> bool {
                 || has("EC919")
                 || has("EC920")
         }
+        // "User not found" is no answer about the positions.
         Book::PositionsStrict => {
-            (message.contains("No position") || lower.contains("not found") || has("EC920"))
+            (message.contains("No position")
+                || (lower.contains("not found") && lower.contains("position"))
+                || has("EC920"))
                 && !has("EC919")
                 && !message.contains("Failed to retrieve")
         }
@@ -96,11 +101,22 @@ pub async fn read_book(
     path: &str,
     book: Book,
 ) -> Result<Vec<Value>> {
+    let (status, v) = answer(b, auth, path).await?;
+    book_rows(status, &v, book)
+}
+
+/// AliceBlue's answer to a book request; a server error is no answer.
+async fn answer(b: &AliceBlueBroker, auth: &AuthToken, path: &str) -> Result<(StatusCode, Value)> {
     let (status, v) = b.call(Method::GET, path, auth, None, true).await?;
     if status.is_server_error() {
         return Err(http::server_error("aliceblue", status));
     }
-    if status_ok(&v) {
+    Ok((status, v))
+}
+
+/// The rows `book` reads in an answer (`read_book`).
+fn book_rows(status: StatusCode, v: &Value, book: Book) -> Result<Vec<Value>> {
+    if status_ok(v) {
         // BR-03: an `Ok` without its rows (or with rows of another type) is
         // a book that was not read, for every reader; a position whose
         // `netQuantity` cannot be read is not flat.
@@ -119,13 +135,16 @@ pub async fn read_book(
         };
     }
     let msg = text(v.get("message"));
-    if means_empty(book, &msg) {
+    // A request AliceBlue refused is no answer about the positions, though
+    // its text reads "not found" (web `_REQUEST_FAILURE_PREFIXES`).
+    let answered = status.is_success() || book != Book::PositionsStrict;
+    if answered && means_empty(book, &msg) {
         tracing::debug!("AliceBlue reports an empty book: {}", msg);
         return Ok(Vec::new());
     }
     tracing::warn!("AliceBlue book read refused: {}", mapping::describe(&msg));
     Err(broker_error(
-        &v,
+        v,
         "AliceBlue could not return the book. Try again shortly.",
     ))
 }
@@ -255,12 +274,28 @@ pub async fn get_positions(b: &AliceBlueBroker, auth: &AuthToken) -> Result<Vec<
     positions(b, auth, Book::Positions).await
 }
 
+/// The position book, and every exchange when AliceBlue's answer shows an
+/// empty book without saying that it is one: "Failed to retrieve the
+/// position book" (EC919) is a read that failed.
+pub async fn get_positions_and_unread(
+    b: &AliceBlueBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
+    let (status, v) = answer(b, auth, POSITIONS).await?;
+    let rows = book_rows(status, &v, Book::Positions)?;
+    let confirmed = book_rows(status, &v, Book::PositionsStrict).is_ok();
+    Ok((position_rows(b, &rows), unread_unless(confirmed)))
+}
+
 async fn positions(b: &AliceBlueBroker, auth: &AuthToken, book: Book) -> Result<Vec<Position>> {
     let rows = read_book(b, auth, POSITIONS, book).await?;
-    Ok(rows
-        .iter()
+    Ok(position_rows(b, &rows))
+}
+
+fn position_rows(b: &AliceBlueBroker, rows: &[Value]) -> Vec<Position> {
+    rows.iter()
         .map(|r| mapping::position_from(r, &b.symbols))
-        .collect())
+        .collect()
 }
 
 pub async fn get_holdings(b: &AliceBlueBroker, auth: &AuthToken) -> Result<Vec<Holding>> {

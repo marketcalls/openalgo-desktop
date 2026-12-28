@@ -6,7 +6,7 @@ use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, PriceType, Product};
 use crate::brokers::common::outcome;
-use crate::brokers::common::position_read::{says_no_positions, unread};
+use crate::brokers::common::position_read::{says_no_positions, unread, unread_unless};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use reqwest::Method;
@@ -250,9 +250,22 @@ async fn raw_positions(
 
 /// The position book is the DAY book (web `get_positions` default).
 pub async fn get_positions(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Position>> {
+    Ok(get_positions_and_unread(b, auth).await?.0)
+}
+
+/// The position book, and every exchange when Samco sent a list with a
+/// "Failure" beside it: the page shows the list, empty or not.
+pub async fn get_positions_and_unread(
+    b: &SamcoBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
     let (status, v) = raw_positions(b, auth, "DAY").await?;
+    let confirmed = positions_ok(&v) || says_no_positions(&v, &["statusMessage"]);
     let v = book_or_error(status, v, "positionDetails")?;
-    Ok(mapping::positions(&v, b.resolver()))
+    Ok((
+        mapping::positions(&v, b.resolver()),
+        unread_unless(confirmed),
+    ))
 }
 
 pub async fn get_holdings(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Holding>> {
