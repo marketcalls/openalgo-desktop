@@ -208,6 +208,34 @@ pub fn map_product(product: &str, exchange: &str) -> String {
     .to_string()
 }
 
+/// The venue that a row's `(exchange, segment)` pair names, else those that
+/// it leaves open.
+fn venue_named(exchange: &str, segment: &str) -> Result<&'static str, Vec<&'static str>> {
+    let exch = exchange.trim().to_ascii_uppercase();
+    let seg = segment.trim().to_ascii_uppercase();
+    match (exch.as_str(), seg.as_str()) {
+        ("NSE_EQ", _) | ("NSE", "EQUITY") => return Ok("NSE"),
+        ("BSE_EQ", _) | ("BSE", "EQUITY") => return Ok("BSE"),
+        ("NSE_FNO" | "NSE_FO", _) | ("NSE", "DERIVATIVE") => return Ok("NFO"),
+        ("BSE_FNO" | "BSE_FO", _) | ("BSE", "DERIVATIVE") => return Ok("BFO"),
+        // COMMODITY is valid only with MCX (docs 16-glossary).
+        ("MCX", "COMMODITY") | ("", "COMMODITY") | ("MCX", "") => return Ok("MCX"),
+        _ => {}
+    }
+    let mut open = match seg.as_str() {
+        "DERIVATIVE" => vec!["NFO", "BFO"],
+        "EQUITY" => vec!["NSE", "BSE"],
+        "COMMODITY" => vec!["MCX"],
+        _ => vec!["NFO", "BFO", "NSE", "BSE", "MCX"],
+    };
+    if exch == "NSE" {
+        open.retain(|c| matches!(*c, "NSE" | "NFO"));
+    } else if exch == "BSE" {
+        open.retain(|c| matches!(*c, "BSE" | "BFO"));
+    }
+    Err(open)
+}
+
 /// web `resolve_exchange`: the `(exchange, segment)` pair names the venue;
 /// when it does not, the token is probed against the master.
 pub fn resolve_exchange(
@@ -216,41 +244,13 @@ pub fn resolve_exchange(
     exchange: &str,
     segment: &str,
 ) -> String {
-    let exch = exchange.trim().to_ascii_uppercase();
-    let seg = segment.trim().to_ascii_uppercase();
-    let legacy = match exch.as_str() {
-        "NSE_EQ" => Some("NSE"),
-        "BSE_EQ" => Some("BSE"),
-        "NSE_FNO" | "NSE_FO" => Some("NFO"),
-        "BSE_FNO" | "BSE_FO" => Some("BFO"),
-        _ => None,
+    let open = match venue_named(exchange, segment) {
+        Ok(venue) => return venue.into(),
+        Err(open) => open,
     };
-    if let Some(l) = legacy {
-        return l.into();
-    }
-    match (exch.as_str(), seg.as_str()) {
-        ("NSE", "EQUITY") => return "NSE".into(),
-        ("BSE", "EQUITY") => return "BSE".into(),
-        ("NSE", "DERIVATIVE") => return "NFO".into(),
-        ("BSE", "DERIVATIVE") => return "BFO".into(),
-        // COMMODITY is valid only with MCX (docs 16-glossary).
-        ("MCX", "COMMODITY") | ("", "COMMODITY") | ("MCX", "") => return "MCX".into(),
-        _ => {}
-    }
     let token = token.trim();
     if !token.is_empty() {
-        let mut candidates: Vec<&str> = match seg.as_str() {
-            "DERIVATIVE" => vec!["NFO", "BFO"],
-            "EQUITY" => vec!["NSE", "BSE"],
-            "COMMODITY" => vec!["MCX"],
-            _ => vec!["NFO", "BFO", "NSE", "BSE", "MCX"],
-        };
-        if exch == "NSE" {
-            candidates.retain(|c| matches!(*c, "NSE" | "NFO"));
-        } else if exch == "BSE" {
-            candidates.retain(|c| matches!(*c, "BSE" | "BFO"));
-        }
-        for c in candidates {
+        for c in open {
             if symbols.by_token(c, token).is_some() {
                 return c.into();
             }
@@ -325,6 +325,30 @@ fn symbol_for(symbols: &SymbolResolver, token: &str, exchange: &str, fallback: &
         );
     }
     fallback.to_string()
+}
+
+/// The symbol and exchange of a row as proof: the venue that the row names,
+/// else the only one that has its scrip code, and the contract there. What
+/// that does not settle is empty, where the book that is shown takes the
+/// first venue that fits, or NSE, and some other word for the symbol.
+fn contract_told(
+    symbols: &SymbolResolver,
+    token: &str,
+    exchange: &str,
+    segment: &str,
+) -> (String, String) {
+    let contract = |venue: &str| {
+        let row = symbols.by_token(venue, token);
+        row.filter(|_| !token.is_empty()).map(|r| r.symbol)
+    };
+    let venue = venue_named(exchange, segment).or_else(|open| {
+        let mut fits = open.into_iter().filter(|venue| contract(venue).is_some());
+        fits.next().filter(|_| fits.next().is_none()).ok_or(())
+    });
+    let Ok(venue) = venue else {
+        return Default::default();
+    };
+    (contract(venue).unwrap_or_default(), venue.to_string())
 }
 
 /// Rows of a list answer (also tolerates `{net_positions, day_positions}`).
@@ -416,10 +440,24 @@ pub fn map_order(symbols: &SymbolResolver, o: &Value) -> Order {
     }
 }
 
+/// An order-book row as proof of which orders are at the broker: what
+/// INDstocks left out of it stays empty.
+pub(super) fn order_told(symbols: &SymbolResolver, o: &Value) -> Order {
+    let [token, exchange, segment, product] =
+        ["security_id", "exchange", "segment", "product"].map(|key| text(o, key));
+    let mut order = map_order(symbols, o);
+    (order.symbol, order.exchange) = contract_told(symbols, &token, &exchange, &segment);
+    if product.is_empty() {
+        order.product = product;
+    }
+    order
+}
+
 /// Facts a trade borrows from its order (the trade book has no side,
-/// product or exchange).
+/// product or exchange, and no number but the exchange's).
 #[derive(Debug, Clone, Default)]
 pub struct OrderFacts {
+    pub id: String,
     pub txn_type: String,
     pub product: String,
     pub exchange: String,
@@ -430,6 +468,7 @@ pub fn order_facts(book: &[Value]) -> std::collections::HashMap<String, OrderFac
     let mut m = std::collections::HashMap::new();
     for o in book {
         let f = OrderFacts {
+            id: text(o, "id"),
             txn_type: text(o, "txn_type"),
             product: text(o, "product"),
             exchange: text(o, "exchange"),
@@ -472,6 +511,25 @@ pub fn map_trade(
         trade_value: qty * price,
         timestamp: text(t, "trade_date"),
     }
+}
+
+/// The same row as proof: under its order's own number while the order book
+/// shows the order. Without that it has no side, and its contract is the one
+/// that its scrip code names.
+pub(super) fn trade_told(
+    symbols: &SymbolResolver,
+    t: &Value,
+    segment: &str,
+    facts: &std::collections::HashMap<String, OrderFacts>,
+) -> Trade {
+    let mut trade = map_trade(symbols, t, segment, facts);
+    let order = facts.get(&trade.order_id).cloned().unwrap_or_default();
+    let token = text(t, "scrip_code");
+    (trade.symbol, trade.exchange) = contract_told(symbols, &token, &order.exchange, segment);
+    if !order.id.is_empty() {
+        trade.order_id = order.id;
+    }
+    trade
 }
 
 /// Exchange of a position row (`segment`, else the query segment).

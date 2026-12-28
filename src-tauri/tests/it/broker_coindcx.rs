@@ -6,6 +6,7 @@
 //! depth, candles, funds, and the 429 handling. Payloads are hand-written
 //! in the shapes CoinDCX documents (no account data).
 
+use crate::broker_support::held::marks_a_lost_buy;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
@@ -1296,6 +1297,47 @@ fn app(s: &Server) -> (Arc<AppState>, tempfile::TempDir) {
     };
     BrokerAuthService::persist(&ctx, &session).unwrap();
     (ctx, dir)
+}
+
+/// CoinDCX's spot orders are read market by market and by their numbers, and
+/// its spot trades 500 at most. Where an answer has no list, or there may be
+/// more trades than one read shows, the books do not say that an order was
+/// not placed.
+#[tokio::test]
+async fn spot_books_that_leave_something_out_do_not_say_not_placed() {
+    let trade = json!({"id": 1, "order_id": 1, "symbol": "BTCUSDT", "side": "buy",
+        "quantity": 1, "price": 1, "timestamp": NOW_MS});
+    let done = json!({"orders": [{"id": 1, "market": "BTCUSDT", "side": "buy",
+        "status": "filled", "order_type": "limit_order", "total_quantity": 1,
+        "remaining_quantity": 0, "price_per_unit": 1, "created_at": NOW_MS}]});
+    let none = json!({"orders": []});
+    let no_list = json!({});
+    let cases = [
+        ("whole", 1, &none, &done, true),
+        ("no list of open orders", 1, &no_list, &done, false),
+        ("no list of the orders asked for", 1, &none, &no_list, false),
+        ("as many trades as one read shows", 500, &none, &done, false),
+    ];
+    for (case, trades, active, by_ids, whole) in cases {
+        let m = Mock::default();
+        m.json("POST", FUTURES_ORDERS, 200, json!([]));
+        m.json("POST", BALANCES, 200, json!([]));
+        let trades = Value::Array(vec![trade.clone(); trades]);
+        m.json("POST", "/exchange/v1/orders/trade_history", 200, trades);
+        m.json("POST", ACTIVE, 200, active.clone());
+        let status = "/exchange/v1/orders/status_multiple";
+        m.json("POST", status, 200, by_ids.clone());
+        let s = serve(&m).await;
+        let (ctx, _dir) = app(&s);
+        let marked = marks_a_lost_buy(&ctx, "BTCINR").await;
+        if whole {
+            assert_eq!(marked, Ok(()), "{case}");
+        } else {
+            let why = marked.expect_err(case);
+            assert!(why.contains("could not read the broker's"), "{case}: {why}");
+        }
+        ctx.shutdown().await;
+    }
 }
 
 /// A size below one coin was 0 in every answer (0.33 BTC on the ask, 0.4 BTC

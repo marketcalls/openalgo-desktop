@@ -136,6 +136,22 @@ pub struct Corroboration {
     pub positions: Vec<Value>,
     /// Exchanges whose positions the broker did not return.
     unread: Vec<String>,
+    /// Exchanges whose trades it did not return.
+    trades_unread: Vec<String>,
+}
+
+/// The exchanges that `book` says were not returned.
+fn unread_of(book: &Value) -> Vec<String> {
+    let unread = book.get("unread").and_then(Value::as_array);
+    let unread = unread.into_iter().flatten().filter_map(Value::as_str);
+    unread.map(str::to_string).collect()
+}
+
+/// Whether `exchange` is one of the `unread`.
+fn leaves_out<S: AsRef<str>>(unread: &[S], exchange: &str) -> bool {
+    let wanted = exchange.trim();
+    let mut unread = unread.iter().map(|e| e.as_ref().trim());
+    unread.any(|e| e.eq_ignore_ascii_case(wanted))
 }
 
 fn envelope_rows(body: &Value, key: &str) -> Vec<Value> {
@@ -166,12 +182,11 @@ fn qty_of(row: &Value, key: &str) -> Option<i64> {
 impl Corroboration {
     /// From the service envelopes of `tradebook` and `positionbook`.
     pub fn from_books(trades: &Value, positions: &Value) -> Self {
-        let unread = positions.get("unread").and_then(Value::as_array);
-        let unread = unread.into_iter().flatten().filter_map(Value::as_str);
         Self {
             trades: envelope_rows(trades, "trades"),
             positions: envelope_rows(positions, "positions"),
-            unread: unread.map(str::to_string).collect(),
+            unread: unread_of(positions),
+            trades_unread: unread_of(trades),
         }
     }
 
@@ -180,7 +195,7 @@ impl Corroboration {
     /// cannot be read, or its exchange's positions were not returned.
     pub fn net(&self, symbol: &str, exchange: &str, product: Option<&str>) -> Option<i64> {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-        if self.unread.iter().any(|e| same(e, exchange)) {
+        if leaves_out(&self.unread, exchange) {
             return None;
         }
         let mut net = 0i64;
@@ -217,6 +232,8 @@ pub struct BookSnapshot {
     owned: Arc<Mutex<HashSet<String>>>,
     /// Every owner could say which of them are its own.
     owners_known: bool,
+    /// Exchanges whose orders the broker did not return.
+    unread: &'static [&'static str],
     /// Since when each order of the read is known (`seen`).
     seen: seen::SeenAt,
     /// The broker reports every order's client tag (its capability).
@@ -238,6 +255,7 @@ impl BookSnapshot {
             read_at,
             owned: Arc::default(),
             owners_known: true,
+            unread: &[],
             seen: Arc::default(),
             tags_reported: false,
             source: None,
@@ -245,6 +263,11 @@ impl BookSnapshot {
             held_alert: None,
             session: None,
         }
+    }
+
+    /// A read that leaves out the orders of these exchanges.
+    pub fn with_unread(self, unread: &'static [&'static str]) -> Self {
+        Self { unread, ..self }
     }
 
     /// A read from a broker that reports every order's client tag.
@@ -347,7 +370,8 @@ impl BookSnapshot {
     }
 
     pub fn by_id(&self, order_id: &str) -> Option<&BookOrder> {
-        self.rows.iter().find(|r| r.order_id == order_id)
+        let mut numbered = self.rows.iter().filter(|r| !r.order_id.is_empty());
+        numbered.find(|r| r.order_id == order_id)
     }
 
     /// Whether a book order already belongs to some owner, or may (never a
@@ -360,6 +384,11 @@ impl BookSnapshot {
     /// Otherwise no placement was looked for among them.
     pub(crate) fn owners_known(&self) -> bool {
         self.owners_known
+    }
+
+    /// Whether this read leaves out the orders of `exchange`.
+    fn leaves_out(&self, exchange: &str) -> bool {
+        leaves_out(self.unread, exchange)
     }
 
     /// Whether a book order is known to belong to some owner. What only may
@@ -652,14 +681,15 @@ impl OrderReconciler {
                 let read = tokio::select! {
                     biased;
                     _ = self.closing.cancelled() => Err("OpenAlgo is closing".into()),
-                    rows = self.gateway.order_book_rows(mode) => rows,
+                    read = self.gateway.order_book_read(mode) => read,
                 };
                 match read {
                     // The session changed during the read: whose book it is
                     // is not known, so nothing is settled from it.
                     Ok(_) if self.session_changed(mode, &session) => false,
-                    Ok(rows) => {
-                        let book = BookSnapshot::new(rows, self.clock.now())
+                    Ok(read) => {
+                        let book = BookSnapshot::new(read.rows, self.clock.now())
+                            .with_unread(read.unread)
                             .with_tags(tags)
                             .with_source(self.gateway.clone(), mode)
                             .with_held_alert(self.held_alert())
@@ -1836,6 +1866,54 @@ mod tests {
             ["A1", "B2"].iter().for_each(|id| book.keep(id));
             let verdict = live.judge("l", "7", RunMode::Live, &book, &accepted);
             assert_eq!(verdict.await, want, "{case}");
+        }
+    }
+
+    /// A row that leaves out what tells one order from another may be the
+    /// order: it is never taken for it, and neither the trader's word nor
+    /// OpenAlgo alone releases the order beside it. One that names something
+    /// else holds nothing.
+    #[tokio::test]
+    async fn a_row_that_leaves_something_out_may_be_the_order() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let flat = Corroboration::from_books(&json!({"data": []}), &json!({"data": []}));
+        let sent = Unconfirmed {
+            net_before: Some(0),
+            ..u(None)
+        };
+        let with = |change: fn(&mut BookOrder)| {
+            let at = "2026-10-07 10:00:02";
+            let mut r = row("1", "NIFTY24500CE", "BUY", 75, None, at);
+            change(&mut r);
+            r
+        };
+        for (shown, may_be) in [
+            (with(|r| r.symbol.clear()), true),
+            (with(|r| r.exchange.clear()), true),
+            (with(|r| r.action.clear()), true),
+            (with(|r| r.action = "UNKNOWN".into()), true),
+            (with(|r| r.quantity = 0), true),
+            (with(|r| r.order_id.clear()), true),
+            (with(|r| r.symbol = "NIFTY24500PE".into()), false),
+            (with(|r| r.exchange = "BFO".into()), false),
+            (with(|r| r.action = "SELL".into()), false),
+            (with(|r| r.quantity = 150), false),
+        ] {
+            let case = format!("{shown:?}");
+            let rows = [shown];
+            let free = |_: &str| false;
+            assert_eq!(find_placed(&rows, &sent, &free, false), Found::Absent);
+            assert_eq!(may_be_placed(&rows, &sent, &free), may_be, "{case}");
+            let live = AbsenceTracker::new();
+            let late = std::iter::once(LIVE_RELEASE_SECS + 60);
+            let reads = (0..=i64::from(ABSENT_READS)).map(|i| i * ABSENT_SPAN_SECS);
+            let mut verdict = Absence::Wait;
+            for secs in reads.chain(late) {
+                let read = t0 + chrono::Duration::seconds(secs);
+                let book = BookSnapshot::new(rows.to_vec(), read).with_corroboration(flat.clone());
+                verdict = live.judge("l", "7", RunMode::Live, &book, &sent).await;
+            }
+            assert_eq!(verdict != Absence::NotPlaced, may_be, "{case}");
         }
     }
 

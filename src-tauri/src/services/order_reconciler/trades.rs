@@ -1,17 +1,25 @@
 //! What the trade book proves of one order. A trade under the order's own
 //! number is proof that it was placed, and trades that add up to all of it are
 //! proof that it has filled. A trade under another number says something only
-//! while nobody is known to have that order. Not every broker's trade book
-//! names the order as its order book does (5paisa and INDmoney give the
-//! exchange's number): such a trade is nobody's, so it proves no fill, and by
-//! its details it still counts against "not placed".
+//! while nobody is known to have that order: by its details it may be this
+//! one, and then it proves no fill, but it counts against "not placed". 5paisa
+//! gives the exchange's number, and INDmoney does while its order book does not
+//! show the order.
+//!
+//! A row may leave out its contract or its side: INDmoney and Rupeezy take
+//! them from the order book, which may not have the order. What is left out
+//! says nothing. It is no reason to call an order not placed, and none to
+//! doubt a fill under the order's own number.
 //!
 //! A row's `quantity` is what the web shows, and at some brokers that is the
 //! whole order's on every row, however little of it has traded. What a row
 //! proves is in `fill` or `filled_so_far` (`OrderGateway::trades`, from
 //! `brokers::types::Traded`), and a row with neither proves no fill.
 
-use super::{book_time, qty_of, text_of, Corroboration, Unconfirmed, TIMESTAMP_SLACK_SECS};
+use super::matching::{names_another, same};
+use super::{
+    book_time, leaves_out, qty_of, text_of, Corroboration, Unconfirmed, TIMESTAMP_SLACK_SECS,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -22,15 +30,28 @@ const SO_FAR: &str = "filled_so_far";
 /// The web's quantity: never less than what has traded.
 const SHOWN: &str = "quantity";
 
-fn same(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+/// The symbol, exchange and side of the trade `t`, each empty when it leaves
+/// that out.
+fn details(t: &Value) -> [String; 3] {
+    ["symbol", "exchange", "action"].map(|key| text_of(t, key))
 }
 
-/// Whether the trade `t` has the order's symbol, exchange and side.
+/// Whether the trade `t` names the order's symbol, exchange and side.
 fn alike(t: &Value, u: &Unconfirmed<'_>) -> bool {
-    same(&text_of(t, "symbol"), u.symbol)
-        && same(&text_of(t, "exchange"), u.exchange)
-        && same(&text_of(t, "action"), u.action)
+    let [symbol, exchange, side] = details(t);
+    same(&symbol, u.symbol) && same(&exchange, u.exchange) && same(&side, u.action)
+}
+
+/// Whether the trade `t` names something else in one of them.
+fn of_another(t: &Value, u: &Unconfirmed<'_>) -> bool {
+    let [symbol, exchange, side] = details(t);
+    names_another(u, (&symbol, &exchange, &side))
+}
+
+/// Whether what the trade `t` of the order `u` says is in units. Rupeezy
+/// counts MCX in lots, and a row that leaves out its exchange does not say so.
+fn in_units(t: &Value, u: &Unconfirmed<'_>) -> bool {
+    !same(u.exchange, "MCX") || !text_of(t, "exchange").is_empty()
 }
 
 /// The first of `keys` that the row `t` has a quantity under.
@@ -63,27 +84,55 @@ impl Corroboration {
             .filter(move |t| u.is_order(&text_of(t, "orderid")))
     }
 
-    /// Whether the trade book shows a fill that could be this order's. First
-    /// one under its own number, whoever else knows that: it was placed. Only
-    /// what its owner has counted already (`u.filled`) says nothing new, when
-    /// its rows cannot come to more than that. Then one with its symbol,
-    /// exchange and side, not timestamped before the placement; a row whose
-    /// time cannot be read counts (never released on a guess), and so does one
-    /// that names no order. One that is known to be another order's
-    /// (`anothers`) does not.
+    /// Whether the broker did not return the trades of `exchange`.
+    pub(super) fn trades_left_out(&self, exchange: &str) -> bool {
+        leaves_out(&self.trades_unread, exchange)
+    }
+
+    /// Whether the trade book shows a fill that could be this order's: one
+    /// under its own number that is new, or one that may be its by the rest.
     pub fn trade_seen(&self, u: &Unconfirmed<'_>, anothers: &dyn Fn(&str) -> bool) -> bool {
+        self.new_fill(u) || self.may_be_its(u, anothers).next().is_some()
+    }
+
+    /// Whether no trade says that it is this order's: each that counts leaves
+    /// out its contract or its side.
+    pub(super) fn all_leave_something_out(
+        &self,
+        u: &Unconfirmed<'_>,
+        anothers: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        !self.new_fill(u) && self.may_be_its(u, anothers).all(|t| !alike(t, u))
+    }
+
+    /// Whether there is a fill under the order's own number, whoever else
+    /// knows that: it was placed. Only what its owner has counted already
+    /// (`u.filled`) says nothing new, when its rows cannot come to more than
+    /// that.
+    fn new_fill(&self, u: &Unconfirmed<'_>) -> bool {
         let at_most = sum_of(self.trades_of(u), &[FILL, SO_FAR, SHOWN]);
-        if at_most.is_none_or(|q| q > u.filled) {
-            return true;
-        }
+        let at_most = at_most.filter(|_| self.trades_of(u).all(|t| in_units(t, u)));
+        at_most.is_none_or(|q| q > u.filled)
+    }
+
+    /// The trades under other numbers that may be this order's: none that
+    /// names another contract or the other side, or is timestamped before the
+    /// placement. A row whose time cannot be read counts (never released on a
+    /// guess), and so does one that names no order. One that is known to be
+    /// another order's (`anothers`) does not.
+    fn may_be_its<'a>(
+        &'a self,
+        u: &'a Unconfirmed<'a>,
+        anothers: &'a dyn Fn(&str) -> bool,
+    ) -> impl Iterator<Item = &'a Value> {
         let earliest = u
             .placed_at
             .map(|t| t - chrono::Duration::seconds(TIMESTAMP_SLACK_SECS));
-        self.trades.iter().any(|t| {
+        self.trades.iter().filter(move |t| {
             let order = text_of(t, "orderid");
             !u.is_order(&order)
                 && (order.is_empty() || !anothers(&order))
-                && alike(t, u)
+                && !of_another(t, u)
                 && match (earliest, book_time(t)) {
                     (Some(e), Some(at)) => at >= e,
                     _ => true,
@@ -92,9 +141,10 @@ impl Corroboration {
     }
 
     /// Whether the order has filled by its own trades: they come to exactly
-    /// its quantity by what they say has traded. A row listed twice is one
-    /// trade. Less may be a part of it, more is a book that counts otherwise,
-    /// and neither is proof.
+    /// its quantity by what they say has traded, and none of them names
+    /// another contract or side. A row listed twice is one trade. Less may be
+    /// a part of it, more is a book that counts otherwise, and neither is
+    /// proof.
     pub fn shows_filled(&self, u: &Unconfirmed<'_>) -> bool {
         let mut seen = HashSet::new();
         let each: Vec<&Value> = self
@@ -104,7 +154,7 @@ impl Corroboration {
                 id => seen.insert(id.to_string()),
             })
             .collect();
-        at_least(&each) == Some(u.quantity) && self.trades_of(u).all(|t| alike(t, u))
+        at_least(&each) == Some(u.quantity) && self.trades_of(u).all(|t| !of_another(t, u))
     }
 
     /// The orders the trades belong to.
@@ -252,5 +302,48 @@ mod tests {
         let mut bought = two();
         bought[0]["action"] = json!("BUY");
         assert!(!book(bought).shows_filled(&a1(0)));
+    }
+
+    /// What a row leaves out of its symbol, exchange and side says nothing
+    /// against it: it may be the order's, and one under the order's own number
+    /// is. A row that names something else in any of them is not. A symbol
+    /// without its exchange is the broker's own word for the contract.
+    #[test]
+    fn what_a_trade_leaves_out_says_nothing_against_it() {
+        for (key, value, may_be) in [
+            ("symbol", "", true),
+            ("symbol", "NIFTY24500PE", false),
+            ("exchange", "", true),
+            ("exchange", "BFO", false),
+            ("action", "", true),
+            ("action", "unknown", true),
+            ("action", "BUY", false),
+        ] {
+            let row = |order| {
+                let mut row = trade(order, "T1", json!(130));
+                row[key] = json!(value);
+                book(vec![row])
+            };
+            let case = format!("{key}: {value:?}");
+            assert_eq!(row("B2").trade_seen(&a1(0), &|_| false), may_be, "{case}");
+            assert!(!row("B2").trade_seen(&a1(0), &|id| id == "B2"), "{case}");
+            assert_eq!(row("A1").shows_filled(&a1(0)), may_be, "{case}");
+        }
+        let mut own_word = trade("B2", "T1", json!(130));
+        own_word["symbol"] = json!("NSE_FO|NIFTY 24500 CE");
+        own_word["exchange"] = json!("");
+        assert!(book(vec![own_word]).trade_seen(&a1(0), &|_| false));
+    }
+
+    /// Rupeezy counts MCX in lots, which a row without its exchange does not
+    /// say: 1 may be the lot that is known, or all of it is unknown.
+    #[test]
+    fn a_quantity_without_its_exchange_may_be_in_lots_on_mcx() {
+        let mut short = trade("A1", "T1", json!(1));
+        short["exchange"] = json!("");
+        let on = |exchange| Unconfirmed { exchange, ..a1(1) };
+        let short = book(vec![short]);
+        assert!(short.trade_seen(&on("MCX"), &|_| true));
+        assert!(!short.trade_seen(&on("NFO"), &|_| true));
     }
 }

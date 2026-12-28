@@ -272,8 +272,10 @@ position is on hold until the order book is back:
 
 | Broker | Why |
 | --- | --- |
-| 5paisa, IndMoney | The trade book gives the exchange's order number, not the one of the order book |
-| Groww, Nubra, Paytm Money, Sahi | The trades are read through the list of orders, which cannot be read then |
+| 5paisa | The trade book gives the exchange's order number, not the one of the order book |
+| Groww, IndMoney, Nubra, Paytm Money, Sahi | The trades are read through the list of orders, or take their order's number from it, and it cannot be read then |
+| Rupeezy | Only on MCX, when a trade comes without its contract: its quantity may be in lots |
+| Tradejini | Only when the order filled in two equal trades at one price in the same second: the trades have no number of their own, so they count as one |
 | mStock | It is not known whether a trade's quantity is its own or the whole order's |
 | Alice Blue, Definedge, Dhan, Fyers, HDFC Securities, IIFL Capital, Kotak Securities, Nuvama, Pocketful, Upstox | Only when the order filled in several trades: it is not known whether a trade's quantity is its own or all that the order had filled by then |
 
@@ -371,24 +373,37 @@ otherwise be left with nothing watching it.
 - **An order the broker did not confirm holds the position.** While a stop's
   exit, your Close or an order of the key that takes from the position has no
   answer, that quantity is not sent again. The stop goes on protecting the rest,
-  and **Close** sends the rest, for as long as the position book still shows all of
-  it: hold 130 with 65 unconfirmed, and either sells the other 65. **Once the
-  position book shows only 65, nothing is sent for them either** until the order is
-  settled: the order may have filled already, or the book may show another sale and
-  the order may still take these 65. When nothing is left to send, Close says which
-  order it waits for and what you can do. Each message says how much the stop still
-  protects, or that nothing more is sent, and you get another one when that has been
-  different for 10 seconds. You are told after 10 seconds, at once when the price
-  reaches the stop, and again when it is settled. While it lasts you are told again after 5 and
-  after 15 minutes, with whether the position still shows open; when it no longer
-  does, you are told that once. The row says **Needs you** all the while. Check the
-  order book; if the order is not there, mark it as not placed on the Health page,
-  which lists it after about half a minute. It is listed there also while the order
-  book cannot be read, but you can mark it only once the book is back. OpenAlgo
-  refuses that when the order book or the trade book shows the order, and when it
-  cannot check the order against its other orders just then. An order that adds to
-  the position holds only the next order of the Buy and Sell keys back, not a Close
-  or a stop.
+  and **Close** sends the rest, for as long as the position book still shows all
+  of it: hold 130 with 65 unconfirmed, and either sells the other 65. **Once the
+  position book shows only 65, nothing is sent for them either** until the order
+  is settled: the order may have filled already, or the book may show another
+  sale and the order may still take these 65. When nothing is left to send,
+  Close says which order it waits for and what you can do. Each message says how
+  much the stop still protects, or that nothing more is sent, and you get
+  another one when that has been different for 10 seconds. You are told after 10
+  seconds, at once when the price reaches the stop, and again when it is
+  settled. While it lasts you are told again after 5 and after 15 minutes, with
+  whether the position still shows open; when it no longer does, you are told
+  that once. The row says **Needs you** all the while. Check the order book; if
+  the order is not there, mark it as not placed on the Health page, which lists
+  it after about half a minute. It is listed there also while the order book
+  cannot be read, but you can mark it only once the book is back. OpenAlgo
+  refuses that when the order book or the trade book shows the order, and when
+  it cannot check the order against its other orders just then. An order that
+  adds to the position holds only the next order of the Buy and Sell keys back,
+  not a Close or a stop.
+- **What a book leaves out does not say that an order was not placed.** When the
+  broker does not return the orders or the trades of the order's exchange (IndMoney
+  and Groww answer for each segment on its own), "Not placed" says that the book
+  could not be read and asks you to try again. A trade that does not say its contract,
+  or whether it bought or sold, may be the order's, so it holds the order as well.
+  IndMoney's trades never say the side: OpenAlgo takes it from the order book, so
+  this is what you read there when the trade's order is not in it. Look at that trade
+  in your broker's app. If it is this order's, the order filled: manage its position
+  at the broker yourself. If it is another order's, press "Not placed" again once the
+  order book shows that order. Otherwise you can do it once the books no longer show
+  the trade, usually the next trading day. A trade in another contract or on the other
+  side does not hold the order.
 - **A stop you change or remove while its exit is being sent may have fired
   already.** What was on its way goes out, and nothing after it. You are told how
   much was sent. A changed stop protects what is left of the position.
@@ -622,4 +637,4 @@ analyzer mode, those at your broker in Live mode.
 | Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's unconfirmed orders that versions before 1.0.16 recorded (they are in `exit_attempt` now) and, for the trading day, the numbers of orders whose record is over; `scalping/expiry.rs` for stops on expired contracts |
 | Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs`, the record of a leg's orders and what it proves; `placing.rs`, the page's orders, written into that record before they are sent; `predefined.rs`, when a predefined stop is set; `reads.rs`, the last read of each position book, whoever read it; `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`; `reconcile.rs`, following the orders, and `blind.rs` while the order book cannot be read (the trade book is read only there, and only for orders on both sides); `retries.rs` for the pauses, `telling.rs` for what the trader is told, `unfinished.rs` for what the row says of an exit that has not got through and for the reminders); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |
-| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `proof.rs` (what proves that an order was placed or filled), `trade_rows.rs` (trade books whose rows name the whole order's quantity), `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, orders that rest on both sides meanwhile, restarts and stops set by hand; `one_answer.rs` and `protected_or_told.rs`: what the stop sends and what the trader is told agree; `unfinished.rs`: an exit that has not got through), `scalping/monitor/sequence_tests.rs` (every sequence of up to three orders, with two rules after each step: never more sent than held, and protected or told), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |
+| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `proof.rs` (what proves that an order was placed or filled), `trade_rows.rs` (trade books whose rows name the whole order's quantity), `left_out.rs` (books that leave something out, read through the adapters of IndMoney, Rupeezy, Groww and Tradejini), `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, orders that rest on both sides meanwhile, restarts and stops set by hand; `one_answer.rs` and `protected_or_told.rs`: what the stop sends and what the trader is told agree; `last_word.rs`: what a message says of the rest stays true, or is corrected; `unfinished.rs`: an exit that has not got through), `scalping/monitor/sequence_tests.rs` (every sequence of up to three orders, with three rules after each step: never more sent than held, protected or told, and the last word is true), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |

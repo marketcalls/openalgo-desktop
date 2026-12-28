@@ -42,6 +42,7 @@ mod dark_books;
 mod exit_record;
 mod last_word;
 mod late_answers;
+mod left_out;
 mod leftover;
 mod old_stops;
 mod one_answer;
@@ -837,8 +838,8 @@ impl OrderGateway for FakeGateway {
         if let Some(why) = *self.unread.lock() {
             return Err(json!({"status": "error", "message": why}));
         }
-        let orders = self.orders.lock().clone();
-        if which == Book::Orders && !orders.is_empty() {
+        if which == Book::Orders {
+            let orders = self.orders.lock().clone();
             return Ok(json!({"status": "success", "data": {"orders": orders}}));
         }
         if *self.empty.lock() {
