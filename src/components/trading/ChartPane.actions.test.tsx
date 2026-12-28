@@ -246,6 +246,22 @@ describe('order rows in the chart menu', () => {
     expect(owner.placeTicket).not.toHaveBeenCalled()
   })
 
+  // Desktop. Its rows are the positions of the mode it was opened in.
+  it('closes an open menu when OpenAlgo changes to Live', async () => {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    const { view, owner } = await mount(
+      bridgeWith({ orders: [], positions: [position()] }),
+      'analyzer'
+    )
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    expect(view.getByRole('button', { name: 'Close position' })).toBeInTheDocument()
+
+    act(() => useThemeStore.getState().setAppMode('live'))
+    expect(view.queryByRole('button', { name: 'Close position' })).toBeNull()
+    // Nothing was asked yet, so there is nothing to say.
+    expect(fake.warning).not.toHaveBeenCalled()
+  })
+
   // Desktop. The question said "goes to the sandbox, not to your broker".
   it.each(['Close position', 'Close half', 'Reverse position', /^Cancel orders/])(
     'takes back the question of %s when OpenAlgo changes to Live',

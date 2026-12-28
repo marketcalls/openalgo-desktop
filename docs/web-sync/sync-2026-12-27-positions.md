@@ -112,7 +112,8 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 - **A close from the terminal names its mode too.** Close and Close all in the
   dock, and Close position and Reverse position in the chart's menu, send the
   mode the terminal shows and are refused in the other one, as on the Positions
-  page. A question that is open when the mode changes is taken back. On the web
+  page. A question that is open when the mode changes is taken back, and an open
+  chart menu closes. On the web
   they name none and act in the mode OpenAlgo is in. Close half and the close
   button on the chart's position line are orders like any other, here as on the
   web.

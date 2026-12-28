@@ -117,7 +117,7 @@ import {
 import type { WorkspaceReplaySnapshot } from '@/lib/trading/workspaceReplay'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
+import { onModeChange, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 import { ChartStateOverlay } from './ChartStateOverlay'
 import { ChartToolbar } from './ChartToolbar'
@@ -807,10 +807,13 @@ export function ChartPane({
       const chart = chartRef.current
       if (!(target instanceof Node) || !chart || target.contains(chart)) close()
     }
+    // Its rows are the positions and orders of the mode it was opened in.
+    const stopListening = onModeChange(close)
     window.addEventListener('click', close)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      stopListening()
       window.removeEventListener('click', close)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('keydown', onKeyDown)
