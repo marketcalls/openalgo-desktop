@@ -423,6 +423,15 @@ impl Broker for FivepaisaBroker {
         orders::get_positions(self, auth).await.map_err(redact)
     }
 
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth)
+            .await
+            .map_err(redact)
+    }
+
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {
         orders::get_holdings(self, auth).await.map_err(redact)
     }

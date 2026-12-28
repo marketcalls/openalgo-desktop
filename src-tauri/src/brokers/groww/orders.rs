@@ -739,12 +739,12 @@ pub async fn get_positions(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Pos
 pub async fn get_positions_and_unread(
     core: &GrowwCore,
     auth: &AuthToken,
-) -> Result<(Vec<Position>, &'static [&'static str])> {
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
     let read = read_positions(core, auth, false, true).await?;
-    let unread: &[&str] = if read.failed.is_empty() {
-        &[]
+    let unread = if read.failed.is_empty() {
+        Vec::new()
     } else {
-        FNO_EXCHANGES
+        FNO_EXCHANGES.to_vec()
     };
     Ok((read.rows, unread))
 }

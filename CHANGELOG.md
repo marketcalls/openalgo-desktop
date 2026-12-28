@@ -37,6 +37,10 @@ without a message.
   to zero.** Before the market opens, the quote has no open, high or low yet,
   and OpenAlgo drew them as 0. Today's bar now waits for a full quote, as it
   already did for TradeSmart (#243, thanks to Kalaiviswa).
+- **Fyers: the stop and target of an OCO GTT show their own prices**
+  (openalgo#2940). The two limit prices were exchanged on the GTT page, and
+  Modify sent them to Fyers that way. **If you modified an OCO GTT at Fyers
+  from OpenAlgo, check its prices in the Fyers app.**
 
 ### Orders
 
@@ -76,6 +80,39 @@ without a message.
 - **The Positions page shows the broker's own words when Close or Close all
   fails**, not only "Failed to close all positions", so that you do not press
   it a second time and turn the position around.
+- **Close All and F6 no longer say that everything is closed when your
+  positions could not be read.** At INDmoney, AliceBlue, mStock, 5 Paisa and
+  Samco, a failed read of the position book looked like an empty one. The
+  scalping page now says which position was not read and that nothing was sent
+  for it.
+- **Delta Exchange: a wallet that could not be read is no longer taken for an
+  empty one.** Close on a spot balance says that the position could not be
+  read, not that there is none. Close All closes the contracts and tells you
+  that no spot balance was sold; `/api/v1/closeposition` then answers with an
+  error (500), where OpenAlgo web answers with success.
+- **Samco: Close All and F6 on the scalping page also close a position you
+  carried over from an earlier day.** They said that nothing was open.
+- **Samco: when its two position lists show such a position in different sizes,
+  the scalping page sends only what you hold for certain.** With both lists on
+  the same side, a stop, Close, Close All and F6 there send the smaller size,
+  and Close All and F6 tell you that more may still be open. Otherwise the size
+  is not known, also when you sold the position and bought it again today: they
+  send nothing for it, which can last all day. Close All and F6 name the
+  position, and the stop tells you when its price is reached. Close such a
+  position in Samco's app. Stop of an OpenScript strategy also sends nothing
+  while it cannot be sure of the size, and the strategy keeps running.
+- **Samco: the Positions page still goes by Samco's list of today.** Look at a
+  position you carried over in Samco's app before you press Close or Close All
+  there, or use `/api/v1/closeposition`.
+- **The alert of a split order no longer says "All orders rejected" when the
+  broker gave no clear answer.** It says that the orders may have been placed
+  and asks you to check the order book, on Telegram, WhatsApp, Slack and
+  Discord.
+- **The message about a split order says how many of its orders were placed**,
+  such as "2 of 3 BUY orders placed for SBIN", and is an error when not all
+  were.
+- **A WhatsApp message about a scalping stop is no longer lost just after
+  OpenAlgo starts.** It waits up to two minutes until WhatsApp can send it.
 
 ### Scalping
 

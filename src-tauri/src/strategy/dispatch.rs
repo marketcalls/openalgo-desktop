@@ -17,17 +17,15 @@
 //! * **Broker authorisation is resolved per order**, never cached in run
 //!   state; when it is missing the order is refused and reported.
 
-use crate::brokers::common::mapping::Exchange;
-use crate::brokers::types::{Position, Proof, Standing, TaggedOrder, Trade};
+use crate::brokers::types::{Proof, Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
 use crate::services::core::{broker_handle, meta, safe_request, BrokerHandle, Reply};
-use crate::services::order_reconciler::UNLISTED;
+use crate::services::held_book;
 use crate::services::order_service::{place_order, sandbox_order, Route};
 use crate::state::AppState;
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::sync::Weak;
 
 /// Exits are always MARKET: a stop that cannot fill is not a stop.
@@ -447,18 +445,6 @@ impl AppGateway {
     }
 }
 
-/// The exchanges of the `positions` in contracts that the contract list does
-/// not have; empty for one whose exchange is no exchange of OpenAlgo's.
-fn unlisted(ctx: &AppState, positions: &[Position]) -> BTreeSet<String> {
-    let listed = ctx.brokers.symbols().snapshot();
-    let unknown = |p: &&Position| listed.by_symbol(&p.exchange, &p.symbol).is_none();
-    let exchange = |p: &Position| match p.exchange.parse::<Exchange>() {
-        Ok(e) => e.to_string(),
-        Err(_) => String::new(),
-    };
-    positions.iter().filter(unknown).map(exchange).collect()
-}
-
 fn sandbox_reply<T: serde::Serialize>(r: crate::sandbox::SbResult<T>) -> Reply {
     match r {
         Ok(v) => Reply::from_ser(&v),
@@ -699,25 +685,7 @@ impl OrderGateway for AppGateway {
                             "data": t.iter().map(acct::trade_row).collect::<Vec<_>>()})),
                         Err(e) => fail(e),
                     },
-                    Book::Positions => match h.broker.get_positions_and_unread(&h.auth).await {
-                        Ok((p, unread)) => {
-                            let mut body = json!({"status": "success",
-                                "data": p.iter().map(acct::position_row).collect::<Vec<_>>()});
-                            if !unread.is_empty() {
-                                // Never on the wire: for the scalping
-                                // monitor's position checks.
-                                body["unread"] = json!(unread);
-                            }
-                            let unlisted = unlisted(&ctx, &p);
-                            if !unlisted.is_empty() {
-                                // Nor this one: for the last check before an
-                                // order is released.
-                                body[UNLISTED] = json!(unlisted);
-                            }
-                            Reply::ok(body)
-                        }
-                        Err(e) => fail(e),
-                    },
+                    Book::Positions => held_book::read(&ctx, &h).await,
                 }
             }
         };

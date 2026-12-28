@@ -16,6 +16,8 @@
 //! and draws a different separator, and converging the two would change
 //! messages Telegram users already receive.
 
+pub mod split;
+
 use crate::messaging::format::{get_str, py_str, truthy};
 use serde_json::{Map, Value};
 
@@ -86,7 +88,10 @@ pub fn build_message(
     analyze: bool,
     time: &str,
 ) -> AlertMessage {
-    let title = title(api_type);
+    let title = match api_type {
+        "splitorder" if split::is_unclear(response) => split::NEEDS_YOU,
+        _ => title(api_type),
+    };
     let read = if request.is_object() && response.is_object() {
         detail_lines(api_type, &Event { request, response })
     } else {
@@ -283,26 +288,13 @@ fn basket_order(e: &Event<'_>) -> Lines {
 }
 
 fn split_order(e: &Event<'_>) -> Lines {
-    let results = e.results()?;
-    let good = successes(&results);
-    let failed = results.len() - good;
     let mut lines = vec![
         format!("Symbol: {}", e.req("symbol")),
         format!("Total Quantity: {}", e.resp("total_quantity")),
         format!("Split Size: {}", e.resp("split_size")),
     ];
-    lines.extend(tally("Total Orders", &results));
-    if failed > 0 && good == 0 {
-        lines.push("All orders rejected".into());
-    } else if failed > 0 {
-        lines.push("Partial fill".into());
-        let first_fail = results
-            .iter()
-            .find(|r| r.get("status").and_then(Value::as_str) != Some("success"));
-        if let Some(r) = first_fail.filter(|r| truthy(r.get("message"))) {
-            lines.push(format!("Reason: {}", field(r, "message", "")));
-        }
-    }
+    lines.extend(tally("Total Orders", &e.results()?));
+    lines.extend(split::outcome(e.response));
     Ok(lines)
 }
 

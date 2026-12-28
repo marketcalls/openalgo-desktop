@@ -743,11 +743,12 @@ async fn enrich_ltp(b: &IndmoneyBroker, auth: &AuthToken, rows: &mut [Value]) {
     }
 }
 
-/// The position book, and the exchanges whose segment could not be read.
+/// The position book, and the exchanges of each segment INDmoney did not
+/// return: the page shows the other segments' rows alone.
 pub async fn get_positions_and_unread(
     b: &IndmoneyBroker,
     auth: &AuthToken,
-) -> Result<(Vec<Position>, &'static [&'static str])> {
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
     let (mut rows, failed) = fetch_positions(b, auth).await?;
     if failed.len() == POSITION_SEGMENTS && rows.is_empty() {
         return Err(AppError::Broker(
@@ -756,7 +757,7 @@ pub async fn get_positions_and_unread(
     }
     enrich_ltp(b, auth, &mut rows).await;
     let rows = rows.iter().map(|p| mapping::map_position(b.resolver(), p));
-    Ok((rows.collect(), exchanges_of(&failed)))
+    Ok((rows.collect(), exchanges_of(&failed).to_vec()))
 }
 
 /// A position segment as a trader names it.

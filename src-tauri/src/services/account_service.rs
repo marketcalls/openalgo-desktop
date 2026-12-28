@@ -343,7 +343,8 @@ pub async fn positionbook(ctx: &AppState) -> Reply {
 ///
 /// The scalping monitor notes what was read, so that the next order of the
 /// page does not have to wait for the broker to know what is held. A crypto
-/// venue's rows are not in the shape it reads.
+/// venue's rows are not in the shape it reads, and a book that leaves open
+/// positions out does not say what is held.
 pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
     let monitor = &ctx.scalping.monitor;
     if analyze {
@@ -370,7 +371,9 @@ pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
         Ok((p, unread)) => {
             let body = json!({"status": "success",
                 "data": p.iter().map(position_row).collect::<Vec<_>>()});
-            monitor.positions_read(reading, &body, unread);
+            if h.broker.shows_every_position() {
+                monitor.positions_read(reading, &body, &unread);
+            }
             Reply::ok(body)
         }
         Err(e) => broker_fail(&e),

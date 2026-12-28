@@ -8,10 +8,15 @@
 //! Angel One.
 
 use crate::broker_support::{app_at_angel, fake, App, Fake};
+use async_trait::async_trait;
+use openalgo_desktop_lib::events::{Event, Lane, Subscriber, Topic};
 use openalgo_desktop_lib::services::batch_order_service::{split_order, SPLIT_HELD};
 use openalgo_desktop_lib::services::options_order_service::{options_multi_order, options_order};
 use openalgo_desktop_lib::services::{Reply, Route};
 use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 
@@ -79,6 +84,54 @@ async fn an_api_split_stops_after_a_lost_answer_and_not_after_a_stated_error() {
             assert_eq!(r.client_tag().is_some(), sent == 1, "{said:?}");
             app.ctx.shutdown().await;
         }
+    }
+}
+
+/// Hears the rows of every split's event.
+struct SplitEvents(mpsc::UnboundedSender<Value>);
+
+#[async_trait]
+impl Subscriber for SplitEvents {
+    fn name(&self) -> &'static str {
+        "test-splits"
+    }
+    fn topics(&self) -> Vec<Topic> {
+        vec![Topic::SplitCompleted]
+    }
+    async fn handle(&self, event: Arc<Event>) {
+        if let Event::SplitCompleted { meta, .. } = &*event {
+            let _ = self.0.send(meta.response_data["results"].clone());
+        }
+    }
+}
+
+/// The event of a split says which of its orders have no clear answer, for
+/// the alerts. The reply's rows stay the web's: a client of `/api/v1` sees
+/// no such field.
+#[tokio::test]
+async fn the_event_of_a_split_marks_the_orders_without_a_clear_answer() {
+    let refused = (
+        200,
+        r#"{"status":false,"message":"RMS:Margin Exceeds","errorcode":"AB1007","data":null}"#,
+    );
+    for (said, unclear) in [(STATED[0], 3), (LOST[0], 1), (refused, 0)] {
+        let (_f, app) = answering(said).await;
+        let (tx, mut events) = mpsc::unbounded_channel();
+        app.ctx
+            .bus
+            .subscribe(Arc::new(SplitEvents(tx)), Lane::BestEffort);
+        let r = split_order(&app.ctx, &split_request(), Route::API).await;
+        let rows = tokio::time::timeout(Duration::from_secs(10), events.recv());
+        let rows = rows.await.expect("the split's event").unwrap();
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 3, "{said:?}");
+        for (n, row) in rows.iter().enumerate() {
+            let marked = row.get("unclear") == Some(&json!(true));
+            assert_eq!(marked, n < unclear, "{said:?}: {row}");
+            assert_eq!(row["message"], r.body["results"][n]["message"]);
+        }
+        assert!(!r.body.to_string().contains("unclear"), "{}", r.body);
+        app.ctx.shutdown().await;
     }
 }
 

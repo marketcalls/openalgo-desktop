@@ -378,6 +378,14 @@ fn empty_book_semantics() {
         Book::PositionsStrict,
         "Failed to retrieve the position book"
     ));
+    // The web takes "not found" for an empty book whatever was not found;
+    // here it has to be the positions, the data or the records.
+    for text in ["Positions not found", "Data not found", "Record not found"] {
+        assert!(means_empty(Book::PositionsStrict, text), "{text}");
+    }
+    for text in ["User not found", "Session not found", "Not Found"] {
+        assert!(!means_empty(Book::PositionsStrict, text), "{text}");
+    }
     assert!(means_empty(Book::Holdings, "EC922"));
 }
 

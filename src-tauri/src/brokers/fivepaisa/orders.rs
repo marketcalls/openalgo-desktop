@@ -5,7 +5,7 @@ use super::{session, FivepaisaBroker, Session};
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::mapping::{Exchange, PriceType, Product};
 use crate::brokers::common::mpp::{instrument_type_from_symbol, protected_price};
-use crate::brokers::common::position_read::{says_no_positions, unread};
+use crate::brokers::common::position_read::{says_no_positions, unread, unread_unless};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use serde_json::{json, Value};
@@ -78,15 +78,15 @@ async fn positions_answer(b: &FivepaisaBroker, s: &Session) -> Result<Value> {
     }
 }
 
-/// The net position rows (the Positions page and close-all).
+/// The net position rows an answer shows (the Positions page and the
+/// funds).
 pub(crate) async fn positions_raw(b: &FivepaisaBroker, s: &Session) -> Result<Vec<Value>> {
-    let v = positions_answer(b, s).await?;
-    book_rows(
-        &v,
-        "NetPositionDetail",
-        &["NetQty"],
-        unreadable(Book::Positions),
-    )
+    shown_positions(&positions_answer(b, s).await?)
+}
+
+fn shown_positions(v: &Value) -> Result<Vec<Value>> {
+    let unread = unreadable(Book::Positions);
+    book_rows(v, "NetPositionDetail", &["NetQty"], unread)
 }
 
 /// web `_position_book_ok`: 5 Paisa confirms a read with rows, or with a
@@ -127,9 +127,14 @@ pub(crate) async fn positions_strict(b: &FivepaisaBroker, s: &Session) -> Result
     strict_rows(&positions_answer(b, s).await?)
 }
 
+/// Whether 5 Paisa says that it read the book, or that it is empty.
+fn confirmed(v: &Value) -> bool {
+    positions_ok(v) || says_no_positions(v, &["head.statusDescription", "body.Message"])
+}
+
 /// The decision of `positions_strict` on one answer.
 pub fn strict_rows(v: &Value) -> Result<Vec<Value>> {
-    if positions_ok(v) || says_no_positions(v, &["head.statusDescription", "body.Message"]) {
+    if confirmed(v) {
         return book_rows(v, "NetPositionDetail", &["NetQty"], || unread("5 Paisa"));
     }
     // Read outside the macro: `tracing::error!` brings its own `Value`
@@ -497,12 +502,20 @@ pub(crate) async fn trades_as_proof(b: &FivepaisaBroker, auth: &AuthToken) -> Re
 }
 
 pub async fn get_positions(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec<Position>> {
+    Ok(get_positions_and_unread(b, auth).await?.0)
+}
+
+/// The position book, and every exchange when 5 Paisa sent an empty list
+/// without confirming the read: the page shows such an answer as empty.
+pub async fn get_positions_and_unread(
+    b: &FivepaisaBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
     let s = session(auth)?;
-    Ok(positions_raw(b, &s)
-        .await?
-        .iter()
-        .map(|r| mapping::to_position(b.resolver(), r))
-        .collect())
+    let v = positions_answer(b, &s).await?;
+    let rows = shown_positions(&v)?;
+    let rows = rows.iter().map(|r| mapping::to_position(b.resolver(), r));
+    Ok((rows.collect(), unread_unless(confirmed(&v))))
 }
 
 pub async fn get_holdings(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec<Holding>> {

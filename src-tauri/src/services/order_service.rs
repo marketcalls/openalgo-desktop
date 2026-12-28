@@ -13,7 +13,7 @@
 mod smart;
 
 pub(crate) use smart::{
-    announce_close, close_by_smart_order, stripe, ClosesPosition, CLOSES_POSITION,
+    announce_close, close_by_smart_order, order_size, stripe, ClosesPosition, CLOSES_POSITION,
 };
 pub use smart::{
     close_one_decided, place_smart_order, smart_decision, SmartDecision, ALREADY_MATCHED,

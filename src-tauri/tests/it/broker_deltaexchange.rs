@@ -918,6 +918,76 @@ async fn strict_position_read_fails_a_smart_order_instead_of_reading_flat() {
         .is_err());
 }
 
+/// The spot balances could not be read: close all closes the contracts it
+/// read and says the rest was not, instead of a complete square-off, and
+/// the book's reader is told. The position page shows the half it has, as
+/// the web's does.
+#[tokio::test]
+async fn unread_spot_balances_are_told_apart_from_none() {
+    let m = Mock::default();
+    let none = r#"{"success":true,"result":[]}"#;
+    m.on("GET", "/v2/positions/margined", 200, none);
+    m.on("GET", "/v2/wallet/balances", 500, "oops");
+    let s = serve(&m).await;
+    let b = broker(&s);
+    let (rows, unread) = b.get_positions_and_unread(&auth()).await.unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(unread.first(), Some(&"CRYPTO"));
+    let r = b.close_all_positions(&auth()).await.unwrap();
+    assert!(r.placed.is_empty() && r.uncertain.is_empty());
+    assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+    assert!(r.failed[0].contains("spot balances"), "{:?}", r.failed);
+}
+
+/// Close on the Positions page sells or buys back the exact size Delta has,
+/// a fractional spot balance included.
+#[tokio::test]
+async fn close_on_the_positions_page_sends_the_exact_size() {
+    use openalgo_desktop_lib::services::order_service::NO_OPEN_POSITION;
+    use openalgo_desktop_lib::services::ui_order_service::close_position;
+    let m = books_mock();
+    let placed = r#"{"success":true,"result":{"id":7300,"product_id":1600}}"#;
+    m.on("POST", "/v2/orders", 200, placed);
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    for (symbol, product) in [("BTCINR", "CNC"), ("ETHUSDFUT", "NRML")] {
+        let r = close_position(&app.ctx, symbol, "CRYPTO", product, None).await;
+        assert!(r.is_success(), "{symbol}: {}", r.body);
+    }
+    let r = close_position(&app.ctx, "BTC27NOV26FUT", "CRYPTO", "NRML", None).await;
+    assert_eq!((r.status, r.message()), (400, NO_OPEN_POSITION.into()));
+    let orders = m.calls("POST", "/v2/orders");
+    let orders: Vec<Value> = orders.iter().map(Seen::json).collect();
+    let sent: Vec<_> = orders.iter().map(|o| (&o["side"], &o["size"])).collect();
+    assert_eq!(
+        sent,
+        [(&json!("sell"), &json!(0.01)), (&json!("buy"), &json!(3))]
+    );
+    app.shutdown().await;
+}
+
+/// The wallet could not be read, so nobody knows whether the balance the
+/// trader closes is still there: Close says so and sends nothing, as on the
+/// web. It never says that there is no such position.
+#[tokio::test]
+async fn close_does_not_take_an_unread_wallet_for_an_empty_one() {
+    use openalgo_desktop_lib::services::ui_order_service::close_position;
+    let m = Mock::default();
+    let held = fixture("positions_margined.json");
+    m.on("GET", "/v2/positions/margined", 200, held);
+    m.on("GET", "/v2/wallet/balances", 500, "oops");
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    let r = close_position(&app.ctx, "BTCINR", "CRYPTO", "CNC", None).await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert_eq!(
+        r.message(),
+        "OpenAlgo could not read your open position from Delta Exchange, so no order was sent. Check your positions and try again."
+    );
+    assert!(m.calls("POST", "/v2/orders").is_empty());
+    app.shutdown().await;
+}
+
 // ---------------------------------------------------------------------------
 // Funds and margin
 // ---------------------------------------------------------------------------
@@ -1563,47 +1633,6 @@ async fn api_books_report_exact_crypto_sizes_like_the_web() {
     let fut = orders.iter().find(|o| o["orderid"] == "27:7001").unwrap();
     assert!(fut["quantity"].is_i64(), "{}", fut);
     app.shutdown().await;
-}
-
-#[test]
-fn closing_a_fractional_crypto_position_sells_its_exact_size() {
-    use openalgo_desktop_lib::services::ui_order_service::crypto_close_decision;
-    use rust_decimal::Decimal;
-    use std::str::FromStr;
-    let pos = |sym: &str, product: &str, q: &str| ExactRow {
-        row: Position {
-            symbol: sym.into(),
-            exchange: "CRYPTO".into(),
-            product: product.into(),
-            quantity: 0,
-            average_price_basis: None,
-            overnight_quantity: 0,
-            average_price: 0.0,
-            ltp: 0.0,
-            pnl: 0.0,
-            realized_pnl: 0.0,
-            unrealized_pnl: 0.0,
-            buy_quantity: 0,
-            buy_value: 0.0,
-            sell_quantity: 0,
-            sell_value: 0.0,
-        },
-        quantity: Decimal::from_str(q).unwrap(),
-        filled: None,
-    };
-    let rows = [
-        pos("BTCINR", "CNC", "0.0105"),
-        pos("ETHUSDFUT", "NRML", "-3"),
-    ];
-    assert_eq!(
-        crypto_close_decision(&rows, "BTCINR", "CRYPTO", "CNC").unwrap(),
-        ("SELL".to_string(), json!("0.0105"))
-    );
-    assert_eq!(
-        crypto_close_decision(&rows, "ETHUSDFUT", "CRYPTO", "NRML").unwrap(),
-        ("BUY".to_string(), json!("3"))
-    );
-    assert!(crypto_close_decision(&rows, "BTCINR", "CRYPTO", "NRML").is_err());
 }
 
 #[tokio::test]

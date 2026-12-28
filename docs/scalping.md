@@ -453,7 +453,8 @@ When a stop or a Close needs you, OpenAlgo tells you in three places:
 - **On your alert channels** (Telegram, WhatsApp, Slack, Discord), so also with
   the browser closed: "Stop Needs You", and "Stop No Longer Needs You" when it is
   over. Every channel that is on and receives at least one group of alerts gets
-  it; there is no separate switch.
+  it; there is no separate switch. Just after OpenAlgo starts, WhatsApp may still
+  be connecting: the message then waits for it, up to two minutes.
 - **On the Health page**, one alert per position, which goes away when it is over
   ([Health monitoring](health-monitoring.md#alerts)).
 
@@ -527,7 +528,32 @@ mode does not hold up the Close of the same contract in the other.
   ones are not sent: press Close again for them. The part in doubt is never sent
   again.
 - **Close All Positions** (F6) closes the positions in the scalping list and
-  names each one it could not close, with the reason.
+  names each one it could not close, with the reason. With Samco that includes a
+  position you carried over from an earlier day, which the Positions tab does not
+  show: Samco's position book of the day leaves it out.
+- **Samco has two position lists**, one of today and one of what you carried
+  over. Once you trade a carried-over position again, the two can state it
+  differently, and this page sends only what is held for certain.
+  - Both lists have it on the same side, in two sizes: a stop, Close, Close All
+    and F6 send the smaller size. More of the position may still be open. Close
+    All and F6 say so. After a stop or a Close of one row, look in Samco's app.
+  - They are on opposite sides, or one has nothing left of what you carried
+    over: the size is not known. A stop, Close, Close All and F6 then send
+    nothing for it, for as long as the lists differ, which can be all day. Close
+    All and F6 name the position, and the stop tells you once its price is
+    reached. Close such a position in Samco's app.
+  - Both lists have nothing of a position you carried over, sold and bought
+    again: it can still be open, so it is treated in the same way. One you only
+    sold is closed.
+  - Both lists have the same size: it is taken as the size of the position.
+
+  Stop of an OpenScript strategy goes by the two lists too. Where the size is
+  not known, or the strategy holds more than the smaller size, it sends nothing
+  and the strategy keeps running. Close All on the Positions page, Close there on
+  a contract without a scalping stop, and `closeposition` from an API client go
+  by Samco's list of today wherever it has the position. The Strategy page's
+  Stop goes by what the strategy itself bought and sold. So look at a position
+  you carried over in Samco's app before you use one of these.
 - **Right after an entry** the position book may not show it yet. Close and F6 then
   say so, and how much was not closed, instead of reporting that all is closed.
   Press again in a few seconds.

@@ -287,22 +287,40 @@ pub async fn trade_book(
     Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
 }
 
+/// The positions Delta returned.
+struct PositionRead {
+    rows: Vec<RawPosition>,
+    /// The wallet, whose balances are the spot positions, could not be read.
+    spot_unread: bool,
+}
+
+/// Half of the positions could not be read for a decision to trade: the
+/// trader is told that no order was sent (web `position_read_failed`). A
+/// session that ended and a refusal that says why keep their own words.
+fn not_read(e: AppError) -> AppError {
+    match e {
+        AppError::Auth(_) | AppError::Refused(_) | AppError::Busy(_) => e,
+        e => {
+            tracing::warn!("Delta Exchange positions could not be read: {}", e.code());
+            unread("Delta Exchange")
+        }
+    }
+}
+
 /// Derivative positions plus spot wallet balances (web `get_positions`).
 /// With `strict`, a half that cannot be read is an error (a missing half
-/// reads as flat to a smart order); otherwise it is logged and left out,
-/// which is right for the position book.
-pub async fn raw_positions(
-    b: &DeltaBroker,
-    auth: &AuthToken,
-    strict: bool,
-) -> Result<Vec<RawPosition>> {
+/// reads as flat to a smart order or a close); otherwise it is logged and
+/// left out, which is right for the position book, and `spot_unread` says
+/// so.
+async fn read_positions(b: &DeltaBroker, auth: &AuthToken, strict: bool) -> Result<PositionRead> {
     // BR-03: the derivative positions are the book; one that cannot be
     // read, or a row whose size cannot, is an error for every reader, never
     // a flat book. Only the spot balances are best effort outside a
     // decision to trade.
     let positions = b
         .signed::<Vec<DeltaPosition>>(auth, Method::GET, "/v2/positions/margined", &[], None)
-        .await?;
+        .await
+        .map_err(|e| if strict { not_read(e) } else { e })?;
     if positions
         .iter()
         .any(|p| p.size.trim().parse::<rust_decimal::Decimal>().is_err())
@@ -314,28 +332,42 @@ pub async fn raw_positions(
             book_read::unreadable("deltaexchange", Book::Positions)
         });
     }
-    let mut out: Vec<RawPosition> = positions.iter().map(RawPosition::from).collect();
+    let mut rows: Vec<RawPosition> = positions.iter().map(RawPosition::from).collect();
+    let mut spot_unread = false;
     match b
         .signed::<Vec<WalletBalance>>(auth, Method::GET, "/v2/wallet/balances", &[], None)
         .await
     {
-        Ok(w) => out.extend(mapping::spot_positions(&w)),
-        Err(e) if strict || matches!(e, AppError::Auth(_)) => return Err(e),
-        Err(e) => tracing::warn!(
-            "Delta Exchange wallet balances could not be read: {}",
-            e.code()
-        ),
+        Ok(w) => rows.extend(mapping::spot_positions(&w)),
+        Err(e) if strict => return Err(not_read(e)),
+        Err(e @ AppError::Auth(_)) => return Err(e),
+        Err(e) => {
+            tracing::warn!(
+                "Delta Exchange wallet balances could not be read: {}",
+                e.code()
+            );
+            spot_unread = true;
+        }
     }
-    Ok(out)
+    Ok(PositionRead { rows, spot_unread })
 }
 
 pub async fn get_positions(b: &DeltaBroker, auth: &AuthToken) -> Result<Vec<Position>> {
-    let raw = raw_positions(b, auth, false).await?;
-    let symbols = b.resolver();
-    Ok(raw
-        .iter()
-        .filter_map(|p| mapping::map_position(p, symbols))
-        .collect())
+    Ok(get_positions_and_unread(b, auth).await?.0)
+}
+
+/// The position book, and `CRYPTO` when the spot balances are missing from
+/// it. The contracts share that exchange, so a contract the book shows is
+/// held and one it does not show is not known.
+pub async fn get_positions_and_unread(
+    b: &DeltaBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
+    let read = read_positions(b, auth, false).await?;
+    let row = |p| mapping::map_position(p, b.resolver());
+    let rows = read.rows.iter().filter_map(row).collect();
+    let unread = read.spot_unread.then_some(Exchange::Crypto.as_str());
+    Ok((rows, unread.into_iter().collect()))
 }
 
 /// Every position with its exact size, fractional spot balances included.
@@ -343,7 +375,7 @@ pub async fn get_positions_exact(
     b: &DeltaBroker,
     auth: &AuthToken,
 ) -> Result<Vec<ExactRow<Position>>> {
-    let raw = raw_positions(b, auth, false).await?;
+    let raw = read_positions(b, auth, false).await?.rows;
     let symbols = b.resolver();
     Ok(raw
         .iter()
@@ -364,7 +396,7 @@ pub async fn get_open_position_exact(
         .resolver()
         .br_symbol(symbol, exchange.as_str())
         .unwrap_or_else(|| symbol.to_string());
-    let raw = raw_positions(b, auth, true).await?;
+    let raw = read_positions(b, auth, true).await?.rows;
     Ok(raw
         .iter()
         .find(|p| p.product_symbol == br)
@@ -386,12 +418,20 @@ pub async fn get_open_position(
 }
 
 /// Square off every derivative position and spot balance with a market
-/// order of its exact size (web `close_all_positions`).
+/// order of its exact size (web `close_all_positions`). Spot balances that
+/// could not be read stay in `failed`, so close all is never complete
+/// without them (the web leaves them out and reports success).
 pub async fn close_all_positions(b: &DeltaBroker, auth: &AuthToken) -> Result<CloseAllResult> {
-    let raw = raw_positions(b, auth, false).await?;
+    let read = read_positions(b, auth, false).await?;
     let symbols = b.resolver();
     let mut result = CloseAllResult::default();
-    for p in raw.iter().filter(|p| !p.size.is_zero()) {
+    if read.spot_unread {
+        result.failed.push(
+            "Your spot balances: Delta Exchange did not return them, so none of them was sold. Check them on Delta Exchange."
+                .into(),
+        );
+    }
+    for p in read.rows.iter().filter(|p| !p.size.is_zero()) {
         let Some(row) = mapping::position_row(p, symbols) else {
             result.failed.push(format!(
                 "{} (CRYPTO): not in the master contract; download it again from the broker page",

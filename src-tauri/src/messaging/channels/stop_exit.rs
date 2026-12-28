@@ -4,7 +4,8 @@
 //! position that nothing protects.
 //!
 //! It is not a group of the /alerts page (`categories::STOP_EXIT`): every
-//! channel that is on and receives any group of orders is told.
+//! channel that is on and receives any group of orders is told. On WhatsApp
+//! it waits for the device to connect (`whatsapp::stop_notices`).
 
 use super::formatting::{AlertMessage, ANALYZE_BANNER};
 use super::{webhook, ChannelName};
@@ -44,7 +45,7 @@ pub async fn deliver(ctx: &Arc<AppState>, channel: ChannelName, notice: &StopNot
     let alert = message(notice, &alerts::local_time(ctx));
     match channel {
         ChannelName::Telegram => ctx.messaging.telegram.send_notice(ctx, &alert).await,
-        ChannelName::WhatsApp => ctx.messaging.whatsapp.send_notice(ctx, &alert).await,
+        ChannelName::WhatsApp => ctx.messaging.whatsapp.send_stop_notice(ctx, &alert),
         ChannelName::Slack | ChannelName::Discord => {
             if let Some(kind) = channel.webhook() {
                 webhook::deliver_message(ctx, kind, &alert);

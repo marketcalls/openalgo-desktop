@@ -430,6 +430,13 @@ impl Broker for MstockBroker {
         orders::get_positions(self, auth).await
     }
 
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth).await
+    }
+
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {
         orders::get_holdings(self, auth).await
     }

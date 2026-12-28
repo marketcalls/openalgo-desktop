@@ -587,7 +587,7 @@ impl Broker for IndmoneyBroker {
     async fn get_positions_and_unread(
         &self,
         auth: &AuthToken,
-    ) -> Result<(Vec<Position>, &'static [&'static str])> {
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
         orders::get_positions_and_unread(self, auth)
             .await
             .map_err(redact)

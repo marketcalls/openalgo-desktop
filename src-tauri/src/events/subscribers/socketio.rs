@@ -234,6 +234,12 @@ fn batch_event(event: &Event) -> Option<(&'static str, Value)> {
                 "symbol": symbol.clone().unwrap_or_else(|| "Split".into()),
                 "action": action.clone().unwrap_or_else(|| "SPLIT".into()),
                 "orderid": format!("{}/{} orders", successful, total),
+                "successful": successful,
+                "total": total,
+                // The web's scalping exits split through this path and tell
+                // the trader themselves; here they do not, so nobody else
+                // tells of this split.
+                "caller_tells": false,
                 "exchange": exchange.clone().unwrap_or_else(|| "Unknown".into()),
                 "price_type": pricetype.clone().unwrap_or_else(|| "MARKET".into()),
                 "product_type": product.clone().unwrap_or_else(|| "MIS".into()),
@@ -515,6 +521,36 @@ mod tests {
             error_message: "e".into(),
         };
         assert!(translate(&e).is_none());
+    }
+
+    /// Web `on_split_completed`, key for key: the page counts the orders
+    /// from `successful` and `total` (`src/lib/orderNotice.ts`).
+    #[test]
+    fn a_split_says_how_many_of_its_orders_were_placed() {
+        let split = |mode| Event::SplitCompleted {
+            meta: meta(mode),
+            symbol: Some("NIFTY06OCT2622000CE".into()),
+            action: Some("SELL".into()),
+            exchange: Some("NFO".into()),
+            pricetype: Some("MARKET".into()),
+            product: Some("MIS".into()),
+            successful: 2,
+            total: 3,
+        };
+        let (name, p) = translate(&split(Mode::Live)).unwrap();
+        assert_eq!(name, "order_event");
+        assert_eq!(
+            p,
+            json!({"symbol": "NIFTY06OCT2622000CE", "action": "SELL",
+                   "orderid": "2/3 orders", "successful": 2, "total": 3,
+                   "caller_tells": false, "exchange": "NFO", "price_type": "MARKET",
+                   "product_type": "MIS", "mode": "live", "batch_order": true,
+                   "is_last_order": true})
+        );
+        assert_eq!(
+            translate(&split(Mode::Analyze)).unwrap().0,
+            "analyzer_update"
+        );
     }
 
     #[test]

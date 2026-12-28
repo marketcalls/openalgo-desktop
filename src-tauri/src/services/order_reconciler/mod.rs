@@ -207,8 +207,8 @@ impl Corroboration {
 
     /// The net position on this instrument (product when given, and when the
     /// venue's books tell it), or `None` when a matching row's quantity
-    /// cannot be read, its exchange's positions were not returned, or one of
-    /// them is in a contract that nobody knows.
+    /// cannot be read or may be larger than it says, its exchange's positions
+    /// were not returned, or one of them is in a contract that nobody knows.
     pub fn net(&self, symbol: &str, exchange: &str, product: Option<&str>) -> Option<i64> {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
         if leaves_out(&self.unread, exchange) || leaves_out(&self.unread, "") {
@@ -227,6 +227,9 @@ impl Corroboration {
                 if !have.is_empty() && !same_product(exchange, &have, want) {
                     continue;
                 }
+            }
+            if super::held_book::at_least(p) {
+                return None;
             }
             net = net.checked_add(qty_of(p, "quantity")?)?;
         }
@@ -1836,6 +1839,12 @@ mod tests {
         // Not when it is known whose it is.
         assert!(!c.trade_seen(&u(None), &|id: &str| id == "A1"));
         assert_eq!(c.net("NIFTY24500CE", "NFO", None), None, "unreadable");
+        // One of two sizes the broker states: a fill can leave it as it was.
+        let least = json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO",
+            "product": "NRML", "quantity": 75, "at_least": true}]});
+        let c = Corroboration::from_books(&json!({}), &least);
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), None);
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("MIS")), Some(0));
         // The broker did not return that exchange's positions: not flat.
         let c = Corroboration::from_books(&json!({}), &json!({"data": [], "unread": ["NFO"]}));
         assert_eq!(c.net("NIFTY24500CE", "NFO", None), None);

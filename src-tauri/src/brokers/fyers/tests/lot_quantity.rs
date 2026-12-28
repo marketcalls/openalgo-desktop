@@ -260,8 +260,14 @@ fn the_books_show_lots_as_units() {
          "qty2": 1, "price2_limit": 8900, "price2_trigger": 8910},
     ]});
     let g = map_gtt_book(&v, &r).unwrap();
-    assert_eq!((g[0].legs[0].quantity, g[0].legs[1].quantity), (200, 100));
-    assert_eq!((g[0].legs[0].price, g[0].legs[1].price), (9200.0, 8900.0));
+    // Fyers lists the target first; the book is low to high by trigger, each
+    // leg with its own trigger, price and lots (openalgo#2940).
+    let leg = |n: usize| {
+        let leg = &g[0].legs[n];
+        (g[0].trigger_prices[n], leg.price, leg.quantity)
+    };
+    assert_eq!(leg(0), (8910.0, 8900.0, 100));
+    assert_eq!(leg(1), (9190.0, 9200.0, 200));
 }
 
 /// The sell side is a real position as Fyers reported it (thread 19390 of
