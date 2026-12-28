@@ -378,7 +378,7 @@ impl AbsenceTracker {
     ) -> Absence {
         let now = book.read_at;
         // One with a number of its own is looked for by that.
-        let unsearched = !book.owners_known && u.order_id.is_none();
+        let unsearched = !book.owners_known() && u.order_id.is_none();
         if unsearched && mode == RunMode::Sandbox {
             return Absence::Wait;
         }

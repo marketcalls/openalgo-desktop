@@ -353,6 +353,12 @@ impl BookSnapshot {
         !self.owners_known || self.known_owned(order_id)
     }
 
+    /// Whether every owner could say which of the book's orders are its own.
+    /// Otherwise no placement was looked for among them.
+    pub(crate) fn owners_known(&self) -> bool {
+        self.owners_known
+    }
+
     /// Whether a book order is known to belong to some owner. What only may
     /// is no reason to leave a row or a trade out where it would prove that
     /// an order was placed.

@@ -251,7 +251,7 @@ impl Runner {
                 }
             }
         }
-        if rows.iter().any(unowned::is_unowned_live) {
+        if book.owners_known() && rows.iter().any(unowned::is_unowned_live) {
             self.unowned_looked(book.session.as_ref());
         }
         // Bounded by the rows still unconfirmed on this side.
