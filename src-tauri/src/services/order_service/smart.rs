@@ -191,7 +191,7 @@ pub(crate) struct ClosesPosition;
 
 /// The same on the order itself, for one that waits in the Action Center: it
 /// is a close when the trader approves it too. `/api/v1` refuses the field.
-const CLOSES_POSITION: &str = "closes_position";
+pub(crate) const CLOSES_POSITION: &str = "closes_position";
 
 /// `order` without its mark, and what it is for.
 fn purpose_of(order: &Value) -> (Value, Purpose) {
