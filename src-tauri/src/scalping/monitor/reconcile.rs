@@ -272,10 +272,7 @@ impl RiskMonitor {
             }
             Err(n) => {
                 f.unresolved += 1;
-                let msg = format!(
-                    "{} {}: {} orders in the order book match an order {} did not confirm, and nothing tells them apart. It is not sent again, and a stop on this contract sends nothing until all of them have filled or the next trading day begins. Check the order book, and manage this position yourself until then.",
-                    begins(child.by), p.leg.symbol, n, taker(p.key)
-                );
+                let msg = unclear(p.key, p.leg, child, n);
                 if p.mode == RunMode::Sandbox {
                     self.alert_once(p.key, "ambiguous", msg);
                 } else if self.absence.hold(akey, akey, &u, p.book.read_at) {
@@ -759,6 +756,15 @@ fn held_kind(by: SentBy) -> &'static str {
         SentBy::Entry => "page_order",
         _ => "held",
     }
+}
+
+/// What the trader is told of the order `child` of `leg`, which `n` orders in
+/// the order book could be.
+pub(super) fn unclear(key: &str, leg: &ExitLeg, child: &ExitChild, n: usize) -> String {
+    format!(
+        "{} {}: {} orders in the order book match an order {} did not confirm, and nothing tells them apart. It is not sent again, and a stop on this contract sends nothing until all of them have filled or the next trading day begins. Check the order book, and manage this position yourself until then.",
+        begins(child.by), leg.symbol, n, taker(key)
+    )
 }
 
 /// What the trader is told of an order behind a refused cancel or change. Not

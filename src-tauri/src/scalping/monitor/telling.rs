@@ -311,6 +311,24 @@ impl Inner {
         Some(Alert::new(key, "no_answer", message))
     }
 
+    /// What the trader is told of an exit order of `by` that was refused, or
+    /// could not be sent: `what` happened.
+    pub(super) fn not_closed(&self, key: &str, by: SentBy, what: &str) -> String {
+        let has_stop = self.states.contains_key(key);
+        let next = match by {
+            SentBy::Close => "Press Close again if you want to be out.",
+            _ if !has_stop => "It has no stop any more: close it yourself if you want to be out.",
+            _ if key.starts_with(MODE_LIVE) => "It is tried again while the price is beyond the stop. If you close it in your broker's app, remove the stop here first.",
+            _ => "It is tried again while the price is beyond the stop. If you close it yourself, remove the stop here first.",
+        };
+        format!(
+            "{}: {}. The position is still open. {}",
+            subject(key, by),
+            quoted(what),
+            next
+        )
+    }
+
     /// The order the stop of a leg waits for (`RiskMonitor::waits_for`).
     pub(super) fn waits_for(&self, key: &str, now: DateTime<Utc>) -> Option<String> {
         let sl = &self.states.get(key)?.sl;
@@ -512,19 +530,7 @@ impl RiskMonitor {
     /// An exit order of `by` was refused, or could not be sent: `what`
     /// happened, for `cause`.
     pub(super) fn tell_not_closed(&self, key: &str, by: SentBy, cause: &str, what: &str) {
-        let has_stop = self.inner.lock().states.contains_key(key);
-        let next = match by {
-            SentBy::Close => "Press Close again if you want to be out.",
-            _ if !has_stop => "It has no stop any more: close it yourself if you want to be out.",
-            _ if key.starts_with(MODE_LIVE) => "It is tried again while the price is beyond the stop. If you close it in your broker's app, remove the stop here first.",
-            _ => "It is tried again while the price is beyond the stop. If you close it yourself, remove the stop here first.",
-        };
-        let message = format!(
-            "{}: {}. The position is still open. {}",
-            subject(key, by),
-            quoted(what),
-            next
-        );
+        let message = self.inner.lock().not_closed(key, by, what);
         self.tell_cause(key, cause, message);
     }
 
