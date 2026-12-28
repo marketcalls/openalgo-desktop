@@ -7,6 +7,7 @@
 //! Payloads are the recorded shapes in `tests/fixtures/brokers/deltaexchange/`
 //! (no account data).
 
+use crate::broker_support::held::marks_a_lost_buy;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
@@ -671,6 +672,56 @@ async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
     let book = broker(&s).get_order_book(&auth()).await.unwrap();
     let ids: Vec<&str> = book.iter().map(|o| o.order_id.as_str()).collect();
     assert_eq!(ids, ["27:1", "27:2"]);
+}
+
+/// The books show the first page of what Delta has. While that does not reach
+/// back to the start of the day it may leave today's orders and trades out, and
+/// then it does not say that an order was not placed.
+#[tokio::test]
+async fn a_first_page_that_leaves_today_out_does_not_say_not_placed() {
+    let row = |at: &str| {
+        json!({"id": 1, "order_id": "1", "product_id": 27, "product_symbol": "BTCUSD",
+            "side": "buy", "order_type": "limit_order", "state": "closed", "size": 1,
+            "unfilled_size": 0, "price": "1", "created_at": at, "updated_at": at})
+    };
+    let page = |after: Value, rows: Value| {
+        json!({"success": true, "meta": {"after": after}, "result": rows}).to_string()
+    };
+    let (today, before) = (row("2026-10-03T05:00:00Z"), row("2026-10-01T05:00:00Z"));
+    let whole = page(Value::Null, json!([today]));
+    let cut = page(json!("next"), json!([today]));
+    let reaches_back = page(json!("next"), json!([today, before]));
+    const UNREAD: Option<&str> = Some("could not read the broker's");
+    let cases = [
+        ("all of it", &whole, &whole, &whole, None),
+        ("more open orders", &cut, &whole, &whole, UNREAD),
+        ("more of today's orders", &whole, &cut, &whole, UNREAD),
+        ("more of today's trades", &whole, &whole, &cut, UNREAD),
+        (
+            "more of earlier days",
+            &whole,
+            &reaches_back,
+            &reaches_back,
+            None,
+        ),
+    ];
+    for (case, open, ended, fills, refused) in cases {
+        let m = Mock::default();
+        m.on("GET", "/v2/orders", 200, open.clone());
+        m.on("GET", "/v2/orders/history", 200, ended.clone());
+        m.on("GET", "/v2/fills", 200, fills.clone());
+        let s = serve(&m).await;
+        let app = app::App::new(&s).await;
+        let marked = marks_a_lost_buy(&app.ctx, "BTCINR").await;
+        match refused {
+            None => assert_eq!(marked, Ok(()), "{case}"),
+            Some(words) => {
+                let why = marked.expect_err(case);
+                assert!(why.contains(words), "{case}: {why}");
+            }
+        }
+        app.ctx.shutdown().await;
+    }
 }
 
 #[tokio::test]

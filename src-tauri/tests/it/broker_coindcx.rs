@@ -6,6 +6,7 @@
 //! depth, candles, funds, and the 429 handling. Payloads are hand-written
 //! in the shapes CoinDCX documents (no account data).
 
+use crate::broker_support::held::marks_a_lost_buy;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
@@ -31,12 +32,10 @@ use openalgo_desktop_lib::services::auth_service::AuthService;
 use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
 use openalgo_desktop_lib::services::market_data_service as market;
 use openalgo_desktop_lib::services::options_service::option_chain;
-use openalgo_desktop_lib::services::order_reconciler::{BookSnapshot, HeldOrder, OrderOwner};
 use openalgo_desktop_lib::state::{AppState, BrokerSession, OpenOptions};
-use openalgo_desktop_lib::strategy::dispatch::RunMode;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1300,31 +1299,6 @@ fn app(s: &Server) -> (Arc<AppState>, tempfile::TempDir) {
     (ctx, dir)
 }
 
-/// Who sent a spot order whose answer was lost, holding it for the trader.
-struct Holder(HeldOrder);
-
-#[async_trait::async_trait]
-impl OrderOwner for Holder {
-    fn name(&self) -> &'static str {
-        "holder"
-    }
-    fn has_open_orders(&self, _: RunMode) -> bool {
-        false
-    }
-    fn owned_among(&self, _: &[String]) -> Result<HashSet<String>, AppError> {
-        Ok(HashSet::new())
-    }
-    async fn reconcile(&self, _: RunMode, _: &BookSnapshot) -> Result<usize, AppError> {
-        Ok(0)
-    }
-    fn held_orders(&self) -> Vec<HeldOrder> {
-        vec![self.0.clone()]
-    }
-    async fn confirm_not_placed(&self, _: &str) -> Result<bool, String> {
-        Ok(true)
-    }
-}
-
 /// CoinDCX's spot orders are read market by market and by their numbers, and
 /// its spot trades 500 at most. Where an answer has no list, or there may be
 /// more trades than one read shows, the books do not say that an order was
@@ -1355,24 +1329,7 @@ async fn spot_books_that_leave_something_out_do_not_say_not_placed() {
         m.json("POST", status, 200, by_ids.clone());
         let s = serve(&m).await;
         let (ctx, _dir) = app(&s);
-        ctx.reconciler.stop();
-        let placed_at = ctx.now() - chrono::Duration::minutes(1);
-        ctx.reconciler.register(Arc::new(Holder(HeldOrder {
-            owner: "holder".into(),
-            id: "7".into(),
-            symbol: "BTCINR".into(),
-            exchange: "CRYPTO".into(),
-            action: "BUY".into(),
-            quantity: 1,
-            since: placed_at,
-            message: String::new(),
-            product: None,
-            client_tag: None,
-            placed_at: Some(placed_at),
-            order_id: None,
-            filled: 0,
-        })));
-        let marked = ctx.reconciler.confirm_not_placed("holder", "7").await;
+        let marked = marks_a_lost_buy(&ctx, "BTCINR").await;
         if whole {
             assert_eq!(marked, Ok(()), "{case}");
         } else {
