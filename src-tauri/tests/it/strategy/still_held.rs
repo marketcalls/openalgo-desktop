@@ -34,9 +34,11 @@ async fn still_held(a: &App, mode: &str) -> Value {
     v
 }
 
-fn orb(sid: i64, quantity: Value) -> Value {
+/// `stage`: what the strategy can do with it now, by which the question says
+/// what can happen and where to close it.
+fn orb(sid: i64, quantity: Value, stage: &str) -> Value {
     json!([{"kind": "strategy", "name": "ORB", "strategy_id": sid, "symbol": ATM_CE,
-        "exchange": "NFO", "product": "NRML", "quantity": quantity}])
+        "exchange": "NFO", "product": "NRML", "quantity": quantity, "stage": stage}])
 }
 
 /// The broker says this of the run's entry (SELL 65).
@@ -56,28 +58,30 @@ async fn entry_says(a: &App, run: i64, status: &str, filled: i64) {
     m.apply_update(&id, update).await;
 }
 
-/// Live only: a sandbox order fills by itself.
+/// Live only: a sandbox order fills by itself. The broker has the entry and
+/// OpenAlgo has not heard of a fill yet: the position the trader closes may be
+/// that fill.
 #[tokio::test]
-async fn a_strategy_is_named_from_its_first_fill_until_it_is_flat() {
+async fn a_strategy_is_named_from_its_entry_until_it_is_flat() {
     let a = app();
     let (sid, run) = started(&a, "live").await;
     let answer = still_held(&a, "live").await;
-    assert_eq!(answer["held"], json!([]), "its entry has not filled");
+    assert_eq!(answer["held"], orb(sid, Value::Null, "entering"));
     assert_eq!(answer["unread"], json!([]));
 
     entry_says(&a, run, "open", 25).await;
     let held = still_held(&a, "live").await["held"].clone();
-    assert_eq!(held, orb(sid, json!(-25)), "a part has filled");
+    assert_eq!(held, orb(sid, json!(-25), "entering"), "a part has filled");
     entry_says(&a, run, "complete", 65).await;
     let held = still_held(&a, "live").await["held"].clone();
-    assert_eq!(held, orb(sid, json!(-65)));
+    assert_eq!(held, orb(sid, json!(-65), "holds"));
     let sandbox = still_held(&a, "sandbox").await;
     assert_eq!(sandbox["held"], json!([]));
 
     // Its exit is at the broker: it holds the position until that fills.
     assert!(a.ctx.strategy.close_leg(run, 1, USER).await.ok);
     let held = still_held(&a, "live").await["held"].clone();
-    assert_eq!(held, orb(sid, json!(-65)), "being closed");
+    assert_eq!(held, orb(sid, json!(-65), "leaving"));
     let exit = a.ctx.strategy.store.list_orders(run).unwrap().remove(1);
     let id = exit.broker_order_id.unwrap();
     let filled = OrderUpdate {
@@ -104,7 +108,7 @@ async fn each_mode_names_its_own_runs() {
             .apply_fill(run, 1, Some(100.0), true, FillOpts::default())
             .await;
         let held = still_held(&a, mode).await["held"].clone();
-        assert_eq!(held, orb(sid, json!(-65)), "{mode}");
+        assert_eq!(held, orb(sid, json!(-65), "holds"), "{mode}");
         assert_eq!(still_held(&a, other(mode)).await["held"], json!([]));
         a.ctx.shutdown().await;
     }
@@ -121,12 +125,50 @@ async fn an_entry_without_an_answer_may_be_a_position() {
         .push_back((AfterSend::Dropped, "open"));
     let (sid, _) = started(&a, "live").await;
     let answer = still_held(&a, "live").await;
-    assert_eq!(answer["held"], orb(sid, Value::Null), "{answer}");
+    let held = orb(sid, Value::Null, "unanswered");
+    assert_eq!(answer["held"], held, "{answer}");
     a.ctx.shutdown().await;
 }
 
-/// A run OpenAlgo has no state of is named as one of which nothing is known,
-/// never left out.
+/// The broker refused the entry, so nothing is held and nothing waits.
+#[tokio::test]
+async fn a_refused_entry_is_not_named() {
+    let a = app();
+    let (_, run) = started(&a, "live").await;
+    entry_says(&a, run, "rejected", 0).await;
+    assert_eq!(still_held(&a, "live").await["held"], json!([]));
+    a.ctx.shutdown().await;
+}
+
+/// Nothing watches a run that could not be read back after a restart, and it
+/// sends nothing. It is named for the contracts it traded only: the trader is
+/// told to close those, and was asked about every other position too.
+#[tokio::test]
+async fn a_run_that_could_not_be_read_back_is_named_for_its_own_contracts() {
+    use openalgo_desktop_lib::strategy::recovery::recover_run;
+    let a = app();
+    let m = &a.ctx.strategy;
+    let (sid, run) = started(&a, "live").await;
+    // An exit that works while its entry never filled: whose it is cannot be
+    // told.
+    let ambiguous = format!(
+        "INSERT INTO sm_strategy_order (run_id, leg_id, kind, position_ref, broker_order_id, \
+         symbol, exchange, action, qty, pricetype, status, placed_at) SELECT run_id, leg_id, \
+         'exit_sl', position_ref, 'X-1', symbol, exchange, 'BUY', qty, 'MARKET', 'open', \
+         placed_at FROM sm_strategy_order WHERE run_id = {run}"
+    );
+    m.store.execute_raw(&ambiguous).unwrap();
+    m.state.clear(run);
+    let read_back = recover_run(m, run).await;
+    assert!(!read_back.ok && !read_back.finalised, "{read_back:?}");
+    let answer = still_held(&a, "live").await;
+    assert_eq!(answer["held"], orb(sid, Value::Null, "unwatched"));
+    assert_eq!(answer["unread"], json!([]));
+    a.ctx.shutdown().await;
+}
+
+/// A run OpenAlgo has no state of just now, though nothing failed (it is being
+/// read back), is named as one of which nothing is known, never left out.
 #[tokio::test]
 async fn a_run_without_a_state_is_named() {
     let a = app();

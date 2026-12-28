@@ -6,6 +6,7 @@
 
 use super::*;
 use openalgo_desktop_lib::clock::Clock;
+use openalgo_desktop_lib::events::OrderUpdate;
 use openalgo_desktop_lib::services::order_reconciler::BookSnapshot;
 use openalgo_desktop_lib::strategy::book::BookFill;
 use openalgo_desktop_lib::strategy::dispatch::{BookOrder, RunMode};
@@ -143,4 +144,55 @@ async fn a_fill_read_without_a_price_is_not_booked_at_zero() {
     assert!(t.share(sid, RunMode::Sandbox).is_empty());
     t.late_update(RunMode::Sandbox, &id, 65.0);
     assert_eq!(t.share(sid, RunMode::Sandbox), [(-65.0, 101.0)]);
+}
+
+/// The reconciler tells the book of an entry it finds, and an exit is
+/// announced by `order.placed` like any other order. Both are one leg of the
+/// strategy: two would leave a flat strategy with its entry open for good.
+#[tokio::test]
+async fn an_entry_that_was_found_and_its_exit_are_one_leg() {
+    use openalgo_desktop_lib::brokers::mock::AfterSend;
+    use openalgo_desktop_lib::events::Event;
+    let a = app();
+    a.ctx.reconciler.stop();
+    let m = &a.ctx.strategy;
+    let cfg = config("ORB", json!([short_call_leg()]), json!({}));
+    let sid = m.store.create_strategy(USER, &cfg).unwrap().0.id;
+    m.store.set_live_enabled(sid, USER, true).unwrap();
+    a.ctx.sqlite.set_analyze_mode(false).unwrap();
+    let lost = (AfterSend::Dropped, "complete");
+    a.mock.after_send.lock().push_back(lost);
+    *a.mock.after_send_price.lock() = 101.0;
+    *a.mock.after_send_time.lock() = "2026-10-07 10:00:05".into();
+    m.start_run(sid, USER, "live", "manual", None).await;
+    let run = m.store.list_open_runs().unwrap()[0].id;
+    assert_eq!(m.store.list_orders(run).unwrap()[0].status, "unconfirmed");
+    a.ctx.reconciler.pass().await;
+    let share = || -> Vec<(f64, f64)> {
+        let (legs, _) = m.book.counted_legs(RunMode::Live, Some("ORB")).unwrap();
+        legs.iter()
+            .map(|l| (l.quantity, l.today_realized_pnl))
+            .collect()
+    };
+    assert_eq!(share(), [(-65.0, 0.0)], "found");
+
+    assert!(m.close_leg(run, 1, USER).await.ok);
+    let exit = m.store.list_orders(run).unwrap().remove(1);
+    a.ctx.bus.publish(Event::OrderUpdate(OrderUpdate {
+        mode: "live".into(),
+        orderid: exit.broker_order_id.unwrap(),
+        symbol: ATM_CE.into(),
+        exchange: "NFO".into(),
+        product: "NRML".into(),
+        action: "BUY".into(),
+        quantity: 65,
+        order_status: "complete".into(),
+        filled_quantity: 65,
+        average_price: 90.0,
+        ..Default::default()
+    }));
+    let bought = 65.0 * (101.0 - 90.0);
+    let flat = a.until(|| share() == [(0.0, bought)]).await;
+    assert!(flat, "{:?}", share());
+    a.ctx.shutdown().await;
 }

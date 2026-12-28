@@ -15,9 +15,10 @@ impl T {
     }
 }
 
-fn sbin(quantity: i64) -> Value {
+/// `stage`: what the run can do with it now (`services::running_positions`).
+fn sbin(quantity: Value, stage: &str) -> Value {
     json!({"kind": "openscript", "name": "t (1m)", "strategy_id": null, "symbol": "SBIN",
-        "exchange": "NSE", "product": "MIS", "quantity": quantity})
+        "exchange": "NSE", "product": "MIS", "quantity": quantity, "stage": stage})
 }
 
 #[tokio::test]
@@ -37,13 +38,16 @@ async fn a_running_script_is_named_while_it_holds_a_position() {
         t.buy(&id, 1, 75).await;
         runner.pump_once(&id).await;
         let answer = t.still_held(mode).await;
-        assert_eq!(answer["held"], json!([sbin(75)]), "{mode}");
+        assert_eq!(answer["held"], json!([sbin(json!(75), "holds")]), "{mode}");
         assert_eq!(answer["unread"], json!([]));
         assert_eq!(t.still_held(elsewhere).await["held"], json!([]));
 
         t.order(&id, 2, "sell", 25).await;
         runner.pump_once(&id).await;
-        assert_eq!(t.still_held(mode).await["held"], json!([sbin(50)]));
+        assert_eq!(
+            t.still_held(mode).await["held"],
+            json!([sbin(json!(50), "holds")])
+        );
 
         // Paused, it sends nothing.
         runner.pause(&id).unwrap();
@@ -69,7 +73,9 @@ async fn a_script_whose_orders_cannot_be_read_is_named() {
     assert_eq!(answer["unread"], unread);
 }
 
-/// An order without a definite answer may be a position.
+/// An order without a definite answer may be a position. Until it is settled
+/// the run sends nothing else and its Stop closes nothing, also of what it is
+/// known to hold.
 #[tokio::test]
 async fn an_order_without_an_answer_may_be_a_position() {
     let t = setup().await;
@@ -78,7 +84,45 @@ async fn an_order_without_an_answer_may_be_a_position() {
     t.start(&id).await;
     t.fake.lose_reply.store(1, Ordering::SeqCst);
     t.buy(&id, 1, 75).await;
-    let mut may_hold = sbin(0);
-    may_hold["quantity"] = Value::Null;
-    assert_eq!(t.still_held("sandbox").await["held"], json!([may_hold]));
+    let held = t.still_held("sandbox").await["held"].clone();
+    assert_eq!(held, json!([sbin(Value::Null, "unanswered")]));
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::CONFLICT, "Stop cannot close it: {v}");
+
+    let t = setup().await;
+    t.h.ctx.reconciler.stop();
+    let id = t.deploy("SBIN").await;
+    t.fake.fill_at_once.store(true, Ordering::SeqCst);
+    t.start(&id).await;
+    t.buy(&id, 1, 75).await;
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    t.fake.lose_reply.store(1, Ordering::SeqCst);
+    t.order(&id, 2, "sell", 25).await;
+    let held = t.still_held("sandbox").await["held"].clone();
+    assert_eq!(held, json!([sbin(json!(75), "unanswered")]));
+}
+
+/// The destination has the order and the run has not read a fill of it yet: the
+/// position the trader closes may be that fill.
+#[tokio::test]
+async fn an_order_that_works_may_be_a_position() {
+    for mode in ["live", "sandbox"] {
+        let t = setup().await;
+        t.h.ctx.reconciler.stop();
+        let id = t.deploy("SBIN").await;
+        if mode == "live" {
+            t.go_live(&id).await;
+        } else {
+            t.start(&id).await;
+        }
+        t.buy(&id, 1, 75).await;
+        let held = t.still_held(mode).await["held"].clone();
+        assert_eq!(held, json!([sbin(Value::Null, "entering")]), "{mode}");
+
+        let side = RunMode::parse(mode).unwrap();
+        let ended = json!({"order_status": "cancelled", "filled_quantity": 0});
+        t.fake.set_status(side, "OID1", ended);
+        t.h.ctx.trading.runner.pump_once(&id).await;
+        assert_eq!(t.still_held(mode).await["held"], json!([]), "{mode}");
+    }
 }

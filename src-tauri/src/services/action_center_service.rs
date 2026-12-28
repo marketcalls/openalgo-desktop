@@ -991,6 +991,13 @@ mod tests {
         assert_eq!(p["strategy"], "N/A");
         assert!(p["raw_order_data"].get("apikey").is_none());
         assert_eq!(p["approved_age_seconds"], Value::Null);
+        // The mark that OpenAlgo puts on a queued close is no detail of it.
+        let close = json!({"symbol": "SBIN", "position_size": 0, "closes_position": true});
+        let c = parse_pending_order(&row("smartorder", close), now);
+        assert_eq!(
+            c["raw_order_data"],
+            json!({"symbol": "SBIN", "position_size": 0})
+        );
         let b = parse_pending_order(
             &row(
                 "basketorder",
