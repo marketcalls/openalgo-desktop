@@ -41,6 +41,7 @@ pub mod streaming;
 #[cfg(test)]
 mod tests;
 
+use crate::brokers::common::book_span::Span;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::order_markets::OrderMarketStore;
@@ -290,21 +291,23 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn get_order_book(&self, auth: &AuthToken) -> Result<Vec<Order>> {
-        let book = self.order_book(auth).await?.rows.into_iter();
+        let book = self.order_book(auth, Span::Today).await?.rows.into_iter();
         Ok(book.map(|e| e.row).collect())
     }
 
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
-        Ok(self.trades_as_proof(auth).await?.rows)
+        let book = self.trade_book(auth, Span::Today).await?.rows.into_iter();
+        Ok(book.map(|e| e.row).collect())
     }
 
     async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
-        let book = self.order_book(auth).await?;
+        let book = self.order_book(auth, Span::LastDay).await?;
         Ok(book.map(|e| TaggedOrder::unjudged(e.row, None)))
     }
 
     async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
-        Ok(self.trade_book(auth).await?.map(|e| e.row))
+        let book = self.trade_book(auth, Span::LastDay).await?;
+        Ok(book.map(|e| e.row))
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
@@ -320,11 +323,11 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn get_order_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
-        Ok(self.order_book(auth).await?.rows)
+        Ok(self.order_book(auth, Span::Today).await?.rows)
     }
 
     async fn get_trade_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Trade>>> {
-        Ok(self.trade_book(auth).await?.rows)
+        Ok(self.trade_book(auth, Span::Today).await?.rows)
     }
 
     async fn get_positions_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Position>>> {

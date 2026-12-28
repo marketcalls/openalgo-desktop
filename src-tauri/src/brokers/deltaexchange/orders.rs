@@ -5,6 +5,7 @@ use super::mapping::{
 };
 use super::DeltaBroker;
 use crate::brokers::common::book_read::{self, Book};
+use crate::brokers::common::book_span::Span;
 use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product, Validity};
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
@@ -218,23 +219,29 @@ pub async fn get_order_book_exact(
     b: &DeltaBroker,
     auth: &AuthToken,
 ) -> Result<Vec<ExactRow<Order>>> {
-    Ok(order_book(b, auth).await?.rows)
+    Ok(order_book(b, auth, Span::Today).await?.rows)
 }
 
-/// That book as proof: it is not whole while there are more open orders than
-/// the first page has, or the first page of the ended ones does not reach back
-/// past today's.
-pub async fn order_book(b: &DeltaBroker, auth: &AuthToken) -> Result<Proof<ExactRow<Order>>> {
+/// That book, with what ended in `span`. It is not whole while there are more
+/// open orders than the first page has, or the first page of the ended ones does
+/// not reach back past today's. As proof that is far enough too: with more than
+/// a page of them a day no book would ever be whole.
+pub async fn order_book(
+    b: &DeltaBroker,
+    auth: &AuthToken,
+    span: Span,
+) -> Result<Proof<ExactRow<Order>>> {
     let state = [("state", "open".to_string())];
     let (open, more_open) = first_page::<DeltaOrder>(b, auth, "/v2/orders", &state).await?;
     let (mut ended, more_ended) =
         first_page::<DeltaOrder>(b, auth, "/v2/orders/history", &[]).await?;
-    let read = ended.len();
-    let today = mapping::ist_date(b.now());
-    ended.retain(|o| {
-        mapping::is_on_ist_day(&o.created_at, today) || mapping::is_on_ist_day(&o.updated_at, today)
-    });
-    let whole = !more_open && (!more_ended || ended.len() < read);
+    let now = b.now() * 1000;
+    let times = |o: &DeltaOrder| [&o.created_at, &o.updated_at].map(|at| mapping::utc_ms(at));
+    let reaches_back = ended
+        .iter()
+        .any(|o| Span::Today.begins_after(now, &times(o)));
+    let whole = !more_open && (!more_ended || reaches_back);
+    ended.retain(|o| span.has(now, &times(o)));
     let symbols = b.resolver();
     let mut seen = HashSet::new();
     let rows = open.into_iter().chain(ended);
@@ -257,17 +264,24 @@ pub async fn get_trade_book_exact(
     b: &DeltaBroker,
     auth: &AuthToken,
 ) -> Result<Vec<ExactRow<Trade>>> {
-    Ok(trade_book(b, auth).await?.rows)
+    Ok(trade_book(b, auth, Span::Today).await?.rows)
 }
 
-/// That book as proof: it is not whole while the first page does not reach back
-/// past today's trades.
-pub async fn trade_book(b: &DeltaBroker, auth: &AuthToken) -> Result<Proof<ExactRow<Trade>>> {
+/// That book, with the trades of `span`: it is not whole while the first page
+/// does not reach back past today's ([`order_book`]).
+pub async fn trade_book(
+    b: &DeltaBroker,
+    auth: &AuthToken,
+    span: Span,
+) -> Result<Proof<ExactRow<Trade>>> {
     let (mut fills, more) = first_page::<DeltaFill>(b, auth, "/v2/fills", &[]).await?;
-    let read = fills.len();
-    let today = mapping::ist_date(b.now());
-    fills.retain(|t| mapping::is_on_ist_day(&t.created_at, today));
-    let whole = !more || fills.len() < read;
+    let now = b.now() * 1000;
+    let time = |t: &DeltaFill| [mapping::utc_ms(&t.created_at)];
+    let reaches_back = fills
+        .iter()
+        .any(|t| Span::Today.begins_after(now, &time(t)));
+    let whole = !more || reaches_back;
+    fills.retain(|t| span.has(now, &time(t)));
     let symbols = b.resolver();
     let rows = fills.iter().map(|t| mapping::map_trade_exact(t, symbols));
     Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))

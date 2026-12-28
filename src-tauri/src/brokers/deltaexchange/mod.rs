@@ -23,6 +23,7 @@ pub mod streaming;
 #[cfg(test)]
 mod tests;
 
+use crate::brokers::common::book_span::Span;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::outcome;
@@ -644,12 +645,14 @@ impl Broker for DeltaBroker {
     }
 
     async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
-        let book = orders::order_book(self, auth).await?;
+        let book = orders::order_book(self, auth, Span::LastDay).await?;
         Ok(book.map(|e| TaggedOrder::unjudged(e.row, None)))
     }
 
     async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
-        Ok(orders::trade_book(self, auth).await?.map(|e| e.row))
+        Ok(orders::trade_book(self, auth, Span::LastDay)
+            .await?
+            .map(|e| e.row))
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {

@@ -3,6 +3,7 @@
 //! the streaming contract.
 
 pub mod book_read;
+pub mod book_span;
 pub mod de;
 pub mod history;
 pub mod http;
