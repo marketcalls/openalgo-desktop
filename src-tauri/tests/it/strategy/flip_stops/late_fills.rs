@@ -500,6 +500,29 @@ async fn what_fills_while_the_first_part_is_closed_is_told_to_the_trader() {
     assert!(said.is_empty(), "the stop closes it: {said:?}");
 }
 
+/// The broker reports the exit of the first part as filled before it reports
+/// it as ended, and more of the entry fills between the two. Until the exit has
+/// ended no stop watches that quantity and Close leg cannot be used, so nothing
+/// says that they do. Then the trader is told once.
+#[tokio::test]
+async fn what_fills_before_the_exits_last_report_is_told_once_and_only_then() {
+    let f = Flip::part_filled(Long).await;
+    f.restart().await;
+    assert!(f.t.m.close_leg(f.run, 1, USER).await.ok);
+    let exit = f.last("exit_leg_manual");
+    f.broker(&exit, "open", 4, 1005.0).await;
+    f.broker(&f.last("entry"), "complete", 10, 1000.0).await;
+    let said = f.messages("leg_entry_filled");
+    assert!(said.is_empty(), "the exit still blocks both: {said:?}");
+    f.broker(&exit, "complete", 4, 1005.0).await;
+    let said = f.messages("leg_entry_filled");
+    assert_eq!(said.len(), 1, "{said:?}");
+    for part in ["6 RELIANCE long is still open", "its stop-loss at 980"] {
+        assert!(said[0].contains(part), "{part}: {}", said[0]);
+    }
+    f.close_by("Close leg", Long, 6).await;
+}
+
 /// The same on the old side of a flip: only an exit alert closes that side
 /// alone.
 #[tokio::test]
