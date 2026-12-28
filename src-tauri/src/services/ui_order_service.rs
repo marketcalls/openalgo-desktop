@@ -10,10 +10,9 @@
 
 use super::core::{broker_handle, meta, publish, Reply};
 use super::order_service::{
-    self as orders, place_live, smart_decision, stripe, Route, SmartDecision,
+    self as orders, order_size, place_live, smart_decision, stripe, Route, SmartDecision,
 };
 use crate::brokers::common::mapping::{Exchange, Product};
-use crate::brokers::types::{ExactRow, Position};
 use crate::events::{Event, Mode};
 use crate::scalping::service::close_managed;
 use crate::state::AppState;
@@ -105,30 +104,21 @@ pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, produc
     // Decide once, under the position's lock (shared with smart orders).
     let key = h.broker.position_key(symbol, ex, pr);
     let _guard = stripe(&key).lock().await;
-    let decision = if ex == Exchange::Crypto && h.broker.broker_type() == "crypto" {
-        // A crypto position can be fractional (a spot balance): close its
-        // exact size, carried as decimal text.
-        match h.broker.get_positions_exact(&h.auth).await {
-            Ok(rows) => crypto_close_decision(&rows, symbol, exchange, product),
-            Err(e) => return orders::broker_error_reply(&e, "Failed to close position."),
-        }
-    } else {
-        let current = match h.broker.get_open_position(&h.auth, symbol, ex, pr).await {
-            Ok(q) => q,
-            Err(e) => return orders::broker_error_reply(&e, "Failed to close position."),
-        };
-        match smart_decision(current, 0, 0, "BUY") {
-            SmartDecision::NoAction(msg) => Err(msg),
-            SmartDecision::Place { action, quantity } => Ok((action, json!(quantity))),
-        }
+    // Read as a smart order reads it: a book the broker did not return is an
+    // error, not a closed position, and a crypto size (a spot balance) can be
+    // a fraction.
+    let read = h.broker.get_open_position_exact(&h.auth, symbol, ex, pr);
+    let current = match read.await {
+        Ok(q) => q,
+        Err(e) => return orders::broker_error_reply(&e, "Failed to close position."),
     };
-    match decision {
-        Err(msg) => Reply::error(400, msg),
-        Ok((action, quantity)) => {
+    match smart_decision(current, Decimal::ZERO, Decimal::ZERO, "BUY") {
+        SmartDecision::NoAction(msg) => Reply::error(400, msg),
+        SmartDecision::Place { action, quantity } => {
             let mut req = order.clone();
             if let Some(m) = req.as_object_mut() {
                 m.insert("action".into(), json!(action));
-                m.insert("quantity".into(), quantity);
+                m.insert("quantity".into(), order_size(quantity));
             }
             let placed = place_live(&h, ctx, &req).await;
             close_reply(ctx, &order, placed)
@@ -177,28 +167,6 @@ fn close_reply(ctx: &AppState, order: &Value, placed: Reply) -> Reply {
                     msg
                 },
             )
-        }
-    }
-}
-
-/// The exit for one crypto position: the opposite side for its exact size,
-/// or the smart order's "no open position" answer.
-pub fn crypto_close_decision(
-    rows: &[ExactRow<Position>],
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Result<(String, Value), &'static str> {
-    let size = rows
-        .iter()
-        .find(|e| e.row.symbol == symbol && e.row.exchange == exchange && e.row.product == product)
-        .map(|e| e.quantity)
-        .unwrap_or(Decimal::ZERO);
-    let sign = i64::from(size > Decimal::ZERO) - i64::from(size < Decimal::ZERO);
-    match smart_decision(sign, 0, 0, "BUY") {
-        SmartDecision::NoAction(msg) => Err(msg),
-        SmartDecision::Place { action, .. } => {
-            Ok((action, json!(size.abs().normalize().to_string())))
         }
     }
 }

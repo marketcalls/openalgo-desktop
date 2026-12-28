@@ -12,7 +12,7 @@
 
 mod smart;
 
-pub(crate) use smart::stripe;
+pub(crate) use smart::{order_size, stripe};
 pub use smart::{
     place_smart_order, smart_decision, SmartDecision, ALREADY_MATCHED, NO_OPEN_POSITION,
 };

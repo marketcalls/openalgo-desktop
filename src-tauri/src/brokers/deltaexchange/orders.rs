@@ -258,10 +258,24 @@ struct PositionRead {
     spot_unread: bool,
 }
 
+/// Half of the positions could not be read for a decision to trade: the
+/// trader is told that no order was sent (web `position_read_failed`). A
+/// session that ended and a refusal that says why keep their own words.
+fn not_read(e: AppError) -> AppError {
+    match e {
+        AppError::Auth(_) | AppError::Refused(_) | AppError::Busy(_) => e,
+        e => {
+            tracing::warn!("Delta Exchange positions could not be read: {}", e.code());
+            unread("Delta Exchange")
+        }
+    }
+}
+
 /// Derivative positions plus spot wallet balances (web `get_positions`).
 /// With `strict`, a half that cannot be read is an error (a missing half
-/// reads as flat to a smart order); otherwise it is logged and left out,
-/// which is right for the position book, and `spot_unread` says so.
+/// reads as flat to a smart order or a close); otherwise it is logged and
+/// left out, which is right for the position book, and `spot_unread` says
+/// so.
 async fn read_positions(b: &DeltaBroker, auth: &AuthToken, strict: bool) -> Result<PositionRead> {
     // BR-03: the derivative positions are the book; one that cannot be
     // read, or a row whose size cannot, is an error for every reader, never
@@ -269,7 +283,8 @@ async fn read_positions(b: &DeltaBroker, auth: &AuthToken, strict: bool) -> Resu
     // decision to trade.
     let positions = b
         .signed::<Vec<DeltaPosition>>(auth, Method::GET, "/v2/positions/margined", &[], None)
-        .await?;
+        .await
+        .map_err(|e| if strict { not_read(e) } else { e })?;
     if positions
         .iter()
         .any(|p| p.size.trim().parse::<rust_decimal::Decimal>().is_err())
@@ -288,7 +303,8 @@ async fn read_positions(b: &DeltaBroker, auth: &AuthToken, strict: bool) -> Resu
         .await
     {
         Ok(w) => rows.extend(mapping::spot_positions(&w)),
-        Err(e) if strict || matches!(e, AppError::Auth(_)) => return Err(e),
+        Err(e) if strict => return Err(not_read(e)),
+        Err(e @ AppError::Auth(_)) => return Err(e),
         Err(e) => {
             tracing::warn!(
                 "Delta Exchange wallet balances could not be read: {}",

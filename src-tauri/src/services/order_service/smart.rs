@@ -142,7 +142,7 @@ fn whole_sizes(req: &Value) -> Result<(i64, i64), Reply> {
 /// integer, a fractional CRYPTO size as its exact text (the web's Delta
 /// smart order sends `str(quantity)`), which `place_live` parses for
 /// `Broker::place_order_exact`.
-fn order_size(q: Decimal) -> Value {
+pub(crate) fn order_size(q: Decimal) -> Value {
     match q.fract().is_zero().then(|| q.to_i64()).flatten() {
         Some(units) => json!(units),
         None => json!(q.normalize().to_string()),

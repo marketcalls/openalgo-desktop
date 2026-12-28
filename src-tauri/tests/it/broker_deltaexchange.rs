@@ -1537,47 +1537,6 @@ async fn api_books_report_exact_crypto_sizes_like_the_web() {
     app.shutdown().await;
 }
 
-#[test]
-fn closing_a_fractional_crypto_position_sells_its_exact_size() {
-    use openalgo_desktop_lib::services::ui_order_service::crypto_close_decision;
-    use rust_decimal::Decimal;
-    use std::str::FromStr;
-    let pos = |sym: &str, product: &str, q: &str| ExactRow {
-        row: Position {
-            symbol: sym.into(),
-            exchange: "CRYPTO".into(),
-            product: product.into(),
-            quantity: 0,
-            average_price_basis: None,
-            overnight_quantity: 0,
-            average_price: 0.0,
-            ltp: 0.0,
-            pnl: 0.0,
-            realized_pnl: 0.0,
-            unrealized_pnl: 0.0,
-            buy_quantity: 0,
-            buy_value: 0.0,
-            sell_quantity: 0,
-            sell_value: 0.0,
-        },
-        quantity: Decimal::from_str(q).unwrap(),
-        filled: None,
-    };
-    let rows = [
-        pos("BTCINR", "CNC", "0.0105"),
-        pos("ETHUSDFUT", "NRML", "-3"),
-    ];
-    assert_eq!(
-        crypto_close_decision(&rows, "BTCINR", "CRYPTO", "CNC").unwrap(),
-        ("SELL".to_string(), json!("0.0105"))
-    );
-    assert_eq!(
-        crypto_close_decision(&rows, "ETHUSDFUT", "CRYPTO", "NRML").unwrap(),
-        ("BUY".to_string(), json!("3"))
-    );
-    assert!(crypto_close_decision(&rows, "BTCINR", "CRYPTO", "NRML").is_err());
-}
-
 #[tokio::test]
 async fn api_keeps_every_other_exchange_whole_and_the_sandbox_whole() {
     let m = Mock::default();
