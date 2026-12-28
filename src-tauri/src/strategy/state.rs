@@ -68,14 +68,18 @@ impl LegState {
         self.exit_kind.is_some() || self.exit_claim_token.is_some() || self.exit_order_id.is_some()
     }
 
+    /// Whether this leg's entry may still become a position.
+    fn awaits_entry(&self) -> bool {
+        self.entry_status == "pending" || self.entry_status == "open"
+    }
+
     /// Whether this leg still owns exposure, or an entry that may become one.
     pub fn requires_management(&self) -> bool {
         self.superseded.is_some()
             || self.exit_order_id.is_some()
             || self.exit_claim_token.is_some()
             || self.status == "open"
-            || self.entry_status == "pending"
-            || self.entry_status == "open"
+            || self.awaits_entry()
     }
 }
 
@@ -455,6 +459,16 @@ impl StateRegistry {
             if live_position.as_deref() == Some(requested.as_str()) {
                 return EntryDecision::Note(already);
             }
+            // After a restart, a leg whose entry works on or has no answer
+            // reads as `configured` (`recovery`) and no claim holds it: a
+            // repeated alert must not send that entry a second time.
+            if let Some(l) = leg.filter(|l| l.status != "open" && l.awaits_entry()) {
+                return EntryDecision::Note(if l.position == requested {
+                    already
+                } else {
+                    "flip_pending"
+                });
+            }
             if live_position.is_some() && superseded.is_some() {
                 return EntryDecision::Note("flip_pending");
             }
@@ -540,9 +554,7 @@ impl StateRegistry {
                 return false;
             };
             // `open` too: recovery reads an unconfirmed row as working.
-            if leg.entry_order_id != Some(row_id)
-                || !(leg.entry_status == "pending" || leg.entry_status == "open")
-            {
+            if leg.entry_order_id != Some(row_id) || !leg.awaits_entry() {
                 return false;
             }
             let s = if placed { "open" } else { "rejected" };
