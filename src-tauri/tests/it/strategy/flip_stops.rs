@@ -9,7 +9,7 @@
 use super::*;
 use openalgo_desktop_lib::clock::Clock;
 use openalgo_desktop_lib::services::order_reconciler::{
-    BookSnapshot, ABSENT_READS, ABSENT_SPAN_SECS,
+    BookSnapshot, HeldOrder, ABSENT_READS, ABSENT_SPAN_SECS,
 };
 use openalgo_desktop_lib::strategy::checkpoint::write_once;
 use openalgo_desktop_lib::strategy::dispatch::{DispatchResult, RunMode};
@@ -18,6 +18,9 @@ use openalgo_desktop_lib::strategy::signals::SignalResult;
 use openalgo_desktop_lib::strategy::store::OrderRow;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+
+mod close_leg;
+mod repeated_alert;
 
 /// How the broker answered the flip's two orders.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,6 +109,18 @@ impl Flip {
         f
     }
 
+    /// The same beside leg 2, which holds 10 SBIN long at 500 (stop 480).
+    async fn start_beside_sbin(first: Value, settings: Value) -> Flip {
+        let legs = json!([first, signal_leg(2, "SBIN", "both")]);
+        let f = Flip::start(legs, settings).await;
+        let s = f.t.row(f.sid);
+        f.t.m
+            .handle_signal(&s, "long_entry", Some(&json!(2)), None, None)
+            .await;
+        f.broker(&f.last("entry"), "complete", 10, 500.0).await;
+        f
+    }
+
     async fn alert(&self, action: &str) -> SignalResult {
         let s = self.t.row(self.sid);
         self.t
@@ -135,6 +150,19 @@ impl Flip {
         let r = self.alert("short_entry").await;
         assert!(r.ok && r.flipped, "{r:?}");
         self.answer(after, at).await;
+    }
+
+    /// The alert turns the leg short: its exit goes through, and the entry
+    /// after it has no answer.
+    async fn flip_with_a_lost_entry(&self) {
+        self.t.gw.script.lock().push_back(DispatchResult {
+            ok: true,
+            broker_order_id: Some("SB-exit".into()),
+            response: json!({"status": "success", "orderid": "SB-exit"}),
+            ..Default::default()
+        });
+        self.t.gw.uncertain_next(None);
+        assert!(!self.alert("short_entry").await.ok);
     }
 
     async fn answer(&self, after: After, at: f64) {
@@ -254,6 +282,19 @@ impl Flip {
             let left = self.t.m.reconcile_book(RunMode::Sandbox, &empty).await;
             left.unwrap();
         }
+    }
+
+    /// The one Live order the broker's book does not show, held for the
+    /// trader after enough reads.
+    async fn held_live(&self) -> HeldOrder {
+        let start = self.t.clock.now();
+        for i in 0..=i64::from(ABSENT_READS) {
+            let at = start + chrono::Duration::seconds(i * (ABSENT_SPAN_SECS + 1));
+            let empty = BookSnapshot::new(vec![], at);
+            let left = self.t.m.reconcile_book(RunMode::Live, &empty).await;
+            assert_eq!(left.unwrap(), 1);
+        }
+        self.t.m.held_orders().remove(0)
     }
 
     fn messages(&self, kind: &str) -> Vec<String> {
@@ -572,15 +613,7 @@ async fn the_old_side_keeps_its_stop_while_the_new_entry_has_no_answer() {
         for restarted in [false, true] {
             let what = format!("settled {settled}, restarted {restarted}");
             let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
-            // The exit goes through, the entry after it has no answer.
-            f.t.gw.script.lock().push_back(DispatchResult {
-                ok: true,
-                broker_order_id: Some("SB-exit".into()),
-                response: json!({"status": "success", "orderid": "SB-exit"}),
-                ..Default::default()
-            });
-            f.t.gw.uncertain_next(None);
-            assert!(!f.alert("short_entry").await.ok, "{what}");
+            f.flip_with_a_lost_entry().await;
             assert_eq!(f.count(), 3, "{what}");
             f.broker(&f.last("exit_signal"), "rejected", 0, 0.0).await;
             if restarted {
@@ -720,16 +753,9 @@ async fn a_live_exit_without_an_answer_says_that_no_stop_goes_out() {
     f.flip(After::ExitRefusedEntryFilled, 990.0).await;
     f.t.gw.uncertain_next(None);
     f.price(979.0).await;
-    let start = f.t.clock.now();
-    for i in 0..=i64::from(ABSENT_READS) {
-        let at = start + chrono::Duration::seconds(i * (ABSENT_SPAN_SECS + 1));
-        let empty = BookSnapshot::new(vec![], at);
-        let left = f.t.m.reconcile_book(RunMode::Live, &empty).await;
-        assert_eq!(left.unwrap(), 1);
-    }
-    let held = f.t.m.held_orders().remove(0);
+    let held = f.held_live().await;
     for part in [
-        "no stop-loss, target or square-off is sent for this position until that is settled",
+        "Until that is settled, no stop-loss, target or square-off is sent for this position.",
         "Health page",
     ] {
         assert!(held.message.contains(part), "{}", held.message);
@@ -738,6 +764,22 @@ async fn a_live_exit_without_an_answer_says_that_no_stop_goes_out() {
     let n = f.count();
     f.price(978.0).await;
     assert_eq!(f.sent(n), vec!["SELL 10 exit_sl"]);
+}
+
+/// The same for the new entry: if it filled, nothing here watches it.
+#[tokio::test]
+async fn a_live_entry_without_an_answer_says_that_nothing_watches_it() {
+    let legs = json!([signal_leg(1, "RELIANCE", "both")]);
+    let f = Flip::start_in(true, legs, json!({})).await;
+    f.flip_with_a_lost_entry().await;
+    let held = f.held_live().await;
+    assert_eq!(held.action, "SELL");
+    for said in [f.messages("order_unconfirmed").remove(0), held.message] {
+        let part =
+            "If it was filled, no stop-loss or target is watched for it until that is settled.";
+        assert!(said.contains(part), "{said}");
+        assert!(!said.contains("managed as it is"), "{said}");
+    }
 }
 
 /// A second alert while the first flip is unsettled opens nothing.
@@ -972,16 +1014,8 @@ async fn the_old_side_is_sold_once_whoever_asks() {
 /// any open position: from then on the overall stop is off.
 #[tokio::test]
 async fn another_legs_stop_moves_the_old_sides_stop_to_its_entry() {
-    let legs = json!([
-        signal_leg(1, "RELIANCE", "both"),
-        signal_leg(2, "SBIN", "both")
-    ]);
-    let f = Flip::start(legs, json!({"trail_sl_to_entry": true})).await;
-    let s = f.t.row(f.sid);
-    f.t.m
-        .handle_signal(&s, "long_entry", Some(&json!(2)), None, None)
-        .await;
-    f.broker(&f.last("entry"), "complete", 10, 500.0).await;
+    let first = signal_leg(1, "RELIANCE", "both");
+    let f = Flip::start_beside_sbin(first, json!({"trail_sl_to_entry": true})).await;
     f.price(1015.0).await;
     f.flip(After::ExitRefusedEntryFilled, 1015.0).await;
     f.price(1014.0).await;
@@ -994,8 +1028,40 @@ async fn another_legs_stop_moves_the_old_sides_stop_to_its_entry() {
     assert_eq!(f.old_side_exits(n).len(), 1);
 }
 
-/// What the trader reads: what is still open, what watches it and the way
-/// out. A leg without a stop is not told that it has one.
+/// The same stop while an ordinary flip is on its way: the old side is
+/// leaving, so nothing is moved for it, and the overall stop still limits
+/// what the run holds afterwards. 150 made and 210 lost leave the new short
+/// 240 of the 300.
+#[tokio::test]
+async fn another_legs_stop_during_a_flip_leaves_the_overall_stop_on() {
+    for restarted in [false, true] {
+        let settings = json!({"trail_sl_to_entry": true, "overall_sl_mtm": 300});
+        let f = Flip::start_beside_sbin(bare_leg(), settings).await;
+        f.price(1015.0).await;
+        assert!(f.alert("short_entry").await.flipped);
+        let (exit, entry) = (f.last("exit_signal"), f.last("entry"));
+        f.t.m.process_tick("SBIN", "NSE", 479.0).await;
+        assert_eq!(f.last("exit_sl").symbol, "SBIN");
+        let said = f.messages("trail_to_entry_activated");
+        assert!(said.is_empty(), "{said:?}");
+        f.broker(&exit, "complete", 10, 1015.0).await;
+        f.broker(&entry, "complete", 10, 1015.0).await;
+        f.fill_exits(479.0).await;
+        if restarted {
+            f.restart().await;
+        }
+        let n = f.count();
+        f.price(1038.0).await;
+        assert_eq!((f.stopped_by(), f.total()), (None, -290.0));
+        f.price(1040.0).await;
+        assert_eq!(f.stopped_by().as_deref(), Some("overall_sl"));
+        assert_eq!(f.sent(n), vec!["BUY 10 exit_overall_sl"]);
+        f.check("another leg's stop during a flip");
+    }
+}
+
+/// What the trader reads: what is still open and what watches it. A leg
+/// without a stop is not told that it has one.
 #[tokio::test]
 async fn a_refused_exit_of_the_old_side_says_what_protects_it() {
     let with = json!([signal_leg(1, "RELIANCE", "both")]);
@@ -1015,7 +1081,7 @@ async fn a_refused_exit_of_the_old_side_says_what_protects_it() {
             let said = f.messages("flip_outgoing_exit_rejected");
             assert_eq!(said.len(), 1, "{after:?}: {said:?}");
             let still = format!("{} RELIANCE long", after.held().0);
-            for part in [still.as_str(), says, "Close leg"] {
+            for part in [still.as_str(), says] {
                 assert!(said[0].contains(part), "{after:?}, {part}: {}", said[0]);
             }
         }

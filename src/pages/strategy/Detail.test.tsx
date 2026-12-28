@@ -1465,6 +1465,21 @@ describe('strategy exit action toasts describe proven state only', () => {
     expect(screen.queryByText('closed')).not.toBeInTheDocument()
   })
 
+  // One click closes the new position too, and the table shows only that one.
+  it('says that Close leg closes both sides when a flip left both held', async () => {
+    mockRunningDetailReads([filledEntry, { ...filledExit, status: 'rejected' }, secondEntry])
+
+    renderDetail()
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Close leg' })).toHaveAttribute(
+        'title',
+        'Closes both sides of this leg: the old one is still open too'
+      )
+    )
+    expect(screen.getByRole('button', { name: 'Close leg' })).toBeEnabled()
+  })
+
   const closedOldSide = { ...filledExit, id: 4 }
   it.each([
     {
