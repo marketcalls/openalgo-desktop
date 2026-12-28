@@ -455,6 +455,7 @@ pub fn map_trades(rows: Vec<DhanTrade>, symbols: &SymbolResolver) -> Vec<Trade> 
                 product: book_product(&t.product_type, &exchange),
                 side: t.transaction_type.clone(),
                 quantity: clamp_i32(t.traded_quantity),
+                traded: Traded::so_far(t.traded_quantity),
                 average_price: t.traded_price,
                 trade_value: t.traded_quantity as f64 * t.traded_price,
                 timestamp: t.update_time.clone(),

@@ -89,20 +89,31 @@ impl RiskMonitor {
         attempts.any(|(k, e)| run_mode(&e.leg.mode) == mode && inner.follows(k, &e.attempt))
     }
 
-    /// Which of these broker order ids are this monitor's exit orders.
-    pub fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        let inner = self.inner.lock();
-        let mine: HashSet<&str> = inner
-            .attempts
-            .values()
-            .flat_map(|e| &e.attempt.children)
-            .filter_map(|c| c.order_id.as_deref())
-            .collect();
-        order_ids
-            .iter()
-            .filter(|id| mine.contains(id.as_str()))
-            .cloned()
-            .collect()
+    /// Which of these broker order ids are this monitor's exit orders. After a
+    /// sign-in the order reconciler may ask before the records are read back:
+    /// the saved ones are read for it then, and an error says that they cannot
+    /// be. One that is there and makes no sense names no order, as once the
+    /// monitor has read it (the trader is told of it there): an error for it
+    /// would keep every owner from finding its orders until that stop is gone.
+    pub fn owned_among(&self, order_ids: &[String]) -> crate::error::Result<HashSet<String>> {
+        let numbers = |a: &ExitAttempt| -> Vec<String> {
+            let each = a.children.iter().filter_map(|c| c.order_id.clone());
+            each.collect()
+        };
+        let (mut mine, loaded): (HashSet<String>, bool) = {
+            let inner = self.inner.lock();
+            let attempts = inner.attempts.values();
+            let known = attempts.flat_map(|e| numbers(&e.attempt)).collect();
+            (known, inner.loaded)
+        };
+        if !loaded {
+            let saved = self.store.legs(None)?;
+            let saved = saved.iter().filter_map(|sl| sl.exit_attempt.as_deref());
+            let read = saved.filter_map(|text| serde_json::from_str::<ExitAttempt>(text).ok());
+            mine.extend(read.flat_map(|a| numbers(&a)));
+        }
+        let asked = order_ids.iter().filter(|id| mine.contains(*id));
+        Ok(asked.cloned().collect())
     }
 
     /// Fold one book row into an order of the leg. One that may work on
@@ -806,9 +817,10 @@ impl OrderOwner for ScalpingOrders {
     }
 
     fn owned_among(&self, order_ids: &[String]) -> crate::error::Result<HashSet<String>> {
-        let monitor = self.0.upgrade();
-        let own = monitor.map(|m| m.owned_among(order_ids));
-        Ok(own.unwrap_or_default())
+        match self.0.upgrade() {
+            Some(m) => m.owned_among(order_ids),
+            None => Ok(HashSet::new()),
+        }
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> crate::error::Result<usize> {

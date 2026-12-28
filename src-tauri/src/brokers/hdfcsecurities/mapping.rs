@@ -630,6 +630,7 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
                 product: row_product(r),
                 side: s(r, "transaction_type").to_ascii_uppercase(),
                 quantity: i32_of(quantity),
+                traded: Traded::so_far(quantity),
                 average_price: avg,
                 trade_value: round2(value),
                 timestamp: s(r, "fill_timestamp"),

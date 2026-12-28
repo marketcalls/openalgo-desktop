@@ -594,6 +594,7 @@ pub fn trade_book(resp: &Value, symbols: &SymbolResolver) -> Vec<Trade> {
                 product: product_from(&s(&o, "deliveryType")).to_string(),
                 side: s(&o, "side").to_ascii_uppercase(),
                 quantity: i32_of(qty),
+                traded: Traded::so_far(qty as i64),
                 average_price: round2(price),
                 trade_value: round2(price * qty),
                 timestamp: last_timestamp(&o),

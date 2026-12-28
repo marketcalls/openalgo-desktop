@@ -428,6 +428,7 @@ pub fn map_trades(rows: Vec<KiteTrade>, symbols: &SymbolResolver) -> Vec<Trade> 
                 product: t.product.clone(),
                 side: t.transaction_type.clone(),
                 quantity: clamp_i32(units),
+                traded: Traded::fill(units),
                 average_price: t.average_price,
                 trade_value,
                 timestamp: if t.fill_timestamp.is_empty() {

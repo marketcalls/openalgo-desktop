@@ -303,7 +303,7 @@ impl RiskMonitor {
     /// `mode`'s trade book, read in good time or not at all.
     pub(super) async fn trades(&self, mode: RunMode) -> Result<Corroboration, String> {
         let read = in_good_time(async {
-            let read = self.gateway.book(mode, Book::Trades).await;
+            let read = self.gateway.trades(mode).await;
             read.map_err(|reply| read_error(&reply))
         });
         Ok(Corroboration::from_books(&read.await?, &Value::Null))

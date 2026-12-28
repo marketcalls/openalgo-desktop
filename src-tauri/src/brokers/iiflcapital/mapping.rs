@@ -5,7 +5,7 @@
 use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product, Validity};
 use crate::brokers::common::mpp;
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{Holding, Order, Position, Trade};
+use crate::brokers::types::{Holding, Order, Position, Trade, Traded};
 use crate::error::{AppError, Result};
 use serde_json::{json, Map, Value};
 
@@ -593,6 +593,7 @@ pub fn trade_row(row: &Value, symbols: &SymbolResolver) -> Trade {
         product: product_from_broker(&text(row.get("product"))).to_string(),
         side: action(&text(row.get("transactionType"))),
         quantity: clamp_i32(qty),
+        traded: Traded::so_far(int(first(row, &["filledQuantity", "filledQty"]))),
         average_price: avg,
         trade_value: qty as f64 * avg,
         timestamp: text(first(

@@ -7,7 +7,7 @@ use super::closes::Page;
 use super::server_stop::{holding, long, long_65};
 use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
-use openalgo_desktop_lib::brokers::types::Trade;
+use openalgo_desktop_lib::brokers::types::{Trade, Traded};
 use openalgo_desktop_lib::services::order_reconciler::OrderOwner;
 use std::collections::HashSet;
 
@@ -31,6 +31,7 @@ impl Page {
             product: "MIS".into(),
             side: side.to_string(),
             quantity: i32::try_from(*quantity).unwrap(),
+            traded: Traded::Fill(*quantity),
             average_price: 100.0,
             trade_value: 0.0,
             timestamp: ist.format("%Y-%m-%d %H:%M:%S").to_string(),

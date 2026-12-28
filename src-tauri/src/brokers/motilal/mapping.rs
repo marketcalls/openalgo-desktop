@@ -299,6 +299,7 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
                     .to_string(),
                 side: vs(r, "buyorsell").unwrap_or_default().to_ascii_uppercase(),
                 quantity: vi(r, "tradeqty") as i32,
+                traded: Traded::fill(vi(r, "tradeqty")),
                 average_price: py_round(scale(vf(r, "tradeprice"), Some(p)), 2),
                 trade_value: py_round(scale(vf(r, "tradevalue"), Some(p)), 2),
                 timestamp: vs(r, "tradetime").unwrap_or_default(),

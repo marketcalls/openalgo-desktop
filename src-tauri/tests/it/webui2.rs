@@ -14,7 +14,9 @@ use chrono_tz::Asia::Kolkata;
 use http_body_util::BodyExt;
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::mock::{MockBroker, MockCall};
-use openalgo_desktop_lib::brokers::types::{Candle, ExactRow, Order, Position, Quote, Trade};
+use openalgo_desktop_lib::brokers::types::{
+    Candle, ExactRow, Order, Position, Quote, Trade, Traded,
+};
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::action_center;
@@ -1557,6 +1559,7 @@ async fn pnl_tracker_shapes() {
         product: "MIS".into(),
         side: "BUY".into(),
         quantity: 10,
+        traded: Traded::Fill(10),
         average_price: 100.0,
         trade_value: 1000.0,
         timestamp: "2026-10-05 09:16:00".into(),
@@ -1591,6 +1594,7 @@ async fn pnl_tracker_says_what_it_could_not_read() {
         product: "MIS".into(),
         side: "BUY".into(),
         quantity: 10,
+        traded: Traded::Fill(10),
         average_price: 100.0,
         trade_value: 1000.0,
         timestamp: "2026-10-05 09:16:00".into(),

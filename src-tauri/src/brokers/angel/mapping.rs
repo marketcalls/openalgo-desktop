@@ -382,6 +382,7 @@ pub fn map_trades(rows: Vec<AngelTrade>, symbols: &SymbolResolver) -> Vec<Trade>
             } else {
                 t.quantity
             }),
+            traded: Traded::fill(t.fillsize),
             order_id: t.orderid,
             trade_id: t.fillid,
             exchange: t.exchange,

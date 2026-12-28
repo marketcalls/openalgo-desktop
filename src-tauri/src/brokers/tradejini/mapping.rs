@@ -10,7 +10,7 @@
 
 use crate::brokers::common::mapping::{Exchange, PriceType, Product, Validity};
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{Funds, Holding, Order, Position, Trade};
+use crate::brokers::types::{Funds, Holding, Order, Position, Trade, Traded};
 use serde_json::{Map, Value};
 
 // ---------------------------------------------------------------------------
@@ -297,6 +297,7 @@ pub fn trade_row(t: &Value, symbols: &SymbolResolver) -> Trade {
             "SELL".into()
         },
         quantity: i(t, "fillQty") as i32,
+        traded: Traded::fill(i(t, "fillQty")),
         average_price: f(t, "fillPrice"),
         trade_value: f(t, "fillValue"),
         timestamp: s(t, "time"),

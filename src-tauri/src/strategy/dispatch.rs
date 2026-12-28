@@ -385,6 +385,13 @@ pub trait OrderGateway: Send + Sync {
     }
     /// One account book through the run's pipe: the service's own envelope.
     async fn book(&self, mode: RunMode, book: Book) -> Result<Value, Value>;
+    /// The trade book as proof of what has filled: a row of `book` with what
+    /// it alone traded as `fill`, or as `filled_so_far` when that may be all
+    /// that its order has. Never on the wire. A row with neither proves
+    /// nothing: its quantity may be the whole order's.
+    async fn trades(&self, mode: RunMode) -> Result<Value, Value> {
+        self.book(mode, Book::Trades).await
+    }
     /// A last price for the underlying an ATM strike is measured against.
     async fn ltp(&self, symbol: &str, exchange: &str) -> Result<f64, String>;
     /// Whether `order_book_rows` carries the client tag every order was sent
@@ -693,6 +700,29 @@ impl OrderGateway for AppGateway {
         } else {
             Err(reply.body)
         }
+    }
+
+    async fn trades(&self, mode: RunMode) -> Result<Value, Value> {
+        if mode == RunMode::Sandbox {
+            // Each of its rows is one fill.
+            let mut body = self.book(mode, Book::Trades).await?;
+            let rows = body.get_mut("data").and_then(Value::as_array_mut);
+            for row in rows.into_iter().flatten() {
+                row["fill"] = row["quantity"].clone();
+            }
+            return Ok(body);
+        }
+        let failed = |message: &str| json!({"status": "error", "message": message});
+        let ctx = self.ctx.upgrade();
+        let ctx = ctx.ok_or_else(|| failed("OpenAlgo is shutting down"))?;
+        let h = broker_handle(&ctx).map_err(|_| failed(NO_BROKER_SESSION))?;
+        let trades = h.broker.get_trade_book(&h.auth).await;
+        let trades = trades.map_err(|e| failed(&e.client_message()))?;
+        let rows: Vec<Value> = trades
+            .iter()
+            .map(crate::services::account_service::trade_proof)
+            .collect();
+        Ok(json!({"status": "success", "data": rows}))
     }
 
     fn reports_order_tags(&self, mode: RunMode) -> bool {

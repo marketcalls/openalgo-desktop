@@ -374,6 +374,7 @@ pub fn map_trade(t: &DeltaFill, symbols: &SymbolResolver) -> Trade {
         product: "NRML".into(),
         side: t.side.to_ascii_uppercase(),
         quantity: whole(dec(&t.size)),
+        traded: Traded::fill_of(dec(&t.size)),
         average_price: price,
         trade_value: size * price,
         timestamp: t.created_at.clone(),

@@ -283,15 +283,16 @@ its details, as the book shows no tag").
   in the trade book, and the net position exactly what the owner had before
   sending (`Unconfirmed::net_before`; an owner that does not know it never
   releases automatically). Owners decide through `AbsenceTracker::judge`.
-- **An order's own number is proof, whoever knows it.** The scalping monitor
-  also judges orders the broker had accepted, and every owner is asked which
-  orders are its own, so such an order's number is among the known ones.
-  `Unconfirmed::order_id` says which number is its own: a row or a trade with it
-  is this order's, and only those of *other* known orders are left out. What the
-  owner has counted already (`Unconfirmed::filled`) says nothing new, more than
-  that does. An order that filled in part is never released automatically: its
-  fill moved the position already. A trade that names no order, or a number that
-  nobody knows (5paisa and IndMoney give the exchange's), counts by its details.
+- **An order's own number is proof, whoever knows it.** The scalping monitor also
+  judges orders the broker had accepted, and every owner is asked which orders are
+  its own, so such an order's number is among the known ones.
+  `Unconfirmed::order_id` says which number is its own: a row or a trade with it is
+  this order's, and only those of *other* known orders are left out. What the owner
+  has counted already (`Unconfirmed::filled`) says nothing new, more than that does.
+  How much a trade says is not its public `quantity`: see "What a trade row proves"
+  below. An order that filled in part is never released automatically: its fill
+  moved the position already. A trade that names no order, or a number that nobody
+  knows (5paisa and IndMoney give the exchange's), counts by its details.
 - **"Whose is it?" may have no answer.** `OrderOwner::owned_among` answers an
   error when an owner's saved orders cannot be read, and an owner may panic.
   `owners::owned` then says that it is not known, and both readers take the
@@ -299,7 +300,9 @@ its details, as the book shows no tag").
   (`BookSnapshot::owned`), and no order or trade of it is left out as another's.
   A read of which that is not known never releases an order (in Sandbox it does
   not count as a miss; in Live the trader is asked), and "Not placed" is refused
-  with "Nothing was changed. Try again."
+  with "Nothing was changed. Try again." After a sign-in a pass can come before the
+  scalping monitor has read its records back: it then reads the saved ones for the
+  answer, so that a strategy's lost order is not taken for one of the page's.
 - **A strategy's Live entry of an earlier session** (the 03:00 IST boundary)
   is never released automatically: the day's books start empty and shares
   bought for delivery have moved to the holdings, so a flat net is also what
@@ -318,6 +321,28 @@ its details, as the book shows no tag").
   shows is judged the same way, so it is never left working silently. Exit
   orders placed before the current session (the 03:00 IST boundary) are
   ended when the monitor starts.
+
+### What a trade row proves
+
+The `quantity` of a trade-book row is the web's, and at some brokers that is the
+whole order's on every row: one row for 65 of 130 reads 130. So an adapter also
+says what the row itself has traded (`Trade::traded`, `brokers/types/traded.rs`).
+It is not on the wire: `OrderGateway::trades` puts it beside the row, as `fill` or
+`filled_so_far`, for the checks of the reconciler and the scalping monitor alone,
+and `/api/v1` and the pages keep the web's row.
+
+| `Traded` | Meaning | Brokers |
+| --- | --- | --- |
+| `Fill` | What this row alone traded; the rows of an order add up | Noren (`flqty`), XTS (`LastTradedQuantity`), Angel One, Arrow, CoinDCX, Delta Exchange, Firstock, 5paisa, Groww, HDFC Sky, Motilal Oswal, Rupeezy, Samco, Tradejini, Zerodha, Sandbox |
+| `SoFar` | What this row traded, or all that its order has by then: the broker's documents do not say which, so the rows are not added up | Alice Blue, Definedge, Dhan, Fyers, HDFC Securities, IIFL Capital, IndMoney, Kotak Securities, Nubra, Nuvama, Paytm Money, Pocketful, Upstox |
+| `NotTold` | Nothing | mStock, Sahi, and any row without the field its broker names the fill in |
+
+- **An order has filled** (`Corroboration::shows_filled`) when its rows come to
+  exactly its quantity: the sum of the fills, or the largest single row where one
+  of them is not a fill.
+- **A trade is news** (`Corroboration::trade_seen`) when its rows can come to more
+  than the owner has counted. There the public quantity stands in for a row that
+  says nothing, as it is never less than what has traded.
 
 ### What "Not placed" is checked against
 
@@ -403,22 +428,29 @@ monitor (`scalping/monitor`):
   same when all of them have filled and when none has: a Close that rests and a Buy
   that was rejected would then let the stop sell what the Close is selling. For them
   alone the trade book is read, at most once a pass (`by_trades`): an order has
-  filled when the trades under its own number add up to exactly its quantity, a row
-  listed twice counted once. A part, a book that is late, unreadable or empty, and
-  one that names the exchange's number prove nothing. Without that proof the
-  position book settles only one side, when it has shown for 30 seconds what all
-  orders of that side and none of the other leave (`by_position`). "Over" is only
-  for orders that take from what the ended orders left: from flat an order opens a
-  position, and a book at zero says only that it has not filled yet. A missing row settles nothing,
-  and an order without an answer is never settled like this. Meanwhile the row says
-  which order its stop waits for (`waits_for`) and the trader is told once per
-  order, and again when it holds back the stop of a new position. A record stays
-  held until the order book is back when one of its orders was rejected, cancelled
-  or part-filled (the position book then never shows what all of them leave), and
-  when the position before it is not known. A book at 0 for 30 seconds after an
-  accepted Close is no proof that everything before that Close is over: an exit
-  that rested before it can rest still, the Close having filled first, and it would
-  sell the next position. A Live order without an answer is on the Health page from there
+  filled when the trades under its own number come to exactly its quantity by what
+  each says it traded, a row listed twice counted once. A part, a row that names
+  only the order's quantity, a book that is late, unreadable or empty, and one that
+  names the exchange's number (5paisa, IndMoney) prove nothing, and at Groww, Nubra,
+  Paytm and Sahi the trades are read through the order list that cannot be read
+  then. Without that proof the position book settles only one side, when it has
+  shown for 30 seconds what all orders of that side and none of the other leave
+  (`by_position`). The position book does not say whose trade it was, so one made by
+  hand at the broker, or by a strategy, Flow or `/api/v1` in the same contract, can
+  stand in for the fill of an order that still rests: the message asks the trader to
+  cancel that order first. "Over" is only for orders that take from what the ended
+  orders left: from flat an order opens a position, and a book at zero says only
+  that it has not filled yet. A missing row settles nothing, and an order without an
+  answer is never settled like this. Meanwhile the row says which order its stop
+  waits for (`waits_for`) and the trader is told once per order, and again when it
+  holds back the stop of a new position. A record stays held until the order book is
+  back when the position book never shows for 30 seconds what its orders leave (one
+  filled in part, or one was rejected or cancelled and the trader traded on before
+  that), and when the position before it is not known. A book at 0 for 30 seconds
+  after an accepted Close ends the orders before it only when together they cannot
+  turn the position. When more was sent to close it than was held, one that rested
+  before the Close can rest still, the Close having filled first, and it would sell
+  the next position. A Live order without an answer is on the Health page from there
   (`AbsenceTracker::hold_unread`), and its absence is counted from the first book
   that misses it.
 - **The predefined levels travel with the order** and stay on it in the record

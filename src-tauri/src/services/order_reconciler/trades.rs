@@ -5,10 +5,22 @@
 //! names the order as its order book does (5paisa and INDmoney give the
 //! exchange's number): such a trade is nobody's, so it proves no fill, and by
 //! its details it still counts against "not placed".
+//!
+//! A row's `quantity` is what the web shows, and at some brokers that is the
+//! whole order's on every row, however little of it has traded. What a row
+//! proves is in `fill` or `filled_so_far` (`OrderGateway::trades`, from
+//! `brokers::types::Traded`), and a row with neither proves no fill.
 
 use super::{book_time, qty_of, text_of, Corroboration, Unconfirmed, TIMESTAMP_SLACK_SECS};
 use serde_json::Value;
 use std::collections::HashSet;
+
+/// What the row alone has traded.
+const FILL: &str = "fill";
+/// What the row alone has traded, or all that its order has by then.
+const SO_FAR: &str = "filled_so_far";
+/// The web's quantity: never less than what has traded.
+const SHOWN: &str = "quantity";
 
 fn same(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
@@ -21,11 +33,26 @@ fn alike(t: &Value, u: &Unconfirmed<'_>) -> bool {
         && same(&text_of(t, "action"), u.action)
 }
 
-/// What the trades `rows` add up to, or `None` when one of them does not say.
-fn quantity_of<'a>(mut rows: impl Iterator<Item = &'a Value>) -> Option<i64> {
-    rows.try_fold(0i64, |sum, t| {
-        sum.checked_add(qty_of(t, "quantity").filter(|q| *q > 0)?)
-    })
+/// The first of `keys` that the row `t` has a quantity under.
+fn told(t: &Value, keys: &[&str]) -> Option<i64> {
+    let mut each = keys.iter().filter_map(|key| qty_of(t, key));
+    each.find(|quantity| *quantity > 0)
+}
+
+/// What the trades `rows` add up to, or `None` when one of them says it under
+/// none of `keys`.
+fn sum_of<'a>(mut rows: impl Iterator<Item = &'a Value>, keys: &[&str]) -> Option<i64> {
+    rows.try_fold(0i64, |sum, t| sum.checked_add(told(t, keys)?))
+}
+
+/// What has traded for certain by the trades `rows` of one order: all that
+/// they say each of them alone has, or else the most that one of them says.
+fn at_least(rows: &[&Value]) -> Option<i64> {
+    let largest = || {
+        let each = rows.iter().filter_map(|t| told(t, &[FILL, SO_FAR]));
+        each.max()
+    };
+    sum_of(rows.iter().copied(), &[FILL]).or_else(largest)
 }
 
 impl Corroboration {
@@ -38,13 +65,15 @@ impl Corroboration {
 
     /// Whether the trade book shows a fill that could be this order's. First
     /// one under its own number, whoever else knows that: it was placed. Only
-    /// what its owner has counted already (`u.filled`) says nothing new. Then
-    /// one with its symbol, exchange and side, not timestamped before the
-    /// placement; a row whose time cannot be read counts (never released on a
-    /// guess), and so does one that names no order. One that is known to be
-    /// another order's (`anothers`) does not.
+    /// what its owner has counted already (`u.filled`) says nothing new, when
+    /// its rows cannot come to more than that. Then one with its symbol,
+    /// exchange and side, not timestamped before the placement; a row whose
+    /// time cannot be read counts (never released on a guess), and so does one
+    /// that names no order. One that is known to be another order's
+    /// (`anothers`) does not.
     pub fn trade_seen(&self, u: &Unconfirmed<'_>, anothers: &dyn Fn(&str) -> bool) -> bool {
-        if quantity_of(self.trades_of(u)).is_none_or(|q| q > u.filled) {
+        let at_most = sum_of(self.trades_of(u), &[FILL, SO_FAR, SHOWN]);
+        if at_most.is_none_or(|q| q > u.filled) {
             return true;
         }
         let earliest = u
@@ -62,19 +91,20 @@ impl Corroboration {
         })
     }
 
-    /// Whether the order has filled by its own trades: they add up to exactly
-    /// its quantity. A row listed twice is one trade. Less may be a part of
-    /// it, more is a book that counts otherwise, and neither is proof.
+    /// Whether the order has filled by its own trades: they come to exactly
+    /// its quantity by what they say has traded. A row listed twice is one
+    /// trade. Less may be a part of it, more is a book that counts otherwise,
+    /// and neither is proof.
     pub fn shows_filled(&self, u: &Unconfirmed<'_>) -> bool {
         let mut seen = HashSet::new();
-        let each = self
+        let each: Vec<&Value> = self
             .trades_of(u)
             .filter(|t| match text_of(t, "tradeid").as_str() {
                 "" => seen.insert(t.to_string()),
                 id => seen.insert(id.to_string()),
-            });
-        let traded = quantity_of(each);
-        traded == Some(u.quantity) && self.trades_of(u).all(|t| alike(t, u))
+            })
+            .collect();
+        at_least(&each) == Some(u.quantity) && self.trades_of(u).all(|t| alike(t, u))
     }
 
     /// The orders the trades belong to.

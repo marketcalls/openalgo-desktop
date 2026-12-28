@@ -7,7 +7,7 @@
 
 use crate::brokers::common::mapping::{Exchange, PriceType, Product};
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{Holding, Order, Position, Trade};
+use crate::brokers::types::{Holding, Order, Position, Trade, Traded};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -467,6 +467,7 @@ pub fn map_trade(
         side: f.txn_type.to_ascii_uppercase(),
         exchange,
         quantity: int(qty),
+        traded: Traded::so_far(qty as i64),
         average_price: price,
         trade_value: qty * price,
         timestamp: text(t, "trade_date"),

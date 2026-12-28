@@ -12,7 +12,7 @@ use super::core::{
 };
 use crate::brokers::common::order_poll;
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade};
+use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade, Traded};
 use crate::scalping::store::{MODE_ANALYZE, MODE_LIVE};
 use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
@@ -113,6 +113,19 @@ pub fn trade_row(t: &Trade) -> Value {
         "timestamp": t.timestamp,
     });
     with_order_tag(&mut row, t.order_tag.as_deref());
+    row
+}
+
+/// A trade for whoever needs proof of a fill, never on the wire: the public
+/// row's quantity is the whole order's at some brokers, so what the row says
+/// has traded is beside it, as `fill` or as `filled_so_far`.
+pub fn trade_proof(t: &Trade) -> Value {
+    let mut row = trade_row(t);
+    match t.traded {
+        Traded::Fill(quantity) => row["fill"] = json!(quantity),
+        Traded::SoFar(quantity) => row["filled_so_far"] = json!(quantity),
+        Traded::NotTold => {}
+    }
     row
 }
 
@@ -661,10 +674,34 @@ mod tests {
             product: "MIS".into(),
             side: "SELL".into(),
             quantity,
+            traded: Traded::NotTold,
             average_price,
             trade_value: f64::from(quantity) * average_price,
             timestamp: "10:00:00".into(),
         }
+    }
+
+    /// What a row says has traded is for the app alone: neither the public
+    /// row nor the trade itself names it.
+    #[test]
+    fn what_a_trade_proves_is_never_on_the_wire() {
+        let shown = trade_row(&trade("1", 130, 100.0));
+        for (traded, key) in [
+            (Traded::Fill(65), "fill"),
+            (Traded::SoFar(65), "filled_so_far"),
+        ] {
+            let t = Trade {
+                traded,
+                ..trade("1", 130, 100.0)
+            };
+            assert_eq!(trade_row(&t), shown);
+            let wire = serde_json::to_value(&t).unwrap();
+            assert!(wire.get("traded").is_none(), "{wire}");
+            let mut proof = shown.clone();
+            proof[key] = json!(65);
+            assert_eq!(trade_proof(&t), proof);
+        }
+        assert_eq!(trade_proof(&trade("1", 130, 100.0)), shown);
     }
 
     /// The web's first trade book row, unless the order's rows are its fills
