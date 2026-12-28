@@ -10,8 +10,10 @@
 //!
 //! Smart orders live in `smart`.
 
+mod close_all;
 mod smart;
 
+pub use close_all::close_all_decided;
 pub(crate) use smart::{
     announce_close, close_by_smart_order, order_size, stripe, ClosesPosition, CLOSES_POSITION,
 };
@@ -765,9 +767,7 @@ pub const CLOSE_IN_SEMI_AUTO: &str = "Close position operation is not allowed in
 /// position (WEB-DEFECT CL-09); here a smart order to position size 0 for
 /// that one position closes it alone, decided under the position's lock by
 /// the smart-order service, in the sandbox or live as analyzer mode says.
-/// Semi-Auto refuses it as it refuses `closeposition`. A position the
-/// scalping terminal has a stop or exit orders on is closed there, so the
-/// two never sell it twice.
+/// Semi-Auto refuses it as it refuses `closeposition`.
 pub async fn close_one_position(ctx: &AppState, req: &Value, route: Route) -> Reply {
     let analyze = match route.analyze(ctx) {
         Ok(a) => a,
@@ -779,11 +779,6 @@ pub async fn close_one_position(ctx: &AppState, req: &Value, route: Route) -> Re
         publish(ctx, Event::PositionClosed { meta, message });
         return reply;
     }
-    let field = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or_default();
-    let leg = (field("symbol"), field("exchange"), field("product"));
-    if let Some(reply) = crate::scalping::service::close_managed(ctx, analyze, leg).await {
-        return reply;
-    }
     close_one_decided(ctx, req, analyze).await
 }
 
@@ -793,53 +788,6 @@ pub async fn close_position(ctx: &AppState, req: &Value, route: Route) -> Reply 
         Ok(analyze) => close_all_decided(ctx, req, route, analyze).await,
         Err(r) => r,
     }
-}
-
-/// `closeposition` on the side the caller decided (`analyze`: the sandbox).
-pub async fn close_all_decided(ctx: &AppState, req: &Value, route: Route, analyze: bool) -> Reply {
-    let closed = |mode: Mode, request: Value, reply: &Reply| Event::PositionClosed {
-        meta: meta(mode, "closeposition", request, &reply.body),
-        message: Some(reply.message()),
-    };
-    if let Some(reply) = route.semi_auto_refusal(ctx, analyze, CLOSE_IN_SEMI_AUTO) {
-        publish(ctx, closed(Mode::Live, safe_request(req), &reply));
-        return reply;
-    }
-    if analyze {
-        let reply = match ctx.sandbox.close_all_positions().await {
-            Ok(r) => Reply::from_ser(&r),
-            Err(e) => Reply::sandbox(&e),
-        };
-        publish(
-            ctx,
-            closed(
-                Mode::Analyze,
-                analyzer_request(req, "closeposition"),
-                &reply,
-            ),
-        );
-        return reply;
-    }
-    let h = match broker_handle(ctx) {
-        Ok(h) => h,
-        Err(r) => return r,
-    };
-    let reply = match broker_call(&h.id, h.broker.close_all_positions(&h.auth)).await {
-        Ok(r) if r.failed.is_empty() => {
-            Reply::ok(json!({"status": "success", "message": "All Open Positions Squared Off"}))
-        }
-        Ok(r) => {
-            let mut reply = Reply::error(500, r.message());
-            // Exits with no definite answer: in-process callers must not
-            // read this as "nothing was sent" (LOG-08 P1-5). The wire keeps
-            // the web's shape.
-            reply.placement = uncertain_legs(&r.uncertain);
-            reply
-        }
-        Err(e) => broker_error_reply(&e, "Failed to close positions due to internal error"),
-    };
-    publish(ctx, closed(Mode::Live, safe_request(req), &reply));
-    reply
 }
 
 #[cfg(test)]

@@ -249,6 +249,27 @@ fn refused<T>(status: u16, why: impl Into<String>) -> Result<T, NotClosed> {
 }
 
 impl RiskMonitor {
+    /// The legs of `mode` that have a stop here or exit orders on their way
+    /// (`manages`): each has one sender, so nobody else closes them. `Err`:
+    /// the orders sent earlier could not be read.
+    pub async fn managed(&self, mode: &str) -> Result<Vec<ExitLeg>, String> {
+        if !self.load_attempts().await {
+            return Err(ORDERS_UNREAD.into());
+        }
+        let legs: Vec<(String, String, String)> = {
+            let inner = self.inner.lock();
+            let stops = inner.states.values().map(|l| ExitLeg::of(&l.sl));
+            let sent = inner.attempts.values().map(|e| e.leg.clone());
+            let own = stops.chain(sent).filter(|leg| leg.mode == mode);
+            own.map(|l| (l.symbol, l.exchange, l.product)).collect()
+        };
+        let legs: std::collections::BTreeSet<_> = legs.into_iter().collect();
+        let leg = |(symbol, exchange, product): &(String, String, String)| {
+            self.exit_leg(mode, symbol, exchange, product)
+        };
+        Ok(legs.iter().map(leg).collect())
+    }
+
     /// The leg an exit from the page is for, by the one word for its product:
     /// a page may name it as the broker does. A Live one goes through the
     /// session signed in now.
@@ -445,6 +466,7 @@ impl RiskMonitor {
         // What the trader may take for closed, and is not: an order nobody
         // confirmed holds it back.
         let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
+        let whole = wanted >= quantity && !self.size_uncertain(leg);
         let quantity = quantity.min(wanted);
         let in_doubt = known.as_ref().filter(|_| !anew);
         let in_doubt = in_doubt.and_then(|a| left_in_doubt(leg, a, net, wanted - quantity));
@@ -458,6 +480,7 @@ impl RiskMonitor {
             net,
             known,
             anew,
+            whole,
         };
         // Pressed anew: a refusal told before may be told again.
         self.inner.lock().forget_told(&leg.key(), &["refused"]);

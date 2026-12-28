@@ -23,9 +23,11 @@ mod closes;
 mod mode;
 mod orders;
 mod predefined;
+mod shares;
 
-pub(crate) use closes::close_managed;
+pub(crate) use closes::{close_apart, close_managed};
 pub use orders::*;
+pub(crate) use shares::tell_book;
 
 pub const VALID_ACTIONS: &[&str] = &["BUY", "SELL"];
 pub const EQUITY_EXCHANGES: &[&str] = &["NSE", "BSE"];

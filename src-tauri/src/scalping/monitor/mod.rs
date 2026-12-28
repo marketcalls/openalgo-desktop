@@ -77,6 +77,7 @@ use crate::services::batch_order_service::{split_chunks, MAX_SPLIT_ORDERS};
 use crate::services::freeze_qty_service::FreezeLimits;
 use crate::services::lifecycle::drain;
 use crate::services::order_reconciler::AbsenceTracker;
+use crate::strategy::book::SCALPING_EXIT;
 use crate::strategy::dispatch::{BookOrder, OrderGateway, RunMode};
 use crate::strategy::tick_feed::{Key, PriceSource};
 use chrono::{DateTime, Utc};
@@ -107,6 +108,7 @@ mod retries;
 mod sending;
 #[cfg(test)]
 mod sequence_tests;
+mod shares;
 mod telling;
 mod unfinished;
 mod watch;
@@ -120,6 +122,7 @@ pub use predefined::{Distance, Levels};
 pub use reads::Reading;
 pub use reconcile::ScalpingOrders;
 pub use sending::{Halt, Part, Sent};
+pub use shares::{ReadOrder, ToBook, ToBookSink};
 pub use watch::{WatchNotice, WatchSink};
 
 use record::LegExit;
@@ -135,7 +138,8 @@ pub const EXIT_RETRY_COOLDOWN_MS: i64 = 3000;
 /// How long a leg whose exit orders have all filled waits for the position
 /// book to show it before the book is taken as it stands.
 pub const BOOK_LAG_GRACE_MS: i64 = 30_000;
-/// Strategy tag on every scalping order.
+/// Strategy tag on every scalping order, but one that closes all of a
+/// position (`SCALPING_EXIT`).
 pub const SCALPING_STRATEGY: &str = "Scalping";
 /// Most lots one manual order may carry (and the exit chunk when the
 /// exchange freeze is unknown).
@@ -418,6 +422,7 @@ pub struct RiskMonitor {
     alert: std::sync::OnceLock<MonitorAlert>,
     pass_request: std::sync::OnceLock<record::PassRequest>,
     watch_sink: std::sync::OnceLock<WatchSink>,
+    book_sink: std::sync::OnceLock<ToBookSink>,
     /// Reads of the saved stops done, counted on the thread that read.
     stop_reads: Arc<AtomicU64>,
     /// Trailed stops being saved (`writes::TrailSave`).
@@ -477,6 +482,7 @@ impl RiskMonitor {
             alert: std::sync::OnceLock::new(),
             pass_request: std::sync::OnceLock::new(),
             watch_sink: std::sync::OnceLock::new(),
+            book_sink: std::sync::OnceLock::new(),
             stop_reads: Arc::new(AtomicU64::new(0)),
             trail_saves: AtomicUsize::new(0),
         })

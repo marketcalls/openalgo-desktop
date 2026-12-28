@@ -400,6 +400,7 @@ impl RiskMonitor {
             if f.changed {
                 self.heard(p, &earlier, child);
                 touched.push(i);
+                self.tell_read((p.leg, p.mode), a, i, p.book).await;
             }
         }
         (touched, unresolved)

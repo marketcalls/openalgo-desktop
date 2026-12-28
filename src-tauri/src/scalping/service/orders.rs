@@ -8,7 +8,7 @@ use super::{
     allowed_products, err, is_derivative, is_order_exchange, mode::requested_side, mode_name,
     py_int, text, untold, MAX_ORDER_QUANTITY, VALID_ACTIONS,
 };
-use crate::scalping::monitor::{Answer, NewOrder, MAX_LOTS, SCALPING_STRATEGY};
+use crate::scalping::monitor::{Answer, NewOrder, MAX_LOTS};
 use crate::scalping::unconfirmed::{refuse_repeat, NOT_CONFIRMED};
 use crate::services::core::Reply;
 use crate::services::order_service::Route;
@@ -136,8 +136,7 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(read) => read,
         Err(r) => return untold(r),
     };
-    let req = json!({
-        "strategy": SCALPING_STRATEGY,
+    let mut req = json!({
         "symbol": f.symbol,
         "exchange": f.exchange,
         "action": f.action,
@@ -170,6 +169,7 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(p) => p,
         Err(not) => return untold(err(not.status, not.why)),
     };
+    req["strategy"] = json!(placing.strategy());
     let r = crate::services::order_service::place_order_decided(
         ctx,
         &req,

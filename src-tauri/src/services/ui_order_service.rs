@@ -116,22 +116,15 @@ pub async fn close_position(
         Ok(a) => a,
         Err(r) => return r,
     };
-    let leg = (symbol, exchange, product);
-    if !analyze {
-        if let Some(r) = require_broker(ctx) {
-            return r;
-        }
-    }
-    if let Some(placed) = close_managed(ctx, analyze, leg).await {
-        return if analyze {
-            placed
-        } else {
-            close_reply(ctx, &order, placed)
-        };
-    }
     if analyze {
         // Web: the sandbox smart order with quantity 0 and position size 0.
         return orders::close_one_decided(ctx, &order, true).await;
+    }
+    if let Some(r) = require_broker(ctx) {
+        return r;
+    }
+    if let Some(placed) = close_managed(ctx, false, (symbol, exchange, product)).await {
+        return close_reply(ctx, &order, placed);
     }
     let h = match broker_handle(ctx) {
         Ok(h) => h,

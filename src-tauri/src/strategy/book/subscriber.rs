@@ -15,7 +15,7 @@ use std::sync::Arc;
 mod tests;
 
 /// The name a close is remembered under, whichever way it was sent.
-const CLOSE: &str = "UI Exit Position";
+pub(crate) const CLOSE: &str = "UI Exit Position";
 
 /// The name on the orders with which the scalping terminal closes a whole
 /// position. It sends a large exit in parts, one after another, so which

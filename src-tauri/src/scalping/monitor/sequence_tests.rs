@@ -508,6 +508,7 @@ impl Play {
             net_before: None,
             by,
             change_refused: false,
+            closes: false,
             levels: None,
         }
     }

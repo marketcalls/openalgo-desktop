@@ -322,13 +322,22 @@ pub async fn close_one_decided(ctx: &AppState, req: &Value, analyze: bool) -> Re
     smart_order_decided(ctx, &order, analyze, Purpose::Close).await
 }
 
-/// A smart order on the side its caller decided.
+/// A smart order on the side its caller decided. A close of a position the
+/// scalping terminal has a stop or exit orders on is sent there, so the two
+/// never sell it twice.
 async fn smart_order_decided(
     ctx: &AppState,
     req: &Value,
     analyze: bool,
     purpose: Purpose,
 ) -> Reply {
+    if purpose == Purpose::Close {
+        let (symbol, exchange, product) = (s(req, "symbol"), s(req, "exchange"), s(req, "product"));
+        let leg = (&*symbol, &*exchange, &*product);
+        if let Some(reply) = crate::scalping::service::close_managed(ctx, analyze, leg).await {
+            return reply;
+        }
+    }
     if analyze {
         return match whole_sizes(req) {
             Ok(sizes) => smart_order_in_sandbox(ctx, req, sizes, purpose).await,

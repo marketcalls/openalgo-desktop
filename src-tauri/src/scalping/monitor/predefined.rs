@@ -581,6 +581,7 @@ mod tests {
             net_before: None,
             by: SentBy::Entry,
             change_refused: false,
+            closes: false,
             levels: Some(Levels::new(None, None, Some(100.0))),
         }
     }

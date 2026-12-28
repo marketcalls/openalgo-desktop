@@ -157,6 +157,10 @@ pub struct ExitChild {
     /// rejected since: it may work on, and no order book says when it ends.
     #[serde(default)]
     pub change_refused: bool,
+    /// It was sent to close all of the position that was left, whoever holds
+    /// what of it: no trade of the terminal's own (`shares`).
+    #[serde(default)]
+    pub closes: bool,
     /// The predefined levels an order of the page came with, until it is
     /// decided what becomes of them (`predefined`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -373,6 +377,30 @@ impl ExitAttempt {
             against += (-q).max(0);
         }
         !self.net0_unknown && self.net0 * side + with <= 0 && net * side > against
+    }
+
+    /// Whether `order`, the next one, closes all of the position: every order
+    /// before it has ended, and they left what it is for.
+    pub(super) fn closed_by(&self, order: &ExitChild) -> bool {
+        let left = self.expected().filter(|net| *net != 0 && self.ended());
+        left.is_some_and(|net| net + order.signed(order.qty) == 0)
+    }
+
+    /// What of the position the order at `i` leaves to others: to those that
+    /// may still take from it, when the position before them is not known.
+    pub(super) fn beside(&self, i: usize) -> i64 {
+        let Some(c) = self.children.get(i) else {
+            return 0;
+        };
+        let own = c.signed(c.filled.max(0));
+        match self.expected() {
+            Some(net) => ((net - own).abs() - c.qty).max(0),
+            None => {
+                let others = self.children.iter().enumerate().filter(|(n, _)| *n != i);
+                let same = others.filter(|(_, o)| o.signed(1) == c.signed(1));
+                same.map(|(_, o)| o.open_qty()).sum()
+            }
+        }
     }
 
     /// What may still be taken from a position on `side`, sells negative.
@@ -673,6 +701,7 @@ mod tests {
             net_before: None,
             by,
             change_refused: false,
+            closes: false,
             levels: None,
         }
     }

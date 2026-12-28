@@ -11,7 +11,7 @@ use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
 use crate::scalping::unconfirmed::NOT_CONFIRMED;
 use crate::services::core::Reply;
 use crate::services::held_book::may_hold_more;
-use crate::services::order_service::NO_OPEN_POSITION;
+use crate::services::order_service::{uncertain_legs, NO_OPEN_POSITION};
 use crate::state::AppState;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -141,20 +141,24 @@ pub(crate) async fn close_managed(
     if !monitor.manages(&leg).await {
         return None;
     }
-    Some(match monitor.close(&leg, None, None).await {
-        Ok(sent) => {
-            let mut r = answer(&leg, &sent);
-            let first = sent.parts.first().and_then(|p| p.order_id.clone());
-            if let (true, Some(id), Some(body)) = (r.is_success(), first, r.body.as_object_mut()) {
-                body.insert("orderid".into(), json!(id));
-            }
-            r
-        }
-        Err(NotClosed::Flat(_)) => {
-            Reply::ok(json!({"status": "success", "message": NO_OPEN_POSITION}))
-        }
-        Err(why) => not_closed(why),
-    })
+    let flat = || Reply::ok(json!({"status": "success", "message": NO_OPEN_POSITION}));
+    Some(close_apart(ctx, &leg).await.unwrap_or_else(flat))
+}
+
+/// Close one of the positions the terminal manages (`RiskMonitor::managed`)
+/// for a close from elsewhere in the app; `None` when it holds nothing.
+pub(crate) async fn close_apart(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
+    let sent = match ctx.scalping.monitor.close(leg, None, None).await {
+        Ok(sent) => sent,
+        Err(NotClosed::Flat(_)) => return None,
+        Err(why) => return Some(not_closed(why)),
+    };
+    let mut r = answer(leg, &sent);
+    let first = sent.parts.first().and_then(|p| p.order_id.clone());
+    if let (true, Some(id), Some(body)) = (r.is_success(), first, r.body.as_object_mut()) {
+        body.insert("orderid".into(), json!(id));
+    }
+    Some(r)
 }
 
 /// What the page is answered: that nothing was sent, that it could not be
@@ -195,7 +199,10 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
         } else {
             String::new()
         };
-        return err(500, format!("{}{}", NOT_CONFIRMED, rest));
+        let mut r = err(500, format!("{}{}", NOT_CONFIRMED, rest));
+        // A Flow must not take it for "nothing was sent".
+        r.placement = uncertain_legs(std::slice::from_ref(&leg.symbol));
+        return r;
     }
     if open > 0 {
         let (went, sym) = (sent.quantity(), &leg.symbol);

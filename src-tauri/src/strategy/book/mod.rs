@@ -61,6 +61,7 @@ pub use figures::{
 pub use read::{FilledOrder, OpenBook, StrategyLeg, UnfilledOrder};
 pub use schema::{migrate, migrate_modes};
 pub use sorting::sort_undecided;
+pub(crate) use subscriber::CLOSE;
 pub use subscriber::{register, SCALPING_EXIT};
 
 use super::dispatch::RunMode;

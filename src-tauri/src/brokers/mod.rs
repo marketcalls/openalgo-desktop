@@ -305,39 +305,39 @@ pub trait Broker: Send + Sync {
     }
 
     /// Square off every open position with a MARKET order (web
-    /// `close_all_positions`). Default: position book, one exit order each,
-    /// resolved through `symbols()`.
+    /// `close_all_positions`). Default: position book, one exit order each.
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {
-        let symbols = self
-            .symbols()
-            .ok_or(AppError::Unsupported("close_all"))?
-            .clone();
+        self.symbols().ok_or(AppError::Unsupported("close_all"))?;
         let positions = self.get_positions(auth).await?;
         let mut result = CloseAllResult::default();
-        for p in positions.into_iter().filter(|p| p.quantity != 0) {
-            let label = format!("{} ({})", p.symbol, p.exchange);
-            let req = OrderRequest {
-                symbol: p.symbol.clone(),
-                exchange: p.exchange.clone(),
-                side: if p.quantity > 0 { "SELL" } else { "BUY" }.to_string(),
-                quantity: p.quantity.abs(),
-                price: 0.0,
-                order_type: PriceType::Market.as_str().to_string(),
-                product: p.product.clone(),
-                validity: "DAY".to_string(),
-                trigger_price: None,
-                disclosed_quantity: None,
-                amo: false,
-            };
-            let placed = match ResolvedOrder::resolve(&req, &symbols) {
-                Ok(order) => common::outcome::placing(self.place_order(auth, &order)).await,
-                Err(e) => Err(e),
-            };
+        for p in positions.iter().filter(|p| p.quantity != 0) {
             // An exit with no definite answer is reported with the advice to
             // check the order book, never as refused (LOG-08).
-            result.record(&label, placed);
+            let placed = self.square_off(auth, p).await;
+            result.record(&format!("{} ({})", p.symbol, p.exchange), placed);
         }
         Ok(result)
+    }
+
+    /// Square off the position `p` of the position book with a MARKET order,
+    /// resolved through `symbols()`.
+    async fn square_off(&self, auth: &AuthToken, p: &Position) -> Result<OrderResponse> {
+        let symbols = self.symbols().ok_or(AppError::Unsupported("close_all"))?;
+        let req = OrderRequest {
+            symbol: p.symbol.clone(),
+            exchange: p.exchange.clone(),
+            side: if p.quantity > 0 { "SELL" } else { "BUY" }.to_string(),
+            quantity: p.quantity.abs(),
+            price: 0.0,
+            order_type: PriceType::Market.as_str().to_string(),
+            product: p.product.clone(),
+            validity: "DAY".to_string(),
+            trigger_price: None,
+            disclosed_quantity: None,
+            amo: false,
+        };
+        let order = ResolvedOrder::resolve(&req, symbols)?;
+        common::outcome::placing(self.place_order(auth, &order)).await
     }
 
     /// The position `get_open_position` answers for, as a lock key: a smart

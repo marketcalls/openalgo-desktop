@@ -15,6 +15,7 @@ use super::predefined::Levels;
 use super::sending::{never_sent, OnItsWay};
 use super::writes::Saved;
 use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor, SentBy};
+use super::{SCALPING_EXIT, SCALPING_STRATEGY};
 use crate::scalping::store::ExitLeg;
 use crate::scalping::unconfirmed::{repeat_refusal, ORDERS_UNREAD};
 use std::sync::Arc;
@@ -80,6 +81,15 @@ pub struct Placing {
 }
 
 impl Placing {
+    /// The name the order carries: a Sell of all that is held is no trade of
+    /// the terminal's own (`shares`).
+    pub fn strategy(&self) -> &'static str {
+        match self.attempt.children.get(self.idx) {
+            Some(order) if order.closes => SCALPING_EXIT,
+            _ => SCALPING_STRATEGY,
+        }
+    }
+
     /// Records the answer. An accepted order from a flat position has its
     /// stop when this returns.
     pub async fn answered(mut self, answer: Answer<'_>) {
@@ -90,8 +100,12 @@ impl Placing {
         };
         let m = &self.monitor;
         let answer = (state, order_id, tag);
+        let sent = self.attempt.children.get(self.idx).cloned();
         m.record_answer(&self.leg, &mut self.attempt, self.idx, answer)
             .await;
+        if let (Some(order), Some(id)) = (sent.filter(|c| c.closes), order_id) {
+            m.tell_closed_by(&self.leg, id, order.qty);
+        }
         if state.is_some() {
             m.decide_levels(&self.leg, None).await;
             m.ask_for_a_pass();
@@ -116,7 +130,10 @@ impl RiskMonitor {
         );
         let (leg, stop) = self.recorded_as(leg);
         let held = self.last_seen(&leg);
-        let child = ExitChild {
+        // The last read of the position book has to say so too: more may be
+        // held than the orders placed here have made.
+        let shown = self.inner.lock().reads.shown(&leg);
+        let mut child = ExitChild {
             order_id: None,
             client_tag: None,
             action: order.action,
@@ -127,6 +144,7 @@ impl RiskMonitor {
             net_before: None,
             by: SentBy::Entry,
             change_refused: false,
+            closes: false,
             levels: order.levels.map(|l| Levels {
                 price: l.price.or(price),
                 seen: stop.map(|(gen, _)| gen),
@@ -151,6 +169,7 @@ impl RiskMonitor {
                     if let Some((gen, _)) = stop.filter(|(_, protects)| *protects != side) {
                         a.stop = Some(gen);
                     }
+                    child.closes = a.closed_by(&child) && a.expected() == shown;
                     a.children.push(child);
                     a.pressed += 1;
                 }

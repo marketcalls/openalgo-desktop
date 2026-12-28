@@ -7,7 +7,7 @@
 //! those shares were nobody's.
 
 use super::super::dispatch::RunMode;
-use super::{BookFill, BookOrder, StrategyBook};
+use super::{BookClose, BookFill, BookOrder, StrategyBook};
 use crate::error::Result;
 use crate::events::OrderUpdate;
 
@@ -59,14 +59,24 @@ impl StrategyBook {
     /// price would no longer be heard.
     pub(crate) fn catch_up(&self, order: &BookOrder, found: &BookFill) -> Result<()> {
         self.record_order(order)?;
+        self.book_found(order.strategy, found)
+    }
+
+    /// The same for an order that closes a whole position (`record_close`).
+    pub(crate) fn catch_up_close(&self, close: &BookClose, found: &BookFill) -> Result<()> {
+        self.record_close(close)?;
+        self.book_found(close.placed_by, found)
+    }
+
+    fn book_found(&self, strategy: &str, found: &BookFill) -> Result<()> {
         if found.filled_quantity <= 0.0 {
             return Ok(());
         }
         if found.average_price <= 0.0 {
             tracing::warn!(
                 "Strategy book: order {} of {} filled {} without a price; it is not booked until one is known",
-                order.orderid,
-                order.strategy,
+                found.orderid,
+                strategy,
                 found.filled_quantity
             );
             return Ok(());

@@ -438,6 +438,7 @@ mod tests {
             net_before: None,
             by: SentBy::Close,
             change_refused: false,
+            closes: false,
             levels: None,
         }
     }

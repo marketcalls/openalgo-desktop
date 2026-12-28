@@ -1035,7 +1035,7 @@ async fn stop_loss_exit_keeps_protection_until_it_fills_and_the_leg_is_flat() {
         (placed[0].1.action.as_str(), placed[0].1.quantity),
         ("SELL", 65)
     );
-    assert_eq!(placed[0].1.strategy, "Scalping");
+    assert_eq!(placed[0].1.strategy, "Scalping exit");
     // Accepted, not filled: still protected.
     assert_eq!(m.mon.leg_count(), 1);
     assert_eq!(m.store.active_sl(None).unwrap().len(), 1);

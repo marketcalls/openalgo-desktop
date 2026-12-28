@@ -600,6 +600,13 @@ impl AppState {
                 ctx.bus.publish(crate::events::Event::ScalpingStop(notice));
             }
         }));
+        // What the terminal closes ends the strategies' shares of it.
+        let book = Arc::downgrade(ctx);
+        ctx.scalping.monitor.set_book_sink(Arc::new(move |what| {
+            if let Some(ctx) = book.upgrade() {
+                crate::scalping::service::tell_book(&ctx, what);
+            }
+        }));
         let passes = Arc::downgrade(&ctx.reconciler);
         ctx.scalping.monitor.set_pass_request(Arc::new(move || {
             if let Some(reconciler) = passes.upgrade() {

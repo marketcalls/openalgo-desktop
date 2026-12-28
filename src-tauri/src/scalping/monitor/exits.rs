@@ -488,6 +488,7 @@ impl RiskMonitor {
             net: exit.net,
             known: exit.known,
             anew: exit.anew,
+            whole: !self.size_uncertain(&exit.leg),
         };
         let sent = self.send_exit(&sending, &exit.parts).await;
         if matches!(sent.halt, None | Some(Halt::Overtaken)) && !sent.parts.is_empty() {

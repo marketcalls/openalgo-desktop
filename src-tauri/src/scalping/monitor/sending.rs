@@ -4,10 +4,7 @@
 
 use super::closing::Claim;
 use super::writes::Saved;
-use super::{
-    child_key, run_mode, ChildState, ExitAttempt, ExitChild, Gen, RiskMonitor, SentBy,
-    SCALPING_STRATEGY,
-};
+use super::{child_key, run_mode, ChildState, ExitAttempt, ExitChild, Gen, RiskMonitor, SentBy};
 use crate::scalping::store::ExitLeg;
 use crate::strategy::dispatch::{DispatchResult, OrderPayload};
 use std::ops::Deref;
@@ -27,6 +24,9 @@ pub(super) struct Sending<'a> {
     pub known: Option<ExitAttempt>,
     /// The orders of that record have no more say: a new one begins.
     pub anew: bool,
+    /// All of the position is to go, so what the strategies hold of it ends
+    /// (`shares`).
+    pub whole: bool,
 }
 
 /// One order the broker accepted, or gave no definite answer to.
@@ -172,7 +172,7 @@ impl RiskMonitor {
                 quantity,
                 product: s.leg.product.clone(),
                 pricetype: "MARKET".into(),
-                strategy: SCALPING_STRATEGY.into(),
+                strategy: s.strategy().into(),
             };
             // Held until the answer is recorded.
             let _on_its_way = OnItsWay::new(self, child_key(&s.leg.key(), &a.id, idx));
@@ -204,6 +204,7 @@ impl RiskMonitor {
                 break;
             }
         }
+        self.tell_closing(s, parts, &sent);
         sent
     }
 
@@ -230,6 +231,7 @@ impl RiskMonitor {
             net_before: Some(s.net),
             by: s.by,
             change_refused: false,
+            closes: s.whole,
             levels: None,
         };
         let own_stop = s.stop.filter(|_| s.by == SentBy::Stop).map(|gen| gen.0);
