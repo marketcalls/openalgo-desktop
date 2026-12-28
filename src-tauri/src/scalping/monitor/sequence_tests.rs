@@ -1,7 +1,7 @@
 //! Every sequence of up to three orders of the trader on one contract, played
 //! through the functions that decide what is sent, what ends an order nobody
 //! sees, and what the trader is told. The broker of the test knows what is
-//! really held; its position book is up to 20 seconds behind. Three rules are
+//! really held; its position book is up to 20 seconds behind. Four rules are
 //! checked after every step:
 //!
 //! * **never more sent than held**: a stop or a Close sends at most what is
@@ -9,9 +9,11 @@
 //! * **protected or told**: when a position is held and its stop has been hit
 //!   for longer than the waits in docs/scalping.md, an exit was sent, or the
 //!   row says which order the stop waits for and the trader was told;
-//! * **the last word is true**: for as long as an order the trader was told of
-//!   may take from the position, the last message about the rest of it says
-//!   what the stop would send, not more and not less.
+//! * **the last word is true**: whatever the last message says of what is sent
+//!   for the position is what the stop would send, not more and not less, for as
+//!   long as an order it is about is open;
+//! * **the row is true**: so is what the row says of an exit that has not got
+//!   through.
 //!
 //! What is played here is the monitor's state without its database, its tasks
 //! and its reads: `Play` does in memory what `RiskMonitor` does around these
@@ -22,7 +24,7 @@
 use super::blind::by_trades;
 use super::closing::held;
 use super::placing::held_before;
-use super::reconcile::{past_following, settled, Settled};
+use super::reconcile::{past_following, settled, unclear, Settled};
 use super::record::LegExit;
 use super::telling::{waiting_part, Alert};
 use super::writes::trail;
@@ -33,7 +35,7 @@ use crate::services::order_reconciler::Corroboration;
 use std::collections::{BTreeMap, HashSet};
 
 mod left_by;
-use left_by::left_by;
+use left_by::{said, Said};
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 /// Half past ten on a trading day.
@@ -52,8 +54,8 @@ const TAIL: i64 = 130;
 /// minute the position book has to catch up with the last order, then the
 /// longest pause between two tries, and the passes in between.
 const SAID: i64 = 60;
-/// The longest the last word about the rest of a position may be wrong: the
-/// ten seconds it has to last before the trader is told, and the passes in
+/// The longest that the last word about a position, or its row, may be wrong:
+/// the ten seconds it has to last before the trader is told, and the passes in
 /// between.
 const CORRECTED: i64 = 30;
 
@@ -118,6 +120,12 @@ struct World {
     behind: i64,
     /// What becomes of the first exit of the stop. The ones after it fill.
     first_exit: Fate,
+    /// Beside every order without an answer the order book shows another one
+    /// just like it, from the broker's app, which was rejected: nothing says
+    /// which of the two it is, for as long as the play goes on.
+    twin: bool,
+    /// Seconds between two reads of the position book by the page.
+    page_reads: i64,
 }
 
 /// How a rule was broken.
@@ -130,6 +138,18 @@ enum Wrong {
     /// The last message says that more is sent for the position than would be.
     SaysTooMuch,
     SaysTooLittle,
+    /// The row says something else than is sent for it.
+    RowUntrue,
+}
+
+/// What a message said of what is sent for the position.
+struct Word {
+    /// When, in seconds.
+    at: i64,
+    says: Vec<Said>,
+    /// An order that may take from the position was open then: the message is
+    /// about that, else about one that adds to it.
+    beside_a_sell: bool,
 }
 
 /// An order at the broker.
@@ -168,6 +188,20 @@ impl Broker {
             self.fills(secs, i, quantity);
         }
         i
+    }
+
+    /// An order like the last one, from the broker's app, that was rejected.
+    fn rejects_a_twin(&mut self) {
+        let Some(last) = self.orders.last() else {
+            return;
+        };
+        let twin = AtBroker {
+            filled: 0,
+            status: "rejected",
+            fate: Fate::Rejected,
+            ..*last
+        };
+        self.orders.push(twin);
     }
 
     fn fills(&mut self, secs: i64, i: usize, quantity: i64) {
@@ -304,10 +338,11 @@ struct Play {
     sent: i64,
     row_said: i64,
     told: Vec<i64>,
-    /// What the last message about the rest of the position said is still sent
-    /// for it, and when; and since when that is not so.
-    word: Option<(i64, i64)>,
+    /// The last message that said something of what is sent; and since when
+    /// that is not so, and what the row says is not.
+    word: Option<Word>,
     untrue: Option<i64>,
+    row_untrue: Option<i64>,
     wrong: Vec<(Wrong, i64)>,
     story: Option<Vec<String>>,
 }
@@ -343,6 +378,7 @@ impl Play {
             told: Vec::new(),
             word: None,
             untrue: None,
+            row_untrue: None,
             wrong: Vec::new(),
             story: tell.then(Vec::new),
         };
@@ -411,8 +447,14 @@ impl Play {
                 continue;
             }
             self.told.push(self.secs);
-            if let Some(left) = left_by(&alert.text) {
-                self.word = Some((self.secs, left));
+            let says = said(&alert.text);
+            if !says.is_empty() {
+                let sells = |a: &ExitAttempt| a.taking(1).next().is_some();
+                self.word = Some(Word {
+                    at: self.secs,
+                    says,
+                    beside_a_sell: self.record().is_some_and(sells),
+                });
             }
             self.note(|| format!("told: {}: {}", alert.reason, alert.text));
         }
@@ -439,6 +481,9 @@ impl Play {
     fn arrives(&mut self, buys: bool, quantity: i64, fate: Fate) {
         let i = self.broker.takes(self.secs, buys, quantity, fate);
         if fate == Fate::LostAnswer {
+            if self.world.twin {
+                self.broker.rejects_a_twin();
+            }
             return;
         }
         self.known_ids.push(i);
@@ -543,7 +588,9 @@ impl Play {
         });
         self.inner.exit_refused(&self.key);
         self.inner.note_problem(&self.key, "No margin");
-        self.hears([Alert::new(&self.key, "refused no margin", "")]);
+        let what = "the broker refused its exit: No margin";
+        let text = self.inner.not_closed(&self.key, SentBy::Stop, what);
+        self.hears([Alert::new(&self.key, "refused no margin", text)]);
     }
 
     /// The Close of a long (`RiskMonitor::close`). Whether an order went out.
@@ -725,6 +772,9 @@ impl Play {
         });
         let (first, more) = (rows.next()?.0, rows.count());
         if more > 0 && more + 1 != a.children.iter().filter(alike).count() {
+            let text = unclear(&self.key, &self.leg, one, more + 1);
+            let order = child_key(&self.key, &a.id, i);
+            self.hears([Alert::new(&self.key, format!("held {order}"), text)]);
             return None;
         }
         self.known_ids.push(first);
@@ -805,41 +855,66 @@ impl Play {
         self.inner.waits_for(&self.key, self.now())
     }
 
-    /// The third rule: what the stop would send now against the last message
-    /// about it. That message is over with the orders it is about, and with
-    /// the position the position book shows.
-    fn checks_the_word(&mut self) {
-        let shown = self.broker.shows(self.secs);
-        let began = self.now() - chrono::Duration::seconds(self.secs);
-        let holds = |a: &&ExitAttempt, at: i64| {
-            let since = began + chrono::Duration::seconds(at);
-            a.taking(1).any(|c| c.placed_at <= since)
+    /// What `says` gets wrong of what the stop would send now.
+    fn untrue(&self, says: &[Said]) -> Option<Wrong> {
+        let (a, now, shown) = (self.record(), self.now(), self.broker.shows(self.secs));
+        // For half a minute after the last order has ended, what the position
+        // book shows beyond the record waits (docs/scalping.md).
+        let is_settled = |a: &ExitAttempt| a.taking(1).next().is_some() || a.had_time(now);
+        if !a.is_none_or(is_settled) {
+            return None;
+        }
+        let sends = match due(a, shown, now) {
+            Due::Send { quantity, .. } => quantity,
+            _ => 0,
         };
-        let is_open = self.stop().is_some() && self.broker.net > 0 && shown > 0;
-        let word = self.word.filter(|_| is_open);
-        let untrue = word.and_then(|(at, said)| {
-            let a = self.record().filter(|a| holds(a, at))?;
-            let sends = match due(Some(a), shown, self.now()) {
-                Due::Send { quantity, .. } => quantity,
-                _ => 0,
-            };
-            let wrong = if said > sends {
+        let held = self.broker.net.min(shown);
+        let mut wrong = says
+            .iter()
+            .filter_map(|said| said.says_too_much(sends, held));
+        wrong.next().map(|too_much| {
+            if too_much {
                 Wrong::SaysTooMuch
             } else {
                 Wrong::SaysTooLittle
-            };
-            (said != sends).then_some(wrong)
-        });
-        self.untrue = untrue.map(|_| self.untrue.unwrap_or(self.secs));
-        let lasts = self.untrue.is_some_and(|at| self.secs - at >= CORRECTED);
-        if let Some(wrong) = untrue.filter(|_| lasts) {
-            self.wrong.push((wrong, self.secs));
-        }
+            }
+        })
     }
 
-    /// The second and the third rule.
+    /// An order that `word` is about is open still.
+    fn stands(&self, word: &Word) -> bool {
+        let began = self.now() - chrono::Duration::seconds(self.secs);
+        let by_then = |c: &ExitChild| c.placed_at <= began + chrono::Duration::seconds(word.at);
+        let is_one = |c: &ExitChild| !word.beside_a_sell || c.signed(1) < 0;
+        let mut orders = self.record().into_iter().flat_map(|a| &a.children);
+        orders.any(|c| !c.terminal() && by_then(c) && is_one(c))
+    }
+
+    /// The third and the fourth rule: what the stop would send now against the
+    /// last message about it and against its row. Both are over with the
+    /// position.
+    fn checks_the_words(&mut self) {
+        let shown = self.broker.shows(self.secs);
+        let is_open = self.stop().is_some() && self.broker.net > 0 && shown > 0;
+        let word = self.word.as_ref().filter(|w| is_open && self.stands(w));
+        let untrue = word.and_then(|w| self.untrue(&w.says));
+        self.untrue = untrue.map(|_| self.untrue.unwrap_or(self.secs));
+        let row = self.inner.unfinished(&self.key, self.now());
+        let row = row.filter(|_| is_open).map(|row| said(&row.message));
+        let row = row.and_then(|says| self.untrue(&says));
+        self.row_untrue = row.map(|_| self.row_untrue.unwrap_or(self.secs));
+        let lasts = |since: Option<i64>| since.is_some_and(|at| self.secs - at >= CORRECTED);
+        let word = untrue.filter(|_| lasts(self.untrue));
+        let row = lasts(self.row_untrue).then_some(Wrong::RowUntrue);
+        let wrong: Vec<Wrong> = word.into_iter().chain(row).collect();
+        let at = self.secs;
+        self.wrong
+            .extend(wrong.into_iter().map(|wrong| (wrong, at)));
+    }
+
+    /// The second rule and the ones after it.
     fn check(&mut self) {
-        self.checks_the_word();
+        self.checks_the_words();
         let secs = self.secs;
         let since = |was: Option<i64>, is: bool| is.then(|| was.unwrap_or(secs));
         self.held = since(self.held, self.broker.net > 0);
@@ -902,6 +977,8 @@ impl Play {
                         self.idle.push(i);
                     }
                 }
+            }
+            if self.secs % self.world.page_reads == 0 {
                 // The page reads its list.
                 self.reads();
             }
@@ -1008,8 +1085,8 @@ fn no_rule_is_broken(world: World) {
 }
 
 /// The rules notice what they are for: an exit sent beside a Sell that rests,
-/// a stop that was hit and got no price since, and a message about the rest of
-/// a position that says more, or less, than is sent for it.
+/// a stop that was hit and got no price since, and a message or a row that says
+/// more, or less, of a position than is sent for it.
 #[test]
 fn each_rule_notices_what_it_is_for() {
     let on = || Play::on(world(0, true, true), ORDER, false);
@@ -1025,18 +1102,23 @@ fn each_rule_notices_what_it_is_for() {
     }
     let silent = [(Wrong::RowSilent, SAID), (Wrong::NobodyTold, SAID)];
     assert_eq!(p.wrong, silent);
+    // What is said of 130 or of 260 held, beside a Sell of 130 that rests.
+    let (much, little) = (Wrong::SaysTooMuch, Wrong::SaysTooLittle);
     for (says, want) in [
-        ("The stop still protects the other 130.", Wrong::SaysTooMuch),
+        ("The stop still protects the other 130.", much),
+        ("The stop still protects the position.", much),
         (
-            "Nothing more is sent for this position.",
-            Wrong::SaysTooLittle,
+            "It is tried again while the price is beyond the stop.",
+            much,
         ),
+        ("Nothing more is sent for this position.", little),
+        ("The stop still protects the other 65.", little),
         (
-            "The stop still protects the other 65.",
-            Wrong::SaysTooLittle,
+            "A stop on this contract sends nothing until it is settled.",
+            little,
         ),
     ] {
-        let sold = if want == Wrong::SaysTooMuch { ORDER } else { 0 };
+        let sold = if want == much { ORDER } else { 0 };
         let mut p = Play::on(world(0, true, true), 2 * ORDER - sold, false);
         p.presses(false, Fate::Rests);
         p.hears([Alert::new(&p.key.clone(), "said", says)]);
@@ -1045,6 +1127,7 @@ fn each_rule_notices_what_it_is_for() {
             p.check();
         }
         assert_eq!(p.wrong, [(want, CORRECTED)], "{says}");
+        assert_eq!(p.untrue(&said(says)), Some(want), "on the row: {says}");
     }
 }
 
@@ -1057,6 +1140,8 @@ fn world(dark_for: i64, trade_book: bool, known: bool) -> World {
         known,
         behind: BEHIND,
         first_exit: Fate::FillsLate,
+        twin: false,
+        page_reads: GAP,
     }
 }
 
@@ -1127,5 +1212,18 @@ fn every_sequence_with_a_first_exit_without_an_answer() {
     no_rule_is_broken(World {
         first_exit: Fate::LostAnswer,
         ..world(ALWAYS, true, true)
+    });
+}
+
+/// The order book shows two orders that every order without an answer could be:
+/// one that adds to the position, one that takes a part of it and one that takes
+/// all of it. It is not settled in the play, so the page reads its list more
+/// often, as nothing else reads the position book.
+#[test]
+fn every_sequence_with_two_orders_that_one_without_an_answer_could_be() {
+    no_rule_is_broken(World {
+        twin: true,
+        page_reads: STEP,
+        ..world(0, true, true)
     });
 }
