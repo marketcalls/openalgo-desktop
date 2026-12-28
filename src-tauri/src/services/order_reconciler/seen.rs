@@ -15,12 +15,12 @@ pub(super) type SeenAt = Arc<HashMap<String, DateTime<Utc>>>;
 /// The orders of the last book read, per destination. Bounded by that book: an
 /// order it does not show any more is forgotten.
 #[derive(Default)]
-pub(super) struct FirstSeen([SeenAt; 2]);
+pub struct FirstSeen([SeenAt; 2]);
 
 impl BookSnapshot {
     /// Notes the orders of this read in `first`, and keeps since when each of
     /// them is known.
-    pub(super) fn noted_in(mut self, first: &mut FirstSeen, mode: RunMode) -> Self {
+    pub fn noted_in(mut self, first: &mut FirstSeen, mode: RunMode) -> Self {
         let before = &mut first.0[slot(mode)];
         let since = |id: &String| before.get(id).copied().unwrap_or(self.read_at);
         let ids = self.rows.iter().map(|r| &r.order_id);

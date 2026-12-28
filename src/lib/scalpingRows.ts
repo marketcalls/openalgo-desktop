@@ -61,6 +61,15 @@ export function readPositions(positions: Position[]): ScalpingPosition[] {
   }))
 }
 
+/**
+ * Desktop: the stop-loss price a row shows. With only a target OpenAlgo keeps
+ * a stop no price reaches (0 for a long, the largest number for a short).
+ */
+function stopShown(sl: SLState | undefined): number | null {
+  if (!sl || sl.currentSl <= 0 || sl.currentSl >= Number.MAX_SAFE_INTEGER) return null
+  return sl.currentSl
+}
+
 /** Desktop: why a stop does not protect the open side `side`, or nobody can say that it does. */
 function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side']): StopIssue | null {
   if (!sl || side === '-') return null
@@ -197,7 +206,7 @@ export function buildPositionRows(
       side,
       netQty,
       ltp,
-      sl: sl ? sl.currentSl : null,
+      sl: stopShown(sl),
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
       stopIssue: stopIssueOf(sl, side),

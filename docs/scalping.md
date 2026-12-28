@@ -125,8 +125,9 @@ asks for.
   the position book shows it.
 - **You change the stop yourself meanwhile:** yours stays, unless your order turns
   the position round and yours is for the side you no longer hold. Once OpenAlgo
-  knows that the order has turned it, a stop for the old side is refused, because
-  the row you set it on is out of date. The message says what you hold now.
+  knows that the order has closed or turned the position, a stop for the old side is
+  refused, because the row you set it on is out of date. The message says what you
+  hold now.
 
 A stop is never set for a side nobody can be sure of. When 10 seconds do not show
 what became of the order, or there is no price, you are told once, with the

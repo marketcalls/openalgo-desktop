@@ -177,6 +177,15 @@ describe('buildPositionRows', () => {
     const issue = (quantity: number, over: Partial<SLState>) =>
       buildPositionRows([pos({ quantity })], [], stop(over))[0].stopIssue
 
+    // OpenAlgo keeps a target alone with a stop no price reaches.
+    it.each([
+      ['a long', 65, { currentSl: 0 }],
+      ['a short', -65, { side: 'SELL' as const, currentSl: Number.MAX_SAFE_INTEGER }],
+    ])('shows no stop on %s with only a target', (_name, quantity, over) => {
+      const rows = buildPositionRows([pos({ quantity })], [], stop({ target: 110, ...over }))
+      expect(rows[0]).toMatchObject({ sl: null, target: 110 })
+    })
+
     it.each([
       ['a watched stop of its side', 65, { watched: true }, null],
       ['a stop nobody has said it of', 65, {}, 'not_known'],

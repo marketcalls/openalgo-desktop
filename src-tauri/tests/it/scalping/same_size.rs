@@ -5,7 +5,7 @@
 //! order book have their own times here.
 
 use super::closes::Page;
-use super::server_stop::{long, long_65, stop_5};
+use super::server_stop::{holding, long, long_65, stop_5};
 use super::*;
 use openalgo_desktop_lib::clock::Clock;
 
@@ -165,6 +165,30 @@ async fn a_lost_sell_that_was_rejected_blocks_nothing() {
         p.price_after(1, 94.0).await;
         assert_eq!(p.sold(OPT) - before, 65, "{ended}");
         assert!(p.h.ctx.reconciler.held_orders().is_empty(), "{ended}");
+    }
+}
+
+/// Two Sells of the same size without an answer, and two rows that fit both:
+/// one filled, one rejected. Which is which makes no difference, so neither is
+/// held for the day, and the stop sells the 65 that are left. Found by the
+/// generated sequences.
+#[tokio::test]
+async fn two_lost_orders_and_two_rows_block_nothing() {
+    for ends in [[DONE, "rejected"], ["rejected", DONE]] {
+        let p = holding(130).await;
+        let first = ("MOCK-1", "SELL", 65, ends[0], p.now());
+        p.sells_without_an_answer(65).await;
+        p.h.clock.advance(chrono::Duration::seconds(3));
+        let second = ("MOCK-2", "SELL", 65, ends[1], p.now());
+        p.sells_without_an_answer(65).await;
+        p.holds(&[(OPT, 65)]);
+        for _ in 0..3 {
+            p.pass_at(5, &[second, first]).await;
+        }
+        assert!(p.h.ctx.reconciler.held_orders().is_empty(), "{ends:?}");
+        let before = p.sold(OPT);
+        p.price_after(1, 94.0).await;
+        assert_eq!(p.sold(OPT) - before, 65, "{ends:?}");
     }
 }
 

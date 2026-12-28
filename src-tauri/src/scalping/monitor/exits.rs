@@ -222,28 +222,41 @@ impl RiskMonitor {
         );
     }
 
-    /// Why the stop `u` the trader saves now is refused: it is for the other
-    /// side than orders followed here have just left the position on. The row
-    /// it was set on is from before them, and it would take the place of the
-    /// stop that protects what is held.
+    /// Why the stop `u` the trader saves now is refused: orders followed here
+    /// have just closed or turned the position it is for. The row it was set
+    /// on is from before them, and it would take the place of the stop that
+    /// protects what is held, or is about to be.
     pub fn stop_for_old_side(&self, u: &SlUpsert) -> Option<String> {
-        let short = u
-            .side
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("SELL"));
+        let short = |s: &str| s.eq_ignore_ascii_case("SELL");
+        let side = if u.side.as_deref().is_some_and(short) {
+            -1
+        } else {
+            1
+        };
         let key = slkey(&u.mode, &u.symbol, &u.exchange, &u.product);
         let now = self.clock.now();
         let inner = self.inner.lock();
         let a = &inner.attempts.get(&key)?.attempt;
         let net = a.expected().filter(|_| !a.had_time(now))?;
-        (net != 0 && (net < 0) != short).then(|| {
-            format!(
-                "The stop-loss was not saved: your last order has changed the position in {} to {} {}, and this stop is for the other side. Refresh the positions and set it on the row you see then.",
+        // An order under way opens a position on its side again.
+        let opens = || a.taking(-side).next().is_some();
+        let what = match net * side {
+            0 if !opens() => format!(
+                "your last order has closed the position in {}, so there is nothing for this stop to protect",
+                u.symbol
+            ),
+            ..=-1 => format!(
+                "your last order has changed the position in {} to {} {}, and this stop is for the other side",
                 u.symbol,
                 net.abs(),
                 if net < 0 { "short" } else { "long" }
-            )
-        })
+            ),
+            _ => return None,
+        };
+        Some(format!(
+            "The stop-loss was not saved: {}. Refresh the positions and set it on the row you see then.",
+            what
+        ))
     }
 
     /// Why this leg's exit cannot be attempted now, before anything is read

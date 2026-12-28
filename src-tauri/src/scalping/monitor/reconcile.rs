@@ -188,13 +188,15 @@ impl RiskMonitor {
         f
     }
 
-    /// An exit order the broker did not confirm: matched to one order in
-    /// the book, judged absent, or held when several orders match it.
+    /// An exit order the broker did not confirm, one of `waiting` alike of
+    /// the leg: matched to one order in the book, judged absent, or held when
+    /// several orders match it.
     async fn find_unconfirmed(
         &self,
         p: &LegPass<'_>,
         akey: &str,
         child: &mut ExitChild,
+        waiting: usize,
         live: &mut HashSet<String>,
     ) -> Followed {
         let mut f = Followed::default();
@@ -206,9 +208,7 @@ impl RiskMonitor {
         let taken =
             |id: &str| p.book.owned(id) || p.book.seen_before(id, sent_at) || self.is_an_exit(id);
         let found = match p.book.find(&u, &taken) {
-            // Each of them has filled, so it makes no difference which one
-            // this is.
-            Found::Ambiguous(n) => p.book.filled_alike(&u, &taken).ok_or(n),
+            Found::Ambiguous(n) => p.book.either_one(&u, &taken, waiting).ok_or(n),
             Found::Order(b) => Ok(b),
             Found::Absent => Err(0),
         };
@@ -373,7 +373,9 @@ impl RiskMonitor {
     ) -> (Vec<usize>, usize) {
         let (mut touched, mut unresolved) = (Vec::new(), 0);
         let id = a.id.clone();
-        for (i, child) in a.children.iter_mut().enumerate() {
+        for i in 0..a.children.len() {
+            let waiting = self.waiting_alike(p.key, a, i);
+            let child = &mut a.children[i];
             if child.terminal() {
                 continue;
             }
@@ -383,7 +385,7 @@ impl RiskMonitor {
                 (ChildState::Working, Some(id)) => {
                     self.follow_accepted(p, &akey, &id, child, live).await
                 }
-                _ => self.find_unconfirmed(p, &akey, child, live).await,
+                _ => self.find_unconfirmed(p, &akey, child, waiting, live).await,
             };
             unresolved += f.unresolved;
             if f.changed {
@@ -453,6 +455,19 @@ impl RiskMonitor {
         let scope = format!("{}:", mode_word(mode));
         self.absence.retain_scope(&scope, &live);
         unresolved
+    }
+
+    /// How many orders of `a` look for a row like the one of its order `i`:
+    /// the same side and size, sent, and without an answer. One still on its
+    /// way may be answered with its number, so it does not count.
+    fn waiting_alike(&self, key: &str, a: &ExitAttempt, i: usize) -> usize {
+        let one = &a.children[i];
+        let alike = |(n, c): &(usize, &ExitChild)| {
+            let same = (c.action.as_str(), c.qty) == (one.action.as_str(), one.qty);
+            let lost = c.state == ChildState::Unconfirmed && c.order_id.is_none();
+            same && lost && !self.on_its_way(&child_key(key, &a.id, *n))
+        };
+        a.children.iter().enumerate().filter(alike).count()
     }
 
     /// Whether the exit order `child` was sent and is not answered yet.

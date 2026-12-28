@@ -18,10 +18,11 @@
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
 use openalgo_desktop_lib::scalping::store::SlState;
+use openalgo_desktop_lib::services::order_reconciler::FirstSeen;
 use std::collections::VecDeque;
 
-/// Sequences in all, and in one run of the monitor. For a longer search by
-/// hand, `SCALPING_SEQUENCES=401-4000` plays those instead.
+/// Sequences of one kind, and in one run of the monitor. For a longer search
+/// by hand, `SCALPING_SEQUENCES=401-4000` plays those instead.
 const SEQUENCES: std::ops::RangeInclusive<u64> = 1..=400;
 const IN_ONE_RUN: u64 = 40;
 /// The longest the position book is behind while the order book cannot be
@@ -99,12 +100,16 @@ enum Trades {
     OtherNumbers,
 }
 
-/// What a sequence is about.
+/// What kind of trouble there is on top.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum About {
-    Orders,
-    Trouble,
-    /// Orders that rest while the order book cannot be read.
+enum Kind {
+    Calm,
+    NoOrderBook,
+    NoPositionBook,
+    LostAnswers,
+    Unrest,
+    All,
+    /// Orders that rest for long, and no order book.
     Resting,
 }
 
@@ -145,19 +150,17 @@ impl Trouble {
         }
     }
 
-    /// One of the four, or all of them.
-    fn thrown(dice: &mut Dice) -> Self {
-        let kind = dice.of(5);
-        let has = |one: u64| kind == one || kind == 4;
+    fn thrown(dice: &mut Dice, kind: Kind) -> Self {
+        let has = |one| kind == one || kind == Kind::All;
         let mut spell = |long: u64, has: bool| {
             let from = dice.of(6);
             from..from + if has { dice.of(long) } else { 0 }
         };
         Self {
-            dark: spell(40, has(0)),
-            unread: spell(8, has(1)),
-            lost: has(2),
-            unrest: has(3),
+            dark: spell(40, has(Kind::NoOrderBook)),
+            unread: spell(8, has(Kind::NoPositionBook)),
+            lost: has(Kind::LostAnswers),
+            unrest: has(Kind::Unrest),
             ..Self::default()
         }
     }
@@ -181,6 +184,8 @@ struct Broker {
     /// Which exits are refused at once, by their number.
     refused: Vec<bool>,
     trouble: Trouble,
+    /// Since when each order is in the order book, as the reconciler notes it.
+    first_seen: FirstSeen,
     exits: usize,
     story: Vec<String>,
     wrong: Vec<String>,
@@ -196,7 +201,7 @@ fn action(buys: bool) -> &'static str {
 
 impl Broker {
     /// `held` with its stop 5 points away, set a while ago.
-    async fn with(m: M, seed: u64, about: About) -> Self {
+    async fn with(m: M, seed: u64, kind: Kind) -> Self {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let held = dice.pick(&[0, 0, 65, 65, 130, -65]);
         *m.gw.net.lock() = held;
@@ -213,13 +218,16 @@ impl Broker {
         m.mon.sync().await;
         m.clock.advance(chrono::Duration::seconds(60));
         m.alerts.lock().clear();
+        // The numbers begin anew in each sequence.
+        let old_numbers = "DELETE FROM scalping_unconfirmed";
+        m.db.conn().unwrap().execute(old_numbers, []).unwrap();
         let thrown: Vec<u64> = (0..8).map(|_| dice.of(6)).collect();
         let refused = thrown.iter().map(|d| *d == 0).collect();
         let mut behind = dice.pick(&[0, 1, 3, 8]);
-        let trouble = match about {
-            About::Orders => Trouble::default(),
-            About::Trouble => Trouble::thrown(&mut dice),
-            About::Resting => Trouble::resting(&mut dice),
+        let trouble = match kind {
+            Kind::Calm => Trouble::default(),
+            Kind::Resting => Trouble::resting(&mut dice),
+            kind => Trouble::thrown(&mut dice, kind),
         };
         if !trouble.dark.is_empty() {
             behind = behind.min(BEHIND_IN_THE_DARK);
@@ -244,6 +252,7 @@ impl Broker {
             exits: 0,
             story: vec![format!("held {held}, book {behind} behind, {trouble:?}")],
             trouble,
+            first_seen: FirstSeen::default(),
             wrong: Vec::new(),
         }
     }
@@ -422,6 +431,26 @@ impl Broker {
         if !ahead {
             self.catch_up().await;
         }
+        self.story.push(self.state());
+    }
+
+    /// Where it stands after a pass: what is held, the stop and the record.
+    fn state(&self) -> String {
+        let order = |c: &ExitChild| {
+            let id = c.order_id.as_deref().unwrap_or("?");
+            format!("{id} {} {}/{} {:?}", c.action, c.filled, c.qty, c.state)
+        };
+        let record = self.m.mon.exit_attempt("live", OPT, "NFO", "MIS");
+        let record = record.map(|a| {
+            let before = (!a.net0_unknown).then_some(a.net0);
+            let orders: Vec<_> = a.children.iter().map(order).collect();
+            format!("{before:?} then {}", orders.join(", "))
+        });
+        let stop = self.stop().map(|s| (s.side, s.current_sl));
+        format!(
+            "pass {}: holds {}, stop {stop:?}, record {record:?}",
+            self.passes, self.net
+        )
     }
 
     /// What fills in this pass, lot by lot and in any order.
@@ -527,7 +556,7 @@ impl Broker {
             row
         };
         let rows = self.orders.iter().map(row).collect();
-        let read = book(rows, self.m.clock.now());
+        let read = book(rows, self.m.clock.now()).noted_in(&mut self.first_seen, RunMode::Live);
         // What the other owner of scalping orders answers from the database.
         self.ended_orders().iter().for_each(|id| read.claim(id));
         self.m.mon.reconcile_book(RunMode::Live, &read).await;
@@ -654,18 +683,17 @@ fn sequences() -> std::ops::RangeInclusive<u64> {
 }
 
 /// Every sequence, and what was wrong in the first that were.
-async fn play_all(about: About) {
+async fn play_all(kind: Kind) {
     let mut wrong = Vec::new();
     let mut m = monitor();
     for seed in sequences() {
-        let mut b = Broker::with(m, seed, about).await;
+        let mut b = Broker::with(m, seed, kind).await;
         b.plays().await;
         let failed = !b.wrong.is_empty();
         if failed {
             wrong.push(format!("{seed}: {:#?} after {:#?}", b.wrong, b.story));
         }
-        // One run's orders of a minute ago are none of the next one's.
-        m = if failed || about != About::Orders || seed % IN_ONE_RUN == 0 {
+        m = if failed || seed % IN_ONE_RUN == 0 {
             monitor()
         } else {
             b.m
@@ -677,12 +705,32 @@ async fn play_all(about: About) {
 
 #[tokio::test]
 async fn three_orders_in_any_order_end_with_the_right_stop() {
-    play_all(About::Orders).await;
+    play_all(Kind::Calm).await;
 }
 
 #[tokio::test]
-async fn three_orders_with_trouble_on_top_end_with_the_right_stop() {
-    play_all(About::Trouble).await;
+async fn three_orders_without_an_order_book_end_with_the_right_stop() {
+    play_all(Kind::NoOrderBook).await;
+}
+
+#[tokio::test]
+async fn three_orders_without_a_position_book_end_with_the_right_stop() {
+    play_all(Kind::NoPositionBook).await;
+}
+
+#[tokio::test]
+async fn three_orders_with_lost_answers_end_with_the_right_stop() {
+    play_all(Kind::LostAnswers).await;
+}
+
+#[tokio::test]
+async fn three_orders_with_restarts_and_stops_by_hand_end_with_the_right_stop() {
+    play_all(Kind::Unrest).await;
+}
+
+#[tokio::test]
+async fn three_orders_with_all_trouble_at_once_end_with_the_right_stop() {
+    play_all(Kind::All).await;
 }
 
 /// The third finding of the security review of 28 December: a Sell and a Buy
@@ -690,7 +738,7 @@ async fn three_orders_with_trouble_on_top_end_with_the_right_stop() {
 /// both have filled.
 #[tokio::test]
 async fn orders_that_rest_without_an_order_book_are_not_sold_beside() {
-    play_all(About::Resting).await;
+    play_all(Kind::Resting).await;
 }
 
 /// Bought more and sold as much again: the book, still from before both,

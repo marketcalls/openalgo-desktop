@@ -380,12 +380,18 @@ impl ExitAttempt {
         self.taking(side).next().is_some() || self.filled_against(side) != 0
     }
 
-    /// What orders of the page added to the position, or still may, that a
-    /// position book at `net` does not show yet: signed, 0 when it shows all
-    /// of it, or when the position before them is not known.
-    pub(super) fn unshown(&self, net: i64, now: DateTime<Utc>) -> i64 {
+    /// What orders of the page that `count` added to the position, or still
+    /// may, that a position book at `net` does not show yet: signed, 0 when it
+    /// shows all of it, or when the position before them is not known.
+    pub(super) fn unshown(
+        &self,
+        net: i64,
+        now: DateTime<Utc>,
+        count: impl Fn(&ExitChild) -> bool,
+    ) -> i64 {
         let had_time = self.had_time(now);
-        let entries = || self.children.iter().filter(|c| c.by == SentBy::Entry);
+        let entry = |c: &&ExitChild| c.by == SentBy::Entry && (c.terminal() || count(c));
+        let entries = || self.children.iter().filter(entry);
         let coming: i64 = entries().map(|c| c.signed(c.open_qty())).sum();
         let Some(comes_to) = self.expected().map(|n| n + coming) else {
             return 0;
@@ -666,24 +672,26 @@ mod tests {
     fn what_the_book_does_not_show_yet_is_known() {
         use SentBy::{Close, Entry};
         let bought = |filled, state| order(Entry, 65, filled, state);
+        let unshown = |a: &ExitAttempt, net, secs| a.unshown(net, at(secs), |_| true);
         let flat = record(0, vec![bought(65, Filled)]);
-        assert_eq!(flat.unshown(0, at(10)), 65);
-        assert_eq!(flat.unshown(65, at(10)), 0, "it shows it");
-        assert_eq!(flat.unshown(0, at(30)), 0, "closed by somebody else");
+        assert_eq!(unshown(&flat, 0, 10), 65);
+        assert_eq!(unshown(&flat, 65, 10), 0, "it shows it");
+        assert_eq!(unshown(&flat, 0, 30), 0, "closed by somebody else");
         let open = record(0, vec![bought(0, Working)]);
-        assert_eq!(open.unshown(0, at(300)), 65, "it may still fill");
-        assert_eq!(record(0, vec![bought(0, Dead)]).unshown(0, at(1)), 0);
+        assert_eq!(unshown(&open, 0, 300), 65, "it may still fill");
+        assert_eq!(open.unshown(0, at(300), |_| false), 0, "not counted");
+        assert_eq!(unshown(&record(0, vec![bought(0, Dead)]), 0, 1), 0);
         let added = record(65, vec![bought(65, Filled)]);
-        assert_eq!(added.unshown(65, at(10)), 65);
-        assert_eq!(added.unshown(130, at(10)), 0);
+        assert_eq!(unshown(&added, 65, 10), 65);
+        assert_eq!(unshown(&added, 130, 10), 0);
         let short = record(0, vec![order(Entry, -65, 65, Filled)]);
-        assert_eq!(short.unshown(0, at(10)), -65);
+        assert_eq!(unshown(&short, 0, 10), -65);
         // The book is behind a Close, not behind an order of the page.
         let closed = record(65, vec![order(Close, -65, 65, Filled)]);
-        assert_eq!(closed.unshown(65, at(10)), 0);
+        assert_eq!(unshown(&closed, 65, 10), 0);
         let mut unknown = flat;
         unknown.net0_unknown = true;
-        assert_eq!(unknown.unshown(0, at(10)), 0);
+        assert_eq!(unshown(&unknown, 0, 10), 0);
     }
 
     /// An order behind a refused cancel closes a position only when one was

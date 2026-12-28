@@ -6,7 +6,7 @@
 use super::closes::Page;
 use super::leftover::quote;
 use super::old_stops::why;
-use super::server_stop::{holding, long, long_65, short};
+use super::server_stop::{holding, long, long_65, short, stop_5};
 use super::*;
 
 const DONE: &str = "complete";
@@ -410,6 +410,50 @@ async fn a_stop_saved_on_an_old_row_does_not_replace_the_right_one() {
     stop["side"] = json!("SELL");
     let (s, b) = p.post("/scalping/api/sl", stop).await;
     assert_eq!(s, StatusCode::OK, "{b}");
+}
+
+/// The same, found by the generated sequences: out, and the Sell that opens a
+/// short is still open. The row shows the long, and its stop would take the
+/// place of the one the short came with.
+#[tokio::test]
+async fn a_stop_saved_on_the_row_of_a_closed_position_is_refused() {
+    let p = long_65().await;
+    p.order("SELL", 65).await;
+    p.order("SELL", 65).await;
+    let rows = |second| [("MOCK-1", "SELL", 65, DONE), ("MOCK-2", "SELL", 65, second)];
+    p.pass(1, &rows(OPEN)).await;
+    p.stop_becomes(short(105.0), "short as soon as it fills")
+        .await;
+    let stop = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
+        "side": "BUY", "quantity": 65, "initial_sl": 96.0, "current_sl": 96.0});
+    let (s, b) = p.post("/scalping/api/sl", stop).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(why(&b).contains("has closed the position"), "{b}");
+    p.holds(&[(OPT, -65)]);
+    p.pass(1, &rows(DONE)).await;
+    assert_eq!(p.stop(), short(105.0));
+}
+
+/// Found by the generated sequences: a Sell from flat is rejected, and before
+/// the position book can be read the broker refuses a Buy as well. The stop
+/// that came with the Sell goes, though another order was tried since.
+#[tokio::test]
+async fn the_stop_of_a_rejected_order_goes_although_another_was_refused() {
+    let p = Page::open().await;
+    quote(&p.h, 100.0);
+    p.holds(&[]);
+    p.order("SELL", 65).await;
+    assert_eq!(p.stop(), short(105.0));
+    let rejected = ("MOCK-1", "SELL", 65, "rejected");
+    p.positions_unreadable();
+    p.pass(1, &[rejected]).await;
+    p.answers(&[Err("No margin")]);
+    let (s, b) = p.sends("BUY", 65, stop_5()).await;
+    assert!(!s.is_success(), "{b}");
+    p.holds(&[]);
+    p.pass(5, &[rejected]).await;
+    p.pass(5, &[rejected]).await;
+    assert_eq!(p.stop(), None);
 }
 
 impl M {

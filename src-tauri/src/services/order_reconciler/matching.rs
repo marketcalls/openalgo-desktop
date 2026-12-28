@@ -180,22 +180,30 @@ fn candidates<'a>(
         .collect()
 }
 
-/// When several rows could be the placement and each of them has filled
-/// completely, the first of them: they are the same order in every detail,
-/// and nothing of any of them can still fill, so which one it is makes no
-/// difference.
-pub(super) fn filled_alike<'a>(
+/// When several rows could be the placement and which one it is makes no
+/// difference, the earliest of them. They are the same order in every detail,
+/// so it makes none when each of them has filled completely and nothing of
+/// any can still fill, or when they are just as many as the `waiting` orders
+/// of the same position that look for theirs: each of those has one of them,
+/// and what they come to together is the same. Rows found by a tag belong to
+/// this order alone, so they are not counted against the others.
+pub(super) fn either_one<'a>(
     book: &'a [BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
     tags_reported: bool,
+    waiting: usize,
 ) -> Option<&'a BookOrder> {
     let rows = candidates(book, u, bound, tags_reported);
     let filled = |r: &&BookOrder| {
         matches!(r.status.trim(), "complete" | "completed" | "filled")
             && r.filled_quantity >= r.quantity
     };
-    rows.iter().all(filled).then(|| rows.first().copied())?
+    let by_tag = tags_reported && tag_of(u.client_tag).is_some();
+    let same = (!by_tag && rows.len() == waiting) || rows.iter().all(filled);
+    // The earliest, so that a later order is left a row it can be.
+    let earliest = || rows.iter().min_by_key(|r| book_time(&r.row)).copied();
+    same.then(earliest)?
 }
 
 /// Whether a row reads as refused or taken back. That is no proof that the
