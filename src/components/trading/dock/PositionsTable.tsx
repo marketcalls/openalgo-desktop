@@ -43,6 +43,7 @@ import {
   toneClass,
 } from './cells'
 import { fmt2, signed, signedQty } from './format'
+import { useWithdrawOnSwitch } from './useWithdrawOnSwitch'
 
 interface Props {
   positions: DockPosition[]
@@ -55,6 +56,7 @@ interface Props {
 
 export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoading }: Props) {
   const [pending, setPending] = useState<DockPosition | null>(null)
+  useWithdrawOnSwitch(pending !== null, () => setPending(null))
 
   return (
     <>

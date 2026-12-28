@@ -84,13 +84,13 @@ import {
   type PositionRow,
   whyNoTotal,
 } from '@/lib/positionStrategies'
-import { closeFailure } from '@/lib/trading/closeFailure'
+import { closeFailure, toldOfOtherMode } from '@/lib/trading/closeFailure'
 import { closeAllPositionsAndTell, closePositionAndTell } from '@/lib/trading/restingStops'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange, useThemeStore } from '@/stores/themeStore'
 import type { BookMode, Position } from '@/types/trading'
-import { showToast, toast } from '@/utils/toast'
+import { showToast } from '@/utils/toast'
 
 const STORAGE_KEY = 'openalgo_positions_prefs'
 
@@ -107,13 +107,6 @@ const nothingRead = (): Omit<PositionBook, 'failed'> => ({
   since: Date.now(),
 })
 const NO_FILTERS: FilterState = { strategy: [], product: [], direction: [], exchange: [] }
-
-/** The mode the server is in, when it refused a close that was meant for the other one. */
-function modeOfRefusal(error: unknown): BookMode | null {
-  const { response } = error as { response?: { data?: { code?: unknown; mode?: unknown } } }
-  const { code, mode } = response?.data ?? {}
-  return code === 'mode_changed' && (mode === 'live' || mode === 'sandbox') ? mode : null
-}
 
 // The columns the table sorts by, offered by the phone list's Sort menu.
 const SORT_OPTIONS: Array<{ column: SortColumn; label: string }> = [
@@ -361,19 +354,13 @@ export default function Positions() {
     grouping !== 'none'
 
   const closeFailed = (error: unknown, fallback: string) => {
-    const message = closeFailure(error, fallback)
-    const serverMode = modeOfRefusal(error)
-    if (!serverMode) {
-      showToast.error(message, 'positions')
+    const { appMode } = useThemeStore.getState()
+    if (!toldOfOtherMode(error, fallback)) {
+      showToast.error(closeFailure(error, fallback), 'positions')
       return
     }
-    // Not showToast: its messages can be switched off, and this one says that nothing was closed.
-    toast.warning(message)
-    const now = serverMode === 'live' ? 'live' : 'analyzer'
-    const { appMode, setAppMode } = useThemeStore.getState()
     // A change of the header's mode starts the page over by itself.
-    if (appMode === now) startOver()
-    else setAppMode(now)
+    if (useThemeStore.getState().appMode === appMode) startOver()
   }
 
   const handleClosePosition = async (position: Position, meantFor: BookMode) => {

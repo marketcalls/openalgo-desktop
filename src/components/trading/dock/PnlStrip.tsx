@@ -6,6 +6,7 @@
  * behind a confirm instead, because each acts on everything at once.
  */
 
+import { useState } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,6 +23,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ACTION_TOUCH, toneClass } from './cells'
 import { signed } from './format'
+import { useWithdrawOnSwitch } from './useWithdrawOnSwitch'
 
 interface Props {
   openPnl: number
@@ -83,6 +85,8 @@ export function PnlStrip({
   onCloseAll,
   formatCurrency,
 }: Props) {
+  const [asking, setAsking] = useState<'cancel' | 'close' | null>(null)
+  useWithdrawOnSwitch(asking !== null, () => setAsking(null))
   // The figures at the left and the two flatten buttons pushed to the right
   // when the strip has a row of its own (a portrait tablet); in the open
   // header beside the tabs the whole strip sits at the right instead.
@@ -104,7 +108,10 @@ export function PnlStrip({
 
       <div className="flex items-center gap-2 max-lg:ml-auto">
         <span aria-hidden="true" className="h-[18px] w-px bg-line max-lg:hidden" />
-        <AlertDialog>
+        <AlertDialog
+          open={asking === 'cancel'}
+          onOpenChange={(open) => setAsking(open ? 'cancel' : null)}
+        >
           <AlertDialogTrigger asChild>
             <Button
               variant="danger-outline"
@@ -135,7 +142,10 @@ export function PnlStrip({
           </AlertDialogContent>
         </AlertDialog>
 
-        <AlertDialog>
+        <AlertDialog
+          open={asking === 'close'}
+          onOpenChange={(open) => setAsking(open ? 'close' : null)}
+        >
           <AlertDialogTrigger asChild>
             <Button
               variant="danger-outline"
