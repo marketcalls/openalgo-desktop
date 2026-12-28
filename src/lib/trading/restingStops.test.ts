@@ -76,7 +76,7 @@ describe('the stop orders a closed position leaves behind', () => {
     book(STOP)
     await closePositionAndTell(SBIN)
     await settle()
-    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS')
+    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS', undefined)
     expect(said()).toEqual([
       'A stop order is still open on SBIN (NSE). SELL 100 MIS, trigger 795.5. If it triggers while you hold no position, it opens a new one. Cancel it in the order book if you do not want that.',
     ])
@@ -164,6 +164,20 @@ describe('the stop orders a closed position leaves behind', () => {
       expect(said()).toHaveLength(1)
     }
   )
+
+  it('sends the mode of the position on screen, and looks at the stops of that mode', async () => {
+    // A switch since does not matter: the server would have refused the close in the other mode.
+    sandbox([STOP], [held('SBIN', 'NSE', 0)])
+    fake.serverMode.mockResolvedValue('live')
+    await closePositionAndTell(SBIN, 'sandbox')
+    await closeAllPositionsAndTell([SBIN_HELD], 'sandbox')
+    await settle()
+    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS', 'sandbox')
+    expect(fake.api.closeAllPositions).toHaveBeenCalledWith('sandbox')
+    expect(fake.serverMode).not.toHaveBeenCalled()
+    expect(said()).toHaveLength(2)
+    expect(said()[0]).toMatch(/^A stop order is still open on SBIN/)
+  })
 
   it('says of a delivery stop that it sells from the holdings, not that it opens one', async () => {
     const delivery = { ...STOP, product: 'CNC' }

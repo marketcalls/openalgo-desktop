@@ -24,7 +24,7 @@ import { readServerMode } from '@/lib/serverMode'
 import { bookOf } from '@/lib/trading/bookMode'
 import { useAuthStore } from '@/stores/authStore'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
-import type { ApiResponse } from '@/types/trading'
+import type { ApiResponse, BookMode } from '@/types/trading'
 import { showToast } from '@/utils/toast'
 
 /** Whether the position an order would act on was closed. */
@@ -153,7 +153,9 @@ function warnUnchecked(): void {
  * close is sent. Another program can switch the mode while the page is open,
  * so the server is asked, and the page's copy stands only without an answer.
  */
-async function closeMode(): Promise<AppMode> {
+async function closeMode(meant?: BookMode): Promise<AppMode> {
+  // A close that names its mode is refused in the other one.
+  if (meant) return meant === 'live' ? 'live' : 'analyzer'
   const shown = useThemeStore.getState().appMode
   return (await readServerMode()) ?? shown
 }
@@ -241,13 +243,17 @@ export async function tellOversizedStops(
   )
 }
 
-/** Square off one position, then tell of the stops left on its symbol. */
+/**
+ * Square off one position, then tell of the stops left on its symbol. `meant`
+ * is the mode of the position on screen: in the other one nothing is closed.
+ */
 export async function closePositionAndTell(
-  position: Instrument & { product: string }
+  position: Instrument & { product: string },
+  meant?: BookMode
 ): Promise<ApiResponse<void>> {
-  const mode = closeMode()
+  const mode = closeMode(meant)
   const { symbol, exchange, product } = position
-  const answer = await tradingApi.closePosition(symbol, exchange, product)
+  const answer = await tradingApi.closePosition(symbol, exchange, product, meant)
   if (answer.status === 'success') void tellRestingStops(onInstrument(position), mode)
   return answer
 }
@@ -258,16 +264,17 @@ export async function closePositionAndTell(
  * symbol was there without a position, so the close did not change what it
  * does. When only some could be closed, Live's error names each one still open
  * as "SYMBOL (EXCHANGE): reason", and their stops are left out; the sandbox
- * says so in its position book.
+ * says so in its position book. `meant` as in `closePositionAndTell`.
  */
 export async function closeAllPositionsAndTell(
-  rows: readonly HeldPosition[]
+  rows: readonly HeldPosition[],
+  meant?: BookMode
 ): Promise<ApiResponse<void>> {
-  const mode = closeMode()
+  const mode = closeMode(meant)
   const open = rows.filter((p) => num(p.quantity) !== 0).map(onInstrument)
   const onClosed: OnClosed = (order) => open.some((isOn) => isOn(order))
   try {
-    const answer = await tradingApi.closeAllPositions()
+    const answer = await tradingApi.closeAllPositions(meant)
     if (answer.status === 'success') void tellRestingStops(onClosed, mode)
     return answer
   } catch (e) {

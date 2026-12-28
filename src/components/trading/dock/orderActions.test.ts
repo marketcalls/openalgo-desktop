@@ -49,7 +49,7 @@ describe('the dock order actions', () => {
 
   it('close sends symbol, exchange and product to the square-off route', async () => {
     expect(await closeDockPosition(position, ctx())).toBe(true)
-    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS')
+    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS', undefined)
   })
 
   it('sends nothing while trading is locked', async () => {
