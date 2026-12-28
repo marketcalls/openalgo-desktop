@@ -18,26 +18,26 @@ use openalgo_desktop_lib::scalping::service;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::strategy::dispatch::AppGateway;
 
-const PUT: &str = "NIFTY06OCT2622000PE";
-const NO_SOCKET: &str = "ws://127.0.0.1:1";
+pub(super) const PUT: &str = "NIFTY06OCT2622000PE";
+pub(super) const NO_SOCKET: &str = "ws://127.0.0.1:1";
 /// Longer than an order must be missing before OpenAlgo releases it alone.
 const LONG_MISSING: i64 = 660;
 /// Five seconds after the order of a test was sent, 09:42 IST on 3 October.
-const TRADED_AT: &str = "2026-10-03 09:42:05";
+pub(super) const TRADED_AT: &str = "2026-10-03 09:42:05";
 
 const NO_TRADES_READ: &str = "could not read the broker's trade book";
-const NO_ORDERS_READ: &str = "could not read the broker's order book";
+pub(super) const NO_ORDERS_READ: &str = "could not read the broker's order book";
 
 /// The app signed in to one broker, which answers from `f`: its orders go to
 /// `place`, whose answer is the one that no route has.
-struct Desk {
-    f: Fake,
-    app: App,
+pub(super) struct Desk {
+    pub(super) f: Fake,
+    pub(super) app: App,
     place: &'static str,
 }
 
 impl Desk {
-    fn signed_in(
+    pub(super) fn signed_in(
         (f, place): (Fake, &'static str),
         symbols: SymbolResolver,
         broker: impl Broker + 'static,
@@ -49,13 +49,13 @@ impl Desk {
         Self { f, app, place }
     }
 
-    fn contract(&self, symbol: &str) -> SymToken {
+    pub(super) fn contract(&self, symbol: &str) -> SymToken {
         let symbols = self.app.ctx.brokers.symbols();
         symbols.by_symbol("NFO", symbol).unwrap()
     }
 
     /// A Live stop at 95 for the 65 that are long.
-    async fn saves_a_stop(&self) {
+    pub(super) async fn saves_a_stop(&self) {
         let mut stop = leg("live");
         stop.owner = LiveOwner::of_session(&self.app.ctx);
         self.app.ctx.scalping.store.upsert_sl(&stop).unwrap();
@@ -71,7 +71,7 @@ impl Desk {
     }
 
     /// The Close is accepted.
-    async fn is_out(&self) {
+    pub(super) async fn is_out(&self) {
         self.saves_a_stop().await;
         let said = self.closes("SELL").await;
         assert_eq!(said["status"], "success", "{said}");
@@ -79,7 +79,7 @@ impl Desk {
     }
 
     /// The Close is sent, and its answer is lost.
-    async fn closes_without_an_answer(&self, action: &str) {
+    pub(super) async fn closes_without_an_answer(&self, action: &str) {
         self.f.reply(502, "");
         let said = self.closes(action).await;
         assert_ne!(said["status"], "success", "{said}");
@@ -87,7 +87,7 @@ impl Desk {
     }
 
     /// `secs` of passes of the order reconciler, one every five seconds.
-    async fn passes(&self, secs: i64) {
+    pub(super) async fn passes(&self, secs: i64) {
         for _ in 0..secs / 5 {
             self.app.clock.advance(chrono::Duration::seconds(5));
             self.app.ctx.reconciler.pass().await;
@@ -96,7 +96,7 @@ impl Desk {
     }
 
     /// Long enough for a release without the trader.
-    async fn passes_for_long(&self) {
+    pub(super) async fn passes_for_long(&self) {
         self.passes(30).await;
         self.app
             .clock
@@ -104,26 +104,27 @@ impl Desk {
         self.passes(10).await;
     }
 
-    async fn price(&self, ltp: f64) {
+    pub(super) async fn price(&self, ltp: f64) {
         self.app.clock.advance(chrono::Duration::seconds(5));
         let monitor = &self.app.ctx.scalping.monitor;
         monitor.process_tick(OPT, "NFO", ltp).await;
         monitor.wait_idle().await;
     }
 
-    /// The orders that the broker received.
-    fn orders(&self) -> usize {
+    /// The orders that the broker received. HDFC Sky lists its orders, by
+    /// their `type`, at the path that takes them.
+    pub(super) fn orders(&self) -> usize {
         let calls = self.f.calls.lock();
-        let path = |c: &&String| c.split('?').next() == Some(self.place);
-        calls.iter().filter(path).count()
+        let sent = |c: &&String| c.split('?').next() == Some(self.place) && !c.contains("type=");
+        calls.iter().filter(sent).count()
     }
 
-    fn held(&self) -> usize {
+    pub(super) fn held(&self) -> usize {
         self.app.ctx.reconciler.held_orders().len()
     }
 
     /// The one order on the Health page is marked as not placed.
-    async fn marks(&self) -> Result<(), String> {
+    pub(super) async fn marks(&self) -> Result<(), String> {
         let reconciler = &self.app.ctx.reconciler;
         let held = reconciler.held_orders();
         assert_eq!(held.len(), 1, "on the Health page: {held:?}");
@@ -132,7 +133,7 @@ impl Desk {
     }
 
     /// The trader's mark is refused, and is told `words`.
-    async fn does_not_agree(&self, words: &[&str], case: &str) {
+    pub(super) async fn does_not_agree(&self, words: &[&str], case: &str) {
         let why = self.marks().await.expect_err(case);
         for w in words {
             assert!(why.contains(w), "{case}: {w}: {why}");
@@ -235,10 +236,10 @@ fn vortex_trade(order: &str, trade: &str) -> Value {
         "traded_at": TRADED_AT})
 }
 
-const GROWW_FNO: &str = "order/list?segment=FNO";
+pub(super) const GROWW_FNO: &str = "order/list?segment=FNO";
 
 /// Groww: 65 long and no orders. Accepts every order.
-async fn at_groww() -> Desk {
+pub(super) async fn at_groww() -> Desk {
     let f = fake().await;
     let symbols = SymbolResolver::new();
     let closed = "http://127.0.0.1:1";

@@ -1887,6 +1887,7 @@ mod tests {
             change(&mut r);
             r
         };
+        let mut wrong = Vec::new();
         for (shown, may_be) in [
             (with(|r| r.symbol.clear()), true),
             (with(|r| r.exchange.clear()), true),
@@ -1894,6 +1895,15 @@ mod tests {
             (with(|r| r.action = "UNKNOWN".into()), true),
             (with(|r| r.quantity = 0), true),
             (with(|r| r.order_id.clear()), true),
+            // Its time cannot be read, or is a date that stands for none.
+            (with(|r| r.row = json!({"timestamp": ""})), true),
+            (with(|r| r.row = json!({"timestamp": "10:00:02"})), true),
+            (
+                with(|r| r.row = json!({"timestamp": "0001-01-01 00:00:00"})),
+                true,
+            ),
+            // The broker's own word for a product, or its adapter's guess.
+            (with(|r| r.product = "MIS".into()), true),
             (with(|r| r.symbol = "NIFTY24500PE".into()), false),
             (with(|r| r.exchange = "BFO".into()), false),
             (with(|r| r.action = "SELL".into()), false),
@@ -1903,7 +1913,9 @@ mod tests {
             let rows = [shown];
             let free = |_: &str| false;
             assert_eq!(find_placed(&rows, &sent, &free, false), Found::Absent);
-            assert_eq!(may_be_placed(&rows, &sent, &free), may_be, "{case}");
+            if may_be_placed(&rows, &sent, &free) != may_be {
+                wrong.push(format!("by the trader: {case}"));
+            }
             let live = AbsenceTracker::new();
             let late = std::iter::once(LIVE_RELEASE_SECS + 60);
             let reads = (0..=i64::from(ABSENT_READS)).map(|i| i * ABSENT_SPAN_SECS);
@@ -1913,7 +1925,31 @@ mod tests {
                 let book = BookSnapshot::new(rows.to_vec(), read).with_corroboration(flat.clone());
                 verdict = live.judge("l", "7", RunMode::Live, &book, &sent).await;
             }
-            assert_eq!(verdict != Absence::NotPlaced, may_be, "{case}");
+            if (verdict != Absence::NotPlaced) != may_be {
+                wrong.push(format!("alone: {case}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Where brokers count in lots, a row counts so when its contract is not
+    /// known: 1 of it may be the order for 100. On the other exchanges it is
+    /// another quantity.
+    #[test]
+    fn a_quantity_in_lots_is_not_another_quantity() {
+        for (exchange, may_be) in [("MCX", true), ("CDS", true), ("NFO", false)] {
+            let sent = Unconfirmed {
+                exchange,
+                quantity: 100,
+                ..u(None)
+            };
+            let mut shown = row("1", "?", "BUY", 1, None, "2026-10-07 10:00:02");
+            shown.exchange.clear();
+            assert_eq!(
+                may_be_placed(&[shown], &sent, &|_| false),
+                may_be,
+                "{exchange}"
+            );
         }
     }
 
