@@ -245,6 +245,7 @@ impl RiskMonitor {
                 self.list_unanswered(&key, &leg);
             }
         }
+        self.remind(mode).await;
     }
 
     /// Open orders of a leg ended, by the trade book or else by the position

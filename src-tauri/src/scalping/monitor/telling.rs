@@ -30,11 +30,25 @@ pub(super) const PER_HIT: &[&str] = &[
     "persist",
 ];
 /// Alerts about an order the broker gave no definite answer to.
-const UNANSWERED: &[&str] = &["no_answer", "held", "ambiguous", "close_unconfirmed"];
+const UNANSWERED: &[&str] = &[
+    "no_answer",
+    "held",
+    "ambiguous",
+    "close_unconfirmed",
+    "again",
+];
 
 /// Alerts about one order, named by its key: one of the page without an
 /// answer, or one whose cancel or change was refused.
-const OF_AN_ORDER: &[&str] = &["page_order", "page_late", "page_hit", "change"];
+const OF_AN_ORDER: &[&str] = &[
+    "page_order",
+    "page_late",
+    "page_hit",
+    "page_again 0",
+    "page_again 1",
+    "page_again 2",
+    "change",
+];
 
 /// A leg's key, the reason an alert is raised once for, and its text.
 pub(super) type Alert = (String, String, String);
@@ -80,7 +94,7 @@ pub(super) fn taker(key: &str) -> &'static str {
 }
 
 /// A reason in somebody else's words, to go inside a sentence.
-fn quoted(why: &str) -> String {
+pub(super) fn quoted(why: &str) -> String {
     let why = why.trim().trim_end_matches('.');
     why.chars().take(REASON_CHARS).collect()
 }
@@ -105,6 +119,13 @@ pub(super) fn order_words(c: &ExitChild) -> String {
     }
 }
 
+/// `words` at the beginning of a sentence.
+pub(super) fn sentence(words: &str) -> String {
+    let mut chars = words.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
+}
+
 pub(super) fn late(c: &ExitChild, now: DateTime<Utc>) -> bool {
     (now - c.placed_at).num_milliseconds() >= LATE_MS
 }
@@ -123,7 +144,7 @@ impl Inner {
         self.alerted.len() < before
     }
 
-    fn raised(&self, key: &str, reason: &str) -> bool {
+    pub(super) fn raised(&self, key: &str, reason: &str) -> bool {
         self.alerted.contains(&format!("{}|{}", key, reason))
     }
 
@@ -308,7 +329,7 @@ fn mode_of(key: &str) -> &str {
 
 /// What the trader can do about an order without an answer while the order
 /// book cannot be read.
-fn without_a_book(key: &str) -> &'static str {
+pub(super) fn without_a_book(key: &str) -> &'static str {
     if key.starts_with(MODE_LIVE) {
         "The order book cannot be read. Check the order in your broker's app. If it is not there and you still hold the position, close the position there."
     } else {

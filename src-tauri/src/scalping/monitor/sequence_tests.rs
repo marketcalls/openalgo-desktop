@@ -464,11 +464,6 @@ impl Play {
 
     /// The Close of a long (`RiskMonitor::close`).
     fn closes(&mut self, fate: Fate) {
-        let unanswered = |c: &ExitChild| c.by != SentBy::Entry || c.signed(1) < 0;
-        if self.lost(unanswered) {
-            self.note(|| "Close refused, an answer is missing".into());
-            return;
-        }
         let pos = self.reads();
         let (now, blind) = (self.now(), self.inner.is_blind(MODE_LIVE));
         let Ok(net) = held(&self.leg, self.record(), pos, (blind, now)) else {

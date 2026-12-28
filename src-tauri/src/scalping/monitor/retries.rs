@@ -24,6 +24,15 @@ pub(super) struct Tries {
     at: DateTime<Utc>,
     /// Exit orders refused in a row.
     refused: u32,
+    /// Why the last one did not get through, until one does.
+    problem: Option<String>,
+}
+
+impl Tries {
+    /// The last try was the stop `gen`'s, and not long ago.
+    fn of_this_hit(&self, gen: Gen, now: DateTime<Utc>) -> bool {
+        self.gen == gen && elapsed_ms(now, Some(&self.at)) < NEW_HIT_MS
+    }
 }
 
 /// The wait after a try, once `refused` orders in a row were refused.
@@ -45,15 +54,39 @@ impl Inner {
     /// A try begins. A changed stop, or a hit long after the last one, may
     /// tell the trader again what was told before.
     pub(super) fn begin_try(&mut self, key: &str, gen: Gen, now: DateTime<Utc>) {
-        let same_hit = |t: &&Tries| t.gen == gen && elapsed_ms(now, Some(&t.at)) < NEW_HIT_MS;
-        let refused = self.tries.get(key).filter(same_hit).map(|t| t.refused);
-        if refused.is_none() {
+        let last = self.tries.remove(key).filter(|t| t.of_this_hit(gen, now));
+        if last.is_none() {
             self.forget_told(key, PER_HIT);
         }
-        let refused = refused.unwrap_or(0);
-        let at = now;
-        self.tries
-            .insert(key.to_string(), Tries { gen, at, refused });
+        let (refused, problem) = last.map_or((0, None), |t| (t.refused, t.problem));
+        let tries = Tries {
+            gen,
+            at: now,
+            refused,
+            problem,
+        };
+        self.tries.insert(key.to_string(), tries);
+    }
+
+    /// The last try of the stop did not get through: `what` happened.
+    pub(super) fn note_problem(&mut self, key: &str, what: &str) {
+        if let Some(t) = self.tries.get_mut(key) {
+            t.problem = Some(what.to_string());
+        }
+    }
+
+    /// The last try of the stop went out. An order may be refused in the
+    /// order book yet, as the ones before it were.
+    pub(super) fn exit_sent(&mut self, key: &str) {
+        if let Some(t) = self.tries.get_mut(key).filter(|t| t.refused == 0) {
+            t.problem = None;
+        }
+    }
+
+    /// Why the last try of the stop `gen` did not get through.
+    pub(super) fn problem(&self, key: &str, gen: Gen, now: DateTime<Utc>) -> Option<&str> {
+        let last = self.tries.get(key).filter(|t| t.of_this_hit(gen, now))?;
+        last.problem.as_deref()
     }
 
     /// An exit order of the leg was refused, at once or later in the order
@@ -69,6 +102,7 @@ impl Inner {
     pub(super) fn exit_filled(&mut self, key: &str) {
         if let Some(t) = self.tries.get_mut(key) {
             t.refused = 0;
+            t.problem = None;
         }
         self.forget_told(key, PER_HIT);
     }

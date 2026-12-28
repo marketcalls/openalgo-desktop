@@ -105,6 +105,7 @@ mod sending;
 #[cfg(test)]
 mod sequence_tests;
 mod telling;
+mod unfinished;
 mod watch;
 mod writes;
 

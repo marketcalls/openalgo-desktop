@@ -339,6 +339,9 @@ impl RiskMonitor {
             "" => what,
             why => format!("{}: {}", what, why),
         };
+        if now.by == SentBy::Stop {
+            self.inner.lock().note_problem(p.key, &what);
+        }
         let cause = format!("{} {}", row.status, row.reason);
         self.tell_not_closed(p.key, now.by, &cause, &what);
     }
@@ -451,6 +454,7 @@ impl RiskMonitor {
         }
         self.tell_unanswered();
         self.settle_all(mode, folded).await;
+        self.remind(mode).await;
         // This destination's keys only: the other's pass keeps its own.
         let scope = format!("{}:", mode_word(mode));
         self.absence.retain_scope(&scope, &live);

@@ -141,6 +141,7 @@ impl RiskMonitor {
                 orders,
                 unconfirmed,
             } => {
+                self.inner.lock().exit_sent(&key);
                 tracing::info!(
                     "Scalping {} exit for {} sent in {} order(s) near {:.2} ({} unconfirmed); the stop stays until the position is flat",
                     why,
@@ -158,6 +159,7 @@ impl RiskMonitor {
                 );
             }
             ExitOutcome::Refused(msg) => {
+                self.inner.lock().note_problem(&key, msg);
                 tracing::warn!(
                     "Scalping {} exit for {} was refused and the position is still open; it stays protected and will be retried: {}",
                     why,
@@ -448,7 +450,7 @@ impl RiskMonitor {
         }
         let (pos, flat) = read.map_err(|why| {
             self.tell_book_unread(key, &why);
-            ExitOutcome::Refused(why)
+            ExitOutcome::Refused(format!("the position book could not be read: {}", why))
         })?;
         // This stop's own orders closed it, or zero has to last.
         let own = known.is_some_and(|a| a.closed_for(gen));
@@ -489,6 +491,9 @@ impl RiskMonitor {
             anew: exit.anew,
         };
         let sent = self.send_exit(&sending, &exit.parts).await;
+        if matches!(sent.halt, None | Some(Halt::Overtaken)) && !sent.parts.is_empty() {
+            self.tell_had_fired(claim.key(), gen, sl, &sent);
+        }
         self.stop_outcome(claim.key(), sl, sent)
     }
 
@@ -518,7 +523,7 @@ impl RiskMonitor {
                     )
                 };
                 self.tell_not_closed(key, SentBy::Stop, why, &what);
-                ExitOutcome::Refused(why.clone())
+                ExitOutcome::Refused(what)
             }
             Some(Halt::StopGone) if first => ExitOutcome::Stale,
             Some(Halt::StopGone) => {

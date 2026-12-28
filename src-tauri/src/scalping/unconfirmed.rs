@@ -54,11 +54,32 @@ pub const ORDERS_UNREAD: &str =
     "The scalping orders could not be read just now, so nothing was sent. Try again in a moment.";
 
 /// What a repeat is told while an order for the contract is unconfirmed.
-pub fn repeat_refusal(symbol: &str) -> String {
+pub fn repeat_refusal(leg: &ExitLeg) -> String {
     format!(
-        "An earlier order for {} was not confirmed by the broker, so nothing more is sent for it until the order book settles it. Check the order book.",
-        symbol
+        "An earlier order for {} was not confirmed by the broker and may have been placed, so nothing was sent for this one. {}",
+        leg.symbol,
+        way_out(leg, "try again")
     )
+}
+
+/// The way out of a Live order nobody has confirmed. What follows once the
+/// trader has done it comes after it.
+pub(super) const MARK_IT: &str = "Check the order book. If the order is not there, the Health page lists it after about half a minute: mark it as not placed there";
+
+/// What the trader does about an order of `leg` that was not confirmed, before
+/// they do `again` what was refused.
+pub(super) fn way_out(leg: &ExitLeg, again: &str) -> String {
+    if leg.mode == MODE_LIVE {
+        format!(
+            "{}, then {}. You can also close the position in your broker's app.",
+            MARK_IT, again
+        )
+    } else {
+        format!(
+            "OpenAlgo looks for it in the order book. In half a minute, {}.",
+            again
+        )
+    }
 }
 
 /// Refuse an order for a contract the page has an unconfirmed order for:
@@ -66,7 +87,7 @@ pub fn repeat_refusal(symbol: &str) -> String {
 pub(crate) fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
     match open_for(&ctx.sqlite, leg, None) {
         Ok(false) => None,
-        Ok(true) => Some(Reply::error(409, repeat_refusal(&leg.symbol))),
+        Ok(true) => Some(Reply::error(409, repeat_refusal(leg))),
         Err(e) => {
             tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
             Some(Reply::error(500, ORDERS_UNREAD))
@@ -524,10 +545,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_repeat_says_the_way_out_of_its_destination() {
+        for (mode, words) in [
+            (MODE_LIVE, ["Health page", "then press Close again"]),
+            (MODE_ANALYZE, ["OpenAlgo looks for it", "press Close again"]),
+        ] {
+            let leg = ExitLeg {
+                symbol: "NIFTY".into(),
+                exchange: "NFO".into(),
+                product: "MIS".into(),
+                mode: mode.into(),
+                owner: Default::default(),
+            };
+            let said = way_out(&leg, "press Close again");
+            assert!(words.iter().all(|w| said.contains(w)), "{mode}: {said}");
+            assert!(repeat_refusal(&leg).contains("NIFTY"));
+        }
+    }
+
+    #[test]
     fn the_table_is_created_twice_without_harm() {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         migrate(&c).unwrap();
-        assert!(repeat_refusal("NIFTY").contains("NIFTY"));
     }
 }

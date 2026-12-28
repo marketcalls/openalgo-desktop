@@ -10,14 +10,14 @@
 use super::blind::may_have_filled;
 use super::exits::protected_side;
 use super::sending::{Halt, Sending, Sent};
-use super::telling::Alert;
+use super::telling::{order_words, sentence, taker, Alert};
 use super::{
     chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState, Due,
     ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
     POSITION_REREADS, POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
-use crate::scalping::unconfirmed::{mode_word, repeat_refusal, ORDERS_UNREAD};
+use crate::scalping::unconfirmed::{mode_word, repeat_refusal, way_out, ORDERS_UNREAD};
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::Corroboration;
 use crate::strategy::dispatch::{Book, RunMode};
@@ -177,7 +177,7 @@ impl Inner {
         now: DateTime<Utc>,
     ) -> Option<Alert> {
         let a = &self.attempts.get(key)?.attempt;
-        let (_, close) = a.unconfirmed(Some(SentBy::Close))?;
+        let close = a.close_in_doubt()?;
         let answered = !self.inflight.contains_key(key);
         if !answered && (now - close.placed_at).num_milliseconds() < ANSWER_WAIT_MS {
             return None;
@@ -364,10 +364,11 @@ impl RiskMonitor {
         closed
     }
 
-    /// Takes the leg for a Close, unless someone is sending for it, or an
-    /// order of it has no definite answer and may be at the broker. From a
+    /// Takes the leg for a Close, unless someone is sending for it. From a
     /// stop that has sent nothing yet it is taken over: that one still reads
-    /// the position book, for as long as the broker takes.
+    /// the position book, for as long as the broker takes. An order without
+    /// a definite answer does not refuse the Close: it takes its own part off
+    /// (`due`), and the trader is told of that part.
     fn claim_close(self: &Arc<Self>, leg: &ExitLeg) -> Result<Claim, NotClosed> {
         let key = leg.key();
         let mut inner = self.inner.lock();
@@ -387,14 +388,6 @@ impl RiskMonitor {
         }
         if inner.broken.contains(&key) {
             return refused(409, unreadable_orders(leg));
-        }
-        let unanswered = |a: &ExitAttempt| a.unconfirmed(None).is_some();
-        if inner
-            .attempts
-            .get(&key)
-            .is_some_and(|e| unanswered(&e.attempt))
-        {
-            return refused(409, repeat_refusal(&leg.symbol));
         }
         Ok(Claim::take(self, &mut inner, &key, SentBy::Close))
     }
@@ -457,7 +450,12 @@ impl RiskMonitor {
             }
             Due::Flat => return Err(NotClosed::Flat(nothing_open(leg))),
         };
-        let quantity = ask.map_or(quantity, |ask| quantity.min(ask.quantity));
+        // What the trader may take for closed, and is not: an order nobody
+        // confirmed holds it back.
+        let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
+        let quantity = quantity.min(wanted);
+        let in_doubt = known.as_ref().filter(|_| !anew);
+        let in_doubt = in_doubt.and_then(|a| left_in_doubt(leg, a, net, wanted - quantity));
         let parts = self.close_parts(leg, quantity)?;
         let stop = self.inner.lock().states.get(&leg.key()).map(|l| l.gen);
         let sending = Sending {
@@ -478,6 +476,7 @@ impl RiskMonitor {
         if ask.is_none() {
             sent.unshown = unshown.abs();
         }
+        sent.in_doubt = in_doubt;
         self.ask_for_a_pass();
         Ok(sent)
     }
@@ -517,15 +516,11 @@ impl RiskMonitor {
         ))
     }
 
-    /// An order of the page the broker did not confirm may be the same sale
-    /// as the Close of `net`, when it is on the same side. One that adds to
-    /// the position cannot, and does not hold the Close back. (Orders of
-    /// earlier versions are in the store.)
+    /// An order of the page that an earlier version recorded, and the broker
+    /// did not confirm, may be the same sale as the Close of `net`, when it is
+    /// on the same side. It is not in the leg's record, so it holds back all
+    /// of the Close.
     async fn none_in_doubt(&self, leg: &ExitLeg, net: i64) -> Result<(), NotClosed> {
-        let the_same = |c: &ExitChild| c.by == SentBy::Entry && c.signed(net) < 0;
-        if self.lost_an_answer(leg, the_same) {
-            return refused(409, repeat_refusal(&leg.symbol));
-        }
         let action = if net > 0 { "SELL" } else { "BUY" };
         let (store, asked) = (self.store.clone(), leg.clone());
         let read = tokio::task::spawn_blocking(move || store.order_in_doubt(&asked, action)).await;
@@ -534,7 +529,7 @@ impl RiskMonitor {
             .and_then(|r| r.map_err(|e| e.to_string()))
         {
             Ok(false) => Ok(()),
-            Ok(true) => refused(409, repeat_refusal(&leg.symbol)),
+            Ok(true) => refused(409, repeat_refusal(leg)),
             Err(e) => {
                 tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
                 refused(500, ORDERS_UNREAD)
@@ -637,6 +632,22 @@ fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
     )
 }
 
+/// What is said of the part of a Close of the position of `net` that was held
+/// back (`held_back`) for orders of `a` nobody has confirmed; none when no
+/// such order holds it.
+fn left_in_doubt(leg: &ExitLeg, a: &ExitAttempt, net: i64, held_back: i64) -> Option<String> {
+    let in_doubt = || {
+        let taking = a.taking(net.signum());
+        taking.filter(|c| c.state == ChildState::Unconfirmed)
+    };
+    let first = in_doubt().next().filter(|_| held_back > 0)?;
+    let quantity: i64 = in_doubt().map(ExitChild::open_qty).sum();
+    Some(format!(
+        "{} more may be closed by {}, which {} has not confirmed, so that part was not sent again. {}",
+        quantity.min(held_back), order_words(first), taker(&leg.key()), way_out(leg, "press Close again")
+    ))
+}
+
 fn nothing_open(leg: &ExitLeg) -> String {
     format!(
         "No position in {} is open any more, so nothing was sent.",
@@ -666,6 +677,13 @@ fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) 
     }
     if let Some(c) = open.first().filter(|_| blind) {
         return may_have_filled(leg, c);
+    }
+    let unconfirmed = |c: &&&ExitChild| c.state == ChildState::Unconfirmed;
+    if let Some(c) = open.iter().find(unconfirmed) {
+        return format!(
+            "{} was not confirmed by {} and may have closed this position. Nothing was sent for this Close. {}",
+            sentence(&order_words(c)), taker(&leg.key()), way_out(leg, "press Close again")
+        );
     }
     format!(
         "An exit for {} is already placed and not filled yet. Nothing was sent for this Close. Check the order book.",

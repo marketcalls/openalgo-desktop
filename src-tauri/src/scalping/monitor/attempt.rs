@@ -522,11 +522,10 @@ impl ExitAttempt {
         self.taking(side).next().is_none() && self.had_time(read_at)
     }
 
-    /// Some exit of `by` (of anyone: `None`) without a definite answer.
-    pub(super) fn unconfirmed(&self, by: Option<SentBy>) -> Option<(usize, &ExitChild)> {
-        let open = |c: &ExitChild| c.state == ChildState::Unconfirmed && c.by != SentBy::Entry;
-        let mut each = self.children.iter().enumerate();
-        each.find(|(_, c)| open(c) && by.is_none_or(|by| c.by == by))
+    /// The first Close without a definite answer.
+    pub(super) fn close_in_doubt(&self) -> Option<&ExitChild> {
+        let mut orders = self.children.iter();
+        orders.find(|c| c.state == ChildState::Unconfirmed && c.by == SentBy::Close)
     }
 
     /// Notes at `now` what became of the orders since `before`: once one was
