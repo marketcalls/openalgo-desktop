@@ -88,7 +88,13 @@ fn net_before(o: &OrderRow, session_start: DateTime<Utc>) -> Option<i64> {
     }
 }
 
-pub(super) fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
+/// Whether an order was sent before today's session. A day order has ended by
+/// then, also when its end was never reported.
+pub(super) fn of_earlier_session(o: &OrderRow, session_start: DateTime<Utc>) -> bool {
+    placed_at(o).is_some_and(|t| t < session_start)
+}
+
+fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
     for f in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
         if let Ok(n) = NaiveDateTime::parse_from_str(&o.placed_at, f) {
             return Some(n.and_utc());

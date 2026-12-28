@@ -145,6 +145,13 @@ Entry and exit: `leg_entry_placed`, `leg_entry_filled`, `leg_entry_rejected`,
 `leg_exit_placed`, `leg_exit_filled`, `leg_exit_rejected`, `leg_close_manual`,
 `leg_expiry_fallback`, `order_ack_unrecorded`
 
+In the desktop, `leg_entry_filled` is also written, at `warn`, when an entry did
+something the trader does not expect: more of it filled after its position was
+closed, or while that position was being closed, so that something is open
+again; or the broker never reported the end of an entry sent on an earlier day,
+and a stop no longer waits for it. The message says what is held, its stop-loss
+and how to close it, or what to check at the broker.
+
 Manual close events describe a request only. `close_all_manual` reads `Operator
 requested closure of all held legs`, and `leg_close_manual` reads `Operator
 requested closure of leg <leg_id>`.

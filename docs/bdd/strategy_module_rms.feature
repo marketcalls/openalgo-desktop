@@ -240,6 +240,7 @@ Feature: Strategy module and risk management
   # Source: src-tauri/src/strategy/risk_adapter.rs
   # Test: src-tauri/tests/it/strategy/flip_stops/trail_to_entry.rs "a_leg_leaving_at_its_target_leaves_the_overall_stop_on_for_the_others"
   # Test: src-tauri/tests/it/strategy/flip_stops/trail_to_entry.rs "a_refused_exit_brings_the_leg_back_into_trail_to_entry"
+  # Test: src-tauri/tests/it/strategy/flip_stops/trail_to_entry.rs "a_leg_refused_at_its_target_has_its_stop_at_entry_for_the_next_price"
   @FR-RMS-20
   Scenario Outline: Trail to entry beside a leg that is leaving
     Given "trail to entry" switched on and an overall stop loss
@@ -345,6 +346,16 @@ Feature: Strategy module and risk management
       | ends                  | held    | next                                              |
       | is cancelled          | nothing | no further exit is sent                           |
       | fills the other 6 too | 6       | the trader is told, and the next exit is for 6    |
+
+  # Source: src-tauri/src/strategy/order_events.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "what_fills_while_the_first_part_is_closed_is_told_to_the_trader"
+  # Test: src/pages/strategy/Detail.test.tsx "offers Close leg when"
+  @FR-RMS-25
+  Scenario: An entry fills on while its first part is being closed
+    Given an entry for 10 that filled 4, and an exit for those 4 at the broker
+    When the entry fills the other 6 and then the exit fills
+    Then the leg holds 6 and the trader is told so
+    And "Close leg" can be used again
 
   # Source: src-tauri/src/strategy/engine/exits.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_engine.rs "an_exit_uses_the_symbol_the_run_holds_not_a_re_resolved_one"
@@ -532,6 +543,28 @@ Feature: Strategy module and risk management
     And after the restart the filled part was closed
     Then the run stays open until the entry has filled or ended
     And a stop cancels the rest of the entry
+
+  # Source: src-tauri/src/strategy/engine/exits.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "a_stop_on_a_later_day_does_not_wait_for_an_entry_of_the_day_before"
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "a_stop_on_a_later_day_closes_what_the_broker_says_was_filled"
+  @FR-RMS-36
+  Scenario Outline: A stop finds an entry of the day before that never ended
+    Given a run that waits for the rest of an entry sent the day before
+    When the run is stopped and the broker <answer>
+    Then <result>
+
+    Examples:
+      | answer                         | result                                               |
+      | has no word of that order      | the run ends, and the trader is told what is unknown |
+      | says that more of it filled    | an exit is sent for what is held                     |
+
+  # Source: src-tauri/src/strategy/recovery.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "an_exit_that_had_filled_in_full_does_not_leave_the_run_unwatched"
+  @FR-RMS-36
+  Scenario: An exit had filled in full when the app closed
+    Given the broker had reported an exit as filled in full and not yet as ended
+    When the app starts again
+    Then the leg is closed and the other legs keep their stops
 
   # Source: src-tauri/src/strategy/recovery.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_recovery.rs "a_durable_pending_stop_is_recovered_with_its_reason"

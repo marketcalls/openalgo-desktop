@@ -27,6 +27,15 @@ impl LegState {
         std::iter::once(self).chain(self.superseded.as_deref())
     }
 
+    /// The side that is this position, to change it.
+    pub(super) fn side_mut(&mut self, position_ref: Option<&str>) -> Option<&mut LegState> {
+        if self.position_ref.as_deref() == position_ref {
+            return Some(self);
+        }
+        let old = self.superseded.as_deref_mut()?;
+        (old.position_ref.as_deref() == position_ref).then_some(old)
+    }
+
     /// This position takes the leg over from `previous`: one that is still
     /// open is kept as the old side, and the leg's realized P&L is carried
     /// forward.
@@ -64,6 +73,7 @@ impl LegState {
         let token = super::new_position_ref();
         self.exit_kind = Some(kind.to_string());
         self.exit_claim_token = Some(token.clone());
+        self.exit_decided = false;
         ExitClaim {
             leg: self.clone(),
             claim_token: token,
@@ -183,6 +193,30 @@ impl StateRegistry {
                 leg.settle_flip();
             }
         });
+    }
+
+    /// The rest of an entry that filled in part will not fill any more, though
+    /// its end was never reported: this position waits for it no longer.
+    /// False when it did not wait.
+    pub(crate) fn stop_waiting_for_entry(
+        &self,
+        run_id: i64,
+        leg_id: i64,
+        position_ref: Option<&str>,
+    ) -> bool {
+        self.with_run(run_id, |run| {
+            let Some(leg) = run.leg_mut(leg_id) else {
+                return false;
+            };
+            let waits = |s: &&mut LegState| s.entry_fills_on();
+            let Some(side) = leg.side_mut(position_ref).filter(waits) else {
+                return false;
+            };
+            side.entry_status = "complete".into();
+            leg.settle_flip();
+            true
+        })
+        .unwrap_or(false)
     }
 
     /// An entry the broker had ended fills after all (`fold`), when the leg

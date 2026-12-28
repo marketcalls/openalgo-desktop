@@ -413,11 +413,14 @@ Load-bearing orderings, kept from the web:
   answering ok.
 - **Trail-to-entry fires only on a stop-driven exit**, never on a manual
   close. It moves the old side of a flip too, and leaves out every position
-  that is leaving: one whose exit is under way, or whose last price is at its
-  stop or target. Moving its stop would protect nothing and would switch off
-  the overall stop for what stays. If that exit is refused or ends short, the
-  stop is moved then, before the next price is judged (`entry_stop_due`, kept
-  in the checkpoint), and the event says so. The web moves such a leg.
+  that is leaving: one whose exit is decided or under way, or whose last price
+  is at its stop or target. Moving its stop would protect nothing and would
+  switch off the overall stop for what stays. If it is still held when no exit
+  is under way and a price comes that is not at its stop or target, the stop
+  is moved before that price is judged (`entry_stop_due`, kept in the
+  checkpoint), and the event says so. It then moves even if the price has
+  passed the entry meanwhile, and that price closes the position, as if the
+  stop had moved when it was asked for. The web moves such a leg at once.
 - **A close that went half through says so on the page** (`engine/close_answer.rs`).
   A leg can hold both sides of a flip, and one exit can be accepted while the
   other is refused or cannot be sent yet. `/api/v1` keeps the web's words.
@@ -637,7 +640,9 @@ costs one indexed lookup on `broker_order_id`.
   broker can fill an entry it had cancelled. The leg then holds the new part
   beside what it still held, never the whole order again, on either side of a
   flip. It is open again with its own stop, its prices are read, and the trader
-  is told (`leg_entry_filled`). The entry price is the average of the whole
+  is told (`leg_entry_filled`), also when the new part filled while the exit of
+  the first was still at the broker: once that exit is through, the message
+  says what is left. The entry price is the average of the whole
   order, and the result of the closed part is counted from it too, as recovery
   counts it from the rows. The web sets the leg to the whole order, and so did
   the desktop before 1.0.16: a leg already closed was closed a second time.
@@ -676,7 +681,12 @@ leg's side is derived from its entry action.
   closed and still waits for the rest (`entry_status` `partial`): its run is
   not finished while more of it may fill, a stop cancels the rest first, and
   what fills later is held and watched, as without a restart. An entry of an
-  earlier session is not waited for: a day order has ended by then.
+  earlier session is not waited for: a day order has ended by then. A stop
+  that finds such an entry while the app stayed open past the day asks the
+  broker first; if the broker has no word of the order, the stop stops waiting
+  and the trader is told what is not known.
+- An exit that has **filled its whole quantity** counts as done, also when the
+  app closed before the broker reported its end.
 - When durable rows prove ambiguous exposure (more than two held owners on
   one leg, a working exit with no confirmed owner), the run is neither
   installed nor finalised: it stays open and reserves the strategy, with a

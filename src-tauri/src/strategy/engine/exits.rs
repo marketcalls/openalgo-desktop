@@ -6,9 +6,10 @@ use super::{ev, StrategyModule, UNFILLED_EXIT};
 use crate::strategy::dispatch::{
     build_order, exit_action, DispatchResult, OrderPayload, RunMode, EXIT_PRICETYPE,
 };
+use crate::strategy::reconcile::of_earlier_session;
 use crate::strategy::risk_adapter;
 use crate::strategy::state::{ClaimId, ExitClaim, ExitScope, LegState};
-use crate::strategy::store::{NewOrder, StrategyRow};
+use crate::strategy::store::{NewOrder, OrderRow, StrategyRow};
 use serde_json::{json, Value};
 
 /// One position an exit is placed for: a live leg, or a flip's outgoing
@@ -85,9 +86,11 @@ fn way_out(old: &LegState, alone: bool) -> String {
     )
 }
 
-/// What a trader reads of a position of `leg` that filled on after it was
-/// closed: the stop that is watched for it, and how to close it again.
-pub(crate) fn open_again(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
+/// The side of `leg` that is this position, and how to close it.
+fn side_and_way_out<'a>(
+    leg: &'a LegState,
+    position_ref: Option<&str>,
+) -> Option<(&'a LegState, String)> {
     let of = |s: &&LegState| s.position_ref.as_deref() == position_ref;
     let side = leg.sides().find(of)?;
     let way_out = if leg.sides().any(|s| !of(&s) && s.status == "open") {
@@ -98,7 +101,23 @@ pub(crate) fn open_again(leg: &LegState, position_ref: Option<&str>) -> Option<S
     } else {
         "Use Close leg to close it.".to_string()
     };
+    Some((side, way_out))
+}
+
+/// What a trader reads of a position of `leg` that filled on after it was
+/// closed: the stop that is watched for it, and how to close it again.
+pub(crate) fn open_again(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
+    let (side, way_out) = side_and_way_out(leg, position_ref)?;
     Some(format!("{} {}", watched_by(side), way_out))
+}
+
+/// What a trader reads of a position of `leg` that filled on while its exit
+/// was at the broker: what is left of it. `None` when nothing is, or when it
+/// is being closed already.
+pub(crate) fn left_open(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
+    let (side, way_out) = side_and_way_out(leg, position_ref)?;
+    let left = side.status == "open" && side.qty > 0 && !side.exit_in_flight();
+    left.then(|| format!("{} {}", still_open(side), way_out))
 }
 
 impl StrategyModule {
@@ -450,8 +469,33 @@ impl StrategyModule {
             let status = self.order_status_for_run(run_id, mode, &bid).await;
             if status.ok {
                 self.apply_order_snapshot(&bid, &status.order).await;
+            } else if of_earlier_session(row, self.session_start()) {
+                self.stop_waiting_for(row, &bid).await;
             }
         }
+    }
+
+    /// An entry of an earlier session that had filled in part, and of which
+    /// the broker has no word any more: its day is over, so the stop does not
+    /// wait for the rest, as recovery does not. Whether more of it filled is
+    /// not known, and the trader is told that, once.
+    async fn stop_waiting_for(&self, row: &OrderRow, broker_order_id: &str) {
+        let position = row.position_ref.as_deref();
+        let state = &self.state;
+        if !state.stop_waiting_for_entry(row.run_id, row.leg_id, position) {
+            return;
+        }
+        let message = format!(
+            "The end of order {} ({} {} {}, leg {}) was never reported: {} of {} had filled when OpenAlgo last heard of it. It was sent on an earlier day, so OpenAlgo does not wait for the rest. If more of it did fill, OpenAlgo does not watch that: check your positions at your broker.",
+            broker_order_id,
+            row.action,
+            row.qty,
+            row.symbol,
+            row.leg_id,
+            row.filled_qty.unwrap_or(0),
+            row.qty
+        );
+        self.tell_of_entry(row, broker_order_id, message).await;
     }
 
     /// Fold one broker fact for each accepted exit still awaiting a frame.

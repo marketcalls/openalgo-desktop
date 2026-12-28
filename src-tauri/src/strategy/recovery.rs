@@ -26,7 +26,7 @@
 //! `recovery_failed` event. Malformed state with no proven exposure is
 //! finalised as `recovery_failed` so it cannot wedge startup.
 
-use super::reconcile::placed_at;
+use super::reconcile::of_earlier_session;
 use super::state::{LegState, RunState, ENTRY_FILLS_ON};
 use super::store::{OrderRow, Store};
 use super::tick_feed::Key;
@@ -490,7 +490,7 @@ fn apply_exits(
 fn fills_on(entry: &OrderRow, session_start: DateTime<Utc>) -> bool {
     (1..entry.qty).contains(&entry.filled_qty.unwrap_or(0))
         && order_is_working(&entry.status)
-        && placed_at(entry).is_none_or(|t| t >= session_start)
+        && !of_earlier_session(entry, session_start)
 }
 
 /// The rebuilt leg's status, entry status and quantity: open with what is
@@ -517,6 +517,14 @@ fn rebuilt_status(
     }
 }
 
+/// Whether an exit still works. One that has filled all it asked for has
+/// nothing left to do, also when OpenAlgo was closed before the broker
+/// reported its end; without a filled entry behind it, that is not clear.
+fn still_closes(exit: &OrderRow, entry_filled: bool) -> bool {
+    let filled = exit.qty > 0 && exit.filled_qty.unwrap_or(0) >= exit.qty;
+    order_is_working(&exit.status) && !(entry_filled && filled)
+}
+
 fn rebuild_position(
     leg_id: i64,
     position_ref: Option<String>,
@@ -534,9 +542,10 @@ fn rebuild_position(
     // The decisive entry: the latest one (rows are in placement order).
     let entry = entries[entries.len() - 1];
     let exits: Vec<&&OrderRow> = group.iter().filter(|o| o.kind != "entry").collect();
+    let (entry_filled, entry_qty, entry_avg) = entry_fill(entry, cp);
     let working: Vec<&&&OrderRow> = exits
         .iter()
-        .filter(|o| order_is_working(&o.status))
+        .filter(|o| still_closes(o, entry_filled))
         .collect();
     if working.len() > 1 {
         return Err(RecoveryError::Managed(format!(
@@ -545,7 +554,6 @@ fn rebuild_position(
         )));
     }
     let position = position_from_action(&entry.action)?;
-    let (entry_filled, entry_qty, entry_avg) = entry_fill(entry, cp);
     let opened = if entry_filled { entry_qty } else { 0 };
     let (remaining, realized, priced, last_exit_avg) =
         apply_exits(&exits, &position, entry_avg, opened);
@@ -607,6 +615,7 @@ fn rebuild_position(
         highest_price: cp["highest_price"].as_f64(),
         lowest_price: cp["lowest_price"].as_f64(),
         entry_stop_due: cp["entry_stop_due"].as_i64(),
+        exit_decided: false,
         superseded: None,
     };
     Ok(Recovered {

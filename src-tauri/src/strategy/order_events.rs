@@ -21,7 +21,7 @@
 //! carries the broker id. Such frames are held in a bounded stash (512 ids,
 //! 16 frames each, 120 s) and replayed the moment the row is bound.
 
-use super::engine::{open_again, FillOpts, FillOutcome};
+use super::engine::{left_open, open_again, FillOpts, FillOutcome};
 use super::state::{ClaimId, LegState, RunState};
 use super::store::{frame_changes, OrderFactFold, OrderRow, RunRow, StrategyRow};
 use super::StrategyModule;
@@ -479,9 +479,14 @@ impl StrategyModule {
                     .await;
             }
             let opened = matches!(outcome, FillOutcome::Applied { opened: true, .. });
+            let applied = matches!(outcome, FillOutcome::Applied { .. });
             self.after_fill(row.run_id, is_entry, outcome).await;
             if opened {
                 self.follow_opened_leg(row, order_id, fold).await;
+            }
+            let all = fold.status == "complete" && fold.cumulative_filled_qty >= row.qty;
+            if applied && !is_entry && all {
+                self.report_left_open(row, order_id).await;
             }
         }
         if fold.fill_delta > 0 && price.is_none() {
@@ -658,9 +663,7 @@ impl StrategyModule {
     async fn report_refilled_leg(&self, row: &OrderRow, order_id: &str, fold: &OrderFactFold) {
         let position = row.position_ref.as_deref();
         let of_leg = |run: &mut RunState| open_again(run.leg(row.leg_id)?, position);
-        let held = self.state.with_run(row.run_id, of_leg).flatten();
-        let (Some(held), Some((run, strategy))) = (held, self.run_and_strategy(row.run_id).await)
-        else {
+        let Some(held) = self.state.with_run(row.run_id, of_leg).flatten() else {
             return;
         };
         let rest = if fold.terminal() {
@@ -668,14 +671,42 @@ impl StrategyModule {
         } else {
             " The rest of that entry may still fill and is then added to it."
         };
+        let message = format!(
+            "{} {} {} of an entry of leg {} filled after that position was closed, so it is open again. {}{}",
+            row.action, fold.fill_delta, row.symbol, row.leg_id, held, rest
+        );
+        self.tell_of_entry(row, order_id, message).await;
+    }
+
+    /// This exit closed all it was sent for, and the position holds something
+    /// all the same: more of its entry filled meanwhile. Whoever closed it
+    /// does not expect that; a stop under way closes the rest by itself.
+    async fn report_left_open(&self, row: &OrderRow, order_id: &str) {
+        let position = row.position_ref.as_deref();
+        let of_leg = |run: &mut RunState| {
+            let leg = run.leg(row.leg_id).filter(|_| !run.stopping)?;
+            left_open(leg, position)
+        };
+        let Some(left) = self.state.with_run(row.run_id, of_leg).flatten() else {
+            return;
+        };
+        let message = format!(
+            "The exit of leg {} went through, but more of its entry had filled meanwhile. {}",
+            row.leg_id, left
+        );
+        self.tell_of_entry(row, order_id, message).await;
+    }
+
+    /// What an entry filled that the trader does not expect, about `row`.
+    pub(super) async fn tell_of_entry(&self, row: &OrderRow, order_id: &str, message: String) {
+        let Some((run, strategy)) = self.run_and_strategy(row.run_id).await else {
+            return;
+        };
         self.emit(
             run.strategy_id,
             &strategy.user_id,
             "leg_entry_filled",
-            &format!(
-                "{} {} {} of an entry of leg {} filled after that position was closed, so it is open again. {}{}",
-                row.action, fold.fill_delta, row.symbol, row.leg_id, held, rest
-            ),
+            &message,
             super::store::EventFields {
                 run_id: Some(row.run_id),
                 leg_id: Some(row.leg_id),

@@ -71,6 +71,7 @@ fn judge_position(
         kind,
         position_ref: leg.position_ref.clone(),
     });
+    leg.exit_decided = true;
     events.push(Event::about(
         if reason == BreachReason::Stop {
             "leg_sl_hit"
@@ -92,8 +93,9 @@ fn judge_position(
 /// judged by its own levels until it is closed, and before the leg's new
 /// position, whose exit takes the old side along: both then exit for their
 /// own reason. A stop-driven exit trails the other open legs to entry when
-/// the strategy asks, and a leg that was leaving then and is still held
-/// follows before its next price is judged.
+/// the strategy asks. A leg that was leaving then and is still held follows
+/// before this price is judged, so that it is judged with its stop at its
+/// entry.
 fn evaluate_legs(
     run: &mut RunState,
     run_id: i64,
@@ -103,7 +105,7 @@ fn evaluate_legs(
     let mut leg_exits: Vec<LegExit> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
     if trail_sl_to_entry {
-        for (asked_by, moved) in risk_adapter::trail_due_to_entry(run) {
+        for (asked_by, moved) in risk_adapter::trail_due_to_entry(run, (symbol, exchange, ltp)) {
             events.push(Event::about(
                 "trail_to_entry_activated",
                 format!(
@@ -369,6 +371,8 @@ impl StrategyModule {
             self.emit(strategy.id, &strategy.user_id, e.kind, &e.message, e.fields)
                 .await;
         }
+        let exits = decided.leg_exits.iter().chain(&decided.after_stop);
+        let exits: Vec<_> = exits.map(|x| (x.leg_id, x.position_ref.clone())).collect();
         if !decided.leg_exits.is_empty() {
             self.act_on_risk(run_id, (strategy, mode), None, decided.leg_exits)
                 .await;
@@ -381,6 +385,7 @@ impl StrategyModule {
             self.act_on_risk(run_id, (strategy, mode), None, decided.after_stop)
                 .await;
         }
+        self.state.exits_had_their_turn(run_id, &exits);
     }
 
     /// What risk decided, once the lock is released: a strategy-level

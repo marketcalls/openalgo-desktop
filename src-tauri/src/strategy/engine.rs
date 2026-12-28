@@ -42,7 +42,7 @@ use serde_json::{json, Value};
 
 mod close_answer;
 mod exits;
-pub(crate) use exits::open_again;
+pub(crate) use exits::{left_open, open_again};
 mod fills;
 pub(crate) use fills::FillOutcome;
 mod kill_switch;

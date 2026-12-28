@@ -70,6 +70,10 @@ pub struct LegState {
     /// (`risk_adapter::trail_due_to_entry`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_stop_due: Option<i64>,
+    /// Risk has decided an exit of this position, and it waits for its turn
+    /// to be sent. Not kept: a decision does not outlive the process.
+    #[serde(skip)]
+    pub exit_decided: bool,
     /// The old side of a signal flip while it is still held, as the leg was
     /// (`flip`).
     pub superseded: Option<Box<LegState>>,
@@ -172,6 +176,7 @@ pub fn new_leg_state(spec: &LegSpec) -> Result<LegState, String> {
         highest_price: None,
         lowest_price: None,
         entry_stop_due: None,
+        exit_decided: false,
         superseded: None,
     })
 }
@@ -444,6 +449,19 @@ impl StateRegistry {
             (claimed, unfilled)
         })
         .unwrap_or_default()
+    }
+
+    /// These decided exits have had their turn: one that was not sent (no
+    /// broker session, say) is no longer on its way.
+    pub(crate) fn exits_had_their_turn(&self, run_id: i64, exits: &[(i64, Option<String>)]) {
+        self.with_run(run_id, |run| {
+            for (leg_id, position_ref) in exits {
+                let leg = run.leg_mut(*leg_id);
+                if let Some(side) = leg.and_then(|l| l.side_mut(position_ref.as_deref())) {
+                    side.exit_decided = false;
+                }
+            }
+        });
     }
 
     /// Block new entries for a durably requested stop.

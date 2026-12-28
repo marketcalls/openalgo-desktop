@@ -270,6 +270,7 @@ impl StrategyModule {
                     // more of it. The leg keeps the realized result.
                     opened = old.qty <= 0;
                     apply_entry_fill(old, opts, price, ids, &mut warnings);
+                    opened &= old.qty > 0;
                     leg.realized_pnl += std::mem::take(&mut old.realized_pnl);
                 } else {
                     if let Some(w) = stale_fill(leg, leg_id, opts, is_entry) {
