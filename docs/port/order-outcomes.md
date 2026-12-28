@@ -292,7 +292,9 @@ its details, as the book shows no tag").
   How much a trade says is not its public `quantity`: see "What a trade row proves"
   below. An order that filled in part is never released automatically: its fill
   moved the position already. A trade that names no order, or a number that nobody
-  knows (5paisa and IndMoney give the exchange's), counts by its details.
+  knows (5paisa gives the exchange's, IndMoney does while its order book does not show
+  the order), counts by its details, and what it leaves out does not speak against it:
+  see "What a book leaves out" below.
 - **"Whose is it?" may have no answer.** `OrderOwner::owned_among` answers an
   error when an owner's saved orders cannot be read, and an owner may panic.
   `owners::owned` then says that it is not known, and both readers take the
@@ -343,6 +345,42 @@ and `/api/v1` and the pages keep the web's row.
 - **A trade is news** (`Corroboration::trade_seen`) when its rows can come to more
   than the owner has counted. There the public quantity stands in for a row that
   says nothing, as it is never less than what has traded.
+
+### What a book leaves out
+
+A book or a row that leaves something out is never the reason to call an order not
+placed.
+
+- **A part of a book that was not read.** IndMoney reads its trade book in three
+  calls and Groww its orders, and through them its trades, in two. The pages show
+  what was returned, as on the web. The checks read the books through
+  `Broker::orders_as_proof` and `Broker::trades_as_proof`, whose answer
+  (`Proof`, `brokers/types/proof.rs`) names the exchanges that were not returned. An
+  order of such an exchange is not judged absent (`BookSnapshot::leaves_out`), a trade
+  of it counts as seen for a release without the trader, and "Not placed" answers that
+  the book could not be read. Orders of the other exchanges are settled as usual, so an
+  account without F&O is not held up. IndMoney's position book names its unread
+  segments the same way (`get_positions_and_unread`). It is not on the wire.
+- **A detail that a row does not have.** A row speaks against an order only with a
+  symbol, an exchange or a side that is another (`matching::names_another`). An empty
+  one, or a side that is neither buy nor sell, does not, and a symbol without an exchange
+  is the broker's own word for it. An order row without a number or a quantity counts as
+  well (`matching::may_be`), but no order is ever taken for such a row: that needs all of
+  them (`matching::same_order`).
+- **A detail that the adapter fills in.** For the web's rows some adapters put a value
+  where the broker sent none: Tradejini reads a missing side as SELL, IndMoney takes a
+  trade's side from the order book and guesses an exchange from the scrip code. As proof
+  the row keeps it empty. An IndMoney trade whose order is in the order book gets that
+  order's own number, so that it is known to be another's.
+- **Under the order's own number** a row that leaves its contract or side out still
+  proves the fill (Rupeezy's short rows); one that names another does not. Without its
+  exchange its quantity may be in MCX lots, so on MCX it proves only that there was a
+  trade.
+
+"Not placed" has an answer of its own for trades that leave their contract or side out
+(`TRADE_MAY_MATCH` in `order_reconciler/held.rs`): it says so, and the ways on. The
+order is another's once the order book shows that one, or the trader waits until the
+books no longer show the trade, or manages the position at the broker.
 
 ### What "Not placed" is checked against
 
@@ -431,7 +469,7 @@ monitor (`scalping/monitor`):
   filled when the trades under its own number come to exactly its quantity by what
   each says it traded, a row listed twice counted once. A part, a row that names
   only the order's quantity, a book that is late, unreadable or empty, and one that
-  names the exchange's number (5paisa, IndMoney) prove nothing, and at Groww, Nubra,
+  names the exchange's number (5paisa) prove nothing, and at Groww, IndMoney, Nubra,
   Paytm and Sahi the trades are read through the order list that cannot be read
   then. Without that proof the position book settles only one side, when it has
   shown for 30 seconds what all orders of that side and none of the other leave
