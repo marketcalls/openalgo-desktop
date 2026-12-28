@@ -117,7 +117,7 @@ impl Runner {
             if let Found::Order(b) =
                 book.find(&unconfirmed_of(&o), &|oid: &str| owned.contains(oid))
             {
-                self.bind_unconfirmed(Some(&session), &o, b);
+                self.bind_unconfirmed(Some(&session), &o, b).await;
                 return Ok(true);
             }
         }

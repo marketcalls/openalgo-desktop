@@ -209,7 +209,7 @@ impl Runner {
                     self.absence.forget(&key);
                     self.ambiguous.lock().remove(&key);
                     book.claim(&b.order_id);
-                    self.bind_unconfirmed(book.session.as_ref(), o, b);
+                    self.bind_unconfirmed(book.session.as_ref(), o, b).await;
                 }
                 // A row from before accounts were recorded may belong to
                 // another broker's session: its absence from this book says
@@ -268,23 +268,41 @@ impl Runner {
         Ok(unresolved)
     }
 
-    pub(super) fn bind_unconfirmed(
+    /// Take the order the book shows for a row whose answer was lost: the
+    /// row, the strategy book and the run's page follow it from here.
+    pub(super) async fn bind_unconfirmed(
         &self,
         session: Option<&LiveOwner>,
         o: &store::OrderRow,
         b: &BookOrder,
     ) {
+        let found = orders::progress(&b.row, o.quantity);
+        if self.bind_row(session, o, b, found.as_ref()) {
+            self.tell_book(o, &b.order_id, found.as_ref()).await;
+            self.tell_page_of_binding(o, b, found);
+        }
+    }
+
+    /// Bind the row to its order and record what that has filled. False when
+    /// it is not bound: no longer unconfirmed, or the write failed.
+    fn bind_row(
+        &self,
+        session: Option<&LiveOwner>,
+        o: &store::OrderRow,
+        b: &BookOrder,
+        found: Option<&orders::Progress>,
+    ) -> bool {
         let now = self.clock.now();
         let conn = match self.db.conn() {
             Ok(c) => c,
             Err(e) => {
                 tracing::error!("Could not bind OpenScript order row {}: {}", o.id, e);
-                return;
+                return false;
             }
         };
         match store::bind(&conn, o.id, &b.order_id, now) {
             Ok(true) => self.adopt_found(&conn, session, o),
-            Ok(false) => return,
+            Ok(false) => return false,
             Err(e) => {
                 tracing::error!(
                     "OpenScript order row {} could not be bound to order {}: {}",
@@ -292,17 +310,26 @@ impl Runner {
                     b.order_id,
                     e
                 );
-                return;
+                return false;
             }
         }
-        let progress = orders::progress(&b.row, o.quantity);
-        if let Some(p) = &progress {
+        if let Some(p) = found {
             if let Err(e) = store::progressed(&conn, o.id, p.status, p.filled, p.average_price, now)
             {
                 tracing::warn!("Could not record the fill of order {}: {}", b.order_id, e);
             }
         }
-        drop(conn);
+        true
+    }
+
+    /// Say in the run's log that the order was found, and give the script its
+    /// frame.
+    fn tell_page_of_binding(
+        &self,
+        o: &store::OrderRow,
+        b: &BookOrder,
+        found: Option<orders::Progress>,
+    ) {
         let line = format!(
             "The unconfirmed {} {} {} was found in the order book as order {}; it is followed from here.",
             o.action, o.quantity, o.symbol, b.order_id
@@ -313,7 +340,7 @@ impl Runner {
         };
         self.write_log(&e.info, &[line]);
         if let Some(intent) = o.intent_id {
-            let (status, filled, average) = progress
+            let (status, filled, average) = found
                 .map(|p| (p.status, p.filled, p.average_price))
                 .unwrap_or(("working", 0, None));
             let frame = orders::frame(
@@ -323,7 +350,7 @@ impl Runner {
                 average,
                 Some(&b.order_id),
                 None,
-                now.timestamp_millis(),
+                self.clock.now().timestamp_millis(),
             );
             self.frame_to_page(&e, o, frame);
         }

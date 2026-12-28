@@ -5,7 +5,7 @@
 //! is, so the book keeps the two apart.
 
 use super::super::dispatch::RunMode;
-use super::{BookClose, BookFill, BookOrder, StrategyBook, NO_STRATEGY};
+use super::{fills, BookClose, BookOrder, StrategyBook, NO_STRATEGY};
 use crate::error::Result;
 use crate::events::{Event, Lane, Mode, OrderMeta, OrderUpdate, Subscriber, Topic};
 use serde_json::Value;
@@ -13,11 +13,6 @@ use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
-
-/// Statuses that can carry filled quantity worth booking. "open" and
-/// "trigger pending" are skipped: nothing has traded yet.
-const FILLABLE: &[&str] = &["complete", "filled", "partially filled", "partial"];
-const COMPLETE: &[&str] = &["complete", "filled"];
 
 /// The name a close is remembered under, whichever way it was sent.
 const CLOSE: &str = "UI Exit Position";
@@ -166,42 +161,18 @@ impl StrategyBookSubscriber {
 
     /// Book a fill against its strategy's position.
     fn book_fill(&self, u: &OrderUpdate) -> Result<()> {
-        let status = u.order_status.trim().to_ascii_lowercase().replace('_', " ");
-        if !FILLABLE.contains(&status.as_str()) {
-            return Ok(());
-        }
-        // Some brokers report a completed order without restating quantity.
-        let filled = if u.filled_quantity != 0 {
-            u.filled_quantity
-        } else {
-            u.quantity
-        };
-        if filled == 0 {
-            return Ok(());
-        }
         let Some(mode) = named_mode(&u.mode) else {
             tracing::error!(
-                "Strategy book: the fill of order {} names no known mode ({:?}) and was not booked",
+                "Strategy book: the update of order {} names no known mode ({:?}) and was not booked",
                 u.orderid,
                 u.mode
             );
             return Ok(());
         };
-        let average_price = if u.average_price != 0.0 {
-            u.average_price
-        } else {
-            u.price
+        let Some(fill) = fills::reported(u, mode) else {
+            return Ok(());
         };
-        let booked = self.book.apply_fill(&BookFill {
-            orderid: &u.orderid,
-            mode,
-            filled_quantity: filled as f64,
-            average_price,
-            action: &u.action,
-            completes_order: COMPLETE.contains(&status.as_str())
-                && filled >= u.quantity
-                && !u.fill_only,
-        })?;
+        let booked = self.book.apply_fill(&fill)?;
         if let Some(b) = booked {
             tracing::debug!(
                 "Strategy book: {} {} qty={} avg={} realizedToday={}",

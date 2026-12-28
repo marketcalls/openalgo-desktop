@@ -13,6 +13,12 @@ use std::time::{Duration, Instant};
 /// run to be written later.
 const ACK_ATTEMPTS: u32 = 3;
 
+/// Whether the destination now says more of an order than its row does.
+fn says_more(o: &store::OrderRow, now: &orders::Progress) -> bool {
+    let priced = now.average_price.is_some() && now.average_price != o.average_price;
+    now.status != o.status || now.filled != o.filled_quantity || priced
+}
+
 impl Runner {
     fn try_save(&self, ack: &Unsaved) -> crate::error::Result<()> {
         let conn = self.db.conn()?;
@@ -165,7 +171,10 @@ impl Runner {
                 continue;
             }
             if let Some(now) = orders::progress(&read.order, o.quantity) {
-                self.fold_progress(entry, &o, &oid, &now);
+                if says_more(&o, &now) {
+                    self.tell_book(&o, &oid, Some(&now)).await;
+                    self.fold_progress(entry, &o, &oid, &now);
+                }
                 if read.change_refused && now.status != "filled" {
                     self.tell_change_refused(entry, &o, &oid);
                 }
@@ -204,12 +213,6 @@ impl Runner {
         oid: &str,
         now: &orders::Progress,
     ) {
-        if now.status == o.status
-            && now.filled == o.filled_quantity
-            && (now.average_price.is_none() || now.average_price == o.average_price)
-        {
-            return;
-        }
         if let Ok(conn) = self.db.conn() {
             let _ = store::progressed(
                 &conn,

@@ -17,6 +17,7 @@ use crate::services::core::{meta, safe_request, Reply};
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_service::{place_order, sandbox_order, Route};
 use crate::state::AppState;
+use crate::strategy::book as strategy_book;
 use crate::strategy::dispatch::{
     AppGateway, Book, BookOrder, DispatchResult, OrderGateway, OrderStatusResult, RunMode,
     NO_BROKER_SESSION,
@@ -114,6 +115,9 @@ pub trait RunnerServices: Send + Sync {
     fn start_missed(&self, run_id: &str, message: String);
     /// The deployment has started: its missed start is over.
     fn started(&self, run_id: &str);
+    /// Tell the strategy book whose this order is and what it has filled, as
+    /// a run just read it. Called on the blocking pool.
+    fn tell_book(&self, _order: &strategy_book::BookOrder, _filled: &strategy_book::BookFill) {}
     /// Ask the order reconciler to read the order book now (an uncertain
     /// placement was just recorded).
     fn request_reconcile(&self) {}
@@ -386,6 +390,16 @@ impl RunnerServices for AppServices {
     fn started(&self, run_id: &str) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::services::health_service::openscript_started(&ctx, run_id);
+        }
+    }
+
+    fn tell_book(&self, order: &strategy_book::BookOrder, filled: &strategy_book::BookFill) {
+        let Some(ctx) = self.ctx.upgrade() else {
+            return;
+        };
+        if let Err(e) = ctx.strategy.book.catch_up(order, filled) {
+            let id = order.orderid;
+            tracing::error!("Strategy book: OpenScript order {id} could not be booked: {e}");
         }
     }
 
