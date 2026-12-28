@@ -267,8 +267,9 @@ impl RiskMonitor {
                 f.unresolved += 1;
                 let what = unclear(p.key, p.leg, child, n);
                 if p.mode == RunMode::Sandbox {
-                    let kind = "ambiguous".to_string();
-                    let alert = self.inner.lock().held(p.key, kind, child, &what);
+                    let told = (p.key, "ambiguous".to_string());
+                    let now = self.clock.now();
+                    let alert = self.inner.lock().held(told, child, &what, now);
                     self.raise([alert]);
                 } else if self.absence.hold(akey, akey, &u, p.book.read_at) {
                     let of = (held_kind(child.by), akey);
@@ -517,10 +518,12 @@ impl RiskMonitor {
             None => "you marked it as not placed.".to_string(),
         };
         if self.forget_order_told(key, id) {
+            self.ask_who();
             let left = {
+                let now = self.clock.now();
                 let mut inner = self.inner.lock();
                 let side = inner.side_beside(key, &order);
-                inner.left_after(key, side)
+                inner.left_after(key, side, now)
             };
             self.tell_over(key, order.by, &(how + &left));
         }

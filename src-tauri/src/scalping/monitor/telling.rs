@@ -6,7 +6,7 @@
 use super::blind::what_to_check;
 use super::closing::ANSWER_WAIT_MS;
 use super::exits::protected_side;
-use super::rest::{without_a_book, Left, TRIED_AGAIN};
+use super::rest::{without_a_book, Rest, TRIED_AGAIN};
 use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, Inner, LegExit, MonitorAlert};
 use super::{RiskMonitor, SentBy};
 use crate::events::StopNotice;
@@ -56,9 +56,9 @@ pub(super) struct Alert {
     pub(super) key: String,
     pub(super) reason: String,
     pub(super) text: String,
-    /// What the text says is left of a position for its stop or a Close, with
-    /// the side of that position (`rest`).
-    pub(super) leaves: Option<(i64, Left)>,
+    /// How the text says the position stands beside its orders, with the side
+    /// of the one they were for (`rest`).
+    pub(super) leaves: Option<(i64, Rest)>,
 }
 
 impl Alert {
@@ -71,9 +71,10 @@ impl Alert {
         }
     }
 
-    /// The text says that `left` is left of a position on `side`.
-    pub(super) fn leaves(mut self, side: i64, left: Left) -> Self {
-        self.leaves = Some((side, left));
+    /// The text says that the position, which `was` on that side, stands like
+    /// `rest`.
+    pub(super) fn leaves(mut self, was: i64, rest: Rest) -> Self {
+        self.leaves = Some((was, rest));
         self
     }
 }
@@ -155,6 +156,12 @@ pub(super) fn late(c: &ExitChild, now: DateTime<Utc>) -> bool {
     (now - c.placed_at).num_milliseconds() >= LATE_MS
 }
 
+/// The order `c` of `a` may take from the position, which is on `side`. While
+/// nobody knows the side (0), any order may.
+pub(super) fn may_take(a: &ExitAttempt, c: &ExitChild, side: i64) -> bool {
+    c.signed(side) < 0 || (side == 0 && a.net0_unknown)
+}
+
 impl Inner {
     /// Forget that alerts of these kinds were raised for the leg, so that
     /// they can be raised again. Answers whether there was one.
@@ -222,19 +229,26 @@ impl Inner {
                 subject(key, SentBy::Stop), what, named(resting()), open, them, TRIED_AGAIN
             )
         };
-        let nothing = Left::Beside(0);
-        Some(Alert::new(key, reason, message).leaves(protected_side(sl), nothing))
+        let side = protected_side(sl);
+        Some(Alert::new(key, reason, message).leaves(side, Rest::nothing(side)))
     }
 
-    /// The side of the position of a leg (1 long, -1 short): what its stop
-    /// protects, else what its orders `a` left.
+    /// The side of the position of a leg (1 long, -1 short) that its orders `a`
+    /// are for: what its stop protects, else what they left. When the position
+    /// before them is not known, the side the position book shows; 0 when that
+    /// says nothing either.
     pub(super) fn held_side(&self, key: &str, a: &ExitAttempt) -> i64 {
-        let stop = self.states.get(key);
-        stop.map_or_else(|| a.side(), |l| protected_side(&l.sl))
+        if let Some(stop) = self.states.get(key) {
+            return protected_side(&stop.sl);
+        }
+        let leg = self.attempts.get(key).filter(|_| a.net0_unknown);
+        let shown = leg.and_then(|e| self.reads.shown(&e.leg));
+        shown.map_or_else(|| a.side(), i64::signum)
     }
 
     /// The page's orders of a leg that have no definite answer, each with its
-    /// key and whether it may have closed the position, or a part of it.
+    /// key and whether it may have closed the position, or a part of it, as any
+    /// may while nobody knows what was held.
     fn page_unanswered<'a>(
         &self,
         key: &'a str,
@@ -243,7 +257,7 @@ impl Inner {
         let side = self.held_side(key, a);
         let each = a.children.iter().enumerate();
         each.filter(|(_, c)| c.by == SentBy::Entry && c.state == ChildState::Unconfirmed)
-            .map(move |(i, c)| (child_key(key, &a.id, i), c, c.signed(side) < 0))
+            .map(move |(i, c)| (child_key(key, &a.id, i), c, may_take(a, c, side)))
     }
 
     /// An order of the page is without an answer for a while. It holds back a
@@ -254,30 +268,31 @@ impl Inner {
         let blind = self.is_blind(mode_of(key));
         let mut waiting = self.page_unanswered(key, a);
         let (akey, c, takes) = waiting.find(|(_, c, takes)| late(c, now) && (*takes || blind))?;
-        let side = self.side_beside(key, c);
-        let left = self.left(key, side);
-        let the_rest = self.of_the_rest(key, side);
+        let was = self.side_beside(key, c);
+        let rest = self.rest(key, was, now);
         let what = if !takes {
             let levels = if c.levels.is_some() {
                 ", and its predefined stop-loss is not set until it is found"
             } else {
                 ""
             };
-            format!("It may have filled{}.{}", levels, the_rest)
-        } else if left.is_nothing() {
+            format!("It may have filled{}.{}", levels, rest.says())
+        } else if rest.is_nothing() && !rest.is_turned() {
             "It may have closed the position or a part of it, so no Close and no stop sends anything beside it.".to_string()
-        } else {
+        } else if rest.is_a_part() {
             format!(
                 "It may have closed {} of the position, so that part is not sent again.{}",
                 c.open_qty(),
-                the_rest
+                rest.says()
             )
+        } else {
+            format!("It may have filled.{}", rest.says())
         };
         let next = if !blind {
             "Check the order book. Wait for the next message before you close anything yourself."
                 .to_string()
         } else if takes || !key.starts_with(MODE_LIVE) {
-            without_a_book(key, left)
+            without_a_book(key, &rest)
         } else {
             "The order book cannot be read. Check the order in your broker's app.".to_string()
         };
@@ -289,7 +304,7 @@ impl Inner {
             what,
             next
         );
-        Some(Alert::new(key, format!("page_late {}", akey), message).leaves(side, left))
+        Some(Alert::new(key, format!("page_late {}", akey), message).leaves(was, rest))
     }
 
     /// What the trader is to be told of orders the broker has not answered for
@@ -306,11 +321,12 @@ impl Inner {
     /// Exit orders of the leg are without an answer for a while: told once,
     /// until all of them are answered (`RiskMonitor::tell_answered`).
     fn exit_late(&self, key: &str, a: &ExitAttempt, now: DateTime<Utc>) -> Option<Alert> {
-        let lost = |c: &&ExitChild| {
+        let lost = |(_, c): &(usize, &ExitChild)| {
             c.state == ChildState::Unconfirmed && c.by != SentBy::Entry && late(c, now)
         };
-        let first = a.children.iter().find(lost)?;
-        let n = a.children.iter().filter(lost).count();
+        let orders: Vec<_> = a.children.iter().enumerate().filter(lost).collect();
+        let (_, first) = orders.first()?;
+        let n = orders.len();
         if self.was_told(key, UNANSWERED) {
             return None;
         }
@@ -318,7 +334,29 @@ impl Inner {
             "{}: no answer from {} yet for {} {} of this exit. Check the order book. Wait for the next message before you close anything yourself.",
             subject(key, first.by), taker(key), n, if n == 1 { "order" } else { "orders" }
         );
-        Some(Alert::new(key, "no_answer", message))
+        // Which orders it is about, for the word at their end.
+        let each = orders.iter().map(|(i, _)| child_key(key, &a.id, *i));
+        let reason = format!("no_answer {}", each.collect::<Vec<_>>().join(" "));
+        Some(Alert::new(key, reason, message))
+    }
+
+    /// The exits of the leg that the trader was told have no answer, by the
+    /// names in what was raised of them; all of its exits when it names none.
+    fn told_unanswered<'a>(&self, key: &str, a: &'a ExitAttempt) -> Vec<&'a ExitChild> {
+        let told = self.alerted.iter().filter_map(|told| told.split_once('|'));
+        let reasons = told
+            .filter(|(leg, _)| *leg == key)
+            .map(|(_, reason)| reason);
+        let names: Vec<&str> = reasons.flat_map(|reason| reason.split(' ')).collect();
+        let named = |i: usize| names.contains(&child_key(key, &a.id, i).as_str());
+        let exits = || a.children.iter().enumerate();
+        let exits = || exits().filter(|(_, c)| c.by != SentBy::Entry);
+        let those: Vec<_> = exits().filter(|(i, _)| named(*i)).map(|(_, c)| c).collect();
+        if those.is_empty() {
+            exits().map(|(_, c)| c).collect()
+        } else {
+            those
+        }
     }
 
     /// What the trader is told of an exit order of `by` that was refused, or
@@ -373,26 +411,29 @@ impl Inner {
         let mut waiting = self.page_unanswered(key, a);
         let (akey, c, _) = waiting.find(|(akey, c, takes)| *takes && !on_its_way(akey, c))?;
         let side = self.held_side(key, a);
-        let message = self.reached_beside(key, e, (side, &order_words(c)));
+        let rest = self.rest(key, side, now);
+        let message = self.reached_beside(key, e, (side, &order_words(c)), &rest);
         let alert = Alert::new(key, format!("page_hit {}", akey), message);
-        Some(alert.leaves(side, self.left(key, side)))
+        Some(alert.leaves(side, rest))
     }
 
     /// The stop of a leg was reached beside its `order`, which nobody has
-    /// confirmed and which may have closed the position on `side`.
+    /// confirmed and which may have closed the position on the side it `was`;
+    /// that stands like `rest`.
     pub(super) fn reached_beside(
         &self,
         key: &str,
         e: &LegExit,
-        (side, order): (i64, &str),
+        (was, order): (i64, &str),
+        rest: &Rest,
     ) -> String {
         format!(
             "{}: the stop was reached, but {} has not confirmed {}, so that quantity is not sent again.{} {}",
             subject(key, SentBy::Stop),
             taker(key),
             order,
-            self.of_the_rest(key, side),
-            self.next_step(key, &e.leg, side)
+            rest.says(),
+            self.next_step(key, &e.leg, was, rest)
         )
     }
 }
@@ -603,6 +644,11 @@ impl RiskMonitor {
     /// position when that has changed since they were told. Asked for every
     /// second and after each pass, so also while the order book cannot be read.
     pub(super) fn tell_unanswered(&self) {
+        let is_open = |e: &LegExit| !e.attempt.ended();
+        let any_open = self.inner.lock().attempts.values().any(is_open);
+        if any_open {
+            self.ask_who();
+        }
         let now = self.clock.now();
         let late = self.inner.lock().unanswered(now);
         self.raise(late);
@@ -614,6 +660,7 @@ impl RiskMonitor {
     /// the trader was told of one, how it ended. A refusal and a closed
     /// position have messages of their own.
     pub(super) fn tell_answered(&self, key: &str) {
+        let now = self.clock.now();
         let said = {
             let mut inner = self.inner.lock();
             let Some(e) = inner.attempts.get(key) else {
@@ -624,19 +671,22 @@ impl RiskMonitor {
             if !inner.was_told(key, UNANSWERED) || self.unsettled(key, a).is_some() {
                 return;
             }
-            let by = a.exits().last().map_or(SentBy::Stop, |c| c.by);
-            let named = named(a.exits().filter(|c| c.open_qty() > 0));
-            let was_there = a.exits().any(|c| c.order_id.is_some());
-            let how = if a.working() {
+            // Another exit of the leg says nothing of those without an answer.
+            let those = inner.told_unanswered(key, a);
+            let by = those.last().map_or(SentBy::Stop, |c| c.by);
+            let filled: i64 = those.iter().map(|c| c.filled.max(0)).sum();
+            let how = if those.iter().any(|c| !c.terminal()) {
+                let open = those.iter().filter(|c| c.open_qty() > 0);
+                let named = named(open.copied());
                 Some(format!("{} has confirmed it as {}.", taker(key), named))
-            } else if a.filled() > 0 {
+            } else if filled > 0 {
                 (a.expected() != Some(0))
-                    .then(|| format!("the order was found: {} filled.", a.filled()))
-            } else if was_there {
+                    .then(|| format!("the order was found: {} filled.", filled))
+            } else if those.iter().any(|c| c.order_id.is_some()) {
                 None
             } else {
                 let side = inner.held_side(key, a);
-                let left = inner.left_after(key, side);
+                let left = inner.left_after(key, side, now);
                 Some(format!(
                     "the order without an answer was not placed.{}",
                     left
@@ -700,7 +750,8 @@ impl RiskMonitor {
                 subject(key, SentBy::Stop), order.qty
             ),
         };
-        Some(Alert::new(key, reason, message).leaves(protected_side(sl), Left::Beside(0)))
+        let side = protected_side(sl);
+        Some(Alert::new(key, reason, message).leaves(side, Rest::nothing(side)))
     }
 
     /// The stop `sl` is reached beside orders that nobody has confirmed: what
@@ -723,6 +774,7 @@ impl RiskMonitor {
     /// The same of the stop `gen`, which has just read the position book to
     /// decide its exit.
     pub(super) fn tell_reached(&self, key: &str, gen: Gen, sl: &SlState) {
+        self.ask_who();
         let now = self.clock.now();
         let alerts = {
             let inner = self.inner.lock();

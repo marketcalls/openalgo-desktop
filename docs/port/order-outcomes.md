@@ -534,15 +534,28 @@ monitor (`scalping/monitor`):
   whose answer was lost leaves 130 while the position book shows 260. Once that
   book shows 130, it says the same when the order has filled and when somebody else
   sold them and the order still can, so `free` is 0 and the stop sends nothing until
-  the order is settled. A message about such an order says what is left
-  (`Alert::leaves`, from `Inner::left`; the sentence itself is `Inner::of_the_rest`),
-  the monitor remembers the last one of each position
-  (`monitor/rest.rs`, `Word`), and when something else has been left for 10 seconds
-  the trader is told what it is now, more or less (`Inner::rest_changed`). The
+  the order is settled. A message about such an order says how the position stands
+  beside it (`Alert::leaves`, a `Rest` made by `Inner::rest`; the sentences are
+  `Rest::says`), the monitor remembers the last one of each position
+  (`monitor/rest.rs`, `Word`), and when it has been otherwise for 10 seconds
+  the trader is told how it is now (`Inner::rest_changed`). The
   position book is read for this only when it is read anyway: by the page, when the
   stop is hit, and in every pass without an order book. (1.0.15 sold what the
   position book showed: the 130 once it had caught up, and all 260 before that, with
   130 held.)
+- **How a position stands is asked in one place** (`Inner::rest`): gone only when the
+  position book shows 0; on the other side when it shows that, with the quantity and
+  that no stop protects it; not known when the position before the orders is not known
+  and no book has shown one. A position book that is only behind the fills known here
+  is not believed (`is_behind`). The side is then the one shown, and `free` is asked
+  for that side, as `due` does when it sends.
+- **A stop that cannot send is not said to protect** (`monitor/idle.rs`, `Inner::idle`):
+  no session or another account (`RiskMonitor::ask_who`, asked outside the monitor's
+  lock), a position book that no read has got for 10 seconds or that left the exchange
+  out (`Reads::is_unread`), and no prices (`Inner::streams`, or a price of the last 2
+  seconds). It decides only what is said: `exit_blocked` and `close` decide what is
+  sent. A leg whose record could not be read back has no order here, so none of these
+  sentences is made for it.
 - **What the row says of an exit** (`exit_state`, `exit_message`, the web's names)
   is read from the record and the last try (`monitor/unfinished.rs`), so a page
   opened later has it too. "Arm again" of the web is not carried over: here the stop
@@ -569,8 +582,8 @@ monitor (`scalping/monitor`):
   for theirs as there are rows. Until then it holds back what any order without an
   answer does (`free`): nothing when it adds to the position, its own quantity when it
   takes from it. What is told of an order held for the trader is made in one place
-  (`monitor/held_orders.rs`): what happened to the order, and what it leaves for the
-  stop now. A stop saved meanwhile for a position that the order covers
+  (`monitor/held_orders.rs`): what happened to the order, and how the position stands
+  beside it now. A stop saved meanwhile for a position that the order covers
   says at once that it does not fire yet. "Not placed" stays refused while such
   an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 45

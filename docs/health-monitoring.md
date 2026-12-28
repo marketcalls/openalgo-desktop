@@ -122,8 +122,11 @@ OpenScript run) stays held, a critical alert is raised once, and the order is
 listed under **Unconfirmed Orders** as "{action} {quantity} {symbol}
 ({exchange})", with the time since it was sent. A scalping order without an answer
 is listed there also while your broker's order book cannot be read. **Not placed**
-works once the book can be read again. The row of a scalping order also says what a
-stop or a Close still sends for the position beside it, as it is when you look.
+works once the book can be read again. The row of a scalping order also says how the
+position stands beside it when you look: what a stop or a Close still sends for it, that
+it is on the other side now, that the position book shows none, or why a stop sends
+nothing (no prices, not signed in to that account, or a position book that cannot be
+read).
 
 What to do:
 

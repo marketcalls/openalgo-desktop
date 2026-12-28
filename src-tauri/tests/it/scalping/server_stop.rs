@@ -56,6 +56,13 @@ impl Page {
         self.h.ctx.scalping.monitor.sync().await;
     }
 
+    /// `qty` held with its stop.
+    pub(super) async fn is_long(&self, qty: i64) {
+        quote(&self.h, 100.0);
+        self.holds(&[(OPT, qty)]);
+        self.save_stop("live").await;
+    }
+
     /// One pass of the order reconciler, `secs` later, on this order book.
     pub(super) async fn pass(&self, secs: i64, rows: &[(&str, &str, i64, &str)]) {
         self.h.clock.advance(chrono::Duration::seconds(secs));
@@ -79,9 +86,7 @@ pub(super) async fn long_65() -> Page {
 /// `qty` long with a stop at 95.
 pub(super) async fn holding(qty: i64) -> Page {
     let p = Page::open().await;
-    quote(&p.h, 100.0);
-    p.holds(&[(OPT, qty)]);
-    p.save_stop("live").await;
+    p.is_long(qty).await;
     p
 }
 

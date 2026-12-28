@@ -809,9 +809,8 @@ impl Play {
         if more > 0 && more + 1 != a.children.iter().filter(alike).count() {
             let what = unclear(&self.key, &self.leg, one, more + 1);
             let order = child_key(&self.key, &a.id, i);
-            let alert = self
-                .inner
-                .held(&self.key, format!("held {order}"), one, &what);
+            let of = (self.key.as_str(), format!("held {order}"));
+            let alert = self.inner.held(of, one, &what, self.now());
             self.hears([alert]);
             return None;
         }
@@ -860,7 +859,7 @@ impl Play {
             });
         }
         self.settles(pos);
-        let rests = self.inner.blind_rests(&self.key, net, now);
+        let rests = self.inner.blind_rests(&self.key, now);
         self.hears(rests);
     }
 

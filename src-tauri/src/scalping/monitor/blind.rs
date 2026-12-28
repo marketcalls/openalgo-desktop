@@ -17,6 +17,7 @@
 
 use super::held_orders::not_looked_for;
 use super::reconcile::exit_unconfirmed;
+use super::rest::Rest;
 use super::telling::{late, named, notice, resting_reason, subject, taker, Alert};
 use super::{
     child_key, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Inner, LegPosition,
@@ -167,14 +168,8 @@ impl Inner {
 
     /// The first order that holds a Close and the stop back because the order
     /// book has not been read for a while: told once per order, and once more
-    /// when the trader has bought again since (`resting_reason`). `net`: the
-    /// position the position book shows.
-    pub(super) fn blind_rests(
-        &self,
-        key: &str,
-        net: Option<i64>,
-        now: DateTime<Utc>,
-    ) -> Option<Alert> {
+    /// when the trader has bought again since (`resting_reason`).
+    pub(super) fn blind_rests(&self, key: &str, now: DateTime<Utc>) -> Option<Alert> {
         let e = self.attempts.get(key)?;
         let blind = self.blind.get(e.leg.mode.as_str())?;
         if !lasted(blind.since, now) {
@@ -184,25 +179,28 @@ impl Inner {
         let holds_up = |c: &&ExitChild| {
             c.state == ChildState::Working && !c.change_refused && lasted(c.placed_at, now)
         };
-        let side = self.shown_side(key, &e.attempt, net);
+        let was = self.held_side(key, &e.attempt);
+        let rest = self.rest(key, was, now);
+        let side = match &rest {
+            Rest::Open(open) => open.side,
+            _ => was,
+        };
         let resting = || e.attempt.taking(side).filter(holds_up);
         let first = resting().next()?;
         let open: i64 = resting().map(ExitChild::open_qty).sum();
-        let left = self.left(key, side);
-        let beside = if left.is_nothing() {
-            "No Close and no stop sends anything beside it.".to_string()
-        } else {
-            format!(
-                "That part is not sent again.{}",
-                self.of_the_rest(key, side)
-            )
+        let beside = match &rest {
+            Rest::Open(_) if rest.is_nothing() && !rest.is_turned() => {
+                "No Close and no stop sends anything beside it.".to_string()
+            }
+            Rest::Open(_) => format!("That part is not sent again.{}", rest.says()),
+            _ => rest.says().trim_start().to_string(),
         };
         let message = format!(
             "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. {} {}",
             subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
         );
         let reason = resting_reason(&e.attempt, side, first);
-        Some(Alert::new(key, reason, message).leaves(side, left))
+        Some(Alert::new(key, reason, message).leaves(was, rest))
     }
 }
 
@@ -246,7 +244,7 @@ impl RiskMonitor {
             };
             self.settle_blind(&key, &leg, net, trades.as_ref()).await;
             self.settle(&key, &leg, book).await;
-            self.tell_blind(&key, net);
+            self.tell_blind(&key);
             if mode == RunMode::Live {
                 self.list_unanswered(&key, &leg);
             }
@@ -331,17 +329,20 @@ impl RiskMonitor {
     /// position on `side` back, and `book` has settled it since.
     fn tell_no_longer_held_up(&self, key: &str, side: i64, book: &str) {
         let next = {
+            let now = self.clock.now();
             let mut inner = self.inner.lock();
             let told = inner.forget_told(key, &["resting"]);
             if !told || !inner.troubled.remove(key) {
                 return;
             }
-            if inner.is_gone(key, side) {
-                "No position is open any more."
-            } else if inner.has_a_stop_for(key, side) {
-                "A Close and the stop send orders for it again."
-            } else {
-                "A Close sends orders for it again."
+            let rest = inner.rest(key, side, now);
+            match &rest {
+                Rest::Gone { .. } => "No position is open any more.".to_string(),
+                Rest::Open(open) if open.acts() && inner.has_a_stop_for(key, side) => {
+                    "A Close and the stop send orders for it again.".to_string()
+                }
+                Rest::Open(open) if open.acts() => "A Close sends orders for it again.".to_string(),
+                _ => rest.says().trim_start().to_string(),
             }
         };
         let leg = notice(key, String::new(), false);
@@ -379,9 +380,9 @@ impl RiskMonitor {
 
     /// The trader is told of an order that holds a Close and the stop back
     /// (`Inner::blind_rests`).
-    fn tell_blind(&self, key: &str, net: Option<i64>) {
+    fn tell_blind(&self, key: &str) {
         let now = self.clock.now();
-        let alert = self.inner.lock().blind_rests(key, net, now);
+        let alert = self.inner.lock().blind_rests(key, now);
         self.raise(alert);
     }
 }
