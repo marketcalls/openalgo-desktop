@@ -412,7 +412,13 @@ monitor (`scalping/monitor`):
   position, and a book at zero says only that it has not filled yet. A missing row settles nothing,
   and an order without an answer is never settled like this. Meanwhile the row says
   which order its stop waits for (`waits_for`) and the trader is told once per
-  order. A Live order without an answer is on the Health page from there
+  order, and again when it holds back the stop of a new position. A record stays
+  held until the order book is back when one of its orders was rejected, cancelled
+  or part-filled (the position book then never shows what all of them leave), and
+  when the position before it is not known. A book at 0 for 30 seconds after an
+  accepted Close is no proof that everything before that Close is over: an exit
+  that rested before it can rest still, the Close having filled first, and it would
+  sell the next position. A Live order without an answer is on the Health page from there
   (`AbsenceTracker::hold_unread`), and its absence is counted from the first book
   that misses it.
 - **The predefined levels travel with the order** and stay on it in the record
@@ -429,18 +435,42 @@ monitor (`scalping/monitor`):
   had its 30 seconds: it was set on a row from before them. A Close or a stop that reads the position book first
   decides about levels still open, and a record with undecided levels is never
   replaced by a new one.
-- **An order without a definite answer** holds the position: a Close is refused
-  until the order book settles it, and the trader is told after 10 seconds
+- **An order without a definite answer** holds its own quantity: a Close and the
+  stop send what is held beyond it (`attempt::due`), also the part of a split Close
+  that was never sent. The answer to such a Close is a 409 that says what was sent
+  and what is in doubt (`closing::left_in_doubt`); with nothing left to send it
+  names the order and the way out (`unconfirmed::way_out`: the order book, "Not
+  placed" on the Health page, the broker's app). The trader is told after 10 seconds
   (`telling::tell_unanswered`, on a timer, so also while the order book cannot be
-  read) and once more when it is settled. That includes an order of the Sell or Buy
-  key when it takes from the position (`Inner::page_order_late`), and it is told at
-  once when the price reaches the stop (`Inner::page_order_unanswered`).
+  read), again after 5 and 15 minutes with what the position book shows
+  (`unfinished::remind`), and once more when it is settled. That includes an order
+  of the Sell or Buy key when it takes from the position (`Inner::page_order_late`),
+  and it is told at once when the price reaches the stop
+  (`Inner::page_order_unanswered`).
+- **One rule says what the stop sends and what the trader is told**
+  (`ExitAttempt::free`): what the position may still hold once every open order that
+  takes from it has filled. `due` sends that, and `waits_for`, the messages and the
+  row are read from the same number, so none of them can say something else. With the
+  position before the first order unknown, the position book is taken to be behind
+  every order that took from it, so the stop waits rather than sell twice, and says
+  which order it waits for. The position before is not worked out later from a read
+  that may be late. `monitor/sequence_tests.rs` plays every sequence of up to three
+  orders through the two rules: never more sent than held, and protected or told.
+- **What the row says of an exit** (`exit_state`, `exit_message`, the web's names)
+  is read from the record and the last try (`monitor/unfinished.rs`), so a page
+  opened later has it too. "Arm again" of the web is not carried over: here the stop
+  goes on with the rest by itself, and with the part in doubt once it is known not
+  to have been placed.
 - **An order of a record that is over is still known.** Its number stays in
   `scalping_unconfirmed` (status `ended`) until the next trading day, so it is not
   taken for a later order of the same contract, side and size whose answer was
   lost, and its trade is no reason to refuse "Not placed". For the same reason an
   order that was in an order book read before the lost one was sent is left out
-  (`BookSnapshot::seen_before`); that is known only since OpenAlgo was started.
+  (`BookSnapshot::seen_before`). That is known only for orders OpenAlgo has read in
+  the order book while it was following an order: a pass reads the book only then.
+  An order placed elsewhere while nothing was followed can still be taken for the
+  lost one, when it has the same contract, side and size, was placed at about the
+  same time, and the broker shows no tag.
 - **An exit is overtaken by an order of the page** when the record's count of them
   (`ExitAttempt::pressed`, which only goes up) is not the one the exit was decided
   with, or when the record is gone. Counting the orders that are there missed a

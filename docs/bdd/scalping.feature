@@ -831,6 +831,62 @@ Feature: The scalping terminal
     Then the trader is told that the stop sends nothing beside that order
     And the order is on the Health page
 
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "a_close_sends_what_a_sell_without_an_answer_leaves"
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "the_part_of_a_close_that_was_never_sent_can_be_closed"
+  @FR-SCL-53
+  Scenario: A Close sends what an order without an answer leaves
+    Given a long position of 130 and a Sell of 65 whose answer was lost
+    When the trader presses Close
+    Then 65 are sold, and the message says that the other 65 may be closed already
+    When the trader presses Close again
+    Then nothing is sent, and the message names the order and the way out
+
+  # Source: src-tauri/src/scalping/monitor/unfinished.rs
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_order_without_an_answer_is_told_of_again"
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_order_without_an_answer_whose_position_is_gone_is_said_to_be"
+  @FR-SCL-54
+  Scenario: An order without an answer is told of again
+    Given an order that may have closed a position has no answer
+    When 5 minutes have passed, and again after 15
+    Then the trader is told that the position still shows open
+    But when the position book shows it closed, the trader is told that once
+
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Source: src-tauri/src/scalping/monitor/telling.rs
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_on_a_position_not_known"
+  # Test: src-tauri/tests/it/scalping/one_answer.rs "a_stop_behind_a_sell_on_a_position_not_known_says_so"
+  # Test: src-tauri/tests/it/scalping/one_answer.rs "a_new_position_behind_an_order_nobody_can_see_is_told_anew"
+  # Test: src-tauri/tests/it/scalping/one_answer.rs "a_message_says_what_the_stop_still_protects"
+  @FR-SCL-55
+  Scenario: A stop that waits says so when the position before was not known
+    Given a long position of 65 with a stop at 95
+    And the position book was too slow when the trader sold it with the Sell key
+    And that order rests at the broker
+    When the price falls to 94
+    Then the stop sends nothing
+    And the row says On hold, and the trader is told which order the stop waits for
+
+  # Source: src-tauri/src/scalping/monitor/unfinished.rs
+  # Source: src/components/scalping/StopNote.tsx
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_exit_that_is_refused_is_on_the_row_until_one_fills"
+  # Test: src/pages/Scalping.stops.test.tsx "says of an exit that has not got through (%s)"
+  @FR-SCL-56
+  Scenario: The row says that an exit was refused
+    Given the broker refuses the exit of a stop for want of margin
+    When the trader opens the Scalping page on another device
+    Then the row says Trying again, with the broker's reason
+    When an exit fills
+    Then the row says it no longer
+
+  # Source: src-tauri/src/scalping/monitor/unfinished.rs
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "a_stop_removed_or_changed_during_its_only_order_says_it_had_fired"
+  @FR-SCL-57
+  Scenario: A stop removed during its exit says that it had fired
+    Given a stop was hit and its only order is on its way
+    When the trader removes the stop
+    Then the trader is told that it had already fired, and how much was sent
+
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"
   # Test: src-tauri/tests/it/scalping.rs "a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader"

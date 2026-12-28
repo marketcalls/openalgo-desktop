@@ -70,7 +70,7 @@ that brings the prices ([market-data.md](market-data.md)).
 ### Protection until the position is flat
 
 - **FR-SCL-25** A stop is cleared only when every exit order has ended and the position book shows the position flat, never because the broker accepted an exit. (`src-tauri/src/scalping/monitor/reconcile.rs`)
-- **FR-SCL-26** An exit that is refused, rejected or partly filled is tried again after 3 seconds, for only the part that is neither filled nor still working. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-26** An exit that is refused, rejected or partly filled is tried again after 3 seconds, and ever later while it is refused, for only the part that is neither filled nor still working. (`src-tauri/src/scalping/monitor/exits.rs`)
 - **FR-SCL-27** A position missing from the position book is not taken as flat, and one that reads zero with no exit filled keeps its stop for 30 seconds before it is cleared. (`src-tauri/src/scalping/monitor/attempt.rs`)
 - **FR-SCL-28** An exit order, and an order of the page, is saved before it is sent, and one that cannot be saved is not sent. (`src-tauri/src/scalping/monitor/sending.rs`)
 - **FR-SCL-46** A stop and a Close never sell what an order of the Sell key is already selling: that order counts from the moment the broker accepted it, whatever the position book shows. (`src-tauri/src/scalping/monitor/attempt.rs`)
@@ -84,9 +84,14 @@ that brings the prices ([market-data.md](market-data.md)).
 
 ### When something is unclear
 
-- **FR-SCL-33** An entry or exit whose answer was lost is not sent again: orders for that contract are refused until the order book settles it, also after a restart. (`src-tauri/src/scalping/unconfirmed.rs`)
+- **FR-SCL-33** An entry or exit whose answer was lost is not sent again, also after a restart: until the order book settles it, the next order of the Buy and Sell keys for that contract is refused. (`src-tauri/src/scalping/unconfirmed.rs`)
+- **FR-SCL-53** Beside an order without an answer that may have closed a part of the position, the stop protects the rest and a Close sends the rest, never more. When nothing is left to send, the refusal names the order and the way out: the Health page, and the broker's app. (`src-tauri/src/scalping/monitor/closing.rs`)
 - **FR-SCL-51** An order whose answer was lost is never taken for an earlier one of the same contract, side and size: not for one OpenAlgo has followed that day, and not for one the order book showed before it was sent. (`src-tauri/src/scalping/monitor/reconcile.rs`)
 - **FR-SCL-52** An order of the page without an answer that may have closed the position is told to the trader after 10 seconds, and at once when the price reaches the stop. (`src-tauri/src/scalping/monitor/telling.rs`)
+- **FR-SCL-54** Any order without an answer that may have closed a position is told again after 5 and 15 minutes, with whether the position still shows open, and once when it no longer does. (`src-tauri/src/scalping/monitor/unfinished.rs`)
+- **FR-SCL-55** What the stop sends and what the trader is told come from one rule: a stop that is hit sends its exit, or the trader is told which order it waits for. That holds too when what was held before the first order is not known. (`src-tauri/src/scalping/monitor/attempt.rs`)
+- **FR-SCL-56** The row of a position says that its stop's exit is being tried again, or needs the trader, with the reason, for as long as that lasts and on a page opened later too. (`src-tauri/src/scalping/monitor/unfinished.rs`)
+- **FR-SCL-57** A stop changed or removed while all of its exit was on its way says that it had fired already, and how much was sent. (`src-tauri/src/scalping/monitor/unfinished.rs`)
 - **FR-SCL-34** A Live order the broker's book never shows is held on the Health page until the trader marks it not placed; time alone never releases it. (`src-tauri/src/scalping/unconfirmed.rs`)
 - **FR-SCL-35** When the saved stops cannot be read, the page keeps the last ones of the mode it is in and says they may be out of date, and the monitor goes on enforcing those it holds. (`src/components/scalping/StopsUnavailable.tsx`)
 - **FR-SCL-36** Each protection problem is told to the trader once, not on every price. (`src-tauri/src/scalping/monitor/mod.rs`)
@@ -107,7 +112,8 @@ that brings the prices ([market-data.md](market-data.md)).
 | Trailing starts at | 1 point of profit | `src-tauri/src/risk/models.rs` |
 | A trailing stop is saved | at most every 1.5 seconds | `src-tauri/src/scalping/monitor/mod.rs` |
 | A trailing stop is shown on the page | at most every second | `src-tauri/src/scalping/monitor/mod.rs` |
-| Wait before a refused exit is tried again | 3 seconds | `src-tauri/src/scalping/monitor/mod.rs` |
+| Wait before a refused exit is tried again | 3, 6, 12, then 15 seconds | `src-tauri/src/scalping/monitor/retries.rs` |
+| An order without an answer is told again after | 5 and 15 minutes | `src-tauri/src/scalping/monitor/unfinished.rs` |
 | Position book read again when the leg is missing | 2 more times, 300 ms apart | `src-tauri/src/scalping/monitor/attempt.rs` |
 | Unexplained zero before a stop is cleared | 30 seconds | `src-tauri/src/scalping/monitor/mod.rs` |
 | Most orders in one exit | 100 | `src-tauri/src/services/batch_order_service.rs` |
@@ -119,20 +125,28 @@ that brings the prices ([market-data.md](market-data.md)).
   pressed with Alt, Ctrl, Cmd or Shift. On the web choosing a strike with the
   arrow keys can also send a market order.
 - A stop is cleared when the position is flat. The web clears it when the
-  broker accepts the exit, so a rejected exit left no protection.
-- A position book that cannot be read refuses the exit and keeps the stop. The
-  web takes the stored quantity, which can sell what is no longer held.
+  broker has accepted every order of the exit, so an order that is rejected
+  after that leaves the position without protection.
+- A Close pressed while a stop's exit is on its way is refused. The web sends
+  the part the exit has not sent yet.
+- An order without a clear answer is never sent again before it is settled, by
+  the order book or by the trader on the Health page. On the web a Close pressed
+  3 seconds after the trader heard of it repeats it, a stop beside an unclear
+  Close goes by the position book after 30 seconds, and a stop whose own exit is
+  unclear waits for the trader to set it going again.
 - Stops of Live and sandbox positions are watched together. The web watches
   the mode that is on, so switching to analyzer mode leaves Live stops unseen.
-- The exit order is saved first, so a restart cannot send it twice.
+- An order that cannot be saved is not sent. The web sends a stop's exit all the
+  same, so a restart just then does not know of it.
 - Predefined stops are measured from a fresh price, and a missing price is
   said aloud. The web uses whatever tick it holds, or skips the stop silently.
 - OpenAlgo sets a predefined stop once the position is proven to be there. The
   web's page sets it after every accepted order, so a sell that takes half off a
   long replaces the long's stop with one for a short.
-- A stop shows after it is saved. The web shows it first and drops the error.
-- Saved stops that cannot be read show as out of date. The web shows an empty
-  list, which reads as "nothing is protected".
+- A stop shows after it is saved. The web shows it first, and takes it back when
+  it could not be saved.
+- Saved stops that cannot be read show as out of date for as long as that lasts.
+  The web says it once, and a page just opened then shows no stops.
 
 ## Related
 
