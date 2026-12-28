@@ -488,7 +488,7 @@ mod tests {
         };
         let trade = |order: &str, id: &str, action: &str, quantity: i64| {
             json!({"symbol": leg.symbol, "exchange": "NFO", "action": action,
-                "quantity": quantity, "orderid": order, "tradeid": id})
+                "quantity": quantity, "fill": quantity, "orderid": order, "tradeid": id})
         };
         let book = |rows: Vec<serde_json::Value>| {
             Corroboration::from_books(&json!({ "data": rows }), &json!(null))

@@ -50,13 +50,13 @@ impl Page {
     }
 
     /// `secs` of passes on this order book, one every five seconds.
-    async fn passes_for(&self, secs: i64, rows: &[(&str, &str, i64, &str)]) {
+    pub(super) async fn passes_for(&self, secs: i64, rows: &[(&str, &str, i64, &str)]) {
         for _ in 0..secs / 5 {
             self.pass(5, rows).await;
         }
     }
 
-    async fn blind_for(&self, secs: i64) {
+    pub(super) async fn blind_for(&self, secs: i64) {
         for _ in 0..secs / 5 {
             self.blind_pass(5).await;
         }
@@ -73,7 +73,7 @@ impl Page {
     }
 
     /// The one order on the Health page is marked as not placed.
-    async fn marks_the_held_one(&self) -> Result<(), String> {
+    pub(super) async fn marks_the_held_one(&self) -> Result<(), String> {
         let reconciler = &self.h.ctx.reconciler;
         let held = reconciler.held_orders();
         assert_eq!(held.len(), 1, "on the Health page: {held:?}");
@@ -82,7 +82,7 @@ impl Page {
     }
 
     /// What became of each order of the leg.
-    fn states(&self) -> Vec<ChildState> {
+    pub(super) fn states(&self) -> Vec<ChildState> {
         let monitor = &self.h.ctx.scalping.monitor;
         let record = monitor.exit_attempt("live", OPT, "NFO", "MIS");
         let orders = record.into_iter().flat_map(|a| a.children);
@@ -102,7 +102,7 @@ impl Page {
 
     /// Whatever `way` sells of the 65 now, at the broker: 65 were sold and 65
     /// bought before.
-    async fn sells_now(&self, way: &str) -> i64 {
+    pub(super) async fn sells_now(&self, way: &str) -> i64 {
         self.h.clock.advance(chrono::Duration::seconds(1));
         let before = self.sold(OPT);
         match way {

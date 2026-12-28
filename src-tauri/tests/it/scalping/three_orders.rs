@@ -13,7 +13,8 @@
 //!
 //! And orders that rest at the broker for minutes, on both sides, while the
 //! order book cannot be read: beside a trade book that shows what they filled,
-//! late or twice or under other numbers, or that cannot be read either.
+//! late or twice or under other numbers, whose rows name the order's quantity
+//! or all it has filled so far, or that cannot be read either.
 
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
@@ -101,6 +102,12 @@ enum Trades {
     Twice,
     /// Under the exchange's numbers, which are not the orders'.
     OtherNumbers,
+    /// The quantity of each row is the whole order's, with the fill beside it
+    /// and without.
+    WholeOrder,
+    WholeOrderAlone,
+    /// Each row says what the order has filled so far.
+    SoFar,
 }
 
 /// What kind of trouble there is on top.
@@ -148,6 +155,10 @@ impl Trouble {
                 Trades::Late,
                 Trades::Twice,
                 Trades::OtherNumbers,
+                Trades::WholeOrder,
+                Trades::WholeOrder,
+                Trades::WholeOrderAlone,
+                Trades::SoFar,
             ]),
             ..Self::default()
         }
@@ -468,7 +479,7 @@ impl Broker {
                     let n = self.traded.len();
                     let row = json!({"orderid": o.id, "tradeid": format!("T{n}"),
                         "symbol": OPT, "exchange": "NFO", "product": "MIS",
-                        "action": action(o.buys), "quantity": LOT});
+                        "action": action(o.buys), "quantity": LOT, "fill": LOT});
                     self.traded.push((self.passes, row));
                     o.filled += LOT;
                 }
@@ -526,11 +537,28 @@ impl Broker {
         let due = self.traded.iter();
         let due = due.filter(|(at, _)| at + behind <= self.passes);
         let mut rows: Vec<Value> = due.map(|(_, row)| row.clone()).collect();
+        let order = |row: &Value| self.orders.iter().find(|o| row["orderid"] == o.id);
         match trades {
             Trades::Twice => rows.extend(rows.clone()),
             Trades::OtherNumbers => {
                 for row in &mut rows {
                     row["orderid"] = json!(format!("NSE-{}", row["orderid"]));
+                }
+            }
+            Trades::WholeOrder | Trades::WholeOrderAlone => {
+                for row in &mut rows {
+                    row["quantity"] = json!(order(row).map(|o| o.quantity));
+                    if trades == Trades::WholeOrderAlone {
+                        row["fill"] = Value::Null;
+                    }
+                }
+            }
+            Trades::SoFar => {
+                for row in &mut rows {
+                    let filled = json!(order(row).map(|o| o.filled));
+                    row["fill"] = Value::Null;
+                    row["quantity"] = filled.clone();
+                    row["filled_so_far"] = filled;
                 }
             }
             _ => {}

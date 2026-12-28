@@ -50,6 +50,7 @@ mod sequences;
 mod server_stop;
 mod three_orders;
 mod told;
+mod trade_rows;
 mod trails;
 mod unannounced;
 mod watched;
