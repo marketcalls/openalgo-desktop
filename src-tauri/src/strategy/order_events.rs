@@ -19,6 +19,7 @@
 //! 16 frames each, 120 s) and replayed the moment the row is bound.
 
 use super::engine::{FillOpts, FillOutcome};
+use super::state::{ClaimId, LegState};
 use super::store::{frame_changes, OrderFactFold, OrderRow, RunRow, StrategyRow};
 use super::StrategyModule;
 use crate::brokers::types::working_status;
@@ -424,6 +425,11 @@ impl StrategyModule {
         let should_apply =
             fold.fill_delta > 0 || (fold.terminal() && fold.cumulative_filled_qty > 0);
         let (price, opts) = fill_of(row, &fold, is_entry);
+        if is_entry && !late_entry && fold.fill_delta > 0 && fold.previous_filled_qty <= 0 {
+            // The broker had ended it unfilled, and the leg went on without
+            // it: a fill after all is a position again.
+            self.state.take_back_entry(row);
+        }
         let filled = (should_apply && !late_entry)
             .then(|| self.fill_state(row.run_id, row.leg_id, price, is_entry, &opts));
         drop(gate);
@@ -466,6 +472,10 @@ impl StrategyModule {
         if late_entry {
             self.manage_late_entry_correction(row.run_id).await;
         } else if let Some(outcome) = filled {
+            if is_entry && fold.fill_delta > 0 && matches!(outcome, FillOutcome::Ignored) {
+                self.report_unfollowed_entry(row, order_id, fold.fill_delta)
+                    .await;
+            }
             self.after_fill(row.run_id, is_entry, outcome).await;
         }
         if fold.fill_delta > 0 && price.is_none() {
@@ -487,33 +497,25 @@ impl StrategyModule {
     ) {
         if is_entry && fold.cumulative_filled_qty <= 0 {
             // Zero fill: the entry will never become a position.
-            self.state.with_run(row.run_id, |run| {
-                if let Some(leg) = run.leg_mut(row.leg_id) {
-                    let owns = row.position_ref.is_none() || leg.position_ref == row.position_ref;
-                    if owns && leg.entry_status != "complete" {
-                        leg.entry_status = canonical.into();
-                        leg.status = "rejected".into();
-                    }
-                }
-            });
+            self.state.end_unfilled_entry(
+                row.run_id,
+                row.leg_id,
+                row.position_ref.as_deref(),
+                canonical,
+            );
             self.reconcile_pending_stop(row.run_id).await;
         } else if !is_entry {
             if !should_apply {
                 exit_owner = self
                     .state
-                    .release_order_exit(row.run_id, row.leg_id, row.id, row.position_ref.as_deref())
+                    .release_exit(row.run_id, row.leg_id, &ClaimId::Row(row.id))
                     .map(str::to_string);
             }
-            let held = self.exit_owner_still_held(
-                row.run_id,
-                row.leg_id,
-                exit_owner.as_deref(),
-                row.position_ref.as_deref(),
-            );
+            let held = exit_owner.is_some() && self.position_still_held(row);
             if exit_owner.as_deref() == Some("superseded") && held {
                 self.report_flip_outgoing_exit_rejected(
                     row.run_id,
-                    row.leg_id,
+                    (row.leg_id, row.position_ref.as_deref()),
                     canonical,
                     row.broker_order_id.as_deref(),
                 )
@@ -575,30 +577,17 @@ impl StrategyModule {
             .flatten()
     }
 
-    fn exit_owner_still_held(
-        &self,
-        run_id: i64,
-        leg_id: i64,
-        owner: Option<&str>,
-        position_ref: Option<&str>,
-    ) -> bool {
+    /// Whether the leg still holds the position this exit was for, on either
+    /// side of a flip: the exit's end can make the old side the leg again.
+    fn position_still_held(&self, row: &OrderRow) -> bool {
+        let of_row = |s: &LegState| {
+            (row.position_ref.is_none() || s.position_ref == row.position_ref)
+                && s.status == "open"
+                && s.qty > 0
+        };
         self.state
-            .with_run(run_id, |run| {
-                let Some(leg) = run.leg(leg_id) else {
-                    return false;
-                };
-                match owner {
-                    Some("live") => {
-                        (position_ref.is_none() || leg.position_ref.as_deref() == position_ref)
-                            && leg.status == "open"
-                            && leg.qty > 0
-                    }
-                    Some("superseded") => leg.superseded.as_ref().is_some_and(|s| {
-                        (position_ref.is_none() || s.position_ref.as_deref() == position_ref)
-                            && s.qty > 0
-                    }),
-                    _ => false,
-                }
+            .with_run(row.run_id, |run| {
+                run.leg(row.leg_id).is_some_and(|l| l.sides().any(of_row))
             })
             .unwrap_or(false)
     }
@@ -617,6 +606,30 @@ impl StrategyModule {
             .await
             .ok()
             .flatten()
+    }
+
+    /// An entry the broker had ended filled after all, and its leg follows
+    /// other positions by now: nothing here watches it, so the trader is told.
+    async fn report_unfollowed_entry(&self, row: &OrderRow, order_id: &str, qty: i64) {
+        let Some((run, strategy)) = self.run_and_strategy(row.run_id).await else {
+            return;
+        };
+        self.emit(
+            run.strategy_id,
+            &strategy.user_id,
+            "leg_entry_filled",
+            &format!(
+                "{} {} {} on leg {} filled after the broker had ended the order ({}). The leg holds another position by now, so OpenAlgo does not watch it: no stop-loss, target or square-off is sent for it. Close it at your broker.",
+                row.action, qty, row.symbol, row.leg_id, order_id
+            ),
+            super::store::EventFields {
+                run_id: Some(row.run_id),
+                leg_id: Some(row.leg_id),
+                severity: Some("critical"),
+                payload: Some(json!({"order_id": row.id, "broker_order_id": order_id})),
+            },
+        )
+        .await;
     }
 
     async fn report_unpriced_fill(&self, row: &OrderRow, order_id: &str, qty: i64) {

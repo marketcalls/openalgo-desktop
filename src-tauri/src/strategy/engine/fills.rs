@@ -23,37 +23,25 @@ fn settles_superseded(leg: &LegState, opts: &FillOpts, is_entry: bool) -> bool {
 }
 
 /// Settles the outgoing position from its own entry and size; the live
-/// position is untouched. The position is cleared once its terminal exit
-/// fully filled.
+/// position is untouched. Once its terminal exit is applied it has no exit
+/// under way any more, and `LegState::settle_flip` says what is left of it.
 fn settle_superseded(leg: &mut LegState, opts: &FillOpts, price: Option<f64>) {
-    let mut realized_add = 0.0;
-    let mut clear = false;
-    if let Some(sup) = leg.superseded.as_mut() {
-        let entry = sup.entry_avg;
-        let (applied, remaining) = exit_fill_quantities(opts.filled_qty, sup.qty);
-        let sign = if sup.position == "B" { 1.0 } else { -1.0 };
-        if entry > 0.0 {
-            if let Some(p) = price {
-                realized_add = (p - entry) * applied as f64 * sign;
-            }
-        }
-        let owns = opts.order_row_id.is_none() || sup.exit_order_id == opts.order_row_id;
-        let release = opts.order_terminal && owns;
-        if remaining > 0 || !release {
-            sup.qty = remaining;
-            if release {
-                sup.exit_order_id = None;
-                sup.exit_claim_token = None;
-                sup.exit_kind = None;
-            }
-        } else {
-            clear = true;
-        }
+    let Some(sup) = leg.superseded.as_deref_mut() else {
+        return;
+    };
+    let entry = sup.entry_avg;
+    let (applied, remaining) = exit_fill_quantities(opts.filled_qty, sup.qty);
+    let sign = if sup.position == "B" { 1.0 } else { -1.0 };
+    let realized = match price {
+        Some(p) if entry > 0.0 => (p - entry) * applied as f64 * sign,
+        _ => 0.0,
+    };
+    let owns = opts.order_row_id.is_none() || sup.exit_order_id == opts.order_row_id;
+    sup.qty = remaining;
+    if opts.order_terminal && owns {
+        sup.drop_exit();
     }
-    if clear {
-        leg.superseded = None;
-    }
-    leg.realized_pnl += realized_add;
+    leg.realized_pnl += realized;
 }
 
 /// Why a fill does not belong to the live position: another position, an
@@ -172,9 +160,7 @@ fn apply_exit_fill(
         leg.mtm = 0.0;
     }
     if release {
-        leg.exit_order_id = None;
-        leg.exit_claim_token = None;
-        leg.exit_kind = None;
+        leg.drop_exit();
     }
 }
 
@@ -257,6 +243,7 @@ impl StrategyModule {
                         apply_exit_fill(leg, opts, price, (leg_id, run_id), &mut warnings);
                     }
                 }
+                leg.settle_flip();
                 // Recompute the run totals while the lock is held.
                 refresh_run_pnl(run);
                 FillOutcome::Applied {

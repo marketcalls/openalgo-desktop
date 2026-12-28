@@ -31,15 +31,16 @@
 //! [`ABSENT_SPAN_SECS`]: crate::services::order_reconciler::ABSENT_SPAN_SECS
 
 use super::dispatch::RunMode;
-use super::engine::{ORDER_UNCONFIRMED, UNCONFIRMED};
+use super::engine::{NO_STOP_MEANWHILE, ORDER_UNCONFIRMED, UNCONFIRMED};
 use super::session::session_started_at;
+use super::state::ClaimId;
 use super::store::{EventFields, OrderRow, RunRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{
-    held_message, refused_change_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner,
-    Unconfirmed,
+    held_message, held_message_saying, refused_change_message, Absence, BookSnapshot, Found,
+    HeldOrder, OrderOwner, Unconfirmed,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
@@ -210,13 +211,17 @@ impl StrategyModule {
                     continue;
                 }
             }
+            let meanwhile = match o.kind.as_str() {
+                "entry" => String::new(),
+                _ => format!(" Until that is settled, {}.", NO_STOP_MEANWHILE),
+            };
             self.emit(
                 run.strategy_id,
                 user_id,
                 ORDER_UNCONFIRMED,
                 &format!(
-                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book. If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
-                    o.action, o.qty, o.symbol, o.leg_id
+                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book.{} If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
+                    o.action, o.qty, o.symbol, o.leg_id, meanwhile
                 ),
                 EventFields {
                     run_id: Some(run.id),
@@ -327,7 +332,12 @@ impl StrategyModule {
                 // Live: never released on absence alone (P0-3). The claim
                 // stays; the trader decides, or corroboration releases it.
                 let what = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
-                let mut msg = held_message(&what, u);
+                let mut msg = if o.kind == "entry" {
+                    held_message(&what, u)
+                } else {
+                    let meanwhile = format!("{} until that is settled", NO_STOP_MEANWHILE);
+                    held_message_saying(&what, u, &meanwhile)
+                };
                 if u.net_before.is_none() {
                     msg = format!("{} {}", msg, LOOK_AT_THE_POSITION);
                 }
@@ -653,7 +663,7 @@ impl StrategyModule {
                 .settle_unconfirmed_entry(o.run_id, o.leg_id, o.id, false);
         } else {
             self.state
-                .release_order_exit(o.run_id, o.leg_id, o.id, o.position_ref.as_deref());
+                .release_exit(o.run_id, o.leg_id, &ClaimId::Row(o.id));
         }
         let why = if by_trader {
             "You marked it as not placed"

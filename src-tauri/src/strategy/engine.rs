@@ -178,6 +178,10 @@ const UNFILLED_EXIT: &str = "The entry for this leg has been accepted but not fi
 pub const UNCONFIRMED: &str = "unconfirmed";
 /// The witness event of an unconfirmed placement (carries the client tag).
 pub const ORDER_UNCONFIRMED: &str = "order_unconfirmed";
+/// What an exit without a definite answer means for its position, as part of
+/// a sentence: its claim stops every other exit until it is settled.
+pub(crate) const NO_STOP_MEANWHILE: &str =
+    "no stop-loss, target or square-off is sent for this position";
 const STATE_UNAVAILABLE: &str = "The run remains open because its live state is unavailable";
 
 /// Which order kind a risk breach records.

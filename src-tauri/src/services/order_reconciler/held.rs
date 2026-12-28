@@ -60,9 +60,15 @@ impl HeldOrder {
 
 /// The trader-facing text of a held order.
 pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
+    held_message_saying(what, u, "the position stays managed as it is")
+}
+
+/// The same with what holding it means for its position: `meanwhile` follows
+/// "it is not sent again and".
+pub fn held_message_saying(what: &str, u: &Unconfirmed<'_>, meanwhile: &str) -> String {
     format!(
-        "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
-        what, u.action, u.quantity, u.symbol, u.exchange
+        "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and {}. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
+        what, u.action, u.quantity, u.symbol, u.exchange, meanwhile
     )
 }
 

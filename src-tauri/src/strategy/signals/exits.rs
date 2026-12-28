@@ -19,21 +19,24 @@ impl StrategyModule {
         lid: i64,
         side: &str,
     ) -> SignalResult {
-        if let Some(c) = self
+        let position = position_of(side);
+        let claim = self
             .state
-            .claim_superseded_exit(run_id, lid, position_of(side))
-        {
+            .claim_superseded_exit(run_id, lid, "exit_signal", |_, old| {
+                old.position.eq_ignore_ascii_case(position)
+            });
+        if let Some(c) = claim {
             let placed = self
                 .signal_place_exit(
                     strategy,
                     run_id,
                     SignalExit {
                         lid,
-                        position: &c.position,
-                        symbol: &c.symbol,
-                        exchange: &c.exchange,
-                        quantity: c.quantity,
-                        position_ref: c.position_ref.clone(),
+                        position: &c.leg.position,
+                        symbol: &c.leg.symbol,
+                        exchange: &c.leg.exchange,
+                        quantity: c.leg.qty,
+                        position_ref: c.leg.position_ref.clone(),
                         claim_token: &c.claim_token,
                         superseded: true,
                     },
@@ -49,9 +52,12 @@ impl StrategyModule {
                 Err((e, claim)) => {
                     // `None`: unconfirmed, the claim stays (LOG-08).
                     if let Some(claim) = claim {
-                        if self.state.release_superseded_exit(run_id, lid, &claim) {
-                            self.report_flip_outgoing_exit_rejected(run_id, lid, "refused", None)
-                                .await;
+                        if self.state.release_exit(run_id, lid, &claim).is_some() {
+                            let position = (lid, c.leg.position_ref.as_deref());
+                            self.report_flip_outgoing_exit_rejected(
+                                run_id, position, "refused", None,
+                            )
+                            .await;
                         }
                     }
                     SignalResult::refuse(e, Some(lid), Some(run_id))
@@ -134,7 +140,7 @@ impl StrategyModule {
                     // all skip a leg that looks like it has an exit in flight.
                     // An unconfirmed exit (`None`) keeps its claim (LOG-08).
                     if let Some(claim) = claim {
-                        self.state.release_leg_exit(run_id, lid, &claim);
+                        self.state.release_exit(run_id, lid, &claim);
                     }
                     SignalResult::refuse(e, Some(lid), Some(run_id))
                 }
@@ -215,18 +221,9 @@ impl StrategyModule {
         );
         match row.as_ref().ok().copied() {
             Some(row_id) => {
-                let bound = if exit.superseded {
-                    self.state
-                        .bind_superseded_exit(run_id, exit.lid, exit.claim_token, row_id)
-                } else {
-                    self.state.bind_live_exit(
-                        run_id,
-                        exit.lid,
-                        exit.claim_token,
-                        row_id,
-                        exit.position_ref.as_deref(),
-                    )
-                };
+                let bound = self
+                    .state
+                    .bind_exit(run_id, exit.lid, exit.claim_token, row_id);
                 if !bound {
                     let _ = self.store.update_order(
                         row_id,

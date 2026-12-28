@@ -66,8 +66,10 @@ fn a_decided_exit_claims_only_the_position_it_was_decided_on() {
 fn a_released_claim_makes_the_leg_exitable_again() {
     let reg = registry_with_open_leg("complete");
     let c = reg.claim_leg_exit(7, 1, "exit_sl").unwrap();
-    assert!(!reg.release_leg_exit(7, 1, &ClaimId::Token("someone-else".into())));
-    assert!(reg.release_leg_exit(7, 1, &ClaimId::Token(c.claim_token)));
+    let other = ClaimId::Token("someone-else".into());
+    assert_eq!(reg.release_exit(7, 1, &other), None);
+    let own = ClaimId::Token(c.claim_token);
+    assert_eq!(reg.release_exit(7, 1, &own), Some("live"));
     assert!(reg.claim_leg_exit(7, 1, "exit_target").is_some());
 }
 

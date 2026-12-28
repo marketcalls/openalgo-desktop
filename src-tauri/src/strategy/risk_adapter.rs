@@ -107,10 +107,13 @@ pub fn evaluate_leg(leg: &mut LegState, last_price: f64) -> Result<PositionDecis
 /// A run's `(realized, unrealized)`, marked from each leg's own entry,
 /// quantity and last price, never from a per-leg `mtm` written earlier.
 /// Anything not open contributes its realized figure (a signal leg returns
-/// to `configured` after an exit and must keep its round trip's result).
+/// to `configured` after an exit and must keep its round trip's result). The
+/// old side of a flip counts until its exit fills, like any leg with an exit
+/// under way: without it a loss still held was missing from every limit, and
+/// a profit still held read as lost.
 pub fn run_pnl(state: &RunState) -> Result<(f64, f64), String> {
     let mut positions = Vec::new();
-    for leg in state.legs.values() {
+    for leg in state.legs.values().flat_map(LegState::sides) {
         if leg.status != "open" && leg.realized_pnl == 0.0 {
             continue;
         }
@@ -177,28 +180,38 @@ pub fn evaluate_run(state: &mut RunState, strategy: &Value) -> Result<AggregateD
     Ok(d)
 }
 
-/// Move every other open leg's stop to its own entry, and say which moved.
-/// Only a stop-driven exit calls this; a manual close is an override.
+/// Move every other open leg's stop to its own entry, a flip's old side
+/// included, and say which legs moved. Only a stop-driven exit calls this; a
+/// manual close is an override.
 pub fn trail_open_legs_to_entry(state: &mut RunState, triggering_leg_id: i64) -> Vec<String> {
-    let open: Vec<LegState> = state.open_legs().into_iter().cloned().collect();
-    let risks: Vec<PositionRisk> = open
-        .iter()
-        .filter_map(|l| leg_to_position_risk(l).ok())
-        .collect();
-    let prices: HashMap<String, Option<f64>> =
-        open.iter().map(|l| (l.leg_id.to_string(), l.ltp)).collect();
-    let d = trail_stops_to_entry(&risks, &[triggering_leg_id.to_string()], &prices);
     let mut moved = Vec::new();
-    for m in d.moves {
-        if let Ok(id) = m.identifier.parse::<i64>() {
-            if let Some(leg) = state.leg_mut(id) {
-                leg.effective_sl = Some(m.new_stop);
-                moved.push(m.identifier.clone());
-            }
+    for leg in state.legs.values_mut() {
+        if leg.leg_id == triggering_leg_id {
+            continue;
+        }
+        let old_side = leg.superseded.as_deref_mut().is_some_and(trail_to_entry);
+        let own = leg.status == "open" && trail_to_entry(leg);
+        if own || old_side {
+            moved.push(leg.leg_id.to_string());
         }
     }
     if !moved.is_empty() {
         state.trail_to_entry_active = true;
     }
     moved
+}
+
+/// Move one position's stop to its own entry; false when the core leaves it
+/// (it would not tighten, or entry is already through the market).
+fn trail_to_entry(leg: &mut LegState) -> bool {
+    let Ok(risk) = leg_to_position_risk(leg) else {
+        return false;
+    };
+    let prices = HashMap::from([(risk.identifier.clone(), leg.ltp)]);
+    let decided = trail_stops_to_entry(&[risk], &[], &prices);
+    let Some(to) = decided.moves.first() else {
+        return false;
+    };
+    leg.effective_sl = Some(to.new_stop);
+    true
 }

@@ -22,7 +22,7 @@
 //! `recovery_failed` event. Malformed state with no proven exposure is
 //! finalised as `recovery_failed` so it cannot wedge startup.
 
-use super::state::{LegState, RunState, Superseded};
+use super::state::{LegState, RunState};
 use super::store::{OrderRow, Store};
 use super::tick_feed::Key;
 use super::StrategyModule;
@@ -661,16 +661,7 @@ fn rebuild_state(
                     leg_id
                 )));
             }
-            live.superseded = Some(Superseded {
-                exit_order_id: outgoing.exit_order_id,
-                exit_claim_token: None,
-                exit_kind: outgoing.exit_kind.clone(),
-                entry_order_id: outgoing.entry_order_id,
-                position_ref: outgoing.position_ref.clone(),
-                position: outgoing.position.clone(),
-                entry_avg: outgoing.entry_avg,
-                qty: outgoing.qty,
-            });
+            live = live.replacing(outgoing.clone());
         }
         live.realized_pnl = if priced {
             durable_realized

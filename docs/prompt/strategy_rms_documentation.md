@@ -271,7 +271,11 @@ Other signal rules, as on the web:
   configuration. A leg's configured `side` says which signals it accepts.
 - **An opposite entry squares first, then opens.** The outgoing position is
   kept under `superseded` until its exit fills, so one leg id can describe
-  both positions without either being lost.
+  both positions without either being lost. It keeps its own stop, target and
+  trail and counts in the run's limits for as long as it is held; while an
+  exit of it is under way no second one is sent. When the new side holds
+  nothing (its entry was refused, or it was closed), the old side is the leg
+  again. The web does not watch it (`strategy/state/flip.rs`).
 - **A leg returns to `configured` after an exit**, not `closed`, so the same
   symbol can be signalled again in the same session. Its realized P&L
   accumulates on the leg.

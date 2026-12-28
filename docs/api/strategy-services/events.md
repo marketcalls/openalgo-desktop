@@ -129,8 +129,11 @@ desktop) a run opened on another broker account. The run
 stays open and managed for a retry.
 
 `flip_outgoing_exit_rejected` is critical. The old side of a signal flip is
-still held under its own `position_ref`, stays managed, and can be targeted by
-another exit even though the new side is also live.
+still held under its own `position_ref` and can be targeted by another exit
+even though the new side is also live. In the desktop it keeps its own stop,
+target and trail and counts in the run's limits until it is closed, and it is
+the leg again when the new side holds nothing; the message names the quantity
+still open and its stop-loss.
 
 In the desktop, `webhook_locked` is also written, as critical, when the webhook
 locks itself after 10 alerts from addresses outside its allowlist within 10
@@ -185,7 +188,7 @@ open and reserved for you to reconcile by hand.
 
 | Kind | Severity | Meaning |
 |---|---|---|
-| `order_unconfirmed` | critical | An order was sent but the broker gave no definite answer. It may have been placed, so it is not sent again; OpenAlgo checks the broker's order book and keeps the position managed meanwhile. `payload` carries `version`, `order_id`, `run_id`, `leg_id`, `client_tag`, `detail` and `status_recorded` |
+| `order_unconfirmed` | critical | An order was sent but the broker gave no definite answer. It may have been placed, so it is not sent again; OpenAlgo checks the broker's order book. Until an exit is settled, no stop-loss, target or square-off is sent for its position, and the message says so. `payload` carries `version`, `order_id`, `run_id`, `leg_id`, `client_tag`, `detail` and `status_recorded` |
 | `order_unconfirmed_resolved` | info | The unconfirmed order was found in the broker's order book and is managed from there |
 | `order_unconfirmed_absent` | warn | The unconfirmed order was not placed; the leg is managed again |
 | `order_unconfirmed_held` | critical | A Live unconfirmed order was not found in the order book, but it may still be at the broker, so nothing is sent again. Check the broker's order book and trade book; if the order is not there, mark it as not placed on the Health page to resume; if it is there, manage it and its position at the broker |

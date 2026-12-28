@@ -588,7 +588,7 @@ async fn a_live_exit_without_an_answer_says_that_no_stop_goes_out() {
     }
     let held = f.t.m.held_orders().remove(0);
     for part in [
-        "Until then no stop-loss, target or square-off is sent for this position",
+        "no stop-loss, target or square-off is sent for this position until that is settled",
         "Health page",
     ] {
         assert!(held.message.contains(part), "{}", held.message);
