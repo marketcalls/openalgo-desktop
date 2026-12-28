@@ -441,11 +441,7 @@ pub async fn get_order_book(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Or
 /// The order book as proof: with the exchanges that it leaves out.
 pub async fn orders_as_proof(core: &GrowwCore, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
     let read = orders_and_unread(core, auth).await?;
-    let rows = mapping::map_orders(&read.rows, &core.symbols).into_iter();
-    Ok(Proof {
-        rows: rows.map(|o| TaggedOrder::unjudged(o, None)).collect(),
-        unread: read.unread,
-    })
+    Ok(read.map(|o| TaggedOrder::unjudged(mapping::map_order(&o, &core.symbols), None)))
 }
 
 /// Cancel every open order (web `cancel_all_orders_api`). An unreadable

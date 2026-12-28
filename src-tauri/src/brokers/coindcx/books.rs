@@ -87,12 +87,6 @@ fn too_many_pages(path: &str) -> AppError {
     ))
 }
 
-/// `rows`, of a book that was read `whole` or not.
-fn proof<T>(rows: Vec<T>, whole: bool) -> Proof<T> {
-    let unread: &[_] = if whole { &[] } else { &[EXCHANGE] };
-    Proof { rows, unread }
-}
-
 fn dicts(list: &[Value]) -> impl Iterator<Item = &Value> {
     list.iter().filter(|v| v.is_object())
 }
@@ -330,7 +324,7 @@ impl CoinDcxBroker {
         self.order_markets
             .nothing_open(nothing_open, looked_at)
             .await;
-        Ok(proof(out, whole))
+        Ok(Proof::read(out, whole, &[EXCHANGE]))
     }
 
     async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Proof<Row>> {
@@ -362,7 +356,7 @@ impl CoinDcxBroker {
                     .map(|v| Row::new(Kind::Spot, v)),
             );
         }
-        Ok(proof(out, whole))
+        Ok(Proof::read(out, whole, &[EXCHANGE]))
     }
 
     /// Every working order, whatever day it was placed, plus the orders
@@ -405,7 +399,7 @@ impl CoinDcxBroker {
         }
         let symbols = self.resolver();
         let rows = rows.iter().map(|o| mapping::map_order(o, symbols));
-        Ok(proof(rows.collect(), whole))
+        Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
     }
 
     /// Today's fills: futures trades per traded pair, then the spot trade
@@ -439,7 +433,7 @@ impl CoinDcxBroker {
         rows.extend(spot.into_iter().map(|v| Row::new(Kind::Spot, v)));
         let symbols = self.resolver();
         let rows = rows.iter().map(|t| mapping::map_trade(t, symbols));
-        Ok(proof(rows.collect(), whole))
+        Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
     }
 
     pub(crate) async fn futures_positions(&self, auth: &AuthToken) -> Result<Vec<Value>> {

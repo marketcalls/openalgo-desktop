@@ -11,6 +11,22 @@ pub struct Proof<T> {
     pub unread: &'static [&'static str],
 }
 
+impl<T> Proof<T> {
+    /// The rows of a book that has these `exchanges`, read `whole` or not.
+    pub fn read(rows: Vec<T>, whole: bool, exchanges: &'static [&'static str]) -> Self {
+        let unread: &[_] = if whole { &[] } else { exchanges };
+        Self { rows, unread }
+    }
+
+    /// The same book, each row as `row` reads it.
+    pub fn map<U>(self, row: impl FnMut(T) -> U) -> Proof<U> {
+        Proof {
+            rows: self.rows.into_iter().map(row).collect(),
+            unread: self.unread,
+        }
+    }
+}
+
 impl<T> From<Vec<T>> for Proof<T> {
     /// A book that was read whole.
     fn from(rows: Vec<T>) -> Self {

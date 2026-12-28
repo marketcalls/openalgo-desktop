@@ -300,19 +300,11 @@ impl Broker for CoinDcxBroker {
 
     async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
         let book = self.order_book(auth).await?;
-        let rows = book.rows.into_iter();
-        Ok(Proof {
-            rows: rows.map(|e| TaggedOrder::unjudged(e.row, None)).collect(),
-            unread: book.unread,
-        })
+        Ok(book.map(|e| TaggedOrder::unjudged(e.row, None)))
     }
 
     async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
-        let book = self.trade_book(auth).await?;
-        Ok(Proof {
-            rows: book.rows.into_iter().map(|e| e.row).collect(),
-            unread: book.unread,
-        })
+        Ok(self.trade_book(auth).await?.map(|e| e.row))
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {

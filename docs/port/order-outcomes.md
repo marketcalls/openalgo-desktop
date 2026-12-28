@@ -361,7 +361,8 @@ placed.
   the book could not be read. Orders of the other exchanges are settled as usual, so an
   account without F&O is not held up. CoinDCX's books are not whole when an answer
   about spot orders has no list, or when a day has 500 spot trades, as many as one read
-  shows. IndMoney's position book names its unread
+  shows. Delta Exchange's are not while the first page of a list, all that is read, does
+  not reach back past today's rows. IndMoney's position book names its unread
   segments the same way (`get_positions_and_unread`). It is not on the wire.
 - **A detail that a row does not have.** A row speaks against an order only with a
   symbol, an exchange or a side that is another (`matching::names_another`). An empty
