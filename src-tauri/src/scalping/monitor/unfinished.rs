@@ -4,8 +4,9 @@
 //! stop went away, or was changed, while its orders were on their way.
 
 use super::exits::protected_side;
+use super::rest::without_a_book;
 use super::sending::Sent;
-use super::telling::{late, order_words, quoted, sentence, subject, taker, without_a_book};
+use super::telling::{late, order_words, quoted, sentence, subject, taker, Alert};
 use super::{child_key, run_mode, ChildState, ExitChild, Gen, Inner, LegExit, RiskMonitor, SentBy};
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{mode_word, way_out, MARK_IT};
@@ -51,6 +52,12 @@ impl Inner {
         let stop = self.states.get(key)?;
         let unclear = self.unclear(key, &stop.sl, now);
         let refused = self.problem(key, stop.gen, now).map(|what| {
+            if self.is_sent_again(key) {
+                return format!(
+                    "An earlier exit did not get through: {}. It was sent again and has not filled yet.",
+                    quoted(what)
+                );
+            }
             format!(
                 "The last exit did not get through: {}. It is tried again while the price is beyond the stop.",
                 quoted(what)
@@ -76,23 +83,20 @@ impl Inner {
         let side = protected_side(sl);
         let mut taking = e.attempt.taking(side);
         let order = taking.find(|c| c.state == ChildState::Unconfirmed && late(c, now))?;
-        let rest = match self.of_the_rest(key, side) {
-            none if none.is_empty() => " Nothing more is sent for this position.".to_string(),
-            rest => rest,
-        };
         Some(format!(
             "{} has not confirmed {}, so that part is not sent again.{} {}",
             sentence(taker(key)),
             order_words(order),
-            rest,
-            self.next_step(key, &e.leg)
+            self.of_the_rest(key, side),
+            self.next_step(key, &e.leg, self.rest(key, side))
         ))
     }
 
-    /// What the trader does about an order of `leg` nobody has confirmed.
-    fn next_step(&self, key: &str, leg: &ExitLeg) -> String {
+    /// What the trader does about an order of `leg` nobody has confirmed, with
+    /// `rest` of the position left for the stop.
+    pub(super) fn next_step(&self, key: &str, leg: &ExitLeg, rest: i64) -> String {
         if self.is_blind(&leg.mode) {
-            without_a_book(key).to_string()
+            without_a_book(key, rest)
         } else if !self.states.contains_key(key) {
             way_out(leg, "press Close again")
         } else if leg.mode == MODE_LIVE {
@@ -152,7 +156,7 @@ impl Inner {
 
     /// What `r` says when the position book shows `shown` of its leg (none:
     /// it does not say).
-    fn reminds(&self, r: &Reminder, shown: Option<i64>) -> String {
+    fn reminds(&self, r: &Reminder, shown: Option<i64>) -> Alert {
         let order = order_words(&r.order);
         let head = format!(
             "{}: {} has still not confirmed {}, sent {} minutes ago",
@@ -161,14 +165,16 @@ impl Inner {
             order,
             r.minutes
         );
-        let next = self.next_step(&r.key, &r.leg);
+        let rest = self.rest(&r.key, r.side);
+        let next = self.next_step(&r.key, &r.leg, rest);
         if r.is_gone(shown) {
-            return format!(
+            let message = format!(
                 "{}. The position book shows no open position any more, so that order may have closed it. Until it is settled, a stop on this contract may send nothing. {}",
                 head, next
             );
+            return Alert::new(&r.key, r.gone.as_str(), message);
         }
-        format!(
+        let message = format!(
             "{}, and {}. That part is not sent again.{} {}",
             head,
             if shown.is_some() {
@@ -178,7 +184,8 @@ impl Inner {
             },
             self.of_the_rest(&r.key, r.side),
             next
-        )
+        );
+        Alert::new(&r.key, r.open.as_str(), message).leaves(r.side, rest)
     }
 }
 
@@ -202,19 +209,16 @@ impl RiskMonitor {
         // What it shows, the reads know.
         let read = self.positions(mode_word(mode)).await.is_ok();
         for r in due {
-            let (reason, message) = {
+            let alert = {
                 let mut inner = self.inner.lock();
                 let shown = read.then(|| inner.reads.shown(&r.leg)).flatten();
-                let message = inner.reminds(&r, shown);
                 if r.is_gone(shown) {
                     // Said once, and this time is over all the same.
                     inner.alerted.insert(format!("{}|{}", r.key, r.open));
-                    (&r.gone, message)
-                } else {
-                    (&r.open, message)
                 }
+                inner.reminds(&r, shown)
             };
-            self.alert_once(&r.key, reason, message);
+            self.raise([alert]);
         }
     }
 

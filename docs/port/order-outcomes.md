@@ -487,7 +487,20 @@ monitor (`scalping/monitor`):
   every order that took from it, so the stop waits rather than sell twice, and says
   which order it waits for. The position before is not worked out later from a read
   that may be late. `monitor/sequence_tests.rs` plays every sequence of up to three
-  orders through the two rules: never more sent than held, and protected or told.
+  orders through three rules: never more sent than held, protected or told, and the
+  last word is true.
+- **The rest can fall to nothing without another order.** An order for 130 of 260
+  whose answer was lost leaves 130 while the position book shows 260. Once that
+  book shows 130, it says the same when the order has filled and when somebody else
+  sold them and the order still can, so `free` is 0 and the stop sends nothing until
+  the order is settled. A message about such an order says what is left
+  (`Alert::leaves`), the monitor remembers the last one of each position
+  (`monitor/rest.rs`, `Word`), and when something else has been left for 10 seconds
+  the trader is told what it is now, more or less (`Inner::rest_changed`). The
+  position book is read for this only when it is read anyway: by the page, when the
+  stop is hit, and in every pass without an order book. (1.0.15 sold what the
+  position book showed: the 130 once it had caught up, and all 260 before that, with
+  130 held.)
 - **What the row says of an exit** (`exit_state`, `exit_message`, the web's names)
   is read from the record and the last try (`monitor/unfinished.rs`), so a page
   opened later has it too. "Arm again" of the web is not carried over: here the stop

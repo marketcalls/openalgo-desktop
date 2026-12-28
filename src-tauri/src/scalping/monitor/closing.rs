@@ -154,19 +154,6 @@ impl Inner {
         sent.is_some_and(|a| a.expected().is_some() && a.covers(protected_side(sl), None))
     }
 
-    /// What is said of the part of a position on `side` that the orders under
-    /// way leave; nothing when they leave none.
-    pub(super) fn of_the_rest(&self, key: &str, side: i64) -> String {
-        let free = |e: &LegExit| e.attempt.free(side, self.reads.shown(&e.leg));
-        match self.attempts.get(key).and_then(free) {
-            None | Some(0) => String::new(),
-            Some(rest) if self.states.contains_key(key) => {
-                format!(" The stop still protects the other {}.", rest)
-            }
-            Some(rest) => format!(" A Close still sends the other {}.", rest),
-        }
-    }
-
     /// A stop was hit while the broker has not confirmed the Close of its
     /// leg: nothing is sent beside it, and the trader is told once per
     /// Close. Not in the first seconds, when the answer is just on its way.
@@ -176,21 +163,22 @@ impl Inner {
         sl: &SlState,
         now: DateTime<Utc>,
     ) -> Option<Alert> {
-        let a = &self.attempts.get(key)?.attempt;
-        let close = a.close_in_doubt()?;
+        let e = self.attempts.get(key)?;
+        let close = e.attempt.close_in_doubt()?;
         let answered = !self.inflight.contains_key(key);
         if !answered && (now - close.placed_at).num_milliseconds() < ANSWER_WAIT_MS {
             return None;
         }
-        let message = format!(
-            "Scalping stop for {} {}: the stop was reached, but the broker has not confirmed your Close of {}, so that quantity is not sent again.{} Check the order book at the broker. If the Close is not there, mark it as not placed on the Health page and the stop protects all of the position again.",
-            sl.symbol, sl.exchange, close.qty, self.of_the_rest(key, protected_side(sl))
-        );
-        Some(Alert::new(
-            key,
-            format!("close_unconfirmed {}", a.id),
-            message,
-        ))
+        let side = protected_side(sl);
+        let order = format!("your Close of {}", close.qty);
+        let message = self.reached_beside(key, e, (side, &order));
+        let reason = format!("close_unconfirmed {}", e.attempt.id);
+        Some(Alert::new(key, reason, message).leaves(side, self.rest(key, side)))
+    }
+
+    /// Who is sending for the leg now.
+    pub(super) fn sender(&self, key: &str) -> Option<SentBy> {
+        self.inflight.get(key).map(|holder| holder.by)
     }
 
     /// Whether the exit of a stop that was hit is decided now, which starts

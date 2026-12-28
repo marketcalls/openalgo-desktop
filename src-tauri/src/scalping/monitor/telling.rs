@@ -6,7 +6,8 @@
 use super::blind::what_to_check;
 use super::closing::ANSWER_WAIT_MS;
 use super::exits::protected_side;
-use super::{child_key, ChildState, ExitAttempt, ExitChild, Inner, MonitorAlert};
+use super::rest::without_a_book;
+use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, Inner, LegExit, MonitorAlert};
 use super::{RiskMonitor, SentBy};
 use crate::events::StopNotice;
 use crate::scalping::store::{SlState, MODE_LIVE};
@@ -55,6 +56,9 @@ pub(super) struct Alert {
     pub(super) key: String,
     pub(super) reason: String,
     pub(super) text: String,
+    /// What the text says is left of a position for its stop or a Close: the
+    /// side, and how much (`rest`).
+    pub(super) rest: Option<(i64, i64)>,
 }
 
 impl Alert {
@@ -63,7 +67,14 @@ impl Alert {
             key: key.to_string(),
             reason: reason.into(),
             text: text.into(),
+            rest: None,
         }
+    }
+
+    /// The text says that `rest` is left of a position on `side`.
+    pub(super) fn leaves(mut self, side: i64, rest: i64) -> Self {
+        self.rest = Some((side, rest));
+        self
     }
 }
 
@@ -210,7 +221,7 @@ impl Inner {
                 subject(key, SentBy::Stop), what, named(resting()), open
             )
         };
-        Some(Alert::new(key, reason, message))
+        Some(Alert::new(key, reason, message).leaves(protected_side(sl), 0))
     }
 
     /// The side of the position of a leg (1 long, -1 short): what its stop
@@ -241,13 +252,14 @@ impl Inner {
         let blind = self.is_blind(mode_of(key));
         let mut waiting = self.page_unanswered(key, a);
         let (akey, c, takes) = waiting.find(|(_, c, takes)| late(c, now) && (*takes || blind))?;
-        let rest = self.of_the_rest(key, self.held_side(key, a));
-        let what = match (takes, rest.as_str()) {
-            (false, _) => "It may have opened a position, and no stop-loss is set for that until the order is found.".to_string(),
-            (true, "") => "It may have closed the position, so no Close and no stop sends anything beside it.".to_string(),
-            (true, rest) => format!(
+        let side = self.held_side(key, a);
+        let rest = Some(self.rest(key, side)).filter(|_| takes);
+        let what = match rest {
+            None => "It may have opened a position, and no stop-loss is set for that until the order is found.".to_string(),
+            Some(0) => "It may have closed the position, so no Close and no stop sends anything beside it.".to_string(),
+            Some(_) => format!(
                 "It may have closed {} of the position, so that part is not sent again.{}",
-                c.open_qty(), rest
+                c.open_qty(), self.of_the_rest(key, side)
             ),
         };
         let message = format!(
@@ -257,12 +269,17 @@ impl Inner {
             order_words(c),
             what,
             if blind {
-                without_a_book(key)
+                without_a_book(key, rest.unwrap_or(c.qty))
             } else {
                 "Check the order book. Wait for the next message before you close anything yourself."
+                    .to_string()
             }
         );
-        Some(Alert::new(key, format!("page_late {}", akey), message))
+        let alert = Alert::new(key, format!("page_late {}", akey), message);
+        Some(match rest {
+            Some(rest) => alert.leaves(side, rest),
+            None => alert,
+        })
     }
 
     /// What the trader is to be told of orders the broker has not answered for
@@ -307,23 +324,36 @@ impl Inner {
     /// trader is told once per order. Not in the first seconds, when the
     /// answer is just on its way.
     pub(super) fn page_order_unanswered(&self, key: &str, now: DateTime<Utc>) -> Option<Alert> {
-        let a = &self.attempts.get(key)?.attempt;
+        let e = self.attempts.get(key)?;
+        let a = &e.attempt;
         let on_its_way = |akey: &str, c: &ExitChild| {
             self.on_their_way.contains(akey)
                 && (now - c.placed_at).num_milliseconds() < ANSWER_WAIT_MS
         };
         let mut waiting = self.page_unanswered(key, a);
         let (akey, c, _) = waiting.find(|(akey, c, takes)| *takes && !on_its_way(akey, c))?;
-        let next = if self.is_blind(mode_of(key)) {
-            without_a_book(key)
-        } else {
-            "Check the order book. If the order is not there, mark it as not placed on the Health page and the stop protects all of the position again."
-        };
-        let message = format!(
+        let side = self.held_side(key, a);
+        let message = self.reached_beside(key, e, (side, &order_words(c)));
+        let alert = Alert::new(key, format!("page_hit {}", akey), message);
+        Some(alert.leaves(side, self.rest(key, side)))
+    }
+
+    /// The stop of a leg was reached beside its `order`, which nobody has
+    /// confirmed and which may have closed the position on `side`.
+    pub(super) fn reached_beside(
+        &self,
+        key: &str,
+        e: &LegExit,
+        (side, order): (i64, &str),
+    ) -> String {
+        format!(
             "{}: the stop was reached, but {} has not confirmed {}, so that quantity is not sent again.{} {}",
-            subject(key, SentBy::Stop), taker(key), order_words(c), self.of_the_rest(key, self.held_side(key, a)), next
-        );
-        Some(Alert::new(key, format!("page_hit {}", akey), message))
+            subject(key, SentBy::Stop),
+            taker(key),
+            order,
+            self.of_the_rest(key, side),
+            self.next_step(key, &e.leg, self.rest(key, side))
+        )
     }
 }
 
@@ -339,16 +369,6 @@ pub(super) fn resting_reason(a: &ExitAttempt, side: i64, c: &ExitChild) -> Strin
 /// The mode of the leg `key`.
 fn mode_of(key: &str) -> &str {
     key.split(':').next().unwrap_or_default()
-}
-
-/// What the trader can do about an order without an answer while the order
-/// book cannot be read.
-pub(super) fn without_a_book(key: &str) -> &'static str {
-    if key.starts_with(MODE_LIVE) {
-        "The order book cannot be read. Check the order in your broker's app. If it is not there and you still hold the position, close the position there."
-    } else {
-        what_to_check(key)
-    }
 }
 
 /// More is held than the exit orders under way, or just filled, were for:
@@ -408,20 +428,16 @@ impl RiskMonitor {
 
     /// Raise a trader alert once per leg and reason.
     pub(super) fn alert_once(&self, key: &str, reason: &str, message: String) {
-        {
-            let mut inner = self.inner.lock();
-            if !inner.alerted.insert(format!("{}|{}", key, reason)) {
-                return;
-            }
-            inner.troubled.insert(key.to_string());
-        }
-        self.tell(notice(key, message, true));
+        self.raise([Alert::new(key, reason, message)]);
     }
 
     /// Raise each of these alerts, unless it was raised before.
     pub(super) fn raise(&self, alerts: impl IntoIterator<Item = Alert>) {
         for alert in alerts {
-            self.alert_once(&alert.key, &alert.reason, alert.text);
+            let is_new = self.inner.lock().notes(&alert);
+            if is_new {
+                self.tell(notice(&alert.key, alert.text, true));
+            }
         }
     }
 
@@ -540,13 +556,16 @@ impl RiskMonitor {
         self.inner.lock().waits_for(key, now)
     }
 
-    /// Tell the trader of orders the broker has not answered for a while.
-    /// Asked for every second and after each pass, so also while the order
-    /// book cannot be read. Not when the same order was told of already.
+    /// Tell the trader of orders the broker has not answered for a while, not
+    /// when the same order was told of already, and of what is left of a
+    /// position when that has changed since they were told. Asked for every
+    /// second and after each pass, so also while the order book cannot be read.
     pub(super) fn tell_unanswered(&self) {
         let now = self.clock.now();
         let late = self.inner.lock().unanswered(now);
         self.raise(late);
+        let changed = self.inner.lock().rest_changed(now);
+        self.raise(changed);
     }
 
     /// Once no order of the leg is without a definite answer any more: if
@@ -578,7 +597,10 @@ impl RiskMonitor {
             } else if a.children.iter().any(|c| c.order_id.is_some()) {
                 None
             } else if inner.states.contains_key(key) {
-                Some("the order without an answer was not placed. The stop protects all of the position again".to_string())
+                Some(
+                    "the order without an answer was not placed. The stop protects that part again"
+                        .to_string(),
+                )
             } else {
                 Some("the order without an answer was not placed".to_string())
             };
@@ -642,7 +664,38 @@ impl RiskMonitor {
                 subject(key, SentBy::Stop), order.qty
             ),
         };
-        Some(Alert::new(key, reason, message))
+        Some(Alert::new(key, reason, message).leaves(protected_side(sl), 0))
+    }
+
+    /// The stop `sl` is reached beside orders that nobody has confirmed: what
+    /// the trader is told, by the position book as it was read last.
+    pub(super) fn reached(
+        &self,
+        inner: &Inner,
+        key: &str,
+        sl: &SlState,
+        now: DateTime<Utc>,
+    ) -> Vec<Alert> {
+        let alerts = [
+            inner.close_unanswered(key, sl, now),
+            inner.page_order_unanswered(key, now),
+            self.held_back(inner, key, sl),
+        ];
+        alerts.into_iter().flatten().collect()
+    }
+
+    /// The same of the stop `gen`, which has just read the position book to
+    /// decide its exit.
+    pub(super) fn tell_reached(&self, key: &str, gen: Gen, sl: &SlState) {
+        let now = self.clock.now();
+        let alerts = {
+            let inner = self.inner.lock();
+            if inner.states.get(key).is_none_or(|l| l.gen != gen) {
+                return;
+            }
+            self.reached(&inner, key, sl, now)
+        };
+        self.raise(alerts);
     }
 
     /// Say it of every stop at once (after a stop was saved).

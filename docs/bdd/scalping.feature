@@ -881,12 +881,15 @@ Feature: The scalping terminal
   # Source: src-tauri/src/scalping/monitor/unfinished.rs
   # Source: src/components/scalping/StopNote.tsx
   # Test: src-tauri/tests/it/scalping/unfinished.rs "an_exit_that_is_refused_is_on_the_row_until_one_fills"
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_exit_that_was_sent_again_says_that_it_waits_for_its_fill"
   # Test: src/pages/Scalping.stops.test.tsx "says of an exit that has not got through (%s)"
   @FR-SCL-56
   Scenario: The row says that an exit was refused
     Given the broker refuses the exit of a stop for want of margin
     When the trader opens the Scalping page on another device
     Then the row says Trying again, with the broker's reason
+    When the exit is sent again and has not filled yet
+    Then the row says that too
     When an exit fills
     Then the row says it no longer
 
@@ -897,6 +900,20 @@ Feature: The scalping terminal
     Given a stop was hit and its only order is on its way
     When the trader removes the stop
     Then the trader is told that it had already fired, and how much was sent
+
+  # Source: src-tauri/src/scalping/monitor/rest.rs
+  # Test: src-tauri/tests/it/scalping/last_word.rs "a_rest_the_stop_does_not_protect_any_more_is_told"
+  # Test: src-tauri/tests/it/scalping/last_word.rs "a_rest_beside_a_sell_that_rests_is_told_when_it_falls_to_nothing"
+  # Test: src-tauri/tests/it/scalping/last_word.rs "a_rest_the_stop_protects_again_is_told"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_without_an_order_book"
+  @FR-SCL-58
+  Scenario: A stop that does not protect the rest any more says so
+    Given a long position of 260 with a stop, and a Sell of 130 whose answer was lost
+    And the order book cannot be read
+    And the trader was told that the stop still protects the other 130
+    When the position book shows 130 for 10 seconds
+    Then the trader is told that nothing more is sent for this position
+    And what to do in the broker's app
 
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"

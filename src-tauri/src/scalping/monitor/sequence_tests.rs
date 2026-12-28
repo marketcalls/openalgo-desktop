@@ -406,15 +406,15 @@ impl Play {
 
     /// `RiskMonitor::raise`.
     fn hears(&mut self, alerts: impl IntoIterator<Item = Alert>) {
-        for Alert { key, reason, text } in alerts {
-            if !self.inner.alerted.insert(format!("{key}|{reason}")) {
+        for alert in alerts {
+            if !self.inner.notes(&alert) {
                 continue;
             }
             self.told.push(self.secs);
-            if let Some(left) = left_by(&text) {
+            if let Some(left) = left_by(&alert.text) {
                 self.word = Some((self.secs, left));
             }
-            self.note(|| format!("told: {reason}: {text}"));
+            self.note(|| format!("told: {}: {}", alert.reason, alert.text));
         }
     }
 
@@ -571,16 +571,22 @@ impl Play {
             return;
         };
         let (gen, sl, now) = (leg.gen, leg.sl.clone(), self.now());
-        let alerts = [
-            self.inner.close_unanswered(&self.key, &sl, now),
-            self.inner.page_order_unanswered(&self.key, now),
-        ];
-        self.hears(alerts.into_iter().flatten());
         if self.inner.tries_now(&self.key, &sl, now) {
             return self.decides(gen, &sl);
         }
+        self.tells_reached(&sl);
         let rests = self.inner.exit_rests(&self.key, &sl, now);
         self.hears(rests);
+    }
+
+    /// `RiskMonitor::reached`, for the orders that are played here.
+    fn tells_reached(&mut self, sl: &SlState) {
+        let now = self.now();
+        let alerts = [
+            self.inner.close_unanswered(&self.key, sl, now),
+            self.inner.page_order_unanswered(&self.key, now),
+        ];
+        self.hears(alerts.into_iter().flatten());
     }
 
     /// `RiskMonitor::decide_exit`.
@@ -588,6 +594,7 @@ impl Play {
         let (now, known) = (self.now(), self.record().cloned());
         let known = known.as_ref();
         let pos = self.reads();
+        self.tells_reached(sl);
         let flat = flatness(pos, known);
         let own = known.is_some_and(|a| a.closed_for(gen));
         let zero = flat == Flatness::Flat && !own;
@@ -650,13 +657,21 @@ impl Play {
 
     /// A pass of the order reconciler.
     fn pass(&mut self) {
-        let late = self.inner.unanswered(self.now());
-        self.hears(late);
+        self.tells_unanswered();
         if self.secs < self.world.dark_for {
             self.in_the_dark();
         } else {
             self.reads_orders();
         }
+        self.tells_unanswered();
+    }
+
+    /// `RiskMonitor::tell_unanswered`.
+    fn tells_unanswered(&mut self) {
+        let late = self.inner.unanswered(self.now());
+        self.hears(late);
+        let changed = self.inner.rest_changed(self.now());
+        self.hears(changed);
     }
 
     /// `RiskMonitor::reconcile_book`.

@@ -120,7 +120,9 @@ impl RiskMonitor {
         ltp: f64,
     ) {
         let key = claim.key().to_string();
-        let outcome = match self.decide_exit(&claim, gen, &sl).await {
+        let decided = self.decide_exit(&claim, gen, &sl).await;
+        self.tell_reached(&key, gen, &sl);
+        let outcome = match decided {
             Ok(exit) => self.send_decided(&claim, gen, &sl, exit).await,
             Err(nothing_to_send) => nothing_to_send,
         };

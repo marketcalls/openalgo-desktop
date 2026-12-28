@@ -290,7 +290,8 @@ in each of them:
 - An order has no answer.
 
 The stop waits in these cases and tells you, because selling a position twice is
-worse.
+worse. When you were told before that it still protects a part, you are told when
+it does not any more, and when it does again.
 
 A stop does not stay behind when you close its position yourself on the
 page (**Close**, **Close All Positions** or F6). A Close is followed in the order
@@ -370,10 +371,15 @@ otherwise be left with nothing watching it.
 - **An order the broker did not confirm holds the position.** While a stop's
   exit, your Close or an order of the key that takes from the position has no
   answer, that quantity is not sent again. The stop goes on protecting the rest,
-  and **Close** sends the rest: hold 130 with 65 unconfirmed, and either sells the
-  other 65. When nothing is left to send, Close says which order it waits for and
-  what you can do. You are told after 10 seconds, at once when the price reaches the
-  stop, and again when it is settled. While it lasts you are told again after 5 and
+  and **Close** sends the rest, for as long as the position book still shows all of
+  it: hold 130 with 65 unconfirmed, and either sells the other 65. **Once the
+  position book shows only 65, nothing is sent for them either** until the order is
+  settled: the order may have filled already, or the book may show another sale and
+  the order may still take these 65. When nothing is left to send, Close says which
+  order it waits for and what you can do. Each message says how much the stop still
+  protects, or that nothing more is sent, and you get another one when that has been
+  different for 10 seconds. You are told after 10 seconds, at once when the price
+  reaches the stop, and again when it is settled. While it lasts you are told again after 5 and
   after 15 minutes, with whether the position still shows open; when it no longer
   does, you are told that once. The row says **Needs you** all the while. Check the
   order book; if the order is not there, mark it as not placed on the Health page,
@@ -436,8 +442,8 @@ still open:
 
 | On the row | What it means |
 | --- | --- |
-| **Trying again** | The last exit did not get through. It is tried again while the price is beyond the stop |
-| **Needs you** | An order that may have closed the position has not been confirmed. That part is not sent again |
+| **Trying again** | The last exit did not get through, and it is tried again while the price is beyond the stop. Or it was sent again and has not filled yet |
+| **Needs you** | An order that may have closed the position has not been confirmed. That part is not sent again, and the row says what is left for the stop |
 | **Needs you, trying again** | Both: a part is not confirmed, and another part was refused |
 | **On hold** | An order at your broker may still close all of the position, so the stop sends nothing |
 | **Not watched**, **Not known** | No prices reach the stop, or OpenAlgo cannot say yet whether they do |

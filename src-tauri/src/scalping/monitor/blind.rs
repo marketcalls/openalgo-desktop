@@ -187,16 +187,21 @@ impl Inner {
         let resting = || e.attempt.taking(side).filter(holds_up);
         let first = resting().next()?;
         let open: i64 = resting().map(ExitChild::open_qty).sum();
-        let beside = match self.of_the_rest(key, side).as_str() {
-            "" => "No Close and no stop sends anything beside it.".to_string(),
-            rest => format!("That part is not sent again.{}", rest),
+        let rest = self.rest(key, side);
+        let beside = if rest == 0 {
+            "No Close and no stop sends anything beside it.".to_string()
+        } else {
+            format!(
+                "That part is not sent again.{}",
+                self.of_the_rest(key, side)
+            )
         };
         let message = format!(
             "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. {} {}",
             subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
         );
         let reason = resting_reason(&e.attempt, side, first);
-        Some(Alert::new(key, reason, message))
+        Some(Alert::new(key, reason, message).leaves(side, rest))
     }
 }
 
@@ -245,6 +250,7 @@ impl RiskMonitor {
                 self.list_unanswered(&key, &leg);
             }
         }
+        self.tell_unanswered();
         self.remind(mode).await;
     }
 
