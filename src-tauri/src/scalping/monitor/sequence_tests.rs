@@ -894,6 +894,8 @@ fn no_rule_is_broken(world: World) {
             }
         }
     }
+    // About 5,000 of 16,835 are left without those played already.
+    assert!(plays > 4_000, "{world:?}: only {plays} were played");
     let told = broken.iter().map(|(wrong, (n, net, events))| {
         let mut p = Play::on(world, *net, true);
         p.plays(events);
@@ -902,6 +904,25 @@ fn no_rule_is_broken(world: World) {
     });
     let told: Vec<String> = told.collect();
     assert!(told.is_empty(), "{world:?}\n{}", told.join("\n"));
+}
+
+/// The rules notice what they are for: an exit sent beside a Sell that rests,
+/// and a stop that was hit and got no price since.
+#[test]
+fn each_rule_notices_what_it_is_for() {
+    let on = || Play::on(world(0, true, true), ORDER, false);
+    let mut p = on();
+    p.presses(false, Fate::Rests);
+    p.sells(SentBy::Stop, ORDER, (ORDER, false), Fate::Fills);
+    assert_eq!(p.wrong, [(Wrong::Oversold, 0)]);
+    let mut p = on();
+    p.beyond = Some(0);
+    for secs in [0, SAID - STEP, SAID] {
+        p.secs = secs;
+        p.check();
+    }
+    let silent = [(Wrong::RowSilent, SAID), (Wrong::NobodyTold, SAID)];
+    assert_eq!(p.wrong, silent);
 }
 
 const ALWAYS: i64 = i64::MAX;
