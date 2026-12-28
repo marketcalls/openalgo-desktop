@@ -217,9 +217,9 @@ describe('order rows in the chart menu', () => {
     act(() => owner.options.callbacks.onContextMenu?.(menu()))
     fireEvent.click(view.getByRole('button', { name: 'Close position' }))
     fireEvent.click(view.getByRole('button', { name: 'Close position' }))
-    await waitFor(() =>
-      expect(fake.api.closePosition).toHaveBeenCalledWith(NIFTY_FUT.symbol, 'NFO', 'NRML')
-    )
+    // The chart names no mode: it closes in the one OpenAlgo is in, which it shows.
+    const inThisMode = [NIFTY_FUT.symbol, 'NFO', 'NRML', undefined]
+    await waitFor(() => expect(fake.api.closePosition).toHaveBeenCalledWith(...inThisMode))
     expect(fake.api.closePosition).toHaveBeenCalledTimes(1)
     expect(bridge.actions.refresh).toHaveBeenCalled()
     // Desktop (#253): the open stops are looked up, here with no order book to read.
