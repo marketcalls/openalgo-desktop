@@ -26,6 +26,10 @@ export interface CloseOne extends Asked {
   position: Position
   /** Whose part it was pressed on, or null for the whole position. */
   holder: string | null
+  /** Desktop: what to say of the running strategies that hold it (lib/trading/runningStrategies). */
+  running: string[]
+  /** The button it was pressed on, which gets the focus back. */
+  from: HTMLElement
 }
 
 export function whyClosed({ mode, position }: CloseOne, positions: Position[]): string | null {
@@ -34,6 +38,10 @@ export function whyClosed({ mode, position }: CloseOne, positions: Position[]): 
     ? null
     : `${position.symbol} is already closed. Nothing more was sent.`
 }
+
+/** Desktop: for a Close whose question came while another one was open (`useCloseQuestion`). */
+export const whyNotAsked = ({ symbol }: Position): string =>
+  `${symbol} was not closed, because another question was open. Press Close on it again.`
 
 export const MODE_NAMES: Record<BookMode, string> = { live: 'Live', sandbox: 'Sandbox' }
 
@@ -50,17 +58,29 @@ export function whyUnsure({ mode, read, since, failed }: PositionBook): string |
   return read ? null : `The positions in ${MODE_NAMES[mode]} are not read yet.`
 }
 
+interface Question<T> {
+  asked: T | null
+  open: boolean
+  /** What to say of those that came while it was open. */
+  late: string[]
+}
+
+const NO_QUESTION = { asked: null, open: false, late: [] }
+const closed = <T>(question: Question<T>): Question<T> => ({ ...question, open: false })
+
 /**
  * A question before Close. It stays open and follows the book, because Close ends whatever is open
  * by then and an exit must not wait for the fills to stop. Only another mode, or a reason that
  * `whyGone` gives, withdraws it.
+ *
+ * Desktop: two Closes can be checked at once, so a question can come while one is open. It does not
+ * replace that one, as the answer would then go to another position: `ifBusy` is said afterwards.
  */
 export function useCloseQuestion<T extends Asked>(
   book: PositionBook,
   whyGone?: (asked: T, positions: Position[]) => string | null
 ) {
-  const [asked, setAsked] = useState<T | null>(null)
-  const [open, setOpen] = useState(false)
+  const [{ asked, open, late }, setQuestion] = useState<Question<T>>(NO_QUESTION)
   const [withdrawn, setWithdrawn] = useState<{ why: string } | null>(null)
 
   let why: string | null = null
@@ -72,7 +92,7 @@ export function useCloseQuestion<T extends Asked>(
   }
   // Set while rendering, so that no frame asks about one mode with the positions of the other.
   if (why) {
-    setOpen(false)
+    setQuestion(closed)
     setWithdrawn({ why })
   }
 
@@ -81,18 +101,24 @@ export function useCloseQuestion<T extends Asked>(
     if (withdrawn) toast.warning(withdrawn.why)
   }, [withdrawn])
 
+  useEffect(() => {
+    if (open) return
+    for (const each of late) toast.warning(each)
+  }, [open, late])
+
   return {
     asked,
     open,
-    ask: (question: T) => {
-      setAsked(question)
-      setOpen(true)
-    },
-    dismiss: () => setOpen(false),
+    ask: (next: T, ifBusy?: string) =>
+      setQuestion((now) => {
+        if (!now.open) return { asked: next, open: true, late: [] }
+        return ifBusy ? { ...now, late: [...now.late, ifBusy] } : now
+      }),
+    dismiss: () => setQuestion(closed),
     /** Runs `close` once. A dialog that is fading out can still be pressed. */
     confirm: (close: (asked: T) => void) => {
       if (!open || !asked) return
-      setOpen(false)
+      setQuestion(closed)
       close(asked)
     },
   }

@@ -1,3 +1,4 @@
+import { RunningWords } from '@/components/trading/RunningStrategies'
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -27,7 +28,10 @@ function notOnly({ holder }: CloseOne, split: ContractSplit | null): string {
     : `, not only the ${own.quantity} of ${holderName(own.holder)}`
 }
 
-/** Asks before Close on a position that more than one holder has a part of, as Close ends all of it. */
+/**
+ * Asks before Close on a position that more than one holder has a part of, as Close ends all of it.
+ * Desktop: also on one that a running strategy holds, as that does not hear of the close.
+ */
 export function ClosePositionDialog({
   open,
   asked,
@@ -75,6 +79,7 @@ export function ClosePositionDialog({
             This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <RunningWords words={asked.running} />
         {split ? (
           <div className="flex flex-col gap-1 text-sm">
             <p className="text-text-2">Held by</p>

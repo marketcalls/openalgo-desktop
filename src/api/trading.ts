@@ -10,6 +10,7 @@ import type {
   PortfolioStats,
   Position,
   PositionStrategies,
+  RunningPositions,
   Trade,
 } from '@/types/trading'
 import { apiClient, webClient } from './client'
@@ -168,6 +169,18 @@ export const tradingApi = {
   getPositionStrategies: async (mode: BookMode): Promise<PositionStrategies> => {
     const response = await webClient.get<PositionStrategies>('/positions/strategies', {
       params: { mode },
+    })
+    return response.data
+  },
+
+  /**
+   * Get which running strategies hold a position in one mode (uses session auth). A close waits
+   * for it, so it fails early rather than late.
+   */
+  getRunningPositions: async (mode: BookMode): Promise<RunningPositions> => {
+    const response = await webClient.get<RunningPositions>('/positions/running', {
+      params: { mode },
+      timeout: 2000,
     })
     return response.data
   },

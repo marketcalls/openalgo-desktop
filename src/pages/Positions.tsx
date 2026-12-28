@@ -43,6 +43,7 @@ import {
   type PositionBook,
   useCloseQuestion,
   whyClosed,
+  whyNotAsked,
 } from '@/components/books-a/useCloseQuestion'
 import {
   canClose,
@@ -77,6 +78,7 @@ import { PHONE_QUERY } from '@/lib/breakpoints'
 import { csvFileName } from '@/lib/csvFileName'
 import {
   closeLabel,
+  contractKey,
   holderName,
   isShared,
   keyedPositions,
@@ -84,8 +86,10 @@ import {
   type PositionRow,
   whyNoTotal,
 } from '@/lib/positionStrategies'
+import { shownMode } from '@/lib/trading/bookMode'
 import { closeFailure, toldOfOtherMode } from '@/lib/trading/closeFailure'
 import { closeAllPositionsAndTell, closePositionAndTell } from '@/lib/trading/restingStops'
+import { readRunning, runningInWords } from '@/lib/trading/runningStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange, useThemeStore } from '@/stores/themeStore'
@@ -101,7 +105,7 @@ interface Preferences {
 
 /** Before the first answer, and again after a switch of mode. */
 const nothingRead = (): Omit<PositionBook, 'failed'> => ({
-  mode: useThemeStore.getState().appMode === 'live' ? 'live' : 'sandbox',
+  mode: shownMode(useThemeStore.getState().appMode),
   positions: [],
   read: false,
   since: Date.now(),
@@ -149,7 +153,8 @@ export default function Positions() {
   const { strategies, read: readStrategies, readAgain } = usePositionStrategies()
   const book: PositionBook = { ...lastRead, failed: error !== null || stale !== null }
   const question = useCloseQuestion<CloseOne>(book, whyClosed)
-  const askingFrom = useRef<HTMLElement | null>(null)
+  /** The contracts whose Close is waiting to hear of the running strategies. */
+  const pressed = useRef(new Set<string>())
   const titleRef = useRef<HTMLHeadingElement>(null)
   const focusTitle = useCallback(() => titleRef.current?.focus({ preventScroll: true }), [])
   /** For the Close of a row, which goes with its position. */
@@ -378,11 +383,17 @@ export default function Positions() {
   }
 
   // Close ends the whole contract at the broker, so it asks first when that is known to end another
-  // holder's part. What is not known never holds an exit back.
-  const pressClose = ({ position, holder }: PositionRow, from: HTMLElement) => {
-    if (strategies.state === 'ready' && isShared(position, strategies)) {
-      askingFrom.current = from
-      question.ask({ mode, position, holder })
+  // holder's part. Desktop: also when a running strategy holds it, which does not hear of the close,
+  // and when that could not be read.
+  const pressClose = async ({ position, holder }: PositionRow, from: HTMLElement) => {
+    const key = contractKey(position, mode)
+    if (pressed.current.has(key)) return
+    pressed.current.add(key)
+    const running = runningInWords(await readRunning(mode), mode, position)
+    pressed.current.delete(key)
+    const shared = strategies.state === 'ready' && isShared(position, strategies)
+    if (shared || running.length > 0) {
+      question.ask({ mode, position, holder, running, from }, whyNotAsked(position))
     } else {
       handleClosePosition(position, mode)
     }
@@ -968,9 +979,9 @@ export default function Positions() {
         // It has no trigger of its own to go back to, so focus returns to the Close that opened it.
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          askingFrom.current?.focus()
+          question.asked?.from.focus()
           // Its row may be gone by now.
-          if (document.activeElement !== askingFrom.current) focusTitle()
+          if (document.activeElement !== question.asked?.from) focusTitle()
         }}
       />
     </div>

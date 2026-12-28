@@ -1714,7 +1714,10 @@ same holds for a **Close Positions** node without a symbol. After Close All in
 Live, stop or check workflows that sell what they hold: a delivery or NRML
 position still counts as held there, and their exit could sell it again.
 **Desktop:** a **Close Positions** node that names a symbol, whichever workflow
-runs it, ends the legs like **Close** does.
+runs it, ends the legs like **Close** does, and so does a close by the Agent.
+
+**Desktop:** what filled of an order counts, also when the rest of it was
+cancelled or rejected or is still open.
 
 The book is fed from orders placed **through OpenAlgo carrying a strategy
 tag**; a position opened by hand in the broker terminal is invisible to it.

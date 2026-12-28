@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+mod book;
+
 pub const MAX_HELD_ORDERS: usize = 512;
 pub const MAX_FRAMES_PER_ORDER: usize = 16;
 pub const HOLD_TTL: Duration = Duration::from_secs(120);
@@ -343,6 +345,7 @@ impl StrategyModule {
     pub async fn apply_order_snapshot(&self, broker_order_id: &str, order: &Value) {
         let update = snapshot_frame(broker_order_id, order);
         if let Ok(Some(row)) = self.order_by_broker_id(&update.orderid).await {
+            self.tell_book(&row, &update).await;
             self.apply_frame(&update.orderid, &row, &update).await;
         }
     }
@@ -360,6 +363,7 @@ impl StrategyModule {
         let update = snapshot_frame(broker_order_id, order);
         let facts = FrameFacts::of(&update);
         if frame_changes(row, facts.status, facts.filled_qty) {
+            self.tell_book(row, &update).await;
             self.apply_frame(&update.orderid, row, &update).await;
         }
     }

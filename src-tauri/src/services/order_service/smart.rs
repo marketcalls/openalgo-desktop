@@ -182,6 +182,30 @@ enum Purpose {
     Close,
 }
 
+/// Attached to a `placesmartorder` request made in this process (the Agent's
+/// square-off): it closes the whole position, as Close on the Positions page
+/// does. No client can set it, so an API client's smart order to size 0 stays
+/// a trade of the strategy it names, as on the web.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ClosesPosition;
+
+/// The same on the order itself, for one that waits in the Action Center: it
+/// is a close when the trader approves it too. `/api/v1` refuses the field.
+pub(crate) const CLOSES_POSITION: &str = "closes_position";
+
+/// `order` without its mark, and what it is for.
+fn purpose_of(order: &Value) -> (Value, Purpose) {
+    let mut order = order.clone();
+    let mark = order
+        .as_object_mut()
+        .and_then(|fields| fields.remove(CLOSES_POSITION));
+    let purpose = match mark {
+        Some(Value::Bool(true)) => Purpose::Close,
+        _ => Purpose::Trade,
+    };
+    (order, purpose)
+}
+
 /// Tell that the order in `reply` closes the whole position `req` names.
 /// Published before the order's own event, which would otherwise make it a
 /// trade of the strategy named on it.
@@ -260,10 +284,21 @@ pub async fn place_smart_order(ctx: &AppState, req: &Value, route: Route) -> Rep
     if let Some(r) = route_to_pending(ctx, "smartorder", req, route) {
         return r;
     }
+    let (order, purpose) = purpose_of(req);
     match route.analyze(ctx) {
-        Ok(analyze) => smart_order_decided(ctx, req, analyze, Purpose::Trade).await,
+        Ok(analyze) => smart_order_decided(ctx, &order, analyze, purpose).await,
         Err(r) => r,
     }
+}
+
+/// `placesmartorder` for a request that closes the position
+/// ([`ClosesPosition`]).
+pub(crate) async fn close_by_smart_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
+    let mut order = req.clone();
+    if let Some(fields) = order.as_object_mut() {
+        fields.insert(CLOSES_POSITION.into(), json!(true));
+    }
+    place_smart_order(ctx, &order, route).await
 }
 
 /// Close the one position `req` names with a smart order to size 0, on the

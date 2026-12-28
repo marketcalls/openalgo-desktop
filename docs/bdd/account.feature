@@ -344,7 +344,7 @@ Feature: Books, funds, margin and P&L
     When the trader presses Close on it
     Then a question names the mode, the whole quantity and both shares
     And nothing is sent until the trader confirms
-    But Close on a position of one holder is sent at once
+    But Close on a position of one holder is sent at once, unless a running strategy holds it
 
   # Source: src-tauri/src/services/ui_order_service.rs
   # Test: src-tauri/src/server/tests/position_strategies.rs "a_close_pressed_in_the_other_mode_closes_nothing"
@@ -376,6 +376,46 @@ Feature: Books, funds, margin and P&L
     Then the workflow reads nothing held, and the profit at the price of the fill
     And its exit sells nothing a second time
 
+  # Source: src-tauri/src/agent/tools/orders/plans.rs
+  # Test: src-tauri/tests/it/agent_orders.rs "a_position_the_agent_closes_ends_the_workflows_share"
+  # Test: src-tauri/tests/it/agent_orders.rs "an_agent_close_approved_in_the_action_center_ends_the_share_too"
+  @FR-ACC-24
+  Scenario: The Agent closes what a workflow holds
+    Given a workflow holds 100 SBIN
+    When the trader approves the Agent's close of SBIN and it fills
+    Then the workflow reads nothing held
+    But a smart order of an API client to 0 stays a trade of its own
+
+  # Source: src-tauri/src/strategy/book/fills.rs
+  # Test: src-tauri/src/strategy/book/subscriber/tests.rs "an_order_cut_short_is_booked_with_what_it_filled"
+  # Test: src-tauri/src/strategy/book/subscriber/tests.rs "an_open_order_is_booked_as_it_fills_and_each_part_once"
+  # Test: src-tauri/src/strategy/book/subscriber/tests.rs "an_order_that_ended_unfilled_books_nothing"
+  @FR-ACC-24
+  Scenario Outline: An order ends after a part of it filled
+    Given a strategy's order for 10 SBIN of which 4 filled
+    When the broker reports it as <status>
+    Then the strategy holds 4, and telling it again adds nothing
+
+    Examples:
+      | status    |
+      | cancelled |
+      | rejected  |
+      | open      |
+
+  # Source: src-tauri/src/strategy/order_events/book.rs
+  # Source: src-tauri/src/trading/runner/share.rs
+  # Test: src-tauri/tests/it/strategy/book_told.rs "an_order_found_without_its_answer_is_the_strategys_in_the_book"
+  # Test: src-tauri/tests/it/strategy/book_told.rs "an_entry_that_was_found_and_its_exit_are_one_leg"
+  # Test: src-tauri/tests/it/strategy/book_told.rs "a_fill_the_order_book_shows_reaches_the_strategys_share_once"
+  # Test: src-tauri/tests/it/trading_runner/book_told.rs "an_order_found_without_its_answer_is_the_runs_in_the_book"
+  @FR-ACC-24
+  Scenario: An order whose answer was lost is found in the broker's order book
+    Given a running strategy sent an order and its answer was lost
+    When OpenAlgo finds the order filled in the broker's order book
+    Then Positions shows it under the strategy, once
+    And not under "Manual"
+    And the strategy's own exit ends that share, with the profit or loss of both orders
+
   # Source: src-tauri/src/strategy/book/subscriber.rs
   # Test: src-tauri/src/server/tests/position_strategies/pages.rs "the_order_of_a_triggered_sandbox_gtt_belongs_to_who_placed_the_gtt"
   # Test: src-tauri/src/strategy/book/subscriber/tests.rs "the_order_a_sandbox_gtt_placed_belongs_to_who_placed_the_gtt"
@@ -395,6 +435,109 @@ Feature: Books, funds, margin and P&L
     When the strategy asks what it holds, in Live or in the sandbox
     Then it is 100, as before the update
     And Positions asks once whether it was Live or Sandbox
+
+  # Source: src/components/books-a/ClosePositionDialog.tsx
+  # Source: src/components/trading/RunningStrategies.tsx
+  # Test: src/pages/Positions.running.test.tsx "asks first in %s, also with one holder, and names it"
+  # Test: src/components/trading/dock/TradingDock.test.tsx "%s names the running strategy in %s"
+  # Test: src/components/trading/ChartPane.actions.test.tsx "%s names a running strategy that holds the position in %s"
+  @FR-ACC-26
+  Scenario Outline: Close on what a running strategy holds
+    Given the strategy "EMA Cross" runs in <mode> and holds 100 SBIN alone
+    When the trader presses Close on SBIN <place>
+    Then a question says that "EMA Cross" can still sell the same quantity again
+    And it says to use Close leg or Stop on the page of "EMA Cross" instead
+    And nothing is sent until the trader confirms
+
+    Examples:
+      | mode    | place                    |
+      | Live    | on the Positions page    |
+      | Sandbox | on the Positions page    |
+      | Live    | in the dock under Charts |
+      | Sandbox | in the menu of a chart   |
+
+  # Source: src-tauri/src/trading/runner/held.rs
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "a_running_script_is_named_while_it_holds_a_position"
+  # Test: src/lib/trading/runningStrategies.test.ts "names every strategy once when all positions are closed"
+  # Test: src/pages/Positions.running.test.tsx "names every running strategy that holds a position"
+  @FR-ACC-26
+  Scenario: Close All with a strategy and a script running
+    Given "EMA Cross" and the OpenScript strategy "Breakout" each hold a position
+    When the trader presses Close All
+    Then the question names both, and where to close what each of them holds
+
+  # Source: src-tauri/src/strategy/held.rs
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_strategy_is_named_from_its_entry_until_it_is_flat"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_refused_entry_is_not_named"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "an_entry_without_an_answer_may_be_a_position"
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_that_works_may_be_a_position"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "each_mode_names_its_own_runs"
+  @FR-ACC-26
+  Scenario Outline: When a strategy counts as holding a position
+    Given a running strategy whose entry <state>
+    Then Close on that position <does>
+
+    Examples:
+      | state                                 | does                                          |
+      | works and has not been seen to fill   | asks first and says that it may hold it       |
+      | has filled a first part               | asks first and names it                       |
+      | was sent and has no answer yet        | asks first and says that it may hold it       |
+      | was refused by the broker             | does not name it                              |
+      | was closed by its own exit in full    | does not name it                              |
+      | was made in the other mode            | does not name it                              |
+
+  # Source: src/lib/trading/runningStrategies.ts
+  # Source: src-tauri/src/services/running_positions.rs
+  # Test: src/lib/trading/runningStrategies.test.ts "points to Stop alone while the entry has not filled completely"
+  # Test: src/lib/trading/runningStrategies.test.ts "tells of an exit that is already on its way, and offers no second one"
+  # Test: src/lib/trading/runningStrategies.test.ts "promises no stop-loss and no way out while an order has no answer"
+  # Test: src/lib/trading/runningStrategies.test.ts "says the same of an OpenScript strategy, also of what it is known to hold"
+  # Test: src/lib/trading/runningStrategies.test.ts "does not say that a script sends nothing while an order of it waits for approval"
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_that_waits_for_approval_is_told_as_that"
+  # Test: src-tauri/tests/it/trading_runner/still_held.rs "an_order_without_an_answer_may_be_a_position"
+  @FR-ACC-26
+  Scenario Outline: Close while an order of the strategy is not settled
+    Given the strategy "EMA Cross" runs and its <order>
+    When the trader presses Close on that position
+    Then the question says <what>
+
+    Examples:
+      | order                          | what                                                                     |
+      | entry has filled in part       | to press Stop, and that Close leg works only once the entry has filled   |
+      | exit has been sent             | that both orders can fill, and to check that exit in the Order Book      |
+      | entry has had no answer        | that no stop-loss is sent and that Close leg and Stop cannot close it    |
+      | exit waits for approval        | that it can still be sent, and to approve or reject it before Stop       |
+
+  # Source: src-tauri/src/strategy/held.rs
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_run_that_could_not_be_read_back_is_named_for_its_own_contracts"
+  # Test: src/lib/trading/runningStrategies.test.ts "does not advise against closing what nothing watches"
+  @FR-ACC-26
+  Scenario: Close on what a run holds that could not be read back
+    Given a run of "EMA Cross" that sold a NIFTY option could not be read back after a restart
+    When the trader presses Close on that option
+    Then the question says that OpenAlgo does not watch it and sends nothing for it
+    And it does not advise against the close
+    And Close on any other position does not name "EMA Cross"
+
+  # Source: src/components/books-a/useCloseQuestion.ts
+  # Test: src/pages/Positions.running.test.tsx "leaves the open question as it is, and says afterwards what was not closed"
+  # Test: src/pages/Positions.running.test.tsx "asks about it when it is pressed again"
+  @FR-ACC-26
+  Scenario: Close pressed on two positions at once
+    Given running strategies hold SBIN and INFY
+    When the trader presses Close on SBIN and at once on INFY
+    Then the question about SBIN stays until it is answered
+    And a message then says that INFY was not closed
+
+  # Source: src/lib/trading/runningStrategies.ts
+  # Test: src/pages/Positions.running.test.tsx "asks when that could not be read, and never closes without a word"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "runs_that_cannot_be_read_are_an_error"
+  # Test: src-tauri/tests/it/strategy/still_held.rs "a_run_without_a_state_is_named"
+  @FR-ACC-26
+  Scenario: What the running strategies hold cannot be read
+    When the trader presses Close on SBIN
+    Then the question says that OpenAlgo could not read it, and what can happen
+    And nothing is sent until the trader confirms
 
   # -------------------------------------------------------------- exports
 

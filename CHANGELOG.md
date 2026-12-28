@@ -120,16 +120,40 @@ without a message.
   your broker's own app. Group and filter by strategy, see each share of a
   position that several hold, and export it with the name.
 - **Your own pages count as one holder.** What you bought from Charts and sold
-  from Scalping is closed. Close asks first only when a strategy and somebody
-  else share the position, and names each share.
+  from Scalping is closed. Close asks first when a strategy and somebody else
+  share the position, and names each share.
 - **A share shows an average price and P&L only when OpenAlgo knows them**,
   otherwise `--`.
 - **A strategy tried in Sandbox no longer counts those trades in Live.** Strategy
   P&L in a workflow added both together, so an exit could fire on shares you did
   not have.
-- **Close is a close for the strategy too.** Its Strategy P&L went on showing the
-  position as open, and its exit could sell a second time. An intraday position
-  now also ends with its day.
+- **Close is a close for a workflow's Strategy P&L too.** It went on showing the
+  position as open, and an exit built on it could sell a second time. An intraday
+  position now also ends with its day. A position the Agent closes counts the
+  same way.
+- **Close asks first while a running strategy holds the position.** A strategy
+  that runs on the Strategies page, and an OpenScript strategy that runs in
+  Charts, do not know of your Close: their next stop-loss, target, square-off or
+  exit can sell the same quantity again, which opens a new position the other
+  way. The question names the strategy, says that, and says where to close the
+  position instead: Close leg or Stop on the strategy's page, or Stop in the
+  Strategies panel in Charts. You can still go on; the strategy then still sends
+  its own exit later. Close All names every such strategy. This is so on the
+  Positions page and in Charts, in Live and in Sandbox. If OpenAlgo cannot read
+  what your strategies hold, it asks too. The scalping terminal does not ask.
+- **That question says what is true at that moment.** It also comes while the
+  strategy's entry has not filled yet, or has had no answer, and while its exit
+  is on its way or waits for your approval. If Close leg or Stop cannot close the
+  position then, or OpenAlgo does not watch it, the question says so instead of
+  sending you there.
+- **A Close never replaces a question that is open.** If you press Close on two
+  positions quickly and both need a question, OpenAlgo asks about the first and
+  then says that the other was not closed.
+- **What filled of a cancelled or rejected order counts.** If 40 of 100 shares had
+  filled before an order ended, Strategy P&L and Positions counted none of them.
+  An order of a strategy on the Strategies page or of an OpenScript strategy
+  that had no answer at first counts too, once it is found in the broker's order
+  book. A workflow's order without an answer is still not counted.
 - **After Close All in Live, stop or check workflows that sell what they hold.** A
   delivery or NRML position still counts as held there, because the broker does
   not say which orders it sent, and their exit could sell it again.
@@ -175,6 +199,10 @@ without a message.
   rest of the entry, watches what fills with its stop-loss, and tells you.
   Close leg on the strategy's page can then be used again; it stayed off after
   the first exit.
+- **When the broker refuses to change or cancel an entry, the message says what
+  the leg still holds**, and that its stop-loss, target and square-off still
+  watch that part. It said that the leg sends no exit, and to close the position
+  at the broker, which could close it twice.
 - **"Trail SL to entry" no longer switches off the overall stop-loss for a leg
   that is already being closed.** This could happen when one leg hit its stop
   while the closing order of another was at the broker. If that order is
@@ -219,6 +247,9 @@ without a message.
   sent and to look in the Order Book first; if you do want the order twice,
   ask for it again. An order the broker refused holds back nothing, and a
   sandbox order does not hold back a live one from another chat.
+- **The card for a close names a running strategy that holds the position.** Its
+  stop-loss, target or square-off can sell the same quantity again, so the card
+  says where to close it instead.
 - **Live combinations of MCX and currency options use the right future.** The
   Agent measured a straddle or strangle against the nearest month's future,
   even for options of a later month, so the price of the underlying and the

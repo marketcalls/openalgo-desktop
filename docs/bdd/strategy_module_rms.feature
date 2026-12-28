@@ -347,6 +347,22 @@ Feature: Strategy module and risk management
       | is cancelled          | nothing | no further exit is sent                           |
       | fills the other 6 too | 6       | the trader is told, and the next exit is for 6    |
 
+  # Source: src-tauri/src/strategy/engine/exits.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/refused_entry_change.rs "the_old_side_of_a_flip_is_told_as_watched"
+  # Test: src-tauri/tests/it/strategy/flip_stops/refused_entry_change.rs "what_had_filled_before_a_restart_is_told_as_watched"
+  # Test: src-tauri/tests/it/strategy/flip_stops/refused_entry_change.rs "an_entry_alone_still_says_that_no_exit_goes_out"
+  @FR-RMS-25
+  Scenario Outline: The broker refuses to cancel an entry
+    Given an entry that is still open at the broker, and <held>
+    When the broker refuses to cancel it and shows it as rejected
+    Then the trader reads <told>
+
+    Examples:
+      | held                                              | told                                                       |
+      | the leg still holds 10 of the side it turns from  | that those 10 are watched, and not to close them there     |
+      | 4 of it had filled before the app was restarted   | that those 4 are watched, and what more it fills with them |
+      | nothing of the leg is held                        | that the leg sends no exit until the entry ends            |
+
   # Source: src-tauri/src/strategy/order_events.rs
   # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "what_fills_while_the_first_part_is_closed_is_told_to_the_trader"
   # Test: src/pages/strategy/Detail.test.tsx "offers Close leg when"

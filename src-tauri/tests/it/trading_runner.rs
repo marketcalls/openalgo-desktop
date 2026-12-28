@@ -13,6 +13,7 @@ use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_reconciler::{
     BookSnapshot, EntryGate, OrderOwner, ENTRIES_PAUSED,
 };
+use openalgo_desktop_lib::strategy::book as strategy_book;
 use openalgo_desktop_lib::strategy::dispatch::{
     Book, BookOrder, DispatchResult, OrderStatusResult, RunMode,
 };
@@ -407,6 +408,11 @@ impl RunnerServices for Fake {
     fn started(&self, run_id: &str) {
         if let Some(app) = self.health.lock().as_ref() {
             app.started(run_id);
+        }
+    }
+    fn tell_book(&self, order: &strategy_book::BookOrder, filled: &strategy_book::BookFill) {
+        if let Some(app) = self.health.lock().as_ref() {
+            app.tell_book(order, filled);
         }
     }
     async fn order_book_rows(&self, _mode: RunMode) -> Result<Vec<BookOrder>, String> {
@@ -3089,9 +3095,11 @@ mod approvals {
     }
 }
 
+mod book_told;
 // The server build's runner host: the same runs on the embedded engine.
 #[cfg(feature = "embedded-runner")]
 mod embedded;
 mod lost_at_xts;
 mod on_its_way;
 mod refused_changes;
+mod still_held;

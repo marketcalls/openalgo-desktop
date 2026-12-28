@@ -14,7 +14,11 @@
 //!   strategy here;
 //! * `order.update` fills book the UNSEEN portion of each fill (the applied
 //!   quantity and notional are watermarked per order, so duplicates and
-//!   partials are exact).
+//!   partials are exact), also of an order that was cut short or is still
+//!   open (`fills`);
+//! * an owner that reads its own order (a strategy run, an OpenScript run:
+//!   the order reconciler, a status read) tells the book what it found
+//!   (`catch_up`), because no update announces that.
 //!
 //! **Live and Sandbox are two books.** Every row carries the mode its order
 //! was sent in, and every read names one: a strategy tried in the sandbox
@@ -40,6 +44,7 @@
 
 mod closes;
 mod figures;
+mod fills;
 mod read;
 mod rows;
 mod schema;

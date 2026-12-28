@@ -49,10 +49,12 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 ### Positions by strategy
 
 - **FR-ACC-21** Positions names who holds each position, in Live and in the sandbox: a strategy, the page of OpenAlgo the trader placed the order from, several with the quantity of each, or Manual for what no order of OpenAlgo explains; it groups, filters and exports by strategy. The pages count as one holder, the trader. What nobody is confirmed to hold is said to be so, and a share shows an average price and P&L only when they are known to be true, otherwise `--`: never a profit of an earlier day as today's. (`src-tauri/src/services/position_strategies_service.rs`)
-- **FR-ACC-22** Close ends the whole position at the broker, so it asks first when a strategy and another holder share it, naming the mode, the quantity and each share. It never waits when that is not known, and the question follows the position while it is open. (`src/components/books-a/useCloseQuestion.ts`)
+- **FR-ACC-22** Close ends the whole position at the broker, so it asks first when a strategy and another holder share it, naming the mode, the quantity and each share. The question follows the position while it is open. (`src/components/books-a/useCloseQuestion.ts`)
 - **FR-ACC-23** Close and Close All act only in the mode whose positions are on the page. If OpenAlgo is in the other one by then, nothing is sent, the trader is told, and the page changes to it. (`src-tauri/src/services/ui_order_service.rs`)
-- **FR-ACC-24** What a strategy traded is counted in Live and in the sandbox apart, an intraday position ends with its day, and a Close ends it for every strategy that held it, at its fill price. The order of a triggered sandbox GTT counts for whoever placed the GTT. (`src-tauri/src/strategy/book/mod.rs`)
+- **FR-ACC-24** What a strategy traded is counted in Live and in the sandbox apart, an intraday position ends with its day, and a Close by the trader or the Agent ends it for every strategy that held it, at its fill price. What filled of an order counts, also when the rest was cancelled or rejected. An order whose answer was lost counts once OpenAlgo finds it in the broker's order book, when a strategy on the Strategies page or an OpenScript strategy sent it; one of a workflow or an API client does not. The order of a triggered sandbox GTT counts for whoever placed the GTT. (`src-tauri/src/strategy/book/mod.rs`)
 - **FR-ACC-25** An update changes no figure a strategy reads: a position of an older version that cannot be told to be Live or sandbox counts in both, as before, until the trader says once which it was. (`src-tauri/src/strategy/book/undecided.rs`)
+
+- **FR-ACC-26** While a running strategy or a running OpenScript strategy holds a position, a close from the Positions page or from Charts asks first, also with one holder: it names the strategy, says that its next exit can send the same quantity again, and says where to close the position instead. Close All names every one of them. It also asks while an order of the run has not filled completely, has no answer or waits for approval, and for a run that could not be read back after a start, in the contracts that run traded. It then says what is true in that state: what the run can still send, and whether anything there can close the position. This goes by what the run itself holds, and what cannot be read is asked about, never passed over. A question that is open is never replaced by another; the later one is named as not closed. The scalping terminal does not ask. (`src-tauri/src/services/running_positions.rs`)
 
 ### P&L Tracker
 
@@ -85,6 +87,12 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
   shows the error in their place.
 - A symbol closed by a workflow's Close Positions node ends the shares of every
   strategy in it, like Close, in Live too; the web's book keeps them there.
+- Close asks first while a running strategy holds the position, and Close All
+  names those strategies; the web closes at once.
+- What filled of a cancelled, rejected or open order counts for its strategy;
+  the web counts an order only once it is complete or partly filled by name.
+- A close by the Agent ends the shares of every strategy in the position; on
+  the web it stays the Agent's own trade.
 - The question about positions of an older version covers closed ones with a
   profit or loss too; the web has a command for those.
 - The P&L Tracker reads its percentage against the account's real capital; the

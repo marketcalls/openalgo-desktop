@@ -57,7 +57,7 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
 
 - **FR-RMS-23** A stop loss and a manual close at the same moment send one exit. (`src-tauri/src/strategy/engine/exits.rs`)
 - **FR-RMS-24** An order is written to the database before it is sent; an exit that cannot be written is not sent. (`src-tauri/src/strategy/engine/exits.rs`)
-- **FR-RMS-25** A fill changes a leg once, however often and in whatever order the broker reports it, and the leg becomes the size that was filled. What an entry fills after part of it was closed is held beside what is left, and nothing is closed twice. (`src-tauri/src/strategy/order_events.rs`)
+- **FR-RMS-25** A fill changes a leg once, however often and in whatever order the broker reports it, and the leg becomes the size that was filled. What an entry fills after part of it was closed is held beside what is left, and nothing is closed twice. When the broker refuses to cancel or change an entry, the trader is told what the leg still holds, whether it is watched, and how to close it. (`src-tauri/src/strategy/order_events.rs`)
 - **FR-RMS-26** An exit goes out for the contract the run holds, not for one looked up again. (`src-tauri/src/strategy/engine/exits.rs`)
 - **FR-RMS-27** An exit whose outcome is unknown is never sent again on its own: it stays reserved until the broker's books settle it. (`src-tauri/src/strategy/reconcile.rs`)
 - **FR-RMS-28** A Live exit the broker's book does not show is held and listed on the Health page until the trader marks it as not placed, and that is refused while the books still show the order. (`src-tauri/src/strategy/reconcile.rs`)

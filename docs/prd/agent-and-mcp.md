@@ -41,7 +41,7 @@ change decide what is sent.
 ### Orders by the Agent
 
 - **FR-AI-10** Trading is off until the trader switches it on; while it is off the model is offered no order tool. (`src-tauri/src/agent/settings/schema.rs`)
-- **FR-AI-11** Every order, change, cancellation and square-off waits for the trader's approval on a card that says in words what will be sent. (`src-tauri/src/agent/tools/orders/mod.rs`)
+- **FR-AI-11** Every order, change, cancellation and square-off waits for the trader's approval on a card that says in words what will be sent. The card for a close also names every running strategy that holds the position, or says that this could not be read. (`src-tauri/src/agent/tools/orders/mod.rs`)
 - **FR-AI-12** An approval counts once, and only within ten minutes. (`src-tauri/src/agent/safety/approval.rs`)
 - **FR-AI-13** A card whose order details did not arrive cannot be approved. (`src/components/agent/OrderApproval.tsx`)
 - **FR-AI-14** After the approval the app still checks the trader's own limits, and an order over a limit is not sent. (`src-tauri/src/agent/safety/risk/mod.rs`)

@@ -45,6 +45,7 @@ pub mod broadcast;
 pub mod checkpoint;
 pub mod dispatch;
 pub mod engine;
+mod held;
 pub mod order_events;
 pub mod reconcile;
 pub mod recovery;
@@ -129,6 +130,9 @@ pub struct StrategyModule {
     /// Runs whose risk fired while no broker session existed (one critical
     /// event per episode). Bounded by the number of open runs.
     unactionable: Mutex<HashSet<i64>>,
+    /// Open runs that could not be read back from their orders, so that
+    /// nothing watches them (`recovery`). Bounded by the number of open runs.
+    unwatched: Mutex<HashSet<i64>>,
     /// One async lock per strategy while its signal day-run is found or
     /// opened; entries removed when unheld.
     day_run_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -187,6 +191,7 @@ impl StrategyModule {
             ),
             session: (deps.session_hour, deps.session_minute),
             unactionable: Mutex::new(HashSet::new()),
+            unwatched: Mutex::new(HashSet::new()),
             day_run_locks: Mutex::new(HashMap::new()),
             tasks: Mutex::new(JoinSet::new()),
             shutdown: CancellationToken::new(),
@@ -257,6 +262,16 @@ impl StrategyModule {
 
     pub(crate) fn release_unactionable(&self, run_id: i64) -> bool {
         self.unactionable.lock().remove(&run_id)
+    }
+
+    pub(crate) fn note_unwatched(&self, run_id: i64) {
+        self.unwatched.lock().insert(run_id);
+    }
+
+    /// Whether this open run could not be read back. Asked only while it has
+    /// no live state: one that is read back later has one.
+    pub(crate) fn is_unwatched(&self, run_id: i64) -> bool {
+        self.unwatched.lock().contains(&run_id)
     }
 
     pub(crate) fn day_run_lock(&self, strategy_id: i64) -> Arc<tokio::sync::Mutex<()>> {

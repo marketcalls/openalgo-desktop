@@ -69,6 +69,41 @@ export interface PositionStrategies {
   undecided: UndecidedLeg[]
 }
 
+/** A strategy that runs on the Strategies page, or an OpenScript strategy that runs in Charts. */
+export interface RunningStrategy {
+  kind: 'strategy' | 'openscript'
+  name: string
+  /** Null for an OpenScript strategy. */
+  strategy_id: number | null
+}
+
+/**
+ * How far a strategy is with a position: it holds it, its order has not filled completely, its exit
+ * was sent, an order has no answer, an order of a script waits for approval, or its run could not be
+ * read back and nothing watches it.
+ */
+export type RunningStage = 'holds' | 'entering' | 'leaving' | 'unanswered' | 'waiting' | 'unwatched'
+
+/** A position that a running strategy counts as its own, or may hold. */
+export interface RunningHolding extends RunningStrategy {
+  symbol: string
+  exchange: string
+  product: string
+  /** Signed. Null when it may hold something or nothing. */
+  quantity: number | null
+  stage: RunningStage
+}
+
+/** The answer of `GET /positions/running`. */
+export interface RunningPositions {
+  status: 'success' | 'error'
+  message?: string
+  mode: BookMode
+  held: RunningHolding[]
+  /** Those whose positions could not be read. */
+  unread: RunningStrategy[]
+}
+
 export interface Order {
   symbol: string
   exchange: string

@@ -49,7 +49,8 @@
 //! The registry's methods are split by what they do: `launch` (start),
 //! `ending` (pause, Stop, removal), `page` (what the run's page asks),
 //! `sending` and `follow` (an order sent, its answer saved, its progress
-//! read back); the rest (reading, the pump, schedules, logs) is here.
+//! read back), `share` (what of it the strategy book is told); the rest
+//! (reading, the pump, schedules, logs) is here.
 
 mod approval;
 mod batches;
@@ -60,6 +61,7 @@ mod elsewhere;
 pub mod embedded;
 mod ending;
 mod follow;
+mod held;
 pub mod host;
 mod identity;
 pub mod inbox;
@@ -71,6 +73,7 @@ mod repeats;
 pub mod schedule;
 mod sending;
 pub mod services;
+mod share;
 pub mod store;
 mod unowned;
 #[cfg(feature = "runner-window")]

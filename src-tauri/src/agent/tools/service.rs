@@ -15,6 +15,9 @@
 
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::mcp::dispatch::{self, Raw, Transport};
+use crate::services::order_service::ClosesPosition;
+use axum::body::Body;
+use axum::http::Request;
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::net::{IpAddr, Ipv6Addr};
@@ -73,11 +76,33 @@ impl ToolCtx {
         payload: Map<String, Value>,
         timeout: Duration,
     ) -> ServiceReply {
-        let req = match dispatch::post_request(self.api_key.expose(), endpoint, payload) {
-            Ok(r) => r,
-            Err(t) => return ServiceReply::NoAnswer(t),
-        };
-        ServiceReply::from_raw(dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await)
+        let req = dispatch::post_request(self.api_key.expose(), endpoint, payload);
+        self.send(req, timeout).await
+    }
+
+    /// POST the smart order that squares one position off, as a close of the
+    /// whole position: a strategy's share of it ends, as it does with Close
+    /// on the Positions page.
+    pub(crate) async fn api_square_off(
+        &self,
+        order: Map<String, Value>,
+        timeout: Duration,
+    ) -> ServiceReply {
+        let req = dispatch::post_request(self.api_key.expose(), "placesmartorder", order);
+        let marked = req.map(|mut req| {
+            req.extensions_mut().insert(ClosesPosition);
+            req
+        });
+        self.send(marked, timeout).await
+    }
+
+    async fn send(&self, req: Result<Request<Body>, Transport>, timeout: Duration) -> ServiceReply {
+        match req {
+            Ok(req) => ServiceReply::from_raw(
+                dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await,
+            ),
+            Err(t) => ServiceReply::NoAnswer(t),
+        }
     }
 
     /// GET `/api/v1/<endpoint>?<query>` with the run's key.
@@ -87,11 +112,8 @@ impl ToolCtx {
         query: &[(&str, &str)],
         timeout: Duration,
     ) -> ServiceReply {
-        let req = match dispatch::get_request(self.api_key.expose(), endpoint, query) {
-            Ok(r) => r,
-            Err(t) => return ServiceReply::NoAnswer(t),
-        };
-        ServiceReply::from_raw(dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await)
+        let req = dispatch::get_request(self.api_key.expose(), endpoint, query);
+        self.send(req, timeout).await
     }
 
     /// A read: POST, then [`unwrap`] with the web's `label` for the service
