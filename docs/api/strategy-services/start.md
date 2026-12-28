@@ -205,9 +205,10 @@ Each object in `legs`:
   different reasons, each is listed against its leg.
 - Partial success is a 200. Check `legs[].ok` rather than assuming every leg is
   in the market.
-- A run whose only entries are `unconfirmed` stays open and managed: those
-  orders may be positions. Watch [`/events`](./events.md) for how each one is
-  settled.
+- A run whose only entries are `unconfirmed` stays open: those orders may be
+  positions. Nothing watches such a position until its order is settled: no
+  stop-loss, target or square-off goes out for it. Watch
+  [`/events`](./events.md) for how each one is settled.
 - Long legs are placed before short legs. On a spread, a short leg alone can be
   refused for margin the account would have had once the long leg existed.
 - This endpoint is for `batch` strategies. A `signal` strategy has no start: its

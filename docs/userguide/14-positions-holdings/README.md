@@ -124,14 +124,16 @@ they did before.
 closes the whole position at the broker: OpenAlgo sends a MARKET order for the
 open quantity, in that symbol, exchange and product. When more than one
 strategy holds it, or a strategy and you, OpenAlgo asks first and names the
-mode (Live or Sandbox), the whole quantity and each holder. In every other case
-it closes at once, also when you placed it from several pages or the page cannot
-tell who holds the position. A message then says the position was closed, or why
-not.
+mode (Live or Sandbox), the whole quantity and each holder. It also asks when a
+running strategy holds the position, even if nobody else does (see below), and
+when OpenAlgo could not read what your running strategies hold. In every other
+case it closes at once, also when you placed it from several pages. A message
+then says the position was closed, or why not.
 
 **All positions**: choose **Close All**, then confirm. It closes every open
 position of the account, whatever your filters show. The question names the
-mode and each position, and says how many your filters hide.
+mode, each position and every running strategy that holds one, and says how many
+your filters hide.
 
 **While a question is open** its quantities and holders follow each refresh,
 and your answer closes whatever is open by then. If the last refresh failed, it
@@ -144,11 +146,37 @@ and Sandbox somewhere else, such as on your phone, since the page last
 refreshed, **Close** and **Close All** close nothing, say so, and change the
 page to the mode OpenAlgo is in.
 
-**What a close means for your strategies.** A **Close** ends the share of every
-strategy that held the position, at the price it filled at, so the P&L a
-workflow reads for itself is right afterwards. **Close All** does so in Sandbox;
-in Live the broker does not say which orders it sent, so a strategy's intraday
-share ends with the day and any other stays until the strategy sells it.
+**Running strategies do not know of your Close.** A strategy that runs on the
+**Strategies** page, and an OpenScript strategy that runs in **Charts**, keep
+their own count of what they hold. After you close their position here, their
+next stop-loss, target, square-off or exit can sell the same quantity again,
+which opens a new position the other way. So OpenAlgo asks first, for example:
+
+> EMA Cross is running and still holds this position. It does not know of this
+> close: its stop-loss, target or square-off can sell the same quantity again,
+> which would open a new position the other way. To avoid that, use Close leg or
+> Stop on the page of EMA Cross instead.
+
+| What holds the position | Where to close it |
+| --- | --- |
+| A strategy on the Strategies page | **Close leg** or **Stop** on the strategy's page |
+| An OpenScript strategy in Charts | **Stop** in the **Strategies** panel. It reads your position first and sends nothing when there is none |
+
+You can still go on and close it here. A strategy on the Strategies page then
+still sends its own exit later, also when you press its **Stop**: look at
+Positions after that, and close what it opened. The question
+is the same in Live and in Sandbox, and in Charts for **Close** and **Close all**
+in the dock and for **Close position**, **Close half** and **Reverse position**
+in a chart's menu. The Agent's card for a close says it as well. **These do not
+ask**: the scalping terminal, the close button on the chart's own position line,
+a workflow, a message bot and an API client.
+
+**What a close means for a workflow.** A workflow reads what it holds from
+**Strategy P&L**. A **Close** ends the share of every strategy there, at the
+price it filled at, so the P&L a workflow reads for itself is right afterwards.
+A close by the Agent does the same. **Close All** does so in Sandbox; in Live
+the broker does not say which orders it sent, so a strategy's intraday share
+ends with the day and any other stays until the strategy sells it.
 
 **After Close All in Live, stop or check workflows that sell what they hold.** A
 delivery or NRML position still counts as held there, and their exit could sell

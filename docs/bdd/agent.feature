@@ -181,6 +181,17 @@ Feature: The Agent and the chart Assistant
       | the Agent page                |
       | the Assistant beside a chart  |
 
+  # Source: src/components/agent/OrderApproval.tsx
+  # Test: src/components/agent/OrderApproval.test.tsx "names the running strategy that holds it (%s)"
+  # Test: src/components/agent/OrderApproval.test.tsx "names them for a close of every position"
+  # Test: src/components/agent/OrderApproval.test.tsx "says when that could not be read"
+  @FR-AI-11
+  Scenario: The Agent wants to close what a running strategy holds
+    Given the strategy "EMA Cross" runs and holds 100 SBIN
+    When the Agent wants to close SBIN
+    Then the card says that "EMA Cross" can still sell the same quantity again
+    And it says where to close the position instead
+
   # Source: src-tauri/src/agent/chat/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "a_rejection_tells_the_model_and_runs_nothing"
   @FR-AI-11

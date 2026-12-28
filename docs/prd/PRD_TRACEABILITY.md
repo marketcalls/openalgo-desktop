@@ -49,8 +49,9 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-21 | `src-tauri/src/services/position_strategies_service.rs` | [account](../bdd/account.feature) | 4 of 4 |
 | FR-ACC-22 | `src/components/books-a/useCloseQuestion.ts` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
-| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 3 of 3 |
+| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 6 of 6 |
 | FR-ACC-25 | `src-tauri/src/strategy/book/undecided.rs` | [account](../bdd/account.feature) | 1 of 1 |
+| FR-ACC-26 | `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 4 of 4 |
 
 ## [The Agent, the chart Assistant and MCP](agent-and-mcp.md)
 
@@ -66,7 +67,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-08 | `src-tauri/src/agent/run/usage.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-09 | `src/components/agent/Message.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-10 | `src-tauri/src/agent/settings/schema.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-11 | `src-tauri/src/agent/tools/orders/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-11 | `src-tauri/src/agent/tools/orders/mod.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-12 | `src-tauri/src/agent/safety/approval.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-13 | `src/components/agent/OrderApproval.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-14 | `src-tauri/src/agent/safety/risk/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
@@ -749,7 +750,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-22 | `src-tauri/src/strategy/engine/ticks.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
 | FR-RMS-23 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-24 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
-| FR-RMS-25 | `src-tauri/src/strategy/order_events.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
+| FR-RMS-25 | `src-tauri/src/strategy/order_events.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 4 of 4 |
 | FR-RMS-26 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-27 | `src-tauri/src/strategy/reconcile.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-28 | `src-tauri/src/strategy/reconcile.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |

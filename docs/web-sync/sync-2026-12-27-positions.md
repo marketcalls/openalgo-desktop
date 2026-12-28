@@ -46,8 +46,10 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 
 1. A workflow tried in the sandbox and then run in Live read both trades as
    one position, so an exit built on its Strategy P&L acted on sandbox shares.
-2. After Close on the Positions page the strategy still read its position as
-   open, in Live and in the sandbox.
+2. After Close on the Positions page a workflow's Strategy P&L still read the
+   position as open, in Live and in the sandbox. This is the strategy book only:
+   a strategy of the Strategies page and an OpenScript run keep their own count,
+   which a close does not reach (see below).
 3. Close and Close All acted in whichever mode OpenAlgo was in, not the one
    the page showed.
 
@@ -72,7 +74,20 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
   `PositionClosing`, which names every order of the exit. An exit sent in
   several orders ends each leg part by part, the last order taking what is
   left. An API caller who sends such an order himself closes nothing in the
-  book.
+  book. The Agent's close is marked too: on the web it is the Agent's own
+  trade, so the strategy keeps its leg and the Agent gets one the other way.
+- **Close asks first while a running strategy holds the position**, also with
+  one holder, and Close All names those strategies: a run does not know of a
+  close, and its next exit can send the same quantity again. The page reads this
+  from `GET /positions/running` (desktop only), which asks the strategy engine
+  and the OpenScript runner, not the strategy book. The web closes at once. That
+  a run itself takes such a close into account is planned for 1.0.17.
+- **What filled of an order counts, whatever its status.** The book here takes the
+  filled quantity of a cancelled, rejected or open order, at the average price
+  the broker names, never at the limit price. The mark per order keeps the same
+  fill from counting twice. What the order reconciler reads in the broker's
+  order book is told to the book too. The web's subscriber takes only complete
+  and partly filled orders.
 - **A workflow's Close Positions node with a symbol** closes that symbol only,
   since 1.0.5, and now ends the legs of every strategy in it, in Live and in
   the sandbox. The web squares off the whole account in Live and names no
@@ -132,6 +147,17 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
   account and ends no leg in the book (`services/close_position_service.py`
   publishes `position.closed` without an order). Strategy P&L goes on counting
   positions that are gone, until the day ends or the strategy trades again.
+- `subscribers/strategy_book_subscriber.py` books an order only when its status
+  is complete or partial. An exit for 10 that fills 4 and is then cancelled
+  leaves 10 in the book and 6 at the broker: Positions shows the strategy with 10
+  and Manual with -4, and a workflow's next exit can sell 10. Take the filled
+  quantity of a cancelled, rejected or open order as well; the mark per order
+  already keeps it from counting twice. Use only the broker's average price
+  there, never the order's own price: for some brokers (Paytm) the filled
+  quantity is worked out as quantity less remaining, so a cancelled order that
+  filled nothing can read as filled in full.
+- Close and Close All say nothing of a strategy or OpenScript run that still
+  holds the position and will send its own exit later.
 
 ## The web's checks
 

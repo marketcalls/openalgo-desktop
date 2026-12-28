@@ -128,6 +128,13 @@ position** in a chart's right-click menu. If OpenAlgo was switched between Live
 and Sandbox somewhere else, such as on your phone, nothing is closed, a message
 says so, and the terminal changes to the mode OpenAlgo is in. A question that is
 open during the switch goes away, and so does an open right-click menu.
+**Close names a running strategy that holds the position.** A strategy on the
+Strategies page and an OpenScript strategy do not know of your close, and their
+next exit can sell the same quantity again. The question says so and says where
+to close the position instead; see
+[Closing a position](../14-positions-holdings/README.md#closing-a-position). The
+close button on the chart's own position line does not ask.
+
 **Close half** and the close button on the chart's own position line send an
 ordinary order. When the chart shows Sandbox, it asks OpenAlgo for its mode
 first and sends nothing if that is Live; an answer up to five seconds old

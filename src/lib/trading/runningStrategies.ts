@@ -33,8 +33,8 @@ export async function readRunning(mode: BookMode): Promise<RunningPositions | nu
 
 const AGAIN = 'which would open a new position the other way.'
 
-const listed = (names: string[]) =>
-  new Intl.ListFormat('en', { type: 'conjunction' }).format([...new Set(names)])
+const AND = new Intl.ListFormat('en', { type: 'conjunction' })
+const listed = (names: string[]) => AND.format([...new Set(names)])
 
 /** What their exits do to `held`: sell a long position, buy back a short one. */
 function exitWord(held: RunningHolding[]): string {
