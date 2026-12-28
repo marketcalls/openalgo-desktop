@@ -293,8 +293,8 @@ its details, as the book shows no tag").
   below. An order that filled in part is never released automatically: its fill
   moved the position already. A trade that names no order, or a number that nobody
   knows (5paisa gives the exchange's, IndMoney does while its order book does not show
-  the order), counts by its details, and what it leaves out does not speak against it:
-  see "What a book leaves out" below.
+  the order), counts by its contract, side and time, and what it leaves out does not
+  speak against it: see "What a book leaves out" below.
 - **"Whose is it?" may have no answer.** `OrderOwner::owned_among` answers an
   error when an owner's saved orders cannot be read, and an owner may panic.
   `owners::owned` then says that it is not known, and both readers take the
@@ -319,6 +319,12 @@ its details, as the book shows no tag").
   unconfirmed order of the scalping page that a version before 1.0.16 recorded
   names no account, so another account's identical order can still be taken for
   it; it is never released without the trader.
+- **What the trader reads of a held order** says why it is held
+  (`held_message`): that the order book does not show it, or that its part of the book
+  was not read. In the second case they are told again once a book that was read does
+  not show it (`AbsenceTracker::hold_until_read`). An OpenScript order from before the
+  account was recorded, which the trader marks as checked, gets a last look at the book;
+  when that is not whole, nothing changes (`Runner::dismiss_unowned`).
 - **A scalping exit the broker accepted** that the order book no longer
   shows is judged the same way, so it is never left working silently. Exit
   orders placed before the current session (the 03:00 IST boundary) are
@@ -352,33 +358,60 @@ A book or a row that leaves something out is never the reason to call an order n
 placed.
 
 - **A part of a book that was not read.** IndMoney reads its trade book in three
-  calls and Groww its orders, and through them its trades, in two. The pages show
+  calls, Groww its orders, and through them its trades, in two, and HDFC Sky its
+  orders in two, those that rest and those that ended. The pages show
   what was returned, as on the web. The checks read the books through
   `Broker::orders_as_proof` and `Broker::trades_as_proof`, whose answer
   (`Proof`, `brokers/types/proof.rs`) names the exchanges that were not returned. An
   order of such an exchange is not judged absent (`BookSnapshot::leaves_out`), a trade
   of it counts as seen for a release without the trader, and "Not placed" answers that
   the book could not be read. Orders of the other exchanges are settled as usual, so an
-  account without F&O is not held up. CoinDCX's books are not whole when an answer
+  account without F&O is not held up. At HDFC Sky an order of any exchange may be in
+  either list, so without one of them no exchange was read; an order that the other
+  list shows is still followed. CoinDCX's books are not whole when an answer
   about spot orders has no list, or when a day has 500 spot trades, as many as one read
   shows. Delta Exchange's are not while the first page of a list, all that is read, does
-  not reach back past today's rows. IndMoney's position book names its unread
-  segments the same way (`get_positions_and_unread`). It is not on the wire.
+  not reach back past today's rows, and Nubra's are not when a group of its orders is
+  something else than a list or `null`. IndMoney's position book names its unread
+  segments the same way (`get_positions_and_unread`). It is not on the wire. One read
+  is not covered: Groww and Rupeezy stop after 10,000 orders of a day and do not say so.
 - **A detail that a row does not have.** A row speaks against an order only with a
-  symbol, an exchange or a side that is another (`matching::names_another`). An empty
+  symbol, an exchange or a side that is another (`matching::names_another`), another
+  quantity, or a time before the order was sent. An empty
   one, or a side that is neither buy nor sell, does not, and a symbol without an exchange
   is the broker's own word for it. An order row without a number or a quantity counts as
   well (`matching::may_be`), but no order is ever taken for such a row: that needs all of
-  them (`matching::same_order`).
+  them (`matching::same_order`), the product and the price type. Those two find an order
+  and never speak against one: an adapter that finds none, or a word it does not know,
+  may show the web's default.
+- **A contract that the contract list does not have** is the broker's own word, or what
+  the adapter made of a row that leaves something out: mStock's trades show the
+  underlying (`NIFTY`) when they have no `SEC_ID`, and Paytm Money's rows the number of a
+  contract that is not in the list. `AppGateway` takes the exchange out of every such row
+  of the checks, at every broker, so that it names no contract.
+- **A time.** `compare::row_time` reads a row's time as India's, unless it says its
+  offset. Nubra's times are in UTC, and so are 5paisa's when `/Date(...)/` has no offset;
+  the pages show them without saying so, as on the web, and as proof they keep the
+  offset. For Nubra the proof has the time the order was sent (`intentCreatedAt`), where
+  the page has that of its last change. A date before 2000 (`0001-01-01`, 1970, 1980)
+  stands for none.
 - **A detail that the adapter fills in.** For the web's rows some adapters put a value
-  where the broker sent none: Tradejini reads a missing side as SELL, IndMoney takes a
-  trade's side from the order book and guesses an exchange from the scrip code. As proof
-  the row keeps it empty. An IndMoney trade whose order is in the order book gets that
-  order's own number, so that it is known to be another's.
+  where the broker sent none. As proof the row keeps it empty:
+  - Tradejini reads a missing side as SELL.
+  - IndMoney takes a trade's side from the order book and guesses an exchange from the
+    scrip code. A trade whose order is in the order book gets that order's own number, so
+    that it is known to be another's.
+  - mStock, Paytm Money and HDFC Securities give NSE and BSE for derivatives too, and
+    tell them apart by an instrument type, without which the row reads as a share. An
+    mStock share's order has none; the contract list knows it by its name.
+  - An option of HDFC Securities without Call or Put reads as a future.
+  - Nubra reads a missing `deliveryType` as MIS, and without `derivativeType` finds the
+    contract by its name, which may be the share's.
 - **Under the order's own number** a row that leaves its contract or side out still
   proves the fill (Rupeezy's short rows); one that names another does not. Without its
-  exchange its quantity may be in MCX lots, so on MCX it proves only that there was a
-  trade.
+  contract its quantity may be in lots, so outside NSE, BSE, NFO and BFO
+  (`matching::in_units_everywhere`) it proves only that there was a trade, and is not
+  another quantity either.
 
 "Not placed" has an answer of its own for trades that leave their contract or side out
 (`TRADE_MAY_MATCH` in `order_reconciler/held.rs`): it says so, and the ways on. The
@@ -414,8 +447,8 @@ In the order book:
 - **The order's tag is known**: a row that shows a tag is told by it, whatever
   its details say. A tag that came with an answer after the order was held
   counts too.
-- **The order's tag is not known**: a row nobody owns that has the order's
-  details may be it, whatever tag the row has. The tag is not known when the
+- **The order's tag is not known**: a row nobody owns that names no other
+  contract, side or quantity may be it, whatever tag the row has. The tag is not known when the
   app stopped before it was kept, and for a stop's exit that the broker
   accepted and that later left the book (an accepted answer keeps no tag).
 - **A row whose time cannot be read** may be from any time, so it counts,

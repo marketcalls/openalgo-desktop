@@ -363,9 +363,11 @@ be left with nothing watching it.
   order of the Buy and Sell keys back, not a Close or a stop.
 - **What a book leaves out does not say that an order was not placed.** When the
   broker does not return the orders or the trades of the order's exchange (IndMoney
-  and Groww answer for each segment on its own), "Not placed" says that the book
-  could not be read and asks you to try again. A trade that does not say its contract,
-  or whether it bought or sold, may be the order's, so it holds the order as well.
+  and Groww answer for each segment on its own, HDFC Sky for the orders that are open
+  and those that have ended), the message on the Health page and "Not placed" say that
+  the book could not be read, and you can try again. An order or a trade in the
+  book that does not say its contract, or whether it bought or sold, may be yours, so it
+  holds the order as well. So does a contract that OpenAlgo's contract list does not have.
   IndMoney's trades never say the side: OpenAlgo takes it from the order book, so
   this is what you read there when the trade's order is not in it. Look at that trade
   in your broker's app. If it is this order's, the order filled: manage its position
