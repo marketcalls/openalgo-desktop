@@ -3,19 +3,6 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
-
-### The look, as in OpenAlgo web (openalgo#2958)
-
-- **The side menu folds from its top.** The button is beside the OpenAlgo
-  name. Folded, the logo is the button that opens it again, so it no longer
-  leads to the Dashboard: that is the first icon under it.
-- **Scroll bars show only while they are in use**: while you scroll, and while
-  the mouse is on their place at the edge, so you can still drag them.
-- **The striped line along the top edge in analyzer mode is gone.** The dark
-  petrol blue, the dashed lines and the **Analyze** badge still tell it from
-  Live. If you looked for the line before an order, look at the badge.
-
 ## 1.0.16
 
 **If you trade commodities or currency at Fyers, read this before you
@@ -108,6 +95,100 @@ without a message.
   your trades have been read.
 - **The stop-loss window says when saving moves a trailed stop back** to the
   price it was set at, with both prices.
+
+### The look, as in OpenAlgo web (openalgo#2958)
+
+- **The side menu folds from its top.** The button is beside the OpenAlgo
+  name. Folded, the logo is the button that opens it again, so it no longer
+  leads to the Dashboard: that is the first icon under it.
+- **Scroll bars show only while they are in use**: while you scroll, and while
+  the mouse is on their place at the edge, so you can still drag them.
+- **The striped line along the top edge in analyzer mode is gone.** The dark
+  petrol blue, the dashed lines and the **Analyze** badge still tell it from
+  Live. If you looked for the line before an order, look at the badge.
+- **Trading is now called Charts**, at `/charts` (openalgo#2962). Old links and
+  bookmarks to `/trading` still open it, with the symbol they name.
+- **The account menu no longer repeats the side menu** (openalgo#2963). It
+  lists only pages you cannot already see, and Check for Updates.
+
+### Positions by strategy (openalgo#2972)
+
+- **Positions shows who holds each position**, in Live and in Sandbox: a
+  strategy, or the page of OpenAlgo you placed the order from, such as Charts,
+  Scalping or Option Chain. An order that came without a strategy's name reads
+  OpenAlgo. Manual is only what no order of OpenAlgo explains, such as a trade in
+  your broker's own app. Group and filter by strategy, see each share of a
+  position that several hold, and export it with the name.
+- **Your own pages count as one holder.** What you bought from Charts and sold
+  from Scalping is closed. Close asks first only when a strategy and somebody
+  else share the position, and names each share.
+- **A share shows an average price and P&L only when OpenAlgo knows them**,
+  otherwise `--`.
+- **A strategy tried in Sandbox no longer counts those trades in Live.** Strategy
+  P&L in a workflow added both together, so an exit could fire on shares you did
+  not have.
+- **Close is a close for the strategy too.** Its Strategy P&L went on showing the
+  position as open, and its exit could sell a second time. An intraday position
+  now also ends with its day.
+- **After Close All in Live, stop or check workflows that sell what they hold.** A
+  delivery or NRML position still counts as held there, because the broker does
+  not say which orders it sent, and their exit could sell it again.
+- **Close and Close All act only in the mode you see**, on the Positions page and
+  in the charting terminal: in its dock, and with Close position and Reverse
+  position in a chart's right-click menu. If OpenAlgo was switched between Live
+  and Sandbox somewhere else, nothing is closed and a message says so. A question
+  that is open during the switch goes away, and so does an open right-click menu.
+- **A Sandbox GTT belongs to who placed it**: the order it sends when it triggers
+  counts for that strategy or page.
+- **API: the answer to a split options order says the mode of each part**
+  (`mode` in each row of `results` that was placed), as OpenAlgo web does.
+- After the update Positions may ask once whether an older position was Live or
+  Sandbox. Until you answer it counts in both, as before.
+
+### Calendar
+
+- **The 2027 market holidays are in** (openalgo#2968). On 1 January 2027 MCX
+  closes at 17:00; shares, F&O and currency trade as usual. Days you added or
+  changed yourself are kept. Diwali, 29 October 2027, shows as closed until
+  the exchanges publish the Muhurat times.
+- On a day MCX closes early, sandbox mode still squares off intraday MCX
+  positions at the usual time. Close them yourself before 17:00 on 1 January.
+- **A scheduled script on a crypto symbol now starts on NSE holidays too.**
+
+### Strategies
+
+- **Close leg works again after a cancelled exit**, and after the strategy has
+  entered the same leg a second time. The button stayed off with "Leg is not
+  open" although the position was open. It is also offered when a change of
+  side was refused by the broker and the old position is still held.
+
+### The AI Agent
+
+- **The Agent shows you all of what it is about to save.** Before you approve
+  a script or a workflow, the card now has the whole text, line by line. It
+  used to cut a script short and gave only the number of nodes for a workflow.
+  If something cannot be shown, the card says what and why, and Approve stays
+  off.
+- **The Agent does not save a password, key or token in a workflow.** It says
+  where it found one and asks for a placeholder there instead; you enter the
+  real value in Flow. The list of steps in the chat does not show the value
+  either. A workflow or script with invisible characters that make it read
+  differently from what it does is not saved.
+- **The Agent sends the same order once, also when prices or the broker are
+  slow.** If you approved the same order twice, in two chats or side by side,
+  a slow price or a slow answer from the broker could let it out a second
+  time. Now the second one is refused, for 10 seconds or for the time set in
+  the Agent's limits, counted from when the first was placed to when you
+  approve the second. While the first is still waiting for the broker, the
+  second is held back for up to two minutes. The Agent says why nothing was
+  sent and to look in the Order Book first; if you do want the order twice,
+  ask for it again. An order the broker refused holds back nothing, and a
+  sandbox order does not hold back a live one from another chat.
+- **Live combinations of MCX and currency options use the right future.** The
+  Agent measured a straddle or strangle against the nearest month's future,
+  even for options of a later month, so the price of the underlying and the
+  at-the-money strike could be wrong. It now uses the future of the options'
+  own month.
 
 **Still to come in 1.0.17: one owner for a scalping stop and its Close.** Your
 broker's position book can be some seconds behind. Right after a stop has
