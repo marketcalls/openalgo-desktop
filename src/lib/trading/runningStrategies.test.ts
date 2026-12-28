@@ -13,6 +13,7 @@ const holding = (name: string, more: Partial<RunningHolding> = {}): RunningHoldi
   strategy_id: 7,
   ...SBIN,
   quantity: 100,
+  stage: 'holds',
   ...more,
 })
 const script = (name: string, more: Partial<RunningHolding> = {}) =>
@@ -70,14 +71,69 @@ describe('what a question before a close says of them', () => {
     ])
   })
 
-  it('says that it may hold it while an order of it has no answer', () => {
-    const [words] = runningInWords(
-      running([holding('EMA Cross', { quantity: null })]),
-      'live',
-      SBIN
+  /** What it says of one strategy that is not simply holding the position. */
+  const said = (held: RunningHolding) => {
+    const words = runningInWords(running([held]), 'live', SBIN)
+    expect(words).toHaveLength(1)
+    return words[0]
+  }
+
+  it('points to Stop alone while the entry has not filled completely', () => {
+    const unread = holding('EMA Cross', { quantity: null, stage: 'entering' })
+    const words =
+      'EMA Cross is running and may hold this position: its entry has not filled completely yet, as far as OpenAlgo knows. It does not know of this close: its stop-loss, target or square-off can send the same quantity again, which would open a new position the other way. To avoid that, press Stop on the page of EMA Cross instead: it cancels the rest of the entry and closes what has filled. Close leg works only once the entry has filled.'
+    expect(said(unread)).toBe(words)
+    expect(said({ ...unread, quantity: 25 })).toBe(words)
+    expect(said(script('Breakout', { quantity: null, stage: 'entering' }))).toBe(
+      'The OpenScript strategy Breakout is running and may hold this position: an order of it has not filled completely yet, as far as OpenAlgo knows. It does not know of this close: its next exit can send the same quantity again, which would open a new position the other way. To avoid that, press Stop for it in the Strategies panel in Charts instead: it cancels what is still open and closes what has filled.'
     )
-    expect(words).toMatch(/^EMA Cross is running and may hold this position\./)
-    expect(words).toContain('can send the same quantity again')
+  })
+
+  it('tells of an exit that is already on its way, and offers no second one', () => {
+    expect(said(holding('EMA Cross', { stage: 'leaving' }))).toBe(
+      'EMA Cross has already sent an exit for this position, which has not filled completely yet, as far as OpenAlgo knows. If you close here too, both orders can fill, which would open a new position the other way. Check that exit in the Order Book first.'
+    )
+  })
+
+  it('promises no stop-loss and no way out while an order has no answer', () => {
+    const words = said(holding('EMA Cross', { quantity: null, stage: 'unanswered' }))
+    expect(words).toBe(
+      'EMA Cross is running and may hold this position: an entry it sent has had no answer yet. Until that is settled, no stop-loss, target or square-off is sent for it, and Close leg and Stop cannot close it. If the order is found after you close here, EMA Cross counts the position as its own and can send the same quantity again, which would open a new position the other way. Check Unconfirmed Orders on the Health page first.'
+    )
+    expect(words).not.toContain('instead')
+  })
+
+  it('says the same of an OpenScript strategy, also of what it is known to hold', () => {
+    const rest =
+      'Until that is settled, it sends no other order, and Stop cannot close its position. Once it is settled, its next exit can send the same quantity again, which would open a new position the other way. Check the Action Center, and Unconfirmed Orders on the Health page, first.'
+    const order = 'an order it sent has had no answer yet, or waits for your approval.'
+    expect(said(script('Breakout', { quantity: null, stage: 'unanswered' }))).toBe(
+      `The OpenScript strategy Breakout is running and may hold this position: ${order} ${rest}`
+    )
+    expect(said(script('Breakout', { stage: 'unanswered' }))).toBe(
+      `The OpenScript strategy Breakout is running and still holds this position, but ${order} ${rest}`
+    )
+  })
+
+  it('does not advise against closing what nothing watches', () => {
+    expect(said(holding('EMA Cross', { quantity: null, stage: 'unwatched' }))).toBe(
+      'EMA Cross may hold this position, but OpenAlgo does not watch it: its run could not be read back from its orders. No stop-loss, target or square-off is sent for it, and Close leg and Stop cannot close it. Closing here does not end the run. OpenAlgo tries to read it back at its next start, so look at the page of EMA Cross then.'
+    )
+  })
+
+  it('gives each of them its own paragraph beside those that simply hold it', () => {
+    const held = [
+      holding('EMA Cross'),
+      holding('Swing', { quantity: null, stage: 'entering' }),
+      holding('Swing', { quantity: null, stage: 'entering' }),
+      holding('RSI Dip', { stage: 'leaving' }),
+    ]
+    const words = runningInWords(running(held), 'live', SBIN)
+    expect(words.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
+      'EMA Cross',
+      'Swing is',
+      'RSI Dip',
+    ])
   })
 
   it('names every strategy once when all positions are closed', () => {

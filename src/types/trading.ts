@@ -77,13 +77,20 @@ export interface RunningStrategy {
   strategy_id: number | null
 }
 
-/** A position that a running strategy counts as its own. */
+/**
+ * How far a strategy is with a position: it holds it, its order has not filled completely, its exit
+ * was sent, an order has no answer, or its run could not be read back and nothing watches it.
+ */
+export type RunningStage = 'holds' | 'entering' | 'leaving' | 'unanswered' | 'unwatched'
+
+/** A position that a running strategy counts as its own, or may hold. */
 export interface RunningHolding extends RunningStrategy {
   symbol: string
   exchange: string
   product: string
-  /** Signed. Null when an order it sent has no answer yet, so it may hold something or nothing. */
+  /** Signed. Null when it may hold something or nothing. */
   quantity: number | null
+  stage: RunningStage
 }
 
 /** The answer of `GET /positions/running`. */

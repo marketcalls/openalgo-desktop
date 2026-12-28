@@ -12,9 +12,10 @@ const mocks = vi.hoisted(() => ({
   getRunningPositions: vi.fn(),
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: mocks }))
+const told = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/toast', () => ({
   showToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
-  toast: { warning: vi.fn() },
+  toast: { warning: told },
 }))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
@@ -68,6 +69,7 @@ const held = (name: string, more: Partial<RunningHolding> = {}): RunningHolding 
   exchange: 'NSE',
   product: 'MIS',
   quantity: 100,
+  stage: 'holds',
   ...more,
 })
 const running = (...holdings: RunningHolding[]) =>
@@ -75,10 +77,14 @@ const running = (...holdings: RunningHolding[]) =>
     Promise.resolve({ status: 'success', mode, held: holdings, unread: [] })
   )
 
-async function open(legs: StrategyLeg[] = [share('EMA Cross', 100)], sandbox = false) {
+async function open(
+  legs: StrategyLeg[] = [share('EMA Cross', 100)],
+  sandbox = false,
+  others: Position[] = []
+) {
   useThemeStore.setState({ appMode: sandbox ? 'analyzer' : 'live' })
   const mode = sandbox ? { mode: 'analyze' } : {}
-  mocks.getPositions.mockResolvedValue({ status: 'success', data: [SBIN], ...mode })
+  mocks.getPositions.mockResolvedValue({ status: 'success', data: [SBIN, ...others], ...mode })
   mocks.getPositionStrategies.mockImplementation((asked) =>
     Promise.resolve({ status: 'success', mode: asked, legs, undecided: [] })
   )
@@ -86,8 +92,11 @@ async function open(legs: StrategyLeg[] = [share('EMA Cross', 100)], sandbox = f
   await screen.findByText('SBIN')
   await waitFor(() => expect(screen.queryByText('Reading the strategy')).not.toBeInTheDocument())
 }
-const row = () => screen.getByText('SBIN').closest('tr') as HTMLElement
-const pressClose = () => userEvent.click(within(row()).getByRole('button', { name: /close/i }))
+const closeOf = (symbol: string) => {
+  const row = screen.getByText(symbol).closest('tr') as HTMLElement
+  return within(row).getByRole('button', { name: /close/i })
+}
+const pressClose = (symbol = 'SBIN') => userEvent.click(closeOf(symbol))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -182,6 +191,59 @@ describe('Close on a position that a running strategy holds', () => {
     answer({ status: 'success', mode: 'live', held: [], unread: [] })
     await waitFor(() => expect(mocks.closePosition).toHaveBeenCalledTimes(1))
     expect(mocks.getRunningPositions).toHaveBeenCalledTimes(1)
+  })
+})
+
+/** Both are pressed before the first has been checked, so both answers come with a question. */
+describe('a second Close while the first is being checked', () => {
+  const answers: Array<() => void> = []
+  const pressBoth = async () => {
+    answers.length = 0
+    const both = [held('EMA Cross'), held('Swing', { symbol: 'INFY' })]
+    mocks.getRunningPositions.mockImplementation(
+      (mode) =>
+        new Promise((resolve) => {
+          answers.push(() => resolve({ status: 'success', mode, held: both, unread: [] }))
+        })
+    )
+    await open(undefined, false, [{ ...SBIN, symbol: 'INFY' }])
+    await pressClose('SBIN')
+    await pressClose('INFY')
+    expect(answers).toHaveLength(2)
+    answers[0]()
+    const question = await screen.findByRole('dialog')
+    answers[1]()
+    await waitFor(() => expect(mocks.getRunningPositions).toHaveBeenCalledTimes(2))
+    return question
+  }
+
+  it('leaves the open question as it is, and says afterwards what was not closed', async () => {
+    const question = await pressBoth()
+    expect(question).toHaveTextContent('Close the whole SBIN position')
+    expect(told).not.toHaveBeenCalled()
+    await userEvent.click(within(question).getByRole('button', { name: 'Close whole position' }))
+    await waitFor(() =>
+      expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
+    )
+    await waitFor(() =>
+      expect(told.mock.calls).toEqual([
+        ['INFY was not closed, because another question was open. Press Close on it again.'],
+      ])
+    )
+  })
+
+  it('asks about it when it is pressed again', async () => {
+    const question = await pressBoth()
+    await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(told).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(closeOf('SBIN')).toHaveFocus()
+
+    await pressClose('INFY')
+    answers[2]()
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Close the whole INFY position')
+    expect(told).toHaveBeenCalledTimes(1)
+    expect(mocks.closePosition).not.toHaveBeenCalled()
   })
 })
 

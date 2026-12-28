@@ -141,7 +141,7 @@ it('takes back the question of Cancel all too: those are the orders of the other
 
 // A strategy that runs does not hear of a close from the dock, so the question names it.
 describe('the question before a close', () => {
-  const holding = { ...SBIN, kind: 'strategy', name: 'EMA Cross', strategy_id: 7 }
+  const holding = { ...SBIN, kind: 'strategy', name: 'EMA Cross', strategy_id: 7, stage: 'holds' }
 
   it.each([
     ['Close MIS position in SBIN', 'live', 'live', 'this position'],

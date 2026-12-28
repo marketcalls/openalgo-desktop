@@ -43,6 +43,7 @@ import {
   type PositionBook,
   useCloseQuestion,
   whyClosed,
+  whyNotAsked,
 } from '@/components/books-a/useCloseQuestion'
 import {
   canClose,
@@ -152,7 +153,6 @@ export default function Positions() {
   const { strategies, read: readStrategies, readAgain } = usePositionStrategies()
   const book: PositionBook = { ...lastRead, failed: error !== null || stale !== null }
   const question = useCloseQuestion<CloseOne>(book, whyClosed)
-  const askingFrom = useRef<HTMLElement | null>(null)
   /** The contracts whose Close is waiting to hear of the running strategies. */
   const pressed = useRef(new Set<string>())
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -393,8 +393,7 @@ export default function Positions() {
     pressed.current.delete(key)
     const shared = strategies.state === 'ready' && isShared(position, strategies)
     if (shared || running.length > 0) {
-      askingFrom.current = from
-      question.ask({ mode, position, holder, running })
+      question.ask({ mode, position, holder, running, from }, whyNotAsked(position))
     } else {
       handleClosePosition(position, mode)
     }
@@ -980,9 +979,9 @@ export default function Positions() {
         // It has no trigger of its own to go back to, so focus returns to the Close that opened it.
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          askingFrom.current?.focus()
+          question.asked?.from.focus()
           // Its row may be gone by now.
-          if (document.activeElement !== askingFrom.current) focusTitle()
+          if (document.activeElement !== question.asked?.from) focusTitle()
         }}
       />
     </div>

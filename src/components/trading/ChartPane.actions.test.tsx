@@ -260,7 +260,7 @@ describe('order rows in the chart menu', () => {
     [/^Reverse/, 'live'],
   ] as const)('%s names a running strategy that holds the position in %s', async (name, mode) => {
     const { symbol, exchange, product, quantity } = position()
-    const holding = { kind: 'strategy', name: 'EMA Cross', strategy_id: 7 }
+    const holding = { kind: 'strategy', name: 'EMA Cross', strategy_id: 7, stage: 'holds' }
     fake.api.getRunningPositions.mockResolvedValue({
       status: 'success',
       mode,

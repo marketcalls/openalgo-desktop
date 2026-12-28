@@ -92,6 +92,7 @@ describe('OrderApproval', () => {
       exchange: 'NSE',
       product: 'MIS',
       quantity: 100,
+      stage: 'holds',
     }
     const answer = (mode: string) => ({
       data: { status: 'success', mode, held: [held], unread: [] },
