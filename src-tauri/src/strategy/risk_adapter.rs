@@ -181,15 +181,20 @@ pub fn evaluate_run(state: &mut RunState, strategy: &Value) -> Result<AggregateD
 }
 
 /// Move every other open leg's stop to its own entry, a flip's old side
-/// included, and say which legs moved. Only a stop-driven exit calls this; a
-/// manual close is an override.
+/// included, and say which legs moved. An old side whose exit is under way
+/// is left out: it is leaving, so a move would protect nothing and would
+/// still switch off the run's combined stop for what is held after it. Only
+/// a stop-driven exit calls this; a manual close is an override.
 pub fn trail_open_legs_to_entry(state: &mut RunState, triggering_leg_id: i64) -> Vec<String> {
     let mut moved = Vec::new();
     for leg in state.legs.values_mut() {
         if leg.leg_id == triggering_leg_id {
             continue;
         }
-        let old_side = leg.superseded.as_deref_mut().is_some_and(trail_to_entry);
+        let held_old = leg.superseded.as_deref_mut();
+        let old_side = held_old
+            .filter(|old| !old.exit_in_flight())
+            .is_some_and(trail_to_entry);
         let own = leg.status == "open" && trail_to_entry(leg);
         if own || old_side {
             moved.push(leg.leg_id.to_string());
