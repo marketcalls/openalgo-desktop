@@ -698,8 +698,21 @@ Feature: The scalping terminal
   Scenario: The trader is in again before the position book has settled the Close
     Given a Close was accepted and the order book cannot be read since
     And the trader bought the contract again ten seconds later
-    When the position book has shown the new position for 30 seconds
+    When the trade book shows both orders filled
     Then a Close and the stop sell the new position
+
+  # Source: src-tauri/src/scalping/monitor/blind.rs
+  # Test: src-tauri/tests/it/scalping/proof.rs "out_and_in_that_nothing_proves_sells_nothing_more"
+  # Test: src-tauri/tests/it/scalping/proof.rs "of_two_orders_only_the_one_with_its_trade_is_over"
+  # Test: src-tauri/tests/it/scalping/three_orders.rs "orders_that_rest_without_an_order_book_are_not_sold_beside"
+  @FR-SCL-48
+  Scenario: Nothing shows whether the Close and the new entry have filled
+    Given a Close was accepted and the order book cannot be read since
+    And the trader bought the contract again
+    When the position book still shows the position after half a minute
+    And the trade book does not show the Close filled
+    Then a Close and the stop send nothing
+    And the trader is told which order it is and to check it in the broker's app
 
   # Source: src-tauri/src/scalping/monitor/blind.rs
   # Test: src-tauri/tests/it/scalping/dark_books.rs "an_order_that_opens_a_short_in_the_dark_gets_its_stop"

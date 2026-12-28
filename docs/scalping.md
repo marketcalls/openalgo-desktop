@@ -233,17 +233,24 @@ If the order book cannot be read, OpenAlgo does not see whether an order has
 filled. A Close and a stop send nothing beside one that may still close the
 position, and say which order it is. The position book settles it instead:
 
-- All open orders count as filled once it has shown for 30 seconds just what they
-  leave, and the last of them was sent at least 30 seconds ago. That holds also when
-  you were out and in again meanwhile.
+- The open orders count as filled once it has shown for 30 seconds just what they
+  leave, and the last of them was sent at least 30 seconds ago.
 - An order that was to close the position is over once the position has been gone
   for 30 seconds.
+- When you were out and in again meanwhile, orders on both sides are open, and the
+  position book shows the same whether both have filled or neither has. OpenAlgo
+  then reads the trade book as well: an order counts as filled once its own trades
+  add up to all of it. When the trade book does not say, the position book settles
+  only one side, once it has shown for 30 seconds what the orders of that side
+  alone leave.
 - An order whose answer was lost is not settled like this. It waits for the order
   book.
 
 So right after a Close and a new entry, that new position can stay without a
-working stop for about half a minute, and longer when the position book shows
-something else. The row says **On hold** after 10 seconds, and after half a minute
+working stop until the trade book shows both orders. When it does not, or cannot be
+read either, that lasts until the order book is back. It is always so at 5paisa and
+IndMoney, whose trade books give the exchange's order number and not the one of the
+order book. The row says **On hold** after 10 seconds, and after half a minute
 you get a message that names the order. If the price reaches the stop before that,
 you are told then. Check the order in your broker's app. If it has ended while the
 position is still open, close the position there. You are told when the stop works
@@ -328,7 +335,9 @@ be left with nothing watching it.
   when the price reaches the stop, and again when it is settled. Check the order
   book; if the order is not there, mark it as not placed on the Health page. It is
   listed there also while the order book cannot be read, but you can mark it only
-  once the book is back. An order that adds to the position holds only the next
+  once the book is back. OpenAlgo refuses that when the order book or the trade
+  book shows the order, and when it cannot check the order against its other
+  orders just then. An order that adds to the position holds only the next
   order of the Buy and Sell keys back, not a Close or a stop.
 - **Two orders in the book that could be the unconfirmed one** hold the stop and
   Close on that contract until both have filled or the next trading day begins, and
@@ -515,7 +524,7 @@ analyzer mode, those at your broker in Live mode.
 | A list answered from the other mode just as the mode changes | Kept for up to a minute, and shown again in the mode it was asked for | Not kept and not shown |
 | Positions after a mode change | Those read up to a minute ago, with Close | Read again before one can be closed from its row |
 | When the positions are read | After an order | Also every 20 seconds, so that an order does not wait for the broker |
-| An accepted exit while the order book cannot be read | Not followed | Holds the position until the position book has settled it for 30 seconds; the row says On hold, and you are told |
+| An accepted exit while the order book cannot be read | Not followed | Holds the position until the position book has settled it for 30 seconds or, with orders on both sides, the trade book shows its fill; the row says On hold, and you are told |
 | F6 or Close when an order has just filled that the position book does not show yet | Closes what the book shows, and reports success | The same is closed, and the message says what was not |
 | A stop saved for a side your last order has just left | Saved | Refused, with what you hold now |
 | Positions that could not be read | Shown as none, until something else reads them again | Said to be not read, and asked for again every 5 seconds |
@@ -536,6 +545,6 @@ analyzer mode, those at your broker in Live mode.
 | Stop fields | `GET /scalping/api/sl` and the answer to a save add to the web's row `watched` (the contract's prices are followed now; null while the feed has not answered yet) , `last_price_at` (epoch milliseconds of its last price, or null) and `waits_for` (the order the stop is on hold for, in words, or null) |
 | Unannounced answers | `"unannounced": true` on an answer to an order, Close or Close All that no order event tells of: nothing reached the order services, or a Close could not be saved. In analyzer mode the page leaves every other message to that event (`tellFailure` in `Scalping.tsx`) |
 | Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's unconfirmed orders that versions before 1.0.16 recorded (they are in `exit_attempt` now) and, for the trading day, the numbers of orders whose record is over; `scalping/expiry.rs` for stops on expired contracts |
-| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs`, the record of a leg's orders and what it proves; `placing.rs`, the page's orders, written into that record before they are sent; `predefined.rs`, when a predefined stop is set; `reads.rs`, the last read of each position book, whoever read it; `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`; `reconcile.rs`, following the orders, and `blind.rs` while the order book cannot be read; `retries.rs` for the pauses, `telling.rs` for what the trader is told); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
+| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs`, the record of a leg's orders and what it proves; `placing.rs`, the page's orders, written into that record before they are sent; `predefined.rs`, when a predefined stop is set; `reads.rs`, the last read of each position book, whoever read it; `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`; `reconcile.rs`, following the orders, and `blind.rs` while the order book cannot be read (the trade book is read only there, and only for orders on both sides); `retries.rs` for the pauses, `telling.rs` for what the trader is told); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |
-| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, restarts and stops set by hand), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |
+| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `proof.rs` (what proves that an order was placed or filled), `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, orders that rest on both sides meanwhile, restarts and stops set by hand), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |

@@ -134,7 +134,9 @@ What to do:
 3. If the broker does not have it, choose **Not placed**, then **Confirm not
    placed**. OpenAlgo reads the order book and trade book once more first,
    and keeps the order held if either shows one that may be it (or cannot be
-   read), usually until the next trading day. Then: "Marked as not placed. The
+   read), usually until the next trading day. If it answers "OpenAlgo could not
+   check this order against its other orders just now", nothing was changed: try
+   again. Then: "Marked as not placed. The
    position is managed again." While the broker has not answered the order yet,
    it may still arrive, so OpenAlgo refuses: try again in a minute.
 

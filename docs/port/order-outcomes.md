@@ -283,6 +283,23 @@ its details, as the book shows no tag").
   in the trade book, and the net position exactly what the owner had before
   sending (`Unconfirmed::net_before`; an owner that does not know it never
   releases automatically). Owners decide through `AbsenceTracker::judge`.
+- **An order's own number is proof, whoever knows it.** The scalping monitor
+  also judges orders the broker had accepted, and every owner is asked which
+  orders are its own, so such an order's number is among the known ones.
+  `Unconfirmed::order_id` says which number is its own: a row or a trade with it
+  is this order's, and only those of *other* known orders are left out. What the
+  owner has counted already (`Unconfirmed::filled`) says nothing new, more than
+  that does. An order that filled in part is never released automatically: its
+  fill moved the position already. A trade that names no order, or a number that
+  nobody knows (5paisa and IndMoney give the exchange's), counts by its details.
+- **"Whose is it?" may have no answer.** `OrderOwner::owned_among` answers an
+  error when an owner's saved orders cannot be read, and an owner may panic.
+  `owners::owned` then says that it is not known, and both readers take the
+  careful side: no placement is matched to any order of that book
+  (`BookSnapshot::owned`), and no order or trade of it is left out as another's.
+  A read of which that is not known never releases an order (in Sandbox it does
+  not count as a miss; in Live the trader is asked), and "Not placed" is refused
+  with "Nothing was changed. Try again."
 - **A strategy's Live entry of an earlier session** (the 03:00 IST boundary)
   is never released automatically: the day's books start empty and shares
   bought for delivery have moved to the holdings, so a flat net is also what
@@ -307,8 +324,8 @@ its details, as the book shows no tag").
 `POST /health/api/held-orders/not-placed` calls
 `OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
 reading the order book and the trade book once more. An order that may be it
-(`may_be_placed`), a trade that fits, or a book that cannot be read keeps the
-order held.
+(`may_be_placed`), a trade that fits, a book that cannot be read, or an owner
+that cannot say which of these orders are its own keeps the order held.
 
 Before the books are read, it is refused while the order's request has not
 been answered (`OrderOwner::not_placed_refusal`): an order is held after 20
@@ -324,6 +341,10 @@ the broker accepted and that its run has not taken over yet.
 
 In the order book:
 
+- **The order's own number is known** (an accepted order that left the book): the
+  row with it is this order. It counts, unless it was rejected or cancelled, or a
+  change of it was refused, with no more filled than its owner knew: that is what
+  the trader was asked about.
 - **The order's tag is known**: a row that shows a tag is told by it, whatever
   its details say. A tag that came with an answer after the order was held
   counts too.
@@ -378,11 +399,17 @@ monitor (`scalping/monitor`):
   `monitor/blind.rs`) an accepted order holds the position. The position book alone
   settles it: filled once it has shown for 30 seconds just what all open orders
   leave, each of them accepted at least 30 seconds ago; over once the position they
-  were to close has been gone for 30 seconds. Orders on both sides are settled too:
-  the book shows the same when none of them has filled, but that takes two market
-  orders, one each way, that both rest at the broker. "Over" is only for orders that
-  take from what the ended orders left: from flat an order opens a position, and a
-  book at zero says only that it has not filled yet. A missing row settles nothing,
+  were to close has been gone for 30 seconds. Orders on both sides may leave the
+  same when all of them have filled and when none has: a Close that rests and a Buy
+  that was rejected would then let the stop sell what the Close is selling. For them
+  alone the trade book is read, at most once a pass (`by_trades`): an order has
+  filled when the trades under its own number add up to exactly its quantity, a row
+  listed twice counted once. A part, a book that is late, unreadable or empty, and
+  one that names the exchange's number prove nothing. Without that proof the
+  position book settles only one side, when it has shown for 30 seconds what all
+  orders of that side and none of the other leave (`by_position`). "Over" is only
+  for orders that take from what the ended orders left: from flat an order opens a
+  position, and a book at zero says only that it has not filled yet. A missing row settles nothing,
   and an order without an answer is never settled like this. Meanwhile the row says
   which order its stop waits for (`waits_for`) and the trader is told once per
   order. A Live order without an answer is on the Health page from there
