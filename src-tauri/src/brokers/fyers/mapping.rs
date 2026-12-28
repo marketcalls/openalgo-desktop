@@ -478,6 +478,7 @@ pub fn map_trades(rows: Vec<FyersTrade>, symbols: &SymbolResolver) -> Result<Vec
                 product: oa_product(&t.product_type),
                 side: side_name(t.side),
                 quantity: row.units(t.traded_qty),
+                traded: Traded::so_far(i64::from(row.units(t.traded_qty))),
                 average_price: t.trade_price,
                 trade_value: t.trade_value,
                 timestamp: t.order_date_time,

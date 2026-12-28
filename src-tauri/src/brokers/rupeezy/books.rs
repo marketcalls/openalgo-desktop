@@ -267,6 +267,7 @@ pub(crate) fn map_trades(rows: &[VortexTrade], symbols: &SymbolResolver) -> Vec<
                 trade_id: t.trade_no.clone(),
                 side: t.transaction_type.trim().to_ascii_uppercase(),
                 quantity: clamp_i32(units),
+                traded: Traded::fill(units),
                 average_price: t.trade_price,
                 trade_value: round2(trade_value(
                     units,

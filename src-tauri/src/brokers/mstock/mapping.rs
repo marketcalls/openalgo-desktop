@@ -374,6 +374,7 @@ pub fn map_trade(t: &Value, symbols: &SymbolResolver) -> Trade {
         product,
         side: s(t, "BUY_SELL").to_ascii_uppercase(),
         quantity: clamp(i(t, "QUANTITY")),
+        traded: Traded::NotTold,
         average_price: f(t, "PRICE"),
         trade_value: f(t, "TRADE_VALUE"),
         timestamp: s(t, "ORDER_DATE_TIME"),

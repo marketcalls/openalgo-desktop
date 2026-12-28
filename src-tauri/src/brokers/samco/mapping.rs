@@ -365,6 +365,7 @@ pub fn trade_book(v: &Value, symbols: &SymbolResolver) -> Vec<Trade> {
                 product: text(t.get("productCode")),
                 side: text(t.get("transactionType")),
                 quantity: int(t.get("filledQuantity")) as i32,
+                traded: Traded::fill(int(t.get("filledQuantity"))),
                 average_price: num(t.get("tradePrice")),
                 trade_value: num(t.get("orderValue")),
                 timestamp: text(t.get("tradeTime")),

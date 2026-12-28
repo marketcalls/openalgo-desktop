@@ -13,6 +13,7 @@ use openalgo_desktop_lib::brokers::families::noren::mapping::map_trade;
 use openalgo_desktop_lib::brokers::families::xts::mapping::trades as xts_trades;
 use openalgo_desktop_lib::brokers::types::Trade;
 use openalgo_desktop_lib::brokers::{rmoney, shoonya};
+use openalgo_desktop_lib::strategy::dispatch::{build_order, AppGateway};
 
 const OPEN: &str = "open";
 
@@ -130,5 +131,26 @@ async fn a_known_part_can_be_marked_where_the_rows_name_the_orders_quantity() {
             let marked = p.marks_the_held_one().await;
             assert_eq!(marked.is_err(), went_on, "{broker}: {marked:?}");
         }
+    }
+}
+
+/// What a row says has traded reaches the checks of orders alone: the book
+/// that the pages list from keeps the web's row. Each row of the sandbox's
+/// book is one fill.
+#[tokio::test]
+async fn what_a_row_proves_is_told_to_the_checks_alone() {
+    let h = H::new().await;
+    let gateway = AppGateway::new(Arc::downgrade(&h.ctx));
+    *h.mock.trade_book.lock() = Some(Ok(as_sent_by("Shoonya", &[PART])));
+    let order = build_order("SBIN", "NSE", "BUY", 6, "MIS", "t", "MARKET");
+    let sent = gateway.place(RunMode::Sandbox, &order).await;
+    assert!(sent.ok, "{sent:?}");
+    for (mode, quantity, fill) in [(RunMode::Live, 130, 65), (RunMode::Sandbox, 6, 6)] {
+        let proof = gateway.trades(mode).await.unwrap()["data"][0].clone();
+        let row = (&proof["quantity"], &proof["fill"]);
+        assert_eq!(row, (&json!(quantity), &json!(fill)), "{mode:?}: {proof}");
+        let listed = gateway.book(mode, Book::Trades).await.unwrap();
+        assert_eq!(listed["data"][0]["quantity"], json!(quantity));
+        assert!(listed["data"][0].get("fill").is_none(), "{listed}");
     }
 }

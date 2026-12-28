@@ -103,7 +103,7 @@ async fn a_lost_sell_is_not_an_earlier_one_of_the_same_size() {
 /// that this one was placed.
 #[tokio::test]
 async fn the_trade_of_an_earlier_order_does_not_refuse_not_placed() {
-    use openalgo_desktop_lib::brokers::types::Trade;
+    use openalgo_desktop_lib::brokers::types::{Trade, Traded};
     let (p, rows) = out_and_in_again().await;
     let ist = rows[0].4 + chrono::Duration::minutes(330);
     let trade = Trade {
@@ -113,6 +113,7 @@ async fn the_trade_of_an_earlier_order_does_not_refuse_not_placed() {
         product: "MIS".into(),
         side: "SELL".into(),
         quantity: 65,
+        traded: Traded::Fill(65),
         average_price: 100.0,
         trade_id: "T1".into(),
         trade_value: 6500.0,

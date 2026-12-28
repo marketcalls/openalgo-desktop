@@ -302,6 +302,7 @@ pub fn trade_from(r: &Value, symbols: &SymbolResolver) -> Trade {
         product: reverse_product(&s(r, "product")).to_string(),
         side,
         quantity,
+        traded: Traded::so_far(i64::from(quantity)),
         average_price: avg,
         trade_value: f64::from(quantity) * avg,
         timestamp: fill_time(&fill),

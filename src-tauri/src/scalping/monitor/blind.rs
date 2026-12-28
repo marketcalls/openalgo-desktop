@@ -353,7 +353,7 @@ impl RiskMonitor {
 /// What the trader can do about an order while the order book cannot be read.
 pub(super) fn what_to_check(key: &str) -> &'static str {
     if key.starts_with(MODE_LIVE) {
-        "Check the order in your broker's app. If it has ended and the position is still open, close the position there."
+        "Check the order in your broker's app. If it is still open there, cancel it before you close the position yourself. If it has ended and the position is still open, close the position there."
     } else {
         "Look at the order book in a minute. If it stays empty, restart OpenAlgo."
     }

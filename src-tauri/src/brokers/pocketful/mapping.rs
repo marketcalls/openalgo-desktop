@@ -369,6 +369,7 @@ pub(crate) fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade>
                 product: oa_product(&text(t, "product")),
                 side: side(t),
                 quantity: i32_of(quantity),
+                traded: Traded::so_far(int(t, "filled_quantity")),
                 average_price: price,
                 trade_value: round2(quantity as f64 * price),
                 timestamp,

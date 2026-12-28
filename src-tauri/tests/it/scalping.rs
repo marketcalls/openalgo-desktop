@@ -2709,7 +2709,7 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
 #[tokio::test]
 async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits() {
     use openalgo_desktop_lib::brokers::common::outcome::new_client_tag;
-    use openalgo_desktop_lib::brokers::types::Trade;
+    use openalgo_desktop_lib::brokers::types::{Trade, Traded};
     use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
     let h = H::new().await;
     *h.mock.tags_orders.lock() = true;
@@ -2765,6 +2765,7 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
         product: "NRML".into(),
         side: "BUY".into(),
         quantity: 65,
+        traded: Traded::Fill(65),
         average_price: 100.0,
         trade_value: 6500.0,
         timestamp: "2026-10-03 09:42:06".into(),

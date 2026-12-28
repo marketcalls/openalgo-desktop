@@ -320,7 +320,7 @@ impl BookSnapshot {
         self.corroboration
             .get_or_init(|| async {
                 let (gw, mode) = self.source.as_ref()?;
-                let trades = gw.book(*mode, crate::strategy::dispatch::Book::Trades).await;
+                let trades = gw.trades(*mode).await;
                 let positions = gw
                     .book(*mode, crate::strategy::dispatch::Book::Positions)
                     .await;

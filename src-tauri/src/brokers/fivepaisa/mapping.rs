@@ -375,6 +375,7 @@ pub fn to_trade(symbols: &SymbolResolver, row: &Value) -> Trade {
         exchange,
         side: side(&text(row, "BuySell")),
         quantity: qty as i32,
+        traded: Traded::fill(qty as i64),
         average_price: rate,
         trade_value: py_round(qty * rate, 2),
         timestamp: ms_date(&text(row, "ExchangeTradeTime")),

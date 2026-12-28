@@ -4,7 +4,7 @@
 //! before its owner sends anything again.
 
 use super::{may_be_placed, owners, Corroboration, OrderReconciler, Unconfirmed};
-use crate::strategy::dispatch::{Book, RunMode};
+use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -162,7 +162,7 @@ impl OrderReconciler {
         }
         let trades = self
             .gateway
-            .book(RunMode::Live, Book::Trades)
+            .trades(RunMode::Live)
             .await
             .map_err(|_| {
                 "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.".to_string()

@@ -449,6 +449,7 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
                 product: s(t, "prod"),
                 side: map_action(&s(t, "trnsTp")),
                 quantity: clamp_i32(qty),
+                traded: Traded::so_far(qty as i64),
                 average_price: avg,
                 trade_value: qty * avg,
                 timestamp: s(t, "exTm"),

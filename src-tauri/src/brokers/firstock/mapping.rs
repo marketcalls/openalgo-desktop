@@ -166,6 +166,7 @@ pub fn map_trade(t: &Value, symbols: &SymbolResolver) -> Trade {
         product: book_product(&exch, &text(t, "product")),
         side: side(&text(t, "transactionType")),
         quantity: clamp_i32(qty),
+        traded: Traded::fill(qty),
         average_price: price,
         trade_value: py_round(qty as f64 * price, 2),
         timestamp: text(t, "fillTime"),

@@ -459,6 +459,7 @@ pub fn map_trades(rows: &[PaytmOrder], symbols: &SymbolResolver) -> Vec<Trade> {
                 product: oa_product(&o.product),
                 side: oa_side(&o.txn_type),
                 quantity: clamp_i32(qty),
+                traded: Traded::so_far(o.total_traded_qty),
                 average_price: o.avg_traded_price,
                 trade_value: round2(qty as f64 * o.avg_traded_price),
                 timestamp: if o.exch_order_time.is_empty() {
