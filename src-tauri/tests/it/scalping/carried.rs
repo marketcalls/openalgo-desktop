@@ -35,11 +35,18 @@ fn holds(d: &Desk, rows: &[Value]) {
     d.f.route(POSITIONS, 200, &book.to_string());
 }
 
+/// What Nubra answers to an order. The list of orders comes after it: the
+/// fake takes the first address that fits, and theirs begins the same.
+fn answers_an_order(d: &Desk, status: u16, body: &str) {
+    d.f.route(CREATE, status, body);
+    d.f.route(NUBRA_ORDERS, 200, &nubra("open", &json!([])));
+}
+
 /// Nubra accepts every order, and shows 65 of the test contract.
 async fn at_nubra_with(delivery: &str) -> Desk {
     let d = at_nubra().await;
     let placed = json!({"orders": [{"intentOrderId": 1009}]});
-    d.f.route(CREATE, 200, &placed.to_string());
+    answers_an_order(&d, 201, &placed.to_string());
     holds(&d, &[holding(&d, delivery, 65)]);
     d
 }
@@ -140,7 +147,7 @@ async fn close_all_closes_a_position_that_the_broker_shows_as_cnc() {
 async fn a_close_that_never_arrived_is_released_while_the_position_is_whole() {
     let d = at_nubra_with(CARRIED).await;
     d.saves_a_stop_on("NRML").await;
-    d.f.route(CREATE, 502, "");
+    answers_an_order(&d, 502, "");
     closes(&d, true).await;
     d.passes_for_long().await;
     assert_eq!((sent(&d).len(), d.held()), (1, 0), "released");
