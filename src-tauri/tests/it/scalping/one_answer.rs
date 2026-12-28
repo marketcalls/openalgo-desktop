@@ -175,6 +175,8 @@ async fn a_buy_that_came_to_nothing_releases_no_exit() {
                     m.close_row(65).await;
                 }
                 if !buy_first {
+                    // Beyond the stop the key sends nothing.
+                    m.price_after(1, 99.0).await;
                     m.presses("BUY", 65, Some("E1")).await;
                 }
                 for _ in 0..12 {

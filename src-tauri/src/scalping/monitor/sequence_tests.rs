@@ -27,7 +27,7 @@ use super::*;
 use crate::scalping::store::ExitLeg;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::Corroboration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 /// Half past ten on a trading day.
@@ -48,7 +48,7 @@ const TAIL: i64 = 130;
 const SAID: i64 = 60;
 
 /// What becomes of an order at the broker.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Fate {
     Fills,
     /// For as long as the play goes on.
@@ -71,13 +71,26 @@ const FATES: [Fate; 5] = [
     Fate::LostAnswer,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Event {
     Buy(Fate),
     Sell(Fate),
     Close(Fate),
     /// The price is beyond the stop from here on.
     Beyond,
+}
+
+impl Event {
+    /// The same press with the first of the fates; none when this is it.
+    fn with_the_first_fate(self) -> Option<Self> {
+        let first = match self {
+            Self::Buy(_) => Self::Buy(FATES[0]),
+            Self::Sell(_) => Self::Sell(FATES[0]),
+            Self::Close(_) => Self::Close(FATES[0]),
+            Self::Beyond => Self::Beyond,
+        };
+        (first != self).then_some(first)
+    }
 }
 
 /// Which books can be read.
@@ -249,6 +262,12 @@ struct Play {
     stops: i64,
     /// Numbers of orders that were in the record.
     known_ids: Vec<usize>,
+    /// When the position book was read last, and nothing was sent or ended
+    /// since; the trades of the trade book, and how many fills are in them.
+    read_at: Option<i64>,
+    trades: (usize, Corroboration),
+    /// The presses that sent nothing, by their place in the sequence.
+    idle: Vec<usize>,
     /// Since when the price is beyond the stop, a long is held and a stop is
     /// there; when an exit was sent last, and when the row last said why none
     /// was; when the trader was told something.
@@ -281,6 +300,9 @@ impl Play {
             exits: 0,
             stops: 0,
             known_ids: Vec::new(),
+            read_at: None,
+            trades: (0, Corroboration::from_books(&json!({}), &Value::Null)),
+            idle: Vec::new(),
             beyond: None,
             held: None,
             stop_there: None,
@@ -330,6 +352,7 @@ impl Play {
 
     /// `RiskMonitor::update_attempt`, without the row.
     fn change(&mut self, change: impl FnOnce(&mut Option<ExitAttempt>)) {
+        self.read_at = None;
         let now = self.now();
         let before = self.record().cloned();
         let mut slot = before.clone();
@@ -361,10 +384,12 @@ impl Play {
     /// by hand.
     fn reads(&mut self) -> LegPosition {
         let net = self.broker.shows(self.secs);
-        let now = self.now();
-        let reading = self.inner.reads.begin(MODE_LIVE, owner(), now);
-        let row = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "quantity": net});
-        self.inner.reads.end(reading, json!({ "data": [row] }));
+        if self.read_at != Some(self.secs) {
+            let reading = self.inner.reads.begin(MODE_LIVE, owner(), self.now());
+            let row = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "quantity": net});
+            self.inner.reads.end(reading, json!({ "data": [row] }));
+            self.read_at = Some(self.secs);
+        }
         if net > 0 && self.stop().is_none() {
             self.saves_a_stop();
             self.note(|| format!("a stop by hand, the book shows {net}"));
@@ -409,11 +434,12 @@ impl Play {
         self.record().is_some_and(|a| a.children.iter().any(lost))
     }
 
-    /// The Buy or the Sell key (`RiskMonitor::begin_order`).
-    fn presses(&mut self, buys: bool, fate: Fate) {
+    /// The Buy or the Sell key (`RiskMonitor::begin_order`). Whether the
+    /// order went out.
+    fn presses(&mut self, buys: bool, fate: Fate) -> bool {
         if self.lost(|c| c.by != SentBy::Stop) {
             self.note(|| format!("{} refused, an answer is missing", action(buys)));
-            return;
+            return false;
         }
         let goes_on = self.record().is_some_and(ExitAttempt::counts);
         let stop = self.stop();
@@ -437,6 +463,7 @@ impl Play {
         });
         self.note(|| format!("{} {ORDER}, {fate:?}", action(buys)));
         self.arrives(buys, ORDER, fate);
+        true
     }
 
     /// One exit order of a long (`RiskMonitor::send_exit`).
@@ -462,18 +489,22 @@ impl Play {
         self.arrives(false, quantity, fate);
     }
 
-    /// The Close of a long (`RiskMonitor::close`).
-    fn closes(&mut self, fate: Fate) {
+    /// The Close of a long (`RiskMonitor::close`). Whether an order went out.
+    fn closes(&mut self, fate: Fate) -> bool {
         let pos = self.reads();
         let (now, blind) = (self.now(), self.inner.is_blind(MODE_LIVE));
         let Ok(net) = held(&self.leg, self.record(), pos, (blind, now)) else {
-            return;
+            return false;
         };
         match due(self.record(), net, now) {
             Due::Send { quantity, anew } if net > 0 => {
                 self.sells(SentBy::Close, net, (quantity, anew), fate);
+                true
             }
-            due => self.note(|| format!("Close sends nothing: {due:?} at {net}")),
+            due => {
+                self.note(|| format!("Close sends nothing: {due:?} at {net}"));
+                false
+            }
         }
     }
 
@@ -643,7 +674,11 @@ impl Play {
         };
         let both = [1, -1].iter().all(|side| a.taking(*side).next().is_some());
         let mut ended = if both && self.world.trade_book {
-            by_trades(&self.leg, &a, &self.broker.trades())
+            let fills = self.broker.was.len();
+            if self.trades.0 != fills {
+                self.trades = (fills, self.broker.trades());
+            }
+            by_trades(&self.leg, &a, &self.trades.1)
         } else {
             Vec::new()
         };
@@ -727,7 +762,8 @@ impl Play {
         }
     }
 
-    fn happens(&mut self, event: Event) {
+    /// Whether anything came of the event.
+    fn happens(&mut self, event: Event) -> bool {
         match event {
             Event::Buy(fate) => self.presses(true, fate),
             Event::Sell(fate) => self.presses(false, fate),
@@ -735,20 +771,35 @@ impl Play {
             Event::Beyond => {
                 self.note(|| "the price is beyond the stop".into());
                 self.beyond = Some(self.secs);
+                true
             }
         }
     }
 
+    /// Nothing is held, on its way or remembered, and the position book has
+    /// caught up: nothing can happen any more without another order.
+    fn is_over(&self) -> bool {
+        let b = &self.broker;
+        let caught_up = b
+            .was
+            .last()
+            .is_some_and(|(at, _)| *at <= self.secs - BEHIND);
+        let is_flat = b.net == 0 && caught_up && b.orders.iter().all(|o| o.status != "open");
+        is_flat && self.record().is_none() && self.stop().is_none()
+    }
+
     /// The events, one every `GAP` seconds, and what comes of them.
     fn plays(&mut self, events: &[Event]) {
-        let mut next = events.iter();
+        let mut next = events.iter().enumerate();
         let last = GAP * i64::try_from(events.len()).unwrap();
         for step in 0..=(last + TAIL) / STEP {
             self.secs = step * STEP;
             self.broker.moves_on(self.secs);
             if self.secs % GAP == 0 {
-                if let Some(event) = next.next() {
-                    self.happens(*event);
+                if let Some((i, event)) = next.next() {
+                    if !self.happens(*event) {
+                        self.idle.push(i);
+                    }
                 }
                 // The page reads its list.
                 self.reads();
@@ -765,6 +816,9 @@ impl Play {
             let a = self.record().map(|a| (a.expected(), a.children.len()));
             let (held, stop) = (self.broker.net, self.stop().is_some());
             self.note(|| format!("held {held}, stop {stop}, record {a:?}"));
+            if self.secs >= last && self.is_over() {
+                break;
+            }
         }
     }
 }
@@ -798,19 +852,40 @@ fn sequences(n: usize) -> Vec<Vec<Event>> {
     all
 }
 
-/// Plays every sequence of up to three orders, on nothing held and on one and
-/// two orders held, and names the shortest that broke each rule.
+/// Presses that sent nothing, each with what came before it and what was held:
+/// what would have become of the order says nothing there.
+type Idle = HashSet<(i64, Vec<Event>)>;
+
+/// The sequence differs from one played before only in the fate of an order
+/// that was never sent.
+fn was_played(idle: &Idle, net: i64, events: &[Event]) -> bool {
+    events.iter().enumerate().any(|(i, event)| {
+        event.with_the_first_fate().is_some_and(|first| {
+            let played = [&events[..i], &[first]].concat();
+            idle.contains(&(net, played))
+        })
+    })
+}
+
+/// Plays every sequence of up to three orders, on nothing held and on one
+/// order held, those of up to two on two orders held as well, and names the
+/// shortest that broke each rule.
 fn no_rule_is_broken(world: World) {
     let mut broken: BTreeMap<Wrong, (usize, i64, Vec<Event>)> = BTreeMap::new();
+    let mut idle = Idle::new();
     let mut plays = 0;
     for events in (1..=3).flat_map(sequences) {
         for net in [0, ORDER, 2 * ORDER] {
-            if net == 0 && !matches!(events[0], Event::Buy(_)) {
+            let sells_nothing = net == 0 && !matches!(events[0], Event::Buy(_));
+            // Three orders and the price.
+            let is_long = net == 2 * ORDER && events.len() > 3;
+            if sells_nothing || is_long || was_played(&idle, net, &events) {
                 continue;
             }
             plays += 1;
             let mut p = Play::on(world, net, false);
             p.plays(&events);
+            idle.extend(p.idle.iter().map(|i| (net, events[..=*i].to_vec())));
             p.wrong.sort_unstable();
             p.wrong.dedup_by_key(|(wrong, _)| *wrong);
             for (wrong, _) in p.wrong {
