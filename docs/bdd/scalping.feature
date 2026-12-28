@@ -422,7 +422,7 @@ Feature: The scalping terminal
 
   # Source: src/hooks/useTrailingSL.ts
   # Source: src/components/scalping/SetSLDialog.tsx
-  # Test: src/hooks/useTrailingSL.ack.test.ts "a save the request never completed shows no stop and says the position is unprotected"
+  # Test: src/hooks/useTrailingSL.ack.test.ts "a save the request never completed shows no stop and says to treat the position as unprotected"
   # Test: src/components/scalping/SetSLDialog.test.tsx "stays open when the save failed"
   # Test: src/components/scalping/SetSLDialog.test.tsx "stays open when removing the stop failed"
   @FR-SCL-17
@@ -430,7 +430,7 @@ Feature: The scalping terminal
     Given the trader enters a stop for a position
     When saving it fails
     Then the position shows no stop
-    And the page says the position is not protected
+    And the page says to treat the position as not protected unless its row shows a stop
     And the dialog stays open
 
   # Source: src-tauri/src/scalping/service/mod.rs
@@ -915,6 +915,37 @@ Feature: The scalping terminal
     Then the trader is told that nothing more is sent for this position
     And what to do in the broker's app
 
+  # Source: src-tauri/src/scalping/monitor/held_orders.rs
+  # Test: src-tauri/tests/it/scalping/true_words.rs "an_order_that_two_in_the_book_fit_says_what_the_stop_sends"
+  # Test: src-tauri/tests/it/scalping/true_words.rs "what_was_said_beside_an_unclear_buy_changes_with_a_close"
+  # Test: src-tauri/tests/it/scalping/true_words.rs "an_order_that_is_not_in_the_book_says_what_the_stop_sends"
+  # Test: src-tauri/tests/it/scalping/true_words.rs "an_exit_whose_cancel_was_refused_says_what_the_stop_sends"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_with_two_orders_that_one_without_an_answer_could_be"
+  @FR-SCL-59
+  Scenario Outline: An order that two in the order book could be says what the stop sends
+    Given a long position of <held> with a stop
+    And the trader pressed <key> for <quantity>, whose answer was lost
+    When the order book shows two orders that could be it
+    Then the trader is told, and the Health page says, that <protection>
+    When the price reaches the stop
+    Then the stop sells <sold>
+
+    Examples:
+      | held | key  | quantity | protection                               | sold |
+      | 130  | Buy  | 65       | the stop still protects the position     | 130  |
+      | 260  | Sell | 130      | the stop still protects the other 130    | 130  |
+      | 130  | Sell | 130      | nothing more is sent for this position   | 0    |
+
+  # Source: src-tauri/src/scalping/unconfirmed.rs
+  # Source: src-tauri/src/scalping/monitor/blind.rs
+  # Test: src-tauri/tests/it/scalping/true_words.rs "who_closes_the_position_at_the_broker_is_told_to_remove_the_stop_first"
+  @FR-SCL-60
+  Scenario: Who closes a position at the broker removes its stop first
+    Given a long position with a stop, and a Sell whose answer was lost
+    And the order book cannot be read
+    When the trader is told to check the order in the broker's app
+    Then the message says to remove the stop in OpenAlgo first
+
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"
   # Test: src-tauri/tests/it/scalping.rs "a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader"
@@ -935,7 +966,7 @@ Feature: The scalping terminal
     Given a position has a stop that OpenAlgo is watching
     When the saved stops cannot be read
     Then the page says the stops shown may be out of date
-    And OpenAlgo goes on enforcing the stop
+    And the stop goes on as before
 
   # Source: src/hooks/useTrailingSL.ts
   # Test: src/hooks/useTrailingSL.ack.test.ts "never shows one mode's stops in the other, not even when the read after the switch fails"

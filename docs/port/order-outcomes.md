@@ -535,7 +535,8 @@ monitor (`scalping/monitor`):
   book shows 130, it says the same when the order has filled and when somebody else
   sold them and the order still can, so `free` is 0 and the stop sends nothing until
   the order is settled. A message about such an order says what is left
-  (`Alert::leaves`), the monitor remembers the last one of each position
+  (`Alert::leaves`, from `Inner::left`; the sentence itself is `Inner::of_the_rest`),
+  the monitor remembers the last one of each position
   (`monitor/rest.rs`, `Word`), and when something else has been left for 10 seconds
   the trader is told what it is now, more or less (`Inner::rest_changed`). The
   position book is read for this only when it is read anyway: by the page, when the
@@ -565,7 +566,11 @@ monitor (`scalping/monitor`):
   nothing. The exit is held (listed under Unconfirmed Orders) until it makes no
   difference which one it was, and the earliest is taken (`matching::either_one`):
   when every one of them has filled, or when as many orders of the position look
-  for theirs as there are rows. A stop saved meanwhile for a new position
+  for theirs as there are rows. Until then it holds back what any order without an
+  answer does (`free`): nothing when it adds to the position, its own quantity when it
+  takes from it. What is told of an order held for the trader is made in one place
+  (`monitor/held_orders.rs`): what happened to the order, and what it leaves for the
+  stop now. A stop saved meanwhile for a position that the order covers
   says at once that it does not fire yet. "Not placed" stays refused while such
   an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 45

@@ -40,7 +40,10 @@ export function UnconfirmedOrders({
   const handleNotPlaced = async (order: HeldOrder) => {
     try {
       await markHeldOrderNotPlaced(order.owner, order.id)
-      showToast.success('Marked as not placed. OpenAlgo does not wait for this order any longer.', 'monitoring')
+      showToast.success(
+        'Marked as not placed. OpenAlgo does not wait for this order any longer.',
+        'monitoring'
+      )
       setConfirmingHeld(null)
       onResolved()
     } catch (_error) {

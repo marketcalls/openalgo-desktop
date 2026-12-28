@@ -122,7 +122,8 @@ OpenScript run) stays held, a critical alert is raised once, and the order is
 listed under **Unconfirmed Orders** as "{action} {quantity} {symbol}
 ({exchange})", with the time since it was sent. A scalping order without an answer
 is listed there also while your broker's order book cannot be read. **Not placed**
-works once the book can be read again.
+works once the book can be read again. The row of a scalping order also says what a
+stop or a Close still sends for the position beside it, as it is when you look.
 
 What to do:
 
@@ -136,8 +137,8 @@ What to do:
    and keeps the order held if either shows one that may be it (or cannot be
    read), usually until the next trading day. If it answers "OpenAlgo could not
    check this order against its other orders just now", nothing was changed: try
-   again. Then: "Marked as not placed. The
-   position is managed again." While the broker has not answered the order yet,
+   again. Then: "Marked as not placed. OpenAlgo
+   does not wait for this order any longer." While the broker has not answered the order yet,
    it may still arrive, so OpenAlgo refuses: try again in a minute.
 
 If the page cannot read this list, it never shows it as empty: orders it
