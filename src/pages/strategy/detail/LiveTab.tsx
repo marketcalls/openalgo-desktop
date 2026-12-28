@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { StrategyLiveState } from '@/api/strategy_module'
+import { filledQuantity, type StrategyLiveState } from '@/api/strategy_module'
 import { RowFigure, StratPanel } from '@/components/strategy-module/StrategyParts'
 import {
   legStatePill,
@@ -194,21 +194,25 @@ function LegPhoneRow({
   )
 }
 
+const ENDED = ['complete', 'cancelled', 'rejected']
+
 /**
  * Where a run's orders leave one leg. A run can enter a leg again, and a flip
  * opens the new side while the old one is still being closed, so each entry
  * is read with the exits placed for its own position. The leg is open while
- * any of those positions is held: an exit that ended cancelled or rejected
- * closed nothing, and a refused new entry leaves the old side as it was.
+ * any of those positions is held: an exit closed only what it filled, a
+ * refused new entry leaves the old side as it was, and an entry can fill on
+ * after its first part was closed. `entryStatus` is the engine's word on the
+ * leg's newest entry.
  */
-function legFromOrders(orders: Order[]) {
+function legFromOrders(orders: Order[], entryStatus: string | undefined) {
   // By id, the order they were placed in: one the socket brings is put first.
   const placed = [...orders].sort((a, b) => a.id - b.id)
   const entries = placed.filter((order) => order.kind === 'entry')
   const opened = entries.filter(
     (order) => !['cancelled', 'rejected'].includes(order.status) || !!order.filled_qty
   )
-  const closed = new Set<Order>()
+  const closedQty = new Map<Order, number>()
   const exiting = new Set<Order>()
   for (const exit of placed.filter((order) => order.kind !== 'entry')) {
     // The position it was placed for: the one it names, else the last one
@@ -221,11 +225,16 @@ function legFromOrders(orders: Order[]) {
       )
       .at(-1)
     if (!position) continue
-    if (exit.status === 'complete') closed.add(position)
-    else if (!['cancelled', 'rejected'].includes(exit.status)) exiting.add(position)
+    closedQty.set(position, (closedQty.get(position) ?? 0) + filledQuantity(exit))
+    if (!ENDED.includes(exit.status)) exiting.add(position)
   }
 
-  const held = opened.filter((entry) => !closed.has(entry))
+  // An entry that has filled nothing yet, and so has nothing closed, may still
+  // open the leg.
+  const held = opened.filter((entry) => {
+    const closed = closedQty.get(entry) ?? 0
+    return closed === 0 || closed < filledQuantity(entry)
+  })
   // Close leg closes every position without an exit, so one is enough.
   const closable = held.filter((entry) => !exiting.has(entry))
   const newest = entries.at(-1)
@@ -235,10 +244,12 @@ function legFromOrders(orders: Order[]) {
     status: !newest ? 'configured' : held.length > 0 ? 'open' : ended,
     isExiting: held.length > 0 && closable.length === 0,
     // Both sides of a flip whose old side was not closed. An entry still
-    // working cannot be closed yet.
+    // working cannot be closed yet, but for the part it had filled before a
+    // restart (`partial`).
     closesBoth:
-      closable.filter((entry) => ['complete', 'cancelled', 'rejected'].includes(entry.status))
-        .length > 1,
+      closable.filter(
+        (entry) => ENDED.includes(entry.status) || (entry === newest && entryStatus === 'partial')
+      ).length > 1,
   }
 }
 
@@ -296,7 +307,8 @@ export function LiveTab({
   const legRows = strategy.legs.map((leg) => {
     const legLive = isRunning ? liveByLegId.get(leg.id) : undefined
     const { entry, status, isExiting, closesBoth } = legFromOrders(
-      currentRunOrders.filter((order) => order.leg_id === leg.id)
+      currentRunOrders.filter((order) => order.leg_id === leg.id),
+      legLive?.entry_status
     )
     const isOpen = status === 'open'
     const state = legLive?.status ?? status

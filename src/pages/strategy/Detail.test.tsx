@@ -1403,7 +1403,12 @@ describe('strategy exit action toasts describe proven state only', () => {
     status: 'complete',
     filled_qty: 50,
   })
+  // An exit that has filled nothing: the server leaves its filled quantity empty.
+  const unfilledExit = { ...filledExit, filled_qty: null }
   const refusedEntry = { ...secondEntry, status: 'rejected' as const, filled_qty: 0 }
+  // 20 of the entry's 50 were closed before the rest of it filled.
+  const exitOfFirstPart = { ...filledExit, qty: 20, filled_qty: 20 }
+  const exitOfRest = { ...filledExit, id: 4, qty: 30, filled_qty: 30 }
 
   // The server gives a leg back when its exit ends without closing it, and a
   // new entry of the run opens it again: Close leg follows the leg, not the
@@ -1411,9 +1416,12 @@ describe('strategy exit action toasts describe proven state only', () => {
   it.each([
     {
       name: 'its exit was cancelled',
-      orders: [filledEntry, { ...filledExit, status: 'cancelled' }],
+      orders: [filledEntry, { ...unfilledExit, status: 'cancelled' }],
     },
-    { name: 'its exit was refused', orders: [filledEntry, { ...filledExit, status: 'rejected' }] },
+    {
+      name: 'its exit was refused',
+      orders: [filledEntry, { ...unfilledExit, status: 'rejected' }],
+    },
     { name: 'the run entered it again', orders: [filledEntry, filledExit, secondEntry] },
     // An order the socket brings is put first in the list, not last.
     { name: 'the new entry is listed first', orders: [secondEntry, filledEntry, filledExit] },
@@ -1424,20 +1432,20 @@ describe('strategy exit action toasts describe proven state only', () => {
     {
       // A flip places the new entry while the old side is still being closed.
       name: 'the exit under way closes the position before it',
-      orders: [filledEntry, secondEntry, { ...filledExit, id: 4, status: 'open' }],
+      orders: [filledEntry, secondEntry, { ...unfilledExit, id: 4, status: 'open' }],
     },
     // A flip refused on both sides leaves the first position held.
     {
       name: 'the exit and the new entry of a flip were refused',
-      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry],
+      orders: [filledEntry, { ...unfilledExit, status: 'rejected' }, refusedEntry],
     },
     {
       name: 'the exit of a flip was cancelled and its new entry refused',
-      orders: [filledEntry, { ...filledExit, status: 'cancelled' }, refusedEntry],
+      orders: [filledEntry, { ...unfilledExit, status: 'cancelled' }, refusedEntry],
     },
     {
       name: 'a flip was refused and the orders name no position',
-      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry].map((o) => ({
+      orders: [filledEntry, { ...unfilledExit, status: 'rejected' }, refusedEntry].map((o) => ({
         ...o,
         position_ref: null,
       })),
@@ -1446,7 +1454,7 @@ describe('strategy exit action toasts describe proven state only', () => {
       name: 'the old side is still held after the new entry of a flip was closed',
       orders: [
         filledEntry,
-        { ...filledExit, status: 'rejected' },
+        { ...unfilledExit, status: 'rejected' },
         secondEntry,
         { ...filledExit, id: 4, position_ref: 'position-b' },
       ],
@@ -1454,6 +1462,32 @@ describe('strategy exit action toasts describe proven state only', () => {
     {
       name: 'a part of the entry filled before the rest was refused',
       orders: [{ ...filledEntry, status: 'rejected', filled_qty: 25 }],
+    },
+    // The engine holds what an entry fills after its first part was closed,
+    // and its event sends the trader to this button.
+    {
+      name: 'the entry filled on after its first part was closed',
+      orders: [filledEntry, exitOfFirstPart],
+    },
+    {
+      name: 'the entry filled on and still works after its first part was closed',
+      orders: [{ ...filledEntry, status: 'open', filled_qty: 35 }, exitOfFirstPart],
+    },
+    {
+      name: 'the entry filled on after its first part was closed and the orders name no position',
+      orders: [filledEntry, exitOfFirstPart].map((o) => ({ ...o, position_ref: null })),
+    },
+    {
+      name: 'the exit of what filled on was refused',
+      orders: [filledEntry, exitOfFirstPart, { ...exitOfRest, status: 'rejected', filled_qty: 0 }],
+    },
+    {
+      name: 'the exit of what filled on was cut short',
+      orders: [
+        filledEntry,
+        exitOfFirstPart,
+        { ...exitOfRest, status: 'cancelled', filled_qty: 10 },
+      ],
     },
   ] as { name: string; orders: Order[] }[])('offers Close leg when $name', async ({ orders }) => {
     mockRunningDetailReads(orders)
@@ -1467,7 +1501,7 @@ describe('strategy exit action toasts describe proven state only', () => {
 
   // One click closes the new position too, and the table shows only that one.
   it('says that Close leg closes both sides when a flip left both held', async () => {
-    mockRunningDetailReads([filledEntry, { ...filledExit, status: 'rejected' }, secondEntry])
+    mockRunningDetailReads([filledEntry, { ...unfilledExit, status: 'rejected' }, secondEntry])
 
     renderDetail()
 
@@ -1478,6 +1512,31 @@ describe('strategy exit action toasts describe proven state only', () => {
       )
     )
     expect(screen.getByRole('button', { name: 'Close leg' })).toBeEnabled()
+  })
+
+  // After a restart the filled part of a working entry can be closed too.
+  it('says that Close leg closes both sides when the new one has filled in part', async () => {
+    mockRunningDetailReads([
+      filledEntry,
+      { ...unfilledExit, status: 'rejected' },
+      { ...secondEntry, status: 'open', filled_qty: 20 },
+    ])
+    const title = 'Closes both sides of this leg: the old one is still open too'
+    const leg = { leg_id: 3, position: 'S', status: 'open', qty: 20 }
+    const withEntry = (entry_status: string) => ({ ...live, legs: [{ ...leg, entry_status }] })
+
+    liveHook.mockReturnValue(withEntry('partial'))
+    const { unmount } = renderDetail()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Close leg' })).toHaveAttribute('title', title)
+    )
+    unmount()
+
+    // Without a restart it waits for its entry to end.
+    liveHook.mockReturnValue(withEntry('open'))
+    renderDetail()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close leg' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Close leg' })).not.toHaveAttribute('title')
   })
 
   const closedOldSide = { ...filledExit, id: 4 }
@@ -1505,28 +1564,48 @@ describe('strategy exit action toasts describe proven state only', () => {
     },
     {
       name: 'the old side was closed after a refused flip',
-      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry, closedOldSide],
+      orders: [filledEntry, { ...unfilledExit, status: 'rejected' }, refusedEntry, closedOldSide],
     },
     {
       name: 'the old side was closed after a refused flip and the orders name no position',
-      orders: [filledEntry, { ...filledExit, status: 'rejected' }, refusedEntry, closedOldSide].map(
-        (o) => ({ ...o, position_ref: null })
-      ),
+      orders: [
+        filledEntry,
+        { ...unfilledExit, status: 'rejected' },
+        refusedEntry,
+        closedOldSide,
+      ].map((o) => ({ ...o, position_ref: null })),
     },
     {
       name: 'the exit of a flip is under way and its new entry was refused',
-      orders: [filledEntry, { ...filledExit, status: 'open' }, refusedEntry],
+      orders: [filledEntry, { ...unfilledExit, status: 'open' }, refusedEntry],
       reason: 'An exit for this leg is already under way',
     },
     {
       name: 'both positions of a flip have an exit under way',
       orders: [
         filledEntry,
-        { ...filledExit, status: 'open' },
+        { ...unfilledExit, status: 'open' },
         secondEntry,
-        { ...closedOldSide, status: 'open', position_ref: 'position-b' },
+        { ...unfilledExit, id: 4, status: 'open', position_ref: 'position-b' },
       ],
       reason: 'An exit for this leg is already under way',
+    },
+    {
+      name: 'the first part of the entry was closed and the rest has not filled',
+      orders: [{ ...filledEntry, status: 'open', filled_qty: 20 }, exitOfFirstPart],
+    },
+    {
+      name: 'the entry filled on and both of its parts were closed',
+      orders: [filledEntry, exitOfFirstPart, exitOfRest],
+    },
+    {
+      name: 'the exit of what filled on is under way',
+      orders: [filledEntry, exitOfFirstPart, { ...exitOfRest, status: 'open', filled_qty: 10 }],
+      reason: 'An exit for this leg is already under way',
+    },
+    {
+      name: 'an exit was cut short and the next one closed the rest',
+      orders: [filledEntry, { ...exitOfFirstPart, qty: 50, status: 'cancelled' }, exitOfRest],
     },
   ] as { name: string; orders: Order[]; reason?: string }[])(
     'keeps Close leg off when $name',
