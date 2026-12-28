@@ -13,7 +13,7 @@ use super::client::{failure, Effect, Reply};
 use super::mapping::{self, to_number, Kind, RawPosition, Row, EXCHANGE, MARGIN_CURRENCY};
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
-use crate::brokers::types::{AuthToken, ExactRow, Order, Position, Trade};
+use crate::brokers::types::{AuthToken, ExactRow, Order, Position, Proof, Trade};
 use crate::error::{AppError, Result};
 use chrono::{TimeZone, Utc};
 use reqwest::Method;
@@ -29,6 +29,8 @@ const IDS_PER_READ: usize = 10;
 pub const FUTURES_OPEN_STATUSES: &str = "open,partially_filled,untriggered";
 const FUTURES_FINISHED_STATUSES: &str = "filled,partially_cancelled,cancelled,rejected";
 const FUTURES_FILLED_STATUSES: &str = "filled,partially_filled,partially_cancelled";
+/// Trades one `trade_history` read returns at most (web).
+const SPOT_TRADES: usize = 500;
 /// Cash legs, never reported as spot holdings.
 const SPOT_CASH: [&str; 2] = ["INR", "USDT"];
 
@@ -83,6 +85,12 @@ fn too_many_pages(path: &str) -> AppError {
         "CoinDCX {} returned more than {} pages",
         path, MAX_PAGES
     ))
+}
+
+/// `rows`, of a book that was read `whole` or not.
+fn proof<T>(rows: Vec<T>, whole: bool) -> Proof<T> {
+    let unread: &[_] = if whole { &[] } else { &[EXCHANGE] };
+    Proof { rows, unread }
 }
 
 fn dicts(list: &[Value]) -> impl Iterator<Item = &Value> {
@@ -229,7 +237,7 @@ impl CoinDcxBroker {
 
     async fn spot_trades_today(&self, auth: &AuthToken) -> Result<Vec<Value>> {
         let body = json!({
-            "limit": 500,
+            "limit": SPOT_TRADES,
             "sort": "asc",
             "from_timestamp": start_of_ist_day_ms(self.rest().now_ms()),
         });
@@ -284,11 +292,12 @@ impl CoinDcxBroker {
     ) -> Result<Vec<Row>> {
         let trades = self.spot_trades_today(auth).await?;
         let markets = self.spot_markets_to_check(balances, &trades);
-        self.spot_open_orders(auth, &markets).await
+        Ok(self.spot_open_orders(auth, &markets).await?.rows)
     }
 
-    async fn spot_open_orders(&self, auth: &AuthToken, markets: &[String]) -> Result<Vec<Row>> {
+    async fn spot_open_orders(&self, auth: &AuthToken, markets: &[String]) -> Result<Proof<Row>> {
         let mut out = Vec::new();
+        let mut whole = true;
         let looked_at = self.rest().now_ms();
         let mut nothing_open = Vec::new();
         for market in markets {
@@ -306,6 +315,7 @@ impl CoinDcxBroker {
                 _ => return Err(failure(&r)),
             };
             // An answer without the list says nothing about the market.
+            whole &= orders.is_some();
             if orders.as_ref().is_some_and(Vec::is_empty) {
                 nothing_open.push(market.clone());
             }
@@ -320,11 +330,12 @@ impl CoinDcxBroker {
         self.order_markets
             .nothing_open(nothing_open, looked_at)
             .await;
-        Ok(out)
+        Ok(proof(out, whole))
     }
 
-    async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Vec<Row>> {
+    async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Proof<Row>> {
         let mut out = Vec::new();
+        let mut whole = true;
         for chunk in ids.chunks(IDS_PER_READ) {
             let r = self
                 .signed(
@@ -343,6 +354,7 @@ impl CoinDcxBroker {
                 Some(Value::Array(a)) => Some(a.clone()),
                 _ => None,
             };
+            whole &= rows.is_some();
             out.extend(
                 rows.unwrap_or_default()
                     .into_iter()
@@ -350,7 +362,7 @@ impl CoinDcxBroker {
                     .map(|v| Row::new(Kind::Spot, v)),
             );
         }
-        Ok(out)
+        Ok(proof(out, whole))
     }
 
     /// Every working order, whatever day it was placed, plus the orders
@@ -358,7 +370,10 @@ impl CoinDcxBroker {
     ///
     /// The web keeps the futures orders placed today only, so a stop or a
     /// limit still working at CoinDCX leaves its book at midnight.
-    pub(crate) async fn order_book(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
+    ///
+    /// It is not whole when an answer came without its list of spot orders, or
+    /// when there may be more trades, and with them orders, than one read shows.
+    pub(crate) async fn order_book(&self, auth: &AuthToken) -> Result<Proof<ExactRow<Order>>> {
         let start = start_of_ist_day_ms(self.rest().now_ms());
         // Open first: an order that fills between the two reads is in the
         // second, and its later row is the one kept.
@@ -372,7 +387,8 @@ impl CoinDcxBroker {
         let trades = self.spot_trades_today(auth).await?;
         let markets = self.spot_markets_to_check(&balances, &trades);
         let spot = self.spot_open_orders(auth, &markets).await?;
-        let seen: BTreeSet<String> = spot.iter().map(|o| o.str("id")).collect();
+        let mut whole = spot.unread.is_empty() && trades.len() < SPOT_TRADES;
+        let seen: BTreeSet<String> = spot.rows.iter().map(|o| o.str("id")).collect();
         let today: BTreeSet<i64> = trades
             .iter()
             .map(|t| mapping::text(t.get("order_id")))
@@ -380,21 +396,21 @@ impl CoinDcxBroker {
             .filter(|id| !seen.contains(id))
             .filter_map(|id| id.parse().ok())
             .collect();
-        rows.extend(spot);
+        rows.extend(spot.rows);
         if !today.is_empty() {
             let ids: Vec<i64> = today.into_iter().collect();
-            rows.extend(self.spot_orders_by_ids(auth, &ids).await?);
+            let done = self.spot_orders_by_ids(auth, &ids).await?;
+            whole &= done.unread.is_empty();
+            rows.extend(done.rows);
         }
         let symbols = self.resolver();
-        Ok(rows
-            .iter()
-            .map(|o| mapping::map_order(o, symbols))
-            .collect())
+        let rows = rows.iter().map(|o| mapping::map_order(o, symbols));
+        Ok(proof(rows.collect(), whole))
     }
 
     /// Today's fills: futures trades per traded pair, then the spot trade
-    /// history (web `get_trade_book`).
-    pub(crate) async fn trade_book(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Trade>>> {
+    /// history (web `get_trade_book`), which may have more than one read shows.
+    pub(crate) async fn trade_book(&self, auth: &AuthToken) -> Result<Proof<ExactRow<Trade>>> {
         let now = self.rest().now_ms();
         let start = start_of_ist_day_ms(now);
         let today = ist_today(now);
@@ -419,12 +435,11 @@ impl CoinDcxBroker {
             rows.extend(fills.into_iter().map(|v| Row::new(Kind::Futures, v)));
         }
         let spot = self.spot_trades_today(auth).await?;
+        let whole = spot.len() < SPOT_TRADES;
         rows.extend(spot.into_iter().map(|v| Row::new(Kind::Spot, v)));
         let symbols = self.resolver();
-        Ok(rows
-            .iter()
-            .map(|t| mapping::map_trade(t, symbols))
-            .collect())
+        let rows = rows.iter().map(|t| mapping::map_trade(t, symbols));
+        Ok(proof(rows.collect(), whole))
     }
 
     pub(crate) async fn futures_positions(&self, auth: &AuthToken) -> Result<Vec<Value>> {

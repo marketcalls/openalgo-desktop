@@ -359,7 +359,9 @@ placed.
   order of such an exchange is not judged absent (`BookSnapshot::leaves_out`), a trade
   of it counts as seen for a release without the trader, and "Not placed" answers that
   the book could not be read. Orders of the other exchanges are settled as usual, so an
-  account without F&O is not held up. IndMoney's position book names its unread
+  account without F&O is not held up. CoinDCX's books are not whole when an answer
+  about spot orders has no list, or when a day has 500 spot trades, as many as one read
+  shows. IndMoney's position book names its unread
   segments the same way (`get_positions_and_unread`). It is not on the wire.
 - **A detail that a row does not have.** A row speaks against an order only with a
   symbol, an exchange or a side that is another (`matching::names_another`). An empty
