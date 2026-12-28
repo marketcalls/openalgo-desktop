@@ -14,6 +14,7 @@
 
 use super::services::RunnerServices;
 use super::store::{holdings, Holding, OrderRow};
+use crate::services::held_book::{at_least, for_a_page};
 use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{Book, RunMode};
 use serde_json::{json, Value};
@@ -168,7 +169,7 @@ fn round2(x: f64) -> f64 {
 pub async fn positions(services: &dyn RunnerServices, mode: RunMode, own: &OwnBook) -> Value {
     let traded = &own.traded;
     let mut payload = match services.book(mode, Book::Positions).await {
-        Ok(p) => p,
+        Ok(p) => for_a_page(p),
         Err(e) => return as_error(e, "Could not read the positions"),
     };
     let data = payload["data"].clone();
@@ -196,8 +197,6 @@ pub async fn positions(services: &dyn RunnerServices, mode: RunMode, own: &OwnBo
         for k in ACCOUNT_TOTALS {
             p.remove(*k);
         }
-        // For the app's own checks, not for the page.
-        p.remove("unread");
         p.insert("total_pnl".into(), json!(round2(realized + unrealized)));
         p.insert(
             "total_pnl_today".into(),
@@ -277,6 +276,14 @@ impl Listed {
             product: Some(held.product.clone()),
         }
     }
+
+    /// Whether `row` of a position book is this contract's.
+    fn is(&self, row: &Value) -> bool {
+        let product = self.product.as_ref();
+        self.symbols.contains(&text(&row["symbol"]))
+            && text(&row["exchange"]) == self.exchange
+            && product.is_none_or(|p| text(&row["product"]).eq_ignore_ascii_case(p))
+    }
 }
 
 /// What the destination itself holds in one contract, signed: its position
@@ -302,14 +309,7 @@ pub fn destination_net(
     let mut seen = add_rows(
         &positions["data"],
         "positions",
-        |r| {
-            listed(r)
-                && text(&r["exchange"]) == exchange
-                && contract
-                    .product
-                    .as_ref()
-                    .is_none_or(|p| text(&r["product"]).eq_ignore_ascii_case(p))
-        },
+        |r| contract.is(r),
         &mut net,
     )?;
     if contract
@@ -330,6 +330,16 @@ pub fn destination_net(
     // there errs on the side of closing less.
     let whole = net.trunc() as i64;
     (seen && (net == 0.0 || whole != 0)).then_some(whole)
+}
+
+/// Whether `net`, what the position book says of the contract, settles an
+/// exit of `own`. A broker with two position lists that differ says how much
+/// is held at least (`held_book`): enough up to that size. A Stop that sent
+/// only that part of a larger position would call the rest closed.
+pub fn settles(positions: &Value, contract: &Listed, net: i64, own: i64) -> bool {
+    let rows = row_list(&positions["data"], "positions").unwrap_or_default();
+    let more = rows.iter().any(|r| at_least(r) && contract.is(r));
+    !more || net.unsigned_abs() >= own.unsigned_abs()
 }
 
 #[cfg(test)]

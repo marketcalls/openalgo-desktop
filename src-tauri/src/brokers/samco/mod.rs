@@ -18,6 +18,7 @@
 pub mod auth;
 mod data;
 mod funds;
+mod held;
 pub mod mapping;
 pub mod master_contract;
 mod orders;
@@ -29,6 +30,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::order_poll::{self, PollError};
+use crate::brokers::common::position_read::Held;
 use crate::brokers::common::ratelimit::{Pacer, ORDERS_PER_SECOND};
 use crate::brokers::common::redact;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed, OrderUpdate, Presubscribe};
@@ -486,11 +488,8 @@ impl Broker for SamcoBroker {
         orders::get_positions_and_unread(self, auth).await
     }
 
-    async fn get_held_positions(
-        &self,
-        auth: &AuthToken,
-    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
-        orders::get_held_positions(self, auth).await
+    async fn get_held_positions(&self, auth: &AuthToken) -> Result<Held> {
+        held::positions(self, auth).await
     }
 
     fn shows_every_position(&self) -> bool {

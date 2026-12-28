@@ -49,6 +49,9 @@ struct Fake {
     unreadable_positions: AtomicBool,
     unreadable_mode: AtomicBool,
     lagging_positions: AtomicBool,
+    /// The broker has two position lists that differ: a row says how much is
+    /// held at least.
+    two_sizes: AtomicBool,
     /// The books name every product NRML, as a crypto adapter's do.
     crypto_books: AtomicBool,
     next: AtomicU64,
@@ -368,7 +371,11 @@ impl RunnerServices for Fake {
                     // A successful answer that has not caught up with a fill.
                     return Ok(json!({"status": "success", "data": []}));
                 }
-                json!({"status": "success", "total_pnl": 999.0, "data": self.positions(mode),
+                let mut rows = self.positions(mode);
+                if self.two_sizes.load(Ordering::SeqCst) {
+                    rows.iter_mut().for_each(|r| r["at_least"] = json!(true));
+                }
+                json!({"status": "success", "total_pnl": 999.0, "data": rows,
                        "unread": ["MCX"]})
             }
         })
@@ -1257,6 +1264,37 @@ async fn a_lagging_empty_position_book_is_not_flat() {
 
     // The book catches up: the same Stop closes exactly the 3.
     t.fake.lagging_positions.store(false, Ordering::SeqCst);
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let sent = t.fake.placed_on(RunMode::Sandbox);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["action"], "SELL");
+    assert_eq!(sent[1]["quantity"], 3);
+}
+
+/// A broker whose two position lists differ says how much is held at least.
+/// When that is less than the run's own orders hold, a Stop for it would call
+/// the rest closed: nothing is sent and the run stays. It is enough for a run
+/// that holds no more.
+#[tokio::test]
+async fn stop_does_not_go_by_a_size_that_may_be_larger() {
+    let t = setup().await;
+    let id = t.deploy("SBIN").await;
+    t.fake.fill_at_once.store(true, Ordering::SeqCst);
+    t.start(&id).await;
+    t.buy(&id, 1, 3).await;
+    t.h.ctx.trading.runner.pump_once(&id).await;
+
+    t.fake.two_sizes.store(true, Ordering::SeqCst);
+    t.fake.hold_outside(RunMode::Sandbox, "SBIN", -1);
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+    let message = v["message"].as_str().unwrap();
+    assert!(message.contains("nothing was sent"), "{}", message);
+    assert_eq!(t.fake.placed_on(RunMode::Sandbox).len(), 1, "no exit");
+    assert!(t.h.ctx.trading.runner.is_running(&id));
+
+    t.fake.hold_outside(RunMode::Sandbox, "SBIN", 0);
     let (s, v) = t.close(&id).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     let sent = t.fake.placed_on(RunMode::Sandbox);

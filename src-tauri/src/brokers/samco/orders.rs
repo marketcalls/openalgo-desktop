@@ -264,7 +264,7 @@ pub async fn get_positions_and_unread(
 
 /// One of Samco's two position books, and whether Samco confirmed it: it can
 /// send a list, empty or not, with a "Failure" beside it.
-async fn position_book(
+pub(super) async fn position_book(
     b: &SamcoBroker,
     auth: &AuthToken,
     kind: &str,
@@ -273,72 +273,6 @@ async fn position_book(
     let confirmed = positions_ok(&v) || says_no_positions(&v, &["statusMessage"]);
     let v = book_or_error(status, v, "positionDetails")?;
     Ok((mapping::positions(&v, b.resolver()), confirmed))
-}
-
-fn same_position(a: &Position, b: &Position) -> bool {
-    a.symbol == b.symbol && a.exchange == b.exchange && a.product == b.product
-}
-
-/// Whether the two books state a position differently of which something was
-/// carried over. Samco does not say whether the DAY book counts that part: one
-/// carried over and sold today can be a short position there and none at all
-/// in the NET book.
-fn disputed(day: &Position, net: &Position) -> bool {
-    let carried = [net.quantity, net.overnight_quantity, day.overnight_quantity];
-    day.quantity != net.quantity && carried.iter().any(|q| *q != 0)
-}
-
-/// The DAY book, and the positions carried over from an earlier day, which
-/// only the NET book lists (web `_collect_open_positions`). Delivery shares of
-/// an earlier day are holdings.
-///
-/// Such a position is as large as the NET book says only while the contract
-/// was not traded today. When it was, when the order book does not say, or
-/// when the two books state a position differently, nobody knows what is open:
-/// it is left out and its exchange counts as not read, so that no exit is sent
-/// for what is gone. The web goes by the DAY book there.
-pub async fn get_held_positions(
-    b: &SamcoBroker,
-    auth: &AuthToken,
-) -> Result<(Vec<Position>, Vec<&'static str>)> {
-    let (day, net) = tokio::join!(position_book(b, auth, "DAY"), position_book(b, auth, "NET"));
-    let (mut day, day_read) = day?;
-    let (net, net_read) = net.unwrap_or_else(|e| {
-        tracing::warn!("Samco NET positions failed: {}", e.code());
-        (Vec::new(), false)
-    });
-    if !(day_read && net_read) {
-        // Nothing to hold a position against of which a part was carried over.
-        day.retain(|d| d.overnight_quantity == 0);
-        return Ok((day, unread_unless(false)));
-    }
-    let (both, mut carried): (Vec<_>, Vec<_>) = net
-        .into_iter()
-        .filter(|n| n.product != Product::Cnc.as_str())
-        .partition(|n| day.iter().any(|d| same_position(d, n)));
-    let clear = |d: &Position| !both.iter().any(|n| same_position(d, n) && disputed(d, n));
-    let (mut held, mut unknown): (Vec<_>, Vec<_>) = day.into_iter().partition(clear);
-    carried.retain(|p| p.quantity != 0);
-    if !carried.is_empty() {
-        let orders = get_order_book(b, auth).await;
-        if let Err(e) = &orders {
-            tracing::warn!("Samco order book failed: {}", e.code());
-        }
-        for p in carried {
-            let of_it = |o: &Order| {
-                o.symbol == p.symbol && o.exchange == p.exchange && o.product == p.product
-            };
-            let traded = |o: &Order| o.filled_quantity > 0 && of_it(o);
-            let untouched = orders.as_ref().is_ok_and(|o| !o.iter().any(traded));
-            if untouched {
-                held.push(p);
-            } else {
-                unknown.push(p);
-            }
-        }
-    }
-    let exchange = |p: &Position| p.exchange.parse::<Exchange>().ok().map(Exchange::as_str);
-    Ok((held, unknown.iter().filter_map(exchange).collect()))
 }
 
 pub async fn get_holdings(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Holding>> {

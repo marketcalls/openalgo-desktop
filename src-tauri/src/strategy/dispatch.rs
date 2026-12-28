@@ -21,6 +21,7 @@ use crate::brokers::types::{Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
 use crate::services::core::{broker_handle, meta, safe_request, BrokerHandle, Reply};
+use crate::services::held_book;
 use crate::services::order_service::{place_order, sandbox_order, Route};
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -673,16 +674,7 @@ impl OrderGateway for AppGateway {
                         Err(e) => fail(e),
                     },
                     Book::Positions => match h.broker.get_held_positions(&h.auth).await {
-                        Ok((p, unread)) => {
-                            let mut body = json!({"status": "success",
-                                "data": p.iter().map(acct::position_row).collect::<Vec<_>>()});
-                            if !unread.is_empty() {
-                                // For the app's own checks: a page that
-                                // shows this book leaves it out.
-                                body["unread"] = json!(unread);
-                            }
-                            Reply::ok(body)
-                        }
+                        Ok(held) => Reply::ok(held_book::body(&held)),
                         Err(e) => fail(e),
                     },
                 }

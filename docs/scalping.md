@@ -434,6 +434,21 @@ mode does not hold up the Close of the same contract in the other.
   names each one it could not close, with the reason. With Samco that includes a
   position you carried over from an earlier day, which the Positions tab does not
   show: Samco's position book of the day leaves it out.
+- **Samco has two position lists**, one of today and one of what you carried
+  over. Once you trade a carried-over position again, the two can state it
+  differently, and OpenAlgo sends only what is held for certain.
+  - Both lists have it on the same side, in two sizes: a stop, Close, Close All
+    and F6 send the smaller size. More of the position may still be open. Close
+    All and F6 say so. After a stop or a Close of one row, look in Samco's app.
+  - They are on opposite sides, or one has nothing left of what you carried
+    over: the size is not known. A stop, Close, Close All, F6 and Stop of a
+    strategy then send nothing for it, for as long as the lists differ, which can
+    be all day. Close All and F6 name the position, the stop tells you once its
+    price is reached, and the strategy keeps running. Close such a position in
+    Samco's app.
+
+  Stop of a strategy also sends nothing when the strategy holds more than the
+  smaller size.
 - **Right after an entry** the position book may not show it yet. Close and F6 then
   say so, and how much was not closed, instead of reporting that all is closed.
   Press again in a few seconds.

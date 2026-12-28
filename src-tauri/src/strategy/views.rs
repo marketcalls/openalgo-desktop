@@ -24,6 +24,7 @@ use super::dispatch::{Book, RunMode};
 use super::store::{ModedOrder, OrderRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::error::AppError;
+use crate::services::held_book::for_a_page;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -511,7 +512,7 @@ impl StrategyModule {
             })
             .await?;
         let mut payload = match self.gateway.book(mode, Book::Positions).await {
-            Ok(p) => p,
+            Ok(p) => for_a_page(p),
             Err(e) => return Ok(Self::as_error(e, "Could not read the positions")),
         };
         let positions = overlay(rows(&payload["data"]), owners, &product);
@@ -523,8 +524,6 @@ impl StrategyModule {
                 }
             }
             m.insert("data".into(), Value::Array(positions));
-            // For the app's own checks, not for the page.
-            m.remove("unread");
         }
         Ok(payload)
     }

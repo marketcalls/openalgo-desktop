@@ -14,8 +14,26 @@
 //! that were not read ([`unread_unless`]), so that no exit of the scalping
 //! terminal takes them for "nothing held".
 
+use crate::brokers::types::Position;
 use crate::error::AppError;
 use serde_json::Value;
+
+/// What the account holds, for the checks before an order or an exit
+/// (`Broker::get_held_positions`). Each position is in one of the lists.
+#[derive(Debug, Clone, Default)]
+pub struct Held {
+    /// The positions, each of the size it says.
+    pub positions: Vec<Position>,
+    /// Positions of which this much is held for certain, and maybe more: the
+    /// broker has two lists that state them differently.
+    pub at_least: Vec<Position>,
+    /// Positions the broker's lists have without settling how much is open:
+    /// neither a size to go by nor closed.
+    pub unknown: Vec<Position>,
+    /// The exchanges the broker did not return: a position missing there may
+    /// still be open.
+    pub unread: Vec<&'static str>,
+}
 
 /// Phrases brokers use in the message of an answer that means "no
 /// positions" (web `_EMPTY_BOOK_MARKERS`).

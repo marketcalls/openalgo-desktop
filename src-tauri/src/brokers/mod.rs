@@ -61,6 +61,7 @@ pub mod zerodha;
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
 use common::mapping::{Exchange, OrderStatus, PriceType, Product};
+use common::position_read::Held;
 use common::streaming::{BrokerFeed, OrderFeed};
 use common::symbols::SymbolResolver;
 pub use credentials::{AuthResponse, BrokerCredentials};
@@ -403,14 +404,16 @@ pub trait Broker: Send + Sync {
         Ok((self.get_positions(auth).await?, Vec::new()))
     }
 
-    /// What the account holds, for the checks before an order or an exit,
-    /// and the exchanges that were not read: the position book, unless that
-    /// leaves open positions out (`shows_every_position`).
-    async fn get_held_positions(
-        &self,
-        auth: &AuthToken,
-    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
-        self.get_positions_and_unread(auth).await
+    /// What the account holds, for the checks before an order or an exit: the
+    /// position book, unless that leaves open positions out
+    /// (`shows_every_position`).
+    async fn get_held_positions(&self, auth: &AuthToken) -> Result<Held> {
+        let (positions, unread) = self.get_positions_and_unread(auth).await?;
+        Ok(Held {
+            positions,
+            unread,
+            ..Held::default()
+        })
     }
 
     /// Whether the position book, when it was read, has every open position.

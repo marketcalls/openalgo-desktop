@@ -28,11 +28,12 @@ const INDIAN: &[&str] = &["NSE", "BSE", "NFO", "BFO", "MCX"];
 /// How many positions the terminal's checks get, and the exchanges that were
 /// not read.
 async fn read(b: &dyn Broker, auth: &AuthToken) -> (usize, Vec<String>) {
-    let (rows, unread) = b
+    let held = b
         .get_held_positions(auth)
         .await
         .unwrap_or_else(|e| panic!("{}", e.client_message()));
-    (rows.len(), unread.iter().map(|e| e.to_string()).collect())
+    let unread = held.unread.iter().map(|e| e.to_string());
+    (held.positions.len(), unread.collect())
 }
 
 /// Each answer shows `rows` positions and none of `INDIAN` as read.

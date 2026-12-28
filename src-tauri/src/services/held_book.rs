@@ -1,0 +1,130 @@
+//! The position book the app's own checks read: the scalping terminal, a
+//! strategy's Stop and the search for an order without an answer.
+//!
+//! Its rows are those of `/api/v1/positionbook`, with what is not known of a
+//! position said beside them. None of that is shown to an API client or a
+//! page ([`for_a_page`]):
+//!
+//! * `unread`, beside the rows: the exchanges the broker did not return. A
+//!   position missing there may still be open;
+//! * a row whose `quantity` is null: the broker has the position, and does not
+//!   settle how much of it is open;
+//! * a row with `at_least`: as much as it says is held for certain, and there
+//!   may be more.
+
+use super::account_service::position_row;
+use crate::brokers::common::position_read::Held;
+use serde_json::{json, Value};
+
+const UNREAD: &str = "unread";
+const AT_LEAST: &str = "at_least";
+
+/// The book of what is `held`.
+pub(crate) fn body(held: &Held) -> Value {
+    let mut rows: Vec<Value> = held.positions.iter().map(position_row).collect();
+    rows.extend(held.at_least.iter().map(|p| {
+        let mut row = position_row(p);
+        row[AT_LEAST] = json!(true);
+        row
+    }));
+    rows.extend(held.unknown.iter().map(|p| {
+        let mut row = position_row(p);
+        row["quantity"] = Value::Null;
+        row
+    }));
+    let mut body = json!({"status": "success", "data": rows});
+    if !held.unread.is_empty() {
+        body[UNREAD] = json!(held.unread);
+    }
+    body
+}
+
+/// Whether more of the position than `row` says may be open.
+pub(crate) fn at_least(row: &Value) -> bool {
+    row.get(AT_LEAST).and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether more of this position than `book` says may be open.
+pub(crate) fn may_hold_more(book: &Value, symbol: &str, exchange: &str, product: &str) -> bool {
+    let rows = book.get("data").and_then(Value::as_array);
+    let is = |row: &Value, key: &str, wanted: &str| {
+        let value = row.get(key).and_then(Value::as_str);
+        value.is_some_and(|v| v.eq_ignore_ascii_case(wanted))
+    };
+    rows.into_iter().flatten().any(|row| {
+        at_least(row)
+            && is(row, "symbol", symbol)
+            && is(row, "exchange", exchange)
+            && is(row, "product", product)
+    })
+}
+
+/// The same book for a page: the positions whose size is known, in the web's
+/// fields only.
+pub(crate) fn for_a_page(mut book: Value) -> Value {
+    if let Some(book) = book.as_object_mut() {
+        book.remove(UNREAD);
+    }
+    if let Some(rows) = book.get_mut("data").and_then(Value::as_array_mut) {
+        rows.retain(|row| row.get("quantity").is_none_or(|q| !q.is_null()));
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            row.remove(AT_LEAST);
+        }
+    }
+    book
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brokers::types::Position;
+
+    fn position(symbol: &str, quantity: i32) -> Position {
+        Position {
+            symbol: symbol.into(),
+            exchange: "NFO".into(),
+            product: "NRML".into(),
+            quantity,
+            overnight_quantity: 0,
+            average_price: 100.0,
+            ltp: 100.0,
+            pnl: 0.0,
+            realized_pnl: 0.0,
+            unrealized_pnl: 0.0,
+            buy_quantity: 0,
+            buy_value: 0.0,
+            sell_quantity: 0,
+            sell_value: 0.0,
+            average_price_basis: None,
+        }
+    }
+
+    /// The checks are told what is not known of a position; a page gets the
+    /// rows of the position book and nothing else.
+    #[test]
+    fn what_is_not_known_is_for_the_checks_only() {
+        let (known, least) = (position("A", 75), position("B", 150));
+        let held = Held {
+            positions: vec![known.clone()],
+            at_least: vec![least.clone()],
+            unknown: vec![position("C", 75)],
+            unread: vec!["MCX"],
+        };
+        let book = body(&held);
+        let quantities: Vec<&Value> = book["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["quantity"])
+            .collect();
+        assert_eq!(quantities, [&json!(75), &json!(150), &Value::Null]);
+        assert_eq!(book["unread"], json!(["MCX"]));
+        let more = |symbol: &str| may_hold_more(&book, symbol, "nfo", "NRML");
+        assert!(more("B") && !more("A") && !more("C"));
+        assert!(!may_hold_more(&book, "B", "NFO", "MIS"));
+
+        let rows = [position_row(&known), position_row(&least)];
+        let shown = json!({"status": "success", "data": rows});
+        assert_eq!(for_a_page(book), shown);
+    }
+}
