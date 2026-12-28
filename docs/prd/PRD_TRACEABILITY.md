@@ -592,8 +592,8 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-11 | `src-tauri/src/scalping/service/orders.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-12 | `src/lib/scalpingRows.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-13 | `src/lib/scalpingTick.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
-| FR-SCL-14 | `src/lib/scalpingPredefinedStop.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
-| FR-SCL-15 | `src/lib/scalpingPredefinedStop.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-14 | `src-tauri/src/scalping/monitor/predefined.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-15 | `src-tauri/src/scalping/monitor/predefined.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-16 | `src/lib/scalpingPredefinedStop.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-17 | `src/hooks/useTrailingSL.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-18 | `src-tauri/src/scalping/service/mod.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
@@ -606,7 +606,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-25 | `src-tauri/src/scalping/monitor/reconcile.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-26 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-27 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
-| FR-SCL-28 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-28 | `src-tauri/src/scalping/monitor/sending.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-29 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-30 | `src-tauri/src/scalping/monitor/mod.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-31 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
@@ -617,11 +617,16 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-36 | `src-tauri/src/scalping/monitor/mod.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
 | FR-SCL-37 | `src-tauri/src/services/broker_switch.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-38 | `src-tauri/src/services/update/warning.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
-| FR-SCL-39 | `src-tauri/src/scalping/service/mode.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
+| FR-SCL-39 | `src-tauri/src/scalping/service/mode.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
 | FR-SCL-40 | `src/hooks/useUnderWay.ts` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-41 | `src/lib/scalpingRows.ts` | [scalping](../bdd/scalping.feature) | 4 of 4 |
-| FR-SCL-42 | `src/components/scalping/SetSLDialog.tsx` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-42 | `src/components/scalping/SetSLDialog.tsx` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-43 | `src/lib/trading/bookMode.ts` | [scalping](../bdd/scalping.feature) | 5 of 5 |
+| FR-SCL-44 | `src-tauri/src/scalping/monitor/predefined.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
+| FR-SCL-45 | `src/components/scalping/StopNote.tsx` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-46 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-47 | `src-tauri/src/scalping/monitor/reads.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 
 ## [The server build](server-build.md)
 

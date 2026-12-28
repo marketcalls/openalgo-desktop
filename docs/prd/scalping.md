@@ -48,12 +48,14 @@ that brings the prices ([market-data.md](market-data.md)).
 
 ### Setting a stop, a target and a trail
 
-- **FR-SCL-14** A predefined stop and target, in points or percent, are placed on every accepted entry, measured from a live price less than 5 seconds old or else from a quote read at that moment. (`src/lib/scalpingPredefinedStop.ts`)
-- **FR-SCL-15** When neither price can be had, the entry stands and a message that stays on screen says the position has no stop. (`src/lib/scalpingPredefinedStop.ts`)
+- **FR-SCL-14** A predefined stop and target, in points or percent, go to OpenAlgo with the order, measured from a live price less than 5 seconds old or else from a quote read at that moment, and OpenAlgo sets them, also with the page closed and after a restart. (`src-tauri/src/scalping/monitor/predefined.rs`)
+- **FR-SCL-15** When neither price can be had, the entry stands, the trader is told that its stop is not set, and it is set as soon as there is a price. (`src-tauri/src/scalping/monitor/predefined.rs`)
+- **FR-SCL-44** A predefined stop is set only for a side that is proven to be held: at once from a flat position, else when the order book or the position book shows it; an order that only takes from a position sets nothing and removes nothing, and without proof after 10 seconds the trader is told once. (`src-tauri/src/scalping/monitor/predefined.rs`)
 - **FR-SCL-16** An entry is not sent while a predefined stop or target is switched on without a usable value. (`src/lib/scalpingPredefinedStop.ts`)
 - **FR-SCL-17** A stop is shown only after OpenAlgo has saved it, and a save or a removal that fails says so and leaves the dialog open. (`src/hooks/useTrailingSL.ts`)
 - **FR-SCL-18** Stops are kept for NFO, BFO, MCX and CDS positions; one for a stock on NSE or BSE is refused. (`src-tauri/src/scalping/service/mod.rs`)
-- **FR-SCL-42** Before a save that puts a stop that has trailed back to the price it was set at, the dialog says so with both prices. (`src/components/scalping/SetSLDialog.tsx`)
+- **FR-SCL-42** Changing only the target leaves a stop that has trailed where it is, and before a save that puts it back to the price it was set at the dialog says so with both prices. (`src/components/scalping/SetSLDialog.tsx`)
+- **FR-SCL-45** A stop that gets no prices, that is not known yet to get them, or that was set for the other side of the position, says so on the position's row, with what to do. (`src/components/scalping/StopNote.tsx`)
 
 ### Watching the stop
 
@@ -69,7 +71,10 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-25** A stop is cleared only when every exit order has ended and the position book shows the position flat, never because the broker accepted an exit. (`src-tauri/src/scalping/monitor/reconcile.rs`)
 - **FR-SCL-26** An exit that is refused, rejected or partly filled is tried again after 3 seconds, for only the part that is neither filled nor still working. (`src-tauri/src/scalping/monitor/exits.rs`)
 - **FR-SCL-27** A position missing from the position book is not taken as flat, and one that reads zero with no exit filled keeps its stop for 30 seconds before it is cleared. (`src-tauri/src/scalping/monitor/attempt.rs`)
-- **FR-SCL-28** An exit order is saved before it is sent, and one that cannot be saved is not sent. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-28** An exit order, and an order of the page, is saved before it is sent, and one that cannot be saved is not sent. (`src-tauri/src/scalping/monitor/sending.rs`)
+- **FR-SCL-46** A stop and a Close never sell what an order of the Sell key is already selling: that order counts from the moment the broker accepted it, whatever the position book shows. (`src-tauri/src/scalping/monitor/attempt.rs`)
+- **FR-SCL-47** An order of the page goes out without asking the broker for anything first when the position book was read in the last 30 seconds and since the last order of its contract ended; a read that may be behind that order, or that has not ended, is never used. (`src-tauri/src/scalping/monitor/reads.rs`)
+- **FR-SCL-48** While the order book cannot be read, an accepted order that may close a position holds it until the position book has shown for 30 seconds what became of it, and the trader is told which order it is. (`src-tauri/src/scalping/monitor/blind.rs`)
 - **FR-SCL-29** After a restart, an exit that was on its way is looked up in the order book and never sent a second time. (`src-tauri/src/scalping/monitor/attempt.rs`)
 - **FR-SCL-30** Exit orders from before the last 03:00 IST are treated as ended when OpenAlgo starts, and the stop protects the position again. (`src-tauri/src/scalping/monitor/mod.rs`)
 - **FR-SCL-31** A stop that is changed or removed while its exit is being prepared is obeyed as it stands now: the old decision sends nothing. (`src-tauri/src/scalping/monitor/exits.rs`)
@@ -118,6 +123,9 @@ that brings the prices ([market-data.md](market-data.md)).
 - The exit order is saved first, so a restart cannot send it twice.
 - Predefined stops are measured from a fresh price, and a missing price is
   said aloud. The web uses whatever tick it holds, or skips the stop silently.
+- OpenAlgo sets a predefined stop once the position is proven to be there. The
+  web's page sets it after every accepted order, so a sell that takes half off a
+  long replaces the long's stop with one for a short.
 - A stop shows after it is saved. The web shows it first and drops the error.
 - Saved stops that cannot be read show as out of date. The web shows an empty
   list, which reads as "nothing is protected".

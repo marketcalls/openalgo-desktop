@@ -284,9 +284,9 @@ its details, as the book shows no tag").
   stop was opened on. Its orders are then neither matched, folded nor judged,
   and stay listed, until its own account is signed in
   (`LiveOwner::refusal`; OpenScript rows compare their `Destination`). An
-  unconfirmed order of the scalping page records no account, so another
-  account's identical order can still be taken for it; it is never released
-  without the trader.
+  unconfirmed order of the scalping page that a version before 1.0.16 recorded
+  names no account, so another account's identical order can still be taken for
+  it; it is never released without the trader.
 - **A scalping exit the broker accepted** that the order book no longer
   shows is judged the same way, so it is never left working silently. Exit
   orders placed before the current session (the 03:00 IST boundary) are
@@ -351,9 +351,32 @@ monitor (`scalping/monitor`):
   row outlives the stop, so a removed stop, one saved again and a restart still
   know the orders. How much may be sent is the smaller of what the record has
   left and what the position book shows less what still works (`attempt::due`).
-  One rule counts every order in it, an order from the page placed while the
-  exits are followed included: one that takes from the position counts from the
-  moment it was accepted, one that adds to it once it is filled.
+  The orders of the page's Buy and Sell keys are in it too, written before they
+  are sent (`monitor/placing.rs`), and one rule counts them all: an order that
+  takes from the position counts from the moment it was accepted, one that adds
+  to it once it is filled.
+- **The position before the first order** of a record comes from the last read
+  of the position book, whoever made it: the page's list (`positionbook_on`), a
+  stop, a Close or the reconciler (`monitor/reads.rs`). It is used only when it
+  has ended, is less than 30 seconds old, went through the same session, and began
+  after the last order of the contract ended, whoever placed that one. Otherwise
+  the book is asked before the order, for at most half a second: an answer that
+  comes after it may show the order's own fill. Without one the record says that
+  it does not know it (`net0_unknown`), and then only the book, less all that was
+  sold, is gone by.
+- **While the order book cannot be read** (`OrderOwner::book_unread`,
+  `monitor/blind.rs`) an accepted order holds the position. The position book alone
+  settles it: filled once it has shown for 30 seconds just what all open orders
+  leave, when they are all on one side; over once the position they were to close
+  has been gone for 30 seconds. A missing row settles nothing, and an order
+  without an answer is never settled like this. Otherwise the trader is told once
+  per order.
+- **The predefined levels travel with the order** and stay on it in the record
+  until one rule has decided them (`monitor/predefined.rs`, `verdict`): the stop
+  is set for a side that is proven to be held, by the order's own fill or by the
+  position book, and at once only from a proven flat position. An order that only
+  takes from the position sets nothing. A stop the trader saved meanwhile for the
+  same side stays.
 - **An order without a definite answer** holds the position: a Close is refused
   until the order book settles it, and the trader is told after 10 seconds
   (`telling::tell_unanswered`, on a timer, so also while the order book cannot be
@@ -365,18 +388,21 @@ monitor (`scalping/monitor`):
   says at once that it does not fire yet. "Not placed" stays refused while such
   an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 45
-  seconds after the last of them ended, when the book can be read then. It never
+  seconds after the last of them ended, when the book can be read then. After
+  fills on both sides only the 45 seconds end it: a book from before them can show
+  the same quantity by chance, and then another on its way there. It never
   stays beside a stop as proof about a later position; only one whose orders took
   nothing does, so that a stale zero is not believed. A pass reads the position
   book once for all of them. A stop saved while an exit was on
   its way is for a position these orders say nothing about: it is cleared only
   after 30 seconds of a zero position.
-- **An entry and the stop on its leg** (`monitor/leftover.rs`): an entry is marked
-  before it is sent (`Entering`), in turn with the record's writes, and no stop is
-  removed while one is on its way or until the position book had 30 seconds to
-  show it. A removal that has begun ends before the entry goes. A stop whose
-  position is closed and whose price is already passed is removed first, or the
-  entry is refused.
+- **An entry and the stop on its leg** (`monitor/leftover.rs`): an entry is in the
+  record from before it is sent, in turn with the record's writes, and no stop is
+  removed while an order may still open what it protects, or until the position
+  book had 30 seconds to show it. A removal that has begun ends before the entry
+  goes. A stop whose position is closed and whose price is already passed is
+  removed first, or the entry is refused; it is refused too while the orders that
+  close that position are under way.
 - **A stop the database does not let go of stays enforced** (`Cleared::Failed`): it
   would come back at the next start. It is tried again at each pass while its exit
   is followed, and the trader is told.
