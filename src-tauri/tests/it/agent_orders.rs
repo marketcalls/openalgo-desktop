@@ -1302,6 +1302,87 @@ async fn a_sandbox_position_the_agent_closes_ends_the_workflows_share() {
     h.shutdown().await;
 }
 
+/// A scalping stop at 95 protects the 50 SBIN.
+async fn a_stop_waits(h: &H, mode: &str) {
+    use openalgo_desktop_lib::scalping::store::SlUpsert;
+    let stop = SlUpsert {
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        product: "MIS".into(),
+        mode: mode.into(),
+        side: Some("BUY".into()),
+        entry_price: Some(100.0),
+        quantity: Some(50),
+        initial_sl: Some(95.0),
+        is_active: Some(true),
+        ..Default::default()
+    };
+    h.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    h.ctx.scalping.monitor.sync().await;
+}
+
+/// The same, and the price is beyond it.
+async fn a_stop_fires(h: &H, mode: &str) {
+    a_stop_waits(h, mode).await;
+    let monitor = &h.ctx.scalping.monitor;
+    monitor.process_tick("SBIN", "NSE", 94.0).await;
+    monitor.wait_idle().await;
+}
+
+/// The stop's exit is accepted and the position book is late: the Agent's
+/// close sells nothing more, approved in the chat or in the Action Center.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agents_close_sells_nothing_more_than_the_stop_did() {
+    for semi_auto in [false, true] {
+        let h = H::new().await;
+        trading(&h);
+        h.analyze(false);
+        held_by_a_workflow(&h);
+        if semi_auto {
+            ApiKeyService::set_order_mode(&h.ctx, "semi_auto").unwrap();
+            let out = call(&run(&h, "close"), "close_position", close_sbin()).await;
+            let id = out["response"]["pending_order_id"].as_i64().unwrap();
+            a_stop_fires(&h, "live").await;
+            openalgo_desktop_lib::services::action_center_service::approve(&h.ctx, id, "trader")
+                .await;
+        } else {
+            a_stop_fires(&h, "live").await;
+            call(&run(&h, "close"), "close_position", close_sbin()).await;
+        }
+        assert_eq!(sent_quantities(&h), [("SELL".to_string(), 50)]);
+        let left = shares_after_the_exit(&h).await;
+        assert!(left.is_empty(), "{:?}", left);
+        h.shutdown().await;
+    }
+}
+
+/// The stop fires while the Agent's close is at the broker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_that_fires_during_the_agents_close_sells_nothing_more() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    held_by_a_workflow(&h);
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    let fires = async {
+        tokio::time::timeout(std::time::Duration::from_secs(20), gate.entered.notified())
+            .await
+            .expect("the close reached the broker");
+        *h.mock.place_gate.lock() = None;
+        let monitor = &h.ctx.scalping.monitor;
+        monitor.process_tick("SBIN", "NSE", 94.0).await;
+        monitor.wait_idle().await;
+        gate.release.notify_one();
+    };
+    a_stop_waits(&h, "live").await;
+    let run = run(&h, "close");
+    let (out, ()) = tokio::join!(call(&run, "close_position", close_sbin()), fires);
+    assert_eq!(out["ok"], true, "{}", out);
+    assert_eq!(sent_quantities(&h), [("SELL".to_string(), 50)]);
+    h.shutdown().await;
+}
+
 /// In Semi-Auto the close waits in the Action Center and is still a close
 /// when the trader approves it there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
