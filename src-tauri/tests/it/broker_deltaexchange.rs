@@ -841,6 +841,55 @@ async fn unread_spot_balances_are_told_apart_from_none() {
     assert!(r.failed[0].contains("spot balances"), "{:?}", r.failed);
 }
 
+/// Close on the Positions page sells or buys back the exact size Delta has,
+/// a fractional spot balance included.
+#[tokio::test]
+async fn close_on_the_positions_page_sends_the_exact_size() {
+    use openalgo_desktop_lib::services::order_service::NO_OPEN_POSITION;
+    use openalgo_desktop_lib::services::ui_order_service::close_position;
+    let m = books_mock();
+    let placed = r#"{"success":true,"result":{"id":7300,"product_id":1600}}"#;
+    m.on("POST", "/v2/orders", 200, placed);
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    for (symbol, product) in [("BTCINR", "CNC"), ("ETHUSDFUT", "NRML")] {
+        let r = close_position(&app.ctx, symbol, "CRYPTO", product).await;
+        assert!(r.is_success(), "{symbol}: {}", r.body);
+    }
+    let r = close_position(&app.ctx, "BTC27NOV26FUT", "CRYPTO", "NRML").await;
+    assert_eq!((r.status, r.message()), (400, NO_OPEN_POSITION.into()));
+    let orders = m.calls("POST", "/v2/orders");
+    let orders: Vec<Value> = orders.iter().map(Seen::json).collect();
+    let sent: Vec<_> = orders.iter().map(|o| (&o["side"], &o["size"])).collect();
+    assert_eq!(
+        sent,
+        [(&json!("sell"), &json!(0.01)), (&json!("buy"), &json!(3))]
+    );
+    app.shutdown().await;
+}
+
+/// The wallet could not be read, so nobody knows whether the balance the
+/// trader closes is still there: Close says so and sends nothing, as on the
+/// web. It never says that there is no such position.
+#[tokio::test]
+async fn close_does_not_take_an_unread_wallet_for_an_empty_one() {
+    use openalgo_desktop_lib::services::ui_order_service::close_position;
+    let m = Mock::default();
+    let held = fixture("positions_margined.json");
+    m.on("GET", "/v2/positions/margined", 200, held);
+    m.on("GET", "/v2/wallet/balances", 500, "oops");
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    let r = close_position(&app.ctx, "BTCINR", "CRYPTO", "CNC").await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert_eq!(
+        r.message(),
+        "OpenAlgo could not read your open position from Delta Exchange, so no order was sent. Check your positions and try again."
+    );
+    assert!(m.calls("POST", "/v2/orders").is_empty());
+    app.shutdown().await;
+}
+
 // ---------------------------------------------------------------------------
 // Funds and margin
 // ---------------------------------------------------------------------------

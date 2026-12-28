@@ -109,6 +109,19 @@ async fn a_sandbox_residual_never_owns_a_row_of_the_live_book() {
     }
 }
 
+/// Which exchanges the broker did not return is for the app's own checks: the
+/// page's answer keeps the web's fields.
+#[tokio::test]
+async fn the_positions_of_a_strategy_have_the_webs_fields_only() {
+    let t = t();
+    let (sid, _, live) = sandbox_residual_then_live(&t);
+    *t.gw.unread.lock() = vec!["NFO"];
+    let book = t.m.strategy_positions(sid, Some(live)).await.unwrap();
+    let fields: Vec<&String> = book.as_object().unwrap().keys().collect();
+    assert_eq!(fields, ["data", "status", "total_pnl"], "{book}");
+    assert_eq!(book["data"].as_array().unwrap().len(), 1, "{book}");
+}
+
 #[test]
 fn realized_pnl_is_summed_per_mode_over_every_finalised_run() {
     let t = t();

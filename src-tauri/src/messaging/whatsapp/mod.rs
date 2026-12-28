@@ -435,10 +435,10 @@ impl WhatsAppService {
     fn connected(&self) -> bool {
         #[cfg(test)]
         if let Some(phone) = &*self.phone.read() {
-            return phone.answers();
+            return stop_notices::ready(&**phone);
         }
         let client = self.client.read();
-        let live = |c: &Arc<Client>| c.is_connected() && c.is_logged_in();
+        let live = |c: &Arc<Client>| stop_notices::ready(&**c);
         self.is_running() && client.as_ref().is_some_and(live)
     }
 

@@ -18,6 +18,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use whatsapp_rust::Client;
 
 /// Longest a message waits for WhatsApp to connect (web
 /// `CONNECT_WAIT_SECONDS`).
@@ -32,6 +33,26 @@ struct Notice {
     to: Vec<String>,
     text: String,
     wait_until: Instant,
+}
+
+/// What the library's client says of its connection.
+pub(super) trait Link {
+    fn is_connected(&self) -> bool;
+    fn is_logged_in(&self) -> bool;
+}
+
+impl Link for Client {
+    fn is_connected(&self) -> bool {
+        Client::is_connected(self)
+    }
+
+    fn is_logged_in(&self) -> bool {
+        Client::is_logged_in(self)
+    }
+}
+
+pub(super) fn ready(link: &impl Link) -> bool {
+    link.is_connected() && link.is_logged_in()
 }
 
 /// What the messages go out on.

@@ -368,7 +368,8 @@ impl RunnerServices for Fake {
                     // A successful answer that has not caught up with a fill.
                     return Ok(json!({"status": "success", "data": []}));
                 }
-                json!({"status": "success", "total_pnl": 999.0, "data": self.positions(mode)})
+                json!({"status": "success", "total_pnl": 999.0, "data": self.positions(mode),
+                       "unread": ["MCX"]})
             }
         })
     }
@@ -781,6 +782,8 @@ async fn start_page_orders_books_and_pause() {
         pb["total_unrealized_pnl"], 20.0,
         "its own fills, not the account's"
     );
+    // Which exchanges were not read is for the app's own decisions.
+    assert!(pb.get("unread").is_none(), "{pb}");
 
     // A running deployment is not removed.
     let (s, v) = t

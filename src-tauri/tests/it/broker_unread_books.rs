@@ -6,9 +6,12 @@
 //! there are, or an empty list. The scalping terminal's checks do not read
 //! that as "nothing held": Close All and F6 name what was not read and send
 //! nothing for it, and a stop there stays.
+//!
+//! Samco lists the positions carried over from an earlier day apart from the
+//! book its page shows; the terminal reads both.
 
 use crate::broker_support::app::App;
-use crate::broker_support::{fake, symbols, Fake};
+use crate::broker_support::{fake, sbin, symbols, Fake};
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
@@ -78,8 +81,15 @@ fn indmoney(s: SymbolResolver, base: &str) -> impl Broker {
     IndmoneyBroker::with_endpoints(s, urls)
 }
 
+fn samco(s: SymbolResolver, base: &str) -> impl Broker {
+    use openalgo_desktop_lib::brokers::samco::SamcoBroker;
+    SamcoBroker::with_urls(s, base, base, "ws://127.0.0.1:1")
+}
+
 /// AliceBlue's EC919 is a read that failed. The Positions page shows it as
-/// an empty book, as the web's does; EC920 is the empty book.
+/// an empty book, as the web's does; EC920 is the empty book, and so is
+/// "not found" said of the positions, the data or the records (web
+/// `get_positions`).
 #[tokio::test]
 async fn aliceblue_a_position_book_that_failed_to_load_was_not_read() {
     let f = fake().await;
@@ -96,15 +106,19 @@ async fn aliceblue_a_position_book_that_failed_to_load_was_not_read() {
     let empty = [
         r#"{"status":"Not_Ok","message":"EC920"}"#,
         r#"{"status":"Not_Ok","message":"No positions found for this user."}"#,
+        r#"{"status":"Not_Ok","message":"Positions not found"}"#,
+        r#"{"status":"Not_Ok","message":"Data not found"}"#,
+        r#"{"status":"Not_Ok","message":"Record not found"}"#,
         r#"{"status":"Ok","result":[]}"#,
     ];
     read_empty(&b, &auth, &f, &empty).await;
 }
 
-/// An answer AliceBlue's server refused (HTTP 404), or one about something
-/// other than positions, is no position book, though its text says "not
-/// found": a smart order and close all refuse it, as on the web. The
-/// Positions page shows it as empty, as the web's does.
+/// An answer AliceBlue's server refused (HTTP 404) is no position book, though
+/// its text says "not found": a smart order and close all refuse it, as on the
+/// web. So is "not found" said of the user or the session, which the web's
+/// smart order takes for an empty book: a difference on purpose. The Positions
+/// page shows each of them as empty, as the web's does.
 #[tokio::test]
 async fn aliceblue_not_found_is_an_empty_book_only_about_positions() {
     let f = fake().await;
@@ -114,6 +128,7 @@ async fn aliceblue_not_found_is_an_empty_book_only_about_positions() {
         (404, "Resource not found"),
         (404, "No positions found for this user."),
         (200, "User not found"),
+        (200, "Session not found"),
     ] {
         let body = json!({"status": "Not_Ok", "message": message});
         f.reply(status, &body.to_string());
@@ -186,9 +201,8 @@ async fn fivepaisa_an_empty_position_list_it_did_not_confirm_was_not_read() {
 /// Samco says "Failure" for a read that did not work, list or no list.
 #[tokio::test]
 async fn samco_an_empty_position_list_marked_failure_was_not_read() {
-    use openalgo_desktop_lib::brokers::samco::SamcoBroker;
     let f = fake().await;
-    let b = SamcoBroker::with_urls(symbols(), &f.base, &f.base, "ws://127.0.0.1:1");
+    let b = samco(symbols(), &f.base);
     let auth = AuthToken::new("<SESSION_TOKEN>");
     let failed = [(
         r#"{"status":"Failure","statusMessage":"Please try again","positionDetails":[]}"#,
@@ -305,5 +319,172 @@ async fn close_all_at_indmoney_says_the_equity_positions_were_not_read() {
     app.fake
         .route("segment=equity", 500, r#"{"status":"error"}"#);
     app.close_all_says_sbin_was_not_read().await;
+    app.shutdown().await;
+}
+
+// ----------------------------------- Samco: positions of an earlier day
+
+const CALL: &str = "NIFTY28OCT2624600CE";
+const DAY: &str = "positionType=DAY";
+const NET: &str = "positionType=NET";
+const NO_ORDERS: &str = r#"{"status":"Failure","statusMessage":"No orders found"}"#;
+
+/// Samco's position book with one row of the option.
+fn option_row(product: &str, side: &str, quantity: u32) -> String {
+    json!({"status": "Success", "positionDetails": [{
+        "exchange": "NFO", "tradingSymbol": "NIFTY26OCT24600CE", "productCode": product,
+        "transactionType": side, "netQuantity": quantity.to_string(),
+        "averageBuyPrice": "100.00", "lastTradedPrice": "98.10",
+    }]})
+    .to_string()
+}
+
+/// The app at Samco with the option on the scalping list since an earlier
+/// day: today's book is empty, no order was placed today, and `carried` is
+/// the answer for the positions carried over.
+async fn samco_app(carried: (u16, &str)) -> App {
+    let app = App::open(
+        fake().await,
+        |s, base| Arc::new(samco(s, base)),
+        "<SESSION_TOKEN>".into(),
+        "/order/placeOrder",
+    )
+    .await;
+    let mut call = sbin();
+    call.symbol = CALL.into();
+    call.brsymbol = "NIFTY26OCT24600CE".into();
+    call.name = "NIFTY".into();
+    call.exchange = "NFO".into();
+    call.brexchange = "NFO".into();
+    call.token = "41015_NFO".into();
+    call.expiry = "28-OCT-26".into();
+    call.strike = 24600.0;
+    call.lot_size = 75;
+    call.instrument_type = "CE".into();
+    app.ctx.load_symbol_cache(vec![sbin(), call]);
+    let f = &app.fake;
+    f.route(DAY, 200, r#"{"status":"Success","positionDetails":[]}"#);
+    f.route(NET, carried.0, carried.1);
+    f.route("/order/orderBook", 200, NO_ORDERS);
+    f.route(
+        "/quote/getQuote",
+        200,
+        r#"{"status":"Success","quoteDetails":{"tradingSymbol":"NIFTY26OCT24600CE","exchange":"NFO","lastTradedPrice":"98.10"}}"#,
+    );
+    f.route(
+        app.place,
+        200,
+        r#"{"status":"Success","orderNumber":"261003000000201"}"#,
+    );
+    let store = &app.ctx.scalping.store;
+    store.track(CALL, "NFO", "NRML", "live").unwrap();
+    app
+}
+
+impl App {
+    /// Close All's status and message, and the side and size of each order
+    /// it sent.
+    async fn close_all(&self) -> (String, String, Vec<(String, String)>) {
+        let v = self.page("/scalping/api/close_all", json!({})).await;
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let sent = self.fake.bodies_to(self.place);
+        let sent = sent
+            .iter()
+            .map(|o| (text(&o["transactionType"]), text(&o["quantity"])));
+        (text(&v["status"]), text(&v["message"]), sent.collect())
+    }
+}
+
+/// Samco lists a position carried over from an earlier day in its NET book
+/// and not in the DAY book the Positions page shows (web
+/// `_collect_open_positions`). Close All closes it; it used to answer that
+/// nothing was open. `/api/v1/positionbook` keeps the web's answer, and asks
+/// Samco for nothing more than the web does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_all_at_samco_closes_a_position_of_an_earlier_day() {
+    let app = samco_app((200, &option_row("NRML", "BUY", 75))).await;
+    let (_, book) = app.post("/api/v1/positionbook", json!({})).await;
+    assert_eq!(book, json!({"status": "success", "data": []}));
+    assert_eq!(app.fake.sent(NET), 0);
+    let (status, said, sent) = app.close_all().await;
+    assert_eq!(status, "success", "{said}");
+    assert_eq!(said, "Closed 1 scalping position(s)");
+    assert_eq!(sent, [("SELL".to_string(), "75".to_string())]);
+    app.shutdown().await;
+}
+
+/// Close All names the position and sends nothing when the positions carried
+/// over were not read, and when the option was traded today though the DAY book
+/// does not list it yet: what is left of it is not known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_all_at_samco_says_when_an_earlier_days_positions_are_not_known() {
+    let held = option_row("NRML", "BUY", 75);
+    let sold = r#"{"status":"Success","orderBookDetails":[{"orderNumber":"261003000000102",
+        "exchange":"NFO","tradingSymbol":"NIFTY26OCT24600CE","transactionType":"SELL",
+        "productCode":"NRML","orderType":"L","totalQuanity":"75","filledQuantity":"75",
+        "unfilledQuantity":"0","orderStatus":"Executed"}]}"#;
+    let refused = r#"{"status":"Failure","statusMessage":"Please try again","positionDetails":[]}"#;
+    for (carried, orders) in [
+        ((500, "oops"), NO_ORDERS),
+        ((200, refused), NO_ORDERS),
+        ((200, held.as_str()), sold),
+        (
+            (200, held.as_str()),
+            r#"{"status":"Failure","statusMessage":"Please try again"}"#,
+        ),
+    ] {
+        let app = samco_app(carried).await;
+        app.fake.route("/order/orderBook", 200, orders);
+        let (status, said, sent) = app.close_all().await;
+        assert_eq!(status, "error", "{carried:?} {orders}: {said}");
+        let named = said.contains(CALL) && said.contains("did not return");
+        assert!(named, "{carried:?} {orders}: {said}");
+        assert!(sent.is_empty(), "{carried:?} {orders}: {sent:?}");
+        app.shutdown().await;
+    }
+}
+
+/// What the DAY book says of a contract counts, not what the NET book does:
+/// it has today's orders. Delivery shares of an earlier day are holdings, as
+/// at every other broker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_samco_position_traded_today_is_as_the_day_book_says() {
+    let held = option_row("NRML", "BUY", 150);
+    let app = samco_app((200, &held)).await;
+    let day = option_row("NRML", "BUY", 75);
+    app.fake.route(DAY, 200, &day);
+    let (_, said, sent) = app.close_all().await;
+    assert_eq!(sent, [("SELL".to_string(), "75".to_string())], "{said}");
+    app.shutdown().await;
+
+    let app = samco_app((200, &held)).await;
+    app.fake.route(DAY, 200, &option_row("NRML", "BUY", 0));
+    let closed_none = ("success", "Closed 0 scalping position(s)", Vec::new());
+    let (status, said, sent) = app.close_all().await;
+    assert_eq!((&*status, &*said, sent), closed_none);
+    app.shutdown().await;
+
+    let shares = r#"{"status":"Success","positionDetails":[{"exchange":"NSE",
+        "tradingSymbol":"SBIN-EQ","productCode":"CNC","transactionType":"BUY","netQuantity":"10"}]}"#;
+    let app = samco_app((200, shares)).await;
+    let store = &app.ctx.scalping.store;
+    store.track("SBIN", "NSE", "CNC", "live").unwrap();
+    let (status, said, sent) = app.close_all().await;
+    assert_eq!((&*status, &*said, sent), closed_none);
+    app.shutdown().await;
+}
+
+/// An order of the page needs to know what was held before it. The position
+/// book of `/api/v1` and the pages leaves an earlier day's positions out, so
+/// what it read is not taken for all there is: the order reads on its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_at_samco_does_not_take_the_shown_book_for_all_there_is() {
+    let app = samco_app((200, &option_row("NRML", "BUY", 75))).await;
+    app.post("/api/v1/positionbook", json!({})).await;
+    let order = json!({"symbol": CALL, "exchange": "NFO", "action": "BUY",
+        "product": "NRML", "quantity": 75, "lots": 1});
+    app.page("/scalping/api/order", order).await;
+    assert_eq!(app.fake.bodies_to(app.place).len(), 1);
+    assert_eq!(app.fake.sent(NET), 1);
     app.shutdown().await;
 }

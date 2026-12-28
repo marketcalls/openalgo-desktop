@@ -1,26 +1,56 @@
 //! A WhatsApp device played by a test, in place of the connected client.
 
+use super::stop_notices::Link;
 use super::Report;
 use parking_lot::Mutex;
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Connected when the test says so; keeps what it was given to send.
 #[derive(Default)]
 pub(crate) struct Phone {
-    connected: AtomicBool,
+    logged_in: AtomicBool,
+    synced: AtomicBool,
     asked: AtomicUsize,
+    lost: AtomicUsize,
     sent: Mutex<Vec<String>>,
+}
+
+impl Link for Phone {
+    fn is_connected(&self) -> bool {
+        self.answers()
+    }
+
+    fn is_logged_in(&self) -> bool {
+        self.logged_in.load(Ordering::SeqCst)
+    }
 }
 
 impl Phone {
     pub(crate) fn connect(&self) {
-        self.connected.store(true, Ordering::SeqCst);
+        self.log_in();
+        self.finish_sync();
     }
 
-    /// Whether it can send now, as the service asks it.
+    /// WhatsApp takes the login; what came while the device was away is
+    /// still on its way, and until it is there a message is not sent.
+    pub(crate) fn log_in(&self) {
+        self.logged_in.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn finish_sync(&self) {
+        self.synced.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether it is there, as the service asks it.
     pub(super) fn answers(&self) -> bool {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        self.connected.load(Ordering::SeqCst)
+        self.logged_in.load(Ordering::SeqCst)
+    }
+
+    /// How many messages ran out of time because it was not ready yet.
+    pub(crate) fn lost(&self) -> usize {
+        self.lost.load(Ordering::SeqCst)
     }
 
     /// How often it was asked whether it can send.
@@ -29,6 +59,13 @@ impl Phone {
     }
 
     pub(super) fn send(&self, to: &[String], text: &str) -> Report {
+        if !self.synced.load(Ordering::SeqCst) {
+            self.lost.fetch_add(1, Ordering::SeqCst);
+            return Report {
+                failed: vec![json!({"to": to, "error": "send timeout"})],
+                ..Report::default()
+            };
+        }
         self.sent.lock().push(text.to_string());
         Report {
             sent: vec![to.first().cloned().unwrap_or_default()],
