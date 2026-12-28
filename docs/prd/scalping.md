@@ -56,7 +56,7 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-18** Stops are kept for NFO, BFO, MCX and CDS positions; one for a stock on NSE or BSE is refused. (`src-tauri/src/scalping/service/mod.rs`)
 - **FR-SCL-42** Changing only the target leaves a stop that has trailed where it is, and before a save that puts it back to the price it was set at the dialog says so with both prices. (`src/components/scalping/SetSLDialog.tsx`)
 - **FR-SCL-45** A stop that gets no prices, that is not known yet to get them, that waits for an order sent earlier, or that was set for the other side of the position, says so on the position's row, with what to do. (`src/components/scalping/StopNote.tsx`)
-- **FR-SCL-49** A stop for the side the trader's last order has just left is not saved, and the message says what is held now. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-49** A stop for a position the trader's last order has just closed or turned is not saved, and the message says what is held now. (`src-tauri/src/scalping/monitor/exits.rs`)
 
 ### Watching the stop
 
