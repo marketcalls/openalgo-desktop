@@ -8,7 +8,8 @@ use crate::server::middleware::User;
 use crate::server::routes::webui::{int_id, JsonBody};
 use crate::services::core::Reply;
 use crate::services::{
-    action_center_service as ac, position_strategies_service as held, ui_order_service as ui,
+    action_center_service as ac, position_strategies_service as held, running_positions as running,
+    ui_order_service as ui,
 };
 use crate::state::AppState;
 use crate::strategy::RunMode;
@@ -79,6 +80,19 @@ pub async fn position_strategies(
     let mode = asked.get("mode").map(|name| json!(name));
     match mode_named(mode.as_ref()) {
         Ok(mode) => send(held::position_strategies(&ctx, mode).await),
+        Err(refused) => send(refused),
+    }
+}
+
+/// GET /positions/running?mode=live|sandbox: which running strategies and
+/// scripts hold a position in one mode, for the question before a close.
+pub async fn running_positions(
+    State(ctx): Ctx,
+    Query(asked): Query<HashMap<String, String>>,
+) -> Response {
+    let mode = asked.get("mode").map(|name| json!(name));
+    match mode_named(mode.as_ref()) {
+        Ok(mode) => send(running::running_positions(&ctx, mode).await),
         Err(refused) => send(refused),
     }
 }

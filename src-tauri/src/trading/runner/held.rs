@@ -1,0 +1,56 @@
+//! What the running scripts hold, from their own orders, for a page that is
+//! about to close a position they do not hear of
+//! (`services::running_positions`).
+
+use super::{store, RunInfo, Runner};
+use crate::services::running_positions::{HeldContract, Holds, RunKind, Running};
+use crate::strategy::dispatch::RunMode;
+
+impl Runner {
+    /// What each run of `mode` holds, one whose Stop did not finish among
+    /// them. A run of another broker or account than the one logged in is
+    /// left out: it sends nothing through this one. A run whose orders cannot
+    /// be read is told as unread.
+    pub(crate) fn held_by_runs(&self, mode: RunMode) -> Vec<Holds> {
+        self.running()
+            .into_iter()
+            .filter(|run| run.mode == mode && self.session_refusal(run).is_none())
+            .map(|run| Holds {
+                held: self.read_own(&run).ok().map(|orders| held_by(&orders)),
+                run: Running {
+                    kind: RunKind::OpenScript,
+                    name: name_of(&run),
+                    strategy_id: None,
+                },
+            })
+            .collect()
+    }
+}
+
+/// A run as the Positions page names it: its script and interval.
+fn name_of(run: &RunInfo) -> String {
+    format!("{} ({})", store::stem(&run.script), run.interval)
+}
+
+/// One entry for each position, and one of unknown size for each order whose
+/// answer was lost.
+fn held_by(orders: &[store::OrderRow]) -> Vec<HeldContract> {
+    let held = store::holdings(orders);
+    let held = held
+        .into_iter()
+        .filter(|h| h.quantity != 0)
+        .map(|h| HeldContract {
+            symbol: h.symbol,
+            exchange: h.exchange,
+            product: h.product,
+            quantity: Some(h.quantity),
+        });
+    let unanswered = orders.iter().filter(|o| o.status == store::UNCONFIRMED);
+    held.chain(unanswered.map(|o| HeldContract {
+        symbol: o.symbol.clone(),
+        exchange: o.exchange.clone(),
+        product: o.product.clone(),
+        quantity: None,
+    }))
+    .collect()
+}

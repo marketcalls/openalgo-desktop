@@ -64,7 +64,7 @@ fn has_broker_id(o: &OrderRow) -> bool {
         .is_some_and(|b| !b.trim().is_empty())
 }
 
-fn unconfirmed(o: &OrderRow) -> bool {
+pub(super) fn unconfirmed(o: &OrderRow) -> bool {
     !has_broker_id(o) && o.status.eq_ignore_ascii_case(UNCONFIRMED)
 }
 

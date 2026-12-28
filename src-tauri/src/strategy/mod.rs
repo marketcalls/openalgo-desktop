@@ -45,6 +45,7 @@ pub mod broadcast;
 pub mod checkpoint;
 pub mod dispatch;
 pub mod engine;
+mod held;
 pub mod order_events;
 pub mod reconcile;
 pub mod recovery;
