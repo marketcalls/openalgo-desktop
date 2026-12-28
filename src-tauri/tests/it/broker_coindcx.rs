@@ -41,7 +41,7 @@ use std::time::Duration;
 
 const KEY: &str = "test-key-abcdef";
 const SECRET: &str = "test-secret-0123456789";
-/// 2026-12-18 10:00 IST.
+/// 2026-12-18 09:30 IST.
 const NOW_MS: i64 = 1_797_566_400_000;
 const OPTION: &str = "BTC-17DEC26-44250-C-USDT";
 const UUID: &str = "714d2080-1fe3-4c6e-ba81-9d2ac9a46003";
@@ -933,8 +933,10 @@ async fn as_proof_the_books_go_back_a_day() {
         let want: &[&str] = if as_proof { &["0", "1", "3"] } else { &["0"] };
         assert_eq!(ids, want, "as proof: {as_proof}");
         let since = m.calls(TRADE_HISTORY)[0].json()["from_timestamp"].clone();
-        let hours = if as_proof { 24 } else { 10 };
-        assert_eq!(since, json!(NOW_MS - hours * HOUR_MS), "{as_proof}");
+        // It is 09:30 in IST: today began nine and a half hours ago.
+        let half_hours = if as_proof { 48 } else { 19 };
+        let start = NOW_MS - half_hours * HOUR_MS / 2;
+        assert_eq!(since, json!(start), "as proof: {as_proof}");
     }
 }
 
