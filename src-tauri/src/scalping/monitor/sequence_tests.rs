@@ -9,9 +9,10 @@
 //! * **protected or told**: when a position is held and its stop has been hit
 //!   for longer than the waits in docs/scalping.md, an exit was sent, or the
 //!   row says which order the stop waits for and the trader was told;
-//! * **the last word is true**: whatever the last message says of what is sent
-//!   for the position is what the stop would send, not more and not less, for as
-//!   long as an order it is about is open;
+//! * **the last word is true**: whatever the last message says of the position,
+//!   long or short, and of what is sent for it, is what the position book shows
+//!   and what the stop and a Close would send, not more and not less, for as long
+//!   as an order it is about is open;
 //! * **the row is true**: so is what the row says of an exit that has not got
 //!   through.
 //!
@@ -36,7 +37,7 @@ use crate::services::order_reconciler::Corroboration;
 use std::collections::{BTreeMap, HashSet};
 
 mod left_by;
-use left_by::{said, Said};
+use left_by::{said, Said, Truth};
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 /// Half past ten on a trading day.
@@ -127,6 +128,10 @@ struct World {
     twin: bool,
     /// Seconds between two reads of the position book by the page.
     page_reads: i64,
+    /// The trader sets a stop on every long.
+    stops: bool,
+    /// No prices come from the first of these seconds until the second.
+    no_prices: (i64, i64),
 }
 
 /// How a rule was broken.
@@ -143,14 +148,16 @@ enum Wrong {
     RowUntrue,
 }
 
-/// What a message said of what is sent for the position.
+/// What a message said of the position and of what is sent for it.
 struct Word {
     /// When, in seconds.
     at: i64,
     says: Vec<Said>,
-    /// An order that may take from the position was open then: the message is
-    /// about that, else about one that adds to it.
-    beside_a_sell: bool,
+    /// The side the position book showed then (1 long, -1 short), and whether
+    /// an order that may take from it was open: the message is about that, else
+    /// about one that adds to it.
+    side: i64,
+    beside_one_that_takes: bool,
 }
 
 /// An order at the broker.
@@ -336,6 +343,8 @@ struct Play {
     beyond: Option<i64>,
     held: Option<i64>,
     stop_there: Option<i64>,
+    /// When there were no prices last.
+    no_price: i64,
     sent: i64,
     row_said: i64,
     told: Vec<i64>,
@@ -374,6 +383,7 @@ impl Play {
             beyond: None,
             held: None,
             stop_there: None,
+            no_price: 0,
             sent: 0,
             row_said: 0,
             told: Vec::new(),
@@ -383,10 +393,27 @@ impl Play {
             wrong: Vec::new(),
             story: tell.then(Vec::new),
         };
-        if net > 0 {
+        p.inner.subscribed.insert((OPT.into(), "NFO".into()));
+        if net > 0 && world.stops {
             p.saves_a_stop();
         }
         p
+    }
+
+    fn prices_come(&self) -> bool {
+        let (from, until) = self.world.no_prices;
+        self.secs < from || self.secs >= until
+    }
+
+    /// The feed, as the watcher sees it (`RiskMonitor::look`).
+    fn looks_at_the_feed(&mut self) {
+        let contract = (OPT.to_string(), "NFO".to_string());
+        if self.prices_come() {
+            self.inner.subscribed.insert(contract);
+        } else {
+            self.no_price = self.secs;
+            self.inner.subscribed.remove(&contract);
+        }
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -450,11 +477,16 @@ impl Play {
             self.told.push(self.secs);
             let says = said(&alert.text);
             if !says.is_empty() {
-                let sells = |a: &ExitAttempt| a.taking(1).next().is_some();
+                let side = match self.broker.shows(self.secs).signum() {
+                    0 => 1,
+                    side => side,
+                };
+                let takes = |a: &ExitAttempt| a.taking(side).next().is_some();
                 self.word = Some(Word {
                     at: self.secs,
                     says,
-                    beside_a_sell: self.record().is_some_and(sells),
+                    side,
+                    beside_one_that_takes: self.record().is_some_and(takes),
                 });
             }
             self.note(|| format!("told: {}: {}", alert.reason, alert.text));
@@ -471,7 +503,7 @@ impl Play {
             self.inner.reads.end(reading, json!({ "data": [row] }));
             self.read_at = Some(self.secs);
         }
-        if net > 0 && self.stop().is_none() {
+        if net > 0 && self.stop().is_none() && self.world.stops {
             self.saves_a_stop();
             self.note(|| format!("a stop by hand, the book shows {net}"));
         }
@@ -615,10 +647,12 @@ impl Play {
 
     /// A price beyond the stop (`RiskMonitor::process_tick`).
     fn price(&mut self) {
-        let Some(leg) = self.inner.states.get(&self.key) else {
+        let (now, comes) = (self.now(), self.prices_come());
+        let Some(leg) = self.inner.states.get_mut(&self.key).filter(|_| comes) else {
             return;
         };
-        let (gen, sl, now) = (leg.gen, leg.sl.clone(), self.now());
+        leg.priced = Some((now, 94.0));
+        let (gen, sl) = (leg.gen, leg.sl.clone());
         if self.inner.tries_now(&self.key, &sl, now) {
             return self.decides(gen, &sl);
         }
@@ -775,9 +809,8 @@ impl Play {
         if more > 0 && more + 1 != a.children.iter().filter(alike).count() {
             let what = unclear(&self.key, &self.leg, one, more + 1);
             let order = child_key(&self.key, &a.id, i);
-            let alert = self
-                .inner
-                .held(&self.key, format!("held {order}"), one, &what);
+            let of = (self.key.as_str(), format!("held {order}"));
+            let alert = self.inner.held(of, one, &what, self.now());
             self.hears([alert]);
             return None;
         }
@@ -826,7 +859,7 @@ impl Play {
             });
         }
         self.settles(pos);
-        let rests = self.inner.blind_rests(&self.key, net, now);
+        let rests = self.inner.blind_rests(&self.key, now);
         self.hears(rests);
     }
 
@@ -859,12 +892,14 @@ impl Play {
         self.inner.waits_for(&self.key, self.now())
     }
 
-    /// What `says` gets wrong of what the stop would send now.
+    /// What `says` gets wrong of the position in the position book, and of what
+    /// the stop and a Close would send for it now.
     fn untrue(&self, says: &[Said]) -> Option<Wrong> {
         let (a, now, shown) = (self.record(), self.now(), self.broker.shows(self.secs));
+        let side = shown.signum();
         // For half a minute after the last order has ended, what the position
         // book shows beyond the record waits (docs/scalping.md).
-        let is_settled = |a: &ExitAttempt| a.taking(1).next().is_some() || a.had_time(now);
+        let is_settled = |a: &ExitAttempt| a.taking(side).next().is_some() || a.had_time(now);
         if !a.is_none_or(is_settled) {
             return None;
         }
@@ -872,10 +907,15 @@ impl Play {
             Due::Send { quantity, .. } => quantity,
             _ => 0,
         };
-        let held = self.broker.net.min(shown);
-        let mut wrong = says
-            .iter()
-            .filter_map(|said| said.says_too_much(sends, held));
+        // Every stop here is one of a long.
+        let acts = side > 0 && self.prices_come();
+        let truth = Truth {
+            side,
+            held: self.broker.net.abs().min(shown.abs()),
+            stop: self.stop().map(|_| if acts { sends } else { 0 }),
+            close: sends,
+        };
+        let mut wrong = says.iter().filter_map(|said| said.says_too_much(truth));
         wrong.next().map(|too_much| {
             if too_much {
                 Wrong::SaysTooMuch
@@ -889,17 +929,16 @@ impl Play {
     fn stands(&self, word: &Word) -> bool {
         let began = self.now() - chrono::Duration::seconds(self.secs);
         let by_then = |c: &ExitChild| c.placed_at <= began + chrono::Duration::seconds(word.at);
-        let is_one = |c: &ExitChild| !word.beside_a_sell || c.signed(1) < 0;
+        let is_one = |c: &ExitChild| !word.beside_one_that_takes || c.signed(word.side) < 0;
         let mut orders = self.record().into_iter().flat_map(|a| &a.children);
         orders.any(|c| !c.terminal() && by_then(c) && is_one(c))
     }
 
-    /// The third and the fourth rule: what the stop would send now against the
-    /// last message about it and against its row. Both are over with the
-    /// position.
+    /// The third and the fourth rule: what is held, and what the stop and a
+    /// Close would send now, against the last message about it and against the
+    /// row of the stop. Both are over with the position.
     fn checks_the_words(&mut self) {
-        let shown = self.broker.shows(self.secs);
-        let is_open = self.stop().is_some() && self.broker.net > 0 && shown > 0;
+        let is_open = self.broker.net * self.broker.shows(self.secs) > 0;
         let word = self.word.as_ref().filter(|w| is_open && self.stands(w));
         let untrue = word.and_then(|w| self.untrue(&w.says));
         self.untrue = untrue.map(|_| self.untrue.unwrap_or(self.secs));
@@ -933,7 +972,8 @@ impl Play {
         let ago = |at: DateTime<Utc>| secs - (self.now() - at).num_seconds();
         let a = self.record();
         let ended = a.and_then(|a| a.settled_at).map_or(0, ago);
-        let quiet = beyond.max(held).max(stop).max(self.sent).max(ended);
+        let quiet = beyond.max(held).max(stop).max(self.no_price);
+        let quiet = quiet.max(self.sent).max(ended);
         let oldest = a.and_then(|a| a.taking(1).map(|c| ago(c.placed_at)).min());
         let from = held.min(beyond).min(oldest.unwrap_or(held));
         let nobody_told = secs - quiet >= SAID && !self.told.iter().any(|at| *at >= from);
@@ -974,6 +1014,7 @@ impl Play {
         let last = GAP * i64::try_from(events.len()).unwrap();
         for step in 0..=(last + TAIL) / STEP {
             self.secs = step * STEP;
+            self.looks_at_the_feed();
             self.broker.moves_on(self.secs);
             if self.secs % GAP == 0 {
                 if let Some((i, event)) = next.next() {
@@ -1133,6 +1174,72 @@ fn each_rule_notices_what_it_is_for() {
         assert_eq!(p.wrong, [(want, CORRECTED)], "{says}");
         assert_eq!(p.untrue(&said(says)), Some(want), "on the row: {says}");
     }
+    // What is said once two sales of 130 have made 130 short of 130 long, with
+    // the stop of the long still there, or while no prices come for it.
+    let turned = || {
+        let mut p = on();
+        p.presses(false, Fate::Fills);
+        p.presses(false, Fate::LostAnswer);
+        p
+    };
+    let without_prices = || {
+        let no_prices = (0, ALWAYS);
+        let mut p = Play::on(
+            World {
+                no_prices,
+                ..world(0, true, true)
+            },
+            2 * ORDER,
+            false,
+        );
+        p.looks_at_the_feed();
+        p.presses(false, Fate::Rests);
+        p
+    };
+    for (is_turned, says, want) in [
+        (
+            true,
+            "The position book shows no open position now.",
+            little,
+        ),
+        (true, "The position book shows 130 long.", much),
+        (
+            true,
+            "OpenAlgo does not know what you hold in this contract.",
+            little,
+        ),
+        (true, "Nothing more is sent for this position.", little),
+        (true, "The stop still protects the position.", much),
+        (false, "The stop still protects the other 130.", much),
+        (false, "The stop still protects the position.", much),
+        (false, "Nothing more is sent for this position.", little),
+    ] {
+        let mut p = if is_turned {
+            turned()
+        } else {
+            without_prices()
+        };
+        p.hears([Alert::new(&p.key.clone(), "said", says)]);
+        for secs in [BEHIND, BEHIND + CORRECTED - STEP, BEHIND + CORRECTED] {
+            p.secs = secs;
+            p.reads();
+            p.check();
+        }
+        assert_eq!(p.wrong, [(want, BEHIND + CORRECTED)], "{says}");
+    }
+    let is_so = |p: &Play, says| assert_eq!(p.untrue(&said(says)), None, "{says}");
+    let mut p = turned();
+    p.secs = BEHIND;
+    is_so(
+        &p,
+        "The position book shows 130 short. No stop here protects it.",
+    );
+    is_so(&p, "A Close still closes all that is open.");
+    let p = without_prices();
+    is_so(
+        &p,
+        "so the stop sends nothing until they do. A Close still sends the other 130.",
+    );
 }
 
 const ALWAYS: i64 = i64::MAX;
@@ -1146,6 +1253,8 @@ fn world(dark_for: i64, trade_book: bool, known: bool) -> World {
         first_exit: Fate::FillsLate,
         twin: false,
         page_reads: GAP,
+        stops: true,
+        no_prices: (ALWAYS, ALWAYS),
     }
 }
 
@@ -1230,4 +1339,31 @@ fn every_sequence_with_two_orders_that_one_without_an_answer_could_be() {
         page_reads: STEP,
         ..world(0, true, true)
     });
+}
+
+/// No price reaches the stop for a minute, while the trader's orders are under
+/// way.
+#[test]
+fn every_sequence_while_no_prices_come_for_a_minute() {
+    for (twin, dark_for) in [(false, ALWAYS), (true, 0)] {
+        no_rule_is_broken(World {
+            twin,
+            page_reads: STEP,
+            no_prices: (30, 90),
+            ..world(dark_for, true, true)
+        });
+    }
+}
+
+/// The trader has no stop: what is said is what a Close sends.
+#[test]
+fn every_sequence_without_a_stop() {
+    for (twin, dark_for, known) in [(false, ALWAYS, false), (true, 0, true)] {
+        no_rule_is_broken(World {
+            twin,
+            page_reads: STEP,
+            stops: false,
+            ..world(dark_for, true, known)
+        });
+    }
 }

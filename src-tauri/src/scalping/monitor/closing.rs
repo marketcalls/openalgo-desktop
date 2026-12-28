@@ -12,8 +12,8 @@ use super::exits::protected_side;
 use super::sending::{Halt, Sending, Sent};
 use super::telling::{more_may_be_open, order_words, sentence, taker, Alert};
 use super::{
-    chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState, Due,
-    ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
+    child_key, chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState,
+    Due, ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
     POSITION_REREADS, POSITION_REREAD_MS,
 };
 use crate::brokers::common::mapping::position_product;
@@ -137,7 +137,7 @@ impl Inner {
     /// The orders sent for the leg of the stop `sl`. Orders of another session
     /// say nothing of its position. A stop saved before sessions were recorded
     /// is any session's.
-    fn sent_for(&self, key: &str, sl: &SlState) -> Option<&LegExit> {
+    pub(super) fn sent_for(&self, key: &str, sl: &SlState) -> Option<&LegExit> {
         let own = |e: &&LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
         self.attempts.get(key).filter(own)
     }
@@ -174,9 +174,14 @@ impl Inner {
         }
         let side = protected_side(sl);
         let order = format!("your Close of {}", close.qty);
-        let message = self.reached_beside(key, e, (side, &order));
-        let reason = format!("close_unconfirmed {}", e.attempt.id);
-        Some(Alert::new(key, reason, message).leaves(side, self.left(key, side)))
+        let rest = self.rest(key, side, now);
+        let message = self.reached_beside(key, e, (side, &order), &rest);
+        // Which order it is about, for the word at its end.
+        let mut orders = e.attempt.children.iter();
+        let place = orders.position(|c| std::ptr::eq(c, close))?;
+        let akey = child_key(key, &e.attempt.id, place);
+        let reason = format!("close_unconfirmed {}", akey);
+        Some(Alert::new(key, reason, message).leaves(side, rest))
     }
 
     /// Who is sending for the leg now.
@@ -288,7 +293,8 @@ impl RiskMonitor {
     /// The position book for several legs, read in good time or not at all.
     pub async fn positions(&self, mode: &str) -> Result<Positions, String> {
         let (at, moves) = (self.clock.now(), self.inner.lock().moves);
-        let body = in_good_time(self.position_book(run_mode(mode))).await?;
+        let read = in_good_time(self.position_book(run_mode(mode))).await;
+        let body = read.inspect_err(|_| self.positions_unread(mode))?;
         Ok(Positions { body, at, moves })
     }
 
@@ -310,7 +316,7 @@ impl RiskMonitor {
         leg: &ExitLeg,
         attempt: Option<&ExitAttempt>,
     ) -> Result<(LegPosition, Flatness), String> {
-        in_good_time(async {
+        let read = in_good_time(async {
             let mut reads = 0;
             loop {
                 let book = self.position_book(run_mode(&leg.mode)).await?;
@@ -322,8 +328,8 @@ impl RiskMonitor {
                 reads += 1;
                 tokio::time::sleep(Duration::from_millis(POSITION_REREAD_MS)).await;
             }
-        })
-        .await
+        });
+        read.await.inspect_err(|_| self.positions_unread(&leg.mode))
     }
 
     /// Close one leg for the trader: `ask` is the row Close was pressed on,

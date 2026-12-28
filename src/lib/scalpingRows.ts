@@ -78,9 +78,20 @@ function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side'])
   if (sl.exit && !isRetrying) return sl.exit.state
   if (sl.waitsFor) return 'on_hold'
   // Without prices nothing is tried again.
+  return unwatched(sl) ?? (isRetrying ? 'retrying' : null)
+}
+
+/** Desktop: no price reaches a stop, or nobody can say that one does. */
+function unwatched(sl: SLState): StopIssue | null {
   if (sl.watched === undefined) return 'not_known'
-  if (!sl.watched) return 'not_watched'
-  return isRetrying ? 'retrying' : null
+  return sl.watched ? null : 'not_watched'
+}
+
+/** Desktop: that no price reaches a stop, for a row whose `issue` is another one: neither hides the other. */
+function stopAlsoOf(sl: SLState | undefined, issue: StopIssue | null): StopIssue | null {
+  if (!sl || issue === null || issue === 'wrong_side') return null
+  const also = unwatched(sl)
+  return also === issue ? null : also
 }
 
 // Order/position events that should refresh the books (event-driven, no polling).
@@ -203,6 +214,7 @@ export function buildPositionRows(
     realizedPnl = withoutSubPaisaResidue(realizedPnl)
 
     const sl = findLegSL(slMap, rec.symbol, rec.exchange, rec.product as ScalpingProduct)
+    const stopIssue = stopIssueOf(sl, side)
 
     rows.push({
       symbol: rec.symbol,
@@ -214,7 +226,8 @@ export function buildPositionRows(
       sl: stopShown(sl),
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
-      stopIssue: stopIssueOf(sl, side),
+      stopIssue,
+      stopAlso: stopAlsoOf(sl, stopIssue),
       stopWaitsFor: sl?.waitsFor,
       stopExitMessage: sl?.exit?.message,
       realizedPnl: fromTrades(realizedPnl),

@@ -1,19 +1,24 @@
-//! What is left of a position for its stop, or for a Close, beside the orders
-//! that may still take from it, and what the trader was told of that last.
+//! How the position of a leg stands beside its orders, what is left of it for
+//! its stop, or for a Close, and what the trader was told of that last.
 //!
 //! They lean on that word: told that the stop still protects 130 of 260, they
 //! leave it to the stop, and told that nothing is sent, they close the position
-//! at the broker. So each sentence about it is made here, from the rule that
-//! decides what is sent (`ExitAttempt::free`), and none is written by hand.
+//! at the broker. So each sentence about it is made here, and none is written by
+//! hand: from what the position book shows, from the rule that decides what is
+//! sent (`ExitAttempt::free`), and from what keeps every exit back (`idle`).
+//! An order without an answer may have turned the position, or closed it, and
+//! the stop is only for the side it was set for.
+//!
 //! What is left can change later: the position book catches up with an order
-//! that nobody has confirmed, one of two is found, or a Close rests beside a
-//! Buy. So as long as an order it is about is open, a word that is not true any
-//! more is followed by the one that is (`Inner::rest_changed`).
+//! that nobody has confirmed, one of two is found, a Close rests beside a Buy,
+//! or the prices stop. So as long as an order it is about is open, a word that
+//! is not true any more is followed by the one that is (`Inner::rest_changed`).
 
 use super::blind::what_to_check;
 use super::exits::protected_side;
+use super::idle::Idle;
 use super::telling::{order_words, sentence, subject, Alert};
-use super::{ChildState, ExitChild, Inner, LegExit, SentBy};
+use super::{ChildState, ExitAttempt, ExitChild, Inner, LegExit, SentBy};
 use crate::scalping::store::MODE_LIVE;
 use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use chrono::{DateTime, Utc};
@@ -43,19 +48,185 @@ impl Left {
     }
 }
 
-/// What the trader was told last is left of the position of a leg.
+/// The position of a leg beside its orders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Rest {
+    /// Nobody knows what is held, nor on which side.
+    Unknown,
+    /// The position book shows none. `waits`: an order that may close one is
+    /// open, so a stop for the next one may send nothing.
+    Gone {
+        waits: bool,
+    },
+    Open(Open),
+}
+
+/// A position that is open, or that nobody has seen closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Open {
+    /// 1 long, -1 short.
+    pub(super) side: i64,
+    pub(super) left: Left,
+    /// The leg has a stop: for this side, or for the other one.
+    stop: Option<bool>,
+    /// It is on the other side than its orders, or its stop, were for.
+    turned: bool,
+    /// How much is held, signed, when that is known: from the position book, or
+    /// from the fills of the orders.
+    net: Option<i64>,
+    by_book: bool,
+    /// Why nothing is sent whatever is left.
+    idle: Option<Idle>,
+}
+
+impl Rest {
+    /// Nothing is left of a position on `side` for its stop.
+    pub(super) fn nothing(side: i64) -> Self {
+        Self::Open(Open {
+            side,
+            left: Left::Beside(0),
+            stop: Some(true),
+            turned: false,
+            net: None,
+            by_book: false,
+            idle: None,
+        })
+    }
+
+    /// It is open, and nothing more is sent for it.
+    pub(super) fn is_nothing(&self) -> bool {
+        matches!(self, Self::Open(o) if o.left.is_nothing())
+    }
+
+    /// Some of it is left, on the side its orders were for.
+    pub(super) fn is_a_part(&self) -> bool {
+        matches!(self, Self::Open(o) if !o.turned && matches!(o.left, Left::Beside(1..)))
+    }
+
+    /// It is on the other side than its orders, or its stop, were for.
+    pub(super) fn is_turned(&self) -> bool {
+        matches!(self, Self::Open(o) if o.turned)
+    }
+
+    /// What is said of it: each sentence begins with a space.
+    pub(super) fn says(&self) -> String {
+        match self {
+            Self::Unknown => " OpenAlgo does not know what you hold in this contract. Check the position before you close anything.".to_string(),
+            Self::Gone { waits: true } => " The position book shows no open position. Until this order is settled, a stop on this contract may send nothing.".to_string(),
+            Self::Gone { waits: false } => " The position book shows no open position.".to_string(),
+            Self::Open(o) if o.turned => o.is_there() + &o.is_sent(),
+            Self::Open(o) => o.is_sent(),
+        }
+    }
+
+    /// The last word was about orders that took from the position, and none
+    /// does any more: another message tells of their end.
+    fn is_over(&self, word: &Self) -> bool {
+        match (self, word) {
+            (Self::Open(now), Self::Open(word)) => {
+                now.side == word.side && now.left == Left::All && word.left != Left::All
+            }
+            _ => false,
+        }
+    }
+
+    /// Something else is so than the last word, and the trader is to hear it.
+    /// Not that the position is gone, or not known any more, nor that they have
+    /// set or removed its stop themselves.
+    fn is_news(&self, word: &Self) -> bool {
+        let Self::Open(now) = self else {
+            return false;
+        };
+        let same = match word {
+            Self::Open(word) if word.side == now.side => word,
+            _ => return now.by_book,
+        };
+        let idle = same.stop == now.stop && same.idle != now.idle;
+        now.left != same.left || (idle && !now.left.is_nothing())
+    }
+}
+
+impl Open {
+    /// Nothing but its orders keeps an exit of it back.
+    pub(super) fn acts(&self) -> bool {
+        self.idle.is_none() && !self.turned
+    }
+
+    fn has_stop(&self) -> bool {
+        self.stop == Some(true)
+    }
+
+    /// How much is held, and that no stop protects it.
+    fn is_there(&self) -> String {
+        let words = |side: i64| if side < 0 { "short" } else { "long" };
+        let held = match self.net {
+            Some(net) if self.by_book => format!(
+                " The position book shows {} {}.",
+                net.abs(),
+                words(self.side)
+            ),
+            Some(net) => format!(
+                " By the orders that have filled, you hold {} {}.",
+                net.abs(),
+                words(self.side)
+            ),
+            None => String::new(),
+        };
+        let stop = match self.stop {
+            Some(true) => String::new(),
+            Some(false) => format!(
+                " The stop here was set for a {} position and does not protect it.",
+                words(-self.side)
+            ),
+            None => " No stop here protects it.".to_string(),
+        };
+        held + &stop
+    }
+
+    /// What is sent for it beside the orders under way: what they leave of it,
+    /// unless something keeps every exit back.
+    fn is_sent(&self) -> String {
+        let close = match self.left {
+            Left::Beside(0) => return " Nothing more is sent for this position.".to_string(),
+            Left::Beside(rest) => format!(" A Close still sends the other {}.", rest),
+            Left::All => " A Close still closes all that is open.".to_string(),
+        };
+        match (&self.idle, self.left) {
+            (Some(idle), _) => idle.says(self.has_stop(), &close),
+            (None, Left::Beside(rest)) if self.has_stop() => {
+                format!(" The stop still protects the other {}.", rest)
+            }
+            (None, Left::All) if self.has_stop() => {
+                " The stop still protects the position.".to_string()
+            }
+            _ => close,
+        }
+    }
+}
+
+/// What the trader was told last of the position of a leg.
 pub(super) struct Word {
-    /// The side of that position (1 long, -1 short).
-    side: i64,
-    left: Left,
+    /// The side of the one its orders, or its stop, were for (1 long, -1 short;
+    /// 0: not known).
+    was: i64,
+    rest: Rest,
     /// Since when it is not true.
     untrue_since: Option<DateTime<Utc>>,
+}
+
+/// A position book at `net` is behind the fills of `a` that are known: they
+/// took the position from that side to another, and the book has not had its
+/// time to show it.
+fn is_behind(a: &ExitAttempt, net: i64, now: DateTime<Utc>) -> bool {
+    let came_to = a.expected().filter(|_| !a.had_time(now));
+    let was_there = |i: usize| a.before(i).is_some_and(|q| q.signum() == net.signum());
+    came_to.is_some_and(|q| q.signum() != net.signum()) && (0..a.children.len()).any(was_there)
 }
 
 impl Inner {
     /// What is left of a position on `side` for a stop or a Close to send
     /// (`ExitAttempt::free`).
-    pub(super) fn left(&self, key: &str, side: i64) -> Left {
+    fn left(&self, key: &str, side: i64) -> Left {
         let sent = self.attempts.get(key);
         let taking = |e: &&LegExit| e.attempt.taking(side).next().is_some();
         let Some(e) = sent.filter(taking) else {
@@ -65,50 +236,62 @@ impl Inner {
         Left::Beside(free.unwrap_or_default())
     }
 
-    /// The position book shows no position on `side`.
-    pub(super) fn is_gone(&self, key: &str, side: i64) -> bool {
-        let sent = self.attempts.get(key);
-        let shown = sent.and_then(|e| self.reads.shown(&e.leg));
-        shown.is_some_and(|net| net * side <= 0)
-    }
-
     /// The leg has a stop for a position on `side`.
     pub(super) fn has_a_stop_for(&self, key: &str, side: i64) -> bool {
         let stop = self.states.get(key);
         stop.is_some_and(|l| protected_side(&l.sl) == side)
     }
 
-    /// What is said of a position on `side` beside the orders under way: what
-    /// they leave of it.
-    pub(super) fn of_the_rest(&self, key: &str, side: i64) -> String {
-        let has_stop = self.has_a_stop_for(key, side);
-        match self.left(key, side) {
-            Left::Beside(0) => " Nothing more is sent for this position.".to_string(),
-            Left::Beside(rest) if has_stop => {
-                format!(" The stop still protects the other {}.", rest)
-            }
-            Left::Beside(rest) => format!(" A Close still sends the other {}.", rest),
-            Left::All if has_stop => " The stop still protects the position.".to_string(),
-            Left::All => " A Close still closes all that is open.".to_string(),
+    /// The position of the leg `key` beside its orders. `was`: the side of the
+    /// one they, or its stop, were for (0: not known). What the position book
+    /// shows says better which side it is on now.
+    pub(super) fn rest(&self, key: &str, was: i64, now: DateTime<Utc>) -> Rest {
+        let sent = self.attempts.get(key);
+        let orders = sent.map(|e| &e.attempt);
+        let is_open = orders.is_some_and(|a| !a.ended());
+        let shown = sent.and_then(|e| self.reads.shown(&e.leg));
+        let shown = shown.filter(|net| !orders.is_some_and(|a| is_behind(a, *net, now)));
+        if shown == Some(0) {
+            let takes = orders.is_some_and(|a| a.taking(was).next().is_some());
+            let waits = takes || (was == 0 && is_open);
+            return Rest::Gone { waits };
         }
+        let net = shown.or_else(|| orders.and_then(ExitAttempt::expected));
+        let net = net.filter(|net| *net != 0);
+        let side = net.map_or(was, i64::signum);
+        if side == 0 && is_open {
+            return Rest::Unknown;
+        }
+        let stop = self.states.get(key).map(|l| protected_side(&l.sl) == side);
+        Rest::Open(Open {
+            side,
+            left: self.left(key, side),
+            stop,
+            turned: stop == Some(false) || (stop.is_none() && was != 0 && was != side),
+            net,
+            by_book: shown.is_some(),
+            idle: self.idle(key, side, now),
+        })
     }
 
-    /// The same once an order has ended, for the message that tells of its end:
-    /// the trader hears it, so only for one that is sent. Empty while the
-    /// position book shows no position.
-    pub(super) fn left_after(&mut self, key: &str, side: i64) -> String {
-        if self.is_gone(key, side) {
+    /// What is left of the position once an order has ended, for the message
+    /// that tells of its end: the trader hears it, so only for one that is sent.
+    /// Empty while the position book shows no position.
+    pub(super) fn left_after(&mut self, key: &str, was: i64, now: DateTime<Utc>) -> String {
+        let rest = self.rest(key, was, now);
+        if matches!(rest, Rest::Gone { .. }) {
             return String::new();
         }
-        self.says(key, side, self.left(key, side));
-        self.of_the_rest(key, side)
+        let says = rest.says();
+        self.hears(key, was, rest);
+        says
     }
 
-    /// The trader hears that `left` is left of a position on `side`.
-    fn says(&mut self, key: &str, side: i64, left: Left) {
+    /// The trader hears that the position stands like `rest`.
+    fn hears(&mut self, key: &str, was: i64, rest: Rest) {
         let word = Word {
-            side,
-            left,
+            was,
+            rest,
             untrue_since: None,
         };
         self.words.insert(key.to_string(), word);
@@ -121,34 +304,35 @@ impl Inner {
             return false;
         }
         self.troubled.insert(alert.key.clone());
-        if let Some((side, left)) = alert.leaves {
-            self.says(&alert.key, side, left);
+        if let Some((was, rest)) = &alert.leaves {
+            self.hears(&alert.key, *was, rest.clone());
         }
         true
     }
 
-    /// Where something else than the trader was told last has been left of a
-    /// position for a while: what is left now. The word is over with the
-    /// orders it is about, those that take from the position or, when none did,
-    /// all of them. It says nothing of a position that is gone.
+    /// Where a position has stood otherwise for a while than the trader was
+    /// told last: how it stands now. The word is over with the orders it is
+    /// about, those that take from the position or, when none did, all of them.
+    /// It says nothing of a position that is gone.
     pub(super) fn rest_changed(&mut self, now: DateTime<Utc>) -> Vec<Alert> {
         let mut words = std::mem::take(&mut self.words);
         let mut changed = Vec::new();
         words.retain(|key, word| {
-            let Some(e) = self.attempts.get(key) else {
+            let sent = self.attempts.get(key);
+            let Some(e) = sent.filter(|e| !e.attempt.ended()) else {
                 return false;
             };
-            let left = self.left(key, word.side);
-            if e.attempt.ended() || (left == Left::All && word.left != Left::All) {
+            let rest = self.rest(key, word.was, now);
+            if rest.is_over(&word.rest) {
                 return false;
             }
-            if left == word.left || self.is_gone(key, word.side) {
+            if !rest.is_news(&word.rest) {
                 word.untrue_since = None;
                 return true;
             }
             let since = *word.untrue_since.get_or_insert(now);
             if (now - since).num_milliseconds() >= CHANGED_MS {
-                changed.extend(self.rest_is_now(key, e, (word.side, left)));
+                changed.extend(self.rest_is_now(key, e, word, rest));
             }
             true
         });
@@ -159,52 +343,86 @@ impl Inner {
         changed
     }
 
-    /// `left` is left of a position on `side` now, beside the orders `e` of the
-    /// leg `key` that take from it.
-    fn rest_is_now(&self, key: &str, e: &LegExit, (side, left): (i64, Left)) -> Option<Alert> {
-        let Left::Beside(rest) = left else {
+    /// The position of the leg `key` stands like `rest` now, beside the orders
+    /// `e`, and not as the last `word` has it.
+    fn rest_is_now(&self, key: &str, e: &LegExit, word: &Word, rest: Rest) -> Option<Alert> {
+        let Rest::Open(now) = &rest else {
             return None;
         };
-        let taking: Vec<&ExitChild> = e.attempt.taking(side).collect();
-        let (first, others) = taking.split_first()?;
+        let mut about: Vec<&ExitChild> = e.attempt.taking(now.side).collect();
+        if about.is_empty() {
+            about = e.attempt.children.iter().collect();
+            about.retain(|c| !c.terminal());
+        }
+        let (first, others) = about.split_first()?;
         let orders = match others {
             [] => order_words(first),
             [other] => format!("{} and {}", order_words(first), order_words(other)),
             others => format!("{} and {} others", order_words(first), others.len()),
         };
-        let has_stop = self.has_a_stop_for(key, side);
-        let about = subject(key, if has_stop { SentBy::Stop } else { first.by });
-        let message = if rest > 0 {
-            let sends = if has_stop {
-                "it protects"
-            } else {
-                "a Close sends"
-            };
-            format!(
-                "{}: {} {} of the position now. No more than that is sent while {} may still close a part of it.",
-                about, sends, rest, orders
-            )
-        } else {
-            let sender = if has_stop { "the stop" } else { "a Close" };
-            format!(
-                "{}: nothing more is sent for this position now. {} may still close it or a part of it, so {} sends nothing until that is settled. {}",
-                about, sentence(&orders), sender, self.what_settles(key, e, (side, &taking))
-            )
+        let was = match &word.rest {
+            Rest::Open(was) if was.side == now.side => Some(was),
+            _ => None,
         };
-        let reason = format!("rest {}", rest);
-        Some(Alert::new(key, reason, message).leaves(side, left))
+        let by_stop = was.is_some() && now.has_stop();
+        let subject = subject(key, if by_stop { SentBy::Stop } else { first.by });
+        let (sender, it) = if now.has_stop() {
+            ("the stop", "it")
+        } else {
+            ("a Close", "a Close")
+        };
+        let next = || self.what_settles(key, e, (word.was, &about), &rest);
+        let message = match (was, now.left) {
+            // Another position than the one the trader was told of.
+            (None, _) => format!(
+                "{}: {} {} not settled yet.{}{} {}",
+                subject,
+                sentence(&orders),
+                if others.is_empty() { "is" } else { "are" },
+                now.is_there(),
+                now.is_sent(),
+                if now.left.is_nothing() {
+                    next()
+                } else {
+                    "Check the order book and the position.".to_string()
+                }
+            ),
+            (Some(_), Left::Beside(0)) => format!(
+                "{}: nothing more is sent for this position now. {} may still close it or a part of it, so {} sends nothing until that is settled. {}",
+                subject, sentence(&orders), sender, next()
+            ),
+            (Some(_), _) if now.idle.is_some() => format!("{}:{}", subject, now.is_sent()),
+            (Some(was), _) if was.idle.is_some() => {
+                format!("{}: {} can send orders again.{}", subject, it, now.is_sent())
+            }
+            (Some(_), Left::Beside(left)) => format!(
+                "{}: {} {} of the position now. No more than that is sent while {} may still close a part of it.",
+                subject,
+                if now.has_stop() { "it protects" } else { "a Close sends" },
+                left,
+                orders
+            ),
+            (Some(_), Left::All) => format!("{}:{}", subject, now.is_sent()),
+        };
+        Some(Alert::new(key, "rest", message).leaves(word.was, rest))
     }
 
     /// What the trader can do about the `orders` beside which nothing is sent
-    /// for the position on `side` of the leg `key`.
-    fn what_settles(&self, key: &str, e: &LegExit, (side, orders): (i64, &[&ExitChild])) -> String {
+    /// for the position of the leg `key`, which stands like `rest`.
+    fn what_settles(
+        &self,
+        key: &str,
+        e: &LegExit,
+        (was, orders): (i64, &[&ExitChild]),
+        rest: &Rest,
+    ) -> String {
         if orders.iter().any(|c| c.change_refused) {
             "Check it at your broker. If it has ended, mark it as not placed on the Health page."
                 .to_string()
         } else if self.is_blind(&e.leg.mode) {
-            without_a_book(key, Left::Beside(0))
+            without_a_book(key, rest)
         } else if orders.iter().any(|c| c.state == ChildState::Unconfirmed) {
-            self.next_step(key, &e.leg, side)
+            self.next_step(key, &e.leg, was, rest)
         } else {
             let them = if orders.len() == 1 { "it" } else { "them" };
             format!(
@@ -216,18 +434,22 @@ impl Inner {
 }
 
 /// What the trader can do about an order without a definite answer while the
-/// order book cannot be read, with `left` of the position for the stop. With
-/// nothing left they are on their own, also when the order has filled. Whoever
-/// closes the position elsewhere removes its stop first: it may sell it again.
-pub(super) fn without_a_book(key: &str, left: Left) -> String {
+/// order book cannot be read, with the position like `rest`. With nothing left
+/// they are on their own, also when the order has filled. Whoever closes the
+/// position elsewhere removes its stop first: it may sell it again.
+pub(super) fn without_a_book(key: &str, rest: &Rest) -> String {
     let what = what_to_check(key);
     if !key.starts_with(MODE_LIVE) {
         return what;
     }
-    let what = if left.is_nothing() {
-        what
-    } else {
-        format!("Check the order in your broker's app. If it is not there and you still hold the position, close the position there. {}", REMOVE_IT_FIRST)
+    let what = match rest {
+        Rest::Open(o) if o.left.is_nothing() => what,
+        Rest::Open(o) if !o.turned => format!(
+            "Check the order in your broker's app. If it is not there and you still hold the position, close the position there. {}",
+            REMOVE_IT_FIRST
+        ),
+        Rest::Gone { waits: true } => what,
+        _ => "Check the order and the position in your broker's app.".to_string(),
     };
     format!("The order book cannot be read. {}", what)
 }

@@ -23,6 +23,9 @@ use std::collections::HashMap;
 /// How old a read may be. The page reads its list again every 20 seconds
 /// while it shows a contract.
 const RECENT_MS: i64 = 30_000;
+/// How long every read of a book has to fail before it counts as one that
+/// cannot be read: a single read can fail at any time.
+const UNREAD_MS: i64 = 10_000;
 
 /// A read of a position book that has begun.
 pub struct Reading {
@@ -43,6 +46,9 @@ pub(super) struct Reads {
     last: HashMap<String, (Reading, Value)>,
     /// When an order of a contract (symbol, exchange) last ended.
     traded: HashMap<(String, String), (u64, DateTime<Utc>)>,
+    /// The first and the last read of each mode's book that failed since one
+    /// that did not.
+    failed: HashMap<String, (DateTime<Utc>, DateTime<Utc>)>,
 }
 
 impl Reads {
@@ -63,11 +69,32 @@ impl Reads {
     /// The read has ended with `book`. One that began before the last one
     /// ended late, and says less.
     pub(super) fn end(&mut self, reading: Reading, book: Value) {
+        self.failed.remove(&reading.mode);
         let last = self.last.get(&reading.mode);
         let since = last.map_or(self.void, |(last, _)| last.turn.max(self.void));
         if reading.turn > since {
             self.last.insert(reading.mode.clone(), (reading, book));
         }
+    }
+
+    /// The book of `mode` could not be read, or not in good time.
+    pub(super) fn fail(&mut self, mode: &str, now: DateTime<Utc>) {
+        let failed = self.failed.entry(mode.to_string()).or_insert((now, now));
+        failed.1 = now;
+    }
+
+    /// No read of the book of `leg` has gone well for a while, or the last one
+    /// did not say where the leg stands: every exit of it reads that first.
+    pub(super) fn is_unread(&self, leg: &ExitLeg) -> bool {
+        let for_long = |(from, to): &(DateTime<Utc>, DateTime<Utc>)| {
+            (*to - *from).num_milliseconds() >= UNREAD_MS
+        };
+        let left_out = |(_, book): &(Reading, Value)| {
+            let stands = leg_position(book, &leg.symbol, &leg.exchange, &leg.product);
+            stands == LegPosition::Unreadable
+        };
+        self.failed.get(&leg.mode).is_some_and(for_long)
+            || self.last.get(&leg.mode).is_some_and(left_out)
     }
 
     /// An order of the contract ended, or may have: a read that began before
@@ -85,6 +112,7 @@ impl Reads {
     pub(super) fn forget(&mut self, mode: Option<&str>) {
         self.void = self.next();
         self.last.retain(|of, _| mode.is_some_and(|m| m != of));
+        self.failed.retain(|of, _| mode.is_some_and(|m| m != of));
     }
 
     /// The net position of `leg` in the last read of its book, however long
@@ -125,6 +153,12 @@ impl RiskMonitor {
     pub fn positions_read(&self, reading: Reading, book: &Value, unread: &[&str]) {
         let book = json!({"data": book.get("data"), "unread": unread});
         self.inner.lock().reads.end(reading, book);
+    }
+
+    /// A read of `mode`'s position book failed, or took too long.
+    pub(super) fn positions_unread(&self, mode: &str) {
+        let now = self.clock.now();
+        self.inner.lock().reads.fail(mode, now);
     }
 
     /// An order of the contract was placed or filled somewhere in OpenAlgo.
@@ -211,6 +245,27 @@ mod tests {
         r.end(second, holding(65));
         r.end(first, holding(0));
         assert_eq!(r.says(&leg(CALL, "AB1"), at(2)), Some(LegPosition::Net(65)));
+    }
+
+    /// One read that fails says nothing. A book that no read has got for ten
+    /// seconds, or that leaves the leg out, cannot be read until one does.
+    #[test]
+    fn a_book_cannot_be_read_once_its_reads_have_failed_for_a_while() {
+        let mut r = Reads::default();
+        let call = leg(CALL, "AB1");
+        r.fail(MODE_LIVE, at(0));
+        assert!(!r.is_unread(&call), "one read");
+        r.fail(MODE_LIVE, at(9));
+        assert!(!r.is_unread(&call));
+        r.fail(MODE_LIVE, at(10));
+        assert!(r.is_unread(&call));
+        let read = r.begin(MODE_LIVE, session("AB1"), at(11));
+        r.end(read, holding(65));
+        r.fail(MODE_LIVE, at(12));
+        assert!(!r.is_unread(&call), "one has gone well since");
+        let read = r.begin(MODE_LIVE, session("AB1"), at(13));
+        r.end(read, json!({"data": [], "unread": ["NFO"]}));
+        assert!(r.is_unread(&call), "its exchange was left out");
     }
 
     /// Nothing read in an earlier session is used in the next, and neither

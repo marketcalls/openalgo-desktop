@@ -14,6 +14,7 @@
 //! order of the record is open the position can still turn, and back again, so
 //! the levels of all of them are kept until the last one has ended.
 
+use super::rest::Rest;
 use super::telling::{notice, order_words, subject, Alert};
 use super::{
     update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, LegExit, LegPosition,
@@ -487,7 +488,7 @@ impl RiskMonitor {
             let waits_for = sent.and_then(holder);
             let order = sent.and_then(|e| e.attempt.children.get(i));
             let side = order.map_or(0, |c| c.signed(1));
-            let leaves = waits_for.is_some().then(|| (side, inner.left(key, side)));
+            let leaves = waits_for.is_some().then(|| (side, Rest::nothing(side)));
             let next = match waits_for {
                 // No stop does anything then, neither the one that is there
                 // nor one the trader sets.
