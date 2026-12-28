@@ -244,7 +244,7 @@ pub enum NotClosed {
 /// A position book read once for several legs (Close All), and what the
 /// monitor had done when it was read.
 pub struct Positions {
-    body: Value,
+    pub(super) body: Value,
     at: DateTime<Utc>,
     moves: u64,
 }
