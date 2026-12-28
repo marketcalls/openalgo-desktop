@@ -69,6 +69,10 @@ type Pattern = LazyLock<Option<Regex>>;
 /// anything written there, but only a name says that nothing else is.
 static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(r"\{\{[\w .\-\[\]]+\}\}").ok());
 
+/// How each part of a JWT that holds JSON opens. Inside a word the letters
+/// are a name's: `apiKeyJson`.
+static JWT_OPENS: Pattern = LazyLock::new(|| Regex::new(r"\beyJ").ok());
+
 /// The words before the value of an `Authorization`.
 static SCHEME: Pattern =
     LazyLock::new(|| Regex::new(r"(?i)^(?:\s*(?:basic|bearer|digest|token)\b[\s:]*)+").ok());
@@ -142,10 +146,10 @@ pub fn in_text(text: &str) -> bool {
 
 /// `text` with the path in each placeholder parted at its dots: three long
 /// names in a row, `{{sizing_response_v2.calculated_position.last_quantity}}`,
-/// have the shape of a key. A JWT, which opens with `eyJ`, stays whole.
+/// have the shape of a key. A JWT stays whole.
 fn paths_parted(text: &str) -> Cow<'_, str> {
     replaced(&PLACEHOLDER, text, |c| {
-        if c[0].contains("eyJ") {
+        if JWT_OPENS.as_ref().is_none_or(|p| p.is_match(&c[0])) {
             c[0].to_string()
         } else {
             c[0].replace('.', " ")

@@ -267,6 +267,8 @@ fn a_long_path_between_doubled_braces_is_a_name() {
         "position_sizing_response_v2.calculated_position.recommended_quantity",
         "nifty_breakout_quote_5min.underlying_quote.last_traded_price",
         "bankNiftyOptionChain.instrumentDetails2.lastTradedPriceValue",
+        // The letters a JWT opens with, inside a word.
+        "apiKeyJson_response_v2.calculated_position.recommended_quantity",
     ] {
         for data in [
             json!({"quantity": format!("{{{{{}}}}}", path)}),

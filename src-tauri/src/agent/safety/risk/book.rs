@@ -63,8 +63,8 @@ impl Moment {
     ///
     /// A stamp ahead of the clock says the clock was set back. It counts only
     /// inside the window, or it would hold the order back for as long as the
-    /// clock went back; set back while this order waited, it counts for this
-    /// one order.
+    /// clock went back. Set back past this order's approval, it counts for
+    /// this one order. A smaller step back looks like one before the approval.
     fn repeats(&self, stamp: DateTime<Utc>, window: i64) -> Option<f64> {
         let window = window as f64;
         let age = seconds_between(stamp, self.now);
