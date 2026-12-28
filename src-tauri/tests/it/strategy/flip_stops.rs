@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 mod close_leg;
 mod late_fills;
+mod refused_entry_change;
 mod repeated_alert;
 mod trail_to_entry;
 

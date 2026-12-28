@@ -15,6 +15,7 @@ use openalgo_desktop_lib::strategy::engine::FillOpts;
 use serde_json::{json, Value};
 use support::*;
 
+mod book_told;
 mod broker_binding;
 mod concurrency;
 mod daily_loss;
@@ -28,6 +29,7 @@ mod quit;
 mod refused_changes;
 mod request_end;
 mod risk_vectors;
+mod still_held;
 mod strategy_book;
 mod strategy_module_api;
 mod strategy_module_broadcast;

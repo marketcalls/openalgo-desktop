@@ -194,3 +194,129 @@ fn the_book_hears_every_event_it_acts_on() {
         assert!(topics.contains(&event.topic()), "{:?}", event.topic());
     }
 }
+
+/// What the broker says of an order for 100: its status, what has filled so
+/// far and the average price of that (0: not said).
+fn said(mode: Mode, orderid: &str, action: &str, status: &str, filled: i64, average: f64) -> Event {
+    Event::OrderUpdate(OrderUpdate {
+        mode: mode.as_str().into(),
+        orderid: orderid.into(),
+        action: action.into(),
+        order_status: status.into(),
+        quantity: 100,
+        filled_quantity: filled,
+        average_price: average,
+        ..Default::default()
+    })
+}
+
+fn orb(quantity: f64, price: f64) -> Vec<(String, String, f64, f64)> {
+    vec![("ORB".into(), "CNC".into(), quantity, price)]
+}
+
+/// An order that ended after part of it filled holds that part. The book
+/// counted only "complete" and "partial", so it said that nothing was held.
+#[test]
+fn an_order_cut_short_is_booked_with_what_it_filled() {
+    for mode in MODES {
+        for ended in ["cancelled", "canceled", "Rejected"] {
+            let (subscriber, kit) = heard();
+            let hear = |event: Event| subscriber.handle_sync(&event).unwrap();
+            hear(placed(mode, "1", "ORB"));
+            hear(said(mode, "1", "BUY", ended, 40, 100.0));
+            let what = format!("{mode:?} {ended}");
+            assert_eq!(legs(&kit, mode), orb(40.0, 100.0), "{what}");
+            // Told again, and told after a restart.
+            hear(said(mode, "1", "BUY", ended, 40, 100.0));
+            let again = StrategyBook::new(kit.db.clone(), kit.clock.clone(), (3, 0));
+            StrategyBookSubscriber::new(Arc::new(again))
+                .handle_sync(&said(mode, "1", "BUY", ended, 40, 100.0))
+                .unwrap();
+            assert_eq!(legs(&kit, mode), orb(40.0, 100.0), "{what}, told again");
+            // It filled after all: only what is new is added.
+            hear(said(mode, "1", "BUY", "complete", 100, 103.0));
+            assert_eq!(
+                legs(&kit, mode),
+                orb(100.0, 103.0),
+                "{what}, then all of it"
+            );
+        }
+    }
+}
+
+/// Many brokers say "open" of an order that has filled in part.
+#[test]
+fn an_open_order_is_booked_as_it_fills_and_each_part_once() {
+    for mode in MODES {
+        let (subscriber, kit) = heard();
+        let hear = |event: Event| subscriber.handle_sync(&event).unwrap();
+        hear(placed(mode, "1", "ORB"));
+        for status in ["open", "trigger pending", "pending"] {
+            hear(said(mode, "1", "BUY", status, 0, 0.0));
+            assert!(legs(&kit, mode).is_empty(), "{mode:?} {status}");
+        }
+        hear(said(mode, "1", "BUY", "open", 25, 100.0));
+        assert_eq!(legs(&kit, mode), orb(25.0, 100.0), "{mode:?}");
+        hear(said(mode, "1", "BUY", "partially filled", 40, 100.0));
+        // An older word, late.
+        hear(said(mode, "1", "BUY", "open", 25, 100.0));
+        assert_eq!(legs(&kit, mode), orb(40.0, 100.0), "{mode:?}");
+        hear(said(mode, "1", "BUY", "complete", 100, 100.0));
+        assert_eq!(legs(&kit, mode), orb(100.0, 100.0), "{mode:?}");
+    }
+}
+
+/// While the order works, a fill without a price waits for the word that has
+/// one: booked at zero it would read as all profit.
+#[test]
+fn a_part_filled_order_without_a_price_waits_for_one() {
+    let (subscriber, kit) = heard();
+    let hear = |event: Event| subscriber.handle_sync(&event).unwrap();
+    hear(placed(Mode::Live, "1", "ORB"));
+    hear(said(Mode::Live, "1", "BUY", "open", 25, 0.0));
+    assert!(legs(&kit, Mode::Live).is_empty());
+    hear(said(Mode::Live, "1", "BUY", "open", 25, 100.0));
+    assert_eq!(legs(&kit, Mode::Live), orb(25.0, 100.0));
+}
+
+/// The quantity ordered is never taken for the quantity filled, except of an
+/// order that the broker calls complete.
+#[test]
+fn an_order_that_ended_unfilled_books_nothing() {
+    for ended in ["cancelled", "rejected", "open"] {
+        let (subscriber, kit) = heard();
+        subscriber
+            .handle_sync(&placed(Mode::Live, "1", "ORB"))
+            .unwrap();
+        subscriber
+            .handle_sync(&said(Mode::Live, "1", "BUY", ended, 0, 0.0))
+            .unwrap();
+        assert!(legs(&kit, Mode::Live).is_empty(), "{ended}");
+    }
+}
+
+/// A close of the whole position that was cancelled after 40 of its 100
+/// leaves the strategy with 60.
+#[test]
+fn a_close_cut_short_ends_the_part_it_filled() {
+    for mode in MODES {
+        let (subscriber, kit) = heard();
+        let hear = |event: Event| subscriber.handle_sync(&event).unwrap();
+        hear(placed(mode, "1", "ORB"));
+        hear(said(mode, "1", "BUY", "complete", 100, 100.0));
+        hear(Event::PositionClosing {
+            mode,
+            symbol: "SBIN".into(),
+            exchange: "NSE".into(),
+            product: "CNC".into(),
+            orders: vec![ClosingOrder {
+                orderid: "2".into(),
+                quantity: 100.0,
+            }],
+        });
+        for _ in 0..2 {
+            hear(said(mode, "2", "SELL", "cancelled", 40, 110.0));
+            assert_eq!(legs(&kit, mode), orb(60.0, 100.0), "{mode:?}");
+        }
+    }
+}

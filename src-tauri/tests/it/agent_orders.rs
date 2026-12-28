@@ -1191,3 +1191,124 @@ async fn semi_auto_queues_the_checked_smart_order() {
     );
     h.shutdown().await;
 }
+
+/// The strategies' shares of the Live SBIN position, by the strategy book.
+fn shares(h: &H) -> Vec<(String, f64)> {
+    let (legs, _) = h.ctx.strategy.book.counted_legs(LIVE, None).unwrap();
+    legs.into_iter()
+        .filter(|leg| leg.quantity != 0.0)
+        .map(|leg| (leg.strategy, leg.quantity))
+        .collect()
+}
+
+const LIVE: openalgo_desktop_lib::strategy::RunMode = openalgo_desktop_lib::strategy::RunMode::Live;
+
+/// The broker reports an order for 50 SBIN as filled.
+fn filled(h: &H, orderid: &str, action: &str) {
+    let fill = openalgo_desktop_lib::strategy::book::BookFill {
+        orderid,
+        mode: LIVE,
+        filled_quantity: 50.0,
+        average_price: 100.0,
+        action,
+        completes_order: true,
+    };
+    h.ctx.strategy.book.apply_fill(&fill).unwrap();
+}
+
+/// A workflow called RSI holds 50 SBIN, and so does the account.
+fn held_by_a_workflow(h: &H) {
+    held(h, 50);
+    let order = openalgo_desktop_lib::strategy::book::BookOrder {
+        orderid: "W1",
+        mode: LIVE,
+        user_id: "trader",
+        strategy: "RSI",
+        symbol: "SBIN",
+        exchange: "NSE",
+        product: "MIS",
+    };
+    h.ctx.strategy.book.record_order(&order).unwrap();
+    filled(h, "W1", "BUY");
+    assert_eq!(shares(h), [("RSI".to_string(), 50.0)]);
+}
+
+/// The shares once the book has heard whose order `MOCK-1` is, and its fill.
+async fn shares_after_the_exit(h: &H) -> Vec<(String, f64)> {
+    filled(h, "MOCK-1", "SELL");
+    for _ in 0..200 {
+        let unheard = h.ctx.strategy.book.pending_fill_count().unwrap();
+        if unheard == 0 {
+            return shares(h);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the book never heard of the exit");
+}
+
+fn close_sbin() -> Value {
+    json!({"symbol": "SBIN", "exchange": "NSE", "product": "MIS"})
+}
+
+/// A close by the Agent ends what a workflow held, as Close on the Positions
+/// page does. It was booked as a trade of the Agent's own beside it, so the
+/// workflow's Strategy P&L went on holding 50 and its exit sold them again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_position_the_agent_closes_ends_the_workflows_share() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    held_by_a_workflow(&h);
+    let out = call(&run(&h, "close"), "close_position", close_sbin()).await;
+    assert_eq!(out["ok"], true, "{}", out);
+    assert_eq!(sent_quantities(&h), [("SELL".to_string(), 50)]);
+    let left = shares_after_the_exit(&h).await;
+    assert!(left.is_empty(), "{:?}", left);
+    h.shutdown().await;
+}
+
+/// In Semi-Auto the close waits in the Action Center and is still a close
+/// when the trader approves it there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_close_approved_in_the_action_center_ends_the_share_too() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    ApiKeyService::set_order_mode(&h.ctx, "semi_auto").unwrap();
+    held_by_a_workflow(&h);
+    let out = call(&run(&h, "close"), "close_position", close_sbin()).await;
+    let id = out["response"]["pending_order_id"].as_i64().unwrap();
+    assert_eq!(placed(&h), 0, "it waits");
+    let done =
+        openalgo_desktop_lib::services::action_center_service::approve(&h.ctx, id, "trader").await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(sent_quantities(&h), [("SELL".to_string(), 50)]);
+    let left = shares_after_the_exit(&h).await;
+    assert!(left.is_empty(), "{:?}", left);
+    h.shutdown().await;
+}
+
+/// An API client's smart order to size 0 stays a trade of the strategy it
+/// names, as on the web, and a client cannot ask for more: the field that
+/// marks a queued close is refused like any other unknown one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clients_smart_order_to_zero_stays_its_own_trade() {
+    let h = H::new().await;
+    h.analyze(false);
+    held_by_a_workflow(&h);
+    let mut order = h.with_key(json!({
+        "strategy": "TV", "symbol": "SBIN", "exchange": "NSE", "action": "SELL",
+        "product": "MIS", "pricetype": "MARKET", "quantity": 0, "position_size": 0,
+    }));
+    order["closes_position"] = json!(true);
+    let (s, v) = h.post("/api/v1/placesmartorder", order.clone()).await;
+    assert_eq!(s.as_u16(), 400, "{}", v);
+    assert_eq!(placed(&h), 0);
+    order.as_object_mut().unwrap().remove("closes_position");
+    let (s, v) = h.post("/api/v1/placesmartorder", order).await;
+    assert_eq!(s.as_u16(), 200, "{}", v);
+    let after = shares_after_the_exit(&h).await;
+    let both = [("RSI".to_string(), 50.0), ("TV".to_string(), -50.0)];
+    assert_eq!(after, both);
+    h.shutdown().await;
+}

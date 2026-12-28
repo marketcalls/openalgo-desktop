@@ -8,7 +8,7 @@ use openalgo_desktop_lib::strategy::state::LegState;
 
 /// Both ways to hold the leg: 10 asked for at 1000, the stop 20 away.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Side {
+pub(super) enum Side {
     Long,
     Short,
 }
@@ -49,7 +49,7 @@ impl Side {
 impl Flip {
     /// The run's first alert is out and the broker has filled 4 of its 10 at
     /// 1000. The rest works on.
-    async fn part_filled(side: Side) -> Flip {
+    pub(super) async fn part_filled(side: Side) -> Flip {
         Self::part_filled_with(side, json!([signal_leg(1, "RELIANCE", "both")])).await
     }
 
