@@ -372,7 +372,7 @@ impl Play {
 
     /// `RiskMonitor::raise`.
     fn hears(&mut self, alerts: impl IntoIterator<Item = Alert>) {
-        for (key, reason, _) in alerts {
+        for Alert { key, reason, .. } in alerts {
             if self.inner.alerted.insert(format!("{key}|{reason}")) {
                 self.told.push(self.secs);
                 self.note(|| format!("told: {reason}"));
@@ -542,8 +542,7 @@ impl Play {
             Flatness::Flat => 0,
             Flatness::Unknown => {
                 if known.is_none_or(ExitAttempt::ended) {
-                    let reason = "unknown_position".to_string();
-                    self.hears([(self.key.clone(), reason, String::new())]);
+                    self.hears([Alert::new(&self.key, "unknown_position", "")]);
                 }
                 return;
             }

@@ -50,8 +50,22 @@ const OF_AN_ORDER: &[&str] = &[
     "change",
 ];
 
-/// A leg's key, the reason an alert is raised once for, and its text.
-pub(super) type Alert = (String, String, String);
+/// Something the trader is to be told about the leg `key`, once per `reason`.
+pub(super) struct Alert {
+    pub(super) key: String,
+    pub(super) reason: String,
+    pub(super) text: String,
+}
+
+impl Alert {
+    pub(super) fn new(key: &str, reason: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            key: key.to_string(),
+            reason: reason.into(),
+            text: text.into(),
+        }
+    }
+}
 
 /// The notice about the leg `key` (`slkey`).
 pub(super) fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice {
@@ -196,7 +210,7 @@ impl Inner {
                 subject(key, SentBy::Stop), what, named(resting()), open
             )
         };
-        Some((key.to_string(), reason, message))
+        Some(Alert::new(key, reason, message))
     }
 
     /// The side of the position of a leg (1 long, -1 short): what its stop
@@ -248,7 +262,7 @@ impl Inner {
                 "Check the order book. Wait for the next message before you close anything yourself."
             }
         );
-        Some((key.to_string(), format!("page_late {}", akey), message))
+        Some(Alert::new(key, format!("page_late {}", akey), message))
     }
 
     /// What the trader is to be told of orders the broker has not answered for
@@ -257,7 +271,7 @@ impl Inner {
         let legs = || self.attempts.iter();
         let of_the_page = legs()
             .filter_map(|(key, e)| self.page_order_late(key, &e.attempt, now))
-            .filter(|(key, reason, _)| !self.raised(key, reason));
+            .filter(|alert| !self.raised(&alert.key, &alert.reason));
         let exits = legs().filter_map(|(key, e)| self.exit_late(key, &e.attempt, now));
         of_the_page.chain(exits).collect()
     }
@@ -277,7 +291,7 @@ impl Inner {
             "{}: no answer from {} yet for {} {} of this exit. Check the order book. Wait for the next message before you close anything yourself.",
             subject(key, first.by), taker(key), n, if n == 1 { "order" } else { "orders" }
         );
-        Some((key.to_string(), "no_answer".to_string(), message))
+        Some(Alert::new(key, "no_answer", message))
     }
 
     /// The order the stop of a leg waits for (`RiskMonitor::waits_for`).
@@ -309,7 +323,7 @@ impl Inner {
             "{}: the stop was reached, but {} has not confirmed {}, so that quantity is not sent again.{} {}",
             subject(key, SentBy::Stop), taker(key), order_words(c), self.of_the_rest(key, self.held_side(key, a)), next
         );
-        Some((key.to_string(), format!("page_hit {}", akey), message))
+        Some(Alert::new(key, format!("page_hit {}", akey), message))
     }
 }
 
@@ -372,7 +386,7 @@ pub(super) fn waiting_part(
         subject(key, SentBy::Stop),
         what
     );
-    Some((key.to_string(), format!("added {}", a.id), message))
+    Some(Alert::new(key, format!("added {}", a.id), message))
 }
 
 impl RiskMonitor {
@@ -406,8 +420,8 @@ impl RiskMonitor {
 
     /// Raise each of these alerts, unless it was raised before.
     pub(super) fn raise(&self, alerts: impl IntoIterator<Item = Alert>) {
-        for (key, reason, message) in alerts {
-            self.alert_once(&key, &reason, message);
+        for alert in alerts {
+            self.alert_once(&alert.key, &alert.reason, alert.text);
         }
     }
 
@@ -628,7 +642,7 @@ impl RiskMonitor {
                 subject(key, SentBy::Stop), order.qty
             ),
         };
-        Some((key.to_string(), reason, message))
+        Some(Alert::new(key, reason, message))
     }
 
     /// Say it of every stop at once (after a stop was saved).

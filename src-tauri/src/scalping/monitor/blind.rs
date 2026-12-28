@@ -196,7 +196,7 @@ impl Inner {
             subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
         );
         let reason = resting_reason(&e.attempt, side, first);
-        Some((key.to_string(), reason, message))
+        Some(Alert::new(key, reason, message))
     }
 }
 

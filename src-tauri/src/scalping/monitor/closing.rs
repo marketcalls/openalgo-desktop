@@ -186,8 +186,8 @@ impl Inner {
             "Scalping stop for {} {}: the stop was reached, but the broker has not confirmed your Close of {}, so that quantity is not sent again.{} Check the order book at the broker. If the Close is not there, mark it as not placed on the Health page and the stop protects all of the position again.",
             sl.symbol, sl.exchange, close.qty, self.of_the_rest(key, protected_side(sl))
         );
-        Some((
-            key.to_string(),
+        Some(Alert::new(
+            key,
             format!("close_unconfirmed {}", a.id),
             message,
         ))
