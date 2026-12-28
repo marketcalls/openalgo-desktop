@@ -46,10 +46,10 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-18 | `src-tauri/src/services/pnl_capital.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-19 | `src/lib/utils.ts` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-20 | `src/hooks/useRequestGeneration.ts` | [account](../bdd/account.feature), [gtt_orders](../bdd/gtt_orders.feature) | 3 of 3 |
-| FR-ACC-21 | `src-tauri/src/services/position_strategies_service.rs` | [account](../bdd/account.feature) | 2 of 2 |
+| FR-ACC-21 | `src-tauri/src/services/position_strategies_service.rs` | [account](../bdd/account.feature) | 4 of 4 |
 | FR-ACC-22 | `src/components/books-a/useCloseQuestion.ts` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
-| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 2 of 2 |
+| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 3 of 3 |
 | FR-ACC-25 | `src-tauri/src/strategy/book/undecided.rs` | [account](../bdd/account.feature) | 1 of 1 |
 
 ## [The Agent, the chart Assistant and MCP](agent-and-mcp.md)

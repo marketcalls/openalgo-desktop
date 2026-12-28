@@ -37,9 +37,10 @@ A web range is written as git reads it: `a..b` is every web commit after
 | 2026-10-27 | `f3e7de829..79fe4cf18` | 1.0.3 | message of desktop commit `3b8aeef6` |
 | not recorded | up to `f3e7de829` | not recorded | not recorded |
 
-Carried ahead of its merge, for 1.0.16: positions by strategy (openalgo#2972 at
-`7ac002ca3`), see [sync-2026-12-27-positions.md](sync-2026-12-27-positions.md).
-Compare it with the merged version when the line above passes it.
+Carried on its own, for 1.0.16: positions by strategy (openalgo#2972, merged on
+28 December as `522b777f5`), see
+[sync-2026-12-27-positions.md](sync-2026-12-27-positions.md). Pass over that
+commit when the line above reaches it.
 
 1.0.7 carried no new web range: its WebSocket parity work was checked
 against the web at `a1b9e3250`.

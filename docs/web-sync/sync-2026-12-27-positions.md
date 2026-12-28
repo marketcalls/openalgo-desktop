@@ -1,32 +1,23 @@
 # OpenAlgo web pull request 2972: positions by strategy (1.0.16)
 
-Ported from the open pull request marketcalls/openalgo#2972 at `7ac002ca3`,
-plus its one later commit `a94bf1f8a` (page lint and test setup only, no
-figure and no rule changed), on top of web `08a402652`. **The pull request is
-not merged.** Compare its final version with ours before the release round;
-the line in [README.md](README.md) stays where it is, and the next sync finds
-the merged commits after it as usual.
+Ported on 27 December from the open pull request marketcalls/openalgo#2972 at
+`7ac002ca3`, on top of web `08a402652`, and brought to its merged form on
+28 December: **merged on the web as `522b777f5`** (28 December, 14:19 IST, one
+squashed commit). The end state here was compared with that commit, not with
+the branch. The line in [README.md](README.md) stays where it is; the next sync
+passes over `522b777f5`.
 
-## Newer on the web, not carried yet
-
-On 28 December the pull request went on to `4126f19f4` (13:25 IST) and was
-still being changed. These six commits are to be carried before the release
-round, once they have settled:
+What the pull request gained after `7ac002ca3`, all carried:
 
 | Web commit | What it changes |
 | --- | --- |
-| `ae2335528` | An order from Charts, Scalping, Option Chain, Holdings, GTT, Calendar Arbitrage or Positions goes by that page's name; "Manual" is only what no order of OpenAlgo explains, and an order without a strategy name is OpenAlgo's own. The order of a triggered sandbox GTT belongs to whoever placed the GTT |
+| `a94bf1f8a` | Page lint and test setup |
+| `ae2335528` | An order from Charts, Scalping, Option Chain, Holdings, GTT, Calendar Arbitrage or Positions goes by that page's name; Manual is only what no order of OpenAlgo explains, and an order without a strategy is OpenAlgo's own. The order of a triggered sandbox GTT belongs to whoever placed the GTT |
 | `a82873427` | OpenAlgo's own pages count as one holder |
-| `25c6cfd5d` | A share shows an average price and P&L only when they are known to be true, otherwise the reason |
+| `25c6cfd5d` | A share shows an average price and P&L only when they are known to be true |
 | `cfe43b119` | The pages' own average and P&L beside a strategy |
 | `7a87e59d9`, `4126f19f4` | Two strategies of one name on one contract carry their ids, so Close asks |
-
-They change `position_strategies_service.py`, `strategy_book_db.py` (filled
-orders of the pages, closed legs), the subscriber, `sandbox/gtt_manager.py`,
-`lib/positionStrategies.ts`, `usePositionRows.ts` and the Positions page. The
-recorded histories have to be made again then, because the answer gains
-`newest`, `alone` and `own_figures`. No rule for a Close or for Live and
-Sandbox changes.
+| `4a38381c1` | The time limit of one of its tests |
 
 ## What came over
 
@@ -34,15 +25,20 @@ Sandbox changes.
 | --- | --- |
 | Positions page: Strategy column, group, filter, shares, the question before Close, the question about old records (`frontend/src/pages/Positions.tsx`, `components/books-a`, `lib/positionStrategies.ts`) | The same files under `src/` |
 | `GET /positions/strategies`, `POST /positions/strategies/undecided`, `mode` on `/close_position` and `/close_all_positions` (`blueprints/orders.py`) | `src-tauri/src/server/routes/orders.rs`, `services/ui_order_service.rs` |
-| `services/position_strategies_service.py` | `src-tauri/src/services/position_strategies_service.rs` and its folder |
+| `services/position_strategies_service.py` | `src-tauri/src/services/position_strategies_service.rs` and its folder: `settle.rs` (the order book), `pages.rs` (what OpenAlgo's pages hold), `names.rs` |
+| `gtt.triggered` says whose order it placed (`sandbox/gtt_manager.py`) | `events::TriggeredOrder`, `sandbox/gtt/trigger.rs` |
+| `mode` in each placed row of a split options order (`services/place_options_order_service.py`, `services/options_multiorder_service.py`, `75db433a2`) | `services/options_order_service.rs`, `place_split` |
 | `database/strategy_book_db.py`, `strategy_book_migration.py`, `strategy_book_undecided.py`, `subscribers/strategy_book_subscriber.py` | `src-tauri/src/strategy/book/` |
 | `upgrade/migrate_strategy_book_modes.py` | Migration `111_strategy_book_modes`, and `strategy/book/sorting.rs` once after the start |
 | Strategy P&L node: one mode, `mode` and `undecided_legs` in its answer | `src-tauri/src/flow/nodes/books.rs` |
 | A sandbox reset clears the sandbox book; an order update that carries one fill only | `sandbox/`, `events/mod.rs` |
 | `services/openscript_books.py` | Nothing to do: a run's totals here come from the run's own fills, which are of one mode |
 
-The API under `/api/v1` and the WebSocket did not change here. On the web one
-answer gains a field, see below.
+**One answer under `/api/v1` changed**, exactly as on the web: in a split
+`optionsorder`, and in the `split_results` of `optionsmultiorder`, each row of
+an order that was placed says the `mode` it was sent in, `analyze` or `live`.
+The fixture `optionsorder/atm_ce_buy_with_splitsize` was edited by hand for it
+(`tests/fixtures/web/INDEX.md`). The WebSocket did not change.
 
 ## The faults the desktop had too
 
@@ -57,11 +53,13 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 
 ## The figures are the web's
 
-- Every call that the web's own tests make on the strategy book, 258
+- Every call that the web's own tests make on the strategy book, 313
   histories with the answers the web gave, is replayed on ours, and so are 40
-  random order histories (`src-tauri/tests/fixtures/strategy_book/`).
-- The Strategy P&L goldens were recorded again from the web's node at
-  `7ac002ca3`.
+  random order histories and 1,200 throws of the web's dice test for the pages'
+  newest orders (`src-tauri/tests/fixtures/strategy_book/`). All were recorded
+  on 28 December from the web at `522b777f5`.
+- The Strategy P&L goldens were recorded from the web's node at `7ac002ca3`; the
+  node did not change after it.
 - Not replayed: a second user (a desktop has one trader) and the Python
   strategies' rows.
 
@@ -80,8 +78,11 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
   the sandbox. The web squares off the whole account in Live and names no
   order, so its book keeps those legs.
 - **Close All in Live names no orders**, because the brokers' answers do not,
-  so it ends no leg by itself, as on the web. The position then shows as not
-  confirmed.
+  so it ends no leg by itself, as on the web. An intraday leg ends with the
+  day; any other stays with its strategy. The position is then closed at the
+  broker, and the page goes on showing the strategy's name beside it, not "Not
+  confirmed". A workflow that sells what it holds could sell it again, so both
+  guides tell the trader to stop or check such workflows.
 - **The mode is read once** and passed down to the order, where the web pins
   the sandbox for the length of the call.
 - **Old records are sorted in the background after the first start**, not by
@@ -91,18 +92,25 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 - **The question about old records covers closed ones** with a profit or loss
   too. The web has a command in its upgrade folder for those, and names it in
   the log line of Strategy P&L; here the line names the Positions page.
-- **Crypto brokers** send the desktop no order updates, so their fills are
-  settled from the order book when the page or a workflow asks.
+- **Brokers without order updates** (Delta Exchange, CoinDCX and thirteen
+  others, the same as on the web: `docs/port/feed-parity-matrix.md`). Only the
+  Positions page asks the order book what became of their orders. A workflow
+  never does: in Live its Strategy P&L counts no fill of theirs, so an exit built
+  on it does not fire. As on the web; the guides say so.
+- **A closed leg that is still asked about counts as a holder.** The question
+  about old records covers closed ones here (above), so a page or a strategy
+  beside one is not taken to have had the position alone, and its share does not
+  borrow the broker's figures. The web leaves such a leg out of its answer.
+- **A triggered GTT announces its order as one value.** The web sends the
+  order's strategy and product as fields of `gtt.triggered`; here they are one
+  value, `TriggeredOrder`, present only when the sandbox placed an order. What
+  the page and the alerts receive did not change.
+- **Agent routines** have no name of their own here; they come with the Agent.
 - **The page keeps the rows last read** when a refresh fails, with a note, and
   only the latest request counts, as on the desktop's other book pages. The
   messages for orders still resting behind a stop stay.
 - **The chart's own Close** sends no mode, on the web too. It acts in the mode
   OpenAlgo is in, which the chart shows.
-- **Not carried: `mode` in each row of a split options order.** The web adds it
-  to the `/api/v1/optionsorder` answer (its documentation does not say so),
-  because it reads the mode again for every part. The desktop reads it once
-  for the whole order. When the pull request is merged and the fixture
-  `optionsorder/atm_ce_buy_with_splitsize` is recorded again, add the field.
 - A desktop has one trader, so the web's filter by owner is left out.
 
 ## For OpenAlgo web
@@ -114,8 +122,8 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
 
 ## The web's checks
 
-At `7ac002ca3` twelve checks failed; the logs of seven of them were read, one
-or more of each kind. None shows a fault in the code carried: seven tests of
+Before the merge, at `7ac002ca3`, twelve checks failed; the logs of seven of
+them were read, one or more of each kind. None shows a fault in the code carried: seven tests of
 `test_broker_keys.py` could not import a stubbed module, one sandbox charges
 test ran without the book's tables (they always exist here), one test guards
 the web's own list of test files, and the lint job asked for `<output>` in two

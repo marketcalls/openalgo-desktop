@@ -1708,12 +1708,24 @@ All** or its own square-off, ends every strategy's leg in that contract at the
 price the closing order filled at. If it fills only in part, that part is booked
 when one strategy held the position, and nothing when several did. **Close All**
 in Live ends no leg, because the broker names no order for it: an MIS leg then
-ends with the day, any other stays open here until the strategy sells it.
+ends with the day, any other stays open here until the strategy sells it. The
+same holds for a **Close Positions** node without a symbol. After Close All in
+Live, stop or check workflows that sell what they hold: a delivery or NRML
+position still counts as held there, and their exit could sell it again.
 **Desktop:** a **Close Positions** node that names a symbol, whichever workflow
 runs it, ends the legs like **Close** does.
 
 The book is fed from orders placed **through OpenAlgo carrying a strategy
 tag**; a position opened by hand in the broker terminal is invisible to it.
+
+**In Live it counts a trade only once the broker has told OpenAlgo that it
+filled.** 5 Paisa (XTS), CoinDCX, CompositEdge, Delta Exchange, Dhan (Sandbox),
+Firstock, HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL Capital), JainamXts,
+mStock, Paytm Money, Rupeezy and Wisdom Capital send no order updates. With them
+the node reads nothing held and no P&L in Live, and an exit built on it does not
+fire. Use **Open Position** or **Position Book** there, which show the account's
+whole position. Sandbox counts every trade, with any broker.
+
 `unpriced_legs` counts open legs with no live price, which are excluded from
 `unrealized` - a non-zero value means `total` is understated. If the position
 book or the strategy book cannot be read, the node returns `status: "error"`

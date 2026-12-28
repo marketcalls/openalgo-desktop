@@ -423,6 +423,16 @@ The run history keeps the newest 500 runs of each workflow, up to 30 days.
   (a `strategyTag` on the node, set in the JSON, overrides it), which is what
   **Strategy P&L** reads. An imported workflow's name ends in `(imported)`:
   rename it if the tag matters to you.
+- **Strategy P&L in Live** counts a trade once your broker has told OpenAlgo
+  that it filled. 5 Paisa (XTS), CoinDCX, CompositEdge, Delta Exchange, Dhan
+  (Sandbox), Firstock, HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL
+  Capital), JainamXts, mStock, Paytm Money, Rupeezy and Wisdom Capital do not
+  tell it: there the node reads nothing held in Live, and an exit built on it
+  does not fire. Use **Open Position** or **Position Book** instead, which show
+  the account's whole position. In Sandbox it counts every trade.
+- **After Close All in Live, or a Close Positions node without a symbol, stop or
+  check workflows that sell what they hold.** A delivery or NRML position still
+  counts as held in Strategy P&L, and their exit could sell it again.
 - The order alerts (Telegram, WhatsApp, toasts) fire for Flow orders like any
   other.
 

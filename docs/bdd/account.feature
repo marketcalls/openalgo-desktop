@@ -300,10 +300,30 @@ Feature: Books, funds, margin and P&L
   @FR-ACC-21
   Scenario: A position shared by a strategy and the trader
     Given the strategy "EMA Cross" bought 100 SBIN
-    And the trader bought 50 SBIN by hand in the same product
+    And the trader bought 50 SBIN from Charts in the same product
     When the trader opens Positions
-    Then SBIN is one row of 150 with the tag "EMA Cross + Manual"
+    Then SBIN is one row of 150 with the tag "EMA Cross + Charts"
     And grouped by strategy it is one row of 100 and one of 50
+
+  # Source: src-tauri/src/services/position_strategies_service/pages.rs
+  # Test: src-tauri/src/services/position_strategies_service/tests/pages.rs "the_newest_orders_name_the_pages_that_bought_what_is_held_or_nobody"
+  # Test: src-tauri/src/server/tests/position_strategies/pages.rs "an_order_from_one_of_openalgos_pages_is_named_after_the_page"
+  @FR-ACC-21
+  Scenario: The trader buys from one page and sells from another
+    Given the trader bought 100 SBIN from Charts
+    When the trader sells 40 of them from Scalping
+    Then Positions shows 60 SBIN under "Charts"
+    And Close on it is sent at once, because the trader is its only holder
+
+  # Source: src-tauri/src/services/position_strategies_service/pages.rs
+  # Test: src-tauri/src/server/tests/position_strategies/pages.rs "what_the_pages_closed_on_an_earlier_day_is_not_in_todays_answer"
+  # Test: src/components/books-a/earlierDayProfit.test.ts "is not shown beside what a strategy bought today"
+  @FR-ACC-21
+  Scenario: A profit of an earlier day is not shown as today's
+    Given the trader closed a NIFTY future yesterday with a profit of 750
+    When a strategy buys the same contract today and the trader groups by strategy
+    Then only the strategy's row is there, with its own P&L
+    And the 750 is in no row and in no total
 
   # Source: src-tauri/src/services/position_strategies_service.rs
   # Test: src-tauri/src/server/tests/position_strategies.rs "a_book_that_cannot_be_read_is_an_error_and_not_an_empty_answer"
@@ -313,7 +333,7 @@ Feature: Books, funds, margin and P&L
     When the trader opens Positions
     Then every position is there with its price and P&L, and "--" for its strategy
     And the page says that the strategies could not be read
-    But it never says that the trader placed them by hand
+    But it never says that no order of OpenAlgo explains them
 
   # Source: src/components/books-a/useCloseQuestion.ts
   # Test: src/pages/Positions.strategies.test.tsx "names the whole quantity and the holders before it closes anything"
@@ -355,6 +375,16 @@ Feature: Books, funds, margin and P&L
     When the trader presses Close on SBIN and it fills
     Then the workflow reads nothing held, and the profit at the price of the fill
     And its exit sells nothing a second time
+
+  # Source: src-tauri/src/strategy/book/subscriber.rs
+  # Test: src-tauri/src/server/tests/position_strategies/pages.rs "the_order_of_a_triggered_sandbox_gtt_belongs_to_who_placed_the_gtt"
+  # Test: src-tauri/src/strategy/book/subscriber/tests.rs "the_order_a_sandbox_gtt_placed_belongs_to_who_placed_the_gtt"
+  @FR-ACC-24
+  Scenario: A sandbox GTT triggers
+    Given the strategy "Dip buyer" placed a GTT to buy 10 SBIN in the sandbox
+    When it triggers and its order fills
+    Then Positions shows the 10 SBIN under "Dip buyer"
+    And its Strategy P&L counts them
 
   # Source: src-tauri/src/strategy/book/undecided.rs
   # Test: src-tauri/src/strategy/book/tests/upgrade.rs "an_undecided_leg_goes_on_in_each_mode_with_that_modes_trades"

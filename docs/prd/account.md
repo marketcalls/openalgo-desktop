@@ -48,10 +48,10 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 
 ### Positions by strategy
 
-- **FR-ACC-21** Positions names who holds each position, in Live and in the sandbox: a strategy, several with the quantity of each, or the trader by hand; it groups, filters and exports by strategy. What nobody is confirmed to hold is said to be so, and a figure that is not known is `--`, never a number. (`src-tauri/src/services/position_strategies_service.rs`)
+- **FR-ACC-21** Positions names who holds each position, in Live and in the sandbox: a strategy, the page of OpenAlgo the trader placed the order from, several with the quantity of each, or Manual for what no order of OpenAlgo explains; it groups, filters and exports by strategy. The pages count as one holder, the trader. What nobody is confirmed to hold is said to be so, and a share shows an average price and P&L only when they are known to be true, otherwise `--`: never a profit of an earlier day as today's. (`src-tauri/src/services/position_strategies_service.rs`)
 - **FR-ACC-22** Close ends the whole position at the broker, so it asks first when a strategy and another holder share it, naming the mode, the quantity and each share. It never waits when that is not known, and the question follows the position while it is open. (`src/components/books-a/useCloseQuestion.ts`)
 - **FR-ACC-23** Close and Close All act only in the mode whose positions are on the page. If OpenAlgo is in the other one by then, nothing is sent, the trader is told, and the page changes to it. (`src-tauri/src/services/ui_order_service.rs`)
-- **FR-ACC-24** What a strategy traded is counted in Live and in the sandbox apart, an intraday position ends with its day, and a Close ends it for every strategy that held it, at its fill price. (`src-tauri/src/strategy/book/mod.rs`)
+- **FR-ACC-24** What a strategy traded is counted in Live and in the sandbox apart, an intraday position ends with its day, and a Close ends it for every strategy that held it, at its fill price. The order of a triggered sandbox GTT counts for whoever placed the GTT. (`src-tauri/src/strategy/book/mod.rs`)
 - **FR-ACC-25** An update changes no figure a strategy reads: a position of an older version that cannot be told to be Live or sandbox counts in both, as before, until the trader says once which it was. (`src-tauri/src/strategy/book/undecided.rs`)
 
 ### P&L Tracker

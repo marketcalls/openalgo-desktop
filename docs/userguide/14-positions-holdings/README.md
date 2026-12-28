@@ -59,22 +59,26 @@ the refresh at 10:16:40 failed." Choose **Refresh** before you act on them.
 ### Positions by strategy
 
 Your broker keeps one position per contract. OpenAlgo splits it between your
-strategies from the orders each one sent, in Live and in Sandbox (analyzer
-mode) separately. The **Strategy** column shows:
+strategies, and its own pages you place orders from, by the orders each one
+sent, in Live and in Sandbox (analyzer mode) separately. The **Strategy** column
+shows:
 
 | Tag | Meaning |
 | --- | --- |
 | A strategy's name | That strategy holds the whole position |
-| Manual | You placed it by hand, in OpenAlgo or in the broker's own app |
-| EMA Cross + Manual | Two holders share it |
+| Charts, Scalping, Option Chain, Holdings, GTT, Calendar Arbitrage or Positions | You placed it from that page of OpenAlgo |
+| OpenAlgo | The order came through OpenAlgo without a strategy's name, for example from an API call that left it blank |
+| Manual | No order of OpenAlgo explains it: you traded in the broker's own app, or a GTT triggered at the broker |
+| EMA Cross + Charts | Two holders share it |
 | 3 holders | More than two share it |
-| Not confirmed | OpenAlgo cannot say whose this part is: a strategy's order has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
-| "Manual" (strategy) | A strategy that is itself called Manual |
+| Not confirmed | OpenAlgo cannot say whose this part is: an order it sent has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
+| "Charts" (strategy) | A strategy that is itself called Charts, or like another page, or Manual |
 | `--` | The strategies could not be read. The positions themselves are correct; press **Refresh** to try again |
 
-The name is the one the order carries: a workflow's name, the strategy name of
-an API order or a webhook, or an OpenScript run's script and interval. Orders
-from the scalping terminal count as Manual, because you press them yourself.
+A strategy's name is the one the order carries: a workflow's name, the strategy
+name of an API order or a webhook, or an OpenScript run's script and interval.
+Two strategies of the same name on one contract show their ids too. The order
+that a GTT sends in Sandbox when it triggers belongs to whoever placed the GTT.
 
 Point at a tag with a dotted line, move to it with the keyboard or tap it to
 see each share or the reason. Shares can point in opposite directions: 100
@@ -83,6 +87,16 @@ sell part of a strategy's quantity in the broker's own app, Manual shows a
 negative quantity. Two strategies can also cancel each other out: the broker
 then shows 0 and has nothing to close, while each strategy still shows its own
 share.
+
+The pages of OpenAlgo and Manual count as one holder: you. When you buy 100
+from Charts and sell 40 from Scalping, you hold 60, shown under Charts. When you
+sell all 100 from Scalping, the position is closed and reads Charts + Scalping,
+with the profit you made. Later orders count first: buy 100 from Scalping the
+next day, and the position reads Scalping. When you group by strategy and a
+strategy has or had a part too, your part shows the average price and P&L of
+your own orders. If you traded it from more than one page and held it overnight,
+it shows them only when the recorded orders add up to the broker's P&L, and
+`--` otherwise.
 
 In **Settings**, choose **Strategy** under Grouping to see the shares under
 each strategy, or pick names under Strategy to see only theirs. Each row is
@@ -111,8 +125,9 @@ closes the whole position at the broker: OpenAlgo sends a MARKET order for the
 open quantity, in that symbol, exchange and product. When more than one
 strategy holds it, or a strategy and you, OpenAlgo asks first and names the
 mode (Live or Sandbox), the whole quantity and each holder. In every other case
-it closes at once, also when the page cannot tell who holds the position. A
-message then says the position was closed, or why not.
+it closes at once, also when you placed it from several pages or the page cannot
+tell who holds the position. A message then says the position was closed, or why
+not.
 
 **All positions**: choose **Close All**, then confirm. It closes every open
 position of the account, whatever your filters show. The question names the
@@ -134,6 +149,10 @@ strategy that held the position, at the price it filled at, so the P&L a
 workflow reads for itself is right afterwards. **Close All** does so in Sandbox;
 in Live the broker does not say which orders it sent, so a strategy's intraday
 share ends with the day and any other stays until the strategy sells it.
+
+**After Close All in Live, stop or check workflows that sell what they hold.** A
+delivery or NRML position still counts as held there, and their exit could sell
+it again.
 
 **Stop orders stay.** Closing a position does not cancel the SL and SL-M
 orders you have on that symbol. One left behind can trigger later, when you
