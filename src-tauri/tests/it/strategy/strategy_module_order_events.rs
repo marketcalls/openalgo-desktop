@@ -256,3 +256,63 @@ async fn a_flips_refused_outgoing_exit_leaves_the_old_side_closable() {
     assert!(r.acted(), "{:?}", r);
     assert_eq!(t.gw.actions().last().unwrap(), "SELL");
 }
+
+/// A flip whose exit and new entry were both accepted and then refused
+/// leaves the old side held behind a leg that reads as rejected. The
+/// Strategy page offers Close leg there, so the server has to take it.
+#[tokio::test]
+async fn a_flip_refused_on_both_sides_leaves_the_old_side_to_close_leg() {
+    for refused_first in ["exit_signal", "entry"] {
+        let t = t();
+        let sid = t.make(signal_config(
+            json!([signal_leg(1, "RELIANCE", "both")]),
+            json!({}),
+        ));
+        t.m.handle_signal(&t.row(sid), "long_entry", Some(&json!(1)), None, None)
+            .await;
+        let run = t.row(sid).current_run_id.unwrap();
+        let long = t.orders(run).remove(0);
+        t.frame(
+            long.broker_order_id.as_deref().unwrap(),
+            "complete",
+            10,
+            1000.0,
+        )
+        .await;
+        t.m.handle_signal(&t.row(sid), "short_entry", Some(&json!(1)), None, None)
+            .await;
+        let mut flip = t.orders(run).split_off(1);
+        assert_eq!(flip.len(), 2);
+        flip.sort_by_key(|o| o.kind != refused_first);
+        for order in &flip {
+            t.frame(
+                order.broker_order_id.as_deref().unwrap(),
+                "rejected",
+                0,
+                0.0,
+            )
+            .await;
+        }
+        assert_eq!(t.leg(run, 1).status, "rejected");
+        assert_eq!(t.leg(run, 1).superseded.unwrap().qty, 10);
+
+        assert!(t.m.close_leg(run, 1, USER).await.ok);
+        let close = t.orders(run).pop().unwrap();
+        assert_eq!((close.action.as_str(), close.qty), ("SELL", 10));
+        assert_eq!(close.position_ref, long.position_ref);
+        // One close is enough: a second is refused while it is under way.
+        assert!(!t.m.close_leg(run, 1, USER).await.ok);
+        assert_eq!(t.orders(run).len(), 4);
+
+        t.frame(
+            close.broker_order_id.as_deref().unwrap(),
+            "complete",
+            10,
+            990.0,
+        )
+        .await;
+        let leg = t.leg(run, 1);
+        assert!(leg.superseded.is_none(), "the old side settled");
+        assert!((leg.realized_pnl + 100.0).abs() < 1e-9);
+    }
+}

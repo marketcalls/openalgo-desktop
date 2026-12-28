@@ -194,38 +194,44 @@ function LegPhoneRow({
 }
 
 /**
- * Where a run's orders leave one leg: the position its latest entry opened,
- * and only the exits placed for that position. A run can enter a leg again,
- * and an exit that ended cancelled or rejected closed nothing, so neither the
- * first entry nor any exit of the run says whether the leg is open now.
+ * Where a run's orders leave one leg. A run can enter a leg again, and a flip
+ * opens the new side while the old one is still being closed, so each entry
+ * is read with the exits placed for its own position. The leg is open while
+ * any of those positions is held: an exit that ended cancelled or rejected
+ * closed nothing, and a refused new entry leaves the old side as it was.
  */
 function legFromOrders(orders: Order[]) {
   // By id, the order they were placed in: one the socket brings is put first.
-  const entry = orders
-    .filter((order) => order.kind === 'entry')
-    .reduce<Order | undefined>(
-      (last, order) => (last && last.id > order.id ? last : order),
-      undefined
-    )
-  if (!entry) return { entry, status: 'configured', isExiting: false }
-
-  const neverFilled = entry.status === 'cancelled' && !entry.filled_qty
-  if (entry.status === 'rejected' || neverFilled) {
-    return { entry, status: 'rejected', isExiting: false }
+  const placed = [...orders].sort((a, b) => a.id - b.id)
+  const entries = placed.filter((order) => order.kind === 'entry')
+  const opened = entries.filter(
+    (order) => !['cancelled', 'rejected'].includes(order.status) || !!order.filled_qty
+  )
+  const closed = new Set<Order>()
+  const exiting = new Set<Order>()
+  for (const exit of placed.filter((order) => order.kind !== 'entry')) {
+    // The position it was placed for: the one it names, else the last one
+    // opened before it.
+    const position = opened
+      .filter((entry) =>
+        exit.position_ref && entry.position_ref
+          ? exit.position_ref === entry.position_ref
+          : exit.id > entry.id
+      )
+      .at(-1)
+    if (!position) continue
+    if (exit.status === 'complete') closed.add(position)
+    else if (!['cancelled', 'rejected'].includes(exit.status)) exiting.add(position)
   }
 
-  const exits = orders.filter(
-    (order) =>
-      order.kind !== 'entry' &&
-      (order.position_ref && entry.position_ref
-        ? order.position_ref === entry.position_ref
-        : order.id > entry.id)
-  )
-  const ended = ['complete', 'cancelled', 'rejected']
+  const held = opened.filter((entry) => !closed.has(entry))
+  const newest = entries.at(-1)
+  const ended = newest && opened.includes(newest) ? 'closed' : 'rejected'
   return {
-    entry,
-    status: exits.some((order) => order.status === 'complete') ? 'closed' : 'open',
-    isExiting: exits.some((order) => !ended.includes(order.status)),
+    entry: held.at(-1) ?? newest,
+    status: !newest ? 'configured' : held.length > 0 ? 'open' : ended,
+    // Close leg closes every position without an exit, so one is enough.
+    isExiting: held.length > 0 && held.every((entry) => exiting.has(entry)),
   }
 }
 
