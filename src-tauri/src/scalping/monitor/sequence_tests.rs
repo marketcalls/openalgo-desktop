@@ -1,0 +1,876 @@
+//! Every sequence of up to three orders of the trader on one contract, played
+//! through the functions that decide what is sent, what ends an order nobody
+//! sees, and what the trader is told. The broker of the test knows what is
+//! really held; its position book is 20 seconds behind. Two rules are checked
+//! after every step:
+//!
+//! * **never more sent than held**: a stop or a Close sends at most what is
+//!   held and not being sold already;
+//! * **protected or told**: when a position is held and its stop has been hit
+//!   for longer than the waits in docs/scalping.md, an exit was sent, or the
+//!   row says which order the stop waits for and the trader was told.
+//!
+//! What is played here is the monitor's state without its database, its tasks
+//! and its reads: `Play` does in memory what `RiskMonitor` does around these
+//! functions, and says which of its methods it stands for. The monitor itself,
+//! with everything else that can go wrong, is played at random in
+//! `tests/it/scalping/three_orders.rs`.
+
+use super::blind::by_trades;
+use super::closing::held;
+use super::placing::held_before;
+use super::reconcile::{past_following, settled, Settled};
+use super::record::LegExit;
+use super::telling::{waiting_part, Alert};
+use super::writes::trail;
+use super::*;
+use crate::scalping::store::ExitLeg;
+use crate::services::live_owner::LiveOwner;
+use crate::services::order_reconciler::Corroboration;
+use std::collections::BTreeMap;
+
+const OPT: &str = "NIFTY06OCT2622000CE";
+/// Half past ten on a trading day.
+const BEGIN: i64 = 1_798_434_000;
+/// Every order of the trader, of two lots.
+const ORDER: i64 = 130;
+/// Seconds between two passes of the order reconciler.
+const STEP: i64 = 10;
+/// Seconds between two orders.
+const GAP: i64 = 20;
+/// How far the position book is behind the broker.
+const BEHIND: i64 = 20;
+/// How long a play goes on after its last order.
+const TAIL: i64 = 130;
+/// The longest a hit stop may send nothing without a word on the row: the half
+/// minute the position book has to catch up with the last order, then the
+/// longest pause between two tries, and the passes in between.
+const SAID: i64 = 60;
+
+/// What becomes of an order at the broker.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fate {
+    Fills,
+    /// For as long as the play goes on.
+    Rests,
+    /// One lot fills, then the rest is cancelled.
+    Half,
+    /// Accepted, and rejected a moment later.
+    Rejected,
+    /// It fills, and its answer is lost on the way back.
+    LostAnswer,
+    /// The first exit of a stop.
+    FillsLate,
+}
+
+const FATES: [Fate; 5] = [
+    Fate::Fills,
+    Fate::Rests,
+    Fate::Half,
+    Fate::Rejected,
+    Fate::LostAnswer,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Event {
+    Buy(Fate),
+    Sell(Fate),
+    Close(Fate),
+    /// The price is beyond the stop from here on.
+    Beyond,
+}
+
+/// Which books can be read.
+#[derive(Debug, Clone, Copy)]
+struct World {
+    /// Seconds for which the order book cannot be read.
+    dark_for: i64,
+    trade_book: bool,
+    /// The position book answers in time for the first order of the page:
+    /// otherwise what was held before it is not known.
+    known: bool,
+}
+
+/// How a rule was broken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Wrong {
+    Oversold,
+    StopGone,
+    RowSilent,
+    NobodyTold,
+}
+
+/// An order at the broker.
+struct AtBroker {
+    buys: bool,
+    quantity: i64,
+    filled: i64,
+    status: &'static str,
+    fate: Fate,
+    at: i64,
+}
+
+#[derive(Default)]
+struct Broker {
+    net: i64,
+    orders: Vec<AtBroker>,
+    /// Every position there was, and since when.
+    was: Vec<(i64, i64)>,
+}
+
+impl Broker {
+    /// The broker takes an order; its number is its place.
+    fn takes(&mut self, secs: i64, buys: bool, quantity: i64, fate: Fate) -> usize {
+        self.orders.push(AtBroker {
+            buys,
+            quantity,
+            filled: 0,
+            status: "open",
+            fate,
+            at: secs,
+        });
+        let i = self.orders.len() - 1;
+        if matches!(fate, Fate::Fills | Fate::LostAnswer) {
+            self.fills(secs, i, quantity);
+        }
+        i
+    }
+
+    fn fills(&mut self, secs: i64, i: usize, quantity: i64) {
+        let o = &mut self.orders[i];
+        o.filled += quantity;
+        if o.filled == o.quantity {
+            o.status = "complete";
+        }
+        self.net += if o.buys { quantity } else { -quantity };
+        self.was.push((secs, self.net));
+    }
+
+    fn moves_on(&mut self, secs: i64) {
+        for i in 0..self.orders.len() {
+            let o = &mut self.orders[i];
+            let age = secs - o.at;
+            if o.status != "open" || age == 0 {
+                continue;
+            }
+            match o.fate {
+                Fate::Half => {
+                    o.status = "cancelled";
+                    self.fills(secs, i, ORDER / 2);
+                }
+                Fate::Rejected => o.status = "rejected",
+                Fate::FillsLate if age >= 2 * GAP => {
+                    let quantity = o.quantity;
+                    self.fills(secs, i, quantity);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The position as its book shows it.
+    fn shows(&self, secs: i64) -> i64 {
+        let known = self.was.iter().rfind(|(at, _)| *at <= secs - BEHIND);
+        known.map_or(0, |(_, net)| *net)
+    }
+
+    /// What the sales that may still fill are for.
+    fn selling(&self) -> i64 {
+        let open = self.orders.iter().filter(|o| !o.buys && o.status == "open");
+        open.map(|o| o.quantity - o.filled).sum()
+    }
+
+    fn trades(&self) -> Corroboration {
+        let filled = self.orders.iter().enumerate().filter(|(_, o)| o.filled > 0);
+        let row = |(i, o): (usize, &AtBroker)| {
+            json!({"orderid": number(i), "tradeid": format!("T{i}"), "symbol": OPT,
+                "exchange": "NFO", "action": action(o.buys), "quantity": o.quantity,
+                "fill": o.filled})
+        };
+        let rows: Vec<Value> = filled.map(row).collect();
+        Corroboration::from_books(&json!({ "data": rows }), &Value::Null)
+    }
+}
+
+fn number(i: usize) -> String {
+    format!("O{i}")
+}
+
+fn action(buys: bool) -> &'static str {
+    if buys {
+        "BUY"
+    } else {
+        "SELL"
+    }
+}
+
+fn owner() -> LiveOwner {
+    LiveOwner::new("zerodha", "AB1234")
+}
+
+/// A long's stop, saved for the `n`th time.
+fn stop(n: i64) -> SlState {
+    SlState {
+        symbol: OPT.into(),
+        exchange: "NFO".into(),
+        product: "MIS".into(),
+        mode: MODE_LIVE.into(),
+        side: "BUY".into(),
+        entry_price: 100.0,
+        quantity: ORDER,
+        initial_sl: Some(95.0),
+        trailing_enabled: false,
+        trailing_step: None,
+        highest_price: None,
+        lowest_price: None,
+        current_sl: Some(95.0),
+        target: None,
+        is_active: true,
+        id: 1,
+        version: n,
+        exit_attempt: None,
+        owner: owner(),
+        saved_at: None,
+    }
+}
+
+/// The leg of the test in the monitor's state, and its broker.
+struct Play {
+    world: World,
+    secs: i64,
+    inner: Inner,
+    leg: ExitLeg,
+    key: String,
+    broker: Broker,
+    /// Whether the page has sent an order, how many exits the stop has, and
+    /// how often a stop was saved.
+    pressed: bool,
+    exits: usize,
+    stops: i64,
+    /// Numbers of orders that were in the record.
+    known_ids: Vec<usize>,
+    /// Since when the price is beyond the stop, a long is held and a stop is
+    /// there; when an exit was sent last, and when the row last said why none
+    /// was; when the trader was told something.
+    beyond: Option<i64>,
+    held: Option<i64>,
+    stop_there: Option<i64>,
+    sent: i64,
+    row_said: i64,
+    told: Vec<i64>,
+    wrong: Vec<(Wrong, i64)>,
+    story: Option<Vec<String>>,
+}
+
+impl Play {
+    /// `net` held with its stop, set a while ago.
+    fn on(world: World, net: i64, tell: bool) -> Self {
+        let leg = ExitLeg::of(&stop(0));
+        let mut p = Self {
+            world,
+            secs: 0,
+            inner: Inner::default(),
+            key: leg.key(),
+            leg,
+            broker: Broker {
+                net,
+                was: vec![(-600, net)],
+                ..Broker::default()
+            },
+            pressed: false,
+            exits: 0,
+            stops: 0,
+            known_ids: Vec::new(),
+            beyond: None,
+            held: None,
+            stop_there: None,
+            sent: 0,
+            row_said: 0,
+            told: Vec::new(),
+            wrong: Vec::new(),
+            story: tell.then(Vec::new),
+        };
+        if net > 0 {
+            p.saves_a_stop();
+        }
+        p
+    }
+
+    fn now(&self) -> DateTime<Utc> {
+        DateTime::from_timestamp(BEGIN + self.secs, 0).unwrap()
+    }
+
+    fn note(&mut self, what: impl FnOnce() -> String) {
+        let secs = self.secs;
+        if let Some(story) = &mut self.story {
+            story.push(format!("{secs} s: {}", what()));
+        }
+    }
+
+    fn record(&self) -> Option<&ExitAttempt> {
+        self.inner.attempts.get(&self.key).map(|e| &e.attempt)
+    }
+
+    fn stop(&self) -> Option<Gen> {
+        self.inner.states.get(&self.key).map(|l| l.gen)
+    }
+
+    fn saves_a_stop(&mut self) {
+        self.stops += 1;
+        let sl = stop(self.stops);
+        let leg = Leg {
+            gen: (sl.id, sl.version),
+            saved: trail(&sl),
+            since: self.now(),
+            priced: None,
+            sl,
+        };
+        self.inner.states.insert(self.key.clone(), leg);
+    }
+
+    /// `RiskMonitor::update_attempt`, without the row.
+    fn change(&mut self, change: impl FnOnce(&mut Option<ExitAttempt>)) {
+        let now = self.now();
+        let before = self.record().cloned();
+        let mut slot = before.clone();
+        change(&mut slot);
+        if let Some(mut attempt) = slot.filter(|a| !a.children.is_empty()) {
+            if attempt.note_change(before.as_ref(), now) {
+                self.inner.reads.traded(OPT, "NFO", now);
+            }
+            let leg = self.leg.clone();
+            let exit = LegExit { leg, attempt };
+            self.inner.attempts.insert(self.key.clone(), exit);
+        } else {
+            self.inner.attempts.remove(&self.key);
+            self.inner.prune(now);
+        }
+    }
+
+    /// `RiskMonitor::raise`.
+    fn hears(&mut self, alerts: impl IntoIterator<Item = Alert>) {
+        for (key, reason, _) in alerts {
+            if self.inner.alerted.insert(format!("{key}|{reason}")) {
+                self.told.push(self.secs);
+                self.note(|| format!("told: {reason}"));
+            }
+        }
+    }
+
+    /// The position book is read. A long it shows without a stop is given one
+    /// by hand.
+    fn reads(&mut self) -> LegPosition {
+        let net = self.broker.shows(self.secs);
+        let now = self.now();
+        let reading = self.inner.reads.begin(MODE_LIVE, owner(), now);
+        let row = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "quantity": net});
+        self.inner.reads.end(reading, json!({ "data": [row] }));
+        if net > 0 && self.stop().is_none() {
+            self.saves_a_stop();
+            self.note(|| format!("a stop by hand, the book shows {net}"));
+        }
+        LegPosition::Net(net)
+    }
+
+    /// The order written last is at the broker, and is answered.
+    fn arrives(&mut self, buys: bool, quantity: i64, fate: Fate) {
+        let i = self.broker.takes(self.secs, buys, quantity, fate);
+        if fate == Fate::LostAnswer {
+            return;
+        }
+        self.known_ids.push(i);
+        self.change(|slot| {
+            if let Some(c) = slot.as_mut().and_then(|a| a.children.last_mut()) {
+                c.order_id = Some(number(i));
+                c.state = ChildState::Working;
+            }
+        });
+    }
+
+    fn child(&self, buys: bool, quantity: i64, by: SentBy) -> ExitChild {
+        ExitChild {
+            order_id: None,
+            client_tag: None,
+            action: action(buys).into(),
+            qty: quantity,
+            filled: 0,
+            state: ChildState::Unconfirmed,
+            placed_at: self.now(),
+            net_before: None,
+            by,
+            change_refused: false,
+            levels: None,
+        }
+    }
+
+    /// Some order has no answer.
+    fn lost(&self, counts: impl Fn(&ExitChild) -> bool) -> bool {
+        let lost = |c: &ExitChild| c.state == ChildState::Unconfirmed && counts(c);
+        self.record().is_some_and(|a| a.children.iter().any(lost))
+    }
+
+    /// The Buy or the Sell key (`RiskMonitor::begin_order`).
+    fn presses(&mut self, buys: bool, fate: Fate) {
+        if self.lost(|c| c.by != SentBy::Stop) {
+            self.note(|| format!("{} refused, an answer is missing", action(buys)));
+            return;
+        }
+        let goes_on = self.record().is_some_and(ExitAttempt::counts);
+        let stop = self.stop();
+        let mut held = None;
+        if !goes_on && (self.world.known || self.pressed) {
+            self.reads();
+            let seen = self.inner.reads.says(&self.leg, self.now());
+            held = held_before(seen, stop.map(|gen| (gen, 1)), if buys { 1 } else { -1 });
+        }
+        self.pressed = true;
+        let child = self.child(buys, ORDER, SentBy::Entry);
+        self.change(|slot| {
+            if !goes_on {
+                *slot = Some(ExitAttempt::of_the_page(held, owner()));
+            }
+            if let Some(a) = slot {
+                a.stop = stop.filter(|_| !buys).or(a.stop);
+                a.children.push(child);
+                a.pressed += 1;
+            }
+        });
+        self.note(|| format!("{} {ORDER}, {fate:?}", action(buys)));
+        self.arrives(buys, ORDER, fate);
+    }
+
+    /// One exit order of a long (`RiskMonitor::send_exit`).
+    fn sells(&mut self, by: SentBy, net: i64, (quantity, anew): (i64, bool), fate: Fate) {
+        let free = self.broker.net.max(0) - self.broker.selling();
+        if quantity > free {
+            self.wrong.push((Wrong::Oversold, self.secs));
+        }
+        let stop = self.stop();
+        let mut child = self.child(false, quantity, by);
+        child.net_before = Some(net);
+        self.change(|slot| {
+            if anew || slot.is_none() {
+                *slot = Some(ExitAttempt::new(net, owner()));
+            }
+            if let Some(a) = slot {
+                a.stop = stop;
+                a.children.push(child);
+            }
+        });
+        self.sent = self.secs;
+        self.note(|| format!("{by:?} sells {quantity}, {fate:?}: {free} may be sold"));
+        self.arrives(false, quantity, fate);
+    }
+
+    /// The Close of a long (`RiskMonitor::close`).
+    fn closes(&mut self, fate: Fate) {
+        let unanswered = |c: &ExitChild| c.by != SentBy::Entry || c.signed(1) < 0;
+        if self.lost(unanswered) {
+            self.note(|| "Close refused, an answer is missing".into());
+            return;
+        }
+        let pos = self.reads();
+        let (now, blind) = (self.now(), self.inner.is_blind(MODE_LIVE));
+        let Ok(net) = held(&self.leg, self.record(), pos, (blind, now)) else {
+            return;
+        };
+        match due(self.record(), net, now) {
+            Due::Send { quantity, anew } if net > 0 => {
+                self.sells(SentBy::Close, net, (quantity, anew), fate);
+            }
+            due => self.note(|| format!("Close sends nothing: {due:?} at {net}")),
+        }
+    }
+
+    /// A price beyond the stop (`RiskMonitor::process_tick`).
+    fn price(&mut self) {
+        let Some(leg) = self.inner.states.get(&self.key) else {
+            return;
+        };
+        let (gen, sl, now) = (leg.gen, leg.sl.clone(), self.now());
+        let alerts = [
+            self.inner.close_unanswered(&self.key, &sl, now),
+            self.inner.page_order_unanswered(&self.key, now),
+            self.inner.exit_rests(&self.key, &sl, now),
+        ];
+        self.hears(alerts.into_iter().flatten());
+        if self.inner.tries_now(&self.key, &sl, now) {
+            self.decides(gen);
+        }
+    }
+
+    /// `RiskMonitor::decide_exit`.
+    fn decides(&mut self, gen: Gen) {
+        let (now, known) = (self.now(), self.record().cloned());
+        let known = known.as_ref();
+        let pos = self.reads();
+        let flat = flatness(pos, known);
+        let own = known.is_some_and(|a| a.closed_for(gen));
+        let zero = flat == Flatness::Flat && !own;
+        if self.inner.zero_row(&self.key, Some(gen), zero, now) {
+            return;
+        }
+        let net = match flat {
+            Flatness::Open(n) => n,
+            Flatness::Flat => 0,
+            Flatness::Unknown => {
+                if known.is_none_or(ExitAttempt::ended) {
+                    let reason = "unknown_position".to_string();
+                    self.hears([(self.key.clone(), reason, String::new())]);
+                }
+                return;
+            }
+        };
+        if net < 0 {
+            // The stop of a long says that it is for the other side.
+            return;
+        }
+        let due = due(known, net, now);
+        let waiting =
+            known.and_then(|a| waiting_part(&self.key, a, a.waiting(net, due), (net, now)));
+        self.hears(waiting);
+        match due {
+            Due::Send { quantity, anew } => {
+                let fate = if self.exits == 0 {
+                    Fate::FillsLate
+                } else {
+                    Fate::Fills
+                };
+                self.exits += 1;
+                self.sells(SentBy::Stop, net, (quantity, anew), fate);
+            }
+            Due::Covered => {}
+            Due::Flat => self.clears(gen),
+        }
+    }
+
+    /// `RiskMonitor::clear`.
+    fn clears(&mut self, gen: Gen) {
+        let now = self.now();
+        let Some(keep_orders) = self.inner.lets_go(&self.key, gen, now) else {
+            return;
+        };
+        if self.broker.net > 0 {
+            self.wrong.push((Wrong::StopGone, self.secs));
+        }
+        let held = self.broker.net;
+        self.note(|| format!("the stop goes, {held} held, its orders stay: {keep_orders}"));
+        self.inner.states.remove(&self.key);
+        if !keep_orders {
+            self.inner.attempts.remove(&self.key);
+        }
+        self.inner.prune(now);
+    }
+
+    /// A pass of the order reconciler.
+    fn pass(&mut self) {
+        let late = self.inner.unanswered(self.now());
+        self.hears(late);
+        if self.secs < self.world.dark_for {
+            self.in_the_dark();
+        } else {
+            self.reads_orders();
+        }
+    }
+
+    /// `RiskMonitor::reconcile_book`.
+    fn reads_orders(&mut self) {
+        self.inner.blind.remove(MODE_LIVE);
+        let Some(mut a) = self.record().cloned() else {
+            return;
+        };
+        for i in 0..a.children.len() {
+            let c = &a.children[i];
+            if c.terminal() {
+                continue;
+            }
+            let place = match c.order_id.as_deref().and_then(|id| id.strip_prefix('O')) {
+                Some(place) => place.parse().ok(),
+                None => self.finds(&a, i),
+            };
+            let Some(place) = place else {
+                continue;
+            };
+            let o = &self.broker.orders[place];
+            let row = BookOrder {
+                status: o.status.into(),
+                filled_quantity: o.filled,
+                ..BookOrder::default()
+            };
+            let c = &mut a.children[i];
+            c.order_id = Some(number(place));
+            fold_child(c, &row);
+        }
+        self.change(|slot| *slot = Some(a));
+        if self.record().is_some_and(ExitAttempt::ended) {
+            let pos = self.reads();
+            self.settles(pos);
+        }
+    }
+
+    /// The order at the broker that the unanswered one at `i` is, when the
+    /// order book tells (`BookSnapshot::find`, `either_one`).
+    fn finds(&mut self, a: &ExitAttempt, i: usize) -> Option<usize> {
+        let one = &a.children[i];
+        let alike = |c: &&ExitChild| {
+            let same = (&c.action, c.qty) == (&one.action, one.qty);
+            same && c.order_id.is_none() && c.state == ChildState::Unconfirmed
+        };
+        let since = (one.placed_at - self.now()).num_seconds() + self.secs;
+        let orders = self.broker.orders.iter().enumerate();
+        let mut rows = orders.filter(|(n, o)| {
+            let same = action(o.buys) == one.action && o.quantity == one.qty;
+            same && o.at >= since && !self.known_ids.contains(n)
+        });
+        let (first, more) = (rows.next()?.0, rows.count());
+        if more > 0 && more + 1 != a.children.iter().filter(alike).count() {
+            return None;
+        }
+        self.known_ids.push(first);
+        Some(first)
+    }
+
+    /// `RiskMonitor::order_book_unread`.
+    fn in_the_dark(&mut self) {
+        let now = self.now();
+        self.inner.goes_blind(MODE_LIVE, now);
+        let Some(a) = self.record().cloned() else {
+            return;
+        };
+        let pos = self.reads();
+        let net = match pos {
+            LegPosition::Net(net) => Some(net),
+            _ => None,
+        };
+        let both = [1, -1].iter().all(|side| a.taking(*side).next().is_some());
+        let mut ended = if both && self.world.trade_book {
+            by_trades(&self.leg, &a, &self.broker.trades())
+        } else {
+            Vec::new()
+        };
+        let by_the_book = self.inner.by_the_book((&self.key, &self.leg), &a, net, now);
+        if ended.is_empty() {
+            ended = by_the_book;
+        }
+        if !ended.is_empty() {
+            self.note(|| format!("settled without an order book: {ended:?}"));
+            self.change(|slot| {
+                for (i, state) in ended {
+                    let c = slot.as_mut().and_then(|a| a.children.get_mut(i));
+                    if let Some(c) = c {
+                        if state == ChildState::Filled {
+                            c.filled = c.qty;
+                        }
+                        c.state = state;
+                    }
+                }
+            });
+        }
+        self.settles(pos);
+        let rests = self.inner.blind_rests(&self.key, net, now);
+        self.hears(rests);
+    }
+
+    /// `RiskMonitor::settle`.
+    fn settles(&mut self, pos: LegPosition) {
+        let now = self.now();
+        let Some(a) = self.record().filter(|a| a.ended()).cloned() else {
+            return;
+        };
+        let stop = self.stop();
+        let verdict = settled(&a, stop, Some(pos), past_following(&a, now));
+        if let Some(gen) = stop {
+            let zero = verdict == Settled::Zero(gen);
+            if self.inner.zero_row(&self.key, stop, zero, now) {
+                if a.expected() == Some(0) && !a.both_ways() {
+                    self.change(|slot| slot.iter_mut().for_each(|a| a.agreed = true));
+                }
+                return;
+            }
+        }
+        match verdict {
+            Settled::Wait => {}
+            Settled::Over => self.change(|slot| *slot = None),
+            Settled::Closed(gen) | Settled::Zero(gen) => self.clears(gen),
+        }
+    }
+
+    /// What the row of the stop says about an exit that is not sent.
+    fn row_says(&self) -> Option<String> {
+        self.inner.waits_for(&self.key, self.now())
+    }
+
+    /// The second rule.
+    fn check(&mut self) {
+        let secs = self.secs;
+        let since = |was: Option<i64>, is: bool| is.then(|| was.unwrap_or(secs));
+        self.held = since(self.held, self.broker.net > 0);
+        self.stop_there = since(self.stop_there, self.stop().is_some());
+        if self.row_says().is_some() {
+            self.row_said = secs;
+        }
+        let (Some(beyond), Some(held), Some(stop)) = (self.beyond, self.held, self.stop_there)
+        else {
+            return;
+        };
+        let ago = |at: DateTime<Utc>| secs - (self.now() - at).num_seconds();
+        let a = self.record();
+        let ended = a.and_then(|a| a.settled_at).map_or(0, ago);
+        let quiet = beyond.max(held).max(stop).max(self.sent).max(ended);
+        let oldest = a.and_then(|a| a.taking(1).map(|c| ago(c.placed_at)).min());
+        let from = held.min(beyond).min(oldest.unwrap_or(held));
+        let nobody_told = secs - quiet >= SAID && !self.told.iter().any(|at| *at >= from);
+        if secs - quiet.max(self.row_said) >= SAID {
+            self.wrong.push((Wrong::RowSilent, secs));
+        }
+        if nobody_told {
+            self.wrong.push((Wrong::NobodyTold, secs));
+        }
+    }
+
+    fn happens(&mut self, event: Event) {
+        match event {
+            Event::Buy(fate) => self.presses(true, fate),
+            Event::Sell(fate) => self.presses(false, fate),
+            Event::Close(fate) => self.closes(fate),
+            Event::Beyond => {
+                self.note(|| "the price is beyond the stop".into());
+                self.beyond = Some(self.secs);
+            }
+        }
+    }
+
+    /// The events, one every `GAP` seconds, and what comes of them.
+    fn plays(&mut self, events: &[Event]) {
+        let mut next = events.iter();
+        let last = GAP * i64::try_from(events.len()).unwrap();
+        for step in 0..=(last + TAIL) / STEP {
+            self.secs = step * STEP;
+            self.broker.moves_on(self.secs);
+            if self.secs % GAP == 0 {
+                if let Some(event) = next.next() {
+                    self.happens(*event);
+                }
+                // The page reads its list.
+                self.reads();
+            }
+            for before_the_pass in [true, false] {
+                if self.beyond.is_some() {
+                    self.price();
+                }
+                if before_the_pass {
+                    self.pass();
+                }
+            }
+            self.check();
+            let a = self.record().map(|a| (a.expected(), a.children.len()));
+            let (held, stop) = (self.broker.net, self.stop().is_some());
+            self.note(|| format!("held {held}, stop {stop}, record {a:?}"));
+        }
+    }
+}
+
+/// Every sequence of `n` orders, with the price beyond the stop from after the
+/// first of them, or from after the last.
+fn sequences(n: usize) -> Vec<Vec<Event>> {
+    let kinds = [Event::Buy, Event::Sell, Event::Close];
+    let orders: Vec<Event> = kinds
+        .iter()
+        .flat_map(|kind| FATES.iter().map(move |fate| kind(*fate)))
+        .collect();
+    let mut each: Vec<Vec<Event>> = vec![Vec::new()];
+    for _ in 0..n {
+        let longer = |s: &Vec<Event>| {
+            let s = s.clone();
+            orders.iter().map(move |o| [s.clone(), vec![*o]].concat())
+        };
+        each = each.iter().flat_map(longer).collect();
+    }
+    let mut all = Vec::new();
+    for orders in each {
+        let mut beyond = vec![1, n];
+        beyond.dedup();
+        for at in beyond {
+            let mut events = orders.clone();
+            events.insert(at, Event::Beyond);
+            all.push(events);
+        }
+    }
+    all
+}
+
+/// Plays every sequence of up to three orders, on nothing held and on one and
+/// two orders held, and names the shortest that broke each rule.
+fn no_rule_is_broken(world: World) {
+    let mut broken: BTreeMap<Wrong, (usize, i64, Vec<Event>)> = BTreeMap::new();
+    let mut plays = 0;
+    for events in (1..=3).flat_map(sequences) {
+        for net in [0, ORDER, 2 * ORDER] {
+            if net == 0 && !matches!(events[0], Event::Buy(_)) {
+                continue;
+            }
+            plays += 1;
+            let mut p = Play::on(world, net, false);
+            p.plays(&events);
+            p.wrong.sort_unstable();
+            p.wrong.dedup_by_key(|(wrong, _)| *wrong);
+            for (wrong, _) in p.wrong {
+                let first = || (0, net, events.clone());
+                broken.entry(wrong).or_insert_with(first).0 += 1;
+            }
+        }
+    }
+    let told = broken.iter().map(|(wrong, (n, net, events))| {
+        let mut p = Play::on(world, *net, true);
+        p.plays(events);
+        let story = p.story.unwrap_or_default().join("\n    ");
+        format!("{wrong:?} in {n} of {plays}, first: {net} held, then {events:?}\n    {story}")
+    });
+    let told: Vec<String> = told.collect();
+    assert!(told.is_empty(), "{world:?}\n{}", told.join("\n"));
+}
+
+const ALWAYS: i64 = i64::MAX;
+
+fn world(dark_for: i64, trade_book: bool, known: bool) -> World {
+    World {
+        dark_for,
+        trade_book,
+        known,
+    }
+}
+
+#[test]
+fn every_sequence_with_an_order_book() {
+    no_rule_is_broken(world(0, true, true));
+}
+
+#[test]
+fn every_sequence_on_a_position_not_known() {
+    no_rule_is_broken(world(0, true, false));
+}
+
+#[test]
+fn every_sequence_without_an_order_book() {
+    no_rule_is_broken(world(ALWAYS, true, true));
+}
+
+#[test]
+fn every_sequence_without_an_order_book_or_a_trade_book() {
+    no_rule_is_broken(world(ALWAYS, false, true));
+}
+
+#[test]
+fn every_sequence_on_a_position_not_known_without_an_order_book() {
+    no_rule_is_broken(world(ALWAYS, true, false));
+}
+
+#[test]
+fn every_sequence_on_a_position_not_known_without_either_book() {
+    no_rule_is_broken(world(ALWAYS, false, false));
+}
+
+#[test]
+fn every_sequence_while_the_order_book_is_gone_for_a_minute() {
+    no_rule_is_broken(world(60, false, false));
+}

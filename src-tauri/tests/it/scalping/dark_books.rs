@@ -35,7 +35,7 @@ impl Page {
     }
 
     /// The stop as the page lists it.
-    async fn listed(&self) -> Value {
+    pub(super) async fn listed(&self) -> Value {
         let (cookie, csrf) = session(&self.h);
         let get = req(
             Method::GET,

@@ -102,6 +102,8 @@ mod reconcile;
 mod record;
 mod retries;
 mod sending;
+#[cfg(test)]
+mod sequence_tests;
 mod telling;
 mod watch;
 mod writes;

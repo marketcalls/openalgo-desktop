@@ -15,7 +15,12 @@
 //! order book cannot be read: beside a trade book that shows what they filled,
 //! late or twice or under other numbers, whose rows name the order's quantity
 //! or all it has filled so far, or that cannot be read either.
+//!
+//! And all of that at once while the price stays beyond the stop, on a
+//! position book that was too slow for the first order: then the second rule
+//! is checked after every pass, too (`protected_or_told`).
 
+use super::protected_or_told::Watch;
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
 use openalgo_desktop_lib::scalping::store::SlState;
@@ -36,6 +41,8 @@ const PASSES_AT_MOST: usize = 40;
 const QUIET_PASSES: usize = 6;
 /// Seconds between two passes of the order reconciler.
 const PASS_SECS: i64 = 2;
+/// Passes after the last order in which the price stays beyond the stop.
+const PASSES_BEYOND: usize = 30;
 /// One lot: what the broker fills at a time.
 const LOT: i64 = 65;
 /// How often in one sequence something happens at a position the book shows
@@ -121,6 +128,9 @@ enum Kind {
     All,
     /// Orders that rest for long, and no order book.
     Resting,
+    /// Any of it, with a price that stays beyond the stop, and often a
+    /// position nobody knew before the first order.
+    PriceStays,
 }
 
 /// What else goes wrong in a sequence.
@@ -136,9 +146,27 @@ struct Trouble {
     /// Orders rest at the broker, some of them for minutes.
     rest: bool,
     trades: Trades,
+    /// The position book was too slow for the first order of the page.
+    slow_at_first: bool,
+    /// The pass from which on the price stays beyond the stop.
+    beyond: Option<u64>,
 }
 
 impl Trouble {
+    /// Everything at once, or orders that rest in the dark.
+    fn price_stays(dice: &mut Dice) -> Self {
+        let trouble = if dice.of(2) == 0 {
+            Self::resting(dice)
+        } else {
+            Self::thrown(dice, Kind::All)
+        };
+        Self {
+            slow_at_first: dice.of(2) == 0,
+            beyond: Some(dice.of(16)),
+            ..trouble
+        }
+    }
+
     /// The order book goes early and stays away for long.
     fn resting(dice: &mut Dice) -> Self {
         let from = dice.of(3);
@@ -203,6 +231,7 @@ struct Broker {
     exits: usize,
     story: Vec<String>,
     wrong: Vec<String>,
+    watch: Watch,
 }
 
 fn action(buys: bool) -> &'static str {
@@ -241,6 +270,7 @@ impl Broker {
         let trouble = match kind {
             Kind::Calm => Trouble::default(),
             Kind::Resting => Trouble::resting(&mut dice),
+            Kind::PriceStays => Trouble::price_stays(&mut dice),
             kind => Trouble::thrown(&mut dice, kind),
         };
         if !trouble.dark.is_empty() {
@@ -252,6 +282,7 @@ impl Broker {
             _ => None,
         });
         *m.gw.script.lock() = answers.collect();
+        *m.gw.unread.lock() = trouble.slow_at_first.then_some("Too slow");
         Self {
             m,
             dice,
@@ -268,6 +299,7 @@ impl Broker {
             trouble,
             first_seen: FirstSeen::default(),
             wrong: Vec::new(),
+            watch: Watch::default(),
         }
     }
 
@@ -394,7 +426,13 @@ impl Broker {
         self.story.push(format!("price {beyond}"));
         self.m.price_after(secs, beyond).await;
         self.take_exits();
-        self.m.price_after(0, 100.0).await;
+        if !self.price_stays() {
+            self.m.price_after(0, 100.0).await;
+        }
+    }
+
+    fn price_stays(&self) -> bool {
+        self.trouble.beyond.is_some_and(|from| from <= self.passes)
     }
 
     /// OpenAlgo is started again, or the trader saves a stop on the row as the
@@ -445,7 +483,20 @@ impl Broker {
         if !ahead {
             self.catch_up().await;
         }
+        if self.price_stays() {
+            self.hit(0).await;
+        }
         self.story.push(self.state());
+        self.look_at_the_stop();
+    }
+
+    /// Whether the stop of what is held protects it, or somebody was told.
+    fn look_at_the_stop(&mut self) {
+        let side = |s: SlState| if s.side == "BUY" { 1 } else { -1 };
+        let protects = self.stop().map(side) == Some(self.net.signum());
+        let hit = protects && self.price_stays();
+        let wrong = self.watch.looks(&self.m, hit, self.exits);
+        self.wrong.extend(wrong);
     }
 
     /// Where it stands after a pass: what is held, the stop and the record.
@@ -679,6 +730,12 @@ impl Broker {
                 }
             }
         }
+        if self.trouble.beyond.is_some() {
+            for _ in 0..PASSES_BEYOND {
+                self.pass(PASS_SECS).await;
+            }
+            self.m.price_after(0, 100.0).await;
+        }
         self.settle().await;
         self.check_side();
         // Nothing is refused any more: the stop closes what is held.
@@ -770,6 +827,13 @@ async fn three_orders_with_all_trouble_at_once_end_with_the_right_stop() {
 #[tokio::test]
 async fn orders_that_rest_without_an_order_book_are_not_sold_beside() {
     play_all(Kind::Resting).await;
+}
+
+/// The second finding of the second reading: the stop sent nothing beside an
+/// order that may still fill, and neither the row nor a message said so.
+#[tokio::test]
+async fn a_stop_that_is_hit_sells_or_says_what_it_waits_for() {
+    play_all(Kind::PriceStays).await;
 }
 
 /// Bought more and sold as much again: the book, still from before both,
