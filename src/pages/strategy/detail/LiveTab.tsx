@@ -117,16 +117,17 @@ interface LegRowView {
 
 /**
  * A leg as a phone row: number, symbol, side and MTM; then the fills and
- * stops; then the trail; then its state, why Close leg is unavailable when it
- * is (a phone cannot hover for the title), and Close leg.
+ * stops; then the trail; then its state, what is to be said of Close leg (why
+ * it is unavailable, or that it closes two positions: a phone cannot hover for
+ * the title), and Close leg.
  */
 function LegPhoneRow({
   row,
-  reason,
+  note,
   action,
 }: {
   row: LegRowView
-  reason: string | undefined
+  note: string | undefined
   action: ReactNode
 }) {
   return (
@@ -185,7 +186,7 @@ function LegPhoneRow({
       <div className="flex items-center justify-between gap-3 pt-1">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Badge variant={legStatePill(row.state)}>{row.state}</Badge>
-          {reason && <span className="text-text-2 text-xs leading-4">{reason}</span>}
+          {note && <span className="text-text-2 text-xs leading-4">{note}</span>}
         </span>
         {action}
       </div>
@@ -225,13 +226,19 @@ function legFromOrders(orders: Order[]) {
   }
 
   const held = opened.filter((entry) => !closed.has(entry))
+  // Close leg closes every position without an exit, so one is enough.
+  const closable = held.filter((entry) => !exiting.has(entry))
   const newest = entries.at(-1)
   const ended = newest && opened.includes(newest) ? 'closed' : 'rejected'
   return {
     entry: held.at(-1) ?? newest,
     status: !newest ? 'configured' : held.length > 0 ? 'open' : ended,
-    // Close leg closes every position without an exit, so one is enough.
-    isExiting: held.length > 0 && held.every((entry) => exiting.has(entry)),
+    isExiting: held.length > 0 && closable.length === 0,
+    // Both sides of a flip whose old side was not closed. An entry still
+    // working cannot be closed yet.
+    closesBoth:
+      closable.filter((entry) => ['complete', 'cancelled', 'rejected'].includes(entry.status))
+        .length > 1,
   }
 }
 
@@ -288,7 +295,7 @@ export function LiveTab({
 
   const legRows = strategy.legs.map((leg) => {
     const legLive = isRunning ? liveByLegId.get(leg.id) : undefined
-    const { entry, status, isExiting } = legFromOrders(
+    const { entry, status, isExiting, closesBoth } = legFromOrders(
       currentRunOrders.filter((order) => order.leg_id === leg.id)
     )
     const isOpen = status === 'open'
@@ -308,6 +315,7 @@ export function LiveTab({
       legLive,
       isOpen,
       isExiting,
+      closesBoth,
       state,
       symbol,
       qty,
@@ -317,11 +325,16 @@ export function LiveTab({
     }
   })
 
-  // Why Close leg is unavailable: a tooltip on desktop, a visible line on a
-  // phone, where nothing can hover.
-  const closeLegReason = (row: (typeof legRows)[number]) => {
+  // Why Close leg is unavailable, or what it closes beside the position the row
+  // shows: a tooltip on desktop, a visible line on a phone, where nothing can
+  // hover.
+  const closeLegNote = (row: (typeof legRows)[number]) => {
     if (row.isExiting) return 'An exit for this leg is already under way'
-    return !row.isOpen ? 'Leg is not open' : !isRunning ? 'Strategy not running' : undefined
+    if (!row.isOpen) return 'Leg is not open'
+    if (!isRunning) return 'Strategy not running'
+    return row.closesBoth
+      ? 'Closes both sides of this leg: the old one is still open too'
+      : undefined
   }
 
   const closeLegButton = (row: (typeof legRows)[number]) => (
@@ -330,7 +343,7 @@ export function LiveTab({
       variant="danger-outline"
       disabled={!row.isOpen || row.isExiting || closingLegId === row.leg.id || !isRunning}
       onClick={() => onCloseLeg(row.leg.id)}
-      title={closeLegReason(row)}
+      title={closeLegNote(row)}
     >
       {closingLegId === row.leg.id ? 'Closing…' : 'Close leg'}
     </Button>
@@ -422,7 +435,7 @@ export function LiveTab({
               <LegPhoneRow
                 key={row.leg.id}
                 row={row}
-                reason={closeLegReason(row)}
+                note={closeLegNote(row)}
                 action={closeLegButton(row)}
               />
             ))}

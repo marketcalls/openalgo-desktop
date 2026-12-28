@@ -135,9 +135,14 @@ An error response carries `status` and `message` only.
   and the scheduler's square-off can still reach it.
 - In the desktop, an exit sent without a definite answer from the broker answers
   409 `The exit was sent, but the broker did not confirm it. It may have been
-  placed, so it is not sent again; check the order book. The leg stays managed
-  until the broker's order book settles it.` Do not retry it blindly; check the
-  order book.
+  placed, so it is not sent again; check the order book. Until that is settled,
+  no stop-loss, target or square-off is sent for this position.` Do not retry it
+  blindly; check the order book.
+- **After a signal flip one leg can hold two positions**, the old and the new
+  side, and closing the leg closes both. When only one of the two exits was
+  accepted the answer is still 409 `Exit refused: <the other one's reason>`,
+  so check [`/orders`](./orders.md) before you close anything by hand. The
+  app's own page says which side was closed.
 - In the desktop, a Live run's exit goes only through the broker and account the
   run was opened on. Signed in to another account, the answer is 409 with
   `This was opened on Zerodha (AB1234), but OpenAlgo is signed in to Angel One

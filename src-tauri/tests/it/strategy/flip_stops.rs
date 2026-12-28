@@ -776,7 +776,7 @@ async fn a_live_entry_without_an_answer_says_that_nothing_watches_it() {
     assert_eq!(held.action, "SELL");
     for said in [f.messages("order_unconfirmed").remove(0), held.message] {
         let part =
-            "If it was filled, no stop-loss or target is watched for it until that is settled.";
+            "If it was filled, no stop-loss, target or square-off is sent for it until that is settled.";
         assert!(said.contains(part), "{said}");
         assert!(!said.contains("managed as it is"), "{said}");
     }

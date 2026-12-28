@@ -2,7 +2,10 @@
 //! `close_leg`): request the exits, then finalise once fills confirm the
 //! run is flat.
 
-use super::{ev, StopOutcome, StrategyModule, EXIT_NOT_FILLING, EXIT_UNDER_WAY, STATE_UNAVAILABLE};
+use super::{
+    close_answer, ev, StopOutcome, StrategyModule, EXIT_NOT_FILLING, EXIT_UNDER_WAY,
+    STATE_UNAVAILABLE,
+};
 use crate::strategy::dispatch::RunMode;
 use crate::strategy::state::ExitScope;
 use crate::strategy::store::{RunRow, StopRequest, StrategyRow, ORDER_KINDS};
@@ -390,7 +393,7 @@ impl StrategyModule {
                 run_id,
                 &strategy,
                 (&[leg_id], ExitScope::Held),
-                "exit_leg_manual",
+                close_answer::CLOSE_LEG,
                 mode,
                 user_id,
             )
@@ -398,30 +401,12 @@ impl StrategyModule {
         if exits.is_empty() {
             return self.nothing_to_close(run_id, leg_id, mode);
         }
-        if exits.iter().any(|e| e["unconfirmed"] == json!(true)) {
-            return StopOutcome {
-                ok: false,
-                stop_pending: false,
-                error: Some(
-                    "The exit was sent, but the broker did not confirm it. It may have been placed, so it is not sent again; check the order book. The leg stays managed until the broker's order book settles it."
-                        .into(),
-                ),
-                exits,
-                ..Default::default()
-            };
-        }
         // Non-empty is not success: a refused exit is still a held position.
         if exits.iter().any(|e| e["ok"] != json!(true)) {
-            let errors = exits
-                .iter()
-                .filter(|e| e["ok"] != json!(true))
-                .map(|e| e["error"].as_str().unwrap_or("refused").to_string())
-                .collect::<Vec<_>>()
-                .join("; ");
+            let orders = self.store.list_orders(run_id).unwrap_or_default();
             return StopOutcome {
-                ok: false,
-                stop_pending: false,
-                error: Some(format!("Exit refused: {}", errors)),
+                error: Some(close_answer::error(&exits)),
+                page_error: close_answer::page_error(leg_id, &exits, &orders),
                 exits,
                 ..Default::default()
             };

@@ -276,6 +276,10 @@ Other signal rules, as on the web:
   exit of it is under way no second one is sent. When the new side holds
   nothing (its entry was refused, or it was closed), the old side is the leg
   again. The web does not watch it (`strategy/state/flip.rs`).
+- **An entry that may still become a position takes its leg**, also after a
+  restart, when it reads as `configured`: a repeated alert is a no-op and the
+  opposite one answers `flip_pending`. The web, and the desktop before 1.0.16,
+  sent a second entry then.
 - **A leg returns to `configured` after an exit**, not `closed`, so the same
   symbol can be signalled again in the same session. Its realized P&L
   accumulates on the leg.
@@ -407,7 +411,11 @@ Load-bearing orderings, kept from the web:
   reports what was refused. `close_leg` likewise reports a refusal rather than
   answering ok.
 - **Trail-to-entry fires only on a stop-driven exit**, never on a manual
-  close.
+  close. It moves the old side of a flip too, unless its exit is under way:
+  one that is leaving must not switch off the overall stop.
+- **A close that went half through says so on the page** (`engine/close_answer.rs`).
+  A leg can hold both sides of a flip, and one exit can be accepted while the
+  other is refused or cannot be sent yet. `/api/v1` keeps the web's words.
 
 A stop or close answers `{ok, stop_pending, exits, error?, run_stopped?}`.
 In the desktop, a stop or close whose own records could not be read answers

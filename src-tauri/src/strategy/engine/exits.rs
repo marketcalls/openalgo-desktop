@@ -39,17 +39,24 @@ impl ExitTarget {
     }
 }
 
+fn side_word(leg: &LegState) -> &'static str {
+    if leg.position == "B" {
+        "long"
+    } else {
+        "short"
+    }
+}
+
 /// What a trader reads of a position whose exit did not go through: its size
 /// and side, and the stop that is watched, if it has one.
 fn still_open(leg: &LegState) -> String {
-    let side = if leg.position == "B" { "long" } else { "short" };
     let risk = risk_adapter::leg_to_position_risk(leg);
     let stop = risk.ok().and_then(|r| r.stop_price);
     format!(
         "{} {} {} is still open. {}",
         leg.qty,
         leg.symbol,
-        side,
+        side_word(leg),
         match stop {
             Some(stop) => format!(
                 "OpenAlgo watches it with its stop-loss at {}.",
@@ -57,6 +64,19 @@ fn still_open(leg: &LegState) -> String {
             ),
             None => "It has no stop-loss of its own.".to_string(),
         }
+    )
+}
+
+/// How to close the old side of a flip that is still open. Close leg closes
+/// whatever the leg holds, so only an old side that is `alone` can be left
+/// to it without a word about the new one.
+fn way_out(old: &LegState, alone: bool) -> String {
+    if alone {
+        return "Use Close leg to close it now.".into();
+    }
+    format!(
+        "A {}_exit alert closes it alone; Close leg closes the new side too, if that has filled.",
+        side_word(old)
     )
 }
 
@@ -344,10 +364,13 @@ impl StrategyModule {
         broker_order_id: Option<&str>,
     ) {
         let held = self.state.with_run(run_id, |run| {
-            let sides = run.leg(leg_id)?.sides();
-            let mut open = sides.filter(|s| s.status == "open" && s.qty > 0);
-            open.find(|s| s.position_ref.as_deref() == position_ref)
-                .map(still_open)
+            let leg = run.leg(leg_id)?;
+            let it = |s: &&LegState| {
+                s.status == "open" && s.qty > 0 && s.position_ref.as_deref() == position_ref
+            };
+            let alone = it(&leg);
+            let old = leg.sides().find(it)?;
+            Some(format!("{} {}", still_open(old), way_out(old, alone)))
         });
         let Some(held) = held.flatten() else {
             return;
@@ -369,7 +392,7 @@ impl StrategyModule {
             &strategy.user_id,
             "flip_outgoing_exit_rejected",
             &format!(
-                "The exit{} of the old side of leg {} was {}. {} Use Close leg to close it now.",
+                "The exit{} of the old side of leg {} was {}. {}",
                 order, leg_id, ended, held
             ),
             ev(Some(run_id), Some(leg_id), "critical"),

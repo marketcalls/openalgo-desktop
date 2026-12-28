@@ -44,7 +44,10 @@ async fn close_leg_says_that_it_closed_the_old_side_while_the_new_entry_works() 
             said.starts_with("SELL 10 RELIANCE was sent to close the old side of leg 1. "),
             "{after:?}: {said}"
         );
-        assert!(said.contains("The new entry has not filled yet"), "{said}");
+        assert!(
+            said.contains("The new entry has not filled in full yet"),
+            "{said}"
+        );
         assert!(!said.contains("refused"), "{after:?}: {said}");
         // The words of `/api/v1` stay the web's.
         let api = r.error.unwrap();
@@ -100,7 +103,7 @@ async fn a_close_without_an_answer_says_that_no_stop_goes_out() {
     let said = shown(&f.close_leg().await);
     for part in [
         "SELL 10 RELIANCE was sent to close the old side of leg 1.",
-        "BUY 10 RELIANCE was sent to close the new side, but the broker did not confirm it.",
+        "BUY 10 RELIANCE was sent to close the new side of leg 1, but the broker did not confirm it.",
         NO_STOP,
     ] {
         assert!(said.contains(part), "{part}: {said}");

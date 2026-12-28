@@ -145,8 +145,8 @@ Each object in `data`:
 - In the desktop, `status: "unconfirmed"` means the order was sent and the
   broker gave no definite answer. It may be at the broker, so it is never sent
   again. OpenAlgo looks for it in the broker's order book and settles the row
-  (see the `order_unconfirmed` events on [`/events`](./events.md)); the
-  position stays managed meanwhile.
+  (see the `order_unconfirmed` events on [`/events`](./events.md)). Until then
+  no stop-loss, target or square-off is sent for its position.
 - A positive `filled_qty` proves exposure in every status, including `open`,
   `cancelled` and `rejected`: a working order can partly fill before it ends.
   A missing `avg_fill_price` means the exposure is real but its value is not
