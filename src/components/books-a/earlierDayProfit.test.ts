@@ -13,7 +13,15 @@ import { usePositionRows } from './usePositionRows'
 const CONTRACT = { symbol: 'NIFTY26JAN27FUT', exchange: 'NFO', product: 'NRML' }
 
 function position(quantity: number, pnl: number): Position {
-  return { ...CONTRACT, product: 'NRML', quantity, average_price: 105, ltp: 106, pnl, pnlpercent: 0 }
+  return {
+    ...CONTRACT,
+    product: 'NRML',
+    quantity,
+    average_price: 105,
+    ltp: 106,
+    pnl,
+    pnlpercent: 0,
+  }
 }
 
 function leg(strategy: string, name: string, quantity: number, price: number, newest = quantity) {
@@ -34,7 +42,12 @@ function leg(strategy: string, name: string, quantity: number, price: number, ne
 }
 
 /** Who a position is shown under, with quantity and P&L. */
-function shown(held: Position, legs: StrategyLeg[], grouping: GroupingType, strategy: string[] = []) {
+function shown(
+  held: Position,
+  legs: StrategyLeg[],
+  grouping: GroupingType,
+  strategy: string[] = []
+) {
   const positions = [held]
   const quantities = contractQuantities(positions, 'live')
   const strategies = {

@@ -11,36 +11,58 @@ import type { BookMode, Position, StrategyLeg, UndecidedLeg } from '@/types/trad
 export const MANUAL = 'manual'
 export const UNCONFIRMED = 'unconfirmed'
 const STRATEGY = 'strategy:'
+const PAGE = 'page:'
+const IN_ORDER = [STRATEGY, PAGE, MANUAL, UNCONFIRMED]
 
 /** A strategy as a filter or a group keeps it, apart from Manual even when it is called "manual". */
 export const strategyHolder = (name: string) => `${STRATEGY}${name}`
 
+/** The page of OpenAlgo an order was placed from, as a filter or a group keeps it. */
+export const pageHolder = (name: string) => `${PAGE}${name}`
+
 const NAMES: Record<string, string> = { [MANUAL]: 'Manual', [UNCONFIRMED]: 'Not confirmed' }
-const RESERVED = Object.values(NAMES).map((name) => name.toLowerCase())
 
-/** What a person reads for a holder. A strategy called "Manual" says that it is a strategy. */
-export function holderName(holder: string): string {
-  if (!holder.startsWith(STRATEGY)) return NAMES[holder]
-  const name = holder.slice(STRATEGY.length)
-  return RESERVED.includes(name.trim().toLowerCase()) ? `"${name}" (strategy)` : name
-}
+/** What a person reads for a holder. */
+export const holderName = (holder: string) => NAMES[holder] ?? holder.slice(holder.indexOf(':') + 1)
 
-export const strategyLabel = (name: string) => holderName(strategyHolder(name))
-
-/** Strategies by name, then Manual, then Not confirmed. */
+/** Strategies by name, then OpenAlgo's pages by name, then Manual, then Not confirmed. */
 export function compareHolders(a: string, b: string): number {
-  const rank = (holder: string) => [MANUAL, UNCONFIRMED].indexOf(holder)
+  const rank = (holder: string) => IN_ORDER.findIndex((kind) => holder.startsWith(kind))
   return rank(a) - rank(b) || a.localeCompare(b)
 }
 
-/** One holder's part of a contract. */
-export interface Share {
+const isStrategy = ({ holder }: Share) => holder.startsWith(STRATEGY)
+
+export interface Part {
   holder: string
   /** Signed. 0 for a holder that traded the contract today and holds none of it now. */
   quantity: number
+}
+
+interface Figures {
   averagePrice: number | null
   pnl: number | null
+  /** Why there is no average price or P&L. */
+  noAverage?: string
+  noPnl?: string
 }
+
+/** One holder's part of a contract. */
+export interface Share extends Part, Figures {
+  /** Set when `holder` names several together: each of them, with what it holds of its own. */
+  parts?: Part[]
+}
+
+const NOT_EXPLAINED = 'Not known: no recorded order explains all of it'
+const NOT_ADDING_UP =
+  'Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed earlier, or outside OpenAlgo.'
+const NO_COST = 'Not known: OpenAlgo has not seen the price of every order in it'
+const NO_LTP = 'The last price is not known'
+const BOTH_WAYS = 'Its orders both bought and sold, so it has no single average price'
+const NOTHING_HELD = 'Nothing of it is held now'
+
+/** The holders a filter finds a share by. */
+export const choicesOf = (share: Share) => (share.parts ?? [share]).map(({ holder }) => holder)
 
 export interface ContractSplit {
   /** The broker's line the shares are priced from. */
@@ -51,10 +73,12 @@ export interface ContractSplit {
   shares: Share[]
   /** Who traded a closed position, or has booked a P&L today in an open one and left it. */
   left: Share[]
-  /** Strategies with an order here whose fill OpenAlgo has not seen. */
+  /** Whose order here OpenAlgo has not seen fill: strategies and its own pages. */
   unconfirmedBy: string[]
   /** Strategies that held this contract before Live and Sandbox were kept apart. */
   undecidedBy: string[]
+  /** Whether the broker's figures are those of the one holder there is. */
+  isOneHolders: boolean
 }
 
 /** The strategies' side, and the quantities the broker reported when it was asked for. */
@@ -98,51 +122,100 @@ function groupBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string
   return groups
 }
 
-const heldBy = (legs: StrategyLeg[]) => tidy(sum(legs.map((leg) => asNumber(leg.quantity) ?? 0)))
+const heldBy = (legs: StrategyLeg[], by: 'quantity' | 'newest' = 'quantity') =>
+  tidy(sum(legs.map((leg) => asNumber(leg[by]) ?? 0)))
 
-const uniqueNames = (legs: Array<{ name: string }>) => [
-  ...new Set(legs.map((leg) => strategyLabel(leg.name))),
-]
+const quantityOf = (parts: Part[]) => tidy(sum(parts.map((part) => part.quantity)))
+
+const uniqueNames = (legs: Array<{ name: string }>) => [...new Set(legs.map((leg) => leg.name))]
 
 /** One holder's legs as one share, at the live price of the broker's line. */
 function shareOf(holder: string, legs: StrategyLeg[], line: Position): Share {
   const quantity = heldBy(legs)
-  const open = legs
-    .map((leg) => ({
-      quantity: asNumber(leg.quantity) ?? 0,
-      price: nonZero(leg.average_price) ?? null,
-    }))
-    .filter((leg) => leg.quantity !== 0)
+  const parts = legs.map((leg) => ({
+    quantity: asNumber(leg.quantity) ?? 0,
+    newest: asNumber(leg.newest) ?? 0,
+    price: nonZero(leg.average_price) ?? null,
+  }))
+  const open = parts.filter((leg) => leg.quantity !== 0)
   const cost = knownTotal(open.map((leg) => leg.price && leg.price * leg.quantity))
   const realized = knownTotal(legs.map((leg) => asNumber(leg.today_realized_pnl)))
-  const oneWay = open.every((leg) => leg.quantity > 0 === quantity > 0)
+  const oneWay = parts.every(
+    (leg) => leg.quantity * quantity >= 0 && tidy(leg.newest - leg.quantity) === 0
+  )
   // Legs that cancel out have made what they made, whatever the price is now.
   const value = quantity === 0 ? 0 : (nonZero(line.ltp) ?? null)
+  const share: Share = { holder, quantity, averagePrice: null, pnl: null }
 
-  return {
-    holder,
-    quantity,
-    averagePrice: quantity !== 0 && cost !== null && oneWay ? cost / quantity : null,
-    pnl:
-      cost === null || value === null || realized === null
-        ? null
-        : (quantity * value - cost + realized) * (nonZero(line.lot_size) ?? 1),
-  }
+  if (quantity === 0) share.noAverage = NOTHING_HELD
+  else if (cost === null) share.noAverage = NO_COST
+  else if (!oneWay) share.noAverage = BOTH_WAYS
+  else share.averagePrice = cost / quantity
+
+  if (cost === null || realized === null) share.noPnl = NO_COST
+  else if (value === null) share.noPnl = NO_LTP
+  else share.pnl = (quantity * value - cost + realized) * (nonZero(line.lot_size) ?? 1)
+  return share
 }
 
-const unknownShare = (holder: string, quantity: number): Share => ({
-  holder,
-  quantity,
+const unknown = (why: string): Figures => ({
   averagePrice: null,
   pnl: null,
+  noAverage: why,
+  noPnl: why,
 })
+
+/** A holder that has nothing left. What it made is not known when others closed its part. */
+const asLeft = (share: Share): Share =>
+  share.quantity === 0 ? share : { holder: share.holder, quantity: 0, ...unknown(NOT_EXPLAINED) }
+
+/** A broker rounds its average price, so its P&L is off by a little for each unit. */
+const isRounding = (difference: number, units: number, made: number) =>
+  Math.abs(difference) <= 0.01 + 0.01 * units + 0.001 * made
+
+/**
+ * The figures of what is no strategy's where the book may still have the profit of a part that was
+ * closed on an earlier day: the book's own, shown only when they and the strategies' add up to the
+ * broker's P&L.
+ */
+function figuresOfPages(pages: Share, strategies: Share[], lines: Position[]): Figures {
+  const all = [...strategies, pages].map((share) => share.pnl)
+  const booked = knownTotal(all)
+  if (booked === null) {
+    return unknown([pages, ...strategies].find((share) => share.noPnl)?.noPnl ?? NOT_EXPLAINED)
+  }
+  const reported = sum(lines.map((line) => asNumber(line.pnl) ?? 0))
+  const units = sum(
+    lines.map((line) => Math.abs((asNumber(line.quantity) ?? 0) * (nonZero(line.lot_size) ?? 1)))
+  )
+  const made = sum(all.map((pnl) => Math.abs(pnl ?? 0)))
+  return isRounding(reported - booked, units, made) ? pages : unknown(NOT_ADDING_UP)
+}
+
+/**
+ * What is no strategy's, under the pages it is from: those that hold a part of it by their newest
+ * orders, and `unexplained` for what they do not add up to, or those that traded what is closed.
+ */
+function namesOf(quantity: number, legs: StrategyLeg[], unexplained: string) {
+  const elsewhere = { holder: unexplained, quantity: tidy(quantity - heldBy(legs)) }
+  const parts = [...groupBy(legs, (leg) => pageHolder(leg.name))]
+    .map(([holder, own]) => ({ holder, quantity: heldBy(own, 'newest') }))
+    .sort((a, b) => compareHolders(a.holder, b.holder))
+  const named =
+    quantity === 0
+      ? parts.map(({ holder }) => ({ holder, quantity: 0 }))
+      : [...parts, elsewhere].filter((part) => part.quantity * quantity > 0)
+  if (named.length < 2) return { quantity, holder: named[0]?.holder ?? unexplained }
+  const names = named.map(({ holder }) => holderName(holder)).join(' + ')
+  return { quantity, holder: pageHolder(names), parts: named }
+}
 
 /**
  * Who holds what in one contract.
  *
  * @param lines - The broker's lines for the contract. A broker may repeat one; they add up.
- * @param legs - What the strategy book has for it, orders placed by hand included.
- * @param undecided - Its legs from before Live and Sandbox were kept apart.
+ * @param legs - What the strategy book has for it, orders from OpenAlgo's own pages included.
+ * @param undecided - Its open legs from before Live and Sandbox were kept apart.
  */
 export function splitContract(
   lines: Position[],
@@ -154,42 +227,51 @@ export function splitContract(
   const closed = lines.every((each) => !asNumber(each.quantity))
 
   const known = (leg: StrategyLeg) => leg.confirmed && asNumber(leg.quantity) !== null
-  const byHand = legs.filter((leg) => leg.manual && known(leg))
-  const strategies = legs.filter((leg) => !leg.manual && known(leg))
-  const unconfirmedBy = uniqueNames(legs.filter((leg) => !leg.manual && !known(leg)))
+  const unseen = legs.filter((leg) => !known(leg))
+  const unconfirmedBy = uniqueNames(unseen)
   // Desktop: a closed one is asked about too, for its result, and holds nothing.
   const undecidedBy = uniqueNames(undecided.filter((leg) => asNumber(leg.quantity) !== 0))
+  const mayBeAStrategys = undecidedBy.length > 0 || unseen.some((leg) => !leg.manual)
   const unexplained = unconfirmedBy.length + undecidedBy.length > 0 ? UNCONFIRMED : MANUAL
 
-  const holders = [...groupBy(strategies, (leg) => strategyHolder(leg.name))].map(([holder, own]) =>
-    shareOf(holder, own, line)
-  )
-  const manual = byHand.length > 0 ? shareOf(MANUAL, byHand, line) : null
-  const split = { line, quantity, unconfirmedBy, undecidedBy }
+  const ofStrategies = legs.filter((leg) => !leg.manual && known(leg))
+  const strategies = [...groupBy(ofStrategies, (leg) => strategyHolder(leg.name))]
+    .map(([holder, own]) => shareOf(holder, own, line))
+    .sort((a, b) => compareHolders(a.holder, b.holder))
+  const holding = strategies.filter((share) => share.quantity !== 0)
+  const rest = tidy(quantity - quantityOf(holding))
 
-  const shares = holders.filter((share) => share.quantity !== 0)
-  const rest = tidy(quantity - sum(shares.map((share) => share.quantity)))
-  const byHandIsRest = unexplained === MANUAL && manual?.quantity === rest
-  const cancelOut = shares.length > 0 && (rest === 0 || byHandIsRest)
+  // What is no strategy's is one holder: a trader buys from one page and sells from another.
+  const fromPages = legs.filter((leg) => leg.manual && known(leg))
+  const pages = shareOf(MANUAL, fromPages, line)
+  const isExplained = pages.quantity === rest && (rest === 0 || !mayBeAStrategys)
+  const hasOwnFigures = isExplained && fromPages.some((leg) => leg.own_figures)
+  const isOver = closed && (holding.length === 0 || (rest !== 0 && !isExplained))
+  const others = isOver ? strategies.map(asLeft) : strategies
 
-  if (closed && !cancelOut) {
-    const traded = [...holders, ...(manual ? [manual] : [])].map((share) =>
-      // It still holds a part in the book, so it was closed elsewhere at a price nobody recorded.
-      share.quantity === 0 ? share : unknownShare(share.holder, 0)
-    )
-    if (traded.length === 0) traded.push(unknownShare(unexplained, 0))
-    return { ...split, shares: [], left: traded.sort((a, b) => compareHolders(a.holder, b.holder)) }
+  const isHolder = !isOver && (rest !== 0 || holding.length === 0)
+  const hasLeft = isOver
+    ? fromPages.length > 0 || strategies.length === 0
+    : !isHolder && isExplained && pages.pnl !== 0
+  const checked = isExplained ? figuresOfPages(pages, others, lines) : unknown(NOT_EXPLAINED)
+  const byHand: Share = {
+    ...(hasOwnFigures ? pages : checked),
+    ...namesOf(isHolder ? rest : 0, isHolder && mayBeAStrategys ? [] : fromPages, unexplained),
   }
-
-  if (rest !== 0 || shares.length === 0) {
-    shares.push(byHandIsRest && manual ? manual : unknownShare(unexplained, rest))
-  }
+  const shares = isOver ? [] : isHolder ? [...holding, byHand] : holding
+  const left = others.filter((share) => share.quantity === 0 && (isOver || share.pnl !== 0))
+  if (hasLeft) left.push(byHand)
   return {
-    ...split,
-    shares: shares.sort((a, b) => compareHolders(a.holder, b.holder)),
-    left: [...holders, ...(manual ? [manual] : [])].filter(
-      (share) => share.quantity === 0 && share.pnl !== 0
-    ),
+    line,
+    quantity,
+    shares,
+    left,
+    unconfirmedBy,
+    undecidedBy,
+    isOneHolders:
+      shares.length + left.length === 1 &&
+      (((isHolder || hasLeft) && !isExplained) ||
+        [...ofStrategies, ...fromPages].every((leg) => leg.alone)),
   }
 }
 
@@ -223,16 +305,16 @@ export function splitPositions(
 }
 
 /** One row of the book: the broker's whole position, or one holder's part of it. */
-export interface PositionRow {
+export interface PositionRow extends Figures {
   /** The broker's line. Close acts on the whole of its contract. */
   position: Position
   /** Null until the strategies of this contract are read. */
   split: ContractSplit | null
   /** Whose part the row is, or null for the whole position. */
   holder: string | null
+  /** The holders a filter finds the row by: more than one when it is several pages' together. */
+  choices: string[]
   quantity: Position['quantity']
-  averagePrice: number | null
-  pnl: number | null
   pnlPercent: number | null
 }
 
@@ -256,12 +338,13 @@ function sharePercent(quantity: number, cost: number, pnl: number | null): numbe
 function wholeRow(
   position: Position,
   split: ContractSplit | null,
-  holder: string | null
+  share: Share | null
 ): PositionRow {
   return {
     position,
     split,
-    holder,
+    holder: share?.holder ?? null,
+    choices: share ? choicesOf(share) : [],
     quantity: position.quantity,
     averagePrice: position.average_price,
     pnl: position.pnl,
@@ -278,8 +361,8 @@ export function brokerRows(
 }
 
 /**
- * One row per share. A contract only one holder has traded keeps the broker's own lines and
- * figures, and one whose strategies are not read yet stays whole, with no holder.
+ * One row per share. A contract that is one holder's keeps the broker's own lines and figures, and
+ * one whose strategies are not read yet stays whole, with no holder.
  */
 export function shareRows(
   positions: Position[],
@@ -289,19 +372,19 @@ export function shareRows(
   return positions.flatMap((position): PositionRow[] => {
     const split = splitOf(position)
     if (!split) return [wholeRow(position, null, null)]
-    const parts = [...split.shares, ...split.left]
-    if (parts.length === 1) return [wholeRow(position, split, parts[0].holder)]
+    const shares = [...split.shares, ...split.left]
+    if (split.isOneHolders) return [wholeRow(position, split, shares[0])]
     if (drawn.has(split)) return []
     drawn.add(split)
-    return parts.map(({ holder, quantity, averagePrice, pnl }) => {
+    return shares.map((share) => {
+      const { parts: _, ...own } = share
+      const { quantity, averagePrice, pnl } = own
       const cost = Math.abs((averagePrice ?? 0) * quantity) * (nonZero(position.lot_size) ?? 1)
       return {
+        ...own,
         position: split.line,
         split,
-        holder,
-        quantity,
-        averagePrice,
-        pnl,
+        choices: choicesOf(share),
         pnlPercent: sharePercent(quantity, cost, pnl),
       }
     })
@@ -316,17 +399,29 @@ export function keyedPositions(rows: PositionRow[]) {
   })
 }
 
-/** The holders a position's tag names: who holds it, or who traded it when it is closed. */
-export function namedHolders(split: ContractSplit): Share[] {
-  return split.shares.length > 0 ? split.shares : split.left
+/**
+ * The holders of a position as a list shows them: who holds it, or who traded it when it is closed.
+ * Pages that hold a share together are listed each with its part, and as one when a part of theirs
+ * was sold elsewhere, because it is not known whose.
+ */
+export function namedHolders({ shares, left }: ContractSplit): Part[] {
+  return (shares.length > 0 ? shares : left).flatMap((share) => {
+    const parts = share.parts ?? [share]
+    return quantityOf(parts) === share.quantity ? parts : [share]
+  })
 }
+
+/** Why rows have no P&L together, or no percent of it. */
+export const whyNoTotal = (rows: PositionRow[]) =>
+  rows.find((row) => row.noPnl)?.noPnl ??
+  rows.find((row) => row.quantity !== 0 && row.noAverage)?.noAverage
 
 /** Why a part of a position is nobody's for certain. */
 export function whyNotConfirmed({ unconfirmedBy, undecidedBy }: ContractSplit): string {
   const reasons = []
   if (unconfirmedBy.length > 0) {
     reasons.push(
-      `${unconfirmedBy.join(', ')} sent an order here and OpenAlgo has not seen whether it filled. This part may come from it or from an order placed by hand.`
+      `${unconfirmedBy.join(', ')} sent an order here and OpenAlgo has not seen whether it filled. This part may come from that order or from another one, in OpenAlgo or in the broker's own app.`
     )
   }
   if (undecidedBy.length > 0) {
@@ -347,12 +442,14 @@ export function closeLabel({ position, split, holder }: PositionRow, isCrypto: b
 
 /**
  * Whether more than one holder had a part of a position when the strategies were read, so that Close
- * ends another's part too. It still says so while a changed quantity waits to be split again.
+ * ends another's part too. It still says so while a changed quantity waits to be split again. What
+ * is no strategy's is the trader's own, from however many pages, and counts as one.
  */
 export function isShared(position: Position, read: ReadStrategies): boolean {
   const key = contractKey(position, read.mode)
   const isOfIt = (leg: Contract) => contractKey(leg, read.mode) === key
   const asRead = { ...position, quantity: read.quantities.get(key) ?? 0 }
   const split = splitContract([asRead], read.legs.filter(isOfIt), read.undecided.filter(isOfIt))
-  return split.shares.length > 1
+  const strategies = split.shares.filter(isStrategy).length
+  return strategies > 1 || (strategies === 1 && split.shares.length > 1)
 }

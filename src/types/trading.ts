@@ -14,19 +14,24 @@ export interface Position {
 /** The book a position or a strategy's leg belongs to. */
 export type BookMode = 'live' | 'sandbox'
 
-/** What one strategy, or one kind of order placed by hand, holds in one contract. */
+/** What one strategy, or the orders from one of OpenAlgo's own pages, hold in one contract. */
 export interface StrategyLeg {
   symbol: string
   exchange: string
   product: string
   /** The tag its orders carry. */
   strategy: string
-  /** The name a person reads, for a tag that is an id. */
+  /** The name a person reads: the strategy's, or the page's. */
   name: string
-  /** Placed by hand on one of OpenAlgo's own screens. */
+  /** Not a strategy's, but placed from one of OpenAlgo's own pages. */
   manual: boolean
   /** Signed: positive long, negative short. 0 for a leg closed today. */
   quantity: number
+  /**
+   * What the leg has when the newest orders of a contract count first. It differs from `quantity`
+   * only for a page of OpenAlgo that sold what another bought, or the other way round.
+   */
+  newest: number
   /** Null when no fill price is known. */
   average_price: number | null
   /**
@@ -34,6 +39,13 @@ export interface StrategyLeg {
    * Null when the order of the fills is not known.
    */
   today_realized_pnl: number | null
+  /** Nobody else ever had a part of what the position carries. OpenAlgo's pages count as one. */
+  alone: boolean
+  /**
+   * For a page of OpenAlgo: the average price and the P&L that the book has for the pages are
+   * right, whatever the broker's are. False for a strategy.
+   */
+  own_figures: boolean
   /** False for an order whose fill OpenAlgo has not seen. */
   confirmed: boolean
 }

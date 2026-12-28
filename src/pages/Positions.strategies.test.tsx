@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PHONE_QUERY } from '@/lib/breakpoints'
-import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { act, cleanup, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import type { Position, PositionStrategies, StrategyLeg } from '@/types/trading'
 
 const mocks = vi.hoisted(() => ({
@@ -81,8 +81,11 @@ const leg = (
   name: strategy,
   manual: false,
   quantity,
+  newest: quantity,
   average_price: 810,
   today_realized_pnl: 0,
+  alone: true,
+  own_figures: false,
   confirmed: true,
   ...more,
 })
@@ -101,6 +104,10 @@ const answer = (more: Partial<PositionStrategies> = {}): PositionStrategies => (
   ...more,
 })
 const book = (data: Position[], more = {}) => ({ status: 'success', data, ...more })
+
+/** What the server answers for an order placed from one of OpenAlgo's own pages. */
+const page = (symbol: string, name: string, quantity: number, more: Partial<StrategyLeg> = {}) =>
+  leg(symbol, `tag of ${name}`, quantity, { name, manual: true, ...more })
 
 /** A promise answered by hand, to land two answers in the order a test needs. */
 function deferred<T>() {
@@ -980,7 +987,7 @@ describe('strategies that cancel each other out', () => {
     save({ filters: { strategy: ['strategy:EMA Cross'] } })
     await open([FLAT], answer({ legs }))
     expect(cells(row('SBIN')).slice(3, 6)).toEqual(['EMA Cross', '100', '₹810.00'])
-    expect(cells(row('SBIN'))[7]).toBe(UNKNOWN)
+    expect(cells(row('SBIN'))[7]).toBe('--The last price is not known')
   })
 
   it('are named on the row of the broker, whose figures stay', async () => {
@@ -1055,23 +1062,205 @@ describe('what a strategy filter leaves out', () => {
   })
 })
 
-describe('a strategy called Manual', () => {
-  it('is told apart from Manual on the row, in the filter and in the notice', async () => {
-    const old = {
-      strategy: 'Manual',
-      name: 'Manual',
-      symbol: 'TCS',
-      exchange: 'NSE',
-      product: 'MIS',
-      quantity: 5,
-    }
-    await open([SBIN], answer({ legs: [leg('SBIN', 'Manual', 100)], undecided: [old] }))
-    expect(cells(row('SBIN'))[3]).toBe('"Manual" (strategy) + Manual')
-    expect(screen.getByText(/^"Manual" \(strategy\) held TCS/)).toBeInTheDocument()
+describe('orders placed from the pages of OpenAlgo', () => {
+  it('go by the name of the page, and Manual is only what no order explains', async () => {
+    await open([SBIN, INFY], answer({ legs: [page('SBIN', 'Charts', 150)] }))
+    expect(cells(row('SBIN'))[3]).toBe('Charts')
+    expect(cells(row('INFY'))[3]).toBe('Manual')
+  })
+
+  it('are one holder in the groups, the filter and the question, and each is named', async () => {
+    const legs = [
+      page('SBIN', 'Scalping', 20),
+      page('SBIN', 'Charts', 30),
+      leg('SBIN', '"Charts" (strategy)', 90),
+    ]
+    save({ grouping: 'strategy' })
+    await open([SBIN], answer({ legs }))
+    const all = ['"Charts" (strategy)', 'Charts', 'Scalping', 'Manual']
+    const pages = 'Charts + Scalping + Manual'
+    expect(rows('SBIN').map((each) => cells(each)[3])).toEqual([all[0], pages])
+
+    await userEvent.click(
+      screen.getByRole('button', { name: `Close SBIN position (NSE, MIS), ${pages} share` })
+    )
+    const question = await screen.findByRole('dialog')
+    expect(question).toHaveTextContent(`not only the 60 of ${pages}`)
+    expect(listed(question)).toEqual([
+      '"Charts" (strategy) 90',
+      'Charts 30',
+      'Scalping 20',
+      'Manual 10',
+    ])
+    await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
 
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(screen.getByRole('button', { name: '"Manual" (strategy)' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Manual' })).toBeInTheDocument()
+    const chips = within(screen.getByText('Strategy', { selector: 'label' }).parentElement!)
+    expect(chips.getAllByRole('button').map((chip) => chip.textContent)).toEqual([
+      ...all,
+      'Not confirmed',
+    ])
+    await userEvent.click(chips.getByRole('button', { name: 'Charts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 5))).toEqual([[pages, '60']])
+  })
+
+  it('go by the newest orders: the filter finds the page that bought what is held', async () => {
+    const legs = [
+      page('SBIN', 'Option Chain', 150, { newest: 0 }),
+      page('SBIN', 'Scalping', 0, { newest: 150 }),
+    ]
+    save({ filters: { strategy: ['page:Scalping'] } })
+    await open([SBIN], answer({ legs }))
+    expect(cells(row('SBIN')).slice(3, 5)).toEqual(['Scalping', '150'])
+    expect(headline()).toHaveTextContent('₹3,000.00')
+  })
+
+  it('have no figure beside a strategy when it would include the profit of an earlier day', async () => {
+    const held = position('SBIN', 150, { average_price: 250, ltp: 255, pnl: 750 })
+    const legs = [
+      leg('SBIN', 'EMA Cross', 50, { average_price: 250, alone: false }),
+      page('SBIN', 'Option Chain', 200, { average_price: 225, newest: 100 }),
+      page('SBIN', 'Scalping', -100, { average_price: 300, newest: 0 }),
+    ]
+    save({ grouping: 'strategy' })
+    await open([held], answer({ legs }))
+    const reason =
+      '--Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed earlier, or outside OpenAlgo.'
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 9))).toEqual([
+      ['EMA Cross', '50', '₹250.00', '₹255.00', '₹250.00', '+2.00%'],
+      ['Option Chain', '100', reason, '₹255.00', reason, reason],
+    ])
+    expect(headline()).toHaveTextContent('₹750.00')
+  })
+
+  it('leave a strategy its own figures after they closed their part on an earlier day', async () => {
+    const held = position('SBIN', 100, { average_price: 250, ltp: 260, pnl: 1000 })
+    const legs = [leg('SBIN', 'EMA Cross', 100, { average_price: 200, alone: false })]
+    save({ grouping: 'strategy' })
+    await open([held], answer({ legs }))
+    expect(cells(row('SBIN')).slice(3, 8)).toEqual([
+      'EMA Cross',
+      '100',
+      '₹200.00',
+      '₹260.00',
+      '₹6,000.00',
+    ])
+  })
+
+  it('have their own figures beside a strategy that closed its part today in Live', async () => {
+    const held = position('SBIN', 100, { average_price: 205, ltp: 210, pnl: 500 })
+    const legs = [
+      leg('SBIN', 'EMA Cross', 0, { average_price: 0, today_realized_pnl: 500, alone: false }),
+      page('SBIN', 'Charts', 100, { average_price: 205, alone: false, own_figures: true }),
+    ]
+    save({ grouping: 'strategy' })
+    await open([held], answer({ legs }))
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 8))).toEqual([
+      ['EMA Cross', '0', '--Nothing of it is held now', '₹210.00', '₹500.00'],
+      ['Charts', '100', '₹205.00', '₹210.00', '₹500.00'],
+    ])
+    expect(headline()).toHaveTextContent('₹500.00')
+  })
+
+  it('say that the last price is missing when that is why there is no figure', async () => {
+    const legs = [
+      leg('SBIN', 'EMA Cross', 100),
+      page('SBIN', 'Charts', 90, { newest: 50 }),
+      page('SBIN', 'Scalping', -40, { newest: 0 }),
+    ]
+    save({ grouping: 'strategy' })
+    await open([{ ...SBIN, ltp: 0 }], answer({ legs }))
+    expect(cells(rows('SBIN')[1])[7]).toBe('--The last price is not known')
+    expect(screen.queryByText(/no recorded order explains/)).not.toBeInTheDocument()
+  })
+
+  it('keep the figures of the broker in every view when they cancelled out on an earlier day', async () => {
+    const held = position('SBIN', 100, { average_price: 250, ltp: 255, pnl: 500, pnlpercent: 2 })
+    const legs = [
+      page('SBIN', 'Option Chain', 200, { average_price: 225, newest: 100 }),
+      page('SBIN', 'Scalping', -100, { average_price: 300, newest: 0 }),
+    ]
+    const shown = ['Option Chain', '100', '₹250.00', '₹255.00', '₹500.00', '+2.00%']
+    for (const prefs of [
+      {},
+      { grouping: 'strategy' },
+      { filters: { strategy: ['page:Option Chain'] } },
+    ]) {
+      save(prefs)
+      await open([held], answer({ legs }))
+      expect(rows('SBIN').map((each) => cells(each).slice(3, 9))).toEqual([shown])
+      expect(headline()).toHaveTextContent('₹500.00')
+      cleanup()
+    }
+  })
+
+  it('are one row with the known P&L when the whole position was closed today', async () => {
+    const legs = [
+      page('TCS', 'Charts', 100, { average_price: 800 }),
+      page('TCS', 'Scalping', -100, { average_price: 807 }),
+    ]
+    for (const prefs of [
+      {},
+      { grouping: 'strategy' },
+      { filters: { strategy: ['page:Scalping'] } },
+    ]) {
+      save(prefs)
+      await open([TCS], answer({ legs }))
+      expect(rows('TCS').map((each) => cells(each)[3])).toEqual(['Charts + Scalping'])
+      expect(cells(row('TCS'))[7]).toBe('₹700.00')
+      expect(screen.queryByText(/no recorded order explains/)).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('show one net quantity, never a part one page bought beside a part another sold', async () => {
+    const legs = [
+      leg('SBIN', 'EMA Cross', 40),
+      page('SBIN', 'Charts', 100),
+      page('SBIN', 'GTT', 50),
+      page('SBIN', 'Scalping', -40, { newest: 0 }),
+    ]
+    save({ grouping: 'strategy' })
+    await open([{ ...SBIN, pnl: 1500 }], answer({ legs }))
+    const group = 'Charts + GTT'
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 5))).toEqual([
+      ['EMA Cross', '40'],
+      [group, '110'],
+    ])
+    expect(cells(rows('SBIN')[1])[5]).toBe(
+      '--Its orders both bought and sold, so it has no single average price'
+    )
+    expect(screen.getAllByText(group).some((each) => each.closest('td[colspan]'))).toBe(true)
+
+    act(() => within(rows('SBIN')[1]).getByRole('button', { name: group }).focus())
+    const list = await screen.findByRole('tooltip')
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['EMA Cross 40', `${group} 110`])
+  })
+
+  it('give their one net quantity in the tooltip when they hold all of it', async () => {
+    const legs = [
+      page('SBIN', 'Charts', 100),
+      page('SBIN', 'GTT', 90),
+      page('SBIN', 'Scalping', -40, { newest: 0 }),
+    ]
+    await open([SBIN], answer({ legs }))
+    act(() => within(row('SBIN')).getByRole('button', { name: 'Charts + GTT' }).focus())
+    const list = await screen.findByRole('tooltip')
+    expect(within(list).getByRole('listitem')).toHaveTextContent('Charts + GTT 150')
+  })
+
+  it('are closed at once when no strategy has a part, however many pages they came from', async () => {
+    const legs = [page('SBIN', 'Charts', 30), page('SBIN', 'Scalping', 20)]
+    await open([SBIN], answer({ legs }))
+    expect(cells(row('SBIN'))[3]).toBe('3 holders')
+    await userEvent.click(screen.getByRole('button', { name: 'Close SBIN position' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
   })
 })
 
@@ -1131,14 +1320,14 @@ describe('the CSV export', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const formula = '=1+1,"x"'
     save({ grouping: 'strategy' })
-    await open([SBIN], answer({ legs: [leg('SBIN', formula, 100)] }))
+    await open([SBIN], answer({ legs: [leg('SBIN', formula, 100), page('SBIN', 'Charts', 20)] }))
     await userEvent.click(screen.getByRole('button', { name: 'Export' }))
     vi.unstubAllGlobals()
 
     expect(csv.split('\n')).toEqual([
       'Symbol,Exchange,Product,Strategy,Quantity,Avg Price,LTP,P&L,P&L %',
       expect.stringMatching(/^SBIN,NSE,MIS,"'=1\+1,""x""",100,810,820,1000,1\.23/),
-      'SBIN,NSE,MIS,Manual,50,,820,,',
+      'SBIN,NSE,MIS,Charts + Manual,50,,820,,',
     ])
   })
 })

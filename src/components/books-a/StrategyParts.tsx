@@ -7,9 +7,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import {
   holderName,
   namedHolders,
+  type Part,
   type PositionRow,
-  type Share,
-  strategyLabel,
   UNCONFIRMED,
   whyNotConfirmed,
 } from '@/lib/positionStrategies'
@@ -38,25 +37,28 @@ export function Unknown({ why }: { why: string }) {
 /** A money or percent figure in its tone, or the missing sign while a part of it is not known. */
 export function Figure({
   value,
+  why = 'Not known',
   format,
   plain = false,
 }: {
   value: number | null
+  /** The reason when it is not known. */
+  why?: string
   format: (value: number) => string
   /** A price, which has no profit or loss tone. */
   plain?: boolean
 }) {
   if (value === null) {
-    return <Unknown why="Not known: no recorded order explains all of it" />
+    return <Unknown why={why} />
   }
   return <span className={plain ? undefined : signTone(value)}>{format(value)}</span>
 }
 
 /** Every holder of a position with its quantity. */
-export function HolderList({ shares, className }: { shares: Share[]; className?: string }) {
+export function HolderList({ holders, className }: { holders: Part[]; className?: string }) {
   return (
     <ul className={className}>
-      {shares.map(({ holder, quantity }) => (
+      {holders.map(({ holder, quantity }) => (
         <li key={holder} className="flex items-baseline justify-between gap-4">
           <span className="min-w-0 [overflow-wrap:anywhere]">{holderName(holder)} </span>
           <span className="font-mono tabular-nums">{quantity}</span>
@@ -76,7 +78,7 @@ export function HolderList({ shares, className }: { shares: Share[]; className?:
  * on click.
  */
 export function StrategyTag({
-  row: { split, holder },
+  row: { split, holder, choices },
   failed,
   className,
 }: {
@@ -106,9 +108,10 @@ export function StrategyTag({
       : names.join(' + ')
   const unconfirmed = holders.some((share) => share.holder === UNCONFIRMED)
   const variant =
-    holder === UNCONFIRMED || (holder === null && unconfirmed) ? 'warning' : 'secondary'
+    choices.includes(UNCONFIRMED) || (holder === null && unconfirmed) ? 'warning' : 'secondary'
+  const isTogether = split.shares.some((share) => share.parts)
 
-  if (holders.length === 1 && !unconfirmed) {
+  if (holders.length === 1 && !unconfirmed && !isTogether) {
     return (
       <Badge variant={variant} className={className} title={text}>
         <span className="truncate">{text}</span>
@@ -136,7 +139,9 @@ export function StrategyTag({
         </TooltipTrigger>
       </Badge>
       <TooltipContent className="flex flex-col gap-1.5 text-left">
-        {split.shares.length > 1 && <HolderList shares={split.shares} />}
+        {split.shares.length > 0 && (holders.length > 1 || isTogether) && (
+          <HolderList holders={holders} />
+        )}
         {split.shares.length === 0 && names.length > 1 && (
           <p>Closed. Traded by {names.join(', ')}.</p>
         )}
@@ -201,8 +206,8 @@ export function UndecidedNotice({
           return (
             <div key={strategy} className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p className="min-w-0 [overflow-wrap:anywhere]">
-                {strategyLabel(name)} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept
-                Live and Sandbox apart. Which was it?
+                {name} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept Live and Sandbox
+                apart. Which was it?
               </p>
               <div className="flex gap-2">
                 {(['live', 'sandbox'] as const).map((mode) => (
@@ -213,7 +218,7 @@ export function UndecidedNotice({
                     className="max-md:h-11 max-md:px-4 max-md:text-sm"
                     disabled={saving}
                     onClick={() => settle(strategy, name, mode)}
-                    aria-label={`${MODE_NAMES[mode]}, for ${strategyLabel(name)}`}
+                    aria-label={`${MODE_NAMES[mode]}, for ${name}`}
                   >
                     {MODE_NAMES[mode]}
                   </Button>
