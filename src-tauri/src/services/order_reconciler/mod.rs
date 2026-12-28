@@ -1826,6 +1826,26 @@ mod tests {
         assert_eq!(c.net("SENSEX80000CE", "BFO", None), Some(0));
     }
 
+    /// The net counts a carried derivative position under either word (Nubra
+    /// takes NRML and shows CNC), and neither the intraday one nor delivered
+    /// shares under another product.
+    #[test]
+    fn a_net_counts_a_carried_position_under_either_word() {
+        let row = |symbol: &str, exchange: &str, product: &str, quantity: i64| {
+            json!({"symbol": symbol, "exchange": exchange, "product": product,
+                "quantity": quantity})
+        };
+        let positions = json!({"data": [
+            row("NIFTY24500CE", "NFO", "CNC", 75),
+            row("NIFTY24500CE", "NFO", "MIS", 10),
+            row("SBIN", "NSE", "CNC", 5),
+        ]});
+        let c = Corroboration::from_books(&json!({}), &positions);
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), Some(75));
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("MIS")), Some(10));
+        assert_eq!(c.net("SBIN", "NSE", Some("NRML")), Some(0));
+    }
+
     /// An accepted order the order book no longer shows, long enough and with
     /// the position as before: what the trade book shows under its own number
     /// holds it, though it is known to be somebody's; the trade and the row of

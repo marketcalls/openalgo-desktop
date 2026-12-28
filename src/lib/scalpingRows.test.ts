@@ -366,6 +366,33 @@ describe('buildPositionRows', () => {
   })
 })
 
+// Nubra has one word for a carried position: it takes NRML and shows CNC.
+describe('a carried position under the word of the broker', () => {
+  const stop = { currentSl: 95, side: 'BUY', watched: true } as SLState
+  const rowsOf = (exchange: string, product: Position['product'], listed: string) =>
+    buildPositionRows(
+      [pos({ exchange, product, quantity: 65, average_price: 100, ltp: 101 })],
+      [trade({ exchange, product, action: 'BUY', quantity: 65, average_price: 100 })],
+      { [`${exchange}:${SYM}:${listed}`]: stop },
+      undefined,
+      new Set([`${exchange}:${SYM}:${listed}`])
+    )
+
+  it.each(['NFO', 'BFO', 'MCX'])('is the NRML position on %s, with its stop', (exchange) => {
+    const rows = rowsOf(exchange, 'CNC', 'NRML')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ product: 'NRML', netQty: 65, side: 'BUY', sl: 95 })
+  })
+
+  it.each([
+    ['an intraday position', 'NFO', 'MIS', 'NRML'],
+    ['the other way round', 'NFO', 'CNC', 'MIS'],
+    ['delivered shares', 'NSE', 'CNC', 'NRML'],
+  ] as const)('is not %s', (_, exchange, product, listed) => {
+    expect(rowsOf(exchange, product, listed)).toEqual([])
+  })
+})
+
 describe('BOOK_EVENTS', () => {
   it("includes the broker's later status for a resting order, so a fill or a rejection refreshes the books", () => {
     expect(BOOK_EVENTS).toContain('order_update')

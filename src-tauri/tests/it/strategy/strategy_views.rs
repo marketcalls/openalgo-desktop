@@ -129,3 +129,28 @@ fn realized_pnl_is_summed_per_mode_over_every_finalised_run() {
     );
     assert_eq!(detail["id"], json!(sid), "the strategy record is kept");
 }
+
+/// A broker with one word for a carried position (Nubra shows NRML as CNC):
+/// the row is the strategy's, and an intraday one of the contract is not.
+#[tokio::test]
+async fn a_carried_position_is_the_strategys_under_the_brokers_word() {
+    let t = t();
+    let sid = t.default_strategy();
+    let product = t.row(sid).product;
+    assert_eq!(
+        product, "NRML",
+        "what a strategy sends unless told otherwise"
+    );
+    let live = open_run(&t, sid, "live");
+    filled_buy(&t, live, X, &product, "L-1");
+    *t.gw.position_rows.lock() = vec![position(X, "MIS", 7.0), position(X, "CNC", 40.0)];
+    let book = t.m.strategy_positions(sid, None).await.unwrap();
+    let rows = book["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (&rows[0]["source"], &rows[0]["product"]),
+        (&json!("broker"), &json!("CNC"))
+    );
+    assert_eq!(rows[0]["run_id"], json!(live));
+    assert_eq!(book["total_pnl"], json!(40.0), "{book}");
+}

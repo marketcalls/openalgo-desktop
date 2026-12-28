@@ -54,7 +54,7 @@ fn sold(symbol: &str) -> Unconfirmed<'_> {
 }
 
 /// The order book as the reconciler reads it.
-async fn order_book(d: &Desk) -> Vec<BookOrder> {
+pub(super) async fn order_book(d: &Desk) -> Vec<BookOrder> {
     let gateway = AppGateway::new(Arc::downgrade(&d.app.ctx));
     let read = gateway.order_book_read(RunMode::Live).await.unwrap();
     read.rows
@@ -84,7 +84,7 @@ fn without(row: &Value, key: &str) -> Value {
 }
 
 /// `row` with `value` under `key`.
-fn with(row: &Value, key: &str, value: Value) -> Value {
+pub(super) fn with(row: &Value, key: &str, value: Value) -> Value {
     let mut row = row.clone();
     row[key] = value;
     row
@@ -199,14 +199,14 @@ async fn an_order_that_neither_list_shows_can_be_marked() {
 
 // ------------------------------------------------------------ Nubra
 
-const NUBRA_ORDERS: &str = "/sentinel/orders";
+pub(super) const NUBRA_ORDERS: &str = "/sentinel/orders";
 /// Five seconds after the order of a test was sent, and an hour before it, as
 /// Nubra writes it: in UTC.
-const NUBRA_AT: &str = "2026-10-03T04:12:05.054721358Z";
+pub(super) const NUBRA_AT: &str = "2026-10-03T04:12:05.054721358Z";
 const NUBRA_BEFORE: &str = "2026-10-03T03:12:05.054721358Z";
 
 /// Nubra: 65 long and no orders. The answer to an order is lost.
-async fn at_nubra() -> Desk {
+pub(super) async fn at_nubra() -> Desk {
     let f = fake().await;
     let symbols = SymbolResolver::new();
     let broker = NubraBroker::with_base_url(symbols.clone(), &f.base).with_fast_timings();
@@ -222,17 +222,17 @@ async fn at_nubra() -> Desk {
     d
 }
 
-fn ref_id(d: &Desk) -> i64 {
+pub(super) fn ref_id(d: &Desk) -> i64 {
     d.contract(OPT).token.parse().unwrap()
 }
 
 /// Nubra's one list of the day's orders, with `rows` in one of its groups.
-fn nubra(group: &str, rows: &Value) -> String {
+pub(super) fn nubra(group: &str, rows: &Value) -> String {
     json!({"orders": {group: rows}}).to_string()
 }
 
 /// A sell of 65 of the test contract, last changed `at`.
-fn nubra_order(d: &Desk, at: &str, filled: i64) -> Value {
+pub(super) fn nubra_order(d: &Desk, at: &str, filled: i64) -> Value {
     json!({"intentOrderId": 1009, "refId": ref_id(d),
         "refData": {"exchange": "NSE", "derivativeType": "OPT",
             "stockName": d.contract(OPT).brsymbol},

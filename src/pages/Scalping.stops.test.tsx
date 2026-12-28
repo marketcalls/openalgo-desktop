@@ -288,6 +288,39 @@ describe('A Live position', () => {
   })
 })
 
+// Nubra has one word for a carried position: it takes NRML and shows CNC.
+describe('A carried position that the broker shows as CNC', () => {
+  it('is listed as the NRML one, with its stop, its quantity and its Close', async () => {
+    nowStopped(stop())
+    trading.getTrades.mockImplementation(async () =>
+      book([{ ...fill(CE, 'BUY', 75, '83.74'), product: 'CNC' }])
+    )
+    await openPage([held(75, { product: 'CNC' })])
+    // One row, of the fills and the position together, with the stop's level.
+    expect(await screen.findAllByRole('button', { name: 'Close' })).toHaveLength(1)
+    await userEvent.click(await screen.findByText('95.00'))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Qty').parentElement).toHaveTextContent('Qty75')
+    await userEvent.keyboard('{Escape}')
+    scalping.closeLeg.mockResolvedValue({ status: 'success' })
+    await press('Close')
+    await waitFor(() => expect(scalping.closeLeg).toHaveBeenCalledTimes(1))
+    // The product that OpenAlgo sends, and has the stop under.
+    expect(scalping.closeLeg.mock.calls[0][0]).toMatchObject({
+      symbol: CE,
+      product: 'NRML',
+      action: 'SELL',
+      quantity: 75,
+    })
+  })
+
+  it('is not the intraday position of the same contract', async () => {
+    await openPage([held(75, { product: 'MIS' })])
+    expect(await screen.findByText('No positions or trades today')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+})
+
 describe('The mode a request is for', () => {
   const LIVE_NOW =
     'OpenAlgo is in Live mode now, and this page still showed Analyzer. Nothing was sent. Check the page and try again.'

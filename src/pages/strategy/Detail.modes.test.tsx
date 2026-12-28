@@ -246,4 +246,27 @@ describe('Live and Sandbox attribution on the Detail page', () => {
     expect(within(apart).getByText(X)).toBeInTheDocument()
     expect(within(apart).queryByText(Y)).toBeNull()
   })
+
+  // Nubra has one word for a carried position: it takes NRML and shows CNC.
+  it("shows a carried position once, under the broker's word for it", async () => {
+    const row = { symbol: X, exchange: 'NFO', product: 'CNC', quantity: 65, average_price: 100 }
+    rest.get.mockResolvedValue({
+      data: { status: 'success', data: [{ ...row, ltp: 101, pnl: 65, source: 'broker' }] },
+    })
+
+    renderWithQuery(
+      <PositionsTab
+        strategy={strategy}
+        live={live}
+        orders={[fill(1, 12, 'live', X, 'entry', 'BUY', 100)]}
+        runs={[run(12, 'live', 0)]}
+        loading={false}
+        active
+      />
+    )
+
+    const book = card('Strategy positions')
+    expect(await within(book).findByText('CNC')).toBeInTheDocument()
+    expect(within(book).getAllByText(X)).toHaveLength(1)
+  })
 })

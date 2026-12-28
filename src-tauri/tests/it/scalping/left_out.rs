@@ -56,7 +56,12 @@ impl Desk {
 
     /// A Live stop at 95 for the 65 that are long.
     pub(super) async fn saves_a_stop(&self) {
+        self.saves_a_stop_on("MIS").await;
+    }
+
+    pub(super) async fn saves_a_stop_on(&self, product: &str) {
         let mut stop = leg("live");
+        stop.product = product.into();
         stop.owner = LiveOwner::of_session(&self.app.ctx);
         self.app.ctx.scalping.store.upsert_sl(&stop).unwrap();
         self.app.ctx.scalping.monitor.sync().await;

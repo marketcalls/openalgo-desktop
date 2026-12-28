@@ -683,6 +683,42 @@ mod tests {
         }
     }
 
+    /// A leg is found under the broker's word for a carried position (Nubra
+    /// takes NRML and shows CNC) and is flat only when neither word shows it
+    /// open. The intraday position is another leg, and so are delivered
+    /// shares under another product.
+    #[test]
+    fn a_leg_is_found_under_the_brokers_word_for_it() {
+        use LegPosition::{Missing, Net, Unreadable};
+        let row = |exchange: &str, product: &str, quantity: Value| {
+            serde_json::json!({"symbol": "X", "exchange": exchange, "product": product,
+                "quantity": quantity})
+        };
+        for (rows, exchange, product, want) in [
+            (vec![row("NFO", "CNC", 65.into())], "NFO", "NRML", Net(65)),
+            (vec![row("MCX", "CNC", (-1).into())], "MCX", "NRML", Net(-1)),
+            (
+                vec![row("BFO", "CNC", "x".into())],
+                "BFO",
+                "NRML",
+                Unreadable,
+            ),
+            (vec![row("NFO", "CNC", 65.into())], "NFO", "MIS", Missing),
+            (vec![row("NFO", "MIS", 65.into())], "NFO", "NRML", Missing),
+            (vec![row("NSE", "CNC", 65.into())], "NSE", "NRML", Missing),
+            (vec![row("BSE", "NRML", 65.into())], "BSE", "CNC", Missing),
+            (
+                vec![row("NFO", "NRML", 0.into()), row("NFO", "CNC", 65.into())],
+                "NFO",
+                "NRML",
+                Net(65),
+            ),
+        ] {
+            let book = serde_json::json!({ "data": rows });
+            assert_eq!(leg_position(&book, "X", exchange, product), want, "{book}");
+        }
+    }
+
     /// What the page's orders added that the position book does not show: of
     /// one that filled for half a minute, of an open one until it ends, and
     /// never more than they were for.
