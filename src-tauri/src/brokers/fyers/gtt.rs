@@ -304,7 +304,9 @@ fn text(v: &Value, k: &str) -> String {
 }
 
 /// web `map_gtt_book`: one row per GTT (OCO legs inline), pending and
-/// transit only, trigger prices low to high for OCO.
+/// transit only, an OCO's legs low to high by trigger. Each leg is sorted
+/// with its trigger: Fyers lists the target first, and the GTT page saves a
+/// row back as it reads it, the first leg as the stop (openalgo#2940).
 pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Result<Vec<GttOrder>> {
     let Some(Value::Array(rows)) = v.get("orderBook") else {
         return Ok(Vec::new());
@@ -341,13 +343,18 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Result<Vec<GttOrder>
                 child_order: None,
             };
             let oco = int(o, "gtt_oco_ind") == 2;
-            let mut legs = vec![mk("price_limit", "qty", "ord_type")];
-            let mut trigger_prices = vec![float(o, "price_trigger")];
+            let mut legs = vec![(
+                float(o, "price_trigger"),
+                mk("price_limit", "qty", "ord_type"),
+            )];
             if oco {
-                legs.push(mk("price2_limit", "qty2", "ord_type2"));
-                trigger_prices.push(float(o, "price2_trigger"));
-                trigger_prices.sort_by(|a, b| a.total_cmp(b));
+                legs.push((
+                    float(o, "price2_trigger"),
+                    mk("price2_limit", "qty2", "ord_type2"),
+                ));
+                legs.sort_by(|a, b| a.0.total_cmp(&b.0));
             }
+            let (trigger_prices, legs) = legs.into_iter().unzip();
             Ok(GttOrder {
                 trigger_id: text(o, "id"),
                 trigger_type: match int(o, "gtt_oco_ind") {
