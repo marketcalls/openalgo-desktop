@@ -3,7 +3,7 @@
 //! (`services::running_positions`).
 
 use super::{store, RunInfo, Runner};
-use crate::services::running_positions::{HeldContract, Holds, RunKind, Running};
+use crate::services::running_positions::{HeldContract, Holds, RunKind, Running, Stage};
 use crate::strategy::dispatch::RunMode;
 
 impl Runner {
@@ -32,9 +32,20 @@ fn name_of(run: &RunInfo) -> String {
     format!("{} ({})", store::stem(&run.script), run.interval)
 }
 
-/// One entry for each position, and one of unknown size for each order whose
-/// answer was lost.
+/// One entry for each position, and one of unknown size for each other
+/// contract with an order that may have filled since the run last read it.
+///
+/// One order without a number keeps the whole run from sending anything, and
+/// its Stop from closing anything (`Runner::settle`).
 fn held_by(orders: &[store::OrderRow]) -> Vec<HeldContract> {
+    let open = orders
+        .iter()
+        .filter(|o| !store::TERMINAL.contains(&o.status.as_str()));
+    let is_stuck = open.clone().any(|o| o.orderid.is_none());
+    let stage = |otherwise| match is_stuck {
+        true => Stage::Unanswered,
+        false => otherwise,
+    };
     let held = store::holdings(orders);
     let held = held
         .into_iter()
@@ -44,13 +55,22 @@ fn held_by(orders: &[store::OrderRow]) -> Vec<HeldContract> {
             exchange: h.exchange,
             product: h.product,
             quantity: Some(h.quantity),
+            stage: stage(Stage::Holds),
         });
-    let unanswered = orders.iter().filter(|o| o.status == store::UNCONFIRMED);
-    held.chain(unanswered.map(|o| HeldContract {
-        symbol: o.symbol.clone(),
-        exchange: o.exchange.clone(),
-        product: o.product.clone(),
-        quantity: None,
-    }))
-    .collect()
+    let mut found: Vec<HeldContract> = held.collect();
+    for o in open {
+        let is_named = found
+            .iter()
+            .any(|h| h.symbol == o.symbol && h.exchange == o.exchange && h.product == o.product);
+        if !is_named {
+            found.push(HeldContract {
+                symbol: o.symbol.clone(),
+                exchange: o.exchange.clone(),
+                product: o.product.clone(),
+                quantity: None,
+                stage: stage(Stage::Entering),
+            });
+        }
+    }
+    found
 }

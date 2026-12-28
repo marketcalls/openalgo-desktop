@@ -153,6 +153,7 @@ pub async fn recover_run(module: &StrategyModule, run_id: i64) -> RecoveredRun {
     match recover_inner(module, &run, strategy.as_ref()).await {
         Ok(r) => r,
         Err(RecoveryError::Managed(msg)) => {
+            module.note_unwatched(run_id);
             module
                 .emit(
                     run.strategy_id,
@@ -189,6 +190,9 @@ pub async fn recover_run(module: &StrategyModule, run_id: i64) -> RecoveredRun {
                     ),
                 )
                 .await;
+            if !finalised {
+                module.note_unwatched(run_id);
+            }
             RecoveredRun {
                 run_id,
                 strategy_id: Some(run.strategy_id),

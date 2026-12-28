@@ -17,15 +17,37 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// How far a strategy is with a position. It decides what the question before
+/// a close can truly say: what the strategy may still send, and what closes the
+/// position there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Stage {
+    /// Its exits go out when they are due, and it can be closed there.
+    Holds,
+    /// An order for it has not been seen to fill completely. Stop cancels the
+    /// rest and closes what filled; Close leg waits for the entry.
+    Entering,
+    /// Its exit was sent and has not been seen to fill completely, so no
+    /// second one is sent.
+    Leaving,
+    /// An order has no answer. Until that is settled nothing more is sent for
+    /// the position, and neither Close leg nor Stop closes it.
+    Unanswered,
+    /// The run could not be read back from its orders, so OpenAlgo sends
+    /// nothing for it.
+    Unwatched,
+}
+
 /// What of one contract is held.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct HeldContract {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    /// Negative when short. `None`: an order for it was sent and never
-    /// answered, so it may hold something or nothing.
+    /// Negative when short. `None`: it may hold something or nothing.
     pub quantity: Option<i64>,
+    pub stage: Stage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

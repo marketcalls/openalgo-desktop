@@ -85,7 +85,7 @@ impl LegState {
     }
 
     /// Whether this leg's entry may still become a position, or add to one.
-    fn awaits_entry(&self) -> bool {
+    pub(super) fn awaits_entry(&self) -> bool {
         self.entry_status == "pending" || self.entry_status == "open" || self.entry_fills_on()
     }
 
