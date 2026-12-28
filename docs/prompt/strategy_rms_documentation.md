@@ -412,8 +412,12 @@ Load-bearing orderings, kept from the web:
   reports what was refused. `close_leg` likewise reports a refusal rather than
   answering ok.
 - **Trail-to-entry fires only on a stop-driven exit**, never on a manual
-  close. It moves the old side of a flip too, unless its exit is under way:
-  one that is leaving must not switch off the overall stop.
+  close. It moves the old side of a flip too, and leaves out every position
+  that is leaving: one whose exit is under way, or whose last price is at its
+  stop or target. Moving its stop would protect nothing and would switch off
+  the overall stop for what stays. If that exit is refused or ends short, the
+  stop is moved then, before the next price is judged (`entry_stop_due`, kept
+  in the checkpoint), and the event says so. The web moves such a leg.
 - **A close that went half through says so on the page** (`engine/close_answer.rs`).
   A leg can hold both sides of a flip, and one exit can be accepted while the
   other is refused or cannot be sent yet. `/api/v1` keeps the web's words.

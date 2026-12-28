@@ -49,7 +49,7 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
 - **FR-RMS-17** Every stop, target and trailing decision comes from one set of rules that reads no network, database or clock. (`src-tauri/src/risk/mod.rs`)
 - **FR-RMS-18** A price that is zero, negative or unreadable never changes a stop and never causes an exit. (`src-tauri/src/risk/position.rs`)
 - **FR-RMS-19** A trailing stop and a locked profit only move in the trader's favour. (`src-tauri/src/risk/aggregate.rs`)
-- **FR-RMS-20** With "trail to entry", a leg closed by its own stop moves the stops of the other legs to their entry prices; a leg the trader closes by hand does not. (`src-tauri/src/strategy/engine/exits.rs`)
+- **FR-RMS-20** With "trail to entry", a leg closed by its own stop moves the stops of the other legs to their entry prices; a leg the trader closes by hand does not. A leg whose own exit is under way is left out, and is moved if that exit does not close it. (`src-tauri/src/strategy/engine/exits.rs`)
 - **FR-RMS-21** The daily loss limit counts the whole trading day of the strategy, earlier runs included, and stops the run. Live and sandbox runs are counted apart. (`src-tauri/src/strategy/engine/ticks.rs`)
 - **FR-RMS-22** When a rule fires and nothing can be sent, the trader is told once for that episode, not at every price. (`src-tauri/src/strategy/engine/ticks.rs`)
 

@@ -65,6 +65,11 @@ pub struct LegState {
     pub trail_active: bool,
     pub highest_price: Option<f64>,
     pub lowest_price: Option<f64>,
+    /// The leg whose stop asked for this one's stop at its entry while this
+    /// one was leaving: it moves if the position is held after all
+    /// (`risk_adapter::trail_due_to_entry`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_stop_due: Option<i64>,
     /// The old side of a signal flip while it is still held, as the leg was
     /// (`flip`).
     pub superseded: Option<Box<LegState>>,
@@ -166,6 +171,7 @@ pub fn new_leg_state(spec: &LegSpec) -> Result<LegState, String> {
         trail_active: false,
         highest_price: None,
         lowest_price: None,
+        entry_stop_due: None,
         superseded: None,
     })
 }

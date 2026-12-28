@@ -237,6 +237,24 @@ Feature: Strategy module and risk management
       | by its own stop  | moves to its entry price |
       | by the trader    | stays where it was       |
 
+  # Source: src-tauri/src/strategy/risk_adapter.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/trail_to_entry.rs "a_leg_leaving_at_its_target_leaves_the_overall_stop_on_for_the_others"
+  # Test: src-tauri/tests/it/strategy/flip_stops/trail_to_entry.rs "a_refused_exit_brings_the_leg_back_into_trail_to_entry"
+  @FR-RMS-20
+  Scenario Outline: Trail to entry beside a leg that is leaving
+    Given "trail to entry" switched on and an overall stop loss
+    And the exit of one leg is at the broker
+    When another leg is closed by its own stop
+    Then the stop of the leaving leg is not moved
+    And the overall stop loss stays on
+    When the exit of the leaving leg <ends>
+    Then <result>
+
+    Examples:
+      | ends       | result                                    |
+      | fills      | the leg is closed                         |
+      | is refused | the stop of that leg moves to its entry   |
+
   # Source: src-tauri/src/strategy/engine/ticks.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_engine.rs "a_daily_loss_limit_stops_the_run_on_the_session_total"
   @FR-RMS-21

@@ -208,3 +208,32 @@ fn trail_to_entry_moves_the_other_open_legs() {
     assert_eq!(s.legs["2"].effective_sl, Some(50.0));
     assert!(s.trail_to_entry_active);
 }
+
+/// A leg at its target is leaving, its exit sent or about to be: its stop is
+/// not moved and the overall stop stays on. Still held once its price has
+/// left the target, it is moved then, once.
+#[test]
+fn a_leg_that_is_leaving_moves_to_entry_only_if_it_stays() {
+    let mut stopped = priced("B", 100.0, 10, Some(79.0));
+    stopped.sl_pts = Some(20.0);
+    let mut b = priced("S", 50.0, 10, Some(40.0));
+    b.sl_pts = Some(10.0);
+    b.target_pts = Some(10.0);
+    let mut s = state(vec![stopped, b]);
+    assert!(ra::trail_open_legs_to_entry(&mut s, 1).is_empty());
+    assert!(ra::trail_due_to_entry(&mut s).is_empty(), "at its target");
+    let set = |s: &mut RunState, ltp: f64, exit: Option<&str>| {
+        let leg = s.legs.get_mut("2").unwrap();
+        leg.ltp = Some(ltp);
+        leg.exit_kind = exit.map(Into::into);
+    };
+    set(&mut s, 45.0, Some("exit_target"));
+    assert!(ra::trail_due_to_entry(&mut s).is_empty(), "its exit is out");
+    assert_eq!(s.legs["2"].effective_sl, None);
+    assert!(!s.trail_to_entry_active);
+    set(&mut s, 45.0, None);
+    assert_eq!(ra::trail_due_to_entry(&mut s), vec![(1, 2)]);
+    assert_eq!(s.legs["2"].effective_sl, Some(50.0));
+    assert!(s.trail_to_entry_active);
+    assert!(ra::trail_due_to_entry(&mut s).is_empty(), "moved once");
+}

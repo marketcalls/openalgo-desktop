@@ -606,6 +606,7 @@ fn rebuild_position(
         trail_active: cp["trail_active"].as_bool().unwrap_or(false),
         highest_price: cp["highest_price"].as_f64(),
         lowest_price: cp["lowest_price"].as_f64(),
+        entry_stop_due: cp["entry_stop_due"].as_i64(),
         superseded: None,
     };
     Ok(Recovered {

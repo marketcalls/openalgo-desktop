@@ -181,29 +181,64 @@ pub fn evaluate_run(state: &mut RunState, strategy: &Value) -> Result<AggregateD
 }
 
 /// Move every other open leg's stop to its own entry, a flip's old side
-/// included, and say which legs moved. An old side whose exit is under way
-/// is left out: it is leaving, so a move would protect nothing and would
-/// still switch off the run's combined stop for what is held after it. Only
-/// a stop-driven exit calls this; a manual close is an override.
+/// included, and say which legs moved. One that is leaving is not moved: that
+/// would protect nothing and would still switch off the run's combined stop
+/// for what stays. Its move is due ([`trail_due_to_entry`]). Only a
+/// stop-driven exit calls this; a manual close is an override.
 pub fn trail_open_legs_to_entry(state: &mut RunState, triggering_leg_id: i64) -> Vec<String> {
-    let mut moved = Vec::new();
     for leg in state.legs.values_mut() {
         if leg.leg_id == triggering_leg_id {
             continue;
         }
-        let held_old = leg.superseded.as_deref_mut();
-        let old_side = held_old
-            .filter(|old| !old.exit_in_flight())
-            .is_some_and(trail_to_entry);
-        let own = leg.status == "open" && trail_to_entry(leg);
-        if own || old_side {
-            moved.push(leg.leg_id.to_string());
+        if let Some(old) = leg.superseded.as_deref_mut() {
+            old.entry_stop_due = Some(triggering_leg_id);
+        }
+        if leg.status == "open" {
+            leg.entry_stop_due = Some(triggering_leg_id);
+        }
+    }
+    let moved = trail_due_to_entry(state).into_iter();
+    moved.map(|(_, leg_id)| leg_id.to_string()).collect()
+}
+
+/// Make the moves to entry that are due for positions that are not leaving
+/// (any more: their exit was refused, or ended short), and say which leg's
+/// stop asked for each and which leg moved.
+pub fn trail_due_to_entry(state: &mut RunState) -> Vec<(i64, i64)> {
+    let mut moved = Vec::new();
+    for leg in state.legs.values_mut() {
+        let old_side = leg.superseded.as_deref_mut().and_then(take_due_move);
+        let own = take_due_move(leg);
+        if let Some(asked_by) = own.or(old_side) {
+            moved.push((asked_by, leg.leg_id));
         }
     }
     if !moved.is_empty() {
         state.trail_to_entry_active = true;
     }
     moved
+}
+
+/// Makes one position's due move unless it is leaving; the leg that asked for
+/// it when the stop did move.
+fn take_due_move(leg: &mut LegState) -> Option<i64> {
+    if leg.status != "open" || leaving(leg) {
+        return None;
+    }
+    let asked_by = leg.entry_stop_due.take()?;
+    trail_to_entry(leg).then_some(asked_by)
+}
+
+/// Whether a position is on its way out: its exit is under way, or its last
+/// price is at its stop or target, so that its exit goes out next.
+fn leaving(leg: &LegState) -> bool {
+    let at_a_level = || {
+        let mut risk = leg_to_position_risk(leg).ok()?;
+        // As its last price was judged; the trail has moved the stop already.
+        risk.trailing_enabled = false;
+        Some(evaluate_position(&risk, leg.ltp).breached)
+    };
+    leg.exit_in_flight() || at_a_level().unwrap_or(false)
 }
 
 /// Move one position's stop to its own entry; false when the core leaves it

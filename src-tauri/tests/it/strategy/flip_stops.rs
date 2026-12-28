@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod close_leg;
 mod late_fills;
 mod repeated_alert;
+mod trail_to_entry;
 
 /// How the broker answered the flip's two orders.
 #[derive(Debug, Clone, Copy, PartialEq)]

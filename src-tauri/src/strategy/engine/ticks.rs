@@ -92,7 +92,8 @@ fn judge_position(
 /// judged by its own levels until it is closed, and before the leg's new
 /// position, whose exit takes the old side along: both then exit for their
 /// own reason. A stop-driven exit trails the other open legs to entry when
-/// the strategy asks.
+/// the strategy asks, and a leg that was leaving then and is still held
+/// follows before its next price is judged.
 fn evaluate_legs(
     run: &mut RunState,
     run_id: i64,
@@ -101,6 +102,18 @@ fn evaluate_legs(
 ) -> (Vec<LegExit>, Vec<Event>) {
     let mut leg_exits: Vec<LegExit> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
+    if trail_sl_to_entry {
+        for (asked_by, moved) in risk_adapter::trail_due_to_entry(run) {
+            events.push(Event::about(
+                "trail_to_entry_activated",
+                format!(
+                    "Stop on leg {asked_by} moved leg {moved} to entry: the exit of leg {moved} did not close it"
+                ),
+                ev(Some(run_id), Some(moved), "warn"),
+                run.leg(moved).and_then(|l| l.position_ref.clone()),
+            ));
+        }
+    }
     for leg in run
         .legs
         .values_mut()
