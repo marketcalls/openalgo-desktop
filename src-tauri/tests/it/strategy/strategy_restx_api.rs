@@ -225,6 +225,7 @@ async fn the_events_filter_accepts_every_kind_the_desktop_writes() {
         "order_unconfirmed_absent",
         "order_unconfirmed_held",
         "order_unconfirmed_ambiguous",
+        "order_change_refused",
         "schedule_missed",
     ];
     for kind in kinds {

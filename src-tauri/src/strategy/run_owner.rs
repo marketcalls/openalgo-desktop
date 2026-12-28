@@ -104,9 +104,8 @@ impl StrategyModule {
     ) -> OrderStatusResult {
         if let Some(why) = self.owner_refusal(run_id, mode) {
             return OrderStatusResult {
-                ok: false,
-                order: serde_json::Value::Null,
                 error: Some(why),
+                ..Default::default()
             };
         }
         self.gateway.order_status(mode, broker_order_id).await

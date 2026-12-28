@@ -7,6 +7,7 @@
 //! every exchange but BFO, where Fyers refuses Market: there it is still
 //! converted to a Market-Price-Protected LIMIT first, as on the web.
 
+use super::lots;
 use super::mapping::{get_exchange, num, oa_product, product_code, side_code};
 use super::{code_message, fyers_error, FyersBroker};
 use crate::brokers::common::mapping::PriceType;
@@ -104,11 +105,14 @@ fn leg(price: f64, trigger: f64, qty: i64, market: bool) -> Value {
 
 /// web `build_order_info`: SINGLE is `leg1`; OCO puts the target (above
 /// LTP) in `leg1` and the stop-loss (below LTP) in `leg2`, swapping when the
-/// caller sent them the wrong way round. Both legs follow the pricetype.
-pub fn order_info(req: &GttRequest) -> Value {
+/// caller sent them the wrong way round. Both legs follow the pricetype and
+/// carry the request's quantity as Fyers counts it; a part of a lot is
+/// refused.
+pub fn order_info(req: &GttRequest, row: &SymToken) -> Result<Value> {
     let market = req.pricetype == PriceType::Market;
-    let leg = |price, trigger| leg(price, trigger, req.quantity, market);
-    match req.trigger_type {
+    let qty = lots::to_fyers(req.quantity, row, "Quantity")?;
+    let leg = |price, trigger| leg(price, trigger, qty, market);
+    Ok(match req.trigger_type {
         GttTriggerType::Single => {
             let trigger = if req.trigger_price != 0.0 {
                 req.trigger_price
@@ -136,24 +140,24 @@ pub fn order_info(req: &GttRequest) -> Value {
                 "leg2": leg(sl_p, sl_t),
             })
         }
-    }
+    })
 }
 
 /// web `transform_place_gtt` with the default `openalgo` tag.
-pub fn place_body(req: &GttRequest, row: &SymToken) -> Value {
-    json!({
+pub fn place_body(req: &GttRequest, row: &SymToken) -> Result<Value> {
+    Ok(json!({
         "side": side_code(req.action),
         "symbol": row.br_symbol(),
         "productType": product_code(req.product),
-        "orderInfo": order_info(req),
+        "orderInfo": order_info(req, row)?,
         "orderTag": "openalgo",
-    })
+    }))
 }
 
 /// web `transform_modify_gtt`: id and orderInfo only (side, symbol and
 /// product cannot change on a Fyers GTT).
-pub fn modify_body(trigger_id: &str, req: &GttRequest) -> Value {
-    json!({ "id": trigger_id, "orderInfo": order_info(req) })
+pub fn modify_body(trigger_id: &str, req: &GttRequest, row: &SymToken) -> Result<Value> {
+    Ok(json!({ "id": trigger_id, "orderInfo": order_info(req, row)? }))
 }
 
 async fn adjusted(
@@ -206,7 +210,7 @@ async fn send(b: &FyersBroker, auth: &AuthToken, method: Method, body: &Value) -
 
 pub async fn place_gtt(b: &FyersBroker, auth: &AuthToken, req: &GttRequest) -> Result<GttResponse> {
     let (r, row) = adjusted(b, auth, req).await?;
-    let v = send(b, auth, Method::POST, &place_body(&r, &row)).await?;
+    let v = send(b, auth, Method::POST, &place_body(&r, &row)?).await?;
     let id = id_of(&v);
     if id.is_empty() {
         return Err(AppError::Broker(
@@ -225,8 +229,8 @@ pub async fn modify_gtt(
     if trigger_id.is_empty() {
         return Err(AppError::Validation("trigger_id is required".into()));
     }
-    let (r, _) = adjusted(b, auth, req).await?;
-    let v = send(b, auth, Method::PATCH, &modify_body(trigger_id, &r)).await?;
+    let (r, row) = adjusted(b, auth, req).await?;
+    let v = send(b, auth, Method::PATCH, &modify_body(trigger_id, &r, &row)?).await?;
     let id = id_of(&v);
     Ok(GttResponse {
         trigger_id: if id.is_empty() {
@@ -301,9 +305,9 @@ fn text(v: &Value, k: &str) -> String {
 
 /// web `map_gtt_book`: one row per GTT (OCO legs inline), pending and
 /// transit only, trigger prices low to high for OCO.
-pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
+pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Result<Vec<GttOrder>> {
     let Some(Value::Array(rows)) = v.get("orderBook") else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     rows.iter()
         .filter(|o| o.is_object())
@@ -311,6 +315,8 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
         .map(|o| {
             let exchange = get_exchange(int(o, "exchange"), int(o, "segment"));
             let br = text(o, "symbol");
+            let units_each =
+                lots::units_each(&exchange, &br, symbols).ok_or_else(lots::master_not_loaded)?;
             let symbol = if br.is_empty() {
                 String::new()
             } else {
@@ -328,7 +334,7 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
             };
             let mk = |price: &str, qty: &str, kind: &str| GttLeg {
                 action: action.to_string(),
-                quantity: int(o, qty),
+                quantity: int(o, qty).saturating_mul(units_each),
                 price: float(o, price),
                 pricetype: book_pricetype(o, kind).into(),
                 product: product.clone(),
@@ -342,7 +348,7 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
                 trigger_prices.push(float(o, "price2_trigger"));
                 trigger_prices.sort_by(|a, b| a.total_cmp(b));
             }
-            GttOrder {
+            Ok(GttOrder {
                 trigger_id: text(o, "id"),
                 trigger_type: match int(o, "gtt_oco_ind") {
                     1 => "single",
@@ -360,7 +366,7 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
                 updated_at: String::new(),
                 expires_at: String::new(),
                 parent_order_id: None,
-            }
+            })
         })
         .collect()
 }
@@ -377,5 +383,5 @@ pub async fn get_gtt_book(
         let (code, message) = code_message(&v);
         return Err(fyers_error(status.as_u16(), code, &message));
     }
-    Ok(map_gtt_book(&v, b.resolver()))
+    map_gtt_book(&v, b.resolver())
 }

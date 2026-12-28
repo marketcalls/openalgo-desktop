@@ -645,8 +645,9 @@ pub async fn close_leg(
     let r = ctx.strategy.close_leg(run_id, leg, &u.username).await;
     if !r.ok {
         let code = StatusCode::from_u16(r.error_status()).unwrap_or(StatusCode::CONFLICT);
+        let why = r.page_error.or(r.error);
         return err(
-            r.error.unwrap_or_else(|| "Could not close that leg".into()),
+            why.unwrap_or_else(|| "Could not close that leg".into()),
             code,
         );
     }

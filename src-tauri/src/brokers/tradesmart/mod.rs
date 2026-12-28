@@ -93,7 +93,6 @@ pub static CONFIG: NorenConfig = NorenConfig {
     pre_open_from_calendar: true,
     fold_after_close: true,
     today_bar_utc: true,
-    today_bar_full_quote: true,
     quote_identity_retries: 0,
     multiquote_batch: 10,
     multiquote_delay_ms: 0,

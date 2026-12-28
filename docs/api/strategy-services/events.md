@@ -190,6 +190,7 @@ open and reserved for you to reconcile by hand.
 | `order_unconfirmed_absent` | warn | The unconfirmed order was not placed; the leg is managed again |
 | `order_unconfirmed_held` | critical | A Live unconfirmed order was not found in the order book, but it may still be at the broker, so nothing is sent again. Check the broker's order book and trade book; if the order is not there, mark it as not placed on the Health page to resume; if it is there, manage it and its position at the broker |
 | `order_unconfirmed_ambiguous` | critical | Several orders in the broker's order book match the unconfirmed order and nothing tells them apart. Check the order book; the leg is not sent again automatically |
+| `order_change_refused` | critical | The broker refused a cancel or a change of the leg's order and shows the order as rejected, but it may still be working (HDFC Sky, HDFC Securities, 5paisa, Nuvama). OpenAlgo waits for it and sends no other exit for that position. Said once per order. Check the order at the broker; if it has ended and the position is still open, close the position there. `payload` carries `order_id` and `broker_order_id` |
 | `schedule_missed` | warn | A scheduled start or square-off was missed because OpenAlgo was not running then (the computer was asleep). `payload` carries `trigger_source: "scheduler"` and the job id |
 
 The `kind` filter accepts these too; OpenAlgo web does not have them.

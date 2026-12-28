@@ -2,7 +2,8 @@
 //! `close_leg`): request the exits, then finalise once fills confirm the
 //! run is flat.
 
-use super::{ev, StopOutcome, StrategyModule, STATE_UNAVAILABLE};
+use super::{ev, StopOutcome, StrategyModule, EXIT_NOT_FILLING, EXIT_UNDER_WAY, STATE_UNAVAILABLE};
+use crate::strategy::dispatch::RunMode;
 use crate::strategy::state::ExitScope;
 use crate::strategy::store::{RunRow, StopRequest, StrategyRow, ORDER_KINDS};
 use futures_util::future::BoxFuture;
@@ -395,7 +396,7 @@ impl StrategyModule {
             )
             .await;
         if exits.is_empty() {
-            return StopOutcome::err("That leg is not open");
+            return self.nothing_to_close(run_id, leg_id, mode);
         }
         if exits.iter().any(|e| e["unconfirmed"] == json!(true)) {
             return StopOutcome {
@@ -455,6 +456,25 @@ impl StrategyModule {
             exits,
             run_stopped: Some(stopped || run_closed),
             ..Default::default()
+        }
+    }
+
+    /// A close that found nothing to send. "Not open" is untrue of a leg
+    /// that an exit already holds, so the page says what holds it.
+    fn nothing_to_close(&self, run_id: i64, leg_id: i64, mode: RunMode) -> StopOutcome {
+        let exiting = self.state.with_run(run_id, |run| {
+            let leg = run.leg(leg_id);
+            leg.is_some_and(|l| l.exit_in_flight() || l.superseded.is_some())
+        });
+        let what_next = match mode {
+            RunMode::Live => EXIT_NOT_FILLING,
+            RunMode::Sandbox => "",
+        };
+        StopOutcome {
+            page_error: exiting
+                .unwrap_or(false)
+                .then(|| format!("{}{}", EXIT_UNDER_WAY, what_next)),
+            ..StopOutcome::err("That leg is not open")
         }
     }
 

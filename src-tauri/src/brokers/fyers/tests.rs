@@ -27,10 +27,14 @@ macro_rules! fixture {
     };
 }
 
+/// Web test/test_fyers_hsm_index_first_answer.py (openalgo#2932).
+mod hsm_index_first_answer;
 /// Web test/test_fyers_hsm_subscribe_chunks.py (openalgo#2735).
 mod hsm_subscribe_chunks;
 /// Web test/test_fyers_hsm_update_merge.py (openalgo#2318, #2323).
 mod hsm_update_merge;
+/// Web test/test_fyers_lot_quantity.py (openalgo#2929).
+mod lot_quantity;
 /// Web test/test_fyers_master_contract_guard.py and
 /// test/test_fyers_cash_expiry.py (openalgo#2516).
 mod master_guard;
@@ -238,7 +242,7 @@ fn symbol_detail_and_expiry_helpers() {
 fn order_book_is_normalised_to_openalgo() {
     let r = master();
     let v = json_fixture(fixture!("orders.json"));
-    let o = map_orders(rows_of(&v, "orderBook"), &r);
+    let o = map_orders(rows_of(&v, "orderBook"), &r).unwrap();
     assert_eq!(o.len(), 7);
     assert_eq!(o[0].symbol, "SBIN");
     assert_eq!(o[0].exchange, "NSE");
@@ -258,6 +262,8 @@ fn order_book_is_normalised_to_openalgo() {
     assert_eq!(o[2].symbol, "CRUDEOIL19OCT26FUT");
     assert_eq!(o[2].side, "SELL");
     assert_eq!(o[2].status, "open");
+    // One lot at Fyers is 100 units here.
+    assert_eq!((o[2].quantity, o[2].pending_quantity), (100, 100));
     assert_eq!(o[2].exchange_order_id, None);
     assert_eq!(o[3].status, "rejected");
     assert!(o[3]
@@ -288,7 +294,8 @@ fn trades_positions_holdings() {
     let t = map_trades(
         rows_of(&json_fixture(fixture!("trades.json")), "tradeBook"),
         &r,
-    );
+    )
+    .unwrap();
     assert_eq!(t[0].symbol, "SBIN");
     assert_eq!(t[0].trade_id, "52605203");
     assert_eq!(t[0].order_id, "26100300000001");
@@ -299,10 +306,11 @@ fn trades_positions_holdings() {
         ("CRUDEOIL19OCT26FUT", "SELL")
     );
     assert_eq!(t[1].product, "NRML");
+    assert_eq!((t[1].quantity, t[1].trade_value), (100, 900_800.0));
 
     let pv = json_fixture(fixture!("positions.json"));
     let raw: Vec<FyersPosition> = rows_of(&pv, "netPositions");
-    let p = map_positions(raw.clone(), &r);
+    let p = map_positions(raw.clone(), &r).unwrap();
     assert_eq!(p.len(), 3);
     assert_eq!(p[0].symbol, "SBIN");
     assert_eq!(p[0].average_price, 954.12);
@@ -311,6 +319,8 @@ fn trades_positions_holdings() {
     assert_eq!(p[1].quantity, -65);
     assert_eq!(p[1].exchange, "NFO");
     assert_eq!(p[2].realized_pnl, 12.5);
+    assert_eq!((p[2].buy_quantity, p[2].sell_quantity), (100, 100));
+    assert_eq!(p[2].buy_value, 900_800.0);
     let (realised, unrealised) = m2m(&raw);
     assert_eq!(realised, 12.5);
     assert!((unrealised - 451.41).abs() < 1e-9);
@@ -494,7 +504,7 @@ fn resolved(symbol: &str, exchange: &str, pricetype: &str, product: &str) -> Res
 
 #[test]
 fn place_order_body_matches_web_transform() {
-    let b = place_order_body(&resolved("NIFTY06OCT2622400PE", "NFO", "SL", "NRML"));
+    let b = place_order_body(&resolved("NIFTY06OCT2622400PE", "NFO", "SL", "NRML")).unwrap();
     assert_eq!(
         b,
         json!({
@@ -505,7 +515,7 @@ fn place_order_body_matches_web_transform() {
             "stopLoss": 0, "takeProfit": 0, "orderTag": "openalgo"
         })
     );
-    let m = place_order_body(&resolved("SBIN", "NSE", "SL-M", "MIS"));
+    let m = place_order_body(&resolved("SBIN", "NSE", "SL-M", "MIS")).unwrap();
     assert_eq!(
         (m["type"].as_i64(), m["productType"].as_str()),
         (Some(3), Some("INTRADAY"))
@@ -527,7 +537,7 @@ fn modify_body_always_carries_five_fields() {
     };
     let rm = ResolvedModify::resolve("26100300000003", &m, &master()).unwrap();
     assert_eq!(
-        modify_order_body(&rm),
+        modify_order_body(&rm).unwrap(),
         json!({"id": "26100300000003", "qty": 3, "type": 1, "limitPrice": 950.0, "stopPrice": 0.0})
     );
 }
@@ -544,14 +554,16 @@ fn margin_payload_and_response() {
         price: 22000.0,
         trigger_price: 0.0,
     };
-    let v = margin_leg(&leg("NIFTY27OCT26FUT", "NFO"), &r).unwrap();
+    let v = margin_leg(&leg("NIFTY27OCT26FUT", "NFO"), &r)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         v,
         json!({"symbol": "NSE:NIFTY26OCTFUT", "qty": 65, "side": 1, "type": 1,
                "productType": "MARGIN", "limitPrice": 22000.0, "stopLoss": 0.0,
                "stopPrice": 0.0, "takeProfit": 0.0})
     );
-    assert!(margin_leg(&leg("NOPE", "NFO"), &r).is_none());
+    assert!(margin_leg(&leg("NOPE", "NFO"), &r).unwrap().is_none());
     let m = parse_margin(&json_fixture(fixture!("margin.json")));
     assert_eq!(m.total_margin_required, 147_738.056_3);
 }
@@ -621,7 +633,7 @@ fn gtt(kind: GttTriggerType, pricetype: PriceType) -> GttRequest {
 #[test]
 fn gtt_bodies_match_web_transform() {
     let row = master().by_symbol("NSE", "SBIN").unwrap();
-    let b = place_body(&gtt(GttTriggerType::Single, PriceType::Limit), &row);
+    let b = place_body(&gtt(GttTriggerType::Single, PriceType::Limit), &row).unwrap();
     assert_eq!(
         b,
         json!({"side": 1, "symbol": "NSE:SBIN-EQ", "productType": "CNC",
@@ -629,7 +641,7 @@ fn gtt_bodies_match_web_transform() {
                "orderTag": "openalgo"})
     );
     // OCO: target (above LTP) is leg1, stop-loss leg2.
-    let oco = order_info(&gtt(GttTriggerType::Oco, PriceType::Limit));
+    let oco = order_info(&gtt(GttTriggerType::Oco, PriceType::Limit), &row).unwrap();
     assert_eq!(
         oco["leg1"],
         json!({"price": 991.0, "triggerPrice": 990.0, "qty": 1, "type": 1})
@@ -642,15 +654,20 @@ fn gtt_bodies_match_web_transform() {
     let mut bad = gtt(GttTriggerType::Oco, PriceType::Limit);
     std::mem::swap(&mut bad.triggerprice_sl, &mut bad.triggerprice_tg);
     std::mem::swap(&mut bad.stoploss, &mut bad.target);
-    assert_eq!(order_info(&bad)["leg1"]["triggerPrice"], 990.0);
+    assert_eq!(
+        order_info(&bad, &row).unwrap()["leg1"]["triggerPrice"],
+        990.0
+    );
     // SINGLE without trigger_price falls back to the sl, then tg trigger.
     let mut s = gtt(GttTriggerType::Single, PriceType::Limit);
     s.trigger_price = 0.0;
-    assert_eq!(order_info(&s)["leg1"]["triggerPrice"], 880.0);
+    assert_eq!(order_info(&s, &row).unwrap()["leg1"]["triggerPrice"], 880.0);
     let m = modify_body(
         "25100300000001",
         &gtt(GttTriggerType::Single, PriceType::Limit),
-    );
+        &row,
+    )
+    .unwrap();
     assert_eq!(m["id"], "25100300000001");
     assert!(m.get("symbol").is_none());
 }
@@ -678,7 +695,7 @@ fn a_bfo_market_gtt_is_still_a_protected_limit() {
     // OCO: 1 % past each trigger.
     let r = apply_mpp(&bfo_gtt(GttTriggerType::Oco), &row, None).unwrap();
     assert_eq!((r.stoploss, r.target), (888.8, 999.9));
-    let body = place_body(&r, &row);
+    let body = place_body(&r, &row).unwrap();
     assert_eq!(body["orderInfo"]["leg1"]["type"], 1);
     assert_eq!(body["orderInfo"]["leg2"]["type"], 1);
 }
@@ -703,27 +720,27 @@ fn a_market_gtt_outside_bfo_is_not_converted() {
 #[test]
 fn gtt_request_bodies_name_each_legs_order_type() {
     let row = master().by_symbol("NSE", "SBIN").unwrap();
-    let limit = place_body(&gtt(GttTriggerType::Single, PriceType::Limit), &row);
+    let limit = place_body(&gtt(GttTriggerType::Single, PriceType::Limit), &row).unwrap();
     assert_eq!(
         limit,
         json!({"side": 1, "symbol": "NSE:SBIN-EQ", "productType": "CNC",
                "orderInfo": {"leg1": {"price": 901.0, "triggerPrice": 900.5, "qty": 1, "type": 1}},
                "orderTag": "openalgo"})
     );
-    let market = place_body(&gtt(GttTriggerType::Single, PriceType::Market), &row);
+    let market = place_body(&gtt(GttTriggerType::Single, PriceType::Market), &row).unwrap();
     assert_eq!(
         market,
         json!({"side": 1, "symbol": "NSE:SBIN-EQ", "productType": "CNC",
                "orderInfo": {"leg1": {"price": 0.0, "triggerPrice": 900.5, "qty": 1, "type": 2}},
                "orderTag": "openalgo"})
     );
-    let oco = place_body(&gtt(GttTriggerType::Oco, PriceType::Market), &row);
+    let oco = place_body(&gtt(GttTriggerType::Oco, PriceType::Market), &row).unwrap();
     assert_eq!(
         oco["orderInfo"],
         json!({"leg1": {"price": 0.0, "triggerPrice": 990.0, "qty": 1, "type": 2},
                "leg2": {"price": 0.0, "triggerPrice": 880.0, "qty": 1, "type": 2}})
     );
-    let oco_limit = place_body(&gtt(GttTriggerType::Oco, PriceType::Limit), &row);
+    let oco_limit = place_body(&gtt(GttTriggerType::Oco, PriceType::Limit), &row).unwrap();
     assert_eq!(
         oco_limit["orderInfo"],
         json!({"leg1": {"price": 991.0, "triggerPrice": 990.0, "qty": 1, "type": 1},
@@ -732,7 +749,9 @@ fn gtt_request_bodies_name_each_legs_order_type() {
     let back_to_limit = modify_body(
         "25012400002099",
         &gtt(GttTriggerType::Single, PriceType::Limit),
-    );
+        &row,
+    )
+    .unwrap();
     assert_eq!(
         back_to_limit,
         json!({"id": "25012400002099",
@@ -741,7 +760,9 @@ fn gtt_request_bodies_name_each_legs_order_type() {
     let to_market = modify_body(
         "25012400002099",
         &gtt(GttTriggerType::Single, PriceType::Market),
-    );
+        &row,
+    )
+    .unwrap();
     assert_eq!(
         to_market["orderInfo"]["leg1"],
         json!({"price": 0.0, "triggerPrice": 900.5, "qty": 1, "type": 2})
@@ -753,7 +774,7 @@ fn gtt_request_bodies_name_each_legs_order_type() {
 #[test]
 fn gtt_book_reads_each_legs_order_type() {
     let v = json_fixture(fixture!("gtt_book_ord_type.json"));
-    let book = map_gtt_book(&v, &master());
+    let book = map_gtt_book(&v, &master()).unwrap();
     let types = |o: &GttOrder| {
         o.legs
             .iter()
@@ -768,7 +789,7 @@ fn gtt_book_reads_each_legs_order_type() {
     assert_eq!(types(&book[1]), ["MARKET"]);
     assert_eq!(types(&book[2]), ["LIMIT"]);
     // The older book carries no ord_type: every leg is Limit.
-    let old = map_gtt_book(&json_fixture(fixture!("gtt_book.json")), &master());
+    let old = map_gtt_book(&json_fixture(fixture!("gtt_book.json")), &master()).unwrap();
     assert!(old.iter().all(|o| types(o).iter().all(|t| t == "LIMIT")));
 }
 
@@ -778,7 +799,7 @@ fn gtt_book_active_only_with_oco_legs() {
     assert!(gtt_ok(&v));
     assert!(!gtt_ok(&json!({"s": "error", "code": 1101})));
     assert!(gtt_ok(&json!({"code": 1103})));
-    let book = map_gtt_book(&v, &master());
+    let book = map_gtt_book(&v, &master()).unwrap();
     assert_eq!(book.len(), 2);
     assert_eq!(book[0].symbol, "SBIN");
     assert_eq!(book[0].trigger_type, "single");
@@ -973,8 +994,8 @@ fn vals(v: &[i32]) -> Vec<u8> {
 }
 
 /// Snapshot record (`_parse_snapshot_data`): 83, topic id (host order),
-/// name; then for sf/dp the fields, 2 skipped bytes, multiplier, precision
-/// and three length-prefixed strings.
+/// name, the fields; then 2 skipped bytes, multiplier, precision and three
+/// length-prefixed strings (`None`: a message that ends before them).
 fn snapshot(id: u16, name: &str, fields: &[i32], mult_prec: Option<(u16, u8)>) -> Vec<u8> {
     let mut r = vec![83u8];
     r.extend(id.to_le_bytes());
@@ -1058,7 +1079,7 @@ fn hsm_snapshot_and_update_frames_parse_with_scaling() {
             NA,
             NA,
         ],
-        None,
+        Some((1, 2)),
     );
     let mut depth_fields = vec![NA; 32];
     for i in 0..5 {

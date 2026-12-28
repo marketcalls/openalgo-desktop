@@ -4,7 +4,7 @@ What the next OpenAlgo Desktop releases will carry. Each item points at the Open
 
 The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated 2026-12-17. Web triaged up to `e8f98bfda` (2026-12-17).
+Last updated 2026-12-27. Web triaged up to `ba90f6957` (2026-12-27).
 
 ## Released
 
@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.16.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.17.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -106,7 +106,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.16 with the Agent. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.18 with the Agent's engines. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
@@ -210,15 +210,30 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 - **The 2025 rows of the market calendar are wrong**, as on the web they came from. The MCX evening sessions of ten days have wrong times (2025-02-26 reads 11:20 to 02:15 the next day), Diwali's rows carry times of 2024, and some festivals are on the wrong date. Monthly charts of MCX contracts across those days can be refused, and bars of those evenings left out. It needs the exchanges' 2025 circulars and an update of calendars already stored, without touching a day the trader edited.
 - **Nubra:** a second client on a symbol already streamed waits for the next price (as with every broker), and a symbol list downloaded during a session does not change the id of a symbol already streamed (every broker).
 
-## 1.0.16: the AI Agent
+## 1.0.16: orders of the right size, sent once
 
-1.0.16 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
+A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) and of the web's open pull requests (2026-12-27) found faults that concern real orders. They come before the AI Agent. 1.0.16 carries those that are small and proven:
+- **Fyers counts MCX and currency orders in lots** (web #2929), and symbols subscribed together with an index stayed without a price (web #2932).
+- **An unclear broker error is no longer taken for a refusal**, so a scalping stop, a strategy or an OpenScript run does not send its exit again; and an order whose change or cancel was refused is followed as working ([order-outcomes](port/order-outcomes.md)).
+- **The Scalping page:** the stop window opens on a Live position, the page acts only in the mode it shows, its books are only ever those of that mode, and a second press of Close sends nothing.
+- Today's daily bar of the Noren brokers waits for a full quote; domutils 4.1.2.
+
+## 1.0.17: one owner for a scalping stop
+
+- **The server owns a scalping stop and its Close.** Each order of the page is written down before it is sent, a stop and a Close share one record, and a predefined stop is set once the position is proved by the order book or the position book. Today a Close can sell again while the broker's position book is behind, a stop can stand without being watched after a sign-in, and a Sell that takes part of a long off replaces the long's stop.
+- **One Health alert for each order that waits behind a refused change or cancel.** Two scalping stops that wait at the same time share one today, so only one of them is named.
+- **Four small faults of the released Agent:** the month a combination of MCX or currency options is measured against, the whole text on a save's approval card, a password written in a workflow, and the same order from two chats at once.
+- Items under [Left for a later release](#left-for-a-later-release) that are ready in time. The rest stay there.
+
+## 1.0.18 and later: the AI Agent
+
+Every feature of the web's Agent pages and their settings is carried (maintainer, 2026-12-26), in three parts, each a release of its own: chat and settings, then bots, then the engines.
+
+This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first, and on 2026-12-26 behind the scalping fixes. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
 - The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /trading Assistant's model, switched-off skills, uploads, prompt wording).
 
-It is one release in three parts, built in this order.
-
-### Part 1: chat
+### Part 1: chat and settings
 
 - **The Agent's screens:**
   - Agent is a tab in the top bar, with one settings page.
@@ -271,7 +286,7 @@ It is one release in three parts, built in this order.
 
 ### Part 3: engines
 
-The engine work needs a design note the maintainer approves before it is built.
+Separated from chat and bots on 2026-12-26: engines run other companies' programs on the trader's computer, and the web is still changing how they are set up. The engine work needs a design note the maintainer approves before it is built.
 - **Engines:** Claude Code, Codex and OpenCode as engines, and Sign in with ChatGPT.
 - **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.

@@ -712,7 +712,9 @@ fn held_kind(by: SentBy) -> &'static str {
     }
 }
 
-/// What the trader is told of an order behind a refused cancel or change.
+/// What the trader is told of an order behind a refused cancel or change. Not
+/// the text that strategies use (`refused_change_message`): they cannot be
+/// told that the order has ended, and this one can.
 fn change_refused_message(leg: &ExitLeg, child: &ExitChild, id: &str) -> String {
     let beside = match child.by {
         SentBy::Entry => "",

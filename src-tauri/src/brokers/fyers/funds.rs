@@ -236,7 +236,7 @@ pub async fn calculate_margin(
 ) -> Result<MarginResult> {
     let mut data = Vec::with_capacity(legs.len());
     for leg in legs {
-        match mapping::margin_leg(leg, b.resolver()) {
+        match mapping::margin_leg(leg, b.resolver())? {
             Some(v) => data.push(v),
             None => tracing::warn!(
                 "Margin leg skipped, symbol not found: {} ({})",

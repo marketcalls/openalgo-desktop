@@ -482,6 +482,15 @@ pub fn openscript_started(ctx: &AppState, run_id: &str) {
     resolve_quietly(ctx, &missed_start_alert(run_id));
 }
 
+/// Raise the alert of an order that a strategy or an OpenScript run follows
+/// as working behind a refused cancel or change, with its owner's trader text.
+/// One per order, as with the missed starts: a second order is not written
+/// over the first. It stays until the trader resolves it.
+pub fn refused_change_alert(ctx: &AppState, order_id: &str, message: String) {
+    let kind = format!("order_change_refused_{}", order_id);
+    raise_fail(ctx, &kind, &kind, message);
+}
+
 /// Record one failing alert on the Health page.
 fn raise_fail(ctx: &AppState, alert_type: &str, metric: &str, message: String) {
     let now = ctx.now();
@@ -757,7 +766,8 @@ pub fn stats_json(rows: &[HealthRow], hours: i64) -> Value {
 /// contract. The Health
 /// page offers Resolve on the others (lost records, missed strategy prices,
 /// bans, a recovered Historify log, a scalping stop kept, a scheduled start
-/// missed), which stay until the trader has read them. The web page offers
+/// missed, an order that may work on behind a refused cancel), which stay
+/// until the trader has read them. The web page offers
 /// no Resolve at all, so an alert nothing resolves stays listed there for
 /// good.
 fn resolves_itself(metric: &str) -> bool {

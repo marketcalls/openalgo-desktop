@@ -197,7 +197,11 @@ pub type Snapshot = HashMap<String, (String, i32)>;
 
 /// Changes between two polls; returns the new snapshot. An order that works
 /// on behind a refused cancel or change keeps the book's word for it and is
-/// marked so.
+/// marked so. The mark is not compared: an order that is itself rejected
+/// afterwards shows the same word, and sending it twice would start an
+/// every-time Flow trigger twice and give WebSocket clients an update the web
+/// does not send. Whoever waits for its end has it from the order reconciler,
+/// which reads the book every few seconds.
 pub fn diff(previous: Option<&Snapshot>, book: &[TaggedOrder]) -> (Snapshot, Vec<OrderUpdate>) {
     let mut next = Snapshot::with_capacity(book.len());
     let mut changed = Vec::new();

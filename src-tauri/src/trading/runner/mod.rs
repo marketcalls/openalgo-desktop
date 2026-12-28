@@ -244,6 +244,9 @@ struct RunEntry {
     unsaved: Mutex<Vec<Unsaved>>,
     /// Open orders with no number, as of the last refresh.
     unresolved: AtomicUsize,
+    /// The order rows the trader was told may work on behind a refused
+    /// cancel or change.
+    change_refused_told: Mutex<HashSet<i64>>,
     /// See [`RunInfo::awaiting_confirmation`].
     page_waiting: AtomicBool,
     /// The trader was told the page's wait has gone on too long.

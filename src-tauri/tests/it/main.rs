@@ -190,6 +190,7 @@ mod broker_dhan_adapter;
 mod broker_dhan_feed;
 mod broker_fivepaisaxts_docs;
 mod broker_fyers_adapter;
+mod broker_fyers_lots;
 mod broker_fyers_streaming;
 mod broker_groww_feed;
 mod broker_groww_hygiene;

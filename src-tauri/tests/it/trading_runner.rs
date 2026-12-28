@@ -75,7 +75,7 @@ struct Fake {
     /// Bars the history holds after the first three, each closing up: a
     /// new bar for a run already replaying.
     more_bars: AtomicU64,
-    /// The app's own services, for the alerts of missed scheduled starts.
+    /// The app's own services, for the alerts the Health page lists.
     health: Mutex<Option<AppServices>>,
 }
 
@@ -337,6 +337,7 @@ impl RunnerServices for Fake {
             Some(o) => OrderStatusResult {
                 ok: true,
                 order: o.status.clone(),
+                change_refused: o.status["change_refused"] == json!(true),
                 error: None,
             },
             None => OrderStatusResult::default(),
@@ -393,6 +394,11 @@ impl RunnerServices for Fake {
     }
     fn alert(&self, _message: String) {}
     fn alert_cleared(&self) {}
+    fn change_refused(&self, orderid: &str, message: String) {
+        if let Some(app) = self.health.lock().as_ref() {
+            app.change_refused(orderid, message);
+        }
+    }
     fn start_missed(&self, run_id: &str, message: String) {
         if let Some(app) = self.health.lock().as_ref() {
             app.start_missed(run_id, message);
@@ -3088,3 +3094,4 @@ mod approvals {
 mod embedded;
 mod lost_at_xts;
 mod on_its_way;
+mod refused_changes;

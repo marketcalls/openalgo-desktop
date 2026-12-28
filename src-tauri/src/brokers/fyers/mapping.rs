@@ -5,8 +5,10 @@
 //! exchange/segment codes; every normaliser maps the code pair to the
 //! OpenAlgo exchange and the Fyers symbol back to the OpenAlgo symbol
 //! (web `get_oa_symbol`), keeping the Fyers symbol when the master has no
-//! row, as the web does.
+//! row, as the web does. Commodity and currency quantities are counted in
+//! lots at Fyers (`lots`).
 
+use super::lots;
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::de::{f64_lenient, i64_lenient, string_lenient};
 use crate::brokers::common::mapping::{Action, PriceType, Product};
@@ -121,47 +123,54 @@ pub fn pricetype_name(code: i64) -> String {
 // ---------------------------------------------------------------------------
 
 /// `POST /api/v3/orders/sync` body (web `transform_data`): validity is
-/// always DAY, no AMO, the `openalgo` order tag.
-pub fn place_order_body(o: &ResolvedOrder) -> Value {
-    json!({
+/// always DAY, no AMO, the `openalgo` order tag. Refused for a part of a lot
+/// (`lots::to_fyers`).
+pub fn place_order_body(o: &ResolvedOrder) -> Result<Value> {
+    let qty = lots::to_fyers(o.quantity, &o.instrument, "Quantity")?;
+    let disclosed = lots::to_fyers(o.disclosed_quantity, &o.instrument, "Disclosed quantity")?;
+    Ok(json!({
         "symbol": o.brsymbol(),
-        "qty": o.quantity,
+        "qty": qty,
         "type": order_type_code(o.pricetype),
         "side": side_code(o.action),
         "productType": product_code(o.product),
         "limitPrice": o.price,
         "stopPrice": o.trigger_price,
         "validity": "DAY",
-        "disclosedQty": o.disclosed_quantity,
+        "disclosedQty": disclosed,
         "offlineOrder": false,
         "stopLoss": 0,
         "takeProfit": 0,
         "orderTag": "openalgo",
-    })
+    }))
 }
 
 /// `PATCH /api/v3/orders/sync` body (web `transform_modify_order_data`):
-/// all five fields always present.
-pub fn modify_order_body(m: &ResolvedModify) -> Value {
-    json!({
+/// all five fields always present. Refused for a part of a lot.
+pub fn modify_order_body(m: &ResolvedModify) -> Result<Value> {
+    Ok(json!({
         "id": m.order_id,
-        "qty": m.quantity,
+        "qty": lots::to_fyers(m.quantity, &m.instrument, "Quantity")?,
         "type": order_type_code(m.pricetype),
         "limitPrice": m.price,
         "stopPrice": m.trigger_price,
-    })
+    }))
 }
 
 /// One `multiorder/margin` entry (web `transform_margin_positions`), or
-/// `None` when the symbol does not resolve.
-pub fn margin_leg(leg: &MarginLeg, symbols: &SymbolResolver) -> Option<Value> {
-    let br = symbols
-        .br_symbol(&leg.key.symbol, &leg.key.exchange)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))?;
-    Some(json!({
+/// `None` when the symbol does not resolve. A part of a lot is refused: a
+/// margin without that leg would read as the whole basket's.
+pub fn margin_leg(leg: &MarginLeg, symbols: &SymbolResolver) -> Result<Option<Value>> {
+    let Some(row) = symbols.by_symbol(&leg.key.exchange, &leg.key.symbol) else {
+        return Ok(None);
+    };
+    let br = row.br_symbol().trim();
+    if br.is_empty() || br.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    Ok(Some(json!({
         "symbol": br,
-        "qty": leg.quantity,
+        "qty": lots::to_fyers(leg.quantity, &row, "Quantity")?,
         "side": side_code(leg.action),
         "type": order_type_code(leg.pricetype),
         "productType": product_code(leg.product),
@@ -169,7 +178,7 @@ pub fn margin_leg(leg: &MarginLeg, symbols: &SymbolResolver) -> Option<Value> {
         "stopLoss": 0.0,
         "stopPrice": leg.trigger_price,
         "takeProfit": 0.0,
-    }))
+    })))
 }
 
 /// web `parse_margin_response`: Fyers reports only the total
@@ -362,6 +371,34 @@ pub fn oa_identity(
     }
 }
 
+/// The instrument of an order, trade or position row, and the units in one
+/// of the row's quantities.
+struct Listed {
+    symbol: String,
+    exchange: String,
+    units_each: i64,
+}
+
+impl Listed {
+    /// An error before the master that gives the lot sizes is loaded: a
+    /// book read then would show one lot as one unit.
+    fn of(brsymbol: &str, exchange: i64, segment: i64, symbols: &SymbolResolver) -> Result<Self> {
+        let (symbol, exchange) = oa_identity(brsymbol, exchange, segment, symbols);
+        let units_each =
+            lots::units_each(&exchange, brsymbol, symbols).ok_or_else(lots::master_not_loaded)?;
+        Ok(Self {
+            symbol,
+            exchange,
+            units_each,
+        })
+    }
+
+    /// A quantity of the row in OpenAlgo units.
+    fn units(&self, quantity: i64) -> i32 {
+        clamp_i32(quantity.saturating_mul(self.units_each))
+    }
+}
+
 fn clamp_i32(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
@@ -374,11 +411,15 @@ pub fn round2(v: f64) -> f64 {
     crate::brokers::common::mpp::py_round(v, 2)
 }
 
-/// web `transform_order_data`.
-pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Vec<Order> {
+/// web `transform_order_data`. A fill whose size is in doubt fails the read
+/// (`lots::check_fill`), like any row that does not read: an order left out
+/// would look like one that was never placed.
+pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Result<Vec<Order>> {
     rows.into_iter()
         .map(|o| {
-            let (symbol, exchange) = oa_identity(&o.symbol, o.exchange, o.segment, symbols);
+            let row = Listed::of(&o.symbol, o.exchange, o.segment, symbols)?;
+            let sizes = (o.qty, o.filled_qty);
+            lots::check_fill(row.units_each, sizes, (&o.id, &row.symbol))?;
             let status = order_status(o.status);
             if status == "unknown" {
                 tracing::warn!("Unknown Fyers order status {} for {}", o.status, o.id);
@@ -388,17 +429,15 @@ pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Vec<Order>
             } else {
                 (o.qty - o.filled_qty).max(0)
             };
-            Order {
+            Ok(Order {
                 order_tag: None,
                 reported_filled_quantity: None,
                 order_id: o.id,
                 exchange_order_id: non_empty(&o.exch_ord_id),
-                symbol,
-                exchange,
                 side: side_name(o.side),
-                quantity: clamp_i32(o.qty),
-                filled_quantity: clamp_i32(o.filled_qty),
-                pending_quantity: clamp_i32(if status == "open" || status == "trigger pending" {
+                quantity: row.units(o.qty),
+                filled_quantity: row.units(o.filled_qty),
+                pending_quantity: row.units(if status == "open" || status == "trigger pending" {
                     pending
                 } else {
                     0
@@ -419,55 +458,60 @@ pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Vec<Order>
                 },
                 order_timestamp: o.order_date_time,
                 exchange_timestamp: None,
-            }
+                symbol: row.symbol,
+                exchange: row.exchange,
+            })
         })
         .collect()
 }
 
-/// web `transform_tradebook_data`.
-pub fn map_trades(rows: Vec<FyersTrade>, symbols: &SymbolResolver) -> Vec<Trade> {
+/// web `transform_tradebook_data`. `tradeValue` is passed on as Fyers sent
+/// it: whether a commodity's carries the multiplier is not known.
+pub fn map_trades(rows: Vec<FyersTrade>, symbols: &SymbolResolver) -> Result<Vec<Trade>> {
     rows.into_iter()
         .map(|t| {
-            let (symbol, exchange) = oa_identity(&t.symbol, t.exchange, t.segment, symbols);
-            Trade {
+            let row = Listed::of(&t.symbol, t.exchange, t.segment, symbols)?;
+            Ok(Trade {
                 order_tag: None,
                 order_id: t.order_number,
                 trade_id: t.trade_number,
-                symbol,
-                exchange,
                 product: oa_product(&t.product_type),
                 side: side_name(t.side),
-                quantity: clamp_i32(t.traded_qty),
+                quantity: row.units(t.traded_qty),
                 average_price: t.trade_price,
                 trade_value: t.trade_value,
                 timestamp: t.order_date_time,
-            }
+                symbol: row.symbol,
+                exchange: row.exchange,
+            })
         })
         .collect()
 }
 
-/// web `transform_positions_data`: average, LTP and P&L rounded to 2.
-pub fn map_positions(rows: Vec<FyersPosition>, symbols: &SymbolResolver) -> Vec<Position> {
+/// web `transform_positions_data`: average, LTP and P&L rounded to 2. The
+/// P&L and the buy and sell values are Fyers' own rupee figures: for a
+/// commodity they already carry the multiplier.
+pub fn map_positions(rows: Vec<FyersPosition>, symbols: &SymbolResolver) -> Result<Vec<Position>> {
     rows.into_iter()
         .map(|p| {
-            let (symbol, exchange) = oa_identity(&p.symbol, p.exchange, p.segment, symbols);
-            Position {
-                symbol,
-                exchange,
+            let row = Listed::of(&p.symbol, p.exchange, p.segment, symbols)?;
+            Ok(Position {
                 product: oa_product(&p.product_type),
-                quantity: clamp_i32(p.net_qty),
+                quantity: row.units(p.net_qty),
                 average_price_basis: None,
-                overnight_quantity: clamp_i32(p.cf_buy_qty - p.cf_sell_qty),
+                overnight_quantity: row.units(p.cf_buy_qty - p.cf_sell_qty),
                 average_price: round2(p.net_avg),
                 ltp: round2(p.ltp),
                 pnl: round2(p.pl),
                 realized_pnl: p.realized_profit,
                 unrealized_pnl: p.unrealized_profit,
-                buy_quantity: clamp_i32(p.buy_qty),
+                buy_quantity: row.units(p.buy_qty),
                 buy_value: p.buy_val,
-                sell_quantity: clamp_i32(p.sell_qty),
+                sell_quantity: row.units(p.sell_qty),
                 sell_value: p.sell_val,
-            }
+                symbol: row.symbol,
+                exchange: row.exchange,
+            })
         })
         .collect()
 }

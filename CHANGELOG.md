@@ -3,6 +3,113 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.16
+
+**If you trade commodities or currency at Fyers, read this before you
+update.** Fyers counts these orders in lots, and until now OpenAlgo sent it
+your units: an order for 100 GOLD, one lot, went out as 100 lots. This version
+sends the size you asked for. Update in this order:
+
+1. Stop every strategy, Flow and script that trades MCX or currency at Fyers.
+2. Close those positions and cancel waiting GTTs in the Fyers app.
+3. Update OpenAlgo.
+4. Change every script that counted in lots to send units: 100 for one lot of
+   GOLD, not 1.
+5. Start them again.
+
+Do not change a script before you update: the old version would send 100 lots.
+A quantity that is not a whole number of lots is refused, and the message
+names the lot size. **Not every old quantity is refused**: a script that still
+sends 10 for ten lots of CRUDEOILM, where one lot is 10, now trades one lot,
+without a message.
+
+### Brokers
+
+- **Fyers: commodity and currency orders are the size you asked for**
+  (openalgo#2929), in orders, modifications, GTTs and margins. The order
+  book, trade book, positions and live order updates show units. Prices and
+  P&L are as before, and so are NSE, BSE, NFO and BFO.
+- **Fyers: symbols subscribed together with an index get their prices**
+  (openalgo#2932). When an index and other symbols were subscribed at the
+  same moment, such as NIFTY with its options, some of the others could stay
+  without any live price. Index prices are unchanged.
+- **Flattrade, Shoonya and Zebu: today's bar on a daily chart no longer drops
+  to zero.** Before the market opens, the quote has no open, high or low yet,
+  and OpenAlgo drew them as 0. Today's bar now waits for a full quote, as it
+  already did for TradeSmart (#243, thanks to Kalaiviswa).
+
+### Orders
+
+- **A stop-loss exit is no longer sent twice after an unclear broker error.**
+  Brokers sometimes answer an error for an order that they did take, for
+  example Angel One's "Something Went Wrong, Please Try After Sometime".
+  OpenAlgo took that for a refusal and sent the scalping exit again three
+  seconds later. Such an order, from any part of the app and at any broker,
+  now counts as not confirmed, and OpenAlgo does not send it again by itself.
+  - For an order of the scalping terminal, a strategy or an OpenScript run,
+    OpenAlgo also looks in the order book. If the order is not there, the
+    Health page asks you to check.
+  - For any other order, placed by hand, over the API or by Flow, check the
+    order book yourself before you send it again.
+  - Clear refusals, like not enough margin, a price outside the band or too
+    many requests, are still refusals.
+- **HDFC Sky, HDFC Securities, 5paisa and Nuvama: a refused change or cancel
+  no longer leads to a second exit.** These brokers then show the order as
+  rejected although it still works. OpenAlgo now keeps following it, for
+  scalping stops, strategies and OpenScript runs. The order may also have
+  ended without the broker saying so. Nothing more is sent for its position
+  until then, so the Health page tells you once what to check. If two
+  scalping stops wait like this at the same time, it names only one of them:
+  look at your broker's order book for the other.
+- **Firstock: an order goes out once** when the broker answers "rate limit"
+  together with a server error. It could go out twice.
+- **The message after an unclear answer says what to do.** When Paytm Money or
+  IIFL Capital does not confirm an order, a change or a cancel, OpenAlgo tells
+  you to check the order book before you send it again. It said "try again
+  shortly", or showed the text of a web page.
+- **The Positions page shows the broker's own words when Close or Close all
+  fails**, not only "Failed to close all positions", so that you do not press
+  it a second time and turn the position around.
+
+### Scalping
+
+- **Set and Edit open the stop-loss window again on a Live position.** Until
+  now this replaced the whole app with an error screen, F6 and Close All
+  included.
+- **The page acts only in the mode it shows.** If OpenAlgo is switched between
+  Live and Analyzer from Telegram, the API or an AI client while the page
+  still shows the old mode, your next order, Close, Close All, Cancel All or
+  change to a stop is refused. Nothing is sent, the page says which mode
+  OpenAlgo is in and shows it, and One-Click goes off. The stop of an entry is
+  never saved in the other mode. If the mode changed in between, a message
+  tells you that the position is not protected.
+- **A sandbox position never shows as a Live one just after a switch.** The
+  page reads your positions again after every switch, and each time you open
+  it, before you can close one from its row. While it has not read them it
+  says so, instead of showing that you hold nothing.
+- **Pressing Close again before the first press is answered** no longer sells
+  the position twice.
+- **A price, average or P&L your broker has not given shows as `--`**, not as
+  0, which could read as a large loss. A stop on such a position is measured
+  from the last price its row shows. The day's P&L and MTM show `--` until
+  your trades have been read.
+- **The stop-loss window says when saving moves a trailed stop back** to the
+  price it was set at, with both prices.
+
+**Still to come in 1.0.17: one owner for a scalping stop and its Close.** Your
+broker's position book can be some seconds behind. Right after a stop has
+fired, or after a Close or an order that sells the position, wait for the
+position to go before you close it in another way. The AI Agent's own new
+layout, announced for this version, comes after that, from 1.0.18 on.
+
+### Dependencies
+
+- domutils 4.1.2, for three Dependabot alerts (GHSA-42h4-gpjh-8xhf,
+  GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w): before 4.1.0 a deeply nested
+  document could keep it busy for a very long time. It belongs to the SVG
+  optimiser, a development tool, and does not ship in the app. OpenAlgo web
+  has the same override (web #2901).
+
 ## 1.0.15
 
 **On a Mac, this version needs macOS 13.3 or later. Do not install it on an

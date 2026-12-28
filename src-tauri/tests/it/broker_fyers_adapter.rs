@@ -811,12 +811,20 @@ async fn days_older_than_the_plan_holds_do_not_fail_the_history() {
     // refusal does not.
     assert_eq!(e.code(), "NOT_FOUND");
 
-    // Older days that are held (Prime) are all read, and joined in order.
+    // Older days that are held (Prime) are all read, back to the first day
+    // asked for. How many requests that takes depends on today's date.
     let fake = Fake::default();
     fake.on("GET", "/data/history", &candle(1_700_000_000).to_string());
     let b = broker(&fake.serve().await);
     b.get_history(&auth(), &ten_years).await.unwrap();
-    assert!(fake.requests("GET", "/data/history").len() >= 11);
+    let calls = fake.requests("GET", "/data/history");
+    let oldest = format!("range_from={}&", ten_years.start.format("%Y-%m-%d"));
+    assert!(
+        calls.last().is_some_and(|c| c.query.contains(&oldest)),
+        "{} requests, the last: {:?}",
+        calls.len(),
+        calls.last()
+    );
 
     // Only a refusal ends it: an expired session or a throttle still fails.
     for (body, code) in [

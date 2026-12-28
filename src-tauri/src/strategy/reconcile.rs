@@ -18,6 +18,9 @@
 //!   when corroboration does, which it cannot for an entry of an earlier
 //!   session (`net_before`). Several matching orders are never guessed
 //!   between: the trader is told and the claim stays.
+//! * **An order behind a refused cancel or change** (`BookOrder::change_refused`)
+//!   is folded as working, and it may have ended all the same. Its claim
+//!   stays, so that nothing goes out twice, and the trader is told once.
 //! * **A Live run of another account** than the one the book was read
 //!   through is left alone: that book says nothing about its orders, which
 //!   stay unresolved until its own session is back.
@@ -35,7 +38,8 @@ use super::StrategyModule;
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{
-    held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    held_message, refused_change_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner,
+    Unconfirmed,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
@@ -354,7 +358,7 @@ impl StrategyModule {
     /// them apart: reported once per order, and never sent again
     /// automatically.
     async fn report_ambiguous(&self, key: &str, o: &OrderRow, strategy: &StrategyRow, n: usize) {
-        if self.reconcile_ambiguous.lock().insert(key.to_string()) {
+        if self.reconcile_told.lock().insert(key.to_string()) {
             self.emit(
                 strategy.id,
                 &strategy.user_id,
@@ -372,6 +376,83 @@ impl StrategyModule {
             )
             .await;
         }
+    }
+
+    /// A run's working orders: the book's fact of each is folded
+    /// (idempotent), from the rows this pass read, never one read per order.
+    /// Without the run's own `book` nothing is, and what was said of an order
+    /// is kept in `live_keys` while it works.
+    async fn fold_working(
+        &self,
+        orders: &[OrderRow],
+        (mode, book): (RunMode, Option<&BookSnapshot>),
+        live_keys: &mut HashSet<String>,
+    ) {
+        for o in orders
+            .iter()
+            .filter(|o| has_broker_id(o) && working(&o.status))
+        {
+            let key = format!("{}:{}:change", mode.as_str(), o.id);
+            live_keys.insert(key.clone());
+            let bid = o.broker_order_id.clone().unwrap_or_default();
+            let Some(b) = book.and_then(|book| book.by_id(&bid)) else {
+                continue;
+            };
+            self.fold_book_fact(o, &bid, &b.row).await;
+            if b.change_refused && b.status != "complete" {
+                self.report_refused_change(&key, o, &bid).await;
+            }
+        }
+    }
+
+    /// The order works on behind a refused cancel or change, or has ended
+    /// and the broker left that word on its row. Its claim stays, so the
+    /// trader is told, once per order, what waits for it and what to do.
+    async fn report_refused_change(&self, key: &str, o: &OrderRow, broker_order_id: &str) {
+        if self.reconcile_told.lock().contains(key) {
+            return;
+        }
+        // Not read now: said at a later pass.
+        let Some((_, strategy)) = self.run_and_strategy(o.run_id).await else {
+            return;
+        };
+        self.reconcile_told.lock().insert(key.to_string());
+        let (order, meanwhile) = if o.kind == "entry" {
+            (
+                "entry order",
+                "Until it ends, this leg sends no exit, not by its stop-loss or target either.",
+            )
+        } else {
+            (
+                "exit order",
+                "The exit is not sent again, so that the position is not closed twice, and until it ends no stop-loss, target or time exit goes out for this position.",
+            )
+        };
+        let message = refused_change_message(
+            &format!("Strategy {}, leg {}", strategy.name, o.leg_id),
+            &format!(
+                "{} {} ({} {} {})",
+                order, broker_order_id, o.action, o.qty, o.symbol
+            ),
+            meanwhile,
+        );
+        tracing::error!("{}", message);
+        if let Some(alert) = self.order_alert.get() {
+            alert(broker_order_id, message.clone());
+        }
+        self.emit(
+            strategy.id,
+            &strategy.user_id,
+            "order_change_refused",
+            &message,
+            EventFields {
+                run_id: Some(o.run_id),
+                leg_id: Some(o.leg_id),
+                severity: Some("critical"),
+                payload: Some(json!({"order_id": o.id, "broker_order_id": broker_order_id})),
+            },
+        )
+        .await;
     }
 
     /// Fold one book read for every open run of `mode`. Returns how many
@@ -394,18 +475,9 @@ impl StrategyModule {
             // never placed, and one like it there is somebody else's.
             let elsewhere =
                 mode == RunMode::Live && run.owner.refusal(book.session.as_ref()).is_some();
-            // Working orders: fold the book's fact (idempotent), from the
-            // rows this pass read, never one read per order.
-            for o in run
-                .orders
-                .iter()
-                .filter(|o| !elsewhere && has_broker_id(o) && working(&o.status))
-            {
-                let bid = o.broker_order_id.clone().unwrap_or_default();
-                if let Some(b) = book.by_id(&bid) {
-                    self.fold_book_fact(o, &bid, &b.row).await;
-                }
-            }
+            let book_of = (!elsewhere).then_some(book);
+            self.fold_working(&run.orders, (mode, book_of), &mut live_keys)
+                .await;
             // Its unconfirmed orders; a run whose strategy is gone has no
             // one to settle them for.
             let Some(strategy) = &run.strategy else {
@@ -443,11 +515,11 @@ impl StrategyModule {
         if let Some(e) = unread {
             return Err(e);
         }
-        // Bounded by the rows still unconfirmed (this destination's only:
-        // the other's pass keeps its own).
+        // Bounded by the rows still open (this destination's only: the
+        // other's pass keeps its own).
         let scope = format!("{}:", mode.as_str());
         self.reconcile_absence.retain_scope(&scope, &live_keys);
-        self.reconcile_ambiguous
+        self.reconcile_told
             .lock()
             .retain(|k| !k.starts_with(&scope) || live_keys.contains(k));
         Ok(unresolved)

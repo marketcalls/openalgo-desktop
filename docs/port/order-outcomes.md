@@ -144,24 +144,31 @@ answer (Zerodha's or Upstox's 2xx with neither marker) keeps the 500
 
 **A refused cancel or change is not the order's end.** HDFC Sky, HDFC
 Securities, 5paisa and Nuvama write it as the order's own status
-("CANCEL_REJECTED", "Modification Rejected By Exch"), which reads as
-`rejected` in the books, as on the web, while the order works on. Those
-adapters say so beside the row (`TaggedOrder::still_working`, by the broker's
-own word), and the reconciler reads it as `open`, or as `complete` once it has
-filled (`BookOrder::from_tagged`): a stop's exit is not sent a second time,
-an unconfirmed order beside it is not released, and a strategy's or an
-OpenScript run's order stays working. How long each broker leaves that status on a
-row is not documented, so an order that ended after a refused cancel may read as
-open too; nothing is sent for it then. The scalping monitor therefore holds such
-an exit for the trader (`ExitChild::change_refused`): told once, listed under
-Unconfirmed Orders, over when the trader marks it as not placed or when the
-position book has shown for 30 seconds that nothing is left of the position it was
-sent for (`RiskMonitor::end_hidden_orders`). A strategy and an OpenScript run follow it as working through
-every way they learn of an order: that book, their own read of one order
-(`OrderGateway::order_status`), and a pushed or polled update, which carries the
-mark beside the broker's word (`OrderUpdate::still_working`; Nuvama pushes,
-5paisa is polled, the HDFC brokers send none). `/api/v1/orderstatus`, the
-books, the WebSocket and page events and Flow keep the web's word, `rejected`.
+("CANCEL_REJECTED", "Modification Rejected By Exch"), which reads as `rejected`
+in the books, as on the web, while the order works on. Those adapters say so
+beside the row (`TaggedOrder::still_working`, by the broker's own word), and
+the reconciler reads it as `open`, or as `complete` once it has filled
+(`BookOrder::from_tagged`): a stop's exit is not sent a second time, an
+unconfirmed order beside it is not released, and a strategy's or an OpenScript
+run's order stays working. How long each broker leaves that status on a row is
+not documented, so an order that ended after a refused cancel may read as open
+too, and nothing is sent for it then. Whoever waits for the order therefore
+tells the trader once what to check. The scalping monitor holds the order for
+the trader (`ExitChild::change_refused`, `change_refused_message`): it is told in
+the stop's own notice and Health alert, listed under Unconfirmed Orders, and over
+when the trader marks it as not placed or when the position book has shown for 30
+seconds that nothing is left of the position it was sent for
+(`RiskMonitor::end_hidden_orders`). A strategy and an OpenScript run cannot be told
+that it ended; they say what to check (`refused_change_message`) in an alert for
+each order, a strategy also as the critical event `order_change_refused` and a run
+in its log. They follow it as working through every way they learn of an
+order: that book, their own read of one order (`OrderGateway::order_status`),
+and a pushed or polled update, which carries the mark beside the broker's word
+(`OrderUpdate::still_working`; Nuvama pushes, 5paisa is polled, the HDFC
+brokers send none). An order that is itself rejected after such a refusal keeps
+the same word in 5paisa's book, so its polled update is not sent again and the
+reconciler brings its end. `/api/v1/orderstatus`, the books, the WebSocket and
+page events and Flow keep the web's word, `rejected`.
 
 A strategy exit whose order row cannot be written is not sent (P2-6): it
 could not be found again if its answer were lost.
