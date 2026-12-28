@@ -55,7 +55,7 @@ impl M {
     }
 
     /// The messages from the `from`th on, that name each of `words`.
-    fn heard(&self, from: usize, words: &[&str]) -> usize {
+    pub(super) fn heard(&self, from: usize, words: &[&str]) -> usize {
         let told = self.alerts.lock();
         let named = told.iter().skip(from);
         named
