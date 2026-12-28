@@ -516,12 +516,14 @@ impl RiskMonitor {
             Some(id) => format!("order {} counts as ended, as you marked it.", id),
             None => "you marked it as not placed.".to_string(),
         };
-        let left = {
-            let mut inner = self.inner.lock();
-            let side = inner.side_beside(key, &order);
-            inner.left_after(key, side)
-        };
-        self.tell_order_over(key, (order.by, id), &(how + &left));
+        if self.forget_order_told(key, id) {
+            let left = {
+                let mut inner = self.inner.lock();
+                let side = inner.side_beside(key, &order);
+                inner.left_after(key, side)
+            };
+            self.tell_over(key, order.by, &(how + &left));
+        }
         self.tell_answered(key);
         let mode = run_mode(&leg.mode);
         self.settle_all(mode, vec![(key.to_string(), leg)]).await;

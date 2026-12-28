@@ -93,8 +93,9 @@ impl Inner {
         }
     }
 
-    /// The same once an order has ended, which the trader hears with it. Empty
-    /// while the position book shows no position.
+    /// The same once an order has ended, for the message that tells of its end:
+    /// the trader hears it, so only for one that is sent. Empty while the
+    /// position book shows no position.
     pub(super) fn left_after(&mut self, key: &str, side: i64) -> String {
         if self.is_gone(key, side) {
             return String::new();

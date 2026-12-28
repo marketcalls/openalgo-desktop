@@ -525,10 +525,16 @@ impl RiskMonitor {
     /// `how`, in whole sentences.
     pub(super) fn tell_order_over(&self, key: &str, (by, akey): (SentBy, &str), how: &str) {
         if self.forget_order_told(key, akey) {
-            self.inner.lock().troubled.remove(key);
-            let text = format!("{}: {}", subject(key, by), how);
-            self.tell(notice(key, text, false));
+            self.tell_over(key, by, how);
         }
+    }
+
+    /// What the trader was told of an order of `by` is over: `how`, in whole
+    /// sentences.
+    pub(super) fn tell_over(&self, key: &str, by: SentBy, how: &str) {
+        self.inner.lock().troubled.remove(key);
+        let text = format!("{}: {}", subject(key, by), how);
+        self.tell(notice(key, text, false));
     }
 
     /// An exit did not get through: told once per `cause`, and at most
@@ -615,7 +621,7 @@ impl RiskMonitor {
                 return;
             };
             let a = &e.attempt;
-            if self.unsettled(key, a).is_some() {
+            if !inner.was_told(key, UNANSWERED) || self.unsettled(key, a).is_some() {
                 return;
             }
             let by = a.exits().last().map_or(SentBy::Stop, |c| c.by);
@@ -636,13 +642,11 @@ impl RiskMonitor {
                     left
                 ))
             };
-            let told = inner.forget_told(key, UNANSWERED);
-            how.filter(|_| told).map(|how| (by, how))
+            inner.forget_told(key, UNANSWERED);
+            how.map(|how| (by, how))
         };
         if let Some((by, how)) = said {
-            let text = format!("{}: {}", subject(key, by), how);
-            self.inner.lock().troubled.remove(key);
-            self.tell(notice(key, text, false));
+            self.tell_over(key, by, &how);
         }
     }
 
