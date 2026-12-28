@@ -1,8 +1,10 @@
 //! Which strategy holds what, as the web answers it.
 
+mod pages;
 mod replay;
 
-use super::settle::MANUAL_STRATEGIES;
+use super::pages::PAGE_NAMES;
+use crate::strategy::book::NO_STRATEGY;
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -22,6 +24,10 @@ const NOT_AN_ORDER_BY_HAND: [&str; 7] = [
 /// Names the app itself sends for a press on a page.
 const SENT_BY_THE_APP: [&str; 2] = ["Scalping", "UI Exit Position"];
 
+/// Names the app gives an order that no page named: a sandbox GTT's, and one
+/// without a strategy.
+const GIVEN_BY_THE_APP: [&str; 2] = ["GTT", NO_STRATEGY];
+
 fn sources(folder: &Path, found: &mut Vec<String>) {
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -36,11 +42,11 @@ fn sources(folder: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// Web `test_every_name_an_order_dialog_sends_is_known_as_placed_by_hand`: a
+/// Web `test_every_name_an_order_dialog_sends_is_known_as_a_page`: a
 /// dialog with a new name would otherwise show the trader's own order as a
 /// strategy's.
 #[test]
-fn every_name_an_order_dialog_sends_is_known_as_placed_by_hand() {
+fn every_name_an_order_dialog_sends_is_known_as_a_page() {
     let named = Regex::new(
         r#"(?:"strategy"|'strategy'|\bstrategy\b) *[:=] *["']([^"']+)["']|STRATEGY\s*=\s*["']([^"']+)["']|placeBasketOrder\(\s*\w+,\s*["']([^"']+)["']"#,
     )
@@ -55,5 +61,7 @@ fn every_name_an_order_dialog_sends_is_known_as_placed_by_hand() {
         }
     }
     found.retain(|name| !NOT_AN_ORDER_BY_HAND.contains(name));
-    assert_eq!(found, MANUAL_STRATEGIES.into());
+    let mut pages: BTreeSet<&str> = PAGE_NAMES.map(|(tag, _)| tag).into();
+    pages.retain(|tag| !GIVEN_BY_THE_APP.contains(tag));
+    assert_eq!(found, pages);
 }

@@ -3,7 +3,7 @@
 //! The web's own tests of it are replayed call by call in
 //! `services/position_strategies_service/tests/replay.rs`. Here are the
 //! histories a trader meets, with figures worked out by the web's
-//! `database/strategy_book_db.py` (7ac002ca3), and what only the desktop has:
+//! `database/strategy_book_db.py` (522b777f5), and what only the desktop has:
 //! a close sent as several orders.
 
 mod upgrade;
@@ -206,6 +206,30 @@ fn a_close_in_parts_ends_two_strategies_together_and_a_refused_part_leaves_its_s
     // The third was refused: 30 of the position are still open.
     assert_eq!(kit.left("A"), (18.0, 840.0));
     assert_eq!(kit.left("B"), (12.0, 280.0));
+}
+
+/// The terminal goes on with an exit whose first order is still working: it
+/// sends the rest, and says with an order without an id what it does not end.
+#[test]
+fn an_exit_that_is_continued_ends_each_part_once() {
+    for first_filled_before in [false, true] {
+        let kit = Kit::new();
+        kit.trade(LIVE, "1", "A", 60.0, 100.0);
+        kit.trade(LIVE, "2", "B", 40.0, 110.0);
+        kit.close(LIVE, "MIS", &[("3", 50.0), ("", 50.0)]);
+        if first_filled_before {
+            kit.fill(LIVE, "3", -50.0, 120.0, true);
+            kit.close(LIVE, "MIS", &[("4", 50.0)]);
+        } else {
+            kit.close(LIVE, "MIS", &[("", 50.0), ("4", 50.0)]);
+            kit.fill(LIVE, "3", -50.0, 120.0, true);
+        }
+        assert_eq!(kit.left("A"), (30.0, 600.0));
+        assert_eq!(kit.left("B"), (20.0, 200.0));
+        kit.fill(LIVE, "4", -50.0, 120.0, true);
+        assert_eq!(kit.left("A"), (0.0, 1200.0));
+        assert_eq!(kit.left("B"), (0.0, 400.0));
+    }
 }
 
 #[test]

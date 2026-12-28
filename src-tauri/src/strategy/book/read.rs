@@ -23,6 +23,11 @@ pub struct StrategyLeg {
     pub average_price: f64,
     pub realized_pnl: f64,
     pub today_realized_pnl: f64,
+    /// Whether it traded in the session that is running.
+    pub traded_today: bool,
+    /// Whether nothing was held before the orders of this exchange day.
+    /// `false` when that is not known.
+    pub flat_overnight: bool,
     /// When the book took in the last fill, as stored; ISO 8601 when sent.
     #[serde(serialize_with = "as_iso")]
     pub updated_at: String,
@@ -52,6 +57,18 @@ pub struct UnfilledOrder {
     pub to_end: HashMap<(String, String), f64>,
 }
 
+/// An order the book counts. It records how much was filled, not whether it
+/// was bought or sold.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilledOrder {
+    pub strategy: String,
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+    pub quantity: f64,
+    pub closes_position: bool,
+}
+
 /// What the strategies hold in one mode, for a page to show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OpenBook {
@@ -60,6 +77,9 @@ pub struct OpenBook {
     /// exchange day, as in the position book, and with an average price of 0
     /// when its own mixes in shares from before.
     pub legs: Vec<StrategyLeg>,
+    /// The legs that were closed before this session, in contracts that can
+    /// be carried into it.
+    pub closed_legs: Vec<StrategyLeg>,
     /// The delivery legs whose part in the position is not known.
     pub unknown_legs: Vec<StrategyLeg>,
     /// The orders placed with a strategy that the book saw no fill for,
@@ -92,6 +112,8 @@ fn whole(leg: &Leg, today: &Today) -> StrategyLeg {
         average_price,
         realized_pnl: leg.figures.realized_pnl,
         today_realized_pnl: leg.figures.realized_today(today),
+        traded_today: leg.figures.traded_in_session(today),
+        flat_overnight: leg.figures.flat_overnight(&leg.contract, today),
         updated_at: leg.updated_at.clone(),
     }
 }
@@ -121,14 +143,14 @@ fn by_holder(tag: &Tag, legs: &[Leg]) -> HashMap<(String, String), f64> {
     totals
 }
 
-/// The exchange day a stored time falls in.
-fn day_of(stored: &str) -> Option<String> {
-    let at = NaiveDateTime::parse_from_str(stored, "%Y-%m-%d %H:%M:%S%.f").ok()?;
-    Some(exchange_day(at.and_utc()).to_string())
+/// Whether an order was placed on the current exchange day.
+fn placed_today(tag: &Tag, today: &Today) -> bool {
+    let stored = NaiveDateTime::parse_from_str(&tag.created_at, "%Y-%m-%d %H:%M:%S%.f");
+    stored.is_ok_and(|at| exchange_day(at.and_utc()).to_string() == today.exchange)
 }
 
 fn unfilled(tag: Tag, own_legs: &[Leg], today: &Today) -> Option<UnfilledOrder> {
-    let placed_today = day_of(&tag.created_at).as_deref() == Some(today.exchange.as_str());
+    let placed_today = placed_today(&tag, today);
     if !placed_today && tag.contract.ends_with_its_day() {
         return None;
     }
@@ -186,8 +208,10 @@ impl StrategyBook {
             legs.into_iter().partition(|leg| leg.undecided());
         for leg in &own {
             let part = leg.figures.in_position(&leg.contract, &today);
-            let this_session = leg.figures.trade_date.as_deref() == Some(today.session.as_str());
-            if part == Some(0.0) && !this_session {
+            if part == Some(0.0) && !leg.figures.traded_in_session(&today) {
+                if leg.contract.is_carried() {
+                    book.closed_legs.push(whole(leg, &today));
+                }
                 continue;
             }
             match position_part(leg, &today) {
@@ -205,6 +229,34 @@ impl StrategyBook {
             .filter(|leg| leg.quantity != 0.0 || leg.realized_pnl != 0.0)
             .collect();
         Ok(book)
+    }
+
+    /// The orders behind what `strategies` hold in `symbols`, and every
+    /// close there, newest first.
+    ///
+    /// They reach back as far as the tag retention, and no further than
+    /// today for a contract whose position book starts empty each day.
+    pub fn filled_orders(
+        &self,
+        mode: RunMode,
+        strategies: &[&str],
+        symbols: &[&str],
+    ) -> Result<Vec<FilledOrder>> {
+        let tags = rows::filled_tags(&*self.db.conn()?, mode, strategies, symbols)?;
+        let today = self.today();
+        let counted = tags
+            .into_iter()
+            .filter(|tag| tag.contract.is_carried() || placed_today(tag, &today));
+        Ok(counted
+            .map(|tag| FilledOrder {
+                strategy: tag.contract.strategy,
+                symbol: tag.contract.symbol,
+                exchange: tag.contract.exchange,
+                product: tag.contract.product,
+                quantity: tag.applied_quantity,
+                closes_position: tag.closes_position,
+            })
+            .collect())
     }
 }
 

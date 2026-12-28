@@ -171,6 +171,15 @@ pub struct OrderUpdate {
     pub session_generation: u64,
 }
 
+/// The order a sandbox GTT placed when it triggered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriggeredOrder {
+    pub orderid: String,
+    /// Whose it is: who placed the GTT, or "GTT" where that has no name.
+    pub strategy: String,
+    pub product: String,
+}
+
 /// One order of a close.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosingOrder {
@@ -362,7 +371,9 @@ pub enum Event {
         symbol: String,
         exchange: String,
         trigger_id: String,
-        triggered_order_id: String,
+        /// The order a sandbox GTT placed when it triggered. Of the order a
+        /// broker places for its own GTT, OpenAlgo is not told.
+        triggered: Option<TriggeredOrder>,
     },
     BrokerConnected {
         broker: String,

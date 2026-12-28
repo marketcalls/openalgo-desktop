@@ -9,7 +9,9 @@
 
 use super::db::OrderRow;
 use super::types::{float, money, OrderStatus};
-use crate::events::{ClosingOrder, Event, EventBus, GttKind, Mode, OrderMeta, OrderUpdate};
+use crate::events::{
+    ClosingOrder, Event, EventBus, GttKind, Mode, OrderMeta, OrderUpdate, TriggeredOrder,
+};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -176,7 +178,7 @@ pub fn gtt_triggered(
     exchange: &str,
     strategy: &str,
     trigger_prices: &[f64],
-    orderid: &str,
+    order: TriggeredOrder,
 ) -> Event {
     Event::Gtt {
         kind: GttKind::Triggered,
@@ -186,12 +188,12 @@ pub fn gtt_triggered(
                 "api_type": "gtttriggered", "trigger_id": trigger_id, "symbol": symbol,
                 "exchange": exchange, "strategy": strategy, "trigger_prices": trigger_prices,
             }),
-            json!({"status": "success", "mode": "analyze", "trigger_id": trigger_id, "orderid": orderid}),
+            json!({"status": "success", "mode": "analyze", "trigger_id": trigger_id, "orderid": order.orderid}),
         ),
         symbol: symbol.to_string(),
         exchange: exchange.to_string(),
         trigger_id: trigger_id.to_string(),
-        triggered_order_id: orderid.to_string(),
+        triggered: Some(order),
     }
 }
 
@@ -213,6 +215,6 @@ pub fn gtt_expired(trigger_id: &str, symbol: &str, exchange: &str, strategy: &st
         symbol: symbol.to_string(),
         exchange: exchange.to_string(),
         trigger_id: trigger_id.to_string(),
-        triggered_order_id: String::new(),
+        triggered: None,
     }
 }

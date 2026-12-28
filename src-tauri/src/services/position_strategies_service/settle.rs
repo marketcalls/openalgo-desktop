@@ -2,30 +2,18 @@
 //! orders settled against its order book, for the answer alone (web
 //! `services/position_strategies_service.py`). Arithmetic, without I/O.
 
+use super::pages::page_name;
 use crate::brokers::types::{ExactRow, Order};
 use crate::strategy::book::{
-    nearer_to_zero, net_fill, new_part, position_contract, total, without_speck, StrategyLeg,
-    UnfilledOrder,
+    is_carried, nearer_to_zero, net_fill, new_part, position_contract, total, without_speck,
+    FilledOrder, StrategyLeg, UnfilledOrder,
 };
 use crate::strategy::RunMode;
 use indexmap::{IndexMap, IndexSet};
 use rust_decimal::prelude::ToPrimitive;
 use std::collections::{HashMap, HashSet};
 
-/// What OpenAlgo's own screens call an order the trader places by hand. Any
-/// other name is a strategy's. A screen that places orders under a new name
-/// adds it here.
-pub const MANUAL_STRATEGIES: [&str; 7] = [
-    "calendar_arbitrage",
-    "chart-trading",
-    "GTT Modify",
-    "Holdings",
-    "OptionChain",
-    "Scalping",
-    "UI Exit Position",
-];
-
-/// Symbol, exchange and product, as the live position book tells positions
+/// Symbol, exchange and product, as a mode's position book tells positions
 /// apart.
 pub type PositionKey = (String, String, String);
 
@@ -57,12 +45,33 @@ impl Holder {
         }
     }
 
-    pub fn is_manual(&self) -> bool {
-        MANUAL_STRATEGIES.contains(&self.strategy.as_str())
+    pub fn of_filled(order: &FilledOrder) -> Self {
+        Self {
+            strategy: order.strategy.clone(),
+            symbol: order.symbol.clone(),
+            exchange: order.exchange.clone(),
+            product: order.product.clone(),
+        }
     }
 
+    /// Whether it is a page of OpenAlgo's, and not a strategy.
+    pub fn is_page(&self) -> bool {
+        page_name(&self.strategy).is_some()
+    }
+
+    /// Whether the position book keeps its position from one day to the next.
+    pub fn is_carried(&self) -> bool {
+        is_carried(&self.exchange, &self.product)
+    }
+
+    /// The position it has a part of in a mode's position book.
+    pub fn contract(&self, mode: RunMode) -> PositionKey {
+        position_contract(&self.symbol, &self.exchange, &self.product, mode)
+    }
+
+    /// [`Holder::contract`] at the broker, whose books settle the orders.
     fn position(&self) -> PositionKey {
-        position_contract(&self.symbol, &self.exchange, &self.product, RunMode::Live)
+        self.contract(RunMode::Live)
     }
 }
 
@@ -78,6 +87,9 @@ pub struct Share {
     /// When the book took in the last fill of it that it saw.
     booked_at: String,
     in_order: bool,
+    pub traded_today: bool,
+    /// Whether a fill is in it that the book does not have.
+    pub recovered: bool,
 }
 
 impl Default for Share {
@@ -89,6 +101,8 @@ impl Default for Share {
             priced: true,
             booked_at: String::new(),
             in_order: true,
+            traded_today: false,
+            recovered: false,
         }
     }
 }
@@ -108,6 +122,7 @@ impl Share {
         if leg.updated_at > self.booked_at {
             self.booked_at.clone_from(&leg.updated_at);
         }
+        self.traded_today |= leg.traded_today;
     }
 
     /// Net `signed` more in. One unknown price leaves the whole share's P&L
@@ -142,6 +157,8 @@ impl Share {
         } else if !adds {
             self.in_order = false;
         }
+        self.traded_today = true;
+        self.recovered = true;
         self.trade(signed, price);
     }
 
@@ -260,9 +277,7 @@ impl<'a> Settlement<'a> {
 
     /// Net the fills into `shares`.
     ///
-    /// Answers the strategies' orders the order book says nothing about. One
-    /// placed by hand is left out: a position nobody claims is the trader's
-    /// own already.
+    /// Answers who sent the orders the order book says nothing about.
     pub fn settle(
         mut self,
         shares: &mut Shares,
@@ -311,7 +326,6 @@ impl<'a> Settlement<'a> {
                     share.recover(fill.signed, fill.price, &order.placed_at, one_way);
                     *traded.entry(holder).or_insert(0.0) += fill.signed;
                 }
-                _ if holder.is_manual() => {}
                 _ => {
                     unconfirmed.insert(holder);
                 }

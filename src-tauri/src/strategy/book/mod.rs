@@ -6,7 +6,12 @@
 //! tag, fed entirely from the event bus, so the order path is untouched:
 //!
 //! * `order.placed` (and the batch completion events, whose legs publish no
-//!   per-leg `order.placed`) record `orderid -> strategy`;
+//!   per-leg `order.placed`) record `orderid -> strategy`; an order without
+//!   one is OpenAlgo's own ([`NO_STRATEGY`]), so it is not taken for a trade
+//!   made elsewhere;
+//! * `gtt.triggered` records the same of the order a sandbox GTT placed. The
+//!   order a broker places for its own GTT is not announced, so it has no
+//!   strategy here;
 //! * `order.update` fills book the UNSEEN portion of each fill (the applied
 //!   quantity and notional are watermarked per order, so duplicates and
 //!   partials are exact).
@@ -45,8 +50,10 @@ mod undecided;
 #[cfg(test)]
 mod tests;
 
-pub use figures::{nearer_to_zero, net_fill, new_part, position_contract, total, without_speck};
-pub use read::{OpenBook, StrategyLeg, UnfilledOrder};
+pub use figures::{
+    is_carried, nearer_to_zero, net_fill, new_part, position_contract, total, without_speck,
+};
+pub use read::{FilledOrder, OpenBook, StrategyLeg, UnfilledOrder};
 pub use schema::{migrate, migrate_modes};
 pub use sorting::sort_undecided;
 pub use subscriber::{register, SCALPING_EXIT};
@@ -62,6 +69,9 @@ use figures::{Contract, Figures, Today};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::sync::Arc;
+
+/// The strategy of an order that OpenAlgo placed without the name of one.
+pub const NO_STRATEGY: &str = "(no strategy)";
 
 pub const TAG_RETENTION_DAYS: i64 = 30;
 pub const PENDING_FILL_TTL_MINUTES: i64 = 10;

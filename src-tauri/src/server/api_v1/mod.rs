@@ -140,7 +140,7 @@ fn schema_error(
                     symbol: s("symbol"),
                     exchange: s("exchange"),
                     trigger_id: s("trigger_id"),
-                    triggered_order_id: String::new(),
+                    triggered: None,
                 },
                 _ => Event::OrderFailed {
                     meta: meta(Mode::Live, api_type, safe_request(&raw), &reply.body),

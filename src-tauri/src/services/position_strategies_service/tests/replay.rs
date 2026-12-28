@@ -5,15 +5,17 @@
 //! random order histories. The desktop must give the same answers and leave
 //! the same rows.
 
-use super::super::settle::Settlement;
-use super::super::{answer, shares_of, StrategyPositions};
+use super::super::names::SavedNames;
+use super::super::pages::{symbols_of_pages, PAGE_NAMES};
+use super::super::settle::{Holder, Settlement};
+use super::super::{shares_of, Held, StrategyPositions};
 use crate::brokers::types::{ExactRow, Order};
 use crate::clock::ManualClock;
 use crate::db::sqlite::SqliteDb;
 use crate::events::ClosingOrder;
-use crate::services::position_strategies_service::settle::Holder;
 use crate::strategy::book::{BookClose, BookFill, BookOrder, OpenBook, StrategyBook};
 use crate::strategy::RunMode;
+use crate::trading::names::is_deployment_id;
 use chrono::{DateTime, Utc};
 use indexmap::IndexSet;
 use rusqlite::types::Value as Cell;
@@ -236,20 +238,16 @@ impl Replay {
                 }
                 Some(json!(legs))
             }
-            "held" => {
-                let mut held = self.held(step);
-                // The web asks about open legs only: it has a command for
-                // the others.
-                held.undecided.retain(|leg| leg.quantity != 0.0);
-                Some(json!(held))
-            }
+            "held" => Some(json!(self.held(step))),
             other => panic!("{other} is not a step"),
         }
     }
 
     fn held(&self, step: &Value) -> StrategyPositions {
         let mode = mode_of(step);
-        let book = self.book.open_book(mode).unwrap();
+        let mut book = self.book.open_book(mode).unwrap();
+        // The web asks about open legs only: it has a command for the others.
+        book.undecided_legs.retain(|leg| leg.quantity != 0.0);
         let mut shares = shares_of(&book);
         let mut unconfirmed: IndexSet<Holder> =
             book.unknown_legs.iter().map(Holder::of_leg).collect();
@@ -261,7 +259,18 @@ impl Replay {
             assert_eq!(asked, broker.get("positions").is_some(), "positions asked");
             unconfirmed.extend(settlement.settle(&mut shares, positions.as_ref()));
         }
-        answer(&book, &shares, &unconfirmed, &HashMap::new())
+        let pages = PAGE_NAMES.map(|(tag, _)| tag);
+        let filled = self
+            .book
+            .filled_orders(mode, &pages, &symbols_of_pages(&book));
+        let held = Held {
+            mode,
+            book: &book,
+            shares,
+            unconfirmed,
+            filled: &filled.unwrap(),
+        };
+        held.answer(&SavedNames::new())
     }
 }
 
@@ -366,13 +375,16 @@ fn is_time(text: &str) -> bool {
     text.len() > 18 && text.starts_with("20") && text.as_bytes()[13] == b':'
 }
 
-/// Only an OpenScript run and an Agent routine have a name of their own, and
-/// a history here has neither store.
-fn without_names(mut held: Value) -> Value {
+/// An OpenScript run and an Agent routine have a name of their own, and a
+/// history here has neither store.
+fn without_saved_names(mut held: Value) -> Value {
     for list in ["legs", "undecided"] {
         let legs = held.get_mut(list).and_then(Value::as_array_mut);
         for leg in legs.into_iter().flatten() {
-            leg["name"] = Value::Null;
+            let strategy = text(&leg["strategy"]);
+            if is_deployment_id(strategy) || strategy.starts_with("OpenAlgo Routine ") {
+                leg["name"] = Value::Null;
+            }
         }
     }
     held
@@ -397,8 +409,8 @@ fn replay(replay: &mut Replay, history: &Value) -> Vec<String> {
         if let Some(ours) = replay.run(step) {
             let at = format!("step {n} {}", text(&step["do"]));
             differ(
-                &without_names(ours),
-                &without_names(step["gives"].clone()),
+                &without_saved_names(ours),
+                &without_saved_names(step["gives"].clone()),
                 &at,
                 &mut found,
             );

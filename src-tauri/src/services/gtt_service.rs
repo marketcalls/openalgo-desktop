@@ -142,7 +142,7 @@ fn gtt_event(
         symbol: s(req, "symbol"),
         exchange: s(req, "exchange"),
         trigger_id: trigger_id.to_string(),
-        triggered_order_id: String::new(),
+        triggered: None,
     }
 }
 

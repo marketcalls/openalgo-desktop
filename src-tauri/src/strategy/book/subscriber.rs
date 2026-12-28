@@ -5,11 +5,14 @@
 //! is, so the book keeps the two apart.
 
 use super::super::dispatch::RunMode;
-use super::{BookClose, BookFill, BookOrder, StrategyBook};
+use super::{BookClose, BookFill, BookOrder, StrategyBook, NO_STRATEGY};
 use crate::error::Result;
 use crate::events::{Event, Lane, Mode, OrderMeta, OrderUpdate, Subscriber, Topic};
 use serde_json::Value;
 use std::sync::Arc;
+
+#[cfg(test)]
+mod tests;
 
 /// Statuses that can carry filled quantity worth booking. "open" and
 /// "trigger pending" are skipped: nothing has traded yet.
@@ -81,10 +84,27 @@ impl StrategyBookSubscriber {
                     orderid,
                     mode: book_mode(meta.mode),
                     user_id: Self::user_id(&meta.request_data),
-                    strategy: strategy.trim(),
+                    strategy: named(strategy),
                     symbol,
                     exchange,
                     product,
+                })?;
+            }
+            Event::Gtt {
+                meta,
+                symbol,
+                exchange,
+                triggered: Some(order),
+                ..
+            } => {
+                self.book.record_order(&BookOrder {
+                    orderid: &order.orderid,
+                    mode: book_mode(meta.mode),
+                    user_id: Self::user_id(&meta.request_data),
+                    strategy: named(&order.strategy),
+                    symbol,
+                    exchange,
+                    product: &order.product,
                 })?;
             }
             Event::PositionClosing {
@@ -197,10 +217,7 @@ impl StrategyBookSubscriber {
 
     /// Tag the child orders of a batch from its results list.
     fn tag_batch(&self, meta: &OrderMeta, strategy: &str, defaults: BatchContract) -> Result<()> {
-        let strategy = strategy.trim();
-        if strategy.is_empty() {
-            return Ok(());
-        }
+        let strategy = named(strategy);
         let default_product = defaults
             .product
             .or_else(|| meta.request_data["product"].as_str().map(str::to_string));
@@ -247,6 +264,14 @@ impl StrategyBookSubscriber {
     }
 }
 
+/// The strategy an order names, or the book's name for one that names none.
+fn named(strategy: &str) -> &str {
+    match strategy.trim() {
+        "" => NO_STRATEGY,
+        name => name,
+    }
+}
+
 fn strategy_of(meta: &OrderMeta) -> &str {
     meta.request_data["strategy"].as_str().unwrap_or("")
 }
@@ -260,6 +285,7 @@ impl Subscriber for StrategyBookSubscriber {
     fn topics(&self) -> Vec<Topic> {
         vec![
             Topic::OrderPlaced,
+            Topic::GttTriggered,
             Topic::OrderUpdate,
             Topic::PositionClosing,
             Topic::SandboxCleared,

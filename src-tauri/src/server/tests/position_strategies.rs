@@ -3,6 +3,7 @@
 //! `test/test_position_strategies.py`).
 
 mod pages;
+mod terminal;
 
 use super::*;
 use crate::brokers::common::symbols::tests::row;
@@ -265,7 +266,7 @@ fn trade(page: &Page, orderid: &str, strategy: &str, quantity: f64, price: f64) 
 }
 
 /// Web `test_the_answer_names_each_strategys_part_of_a_position` and
-/// `test_an_order_placed_by_hand_is_marked`.
+/// `test_pages_are_alone_together_until_a_strategy_has_a_part`.
 #[tokio::test]
 async fn the_answer_names_who_holds_each_part_of_a_position() {
     let page = Page::new().await;
@@ -273,16 +274,19 @@ async fn the_answer_names_who_holds_each_part_of_a_position() {
     trade(&page, "2", "chart-trading", 60.0, 505.0);
     let (status, body) = page.held("?mode=live").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let leg = |strategy: &str, manual: bool, quantity: f64, average_price: f64| {
+    let leg = |(strategy, name): (&str, &str), quantity: f64, average_price: f64| {
+        let manual = strategy != name;
         json!({
             "symbol": "SBIN", "exchange": "NSE", "product": "MIS", "strategy": strategy,
-            "name": strategy, "manual": manual, "quantity": quantity,
-            "average_price": average_price, "today_realized_pnl": 0.0, "confirmed": true,
+            "name": name, "manual": manual, "quantity": quantity, "newest": quantity,
+            "average_price": average_price, "today_realized_pnl": 0.0, "alone": false,
+            "own_figures": manual, "confirmed": true,
         })
     };
+    let strategy = leg(("RSI Dip", "RSI Dip"), 40.0, 500.0);
+    let own = leg(("chart-trading", "Charts"), 60.0, 505.0);
     let expected = json!({
-        "status": "success", "mode": "live", "undecided": [],
-        "legs": [leg("RSI Dip", false, 40.0, 500.0), leg("chart-trading", true, 60.0, 505.0)],
+        "status": "success", "mode": "live", "undecided": [], "legs": [strategy, own],
     });
     assert_eq!(body, expected);
 }

@@ -66,11 +66,21 @@ impl Contract {
         self.product == "MIS" && !self.on_crypto_venue()
     }
 
+    /// [`is_carried`] of its exchange and product.
+    pub fn is_carried(&self) -> bool {
+        is_carried(&self.exchange, &self.product)
+    }
+
     /// Whether what was held overnight is a holding, and not in the position
     /// book: delivery shares, except on a crypto venue, which has no holdings.
     fn becomes_a_holding(&self) -> bool {
         self.product == "CNC" && !self.on_crypto_venue()
     }
+}
+
+/// Whether the position book keeps a position from one day to the next.
+pub fn is_carried(exchange: &str, product: &str) -> bool {
+    product == "NRML" || exchange == Exchange::Crypto.as_str()
 }
 
 /// What tells one position from another in the position book of a mode.
@@ -147,10 +157,25 @@ impl Figures {
             .map(|before| without_speck(quantity - before))
     }
 
+    /// Whether nothing was held before the orders of this exchange day.
+    /// `false` when that is not known.
+    pub fn flat_overnight(&self, contract: &Contract, today: &Today) -> bool {
+        if self.traded_today(today) {
+            self.session_start_quantity == Some(0.0)
+        } else {
+            self.held(contract, today).0 == 0.0
+        }
+    }
+
+    /// Whether the last fill was in the session that is running.
+    pub fn traded_in_session(&self, today: &Today) -> bool {
+        self.trade_date.as_deref() == Some(today.session.as_str())
+    }
+
     /// What was realized in the session that is running. The stored value is
     /// reset by the next fill only, so an earlier session's reads 0.
     pub fn realized_today(&self, today: &Today) -> f64 {
-        if self.trade_date.as_deref() == Some(today.session.as_str()) {
+        if self.traded_in_session(today) {
             self.today_realized_pnl
         } else {
             0.0
@@ -174,7 +199,7 @@ impl Figures {
             self.session_start_quantity = Some(quantity);
         }
         self.traded_on = Some(today.exchange.clone());
-        if self.trade_date.as_deref() != Some(today.session.as_str()) {
+        if !self.traded_in_session(today) {
             self.today_realized_pnl = 0.0;
             self.trade_date = Some(today.session.clone());
         }
@@ -265,5 +290,10 @@ pub fn total(quantities: impl IntoIterator<Item = f64>) -> f64 {
         };
         sum = next;
     }
-    sum + lost
+    // Of an endless sum nothing is lost that has a number.
+    if lost.is_finite() {
+        sum + lost
+    } else {
+        sum
+    }
 }

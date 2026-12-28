@@ -363,6 +363,24 @@ pub(super) fn unfilled_tags(conn: &Connection, mode: RunMode) -> rusqlite::Resul
     .collect()
 }
 
+/// The orders of `strategies` in `symbols` that something was booked of, and
+/// every close there, newest first.
+pub(super) fn filled_tags(
+    conn: &Connection,
+    mode: RunMode,
+    strategies: &[&str],
+    symbols: &[&str],
+) -> rusqlite::Result<Vec<Tag>> {
+    let list = |names: &[&str]| Value::from(names.to_vec()).to_string();
+    conn.prepare(&format!(
+        "{TAG} WHERE mode = ?1 AND applied_quantity > 0 \
+         AND symbol IN (SELECT value FROM json_each(?2)) \
+         AND (closes_position OR strategy IN (SELECT value FROM json_each(?3))) ORDER BY id DESC"
+    ))?
+    .query_map(params![mode.as_str(), list(symbols), list(strategies)], tag)?
+    .collect()
+}
+
 /// `legs_at_close` as it is stored: the web's object, leg id to quantity.
 pub(super) fn legs_at_close_json(legs: &LegsAtClose) -> String {
     let object: Map<String, Value> = legs

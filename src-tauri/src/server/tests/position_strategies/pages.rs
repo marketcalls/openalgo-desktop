@@ -10,7 +10,7 @@ const FUTURE: &str = "NIFTY26JAN27FUT";
 
 /// One filled Live order for a contract that is carried overnight. A
 /// negative quantity sells.
-fn carry(page: &Page, orderid: &str, strategy: &str, quantity: f64, price: f64) {
+pub(super) fn carry(page: &Page, orderid: &str, strategy: &str, quantity: f64, price: f64) {
     let book = &page.h.ctx().strategy.book;
     let order = BookOrder {
         orderid,
@@ -42,7 +42,7 @@ fn yesterday(page: &Page, trade: impl FnOnce()) {
 }
 
 /// The name, whether it is a page, the quantity and the price of each leg.
-fn held_by(answer: &Value) -> Vec<(String, bool, f64, f64)> {
+pub(super) fn held_by(answer: &Value) -> Vec<(String, bool, f64, f64)> {
     let legs = answer["legs"].as_array().expect("legs");
     legs.iter()
         .map(|leg| {
