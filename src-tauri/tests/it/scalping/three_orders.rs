@@ -22,14 +22,17 @@ use openalgo_desktop_lib::services::order_reconciler::FirstSeen;
 use std::collections::VecDeque;
 
 /// Sequences of one kind, and in one run of the monitor. For a longer search
-/// by hand, `SCALPING_SEQUENCES=401-4000` plays those instead.
-const SEQUENCES: std::ops::RangeInclusive<u64> = 1..=400;
+/// by hand, `SCALPING_SEQUENCES=1601-4000` plays those instead.
+const SEQUENCES: std::ops::RangeInclusive<u64> = 401..=800;
 const IN_ONE_RUN: u64 = 40;
 /// The longest the position book is behind while the order book cannot be
 /// read: five seconds a pass, and it has 30 to catch up.
 const BEHIND_IN_THE_DARK: u64 = 4;
 /// Passes until the last order must be settled, once nothing more happens.
 const PASSES_AT_MOST: usize = 40;
+/// Passes of 16 seconds after the last order has ended: the position book has
+/// 30 to show what it did, and a zero in it must last for 30 more.
+const QUIET_PASSES: usize = 6;
 /// Seconds between two passes of the order reconciler.
 const PASS_SECS: i64 = 2;
 /// One lot: what the broker fills at a time.
@@ -598,7 +601,7 @@ impl Broker {
             let missing = self.is_missing_one();
             self.mark_the_missing().await;
             quiet = if missing { 0 } else { quiet + 1 };
-            if quiet == 4 {
+            if quiet == QUIET_PASSES {
                 return;
             }
         }

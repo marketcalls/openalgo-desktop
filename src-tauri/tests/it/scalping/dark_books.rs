@@ -21,10 +21,15 @@ impl Page {
         }
     }
 
-    /// The Sell key's order, whose answer is lost on the way back.
-    pub(super) async fn sells_without_an_answer(&self, quantity: i64) {
+    /// The next order is sent, and its answer is lost on the way back.
+    pub(super) fn loses_an_answer(&self) {
         let lost = (AfterSend::Dropped, "open");
         self.h.mock.after_send.lock().push_back(lost);
+    }
+
+    /// The Sell key's order, whose answer is lost on the way back.
+    pub(super) async fn sells_without_an_answer(&self, quantity: i64) {
+        self.loses_an_answer();
         let (s, b) = self.sends("SELL", quantity, stop_5()).await;
         assert!(!s.is_success(), "{b}");
     }

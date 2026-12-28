@@ -5,7 +5,7 @@
 //! order book have their own times here.
 
 use super::closes::Page;
-use super::server_stop::{holding, long, long_65, stop_5};
+use super::server_stop::{long, long_65, stop_5};
 use super::*;
 use openalgo_desktop_lib::clock::Clock;
 
@@ -168,27 +168,31 @@ async fn a_lost_sell_that_was_rejected_blocks_nothing() {
     }
 }
 
-/// Two Sells of the same size without an answer, and two rows that fit both:
-/// one filled, one rejected. Which is which makes no difference, so neither is
-/// held for the day, and the stop sells the 65 that are left. Found by the
-/// generated sequences.
+/// The stop's Sell and the trader's of the same size are both without an
+/// answer, and two rows fit both: one filled, one rejected. Which is which
+/// makes no difference, so neither is held for the day: nothing is held, the
+/// stop goes, and the next Buy goes out. Found by the generated sequences.
 #[tokio::test]
 async fn two_lost_orders_and_two_rows_block_nothing() {
     for ends in [[DONE, "rejected"], ["rejected", DONE]] {
-        let p = holding(130).await;
+        let p = long_65().await;
         let first = ("MOCK-1", "SELL", 65, ends[0], p.now());
-        p.sells_without_an_answer(65).await;
+        p.loses_an_answer();
+        p.price(94.0).await;
+        assert_eq!(p.sold(OPT), 65, "the stop's");
         p.h.clock.advance(chrono::Duration::seconds(3));
         let second = ("MOCK-2", "SELL", 65, ends[1], p.now());
         p.sells_without_an_answer(65).await;
-        p.holds(&[(OPT, 65)]);
+        assert_eq!(p.sold(OPT), 130, "and the trader's");
+        p.holds(&[(OPT, 0)]);
         for _ in 0..3 {
             p.pass_at(5, &[second, first]).await;
         }
-        assert!(p.h.ctx.reconciler.held_orders().is_empty(), "{ends:?}");
-        let before = p.sold(OPT);
-        p.price_after(1, 94.0).await;
-        assert_eq!(p.sold(OPT) - before, 65, "{ends:?}");
+        let held = p.h.ctx.reconciler.held_orders();
+        assert!(held.is_empty(), "{ends:?}: {held:?}");
+        assert_eq!(p.stop(), None, "{ends:?}");
+        let (s, b) = p.sends("BUY", 65, stop_5()).await;
+        assert_eq!(s, StatusCode::OK, "{ends:?}: {b}");
     }
 }
 

@@ -424,9 +424,9 @@ monitor (`scalping/monitor`):
   that is held has its stop in force: when an order still open turns the position
   back, that order's own stop is set. An order that only takes from the position
   sets nothing. A stop the trader saved meanwhile for the
-  same side stays. One for the other side than the fills left is refused (409,
-  `stop_for_old_side`) until the position book had its 30 seconds: it was set on a
-  row from before them. A Close or a stop that reads the position book first
+  same side stays. One for the other side than the fills left, or for a position
+  they have closed, is refused (409, `stop_for_old_side`) until the position book
+  had its 30 seconds: it was set on a row from before them. A Close or a stop that reads the position book first
   decides about levels still open, and a record with undecided levels is never
   replaced by a new one.
 - **An order without a definite answer** holds the position: a Close is refused
@@ -446,9 +446,10 @@ monitor (`scalping/monitor`):
   with, or when the record is gone. Counting the orders that are there missed a
   refused one that a new one had replaced.
 - **Two orders in the book that could be the unanswered one** are told apart by
-  nothing. The exit is held (listed under Unconfirmed Orders) until every one of
-  them has filled: then it makes no difference which one it was, and the first is
-  taken (`matching::filled_alike`). A stop saved meanwhile for a new position
+  nothing. The exit is held (listed under Unconfirmed Orders) until it makes no
+  difference which one it was, and the earliest is taken (`matching::either_one`):
+  when every one of them has filled, or when as many orders of the position look
+  for theirs as there are rows. A stop saved meanwhile for a new position
   says at once that it does not fire yet. "Not placed" stays refused while such
   an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 45

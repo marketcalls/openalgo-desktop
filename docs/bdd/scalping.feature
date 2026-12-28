@@ -485,6 +485,7 @@ Feature: The scalping terminal
 
   # Source: src-tauri/src/scalping/monitor/exits.rs
   # Test: src-tauri/tests/it/scalping/behind_books.rs "a_stop_saved_on_an_old_row_does_not_replace_the_right_one"
+  # Test: src-tauri/tests/it/scalping/behind_books.rs "a_stop_saved_on_the_row_of_a_closed_position_is_refused"
   # Test: src/hooks/useTrailingSL.ack.test.ts "shows why the server refuses the stop itself, and keeps the one it has"
   @FR-SCL-49
   Scenario: A stop for the side that was just left is not saved
