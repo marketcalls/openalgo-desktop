@@ -96,14 +96,50 @@ pub(super) fn product_told(exchange: &str) -> bool {
     !exchange.trim().eq_ignore_ascii_case(CRYPTO)
 }
 
+pub(super) fn same(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+/// The side that a row names, when it names one that is known.
+fn side_told(side: &str) -> Option<&'static str> {
+    ["BUY", "SELL"]
+        .into_iter()
+        .find(|s| same(side, s) || same(side, &s[..1]))
+}
+
+/// Whether a row, of the order book or of the trade book, names another
+/// contract or the other side than the order's. What it leaves out says
+/// neither, and a symbol without its exchange is the broker's own word for the
+/// contract, which cannot be compared.
+pub(super) fn names_another(
+    u: &Unconfirmed<'_>,
+    (symbol, exchange, side): (&str, &str, &str),
+) -> bool {
+    let another = |told: &str, own: &str| !told.trim().is_empty() && !same(told, own);
+    another(exchange, u.exchange)
+        || !exchange.trim().is_empty() && another(symbol, u.symbol)
+        || side_told(side).is_some_and(|told| !same(told, u.action))
+}
+
 /// Whether a row has the order's symbol, exchange, side, quantity, product
-/// and shape.
+/// and shape: it names all of them that tell one order from another.
 fn same_order(u: &Unconfirmed<'_>, r: &BookOrder) -> bool {
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-    same(&r.symbol, u.symbol)
-        && same(&r.exchange, u.exchange)
-        && same(&r.action, u.action)
-        && r.quantity == u.quantity
+    names_all(r) && may_be(u, r)
+}
+
+/// Whether a row names its order, its contract, its side and its quantity.
+fn names_all(r: &BookOrder) -> bool {
+    let named = [&r.order_id, &r.symbol, &r.exchange];
+    named.iter().all(|told| !told.trim().is_empty())
+        && side_told(&r.action).is_some()
+        && r.quantity > 0
+}
+
+/// Whether nothing in a row says that it is not the order. What the row
+/// leaves out is no reason to say so.
+fn may_be(u: &Unconfirmed<'_>, r: &BookOrder) -> bool {
+    !names_another(u, (&r.symbol, &r.exchange, &r.action))
+        && (r.quantity <= 0 || r.quantity == u.quantity)
         && match (u.product, r.product.trim()) {
             (Some(p), rp) if !p.trim().is_empty() && !rp.is_empty() && product_told(u.exchange) => {
                 same(p, rp)
@@ -163,7 +199,7 @@ fn candidates<'a>(
     if let (Some(tag), true) = (tag, tags_reported) {
         return book
             .iter()
-            .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag))
+            .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag) && !r.order_id.is_empty())
             .filter(|r| match r.standing {
                 Standing::Tied(TiedBy::Tag) => true,
                 Standing::Tied(TiedBy::Details) => !bound(&r.order_id),
@@ -229,14 +265,14 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 }
 
 /// Whether the order may be in the book, for the trader who says that it was
-/// not placed. A row nobody owns counts when it has the order's details,
-/// unless it is known to be another order: its adapter says so, or its tag
-/// is another than the order's own. When the order's own tag is not known
-/// (the app stopped before it was kept, or a stop's exit was accepted and
-/// then left the book: an accepted answer keeps no tag), a row's tag proves
-/// nothing. A row whose time cannot be read may be from any time, so it
-/// counts. A row with the order's own tag counts whatever its details say
-/// now.
+/// not placed. A row nobody owns counts when none of its details is another
+/// than the order's (what it leaves out says nothing), unless it is known to
+/// be another order: its adapter says so, or its tag is another than the
+/// order's own. When the order's own tag is not known (the app stopped before
+/// it was kept, or a stop's exit was accepted and then left the book: an
+/// accepted answer keeps no tag), a row's tag proves nothing. A row whose time
+/// cannot be read may be from any time, so it counts. A row with the order's
+/// own tag counts whatever its details say now.
 ///
 /// By its details, a row with a tag that was rejected, cancelled or expired
 /// before any of it filled does not count: nothing of it works, whichever
@@ -264,7 +300,7 @@ pub fn may_be_placed(
         |r: &BookOrder| (withdrawn(r) || r.change_refused) && r.filled_quantity <= u.filled;
     let looks_like_it = |r: &BookOrder| {
         !bound(&r.order_id)
-            && same_order(u, r)
+            && may_be(u, r)
             && late_enough(u, r) != Some(false)
             && !(withdrawn(r)
                 && r.filled_quantity == 0
@@ -278,6 +314,21 @@ pub fn may_be_placed(
             (Some(own), Some(shown)) => own == shown,
             _ => looks_like_it(r),
         },
+    })
+}
+
+/// Whether an order of the book that was not matched to `u` could be it, for
+/// a release without the trader: one of the same contract and side that still
+/// works (an unreadable time, a changed price), or one that leaves something
+/// out, which its fill does not account for either. A row that is known to be
+/// another order is accounted for.
+fn lookalike(book: &BookSnapshot, u: &Unconfirmed<'_>) -> bool {
+    let done = |r: &BookOrder| matches!(r.status.trim(), "complete" | "completed" | "filled");
+    book.rows.iter().any(|r| {
+        !names_another(u, (&r.symbol, &r.exchange, &r.action))
+            && !withdrawn(r)
+            && (!done(r) || !names_all(r) && may_be(u, r) && late_enough(u, r) != Some(false))
+            && (u.is_order(&r.order_id) || !book.known_owned(&r.order_id))
     })
 }
 
@@ -373,7 +424,8 @@ impl AbsenceTracker {
     ///
     /// Whose the book's orders are may not be known (`BookSnapshot::owned`).
     /// None of them was matched then, so one of them may be this order, and
-    /// such a read releases nothing.
+    /// such a read releases nothing. Nor does one for which the broker did not
+    /// return the orders, or the trades, of the order's exchange.
     ///
     /// The owner forgets the key once it settles the order.
     pub async fn judge(
@@ -386,7 +438,8 @@ impl AbsenceTracker {
     ) -> Absence {
         let now = book.read_at;
         // One with a number of its own is looked for by that.
-        let unsearched = !book.owners_known() && u.order_id.is_none();
+        let unsearched =
+            !book.owners_known() && u.order_id.is_none() || book.leaves_out(u.exchange);
         if unsearched && mode == RunMode::Sandbox {
             return Absence::Wait;
         }
@@ -405,26 +458,15 @@ impl AbsenceTracker {
             return Absence::Wait;
         };
         let long = (now - since).num_seconds() >= LIVE_RELEASE_SECS;
-        // A working order of the same instrument and side that was not
-        // matched (an unreadable time, a changed price) could be this one.
-        // A row that is known to be another order is accounted for.
-        let lookalike = book.rows.iter().any(|r| {
-            r.symbol.trim().eq_ignore_ascii_case(u.symbol.trim())
-                && r.exchange.trim().eq_ignore_ascii_case(u.exchange.trim())
-                && r.action.trim().eq_ignore_ascii_case(u.action.trim())
-                && !matches!(r.status.trim(), "complete" | "completed" | "filled")
-                && !withdrawn(r)
-                && (u.is_order(&r.order_id) || !book.known_owned(&r.order_id))
-        });
-        if long && !lookalike && u.net_before.is_some() && u.filled == 0 {
+        if long && !lookalike(book, u) && u.net_before.is_some() && u.filled == 0 {
             // Read without holding the lock (a network read), and only now.
             let corr = book.corroboration().await;
             let net_now = corr
                 .as_ref()
                 .and_then(|c| c.net(u.symbol, u.exchange, u.product));
-            let traded = corr
-                .as_ref()
-                .map(|c| c.trade_seen(u, &|oid: &str| book.known_owned(oid)));
+            let traded = corr.as_ref().map(|c| {
+                c.trades_left_out(u.exchange) || c.trade_seen(u, &|oid: &str| book.known_owned(oid))
+            });
             if traded == Some(false) && net_now.is_some() && net_now == u.net_before {
                 tracing::warn!(
                     "Unconfirmed {} {} {} on {}: absent for {} s, no matching trade, position as before sending; released as not placed",

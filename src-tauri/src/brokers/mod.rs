@@ -419,6 +419,14 @@ pub trait Broker: Send + Sync {
             .collect())
     }
 
+    /// The order book and the trade book as proof ([`Proof`]).
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        Ok(self.get_order_book_tagged(auth).await?.into())
+    }
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        Ok(self.get_trade_book(auth).await?.into())
+    }
+
     /// The order sent with `client_tag`, whose answer was lost, was found in
     /// the book as `order_id`. For an adapter that judges its rows
     /// ([`types::Standing`]).

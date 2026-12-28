@@ -73,8 +73,10 @@ pub(super) async fn none_held(owners: &[Arc<dyn OrderOwner>]) -> bool {
 /// prove that an order was placed.
 pub(super) async fn owned(
     owners: &[Arc<dyn OrderOwner>],
-    ids: Vec<String>,
+    mut ids: Vec<String>,
 ) -> Option<HashSet<String>> {
+    // A row without a number is nobody's.
+    ids.retain(|id| !id.is_empty());
     if ids.is_empty() {
         return Some(HashSet::new());
     }

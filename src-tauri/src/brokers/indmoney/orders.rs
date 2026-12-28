@@ -505,11 +505,23 @@ pub async fn get_order_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<
         .collect())
 }
 
-pub async fn get_trade_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
-    let mut raw: Vec<(Value, &'static str)> = Vec::new();
-    let mut read = 0;
+/// The order book as proof: what a row leaves out stays empty.
+pub async fn orders_as_proof(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let book = raw_order_book(b, auth).await?;
+    let told = book.iter().map(|o| mapping::order_told(b.resolver(), o));
+    let rows = told.map(|order| TaggedOrder::unjudged(order, None));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
+/// The trade book's rows, each with the segment it came from, and the
+/// segments that could not be read.
+type RawTrades = (Vec<(Value, &'static str)>, HashSet<&'static str>);
+
+async fn raw_trades(b: &IndmoneyBroker, auth: &AuthToken) -> Result<RawTrades> {
+    let mut raw = Vec::new();
+    let mut failed = HashSet::new();
     // /trade-book takes one segment per call (docs 09-order-management).
-    for seg in ["EQUITY", "DERIVATIVE", "COMMODITY"] {
+    for seg in SEGMENTS {
         match b
             .account_call(
                 Method::GET,
@@ -522,19 +534,25 @@ pub async fn get_trade_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<
         {
             Ok(v) => match mapping::rows(&v) {
                 Some(rows) => {
-                    read += 1;
                     raw.extend(rows.into_iter().map(|t| (t, seg)));
+                    continue;
                 }
                 None => tracing::warn!("INDmoney {} trade book is not a list", seg),
             },
             Err(e @ AppError::Auth(_)) => return Err(e),
             Err(e) => tracing::warn!("INDmoney {} trade book failed: {}", seg, e.code()),
         }
+        failed.insert(seg);
     }
     // BR-03: no segment read is a trade book that was not read.
-    if read == 0 {
+    if failed.len() == SEGMENTS.len() {
         return Err(book_read::unreadable("indmoney", Book::Trades));
     }
+    Ok((raw, failed))
+}
+
+pub async fn get_trade_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
+    let (raw, _) = raw_trades(b, auth).await?;
     let book = match raw_order_book(b, auth).await {
         Ok(b) => b,
         Err(e @ AppError::Auth(_)) => return Err(e),
@@ -545,6 +563,38 @@ pub async fn get_trade_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<
         .iter()
         .map(|(t, seg)| mapping::map_trade(b.resolver(), t, seg, &facts))
         .collect())
+}
+
+/// The trade book as proof: with the exchanges whose segment could not be
+/// read, and none without the order book, which has the side and the number
+/// of each trade's order.
+pub async fn trades_as_proof(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let (raw, failed) = raw_trades(b, auth).await?;
+    let facts = mapping::order_facts(&raw_order_book(b, auth).await?);
+    let told = |(t, seg): &(Value, &str)| mapping::trade_told(b.resolver(), t, seg, &facts);
+    Ok(Proof {
+        rows: raw.iter().map(told).collect(),
+        unread: exchanges_of(&failed),
+    })
+}
+
+/// INDstocks' segments, as the trade book names them.
+const SEGMENTS: [&str; 3] = ["EQUITY", "DERIVATIVE", "COMMODITY"];
+
+/// The exchanges whose rows are in the `failed` segments.
+pub(super) fn exchanges_of(failed: &HashSet<&'static str>) -> &'static [&'static str] {
+    let all: &'static [&'static str] = &["NSE", "BSE", "MCX", "NFO", "BFO"];
+    let lacks = |segment: &str| failed.iter().any(|f| f.eq_ignore_ascii_case(segment));
+    match SEGMENTS.map(lacks) {
+        [true, true, true] => all,
+        [true, false, true] => &all[..3],
+        [false, true, true] => &all[2..],
+        [true, true, false] => &["NSE", "BSE", "NFO", "BFO"],
+        [true, false, false] => &all[..2],
+        [false, true, false] => &all[3..],
+        [false, false, true] => &all[2..3],
+        [false, false, false] => &[],
+    }
 }
 
 /// The six position queries (web `position_queries`).
@@ -693,7 +743,11 @@ async fn enrich_ltp(b: &IndmoneyBroker, auth: &AuthToken, rows: &mut [Value]) {
     }
 }
 
-pub async fn get_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<Position>> {
+/// The position book, and the exchanges whose segment could not be read.
+pub async fn get_positions_and_unread(
+    b: &IndmoneyBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, &'static [&'static str])> {
     let (mut rows, failed) = fetch_positions(b, auth).await?;
     if failed.len() == POSITION_SEGMENTS && rows.is_empty() {
         return Err(AppError::Broker(
@@ -701,10 +755,8 @@ pub async fn get_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<P
         ));
     }
     enrich_ltp(b, auth, &mut rows).await;
-    Ok(rows
-        .iter()
-        .map(|p| mapping::map_position(b.resolver(), p))
-        .collect())
+    let rows = rows.iter().map(|p| mapping::map_position(b.resolver(), p));
+    Ok((rows.collect(), exchanges_of(&failed)))
 }
 
 /// A position segment as a trader names it.

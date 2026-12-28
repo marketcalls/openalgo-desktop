@@ -15,9 +15,11 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+mod proof;
 mod tagged;
 mod traded;
 
+pub use proof::Proof;
 pub(crate) use tagged::{is_refused_change, working_status};
 pub use tagged::{Standing, TaggedOrder, TiedBy};
 pub use traded::Traded;
