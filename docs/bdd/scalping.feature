@@ -946,6 +946,32 @@ Feature: The scalping terminal
     When the trader is told to check the order in the broker's app
     Then the message says to remove the stop in OpenAlgo first
 
+  # Source: src-tauri/src/brokers/common/mapping.rs
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Test: src-tauri/tests/it/scalping/carried.rs "a_stop_sells_a_position_that_the_broker_shows_as_cnc"
+  # Test: src-tauri/tests/it/scalping/carried.rs "a_close_and_the_stop_sell_a_carried_position_once"
+  # Test: src-tauri/tests/it/scalping/carried.rs "close_all_closes_a_position_that_the_broker_shows_as_cnc"
+  # Test: src/pages/Scalping.stops.test.tsx "is listed as the NRML one, with its stop, its quantity and its Close"
+  @FR-SCL-61
+  Scenario: A carried position that the broker shows as CNC
+    Given the trader holds 65 of an NFO option bought as NRML at Nubra, with a stop at 95
+    And Nubra's position book shows it under CNC
+    Then the Positions tab lists it with its stop and Close
+    When the price falls to 94
+    Then the stop sells 65 once
+    And the stop goes when the position book shows the position flat
+
+  # Source: src-tauri/src/brokers/common/mapping.rs
+  # Test: src-tauri/tests/it/scalping/carried.rs "an_intraday_position_is_not_the_carried_one"
+  # Test: src/pages/Scalping.stops.test.tsx "is not the intraday position of the same contract"
+  @FR-SCL-61
+  Scenario: An intraday position is not the carried one
+    Given a stop on an NRML position in an NFO option
+    And the position book shows only an MIS position in that option
+    When the price reaches the stop
+    Then the MIS position is not sold
+    And the stop stays and the trader is told
+
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"
   # Test: src-tauri/tests/it/scalping.rs "a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader"
