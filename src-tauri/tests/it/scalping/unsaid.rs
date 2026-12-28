@@ -103,6 +103,10 @@ async fn at_hdfcsky() -> Desk {
     d.f.route(SKY_PENDING, 200, &sky("orders", &[]));
     d.f.route(SKY_COMPLETED, 200, &sky("orders", &[]));
     d.f.route("/oapi/v1/trades", 200, &sky("trades", &[]));
+    // Read before an order is sent, for the limit that a market order gets.
+    let ltp = json!({"exchange": "NFO", "token": d.contract(OPT).token, "ltp": 94.0});
+    let ltp = json!({"status": "success", "data": [ltp]});
+    d.f.route("/oapi/v1/fetch-ltp", 200, &ltp.to_string());
     let long = json!({"exchange": "NFO", "trading_symbol": d.contract(OPT).brsymbol,
         "product": "MIS", "net_quantity": 65});
     d.f.route("/oapi/v1/positions", 200, &sky("positions", &[long]));
