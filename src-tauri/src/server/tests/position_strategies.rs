@@ -2,6 +2,8 @@
 //! closes, which act only in the mode the trader was looking at (web
 //! `test/test_position_strategies.py`).
 
+mod pages;
+
 use super::*;
 use crate::brokers::common::symbols::tests::row;
 use crate::brokers::mock::MockCall;
