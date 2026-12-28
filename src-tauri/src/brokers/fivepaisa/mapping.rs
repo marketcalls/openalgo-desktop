@@ -173,6 +173,31 @@ pub fn ms_date(s: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The same date for the checks: with its offset, which the books that are
+/// shown leave out. Without one [`ms_date`] shows UTC, which reads as India's
+/// time there. Empty when there is none.
+fn ms_date_told(s: &str) -> String {
+    let told = chrono::DateTime::from_timestamp_millis(ms_date_epoch(s));
+    let told = told.filter(|at| at.timestamp() > 0);
+    told.map(|at| at.to_rfc3339()).unwrap_or_default()
+}
+
+/// Rows of the order book and the trade book as proof ([`Proof`]).
+pub fn order_told(symbols: &SymbolResolver, row: &Value) -> TaggedOrder {
+    let order = Order {
+        order_timestamp: ms_date_told(&text(row, "BrokerOrderTime")),
+        ..to_order(symbols, row)
+    };
+    TaggedOrder::shown_as(order, &text(row, "OrderStatus"))
+}
+
+pub fn trade_told(symbols: &SymbolResolver, row: &Value) -> Trade {
+    Trade {
+        timestamp: ms_date_told(&text(row, "ExchangeTradeTime")),
+        ..to_trade(symbols, row)
+    }
+}
+
 /// Epoch ms inside `/Date(…)/` (feed `TickDt`), 0 when absent.
 pub fn ms_date_epoch(s: &str) -> i64 {
     s.trim()

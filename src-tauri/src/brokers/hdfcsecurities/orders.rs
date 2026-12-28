@@ -180,15 +180,58 @@ pub(crate) async fn get_order_book_tagged(
     auth: &AuthToken,
 ) -> Result<Vec<TaggedOrder>> {
     let rows = raw_list(b, auth, "/oapi/v1/orders", None, unreadable(Book::Orders)).await?;
+    Ok(tagged(b, &rows))
+}
+
+fn tagged(b: &HdfcSecuritiesBroker, rows: &[Value]) -> Vec<TaggedOrder> {
     let shown = rows
         .iter()
         .filter(|r| r.is_object())
         .map(|r| s(r, "status"));
-    Ok(mapping::map_orders(&rows, b.resolver())
+    mapping::map_orders(rows, b.resolver())
         .into_iter()
         .zip(shown)
         .map(|(order, shown)| TaggedOrder::shown_as(order, &shown))
-        .collect())
+        .collect()
+}
+
+/// The two books as proof ([`Proof`]): a contract only where the row names it
+/// ([`mapping::contract_told`]).
+pub(crate) async fn orders_as_proof(
+    b: &HdfcSecuritiesBroker,
+    auth: &AuthToken,
+) -> Result<Proof<TaggedOrder>> {
+    let raw = raw_list(b, auth, "/oapi/v1/orders", None, unreadable(Book::Orders)).await?;
+    let mut rows = tagged(b, &raw);
+    for (row, told) in rows.iter_mut().zip(contracts_told(b, &raw)) {
+        if !told {
+            row.order.exchange.clear();
+        }
+    }
+    Ok(rows.into())
+}
+
+pub(crate) async fn trades_as_proof(
+    b: &HdfcSecuritiesBroker,
+    auth: &AuthToken,
+) -> Result<Proof<Trade>> {
+    let raw = raw_list(b, auth, "/oapi/v1/trades", None, unreadable(Book::Trades)).await?;
+    let mut rows = mapping::map_trades(&raw, b.resolver());
+    for (row, told) in rows.iter_mut().zip(contracts_told(b, &raw)) {
+        if !told {
+            row.exchange.clear();
+        }
+    }
+    Ok(rows.into())
+}
+
+/// Of each row that is read, whether it names its contract.
+fn contracts_told<'a>(
+    b: &'a HdfcSecuritiesBroker,
+    rows: &'a [Value],
+) -> impl Iterator<Item = bool> + 'a {
+    let read = rows.iter().filter(|r| r.is_object());
+    read.map(|r| mapping::contract_told(r, b.resolver()))
 }
 
 pub async fn get_trade_book(b: &HdfcSecuritiesBroker, auth: &AuthToken) -> Result<Vec<Trade>> {

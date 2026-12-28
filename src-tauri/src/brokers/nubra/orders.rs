@@ -262,6 +262,16 @@ pub async fn get_trade_book(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<Tra
     Ok(mapping::trade_book(&resp, b.resolver()))
 }
 
+pub async fn orders_as_proof(b: &NubraBroker, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let resp = raw_orders(b, auth).await?;
+    Ok(mapping::orders_as_proof(&resp, b.resolver()))
+}
+
+pub async fn trades_as_proof(b: &NubraBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let resp = raw_orders(b, auth).await?;
+    Ok(mapping::trades_as_proof(&resp, b.resolver()))
+}
+
 pub async fn get_positions(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<Position>> {
     let resp = raw_positions(b, auth, || book_read::unreadable("nubra", Book::Positions)).await?;
     Ok(mapping::positions(&resp, b.resolver()))

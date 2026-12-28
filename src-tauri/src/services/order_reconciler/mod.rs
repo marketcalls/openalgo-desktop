@@ -64,7 +64,7 @@ mod seen;
 mod session;
 mod trades;
 
-pub use held::{held_message, refused_change_message, HeldOrder, STILL_ON_ITS_WAY};
+pub use held::{held_message, part_unread, refused_change_message, HeldOrder, STILL_ON_ITS_WAY};
 pub use matching::*;
 pub use seen::FirstSeen;
 
@@ -387,7 +387,7 @@ impl BookSnapshot {
     }
 
     /// Whether this read leaves out the orders of `exchange`.
-    fn leaves_out(&self, exchange: &str) -> bool {
+    pub(crate) fn leaves_out(&self, exchange: &str) -> bool {
         leaves_out(self.unread, exchange)
     }
 

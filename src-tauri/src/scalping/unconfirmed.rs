@@ -371,7 +371,7 @@ impl OrderOwner for ScalpingOrders {
                             // Live: never released on absence alone (P0-3).
                             unresolved += 1;
                             if alert {
-                                let msg = held_message("Scalping page", &u);
+                                let msg = held_message("Scalping page", &u, book);
                                 self.absence.describe(&key, &msg);
                                 book.alert_held(msg);
                             }

@@ -16,6 +16,7 @@
 //!   pending`.
 
 use crate::brokers::common::mapping::{Action, PriceType, Product};
+use crate::brokers::common::outcome::compare::row_time;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use serde_json::{json, Map, Value};
@@ -488,6 +489,26 @@ pub fn format_timestamp(v: &Value) -> String {
     }
 }
 
+/// When an order was sent, for the checks: the first of its times that can be
+/// read, with its offset. Nubra gives them in UTC, which the book that is
+/// shown leaves out, as on the web ([`format_timestamp`]).
+fn sent_at(o: &Value) -> String {
+    let keys = [
+        "intentCreatedAt",
+        "sentToColoAt",
+        "filledAt",
+        "lastUpdatedAt",
+    ];
+    let mut times = keys.iter().filter_map(|k| {
+        let at = match o.get("timestamps")?.get(k)? {
+            Value::Number(ns) => chrono::DateTime::from_timestamp_nanos(ns.as_i64()?).to_rfc3339(),
+            at => at.as_str()?.trim().to_string(),
+        };
+        row_time(&at).map(|_| at)
+    });
+    times.next().unwrap_or_default()
+}
+
 fn last_timestamp(o: &Value) -> String {
     let Some(ts) = o.get("timestamps") else {
         return String::new();
@@ -536,71 +557,129 @@ fn i32_of(x: f64) -> i32 {
 /// web `map_order_data` + `transform_order_data`.
 pub fn order_book(resp: &Value, symbols: &SymbolResolver) -> Vec<Order> {
     flatten_buckets(resp, None)
-        .into_iter()
-        .map(|(bucket, o)| {
-            let (symbol, exchange, _) = resolve_order_symbol(symbols, &o);
-            let trig = trigger_paise(&o);
-            let ot = order_type(&o, trig);
-            let mut status = bucket_status(&bucket)
-                .map(str::to_string)
-                .unwrap_or_else(|| s(&o, "status").to_ascii_lowercase());
-            if matches!(ot, "SL" | "SL-M") && status == "open" {
-                status = "trigger pending".into();
-            }
-            let qty = num(&o, "orderQty");
-            let filled = num(&o, "filledQty");
-            let eoid = exchange_order_id(&o);
-            Order {
-                order_tag: None,
-                reported_filled_quantity: None,
-                order_id: s(&o, "intentOrderId"),
-                exchange_order_id: (!eoid.is_empty()).then_some(eoid),
-                symbol,
-                exchange,
-                side: s(&o, "side").to_ascii_uppercase(),
-                quantity: i32_of(qty),
-                filled_quantity: i32_of(filled),
-                pending_quantity: i32_of((qty - filled).max(0.0)),
-                price: num(&o, "orderPrice") / 100.0,
-                trigger_price: trig as f64 / 100.0,
-                average_price: num(&o, "filledPrice") / 100.0,
-                order_type: ot.to_string(),
-                product: product_from(&s(&o, "deliveryType")).to_string(),
-                status,
-                validity: "DAY".to_string(),
-                order_timestamp: last_timestamp(&o),
-                exchange_timestamp: None,
-                rejection_reason: None,
-            }
-        })
+        .iter()
+        .map(|(bucket, o)| order_row(bucket, o, symbols))
         .collect()
+}
+
+fn order_row(bucket: &str, o: &Value, symbols: &SymbolResolver) -> Order {
+    let (symbol, exchange, _) = resolve_order_symbol(symbols, o);
+    let trig = trigger_paise(o);
+    let ot = order_type(o, trig);
+    let mut status = bucket_status(bucket)
+        .map(str::to_string)
+        .unwrap_or_else(|| s(o, "status").to_ascii_lowercase());
+    if matches!(ot, "SL" | "SL-M") && status == "open" {
+        status = "trigger pending".into();
+    }
+    let qty = num(o, "orderQty");
+    let filled = num(o, "filledQty");
+    let eoid = exchange_order_id(o);
+    Order {
+        order_tag: None,
+        reported_filled_quantity: None,
+        order_id: s(o, "intentOrderId"),
+        exchange_order_id: (!eoid.is_empty()).then_some(eoid),
+        symbol,
+        exchange,
+        side: s(o, "side").to_ascii_uppercase(),
+        quantity: i32_of(qty),
+        filled_quantity: i32_of(filled),
+        pending_quantity: i32_of((qty - filled).max(0.0)),
+        price: num(o, "orderPrice") / 100.0,
+        trigger_price: trig as f64 / 100.0,
+        average_price: num(o, "filledPrice") / 100.0,
+        order_type: ot.to_string(),
+        product: product_from(&s(o, "deliveryType")).to_string(),
+        status,
+        validity: "DAY".to_string(),
+        order_timestamp: last_timestamp(o),
+        exchange_timestamp: None,
+        rejection_reason: None,
+    }
 }
 
 /// web `map_trade_data`: orders with a fill (full or partial).
 pub fn trade_book(resp: &Value, symbols: &SymbolResolver) -> Vec<Trade> {
     flatten_buckets(resp, None)
-        .into_iter()
-        .filter(|(_, o)| num(o, "filledQty") > 0.0)
-        .map(|(_, o)| {
-            let (symbol, exchange, _) = resolve_order_symbol(symbols, &o);
-            let qty = num(&o, "filledQty");
-            let price = num(&o, "filledPrice") / 100.0;
-            Trade {
-                order_tag: None,
-                order_id: s(&o, "intentOrderId"),
-                trade_id: String::new(),
-                symbol,
-                exchange,
-                product: product_from(&s(&o, "deliveryType")).to_string(),
-                side: s(&o, "side").to_ascii_uppercase(),
-                quantity: i32_of(qty),
-                traded: Traded::so_far(qty as i64),
-                average_price: round2(price),
-                trade_value: round2(price * qty),
-                timestamp: last_timestamp(&o),
-            }
-        })
+        .iter()
+        .filter_map(|(_, o)| trade_row(o, symbols))
         .collect()
+}
+
+fn trade_row(o: &Value, symbols: &SymbolResolver) -> Option<Trade> {
+    let qty = num(o, "filledQty");
+    if qty <= 0.0 {
+        return None;
+    }
+    let (symbol, exchange, _) = resolve_order_symbol(symbols, o);
+    let price = num(o, "filledPrice") / 100.0;
+    Some(Trade {
+        order_tag: None,
+        order_id: s(o, "intentOrderId"),
+        trade_id: String::new(),
+        symbol,
+        exchange,
+        product: product_from(&s(o, "deliveryType")).to_string(),
+        side: s(o, "side").to_ascii_uppercase(),
+        quantity: i32_of(qty),
+        traded: Traded::so_far(qty as i64),
+        average_price: round2(price),
+        trade_value: round2(price * qty),
+        timestamp: last_timestamp(o),
+    })
+}
+
+/// The two books as proof ([`Proof`]), out of the one answer: their times with
+/// the offset, and a contract or product only where the row tells it.
+pub fn orders_as_proof(resp: &Value, symbols: &SymbolResolver) -> Proof<TaggedOrder> {
+    let rows = flatten_buckets(resp, None);
+    let rows = rows.iter().map(|(bucket, o)| {
+        let mut row = order_row(bucket, o, symbols);
+        row.order_timestamp = sent_at(o);
+        if s(o, "deliveryType").is_empty() {
+            row.product.clear();
+        }
+        if !contract_told(o, (&row.symbol, &row.exchange), symbols) {
+            row.exchange.clear();
+        }
+        TaggedOrder::unjudged(row, None)
+    });
+    Proof::read(rows.collect(), read_whole(resp), EXCHANGES)
+}
+
+pub fn trades_as_proof(resp: &Value, symbols: &SymbolResolver) -> Proof<Trade> {
+    let rows = flatten_buckets(resp, None);
+    let rows = rows.iter().filter_map(|(_, o)| {
+        let mut row = trade_row(o, symbols)?;
+        row.timestamp = sent_at(o);
+        if !contract_told(o, (&row.symbol, &row.exchange), symbols) {
+            row.exchange.clear();
+        }
+        Some(row)
+    });
+    Proof::read(rows.collect(), read_whole(resp), EXCHANGES)
+}
+
+/// The exchanges whose orders Nubra has.
+const EXCHANGES: &[&str] = &["NSE", "BSE", "NFO", "BFO", "MCX"];
+
+/// Whether every group of the answer is a list. One that is empty may be
+/// `null`.
+fn read_whole(resp: &Value) -> bool {
+    let groups = resp.get("orders").and_then(Value::as_object);
+    groups.is_some_and(|g| g.values().all(|rows| rows.is_array() || rows.is_null()))
+}
+
+/// Whether the row says which contract it is in, as it was worked out: by its
+/// type, or else by the number that the contract list has for it. By its name
+/// alone a derivative may read as the share.
+fn contract_told(o: &Value, (symbol, exchange): (&str, &str), symbols: &SymbolResolver) -> bool {
+    let by_number = || {
+        let listed = symbols.by_token(exchange, &resolve_order_symbol(symbols, o).2);
+        listed.is_some_and(|row| row.symbol == symbol)
+    };
+    !derivative_type_of(o).is_empty() || by_number()
 }
 
 pub(super) fn round2(v: f64) -> f64 {

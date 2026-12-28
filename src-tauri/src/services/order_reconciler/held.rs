@@ -3,7 +3,9 @@
 //! order is not at the broker, which is checked against the broker's books
 //! before its owner sends anything again.
 
-use super::{leaves_out, may_be_placed, owners, Corroboration, OrderReconciler, Unconfirmed};
+use super::{
+    leaves_out, may_be_placed, owners, BookSnapshot, Corroboration, OrderReconciler, Unconfirmed,
+};
 use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -81,8 +83,28 @@ impl HeldOrder {
     }
 }
 
-/// The trader-facing text of a held order.
-pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
+/// What the trader is told of an order when the broker did not return the part
+/// of the order book with `exchange`: whether it `came_true` is not known.
+pub fn part_unread(exchange: &str, came_true: &str) -> String {
+    format!(
+        "OpenAlgo could not read the {} part of the broker's order book, so it does not know whether it {}. It is not sent again. Check it in your broker's app. OpenAlgo reads the book again every few seconds and looks for the order there; if it is not in it then, you can mark it as not placed on the Health page.",
+        exchange, came_true
+    )
+}
+
+/// The trader-facing text of an order held after the read `book`.
+pub fn held_message(what: &str, u: &Unconfirmed<'_>, book: &BookSnapshot) -> String {
+    if book.leaves_out(u.exchange) {
+        return format!(
+            "{}: the broker did not confirm the {} {} {} on {}, and {}",
+            what,
+            u.action,
+            u.quantity,
+            u.symbol,
+            u.exchange,
+            part_unread(u.exchange, "was placed")
+        );
+    }
     format!(
         "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
         what, u.action, u.quantity, u.symbol, u.exchange

@@ -326,7 +326,7 @@ impl StrategyModule {
                 // Live: never released on absence alone (P0-3). The claim
                 // stays; the trader decides, or corroboration releases it.
                 let what = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
-                let mut msg = held_message(&what, u);
+                let mut msg = held_message(&what, u, book);
                 if u.net_before.is_none() {
                     msg = format!("{} {}", msg, LOOK_AT_THE_POSITION);
                 }

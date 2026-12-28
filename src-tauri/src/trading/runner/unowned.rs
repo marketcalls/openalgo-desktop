@@ -14,6 +14,7 @@
 
 use super::reconcile::unconfirmed_of;
 use super::{store, Runner};
+use crate::brokers::types::Proof;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{BookSnapshot, Found, HeldOrder};
 use crate::strategy::dispatch::RunMode;
@@ -83,8 +84,8 @@ impl Runner {
     /// last look at the connected broker's order book first: found there, it
     /// is adopted and followed, and the trader told. Otherwise it is set
     /// aside as checked. False when it is not such a row (any more). A book
-    /// that cannot be read changes nothing, nor does one whose orders cannot
-    /// be told from the runner's own.
+    /// that cannot be read, or not the part of it with the order, changes
+    /// nothing, nor does one whose orders cannot be told from the runner's own.
     pub(super) async fn dismiss_unowned(&self, id: &str) -> Result<bool, String> {
         let Ok(row_id) = id.parse::<i64>() else {
             return Ok(false);
@@ -103,10 +104,8 @@ impl Runner {
         };
         let services = self.services();
         if let Some(session) = services.live_owner() {
-            let rows = services
-                .order_book_rows(RunMode::Live)
-                .await
-                .map_err(unreadable)?;
+            let read = services.order_book_read(RunMode::Live).await;
+            let Proof { rows, unread } = read.map_err(unreadable)?;
             // Which of the book's orders are the runner's, read on the
             // blocking pool (PROD-REL-02).
             let ids: Vec<String> = rows.iter().map(|r| r.order_id.clone()).collect();
@@ -114,11 +113,16 @@ impl Runner {
             let owned = owned.flatten().map_err(|e| unreadable(e.to_string()))?;
             let book =
                 BookSnapshot::new(rows, self.clock.now()).with_session(Some(session.clone()));
+            let book = book.with_unread(unread);
             if let Found::Order(b) =
                 book.find(&unconfirmed_of(&o), &|oid: &str| owned.contains(oid))
             {
                 self.bind_unconfirmed(Some(&session), &o, b);
                 return Ok(true);
+            }
+            if book.leaves_out(&o.exchange) {
+                let part = format!("the broker did not return the orders on {}", o.exchange);
+                return Err(unreadable(part));
             }
         }
         let done = self

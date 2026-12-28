@@ -723,10 +723,16 @@ impl OrderGateway for AppGateway {
         let h = broker_handle(&ctx).map_err(|_| failed(NO_BROKER_SESSION))?;
         let read = h.broker.trades_as_proof(&h.auth).await;
         let read = read.map_err(|e| failed(&e.client_message()))?;
-        let rows = read.rows.iter();
-        let rows: Vec<Value> = rows
-            .map(crate::services::account_service::trade_proof)
-            .collect();
+        // As in `order_book_read`.
+        let listed = ctx.brokers.symbols().snapshot();
+        let rows = read.rows.iter().map(|t| {
+            let mut row = crate::services::account_service::trade_proof(t);
+            if listed.by_symbol(&t.exchange, &t.symbol).is_none() {
+                row["exchange"] = json!("");
+            }
+            row
+        });
+        let rows: Vec<Value> = rows.collect();
         Ok(json!({"status": "success", "data": rows, "unread": read.unread}))
     }
 
@@ -782,9 +788,21 @@ impl OrderGateway for AppGateway {
             Vec::new()
         };
         let rows = read.rows.into_iter();
-        let rows = rows.filter_map(|t| BookOrder::from_tagged(t, &trades));
+        let mut rows: Vec<BookOrder> = rows
+            .filter_map(|t| BookOrder::from_tagged(t, &trades))
+            .collect();
+        // A symbol that the contract list does not have on that exchange is
+        // the broker's own word, or what the adapter made of a row that
+        // leaves something out. It names no contract, so it goes without the
+        // exchange (`order_reconciler::matching::names_another`).
+        let listed = ctx.brokers.symbols().snapshot();
+        for r in &mut rows {
+            if listed.by_symbol(&r.exchange, &r.symbol).is_none() {
+                r.exchange.clear();
+            }
+        }
         Ok(Proof {
-            rows: rows.collect(),
+            rows,
             unread: read.unread,
         })
     }

@@ -16,7 +16,7 @@
 //! proves is in `fill` or `filled_so_far` (`OrderGateway::trades`, from
 //! `brokers::types::Traded`), and a row with neither proves no fill.
 
-use super::matching::{names_another, same};
+use super::matching::{in_units_everywhere, names_another, same};
 use super::{
     book_time, leaves_out, qty_of, text_of, Corroboration, Unconfirmed, TIMESTAMP_SLACK_SECS,
 };
@@ -48,10 +48,10 @@ fn of_another(t: &Value, u: &Unconfirmed<'_>) -> bool {
     names_another(u, (&symbol, &exchange, &side))
 }
 
-/// Whether what the trade `t` of the order `u` says is in units. Rupeezy
-/// counts MCX in lots, and a row that leaves out its exchange does not say so.
+/// Whether what the trade `t` of the order `u` says is in units: a row that
+/// leaves out its contract may count lots.
 fn in_units(t: &Value, u: &Unconfirmed<'_>) -> bool {
-    !same(u.exchange, "MCX") || !text_of(t, "exchange").is_empty()
+    in_units_everywhere(u.exchange) || !text_of(t, "exchange").is_empty()
 }
 
 /// The first of `keys` that the row `t` has a quantity under.

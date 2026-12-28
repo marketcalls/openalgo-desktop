@@ -13,7 +13,7 @@ use super::{
 use crate::scalping::store::{ExitLeg, Store};
 use crate::scalping::unconfirmed::mode_word;
 use crate::services::order_reconciler::{
-    held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    held_message, part_unread, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
     STILL_ON_ITS_WAY,
 };
 use crate::strategy::dispatch::{BookOrder, RunMode};
@@ -188,9 +188,19 @@ impl RiskMonitor {
             Absence::Hold { alert } => {
                 f.unresolved += 1;
                 if alert {
+                    let what = if p.book.leaves_out(&p.leg.exchange) {
+                        part_unread(&p.leg.exchange, "has filled")
+                    } else {
+                        "the broker's order book no longer shows it. It is not sent again. Check the order book and trade book; if it is not there, mark it as not placed on the Health page to resume protection.".to_string()
+                    };
                     let msg = format!(
-                        "{} {}: order {} ({} {}) was accepted, but the broker's order book no longer shows it. It is not sent again. Check the order book and trade book; if it is not there, mark it as not placed on the Health page to resume protection.",
-                        begins(child.by), p.leg.symbol, id, child.action, child.qty
+                        "{} {}: order {} ({} {}) was accepted, but {}",
+                        begins(child.by),
+                        p.leg.symbol,
+                        id,
+                        child.action,
+                        child.qty,
+                        what
                     );
                     self.tell_held(p, held_kind(child.by), akey, msg);
                 }
@@ -264,7 +274,8 @@ impl RiskMonitor {
                                 SentBy::Stop => "Scalping exit for",
                                 by => begins(by),
                             };
-                            let msg = held_message(&format!("{} {}", what, p.leg.symbol), &u);
+                            let msg =
+                                held_message(&format!("{} {}", what, p.leg.symbol), &u, p.book);
                             self.tell_held(p, held_kind(child.by), akey, msg);
                         }
                     }

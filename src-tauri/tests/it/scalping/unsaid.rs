@@ -301,6 +301,21 @@ async fn a_trade_in_utc_is_from_the_time_it_says() {
     d.app.ctx.shutdown().await;
 }
 
+/// An order from an hour before that changed after this one was sent is that
+/// earlier one: it neither holds this one nor is taken for it.
+#[tokio::test]
+async fn an_earlier_order_that_changed_since_is_not_the_order() {
+    let d = at_nubra().await;
+    let mut earlier = nubra_order(&d, NUBRA_AT, 65);
+    earlier["timestamps"]["intentCreatedAt"] = json!(NUBRA_BEFORE);
+    d.f.route(NUBRA_ORDERS, 200, &nubra("executed", &json!([earlier])));
+    assert_eq!(may_be_there(&d, &sold(OPT)).await, (false, false));
+    let rows = order_book(&d).await;
+    let found = find_placed(&rows, &sold(OPT), &|_| false, false);
+    assert_eq!(found, Found::Absent);
+    d.app.ctx.shutdown().await;
+}
+
 /// Nubra has one word for a position that is carried: an order sent as NRML
 /// reads CNC in its books. It is the order all the same.
 #[tokio::test]
