@@ -38,7 +38,7 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 | --- | --- | --- |
 | Side menu | At the left | Every page, in groups |
 | Top bar | Over the page | The page's title, the mode badge and switch, light or dark, and your initial |
-| Account menu | Your initial, at the top right | Your account and settings pages, **Check for Updates** and **Logout** |
+| Account menu | Your initial, at the top right | **Profile**, **API Key**, **Connected devices**, **Check for Updates** and **Logout** |
 | Status strip | Along the bottom | The broker, the number of signed-in sessions, links and the app's version |
 
 On a phone there is no side menu and no status strip. See
@@ -105,7 +105,8 @@ Open **System**, **Profile**, the **Theme** tab. Under **Navigation**, choose
 **Top bar** instead of **Side rail**. The pages Dashboard, Orderbook,
 Tradebook, Positions, Trading, Platforms, Strategies, Logs and Tools are then
 tabs along the top; in a narrower window the last ones move under **More**.
-Everything else is in the account menu. The guides describe the side menu.
+Everything else is in the account menu, under the side menu's headings. The
+guides describe the side menu.
 
 ## The top bar
 
@@ -137,19 +138,27 @@ the way into analyzer mode a reminder that it is for testing. See
 
 ## The account menu
 
-Choose your initial at the top right. The menu lists the account and settings
-pages again (Profile, API Key, Action Center, Connected devices, Agent, Master
-Contract, Alerts, Holdings, Flow Editor, Scalping, PnL Tracker, Historify,
-Search, Sandbox, Leverage, Server Settings and Admin), so they are one step
-away on the pages that have no side menu. Two entries are only here:
+Choose your initial at the top right. Beside the side menu, and on a phone, the
+menu holds what belongs to your account: **Profile**, **API Key**, **Connected
+devices** and the two entries below. The side menu, and **Menu** on a phone,
+list every other page.
+
+With the **Top bar**, in the charting terminal and in the Flow editor nothing
+else on the screen leads to those pages, so the menu lists them too, under the
+side menu's headings: **PnL Tracker**, **Holdings** and **Action Center** under
+**Books**, **Scalping** and **Agent** under **Terminals**, **Flow Editor** and
+**Alerts** under **Automate**, **Historify**, **Search** and **Master
+Contract** under **Data**, and **Sandbox**, **Leverage**, **Server Settings**,
+**Admin** and **Docs** under **System**. Where a guide says "Open **Books**,
+**Holdings**", look there. Historify and the Playground list the same pages in
+one column.
+
+Two entries are only in this menu:
 
 | Entry | What it does |
 | --- | --- |
 | **Check for Updates** | Asks for a newer version ([guide](../../user/updating.md)) |
 | **Logout** | Signs you out, after a confirmation |
-
-The account menus on Historify and in the Playground have **Logout** but no
-**Check for Updates**: open any other page for it.
 
 ### Logging out
 
@@ -197,11 +206,12 @@ app's own window never gets that narrow.
 | Before 1.0.15 | From 1.0.15 |
 | --- | --- |
 | Dashboard, Orderbook, Tradebook, Positions, Trading, Platforms, Strategies, Logs and Tools in the bar at the top | The side menu (or choose **Top bar** in **Profile**, **Theme**) |
-| Holdings, Action Center, PnL Tracker in the profile menu | Side menu, **Books**; still in the account menu |
-| Scalping, Agent in the profile menu | Side menu, **Terminals**; still in the account menu |
-| Flow Editor, Alerts in the profile menu | Side menu, **Automate**; still in the account menu |
-| Historify, Search, Master Contract in the profile menu | Side menu, **Data**; still in the account menu |
-| API Key, Sandbox, Server Settings, Admin, Profile in the profile menu | Side menu, **System**; still in the account menu |
+| Holdings, Action Center, PnL Tracker in the profile menu | Side menu, **Books** |
+| Scalping, Agent in the profile menu | Side menu, **Terminals** |
+| Flow Editor, Alerts in the profile menu | Side menu, **Automate** |
+| Historify, Search, Master Contract in the profile menu | Side menu, **Data** |
+| Sandbox, Server Settings, Admin, Leverage in the profile menu | Side menu, **System** |
+| Profile, API Key, Connected devices in the profile menu | Side menu, **System**, and the account menu |
 | **Check for Updates**, **Logout** in the profile menu | The account menu (your initial, at the top right) |
 | Version and sessions in the footer | The status strip at the bottom |
 | Violet in analyzer mode | Dark petrol and cyan, with dashed lines |

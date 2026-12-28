@@ -219,6 +219,17 @@ Feature: Health, diagnostics and logs
     Then Dashboard, Orderbook, Positions and Trading are at the bottom
     And the Menu button beside them opens the same groups
 
+  # Source: src/hooks/useAccountMenu.ts
+  # Test: src/components/layout/AppChrome.test.tsx "holds only the account pages beside the rail, which lists every page"
+  # Test: src/components/layout/AppChrome.test.tsx "changes with the navigation style, and hides what the broker does not have"
+  @FR-APP-34
+  Scenario: The account menu does not repeat the side menu
+    Given a signed-in trader with the side menu on the screen
+    When they open the menu under their initial
+    Then it holds Profile, API Key, Connected devices, Check for Updates and Logout
+    When they choose the Top bar style
+    Then it also lists every page the bar has no tab for
+
   # Source: src/components/layout/SideRail.tsx
   # Test: src/components/layout/AppChrome.test.tsx "hides Holdings for a crypto broker, as the profile menu does"
   # Test: src/components/layout/AppChrome.test.tsx "lists Leverage only for a broker with leverage_config"

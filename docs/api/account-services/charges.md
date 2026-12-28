@@ -5,7 +5,7 @@ checking what a trade costs, and for working out the price move a strategy
 needs before it is in profit.
 
 The charges are worked out by OpenAlgo from the brokerage plan saved on the
-**Sandbox Charges** page (`/sandbox/commissions`: Profile menu, **Sandbox**,
+**Sandbox Charges** page (`/sandbox/commissions`: side menu, **Sandbox**,
 then **Charges**) and the published statutory rates. No broker is called, so
 the answer is the same in live and analyzer mode and does not depend on which
 broker is logged in: a valid API key is all it needs. They are the figures a

@@ -13,8 +13,7 @@
 
 Each time OpenAlgo Desktop starts, it asks GitHub whether a newer version has
 been published. You can also ask at any time: choose your initial at the top
-right, then **Check for Updates**. (The Playground and Historify pages have a
-shorter menu without it; go to any other page first.)
+right, then **Check for Updates**.
 
 When there is a newer version, a button with an upward arrow appears at the top
 right of every page, beside your initial; on a wide window it names the
