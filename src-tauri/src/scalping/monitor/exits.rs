@@ -6,11 +6,11 @@ use super::reconcile::may_turn_back;
 use super::sending::{Halt, Sending};
 use super::telling::taker;
 use super::{
-    chunks, due, exit_chunk, run_mode, Due, ExitAttempt, ExitOutcome, Flatness, Gen, LegPosition,
-    RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
+    chunks, due, exit_chunk, run_mode, slkey, Due, ExitAttempt, ExitOutcome, Flatness, Gen,
+    LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
 };
 use crate::risk::BreachReason;
-use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
+use crate::scalping::store::{ExitLeg, SlState, SlUpsert, MODE_LIVE};
 use crate::services::live_owner::LiveOwner;
 use crate::strategy::tick_feed::Key;
 use chrono::{DateTime, Utc};
@@ -42,6 +42,15 @@ pub(super) struct ZeroRows {
 /// Whether the stop is a short position's.
 pub(super) fn protects_short(sl: &SlState) -> bool {
     sl.side.eq_ignore_ascii_case("SELL")
+}
+
+/// The side of the position the stop protects: 1 long, -1 short.
+pub(super) fn protected_side(sl: &SlState) -> i64 {
+    if protects_short(sl) {
+        -1
+    } else {
+        1
+    }
 }
 
 /// What became of a stop whose position is closed (`RiskMonitor::clear`).
@@ -213,6 +222,30 @@ impl RiskMonitor {
         );
     }
 
+    /// Why the stop `u` the trader saves now is refused: it is for the other
+    /// side than orders followed here have just left the position on. The row
+    /// it was set on is from before them, and it would take the place of the
+    /// stop that protects what is held.
+    pub fn stop_for_old_side(&self, u: &SlUpsert) -> Option<String> {
+        let short = u
+            .side
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("SELL"));
+        let key = slkey(&u.mode, &u.symbol, &u.exchange, &u.product);
+        let now = self.clock.now();
+        let inner = self.inner.lock();
+        let a = &inner.attempts.get(&key)?.attempt;
+        let net = a.expected().filter(|_| !a.had_time(now))?;
+        (net != 0 && (net < 0) != short).then(|| {
+            format!(
+                "The stop-loss was not saved: your last order has changed the position in {} to {} {}, and this stop is for the other side. Refresh the positions and set it on the row you see then.",
+                u.symbol,
+                net.abs(),
+                if net < 0 { "short" } else { "long" }
+            )
+        })
+    }
+
     /// Why this leg's exit cannot be attempted now, before anything is read
     /// or sent: no session for its side, a Live stop set on another session
     /// (LOG-07), or exit orders sent earlier that could not be read back.
@@ -321,6 +354,8 @@ impl RiskMonitor {
         let net = self
             .net_to_exit(claim, gen, sl, (&leg, known.as_ref()))
             .await?;
+        let known = self.record_since(&leg, known);
+        let known = known.map_err(ExitOutcome::Refused)?;
         let due = due(known.as_ref(), net, read_at);
         let other_side = net != 0 && (net < 0) != protects_short(sl);
         if other_side && matches!(due, Due::Send { .. }) {
@@ -376,6 +411,9 @@ impl RiskMonitor {
         if self.zero_row_too_new(key, Some(gen), flat == Flatness::Flat && !own) {
             return Err(ExitOutcome::Waiting);
         }
+        // Levels nobody has decided about yet: this read may do it, and a stop
+        // set by it takes the place of this one.
+        self.decide_levels(leg, Some(pos)).await;
         let net = match flat {
             Flatness::Open(n) => n,
             Flatness::Flat if own || pos != LegPosition::Missing => 0,
@@ -510,19 +548,23 @@ impl RiskMonitor {
         // page's own included, while the stop goes.
         let writers = self.writers(key);
         let turn = writers.attempt.lock().await;
-        let keep_orders = {
+        let (keep_orders, ended) = {
             let now = self.clock.now();
             let inner = self.inner.lock();
             let Some(stop) = inner.states.get(key).filter(|l| l.gen == gen) else {
                 return Cleared::No;
             };
-            let side = if protects_short(&stop.sl) { -1 } else { 1 };
+            let side = protected_side(&stop.sl);
             let sent = inner.attempts.get(key).map(|e| &e.attempt);
             if sent.is_some_and(|a| !a.ended() || a.unseen(side, now)) {
                 return Cleared::No;
             }
-            sent.is_some_and(|a| may_turn_back(a, now))
+            let ended = sent.map(|a| a.children.clone()).unwrap_or_default();
+            (sent.is_some_and(|a| may_turn_back(a, now)), ended)
         };
+        if !keep_orders {
+            self.keep_numbers(leg, ended).await;
+        }
         // On the blocking pool: a busy database holds no async worker.
         let store = self.store.clone();
         let deleted = tokio::task::spawn_blocking(move || store.delete_sl_exact(gen, keep_orders))

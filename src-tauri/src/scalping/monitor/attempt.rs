@@ -219,6 +219,10 @@ pub struct ExitAttempt {
     /// is not behind them any more.
     #[serde(default)]
     pub agreed: bool,
+    /// How many orders of the page were written into it, those refused and
+    /// taken out again included: it only goes up.
+    #[serde(default)]
+    pub(super) pressed: u64,
     /// The broker session the orders went through; the leg's row says it for
     /// an attempt saved before this was recorded.
     #[serde(default)]
@@ -238,6 +242,7 @@ impl ExitAttempt {
             set: None,
             set_by: None,
             agreed: false,
+            pressed: 0,
             owner: Some(owner),
         }
     }
@@ -295,10 +300,13 @@ impl ExitAttempt {
 
     /// Some order may still fill, and each of those takes from the position
     /// behind a refused cancel or change: only the position itself says that
-    /// they are over.
+    /// they are over. An order of the page takes nothing when the others left
+    /// nothing: it opens a position, and none shown is no proof of its end.
     pub(super) fn only_position_tells(&self) -> bool {
         let side = self.side();
-        let hidden = |c: &ExitChild| c.change_refused && c.signed(side) < 0;
+        let opens = self.expected() == Some(0);
+        let closes = |c: &ExitChild| c.signed(side) < 0 && !(opens && c.by == SentBy::Entry);
+        let hidden = |c: &ExitChild| c.change_refused && closes(c);
         let mut open = self.children.iter().filter(|c| !c.terminal()).peekable();
         open.peek().is_some() && open.all(hidden)
     }
@@ -372,11 +380,25 @@ impl ExitAttempt {
         self.taking(side).next().is_some() || self.filled_against(side) != 0
     }
 
-    /// How many orders of the page it has: a decision made before one of them
-    /// was written is not acted on.
-    pub(super) fn page_orders(&self) -> usize {
-        let of_the_page = |c: &&ExitChild| c.by == SentBy::Entry;
-        self.children.iter().filter(of_the_page).count()
+    /// What orders of the page added to the position, or still may, that a
+    /// position book at `net` does not show yet: signed, 0 when it shows all
+    /// of it, or when the position before them is not known.
+    pub(super) fn unshown(&self, net: i64, now: DateTime<Utc>) -> i64 {
+        let had_time = self.had_time(now);
+        let entries = || self.children.iter().filter(|c| c.by == SentBy::Entry);
+        let coming: i64 = entries().map(|c| c.signed(c.open_qty())).sum();
+        let Some(comes_to) = self.expected().map(|n| n + coming) else {
+            return 0;
+        };
+        let side = if net == 0 { comes_to } else { net }.signum();
+        let added = entries().filter(|c| c.signed(side) > 0).map(|c| match c {
+            // The book had its time to show it: whoever closed it since.
+            c if c.terminal() && had_time => 0,
+            c if c.terminal() => c.filled,
+            c => c.qty,
+        });
+        let (added, missing) = (added.sum::<i64>(), (comes_to - net) * side);
+        missing.clamp(0, added) * side
     }
 
     /// The most of a position on `side` (1 long, -1 short) the position book
@@ -548,11 +570,13 @@ pub fn due(attempt: Option<&ExitAttempt>, net: i64, read_at: DateTime<Utc>) -> D
     if held == 0 {
         return if a.ended() { Due::Flat } else { Due::Covered };
     }
+    // Levels nobody has decided about yet stay with their order.
+    let over = a.ended() && !a.has_undecided();
     if a.caught_up(side, read_at) {
         // An order still open stays followed with the new ones.
         return Due::Send {
             quantity: held,
-            anew: a.ended(),
+            anew: over,
         };
     }
     // Each on the side the book shows; nothing on the other side.
@@ -564,7 +588,7 @@ pub fn due(attempt: Option<&ExitAttempt>, net: i64, read_at: DateTime<Utc>) -> D
         let all = left.is_none_or(|left| on_side(left) <= held);
         return Due::Send {
             quantity: held,
-            anew: a.ended() && all,
+            anew: over && all,
         };
     }
     let by_book = net + a.open(side);
@@ -597,4 +621,80 @@ pub enum ExitOutcome {
     /// this exit was being decided: nothing was sent, and the next tick
     /// decides on what is there then.
     Stale,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+    use ChildState::{Dead, Filled, Working};
+
+    fn at(secs: i64) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 28, 5, 0, 0).unwrap() + Duration::seconds(secs)
+    }
+
+    /// An order of `quantity` (sells negative), `filled` of it.
+    fn order(by: SentBy, quantity: i64, filled: i64, state: ChildState) -> ExitChild {
+        ExitChild {
+            order_id: Some("X1".into()),
+            client_tag: None,
+            action: if quantity > 0 { "BUY" } else { "SELL" }.into(),
+            qty: quantity.abs(),
+            filled,
+            state,
+            placed_at: at(0),
+            net_before: None,
+            by,
+            change_refused: false,
+            levels: None,
+        }
+    }
+
+    /// A record on `net0`, whose last order to end did at `at(0)`.
+    fn record(net0: i64, children: Vec<ExitChild>) -> ExitAttempt {
+        ExitAttempt {
+            children,
+            settled_at: Some(at(0)),
+            ..ExitAttempt::new(net0, LiveOwner::default())
+        }
+    }
+
+    /// What the page's orders added that the position book does not show: of
+    /// one that filled for half a minute, of an open one until it ends, and
+    /// never more than they were for.
+    #[test]
+    fn what_the_book_does_not_show_yet_is_known() {
+        use SentBy::{Close, Entry};
+        let bought = |filled, state| order(Entry, 65, filled, state);
+        let flat = record(0, vec![bought(65, Filled)]);
+        assert_eq!(flat.unshown(0, at(10)), 65);
+        assert_eq!(flat.unshown(65, at(10)), 0, "it shows it");
+        assert_eq!(flat.unshown(0, at(30)), 0, "closed by somebody else");
+        let open = record(0, vec![bought(0, Working)]);
+        assert_eq!(open.unshown(0, at(300)), 65, "it may still fill");
+        assert_eq!(record(0, vec![bought(0, Dead)]).unshown(0, at(1)), 0);
+        let added = record(65, vec![bought(65, Filled)]);
+        assert_eq!(added.unshown(65, at(10)), 65);
+        assert_eq!(added.unshown(130, at(10)), 0);
+        let short = record(0, vec![order(Entry, -65, 65, Filled)]);
+        assert_eq!(short.unshown(0, at(10)), -65);
+        // The book is behind a Close, not behind an order of the page.
+        let closed = record(65, vec![order(Close, -65, 65, Filled)]);
+        assert_eq!(closed.unshown(65, at(10)), 0);
+        let mut unknown = flat;
+        unknown.net0_unknown = true;
+        assert_eq!(unknown.unshown(0, at(10)), 0);
+    }
+
+    /// An order behind a refused cancel closes a position only when one was
+    /// left. From flat it opens one, and no position shown is no proof of its
+    /// end.
+    #[test]
+    fn an_order_that_opens_is_not_over_with_the_position() {
+        let mut hidden = order(SentBy::Entry, -65, 0, Working);
+        hidden.change_refused = true;
+        assert!(record(65, vec![hidden.clone()]).only_position_tells());
+        let sold = order(SentBy::Entry, -65, 65, Filled);
+        assert!(!record(65, vec![sold, hidden]).only_position_tells());
+    }
 }

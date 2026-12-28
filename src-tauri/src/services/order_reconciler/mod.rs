@@ -60,6 +60,7 @@ use tokio_util::sync::CancellationToken;
 mod held;
 mod matching;
 mod owners;
+mod seen;
 mod session;
 
 pub use held::{held_message, refused_change_message, HeldOrder, STILL_ON_ITS_WAY};
@@ -169,14 +170,16 @@ impl Corroboration {
 
     /// Whether the trade book shows a fill that could be this order: same
     /// symbol, exchange and side, not timestamped before the placement. A
-    /// row whose time cannot be read counts (never released on a guess).
-    pub fn trade_seen(&self, u: &Unconfirmed<'_>) -> bool {
+    /// row whose time cannot be read counts (never released on a guess). One
+    /// of an order that is somebody's already (`bound`) is no fill of this.
+    pub fn trade_seen(&self, u: &Unconfirmed<'_>, bound: &dyn Fn(&str) -> bool) -> bool {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
         let earliest = u
             .placed_at
             .map(|t| t - chrono::Duration::seconds(TIMESTAMP_SLACK_SECS));
         self.trades.iter().any(|t| {
-            same(&text_of(t, "symbol"), u.symbol)
+            !bound(&text_of(t, "orderid"))
+                && same(&text_of(t, "symbol"), u.symbol)
                 && same(&text_of(t, "exchange"), u.exchange)
                 && same(&text_of(t, "action"), u.action)
                 && match (earliest, book_time(t)) {
@@ -184,6 +187,11 @@ impl Corroboration {
                     _ => true,
                 }
         })
+    }
+
+    /// The orders the trades belong to.
+    fn traded_orders(&self) -> Vec<String> {
+        self.trades.iter().map(|t| text_of(t, "orderid")).collect()
     }
 
     /// The net position on this instrument (product when given, and when the
@@ -223,6 +231,8 @@ pub struct BookSnapshot {
     /// owner once per read (`owned_by`), plus those bound in this pass
     /// (`claim`).
     owned: Arc<Mutex<HashSet<String>>>,
+    /// Since when each order of the read is known (`seen`).
+    seen: seen::SeenAt,
     /// The broker reports every order's client tag (its capability).
     pub tags_reported: bool,
     /// Where the corroborating books are read from, on demand.
@@ -241,6 +251,7 @@ impl BookSnapshot {
             rows,
             read_at,
             owned: Arc::default(),
+            seen: Arc::default(),
             tags_reported: false,
             source: None,
             corroboration: Arc::new(tokio::sync::OnceCell::new()),
@@ -463,6 +474,7 @@ pub struct OrderReconciler {
     closing: CancellationToken,
     /// One pass at a time.
     pass_lock: tokio::sync::Mutex<()>,
+    first_seen: Mutex<seen::FirstSeen>,
     pub stats: ReconcileStats,
     /// Order-feed status streams a reconnect is detected on.
     feeds: Mutex<Vec<tokio::sync::watch::Receiver<crate::websocket::FeedStatus>>>,
@@ -495,6 +507,7 @@ impl OrderReconciler {
             stopped: std::sync::atomic::AtomicBool::new(false),
             closing: CancellationToken::new(),
             pass_lock: tokio::sync::Mutex::new(()),
+            first_seen: Mutex::default(),
             stats: ReconcileStats::default(),
             feeds: Mutex::new(Vec::new()),
             alert_sink: std::sync::OnceLock::new(),
@@ -648,8 +661,8 @@ impl OrderReconciler {
                             .with_source(self.gateway.clone(), mode)
                             .with_held_alert(self.held_alert())
                             .with_session(session)
-                            .owned_by(&owners)
-                            .await;
+                            .noted_in(&mut self.first_seen.lock(), mode);
+                        let book = book.owned_by(&owners).await;
                         let (unresolved, folded) = owners::fold(holders, mode, &book).await;
                         unresolved_total += unresolved;
                         folded
@@ -1753,19 +1766,41 @@ mod tests {
                 {"symbol": "NIFTY24500CE", "exchange": "NFO", "product": "MIS", "quantity": 10}
             ]}),
         );
+        let nobody = |_: &str| false;
         // A trade from before the placement is not this order's.
-        assert!(!c.trade_seen(&u(None)));
+        assert!(!c.trade_seen(&u(None), &nobody));
         assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), Some(75));
         assert_eq!(c.net("NIFTY24500CE", "NFO", None), Some(85));
         assert_eq!(c.net("BANKNIFTY", "NFO", None), Some(0));
         // A trade whose time cannot be read counts.
         let c = Corroboration::from_books(
             &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "action": "BUY",
-                              "timestamp": "10:00:03"}]}),
+                              "timestamp": "10:00:03", "orderid": "A1"}]}),
             &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "quantity": "x"}]}),
         );
-        assert!(c.trade_seen(&u(None)));
+        assert!(c.trade_seen(&u(None), &nobody));
+        // Not when it is known whose it is.
+        assert!(!c.trade_seen(&u(None), &|id: &str| id == "A1"));
         assert_eq!(c.net("NIFTY24500CE", "NFO", None), None, "unreadable");
+    }
+
+    /// Held while no book could be read, and told of again once a book has
+    /// missed it for as long as any other.
+    #[test]
+    fn an_order_held_without_a_book_is_told_of_again() {
+        let t = AbsenceTracker::new();
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        assert!(t.hold_unread("a", &u(None), at(0)));
+        assert!(!t.hold_unread("a", &u(None), at(5)));
+        assert_eq!(t.held().len(), 1);
+        for s in [600, 605, 610, 615] {
+            assert!(!t.absent("a", at(s)), "after {s} s");
+        }
+        assert!(t.absent("a", at(620)));
+        assert!(t.hold("a", "a", &u(None), at(620)), "said once more");
+        assert!(!t.hold("a", "a", &u(None), at(625)));
+        assert_eq!(t.held().len(), 1);
     }
 
     #[test]

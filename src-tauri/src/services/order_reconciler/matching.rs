@@ -259,11 +259,16 @@ struct Miss {
     reads: u32,
     /// Live: held for the trader, with its description.
     held: Option<HeldOrder>,
+    /// It was held while the order book could not be read
+    /// ([`AbsenceTracker::hold_unread`]): the first book that shows it
+    /// missing is still to be told of.
+    unread: bool,
 }
 
 impl Miss {
-    /// Hold the order for the trader. True the first time.
+    /// Hold the order for the trader. True the first time a book says so.
     fn hold(&mut self, id: &str, u: &Unconfirmed<'_>) -> bool {
+        let first = std::mem::take(&mut self.unread);
         let tag = tag_of(u.client_tag).map(str::to_string);
         if let Some(held) = &mut self.held {
             // Held before its request was answered: the tag came with the
@@ -271,7 +276,7 @@ impl Miss {
             if tag.is_some() {
                 held.client_tag = tag;
             }
-            return false;
+            return first;
         }
         self.held = Some(HeldOrder {
             owner: String::new(),
@@ -312,7 +317,12 @@ impl AbsenceTracker {
             since: now,
             reads: 0,
             held: None,
+            unread: false,
         });
+        if e.unread && e.reads == 0 {
+            // No book said anything before this one.
+            e.since = now;
+        }
         e.reads += 1;
         e.reads >= ABSENT_READS && (now - e.since).num_seconds() >= ABSENT_SPAN_SECS
     }
@@ -365,7 +375,9 @@ impl AbsenceTracker {
             let net_now = corr
                 .as_ref()
                 .and_then(|c| c.net(u.symbol, u.exchange, u.product));
-            let traded = corr.as_ref().map(|c| c.trade_seen(u));
+            let traded = corr
+                .as_ref()
+                .map(|c| c.trade_seen(u, &|oid: &str| book.owned(oid)));
             if traded == Some(false) && net_now.is_some() && net_now == u.net_before {
                 tracing::warn!(
                     "Unconfirmed {} {} {} on {}: absent for {} s, no matching trade, position as before sending; released as not placed",
@@ -395,9 +407,30 @@ impl AbsenceTracker {
             since: now,
             reads: 0,
             held: None,
+            unread: false,
         });
         (e.since, e.reads) = (now, 0);
         e.hold(id, u)
+    }
+
+    /// Hold a Live order, whose key is its trader-facing id too, for the
+    /// trader while the order book cannot be read. True the first time. No
+    /// read missed it yet, so its absence begins with the first that does,
+    /// and the trader is told again when that is confirmed.
+    pub fn hold_unread(&self, key: &str, u: &Unconfirmed<'_>, now: DateTime<Utc>) -> bool {
+        let mut m = self.misses.lock();
+        let e = m.entry(key.to_string()).or_insert(Miss {
+            since: now,
+            reads: 0,
+            held: None,
+            unread: false,
+        });
+        if e.held.is_some() {
+            return false;
+        }
+        e.hold(key, u);
+        e.unread = true;
+        true
     }
 
     /// Describe a held order (after the owner raised its alert).

@@ -634,14 +634,16 @@ pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read jus
 
 /// A stop as the page shows it, in the list and in the answer to a save: the
 /// web's fields, whether its prices are followed now (`watched`, null while
-/// that is not known yet), and when the last one came (`last_price_at`, epoch
-/// milliseconds or null).
+/// that is not known yet), when the last one came (`last_price_at`, epoch
+/// milliseconds or null), and the order that may still close its position, so
+/// that it sends nothing meanwhile (`waits_for`, null while it acts).
 fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
     let key = slkey(&s.mode, &s.symbol, &s.exchange, &s.product);
     let (watched, last_price_at) = ctx.scalping.monitor.watching(&key);
     let mut row = s.to_dict();
     row["watched"] = json!(watched);
     row["last_price_at"] = json!(last_price_at);
+    row["waits_for"] = json!(ctx.scalping.monitor.waits_for(&key));
     row
 }
 
@@ -752,6 +754,11 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         u.is_active = Some(truthy(v));
     }
     let monitor = &ctx.scalping.monitor;
+    if u.is_active != Some(false) {
+        if let Some(why) = monitor.stop_for_old_side(&u) {
+            return err(409, why);
+        }
+    }
     let trailed = || monitor.trailed(&u.mode, &u.symbol, &u.exchange, &u.product);
     match ctx.scalping.store.upsert_trailed_sl(&u, trailed) {
         Ok(row) => {

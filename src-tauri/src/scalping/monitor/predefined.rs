@@ -14,7 +14,7 @@
 //! order of the record is open the position can still turn, and back again, so
 //! the levels of all of them are kept until the last one has ended.
 
-use super::telling::{notice, subject};
+use super::telling::{notice, order_words, subject};
 use super::{
     update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor,
     SentBy, SL_UPDATE_EVENT,
@@ -234,6 +234,15 @@ impl ExitAttempt {
             let answered = c.state != ChildState::Unconfirmed;
             undecided(c) && answered && !recent(c, now) && reaches
         })
+    }
+}
+
+impl ExitAttempt {
+    /// The first of the orders that may still close all of a position on the
+    /// side of the order at `i`, so that no stop for it sends anything.
+    fn holds_a_stop_up(&self, i: usize) -> Option<&ExitChild> {
+        let side = self.children.get(i)?.signed(1);
+        self.taking(side).next().filter(|_| self.covers(side < 0))
     }
 }
 
@@ -469,19 +478,29 @@ impl RiskMonitor {
     /// The predefined stop-loss of the order at `i` is not set, for `why`:
     /// said once per order and kind.
     fn tell_not_set(&self, key: &str, (kind, i): (&str, usize), why: &str) {
-        let (has_stop, record) = {
+        let (next, record) = {
             let inner = self.inner.lock();
-            let id = inner.attempts.get(key).map(|e| e.attempt.id.clone());
-            (inner.states.contains_key(key), id.unwrap_or_default())
-        };
-        let there = if has_stop {
-            " The stop that is there stays as it is."
-        } else {
-            ""
+            let sent = inner.attempts.get(key).map(|e| &e.attempt);
+            let waits_for = sent.and_then(|a| a.holds_a_stop_up(i)).map(order_words);
+            let next = match waits_for {
+                // No stop does anything then, neither the one that is there
+                // nor one the trader sets.
+                Some(order) => format!(
+                    "No stop on this contract sends anything while {} may still close the position. Check the order book and the position book at your broker, and watch the position yourself until then.",
+                    order
+                ),
+                None => format!(
+                    "{}Check the order book and the position book at your broker. If you hold the position and its row shows no stop-loss for it in a minute, set one there yourself.",
+                    if inner.states.contains_key(key) { "The stop that is there stays as it is. " } else { "" }
+                ),
+            };
+            (next, sent.map(|a| a.id.clone()).unwrap_or_default())
         };
         let message = format!(
-            "{}: its predefined stop-loss is not set, because {}.{} Check the order book and the position book at your broker. If you hold the position and its row shows no stop-loss for it in a minute, set one there yourself.",
-            subject(key, SentBy::Entry), why, there
+            "{}: its predefined stop-loss is not set, because {}. {}",
+            subject(key, SentBy::Entry),
+            why,
+            next
         );
         let reason = format!("predefined {} {}#{}", kind, record, i);
         self.alert_once(key, &reason, message);

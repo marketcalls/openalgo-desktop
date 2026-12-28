@@ -153,7 +153,9 @@ impl OrderReconciler {
             .map_err(|_| {
                 "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.".to_string()
             })?;
-        if Corroboration::from_books(&trades, &Value::Null).trade_seen(&u) {
+        let trades = Corroboration::from_books(&trades, &Value::Null);
+        let owned = owners::owned(&self.owners(), trades.traded_orders()).await;
+        if trades.trade_seen(&u, &|oid: &str| owned.contains(oid)) {
             return Err("The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed.".into());
         }
         Ok(())

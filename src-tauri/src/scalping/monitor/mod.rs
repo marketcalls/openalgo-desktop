@@ -856,6 +856,7 @@ impl RiskMonitor {
             // The claim, written in the same hold as the check.
             for (key, gen, sl, reason) in breached {
                 alerts.extend(inner.close_unanswered(&key, &sl, now));
+                alerts.extend(inner.page_order_unanswered(&key, now));
                 alerts.extend(inner.exit_rests(&key, &sl, now));
                 alerts.extend(self.held_back(inner, &key, &sl));
                 if let Some(claim) = self.claim_breach(inner, &key, &sl, now) {

@@ -32,7 +32,7 @@ pub const CLOSE_UNDER_WAY: &str = "Your Close is already under way. Nothing was 
 const BOOK_GOOD_MS: i64 = 3_000;
 /// How long the broker's answer to a Close may take before a stop hit
 /// meanwhile tells the trader.
-const ANSWER_WAIT_MS: i64 = 5_000;
+pub(super) const ANSWER_WAIT_MS: i64 = 5_000;
 /// The longest anyone waits for the position book.
 const BOOK_WAIT: Duration = Duration::from_secs(5);
 /// How long after a position was closed the page may still show its row.
@@ -380,14 +380,20 @@ impl RiskMonitor {
     ) -> Result<Sent, NotClosed> {
         let known = self.record_of(leg).or_else(|why| refused(409, why))?;
         let (pos, read_at) = match self.position_now(leg, known.as_ref(), seen).await {
-            Ok(read) => read,
+            Ok(read) => {
+                // What the Close leaves open keeps the levels it came with.
+                self.decide_levels(leg, Some(read.0)).await;
+                read
+            }
             Err(why) => {
                 let row = self.by_the_row(leg, ask, known.as_ref(), &why)?;
                 (row, self.clock.now())
             }
         };
+        let known = self.record_since(leg, known);
+        let known = known.or_else(|why| refused(409, why))?;
         let blind = self.inner.lock().is_blind(&leg.mode);
-        let net = held(leg, known.as_ref(), pos, blind)?;
+        let net = held(leg, known.as_ref(), pos, (blind, read_at))?;
         if ask.is_some_and(|ask| (ask.action == "SELL") != (net > 0)) {
             let side = if net > 0 { "long" } else { "short" };
             return refused(409, format!(
@@ -395,7 +401,8 @@ impl RiskMonitor {
                 leg.symbol, net.abs(), side
             ));
         }
-        self.none_in_doubt(leg, known.as_ref(), net).await?;
+        self.none_in_doubt(leg, net).await?;
+        let unshown = known.as_ref().map_or(0, |a| a.unshown(net, read_at));
         let (quantity, anew) = match due(known.as_ref(), net, read_at) {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
@@ -418,9 +425,12 @@ impl RiskMonitor {
         };
         // Pressed anew: a refusal told before may be told again.
         self.inner.lock().forget_told(&leg.key(), &["refused"]);
-        let sent = self.send_exit(&sending, &parts).await;
+        let mut sent = self.send_exit(&sending, &parts).await;
         if let Some(Halt::Refused(why)) = &sent.halt {
             self.tell_late_refusal(&leg.key(), why);
+        }
+        if ask.is_none() {
+            sent.unshown = unshown.abs();
         }
         self.ask_for_a_pass();
         Ok(sent)
@@ -465,14 +475,9 @@ impl RiskMonitor {
     /// as the Close of `net`, when it is on the same side. One that adds to
     /// the position cannot, and does not hold the Close back. (Orders of
     /// earlier versions are in the store.)
-    async fn none_in_doubt(
-        &self,
-        leg: &ExitLeg,
-        known: Option<&ExitAttempt>,
-        net: i64,
-    ) -> Result<(), NotClosed> {
+    async fn none_in_doubt(&self, leg: &ExitLeg, net: i64) -> Result<(), NotClosed> {
         let the_same = |c: &ExitChild| c.by == SentBy::Entry && c.signed(net) < 0;
-        if known.is_some_and(|a| self.lost_an_answer(&leg.key(), a, the_same)) {
+        if self.lost_an_answer(leg, the_same) {
             return refused(409, repeat_refusal(&leg.symbol));
         }
         let action = if net > 0 { "SELL" } else { "BUY" };
@@ -518,16 +523,24 @@ impl RiskMonitor {
     }
 }
 
-/// The signed position to close, or that there is none.
+/// The signed position to close, or that there is none. `blind`: the order
+/// book cannot be read; `read_at`: when the position book was.
 fn held(
     leg: &ExitLeg,
     known: Option<&ExitAttempt>,
     pos: LegPosition,
-    blind: bool,
+    (blind, read_at): (bool, DateTime<Utc>),
 ) -> Result<i64, NotClosed> {
+    let unshown = || known.map_or(0, |a| a.unshown(0, read_at));
     match pos {
         LegPosition::Net(n) if n != 0 => Ok(n),
-        _ if known.is_some_and(ExitAttempt::working) => refused(409, under_way(leg, known, blind)),
+        _ if known.is_some_and(ExitAttempt::working) => {
+            refused(409, under_way(leg, known, 0, blind))
+        }
+        LegPosition::Net(_) | LegPosition::Missing if unshown() != 0 => {
+            let filled = known.is_some_and(ExitAttempt::ended);
+            refused(409, not_shown_yet(leg, unshown(), filled))
+        }
         LegPosition::Net(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
             Err(NotClosed::Flat(nothing_open(leg)))
@@ -552,6 +565,32 @@ pub(super) fn unreadable_orders(leg: &ExitLeg) -> String {
     )
 }
 
+/// What a Close is told when the position book shows nothing, and an order of
+/// the page has just opened a position of `unshown`, or, when it is not known
+/// to have `filled`, still may.
+fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
+    let order = if unshown > 0 { "Buy" } else { "Sell" };
+    let (what, next) = if filled {
+        (
+            "has just filled and the position book does not show it yet",
+            "Refresh the positions and close it again in a few seconds.",
+        )
+    } else {
+        (
+            "may not have filled yet: the position book does not show it",
+            "Look at the order book. Close the position once it is there, or cancel the order if it is still open.",
+        )
+    };
+    format!(
+        "Your {} of {} in {} {}, so nothing was sent for it. {}",
+        order,
+        unshown.abs(),
+        leg.symbol,
+        what,
+        next
+    )
+}
+
 fn nothing_open(leg: &ExitLeg) -> String {
     format!(
         "No position in {} is open any more, so nothing was sent.",
@@ -559,19 +598,27 @@ fn nothing_open(leg: &ExitLeg) -> String {
     )
 }
 
-/// What a Close is told of the orders that may still close the position;
-/// `blind`: the order book cannot be read.
-fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, blind: bool) -> String {
-    let mut open = known.iter().flat_map(|a| &a.children);
-    let hidden = open.find(|c| c.change_refused && !c.terminal());
+/// What a Close is told of the orders that may still close the position of
+/// `net` (0: none is shown); `blind`: the order book cannot be read.
+fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) -> String {
+    // Those that take from it, not one that opened it or adds to it. With no
+    // position to tell by, the exits.
+    let closes = |a: &ExitAttempt, c: &ExitChild| match net {
+        0 => c.by != SentBy::Entry || c.signed(a.side()) < 0,
+        net => c.signed(net) < 0,
+    };
+    let open: Vec<&ExitChild> = known.map_or_else(Vec::new, |a| {
+        let orders = a.children.iter();
+        orders.filter(|c| !c.terminal() && closes(a, c)).collect()
+    });
+    let hidden = open.iter().find(|c| c.change_refused);
     if let Some(id) = hidden.and_then(|c| c.order_id.as_deref()) {
         return format!(
             "Order {} for {} may still close this position: the broker refused a cancel or a change of it and shows it as rejected. Nothing was sent for this Close. Check the order at your broker. If it has ended, mark it as not placed on the Health page, then press Close again.",
             id, leg.symbol
         );
     }
-    let mut accepted = known.iter().flat_map(|a| &a.children);
-    if let Some(c) = accepted.find(|c| blind && !c.terminal()) {
+    if let Some(c) = open.first().filter(|_| blind) {
         return may_have_filled(leg, c);
     }
     format!(
@@ -584,7 +631,7 @@ fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, blind: bool) -> String 
 /// `net`.
 fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) -> String {
     if known.is_some_and(|a| a.taking(net.signum()).next().is_some()) {
-        under_way(leg, known, blind)
+        under_way(leg, known, net, blind)
     } else {
         format!(
             "The exit for {} has filled and the position book has not caught up yet. Nothing was sent for this Close. If the position is still there in half a minute, press Close again.",

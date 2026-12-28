@@ -59,6 +59,10 @@ pub struct Sent {
     pub wanted: i64,
     pub parts: Vec<Part>,
     pub halt: Option<Halt>,
+    /// What orders of the page have just added to the position, or still may,
+    /// that the position book does not show yet: it is not in `wanted`. Only
+    /// for an exit that was to close all of the position.
+    pub unshown: i64,
 }
 
 impl Sent {
@@ -108,20 +112,21 @@ impl<M: Deref<Target = RiskMonitor>> Drop for OnItsWay<M> {
 
 impl Sending<'_> {
     /// Whether the page wrote an order into the leg's record, now `there`,
-    /// after the exit was decided. `own`: the attempt the exit is sent in,
-    /// and how many orders of the page it had then.
-    fn overtaken(&self, there: Option<&ExitAttempt>, own: (&str, usize)) -> bool {
+    /// after the exit was decided, or the record is gone with an order that
+    /// was counted (the broker refused it). `own`: the attempt the exit is
+    /// sent in, and what its count of those orders was when it began.
+    fn overtaken(&self, there: Option<&ExitAttempt>, (own, pressed): (&ExitAttempt, u64)) -> bool {
         // Another session's record is over, and this one takes its place.
         let Some(there) = there.filter(|a| !a.of_another(&self.leg.owner)) else {
-            return false;
+            return !own.ended();
         };
         let known = self.known.as_ref().filter(|k| k.id == there.id);
-        let then = if there.id == own.0 {
-            own.1
+        let then = if there.id == own.id {
+            pressed
         } else {
-            known.map_or(0, ExitAttempt::page_orders)
+            known.map_or(0, |k| k.pressed)
         };
-        there.page_orders() != then
+        there.pressed != then
     }
 }
 
@@ -135,6 +140,7 @@ impl RiskMonitor {
             wanted: parts.iter().sum(),
             parts: Vec::with_capacity(parts.len()),
             halt: None,
+            unshown: 0,
         };
         if !s.claim.begin() {
             sent.halt = Some(Halt::GaveWay);
@@ -143,12 +149,12 @@ impl RiskMonitor {
         let goes_on = s.known.clone().filter(|_| !s.anew);
         let mut a = goes_on.unwrap_or_else(|| ExitAttempt::new(s.net, s.leg.owner.clone()));
         a.stop = s.stop;
-        let page_orders = a.page_orders();
+        let pressed = a.pressed;
         let action = if s.net > 0 { "SELL" } else { "BUY" };
         for (i, &quantity) in parts.iter().enumerate() {
             let rest = i + 1 < parts.len();
             let order = (action, quantity);
-            let idx = match self.remember_child(s, &mut a, page_orders, order).await {
+            let idx = match self.remember_child(s, &mut a, pressed, order).await {
                 Ok(idx) => idx,
                 Err(halt) => {
                     sent.halt = Some(halt);
@@ -206,7 +212,7 @@ impl RiskMonitor {
         &self,
         s: &Sending<'_>,
         a: &mut ExitAttempt,
-        page_orders: usize,
+        pressed: u64,
         (action, quantity): (&str, i64),
     ) -> Result<usize, Halt> {
         let pending = ExitChild {
@@ -226,7 +232,7 @@ impl RiskMonitor {
         let mut overtaken = false;
         let (now, saved) = self
             .update_attempt(s.leg, own_stop, |slot| {
-                overtaken = s.overtaken(slot.as_ref(), (&a.id, page_orders));
+                overtaken = s.overtaken(slot.as_ref(), (&*a, pressed));
                 if overtaken {
                     return;
                 }
@@ -297,10 +303,18 @@ impl RiskMonitor {
             // says nothing now, and the trader has nothing to decide.
             self.absence.forget(&akey);
         }
+        let key = leg.key();
+        if of_the_page && state != Some(ChildState::Unconfirmed) {
+            let how = match state {
+                Some(_) => "the broker has confirmed it",
+                None => "it was refused, so nothing of it is at the broker",
+            };
+            self.tell_order_over(&key, (SentBy::Entry, &akey), how);
+        }
         match state {
-            Some(_) => self.tell_answered(&leg.key()),
+            Some(_) => self.tell_answered(&key),
             None if of_the_page => {}
-            None => self.refused_after_all(&leg.key()),
+            None => self.refused_after_all(&key),
         }
         saved == Saved::Yes
     }

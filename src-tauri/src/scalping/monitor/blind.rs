@@ -5,9 +5,11 @@
 //! all of them have, and they are over once the position they were to close
 //! has been gone for as long. A row the broker leaves out proves neither.
 //! Until then the trader is told what holds the position up. An order without
-//! an answer is never settled like this.
+//! an answer is never settled like this: a Live one is put on the Health page
+//! from here, so that the trader can mark it once the order book is back.
 
-use super::telling::{named, subject, taker};
+use super::reconcile::exit_unconfirmed;
+use super::telling::{begins, late, named, notice, subject, taker};
 use super::{
     child_key, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Inner, LegPosition,
     RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
@@ -45,18 +47,18 @@ fn come_to(a: &ExitAttempt, net: i64, now: DateTime<Utc>) -> Option<ChildState> 
     if open.is_empty() || !open.iter().all(accepted) || !a.had_time(now) {
         return None;
     }
-    // On one side no other fills of them leave the same.
-    let one_side = |side: i64| open.iter().all(|c| c.signed(side) > 0);
-    let filled: i64 = open.iter().map(|c| c.signed(c.open_qty())).sum();
-    let left = a.expected().map(|n| n + filled);
-    let side = a.side();
-    if left == Some(net) && (one_side(1) || one_side(-1)) {
-        Some(ChildState::Filled)
-    } else if side != 0 && one_side(-side) && net * side <= 0 {
-        Some(ChildState::Dead)
-    } else {
-        None
+    let held = a.expected()?;
+    let coming: i64 = open.iter().map(|c| c.signed(c.open_qty())).sum();
+    // On both sides they leave the same when none of them has filled: that
+    // takes two market orders, one each way, that both rest at the broker.
+    if held + coming == net {
+        return Some(ChildState::Filled);
     }
+    // They were to close what the orders before them left, and cannot turn
+    // it. From nothing held they open a position: none shown says only that
+    // they have not filled yet.
+    let closes = open.iter().all(|c| c.signed(held.signum()) < 0) && coming.abs() <= held.abs();
+    (closes && net * held.signum() <= 0).then_some(ChildState::Dead)
 }
 
 impl Inner {
@@ -118,11 +120,18 @@ impl RiskMonitor {
         let book = book.as_ref().map(|b| &b.body);
         for (key, leg) in legs {
             let find = |b| leg_position(b, &leg.symbol, &leg.exchange, &leg.product);
-            if let Some(LegPosition::Net(net)) = book.map(find) {
+            let net = match book.map(find) {
+                Some(LegPosition::Net(net)) => Some(net),
+                _ => None,
+            };
+            if let Some(net) = net {
                 self.settle_blind(&key, &leg, net).await;
             }
             self.settle(&key, &leg, book).await;
-            self.tell_blind(&key);
+            self.tell_blind(&key, net);
+            if mode == RunMode::Live {
+                self.list_unanswered(&key, &leg);
+            }
         }
     }
 
@@ -170,11 +179,63 @@ impl RiskMonitor {
                 state
             );
         }
+        if !over.is_empty() {
+            self.tell_no_longer_held_up(key);
+        }
+    }
+
+    /// The trader was told that an order holds a Close and the stop back, and
+    /// the position book has settled it since.
+    fn tell_no_longer_held_up(&self, key: &str) {
+        let told = {
+            let mut inner = self.inner.lock();
+            let told = inner.forget_told(key, &["resting"]);
+            told && inner.troubled.remove(key)
+        };
+        if told {
+            let leg = notice(key, String::new(), false);
+            let text = format!(
+                "Scalping position in {} {}: by the position book, the orders OpenAlgo waited for are over. A Close and the stop send orders for it again.",
+                leg.symbol, leg.exchange
+            );
+            self.tell(notice(key, text, false));
+        }
+    }
+
+    /// The Live orders of a leg without an answer are on the Health page while
+    /// the order book cannot be read, too. Once a book that can be read has
+    /// missed one for long enough the trader is asked about it there.
+    fn list_unanswered(&self, key: &str, leg: &ExitLeg) {
+        let now = self.clock.now();
+        let waiting: Vec<(String, ExitChild)> = {
+            let inner = self.inner.lock();
+            let sent = inner.attempts.get(key).map(|e| &e.attempt);
+            let each = sent.into_iter().flat_map(|a| {
+                let orders = a.children.iter().enumerate();
+                orders.map(move |(i, c)| (child_key(key, &a.id, i), c))
+            });
+            let lost = |c: &ExitChild| c.state == ChildState::Unconfirmed && late(c, now);
+            each.filter(|(_, c)| lost(c))
+                .map(|(akey, c)| (akey, c.clone()))
+                .collect()
+        };
+        for (akey, c) in waiting {
+            let u = exit_unconfirmed(leg, &c);
+            if self.absence.hold_unread(&akey, &u, now) {
+                let message = format!(
+                    "{} {}: the broker did not confirm the {} {} {} on {}, and its order book cannot be read, so OpenAlgo does not know whether it was placed. It is not sent again. Check it in your broker's app. Once the order book can be read again, OpenAlgo looks for the order there, and you can mark it as not placed here if it is not in it.",
+                    begins(c.by), leg.symbol, c.action, c.qty, leg.symbol, leg.exchange
+                );
+                self.absence.describe(&akey, &message);
+            }
+        }
     }
 
     /// The trader is told, once per order, of one that holds a Close and the
-    /// stop back because the order book has not been read for a while.
-    fn tell_blind(&self, key: &str) {
+    /// stop back because the order book has not been read for a while. `net`:
+    /// the position the position book shows, which says better than the
+    /// orders which of them may close it.
+    fn tell_blind(&self, key: &str, net: Option<i64>) {
         let now = self.clock.now();
         let alert = {
             let inner = self.inner.lock();
@@ -189,7 +250,9 @@ impl RiskMonitor {
             let holds_up = |c: &&ExitChild| {
                 c.state == ChildState::Working && !c.change_refused && lasted(c.placed_at, now)
             };
-            let resting = || e.attempt.taking(e.attempt.side()).filter(holds_up);
+            let shown = net.map(i64::signum).filter(|side| *side != 0);
+            let side = shown.unwrap_or_else(|| inner.held_side(key, &e.attempt));
+            let resting = || e.attempt.taking(side).filter(holds_up);
             let Some(first) = resting().next() else {
                 return;
             };
@@ -284,15 +347,33 @@ mod tests {
         assert_eq!(come_to(&entry, 0, at(60)), None, "it may still open one");
     }
 
-    /// Orders on both sides can leave the same in several ways; one without
-    /// an answer may not be at the broker at all.
+    /// Out and in again: the book shows what both leave. One without an answer
+    /// may not be at the broker at all.
     #[test]
-    fn orders_on_both_sides_or_without_an_answer_stay() {
-        use ChildState::{Unconfirmed, Working};
-        let both = vec![order("BUY", 65, Working), order("SELL", 65, Working)];
-        assert_eq!(come_to(&sent(65, both), 65, at(60)), None);
+    fn orders_on_both_sides_are_settled_and_one_without_an_answer_is_not() {
+        use ChildState::{Filled, Unconfirmed, Working};
+        let both = vec![order("SELL", 65, Working), order("BUY", 65, Working)];
+        let both = sent(65, both);
+        assert_eq!(come_to(&both, 65, at(60)), Some(Filled));
+        assert_eq!(come_to(&both, 65, at(29)), None);
+        assert_eq!(come_to(&both, 0, at(60)), None, "one of them may be open");
         let lost = sent(65, vec![order("SELL", 65, Unconfirmed)]);
         assert_eq!(come_to(&lost, 0, at(60)), None);
+    }
+
+    /// Orders are over with their position only when they were to close it:
+    /// not when nothing was held, and not when they can turn it.
+    #[test]
+    fn an_order_that_opens_or_turns_a_position_is_not_over_at_zero() {
+        use ChildState::{Filled, Working};
+        let mut sold = order("SELL", 65, Filled);
+        sold.filled = 65;
+        let opens = sent(65, vec![sold, order("SELL", 65, Working)]);
+        assert_eq!(come_to(&opens, 0, at(60)), None);
+        assert_eq!(come_to(&opens, -65, at(60)), Some(Filled));
+        let turns = sent(65, vec![order("SELL", 130, Working)]);
+        assert_eq!(come_to(&turns, 0, at(60)), None);
+        assert_eq!(come_to(&turns, -65, at(60)), Some(Filled));
     }
 
     /// The position before the orders is not known: what they left is not

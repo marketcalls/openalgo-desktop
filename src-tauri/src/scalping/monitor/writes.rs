@@ -9,7 +9,7 @@
 //! and what is left when the monitor stops is written then (`save_trails`).
 
 use super::{
-    slkey, update_payload, ExitAttempt, Gen, LegExit, RiskMonitor, PERSIST_THROTTLE_MS,
+    slkey, update_payload, ExitAttempt, ExitChild, Gen, LegExit, RiskMonitor, PERSIST_THROTTLE_MS,
     SL_UPDATE_EVENT,
 };
 use crate::scalping::store::{ExitLeg, SlState, Store};
@@ -125,7 +125,11 @@ impl RiskMonitor {
                 }
                 (slot, before)
             };
-            let saved = match (&slot, before) {
+            let over = before.filter(|b| slot.as_ref().is_none_or(|a| a.id != b.id));
+            if let Some(over) = &over {
+                self.keep_numbers(leg, over.children.clone()).await;
+            }
+            let saved = match (&slot, over) {
                 (Some(a), _) => self.persist_attempt(leg, stop, a).await,
                 (None, Some(over)) => self.end_attempt(leg, &over).await,
                 (None, None) => Saved::Yes,
@@ -138,6 +142,18 @@ impl RiskMonitor {
             self.inner.lock().prune(now);
         }
         (slot, saved)
+    }
+
+    /// The record with these orders goes: their numbers stay, so that none of
+    /// them is taken for a later order whose answer was lost
+    /// (`unconfirmed::keep_ended`).
+    pub(super) async fn keep_numbers(&self, leg: &ExitLeg, mut orders: Vec<ExitChild>) {
+        orders.retain(|c| c.order_id.is_some());
+        if !orders.is_empty() {
+            let (leg, now) = (leg.clone(), self.clock.now());
+            self.write_row(move |s| s.keep_ended(&leg, &orders, now))
+                .await;
+        }
     }
 
     /// The attempt `over` is over: gone from the row, then from memory in the

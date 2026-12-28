@@ -6,6 +6,10 @@
 //! come. However they fall: no stop and no Close sells more than is held and
 //! not already being sold, the stop is on the side that is held at the end,
 //! and it closes exactly that.
+//!
+//! The same with trouble on top: answers that are lost, spells without an
+//! order book or without a position book, restarts, and stops saved by hand on
+//! a row that may be behind.
 
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
@@ -16,6 +20,11 @@ use std::collections::VecDeque;
 /// hand, `SCALPING_SEQUENCES=401-4000` plays those instead.
 const SEQUENCES: std::ops::RangeInclusive<u64> = 1..=400;
 const IN_ONE_RUN: u64 = 40;
+/// The longest the position book is behind while the order book cannot be
+/// read: five seconds a pass, and it has 30 to catch up.
+const BEHIND_IN_THE_DARK: u64 = 4;
+/// Passes until the last order must be settled, once nothing more happens.
+const PASSES_AT_MOST: usize = 40;
 /// Seconds between two passes of the order reconciler.
 const PASS_SECS: i64 = 2;
 /// One lot: what the broker fills at a time.
@@ -50,6 +59,8 @@ struct Working {
     /// Passes until something becomes of it, and what it fills then.
     wait: u64,
     fills: i64,
+    /// When the broker took it.
+    at: chrono::DateTime<chrono::Utc>,
 }
 
 impl Working {
@@ -70,6 +81,36 @@ impl Working {
     }
 }
 
+/// What else goes wrong in a sequence.
+#[derive(Debug, Default)]
+struct Trouble {
+    /// Passes for which the order book, and the position book, cannot be read.
+    dark: std::ops::Range<u64>,
+    unread: std::ops::Range<u64>,
+    /// Answers are lost on their way.
+    lost: bool,
+    /// OpenAlgo is started again now and then, and the trader saves stops.
+    unrest: bool,
+}
+
+impl Trouble {
+    /// One of the four, or all of them.
+    fn thrown(dice: &mut Dice) -> Self {
+        let kind = dice.of(5);
+        let has = |one: u64| kind == one || kind == 4;
+        let mut spell = |long: u64, has: bool| {
+            let from = dice.of(6);
+            from..from + if has { dice.of(long) } else { 0 }
+        };
+        Self {
+            dark: spell(40, has(0)),
+            unread: spell(8, has(1)),
+            lost: has(2),
+            unrest: has(3),
+        }
+    }
+}
+
 /// The broker, with one contract in it.
 struct Broker {
     m: M,
@@ -85,6 +126,7 @@ struct Broker {
     orders: Vec<Working>,
     /// Which exits are refused at once, by their number.
     refused: Vec<bool>,
+    trouble: Trouble,
     exits: usize,
     story: Vec<String>,
     wrong: Vec<String>,
@@ -100,7 +142,7 @@ fn action(buys: bool) -> &'static str {
 
 impl Broker {
     /// `held` with its stop 5 points away, set a while ago.
-    async fn with(m: M, seed: u64) -> Self {
+    async fn with(m: M, seed: u64, troubled: bool) -> Self {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let held = dice.pick(&[0, 0, 65, 65, 130, -65]);
         *m.gw.net.lock() = held;
@@ -117,10 +159,23 @@ impl Broker {
         m.mon.sync().await;
         m.clock.advance(chrono::Duration::seconds(60));
         m.alerts.lock().clear();
-        let refused: Vec<bool> = (0..8).map(|_| dice.of(6) == 0).collect();
-        let answers = refused.iter().map(|r| r.then_some("No margin"));
+        let thrown: Vec<u64> = (0..8).map(|_| dice.of(6)).collect();
+        let refused = thrown.iter().map(|d| *d == 0).collect();
+        let mut behind = dice.pick(&[0, 1, 3, 8]);
+        let trouble = if troubled {
+            Trouble::thrown(&mut dice)
+        } else {
+            Trouble::default()
+        };
+        if !trouble.dark.is_empty() {
+            behind = behind.min(BEHIND_IN_THE_DARK);
+        }
+        let answers = thrown.iter().map(|d| match d {
+            0 => Some("No margin"),
+            1 if trouble.lost => Some(UNCERTAIN),
+            _ => None,
+        });
         *m.gw.script.lock() = answers.collect();
-        let behind = dice.pick(&[0, 1, 3, 8]);
         Self {
             m,
             dice,
@@ -132,7 +187,8 @@ impl Broker {
             orders: Vec::new(),
             refused,
             exits: 0,
-            story: vec![format!("held {held}, book {behind} behind")],
+            story: vec![format!("held {held}, book {behind} behind, {trouble:?}")],
+            trouble,
             wrong: Vec::new(),
         }
     }
@@ -157,6 +213,7 @@ impl Broker {
             status: "open",
             wait,
             fills,
+            at: self.m.clock.now(),
         });
     }
 
@@ -206,9 +263,20 @@ impl Broker {
                 placing.answered(Answer::Refused).await;
             }
             Ok(placing) => {
+                let lost = self.trouble.lost && self.dice.of(4) == 0;
+                if lost && self.dice.of(2) == 0 {
+                    self.story.push(format!("{what} lost on its way"));
+                    return placing.answered(Answer::Unconfirmed(None)).await;
+                }
                 let id = format!("E{}", self.orders.len() + 1);
                 self.takes(id.clone(), buys, quantity);
-                placing.answered(Answer::Accepted(Some(&id))).await;
+                let answer = if lost {
+                    self.story.push(format!("{id}: the answer is lost"));
+                    Answer::Unconfirmed(None)
+                } else {
+                    Answer::Accepted(Some(&id))
+                };
+                placing.answered(answer).await;
             }
         }
         self.m.mon.sync().await;
@@ -247,12 +315,46 @@ impl Broker {
         self.m.price_after(0, 100.0).await;
     }
 
+    /// OpenAlgo is started again, or the trader saves a stop on the row as the
+    /// position book shows it.
+    async fn unrest(&mut self) {
+        if self.dice.of(12) == 0 {
+            self.story.push("a restart".into());
+            self.m.mon.stop().await;
+            self.m.mon.sync().await;
+        }
+        let row = *self.m.gw.net.lock();
+        if self.dice.of(12) == 0 && row != 0 {
+            let stop = SlUpsert {
+                side: Some(action(row > 0).into()),
+                initial_sl: Some(if row > 0 { 96.0 } else { 104.0 }),
+                quantity: Some(row.abs()),
+                ..leg("live")
+            };
+            // As the route does.
+            let refused = self.m.mon.stop_for_old_side(&stop);
+            self.story
+                .push(format!("a stop by hand on {row}, {refused:?}"));
+            if refused.is_none() {
+                self.m.store.upsert_sl(&stop).unwrap();
+                self.m.mon.sync().await;
+            }
+        }
+    }
+
     /// The orders move on, and the order reconciler reads the books, before
     /// or after the position book has moved on too.
     async fn pass(&mut self, secs: i64) {
-        self.m.clock.advance(chrono::Duration::seconds(secs));
         self.passes += 1;
+        // The reconciler itself reads every five seconds.
+        let secs = if self.is_dark() { secs.max(5) } else { secs };
+        self.m.clock.advance(chrono::Duration::seconds(secs));
         self.fill();
+        let gone = self.trouble.unread.contains(&self.passes);
+        *self.m.gw.unread.lock() = gone.then_some("Too many requests");
+        if self.trouble.unrest {
+            self.unrest().await;
+        }
         let ahead = self.dice.of(2) == 0;
         if ahead {
             self.catch_up().await;
@@ -318,27 +420,80 @@ impl Broker {
         }
     }
 
+    fn is_dark(&self) -> bool {
+        self.trouble.dark.contains(&self.passes)
+    }
+
     async fn reconcile(&mut self) {
+        if self.is_dark() {
+            self.story.push("no order book".into());
+            self.m.mon.order_book_unread(RunMode::Live).await;
+            self.m.mon.sync().await;
+            return;
+        }
         let row = |o: &Working| {
             let mut row = order_row(&o.id, action(o.buys), o.quantity, o.status);
             row["filled_quantity"] = json!(o.filled);
+            let ist = o.at + chrono::Duration::minutes(330);
+            row["timestamp"] = json!(ist.format("%Y-%m-%d %H:%M:%S").to_string());
             row
         };
         let rows = self.orders.iter().map(row).collect();
-        self.m.order_book(rows).await;
+        let read = book(rows, self.m.clock.now());
+        // What the other owner of scalping orders answers from the database.
+        self.ended_orders().iter().for_each(|id| read.claim(id));
+        self.m.mon.reconcile_book(RunMode::Live, &read).await;
         self.m.mon.sync().await;
+    }
+
+    /// The numbers kept of orders whose record is over.
+    fn ended_orders(&self) -> Vec<String> {
+        let conn = self.m.db.conn().unwrap();
+        let kept = "SELECT orderid FROM scalping_unconfirmed WHERE orderid IS NOT NULL";
+        let mut st = conn.prepare(kept).unwrap();
+        let ids = st.query_map([], |r| r.get(0)).unwrap();
+        ids.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// The trader looks for the orders they are asked about. None of them is
+    /// at the broker, and they say so.
+    async fn mark_the_missing(&mut self) {
+        for held in self.m.mon.held_orders() {
+            if held.message.contains("did not find it") {
+                self.story.push("marked as not placed".into());
+                self.m.mon.confirm_not_placed(&held.id).await.unwrap();
+            }
+        }
     }
 
     /// Until every order has ended, the position book shows what is held, and
     /// it has had its time.
     async fn settle(&mut self) {
+        self.trouble = Trouble::default();
         let open = |b: &Self| b.orders.iter().any(|o| o.status == "open");
         while open(self) || !self.shown.is_empty() {
             self.pass(PASS_SECS).await;
         }
-        for _ in 0..4 {
+        // Longer when an order is missing: it is asked about first.
+        let mut quiet = 0;
+        for _ in 0..PASSES_AT_MOST {
             self.pass(16).await;
+            let missing = self.is_missing_one();
+            self.mark_the_missing().await;
+            quiet = if missing { 0 } else { quiet + 1 };
+            if quiet == 4 {
+                return;
+            }
         }
+        let held = self.m.mon.held_orders();
+        self.wrong.push(format!("an order stays open: {held:?}"));
+    }
+
+    /// Some order of the leg has no definite answer.
+    fn is_missing_one(&self) -> bool {
+        let sent = self.m.mon.exit_attempt("live", OPT, "NFO", "MIS");
+        let mut orders = sent.into_iter().flat_map(|a| a.children);
+        orders.any(|c| c.state == ChildState::Unconfirmed)
     }
 
     /// The stop is on the side of what is held, and there is none on nothing.
@@ -409,18 +564,19 @@ fn sequences() -> std::ops::RangeInclusive<u64> {
     from.parse().unwrap()..=to.parse().unwrap()
 }
 
-#[tokio::test]
-async fn three_orders_in_any_order_end_with_the_right_stop() {
+/// Every sequence, and what was wrong in the first that were.
+async fn play_all(troubled: bool) {
     let mut wrong = Vec::new();
     let mut m = monitor();
     for seed in sequences() {
-        let mut b = Broker::with(m, seed).await;
+        let mut b = Broker::with(m, seed, troubled).await;
         b.plays().await;
         let failed = !b.wrong.is_empty();
         if failed {
             wrong.push(format!("{seed}: {:#?} after {:#?}", b.wrong, b.story));
         }
-        m = if failed || seed % IN_ONE_RUN == 0 {
+        // One run's orders of a minute ago are none of the next one's.
+        m = if failed || troubled || seed % IN_ONE_RUN == 0 {
             monitor()
         } else {
             b.m
@@ -428,6 +584,16 @@ async fn three_orders_in_any_order_end_with_the_right_stop() {
     }
     let first: Vec<_> = wrong.iter().take(5).collect();
     assert!(wrong.is_empty(), "{} wrong, {first:#?}", wrong.len());
+}
+
+#[tokio::test]
+async fn three_orders_in_any_order_end_with_the_right_stop() {
+    play_all(false).await;
+}
+
+#[tokio::test]
+async fn three_orders_with_trouble_on_top_end_with_the_right_stop() {
+    play_all(true).await;
 }
 
 /// Bought more and sold as much again: the book, still from before both,

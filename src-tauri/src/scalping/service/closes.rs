@@ -193,6 +193,12 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
             )),
         };
     }
+    if sent.unshown > 0 {
+        return err(409, format!(
+            "{}: {} was sent. {} more from your last order is not in the position book yet, so it was not closed. Refresh the positions and close it again in a few seconds.",
+            leg.symbol, sent.quantity(), sent.unshown
+        ));
+    }
     let mut body = match sent.parts.as_slice() {
         [one] => json!({"status": "success", "orderid": one.order_id}),
         parts => {

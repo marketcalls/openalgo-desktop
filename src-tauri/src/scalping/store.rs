@@ -14,6 +14,7 @@
 
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
+use crate::scalping::monitor::ExitChild;
 use crate::services::live_owner::LiveOwner;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -554,6 +555,16 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The record of a leg with these orders goes; their numbers stay.
+    pub(super) fn keep_ended(
+        &self,
+        leg: &ExitLeg,
+        orders: &[ExitChild],
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        super::unconfirmed::keep_ended(&self.db, leg, orders, now)
     }
 
     /// Whether an order of the page on this leg, on the side `action`, has no

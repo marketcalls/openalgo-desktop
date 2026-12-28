@@ -57,6 +57,25 @@ impl RiskMonitor {
         }
     }
 
+    /// The leg's record once the position book was read, for an exit that
+    /// holds the leg and found `before`: with the orders the page has placed
+    /// meanwhile, and without one the broker has refused. Another record means
+    /// that `before` is over: its fills still count, the book may be older
+    /// than they are, and sending finds that it was overtaken.
+    pub(super) fn record_since(
+        &self,
+        leg: &ExitLeg,
+        before: Option<ExitAttempt>,
+    ) -> Result<Option<ExitAttempt>, String> {
+        let now = self.record_of(leg)?;
+        Ok(match (before, now) {
+            (Some(b), Some(n)) if b.id == n.id => Some(n),
+            // Its only order was refused.
+            (Some(b), None) if !b.ended() => None,
+            (before, _) => before,
+        })
+    }
+
     /// Reads the exit attempts back from the rows this monitor does not hold
     /// one for: the one in memory is newer while it runs.
     pub(super) fn restore_attempts(&self, inner: &mut Inner, rows: &[SlState]) -> Restored {

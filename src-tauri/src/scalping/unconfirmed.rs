@@ -23,7 +23,13 @@
 //!
 //! The rows live in `scalping_unconfirmed`, so all of this holds across a
 //! restart.
+//!
+//! The table also keeps, for the trading day, the numbers of the orders whose
+//! leg's record is over ([`keep_ended`], status `ended`). Where the order book
+//! shows no tag of ours, an order of a minute ago would else be taken for a
+//! later one of the same contract, side and size whose answer was lost.
 
+use super::monitor::{session_start, ExitChild, SentBy};
 use super::store::{ExitLeg, MODE_ANALYZE, MODE_LIVE};
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
@@ -130,6 +136,50 @@ pub(super) fn open_for(db: &SqliteDb, leg: &ExitLeg, action: Option<&str>) -> Re
         )
         .optional()?
         .is_some())
+}
+
+/// Keeps the numbers of `orders` of `leg`, whose record is over: they are
+/// owned ([`ScalpingOrders`]) for the rest of the trading day, as long as the
+/// order book shows them. Those of an earlier day go.
+pub(super) fn keep_ended(
+    db: &SqliteDb,
+    leg: &ExitLeg,
+    orders: &[ExitChild],
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let conn = db.conn()?;
+    let tx = crate::db::sqlite::write_transaction(&conn)?;
+    tx.execute(
+        "DELETE FROM scalping_unconfirmed WHERE status = 'ended' AND settled_at < ?1",
+        params![session_start(now).to_rfc3339()],
+    )?;
+    for c in orders {
+        let kind = if c.by == SentBy::Entry {
+            "entry"
+        } else {
+            "exit"
+        };
+        tx.execute(
+            "INSERT INTO scalping_unconfirmed (mode, kind, symbol, exchange, product, action,
+                quantity, client_tag, status, orderid, placed_at, settled_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'ended', ?9, ?10, ?11)",
+            params![
+                leg.mode,
+                kind,
+                leg.symbol,
+                leg.exchange,
+                leg.product,
+                c.action,
+                c.qty,
+                c.client_tag,
+                c.order_id,
+                c.placed_at.to_rfc3339(),
+                now.to_rfc3339()
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn pending_from_row(r: &rusqlite::Row) -> rusqlite::Result<Pending> {
@@ -255,15 +305,15 @@ impl OrderOwner for ScalpingOrders {
             return HashSet::new();
         };
         let read = ctx.sqlite.conn().and_then(|c| {
-            let mut st =
-                c.prepare_cached("SELECT 1 FROM scalping_unconfirmed WHERE orderid = ?1 LIMIT 1")?;
-            let mut owned = HashSet::new();
-            for id in order_ids {
-                if st.exists(params![id])? {
-                    owned.insert(id.clone());
-                }
-            }
-            Ok(owned)
+            // One read of the table, not one per order of the book.
+            let mut st = c.prepare_cached(
+                "SELECT orderid FROM scalping_unconfirmed WHERE orderid IS NOT NULL",
+            )?;
+            let known = st
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<HashSet<_>>>()?;
+            let ours = order_ids.iter().filter(|id| known.contains(*id));
+            Ok(ours.cloned().collect())
         });
         // Unknown: every one counts as owned, so no other owner binds it.
         read.unwrap_or_else(|e| {

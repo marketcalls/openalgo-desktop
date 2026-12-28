@@ -10,7 +10,7 @@
 //! book asked first, and the order waits for it, but not long: an answer that
 //! comes after the order may show its own fill already.
 
-use super::exits::protects_short;
+use super::exits::protected_side;
 use super::predefined::Levels;
 use super::sending::{never_sent, OnItsWay};
 use super::writes::Saved;
@@ -147,6 +147,7 @@ impl RiskMonitor {
                         a.stop = Some(gen);
                     }
                     a.children.push(child);
+                    a.pressed += 1;
                 }
             })
             .await;
@@ -179,10 +180,8 @@ impl RiskMonitor {
         let inner = self.inner.lock();
         let same = |held: &&super::LegExit| held.leg.owner.refusal(Some(&leg.owner)).is_none();
         let held = inner.attempts.get(&key).filter(same);
-        let stop = inner.states.get(&key).map(|l| {
-            let protects = if protects_short(&l.sl) { -1 } else { 1 };
-            (l.gen, protects)
-        });
+        let stop = inner.states.get(&key);
+        let stop = stop.map(|l| (l.gen, protected_side(&l.sl)));
         (held.map_or(leg, |h| &h.leg).clone(), stop)
     }
 
@@ -198,27 +197,31 @@ impl RiskMonitor {
         if self.inner.lock().broken.contains(&key) {
             return not_sent(409, super::closing::unreadable_orders(leg));
         }
-        let known = self.record_of(leg).or_else(|why| not_sent(409, why))?;
-        let the_traders = |c: &ExitChild| c.by != SentBy::Stop;
-        if known.is_some_and(|a| self.lost_an_answer(&key, &a, the_traders)) {
+        self.record_of(leg).or_else(|why| not_sent(409, why))?;
+        if self.lost_an_answer(leg, |c| c.by != SentBy::Stop) {
             return not_sent(409, repeat_refusal(&leg.symbol));
         }
         Ok(())
     }
 
-    /// Some order of `a` that `counts` was sent, and its answer is not on
-    /// its way any more.
+    /// Some order of the leg that `counts` was sent, and its answer is not on
+    /// its way any more: as the record is now, not as somebody read it before
+    /// that answer came.
     pub(super) fn lost_an_answer(
         &self,
-        key: &str,
-        a: &ExitAttempt,
+        leg: &ExitLeg,
         counts: impl Fn(&ExitChild) -> bool,
     ) -> bool {
+        let key = leg.key();
         let inner = self.inner.lock();
-        let mut orders = a.children.iter().enumerate();
-        orders.any(|(i, c)| {
-            let open = c.state == ChildState::Unconfirmed && counts(c);
-            open && !inner.on_their_way.contains(&child_key(key, &a.id, i))
+        let own = |a: &&ExitAttempt| !a.of_another(&leg.owner);
+        let sent = inner.attempts.get(&key).map(|e| &e.attempt).filter(own);
+        sent.is_some_and(|a| {
+            let mut orders = a.children.iter().enumerate();
+            orders.any(|(i, c)| {
+                let open = c.state == ChildState::Unconfirmed && counts(c);
+                open && !inner.on_their_way.contains(&child_key(&key, &a.id, i))
+            })
         })
     }
 

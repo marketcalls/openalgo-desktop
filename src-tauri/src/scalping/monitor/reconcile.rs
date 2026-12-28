@@ -121,7 +121,7 @@ impl RiskMonitor {
             let how = match child.state {
                 ChildState::Filled => "has filled",
                 ChildState::Dead => "was cancelled or rejected",
-                _ => "is in the order book again",
+                _ => "is in the order book",
             };
             let how = format!("order {} {}", b.order_id, how);
             self.tell_order_over(p.key, (child.by, akey), &how);
@@ -200,7 +200,11 @@ impl RiskMonitor {
         let mut f = Followed::default();
         live.insert(akey.to_string());
         let u = exit_unconfirmed(p.leg, child);
-        let taken = |id: &str| p.book.owned(id) || self.is_an_exit(id);
+        // Its time is noted before it is sent, so an order read earlier is
+        // another one.
+        let sent_at = child.placed_at;
+        let taken =
+            |id: &str| p.book.owned(id) || p.book.seen_before(id, sent_at) || self.is_an_exit(id);
         let found = match p.book.find(&u, &taken) {
             // Each of them has filled, so it makes no difference which one
             // this is.
@@ -236,6 +240,7 @@ impl RiskMonitor {
                             p.leg.symbol
                         );
                         child.state = ChildState::Dead;
+                        self.tell_order_over(p.key, (child.by, akey), "it was not placed");
                         f.changed = true;
                     }
                     Absence::Wait => f.unresolved += 1,
@@ -744,7 +749,7 @@ fn shown(a: &ExitAttempt, book: &BookSnapshot) -> bool {
 
 /// An order as the reconciler looks it up: all of them are MARKET orders on
 /// the leg's symbol, exchange and product.
-fn exit_unconfirmed<'a>(leg: &'a ExitLeg, child: &'a ExitChild) -> Unconfirmed<'a> {
+pub(super) fn exit_unconfirmed<'a>(leg: &'a ExitLeg, child: &'a ExitChild) -> Unconfirmed<'a> {
     Unconfirmed {
         symbol: &leg.symbol,
         exchange: &leg.exchange,

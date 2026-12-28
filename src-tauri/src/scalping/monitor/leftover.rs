@@ -21,7 +21,7 @@
 //! It does not judge a stop of another account by this session's book
 //! (LOG-07).
 
-use super::exits::{protects_short, Cleared};
+use super::exits::{protected_side, protects_short, Cleared};
 use super::placing::{not_sent, NewOrder, NotSent};
 use super::{
     leg_position, leg_risk, ExitAttempt, Gen, Inner, LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS,
@@ -66,7 +66,7 @@ impl Inner {
     /// look away.
     fn old_stop(&self, key: &str, now: DateTime<Utc>) -> Option<OldStop> {
         let leg = self.states.get(key)?;
-        let side = if protects_short(&leg.sl) { -1 } else { 1 };
+        let side = protected_side(&leg.sl);
         let sent = self.attempts.get(key).map(|e| &e.attempt);
         let closed = self.closed_by_exit(key, leg.gen);
         let takes = |a: &ExitAttempt| a.takes(side) && !(a.ended() && a.had_time(now));
