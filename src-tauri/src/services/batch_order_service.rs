@@ -41,6 +41,10 @@ pub const BASKET_BATCH_PAUSE: Duration = Duration::from_secs(1);
 pub const SPLIT_PAUSE: Duration = Duration::from_millis(100);
 /// A split chunk not sent because an earlier one has no definite answer.
 pub const SPLIT_HELD: &str = "Not sent: an earlier order of this split has no definite answer from the broker and may have been placed. Check the order book before sending the rest.";
+/// Marks, in the event of a split, an order without a clear answer from the
+/// broker (web `unclear`): it may have been placed. Alerts read it
+/// (`channels::formatting::split`); the reply of `splitorder` never has it.
+pub const UNCLEAR: &str = "unclear";
 
 /// The rows of a split sent chunk by chunk, one row per chunk. A chunk whose
 /// answer was lost, came with a server error (5xx), or says nothing about the
@@ -55,6 +59,8 @@ pub(crate) struct SplitRows {
     pub(crate) results: Vec<Value>,
     /// The chunks with no definite answer, for `uncertain_legs`.
     pub(crate) uncertain: Vec<String>,
+    /// Their places in `results`.
+    unclear: Vec<usize>,
     /// The client tag such a chunk was sent with.
     client_tag: Option<String>,
 }
@@ -66,6 +72,7 @@ impl SplitRows {
             holding: false,
             results: Vec::with_capacity(chunks),
             uncertain: Vec::new(),
+            unclear: Vec::new(),
             client_tag: None,
         }
     }
@@ -104,6 +111,7 @@ impl SplitRows {
         {
             self.uncertain
                 .push(format!("order {} of {} ({})", order_num, self.chunks, qty));
+            self.unclear.push(self.results.len());
             self.client_tag.clone_from(client_tag);
             self.holding |= !stated_error;
         }
@@ -367,10 +375,18 @@ fn basket_event(mode: Mode, request: Value, reply: &Reply, strategy: &str, total
     }
 }
 
-fn split_event(mode: Mode, request: Value, reply: &Reply, req: &Value) -> Event {
+/// The event of a split; `unclear` are the rows of the reply without a clear
+/// answer from the broker.
+fn split_event(mode: Mode, request: Value, reply: &Reply, req: &Value, unclear: &[usize]) -> Event {
     let total = reply.body["results"].as_array().map(Vec::len).unwrap_or(0) as i64;
+    let mut meta = meta(mode, "splitorder", request, &reply.body);
+    for n in unclear {
+        if let Some(row) = meta.response_data["results"].get_mut(*n) {
+            row[UNCLEAR] = json!(true);
+        }
+    }
     Event::SplitCompleted {
-        meta: meta(mode, "splitorder", request, &reply.body),
+        meta,
         symbol: Some(s(req, "symbol")),
         action: Some(s(req, "action").to_ascii_uppercase()),
         exchange: Some(s(req, "exchange")),
@@ -465,6 +481,7 @@ async fn split_to_sandbox(
             analyzer_request(req, "splitorder"),
             &reply,
             req,
+            &[],
         ),
     );
     reply
@@ -497,7 +514,11 @@ async fn split_to_broker(
         "status": "success", "total_quantity": total, "split_size": size, "results": rows.results,
     }));
     reply.placement = rows.placement();
-    publish(ctx, split_event(Mode::Live, safe_request(req), &reply, req));
+    let request = safe_request(req);
+    publish(
+        ctx,
+        split_event(Mode::Live, request, &reply, req, &rows.unclear),
+    );
     reply
 }
 

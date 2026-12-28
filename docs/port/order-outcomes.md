@@ -125,7 +125,10 @@ of IIFL Capital without an order number, and after Angel One's rate limit (429,
 or 403 "exceeding access rate"), which is a refusal now. A Close on the scalping
 page stops after either, as the trader decides about the rest; a stop goes on
 with it, as each order is in the position's record
-(`scalping::monitor::sending`). The legs of a
+(`scalping::monitor::sending`). The event of a `splitorder` marks such a
+chunk (`batch_order_service::UNCLEAR`, as on the web; the reply does not have
+the mark), and its alert says that the order may have been placed instead of
+"All orders rejected". The legs of a
 multi-leg options order are independent orders, like a basket's: a lost leg
 holds back nothing, and the reply names it (PROD-TR-02). This is the web's
 behaviour and the maintainer's decision (2026-10-23): the desktop keeps

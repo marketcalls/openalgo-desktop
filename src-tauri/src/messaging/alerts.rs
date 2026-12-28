@@ -6,6 +6,7 @@
 //! Slack and Discord moved to the shared one (`channels::formatting`). Which
 //! events alert, and to which channels, is `channels`.
 
+use super::channels::formatting::split;
 use super::format::{get_str, py_str, truthy};
 use crate::events::{Mode, OrderMeta};
 use crate::state::AppState;
@@ -207,7 +208,6 @@ fn basket_order_lines(c: &Details<'_>, d: &mut Vec<String>) {
 fn split_order_lines(c: &Details<'_>, d: &mut Vec<String>) {
     let rs = results(c.response);
     let good = rs.iter().filter(|r| status_is_success(r)).count();
-    let failed = rs.len() - good;
     d.push(format!(
         "Symbol: {}",
         c.code(get_str(c.order_data, "symbol", "N/A"))
@@ -222,17 +222,8 @@ fn split_order_lines(c: &Details<'_>, d: &mut Vec<String>) {
     ));
     d.push(format!("Total Orders: {}", rs.len()));
     d.push(format!("Successful: {}", good));
-    d.push(format!("Failed: {}", failed));
-    if failed > 0 && good == 0 {
-        d.push("All orders rejected".into());
-    } else if failed > 0 {
-        d.push("Partial fill".into());
-        if let Some(first) = rs.iter().find(|r| !status_is_success(r)) {
-            if truthy(first.get("message")) {
-                d.push(format!("Reason: {}", get_str(first, "message", "")));
-            }
-        }
-    }
+    d.push(format!("Failed: {}", rs.len() - good));
+    d.extend(split::outcome(c.response));
 }
 
 fn modify_order_lines(c: &Details<'_>, d: &mut Vec<String>) {
@@ -390,11 +381,11 @@ pub fn order_alert_text(
     analyze: bool,
     timestamp: &str,
 ) -> String {
-    format!(
-        "{}\n{}",
-        heading(order_type),
-        format_order_details(order_type, order_data, response, analyze, timestamp)
-    )
+    let details = format_order_details(order_type, order_data, response, analyze, timestamp);
+    if order_type == "splitorder" && split::is_unclear(response) {
+        return format!("*{}*\n{}", split::NEEDS_YOU, details);
+    }
+    format!("{}\n{}", heading(order_type), details)
 }
 
 /// An alert OpenAlgo writes itself, in Telegram's Markdown (web
