@@ -18,10 +18,9 @@
 use super::account_service::position_row;
 use super::core::{BrokerHandle, Reply};
 use super::order_reconciler::UNLISTED;
-use crate::brokers::common::mapping::{same_product, Exchange};
+use crate::brokers::common::mapping::Exchange;
 use crate::brokers::common::position_read::Held;
 use crate::brokers::types::Position;
-use crate::scalping::store::MODE_LIVE;
 use crate::state::AppState;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -30,17 +29,7 @@ const UNREAD: &str = "unread";
 const AT_LEAST: &str = "at_least";
 
 /// Reads it at the broker.
-///
-/// The next order of the scalping page takes what was held before it from the
-/// last read (`scalping::monitor::reads`). Of a position with an `at_least`
-/// row nobody knows that: counted from the certain part, an order that closed
-/// some of a short turned it into a long, whose stop then took the place of
-/// the short's. So a read with such a row is noted here, without a size for
-/// it. It began after the read of whoever asked for the book, so it is the one
-/// that stays.
 pub(crate) async fn read(ctx: &AppState, h: &BrokerHandle) -> Reply {
-    let monitor = &ctx.scalping.monitor;
-    let reading = monitor.reading_positions(MODE_LIVE);
     let held = match h.broker.get_held_positions(&h.auth).await {
         Ok(held) => held,
         Err(e) => return Reply::error(500, e.client_message()),
@@ -50,20 +39,7 @@ pub(crate) async fn read(ctx: &AppState, h: &BrokerHandle) -> Reply {
     if !unlisted.is_empty() {
         book[UNLISTED] = json!(unlisted);
     }
-    if !held.at_least.is_empty() {
-        monitor.positions_read(reading, &without_uncertain_sizes(&book), &held.unread);
-    }
     Reply::ok(book)
-}
-
-/// `book` with no size for the positions of which more may be open.
-fn without_uncertain_sizes(book: &Value) -> Value {
-    let mut book = book.clone();
-    let rows = book.get_mut("data").and_then(Value::as_array_mut);
-    for row in rows.into_iter().flatten().filter(|row| at_least(row)) {
-        row["quantity"] = Value::Null;
-    }
-    book
 }
 
 /// The exchanges of what is `held` in contracts that the contract list does
@@ -103,21 +79,6 @@ fn body(held: &Held) -> Value {
 /// Whether more of the position than `row` says may be open.
 pub(crate) fn at_least(row: &Value) -> bool {
     row.get(AT_LEAST).and_then(Value::as_bool) == Some(true)
-}
-
-/// Whether more of this position than `book` says may be open.
-pub(crate) fn may_hold_more(book: &Value, symbol: &str, exchange: &str, product: &str) -> bool {
-    let rows = book.get("data").and_then(Value::as_array);
-    let is = |row: &Value, key: &str, wanted: &str| {
-        let value = row.get(key).and_then(Value::as_str);
-        value.is_some_and(|v| v.eq_ignore_ascii_case(wanted))
-    };
-    rows.into_iter().flatten().any(|row| {
-        at_least(row)
-            && is(row, "symbol", symbol)
-            && is(row, "exchange", exchange)
-            && same_product(exchange, row["product"].as_str().unwrap_or(""), product)
-    })
 }
 
 /// The same book for a page: the positions whose size is known, in the web's
@@ -179,12 +140,9 @@ mod tests {
             rows.map(|row| row["quantity"].clone()).collect()
         };
         assert_eq!(quantities(&book), [json!(75), json!(150), Value::Null]);
-        let noted = without_uncertain_sizes(&book);
-        assert_eq!(quantities(&noted), [json!(75), Value::Null, Value::Null]);
         assert_eq!(book["unread"], json!(["MCX"]));
-        let more = |symbol: &str| may_hold_more(&book, symbol, "nfo", "NRML");
-        assert!(more("B") && !more("A") && !more("C"));
-        assert!(!may_hold_more(&book, "B", "NFO", "MIS"));
+        let rows = book["data"].as_array().unwrap().iter();
+        assert_eq!(rows.map(at_least).collect::<Vec<_>>(), [false, true, false]);
 
         let rows = [position_row(&known), position_row(&least)];
         let shown = json!({"status": "success", "data": rows});

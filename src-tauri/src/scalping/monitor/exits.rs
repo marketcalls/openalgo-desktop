@@ -5,7 +5,7 @@ use super::closing::Claim;
 use super::reconcile::may_turn_back;
 use super::rest::TRIED_AGAIN;
 use super::sending::{Halt, Sending};
-use super::telling::{taker, waiting_part};
+use super::telling::{more_may_be_open, subject, taker, waiting_part};
 use super::{
     chunks, due, exit_chunk, run_mode, slkey, Due, ExitAttempt, ExitOutcome, Flatness, Gen, Inner,
     LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
@@ -25,8 +25,8 @@ const ZERO_GAP_MS: i64 = 120_000;
 /// A stop's exit, decided and ready to be sent.
 struct Decided {
     leg: ExitLeg,
-    /// The signed position it was decided on.
-    net: i64,
+    /// The position it was decided on.
+    held: LegPosition,
     /// The leg's record it was decided on, and whether a new one begins.
     known: Option<ExitAttempt>,
     anew: bool,
@@ -240,8 +240,9 @@ impl RiskMonitor {
     /// turned it, or closed it and opened the opposite one): an exit would
     /// close a position this stop was never set for. Told once per saved
     /// stop.
-    pub(super) fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) {
+    pub(super) fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, pos: LegPosition) {
         let side = |short: bool| if short { "short" } else { "long" };
+        let is_short = pos.shown().is_some_and(|net| net < 0);
         self.alert_once(
             key,
             &format!("other_side {}", gen.1),
@@ -250,8 +251,8 @@ impl RiskMonitor {
                 sl.symbol,
                 sl.exchange,
                 side(protects_short(sl)),
-                net.abs(),
-                side(net < 0)
+                pos.amount(),
+                side(is_short)
             ),
         );
     }
@@ -394,21 +395,22 @@ impl RiskMonitor {
             ExitOutcome::Refused(why)
         })?;
         let read_at = self.clock.now();
-        let net = self
-            .net_to_exit(claim, gen, sl, (&leg, known.as_ref()))
+        let held = self
+            .held_to_exit(claim, gen, sl, (&leg, known.as_ref()))
             .await?;
+        let net = held.shown().unwrap_or_default();
         let known = self.record_since(&leg, known);
         let known = known.map_err(ExitOutcome::Refused)?;
         let due = due(known.as_ref(), net, read_at);
         let other_side = net != 0 && (net < 0) != protects_short(sl);
         if other_side && matches!(due, Due::Send { .. }) {
             // Not while the orders sent say that the book is behind.
-            self.tell_other_side(key, gen, sl, net);
+            self.tell_other_side(key, gen, sl, held);
             let why = "The position is on the other side of this stop";
             return Err(ExitOutcome::Refused(why.into()));
         }
         if let Some(a) = known.as_ref().filter(|_| !other_side) {
-            self.raise(waiting_part(key, a, a.waiting(net, due), (net, read_at)));
+            self.raise(waiting_part(key, a, a.waiting(net, due), (held, read_at)));
         }
         let (quantity, anew) = match due {
             Due::Send { quantity, anew } => (quantity, anew),
@@ -426,22 +428,22 @@ impl RiskMonitor {
             known,
             anew,
             leg,
-            net,
+            held,
         })
     }
 
-    /// The signed net position the stop `sl` is to close, 0 when it is
-    /// proven flat; `known`: the orders sent for it earlier. `Err` when the
+    /// The position the stop `sl` is to close, as the book shows it, 0 when it
+    /// is proven flat; `known`: the orders sent for it earlier. `Err` when the
     /// book does not say, the leg is not this claim's any more, or the stop
     /// is not there any more (LOG-06: the trader may have edited or replaced
     /// it meanwhile).
-    async fn net_to_exit(
+    async fn held_to_exit(
         &self,
         claim: &Claim,
         gen: Gen,
         sl: &SlState,
         (leg, known): (&ExitLeg, Option<&ExitAttempt>),
-    ) -> Result<i64, ExitOutcome> {
+    ) -> Result<LegPosition, ExitOutcome> {
         let key = claim.key();
         let read = self.read_leg(leg, known).await;
         if !claim.holds() {
@@ -459,9 +461,9 @@ impl RiskMonitor {
         // Levels nobody has decided about yet: this read may do it, and a stop
         // set by it takes the place of this one.
         self.decide_levels(leg, Some(pos)).await;
-        let net = match flat {
-            Flatness::Open(n) => n,
-            Flatness::Flat if own || pos != LegPosition::Missing => 0,
+        let held = match flat {
+            Flatness::Open(_) => pos,
+            Flatness::Flat if own || pos != LegPosition::Missing => LegPosition::Net(0),
             _ => {
                 let unreadable = pos == LegPosition::Unreadable;
                 return Err(self.unknown_position(key, sl, unreadable, known));
@@ -470,7 +472,7 @@ impl RiskMonitor {
         if self.inner.lock().states.get(key).map(|l| l.gen) != Some(gen) {
             return Err(ExitOutcome::Stale);
         }
-        Ok(net)
+        Ok(held)
     }
 
     async fn send_decided(
@@ -485,13 +487,22 @@ impl RiskMonitor {
             leg: &exit.leg,
             by: SentBy::Stop,
             stop: Some(gen),
-            net: exit.net,
+            held: exit.held,
             known: exit.known,
             anew: exit.anew,
         };
         let sent = self.send_exit(&sending, &exit.parts).await;
         if matches!(sent.halt, None | Some(Halt::Overtaken)) && !sent.parts.is_empty() {
             self.tell_had_fired(claim.key(), gen, sl, &sent);
+        }
+        if matches!(exit.held, LegPosition::AtLeast(_)) && !sent.parts.is_empty() {
+            let message = format!(
+                "{}: {} was sent. {}",
+                subject(claim.key(), SentBy::Stop),
+                sent.quantity(),
+                more_may_be_open(&exit.leg)
+            );
+            self.alert_once(claim.key(), &format!("part {}", gen.1), message);
         }
         self.stop_outcome(claim.key(), sl, sent)
     }

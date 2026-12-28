@@ -150,11 +150,11 @@ impl RiskMonitor {
                 leg.symbol, leg.product, leg.product
             )),
             Ok(LegPosition::Net(0) | LegPosition::Missing) => self.remove_old(leg, *gen).await,
-            Ok(LegPosition::Net(_)) if closed => not_sent(409, format!(
+            Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) if closed => not_sent(409, format!(
                 "Nothing was sent. The exit of your earlier position in {} {} has just filled, and the position book does not show that yet. The stop-loss of that position is still active and would close the new one at once. Please try again in a few seconds.",
                 leg.symbol, leg.product
             )),
-            Ok(LegPosition::Net(_)) => Ok(()),
+            Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) => Ok(()),
             Err(_) | Ok(LegPosition::Unreadable) => not_sent(409, format!(
                 "Nothing was sent. An earlier stop-loss is still active for {} {}, and the price is already beyond it. The position book could not be read just now, so OpenAlgo cannot tell whether that stop would close the new position at once. Please try again in a moment.",
                 leg.symbol, leg.product

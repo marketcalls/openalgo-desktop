@@ -10,7 +10,7 @@
 use super::blind::may_have_filled;
 use super::exits::protected_side;
 use super::sending::{Halt, Sending, Sent};
-use super::telling::{order_words, sentence, taker, Alert};
+use super::telling::{more_may_be_open, order_words, sentence, taker, Alert};
 use super::{
     chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState, Due,
     ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
@@ -426,7 +426,7 @@ impl RiskMonitor {
             let side = if net > 0 { "long" } else { "short" };
             return refused(409, format!(
                 "The position in {} is now {} {}, on the other side of this Close. Nothing was sent. Refresh the positions and check it.",
-                leg.symbol, net.abs(), side
+                leg.symbol, pos.amount(), side
             ));
         }
         self.none_in_doubt(leg, net).await?;
@@ -442,12 +442,10 @@ impl RiskMonitor {
             }
             Due::Flat => return Err(NotClosed::Flat(nothing_open(leg))),
         };
-        // What the trader may take for closed, and is not: an order nobody
-        // confirmed holds it back.
         let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
         let quantity = quantity.min(wanted);
-        let in_doubt = known.as_ref().filter(|_| !anew);
-        let in_doubt = in_doubt.and_then(|a| left_in_doubt(leg, a, net, wanted - quantity));
+        let sent_before = known.as_ref().filter(|_| !anew);
+        let in_doubt = may_be_left(leg, sent_before, pos, wanted - quantity);
         let parts = self.close_parts(leg, quantity)?;
         let stop = self.inner.lock().states.get(&leg.key()).map(|l| l.gen);
         let sending = Sending {
@@ -455,7 +453,7 @@ impl RiskMonitor {
             leg,
             by: SentBy::Close,
             stop,
-            net,
+            held: pos,
             known,
             anew,
         };
@@ -566,7 +564,7 @@ pub(super) fn held(
 ) -> Result<i64, NotClosed> {
     let unshown = || known.map_or(0, |a| a.unshown(0, read_at, |_| true));
     match pos {
-        LegPosition::Net(n) if n != 0 => Ok(n),
+        LegPosition::Net(n) | LegPosition::AtLeast(n) if n != 0 => Ok(n),
         _ if known.is_some_and(ExitAttempt::working) => {
             refused(409, under_way(leg, known, 0, blind))
         }
@@ -574,7 +572,7 @@ pub(super) fn held(
             let filled = known.is_some_and(ExitAttempt::ended);
             refused(409, not_shown_yet(leg, unshown(), filled))
         }
-        LegPosition::Net(_) => Err(NotClosed::Flat(nothing_open(leg))),
+        LegPosition::Net(_) | LegPosition::AtLeast(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
             Err(NotClosed::Flat(nothing_open(leg)))
         }
@@ -622,6 +620,34 @@ fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
         what,
         next
     )
+}
+
+/// What the trader may take for closed, and may not be: the part of a Close of
+/// the position `held` that was held back (`held_back`), for an order of `a`
+/// nobody has confirmed or as the position book may be behind another one, and
+/// what the broker's two sizes leave open. None when all of it was sent, or is
+/// known to be sold.
+fn may_be_left(
+    leg: &ExitLeg,
+    a: Option<&ExitAttempt>,
+    held: LegPosition,
+    held_back: i64,
+) -> Option<String> {
+    let net = held.shown().unwrap_or_default();
+    let unconfirmed = a.and_then(|a| left_in_doubt(leg, a, net, held_back));
+    let unexplained = a.map_or(0, |a| a.unexplained(net, held_back));
+    let more = if matches!(held, LegPosition::AtLeast(_)) {
+        Some(more_may_be_open(leg))
+    } else if unexplained > 0 {
+        Some(format!(
+            "{} more may still be open: the position book may not show your last order yet. Press Close again in half a minute.",
+            unexplained
+        ))
+    } else {
+        None
+    };
+    let said: Vec<String> = [unconfirmed, more].into_iter().flatten().collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// What is said of the part of a Close of the position of `net` that was held

@@ -527,7 +527,7 @@ impl Play {
         }
         let goes_on = self.record().is_some_and(ExitAttempt::counts);
         let stop = self.stop();
-        let mut held = None;
+        let mut held = LegPosition::Unreadable;
         if !goes_on && (self.world.known || self.pressed) {
             self.reads();
             let seen = self.inner.reads.says(&self.leg, self.now());
@@ -537,7 +537,7 @@ impl Play {
         let child = self.child(buys, ORDER, SentBy::Entry);
         self.change(|slot| {
             if !goes_on {
-                *slot = Some(ExitAttempt::of_the_page(held, owner()));
+                *slot = Some(ExitAttempt::on(held, owner()));
             }
             if let Some(a) = slot {
                 a.stop = stop.filter(|_| !buys).or(a.stop);
@@ -665,7 +665,7 @@ impl Play {
         }
         let due = due(known, net, now);
         let waiting =
-            known.and_then(|a| waiting_part(&self.key, a, a.waiting(net, due), (net, now)));
+            known.and_then(|a| waiting_part(&self.key, a, a.waiting(net, due), (pos, now)));
         self.hears(waiting);
         match due {
             Due::Send { quantity, anew } => {

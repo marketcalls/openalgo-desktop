@@ -7,10 +7,12 @@ use super::blind::what_to_check;
 use super::closing::ANSWER_WAIT_MS;
 use super::exits::protected_side;
 use super::rest::{without_a_book, Left, TRIED_AGAIN};
-use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, Inner, LegExit, MonitorAlert};
-use super::{RiskMonitor, SentBy};
+use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, Inner, LegExit, LegPosition};
+use super::{MonitorAlert, RiskMonitor, SentBy};
+use crate::brokers::setup_guide::display_name;
 use crate::events::StopNotice;
-use crate::scalping::store::{SlState, MODE_LIVE};
+use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
+use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use chrono::{DateTime, Utc};
 
 /// How long an exit order may be without an answer, or without a fill while
@@ -413,6 +415,17 @@ fn mode_of(key: &str) -> &str {
     key.split(':').next().unwrap_or_default()
 }
 
+/// What is said of an exit of the position of `leg` that sent the smaller of
+/// the two sizes its broker states (`LegPosition::AtLeast`): nobody can say
+/// that it is closed. The trader closes the rest at the broker, and the stop
+/// must not send for it as well.
+pub(super) fn more_may_be_open(leg: &ExitLeg) -> String {
+    let broker = display_name(&leg.owner.broker);
+    format!(
+        "{broker}'s two position lists show different sizes for this position, so more of it may still be open. Check it in {broker}'s app and close there what is still open. {REMOVE_IT_FIRST}"
+    )
+}
+
 /// More is held than the exit orders under way, or just filled, were for:
 /// that part waits until they have ended and the position book has caught up,
 /// which the trader cannot see.
@@ -420,25 +433,36 @@ pub(super) fn waiting_part(
     key: &str,
     a: &ExitAttempt,
     waiting: i64,
-    (net, now): (i64, DateTime<Utc>),
+    (held, now): (LegPosition, DateTime<Utc>),
 ) -> Option<Alert> {
     if waiting <= 0 {
         return None;
     }
+    let net = held.shown().unwrap_or_default();
     // Without the position before the orders nobody can say what was added.
-    let added = a.expected().map_or(0, |_| net.abs() - a.most(net.signum()));
+    let is_known = a.expected().is_some();
+    let added = if is_known {
+        net.abs() - a.most(net.signum())
+    } else {
+        0
+    };
     let ended = a.settled_at.filter(|_| a.ended());
     let what = if added > 0 {
         format!(
             "the position is now {}, {} more than its exit is for. The stop closes the added {}",
-            net.abs(),
+            held.amount(),
             added,
             added
         )
     } else if ended.is_some_and(|t| (now - t).num_milliseconds() >= LATE_MS) {
         format!(
-            "its exit has filled, but the position book still shows {}. If you added to the position, the stop closes that part",
-            net.abs()
+            "its exit has filled, but the position book still shows {}. {}",
+            held.amount(),
+            if is_known {
+                "If you added to the position, the stop closes that part"
+            } else {
+                "If that is still open, the stop closes it"
+            }
         )
     } else {
         return None;

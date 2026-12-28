@@ -240,10 +240,7 @@ impl RiskMonitor {
         };
         for (key, leg) in legs {
             let find = |b| leg_position(b, &leg.symbol, &leg.exchange, &leg.product);
-            let net = match book.map(find) {
-                Some(LegPosition::Net(net)) => Some(net),
-                _ => None,
-            };
+            let net = book.map(find).and_then(LegPosition::exact);
             self.settle_blind(&key, &leg, net, trades.as_ref()).await;
             self.settle(&key, &leg, book).await;
             self.tell_blind(&key, net);

@@ -5,7 +5,7 @@
 use super::closing::Claim;
 use super::writes::Saved;
 use super::{
-    child_key, run_mode, ChildState, ExitAttempt, ExitChild, Gen, RiskMonitor, SentBy,
+    child_key, run_mode, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor, SentBy,
     SCALPING_STRATEGY,
 };
 use crate::scalping::store::ExitLeg;
@@ -21,8 +21,9 @@ pub(super) struct Sending<'a> {
     /// The stop the leg has, if any. An order of the stop's own is sent only
     /// while that stop is there.
     pub stop: Option<Gen>,
-    /// The signed position the exit was decided on.
-    pub net: i64,
+    /// The position the exit was decided on: all of it, or the part of it
+    /// that is certain. Never none.
+    pub held: LegPosition,
     /// The leg's record it was decided on.
     pub known: Option<ExitAttempt>,
     /// The orders of that record have no more say: a new one begins.
@@ -63,8 +64,8 @@ pub struct Sent {
     /// that the position book does not show yet: it is not in `wanted`. Only
     /// for an exit that was to close all of the position.
     pub unshown: i64,
-    /// A Close: what is said of the part that was held back, as an order the
-    /// broker has not confirmed may have closed it already.
+    /// A Close: what is said of a part that was held back, or that nobody
+    /// knows of, and that may still be open.
     pub in_doubt: Option<String>,
 }
 
@@ -151,10 +152,11 @@ impl RiskMonitor {
             return sent;
         }
         let goes_on = s.known.clone().filter(|_| !s.anew);
-        let mut a = goes_on.unwrap_or_else(|| ExitAttempt::new(s.net, s.leg.owner.clone()));
+        let mut a = goes_on.unwrap_or_else(|| ExitAttempt::on(s.held, s.leg.owner.clone()));
         a.stop = s.stop;
         let pressed = a.pressed;
-        let action = if s.net > 0 { "SELL" } else { "BUY" };
+        let is_long = s.held.shown().is_some_and(|net| net > 0);
+        let action = if is_long { "SELL" } else { "BUY" };
         for (i, &quantity) in parts.iter().enumerate() {
             let rest = i + 1 < parts.len();
             let order = (action, quantity);
@@ -227,7 +229,7 @@ impl RiskMonitor {
             filled: 0,
             state: ChildState::Unconfirmed,
             placed_at: self.clock.now(),
-            net_before: Some(s.net),
+            net_before: s.held.exact(),
             by: s.by,
             change_refused: false,
             levels: None,
