@@ -35,6 +35,13 @@ struct LegPass<'a> {
     book: &'a BookSnapshot,
 }
 
+impl LegPass<'_> {
+    /// Whether the broker did not return the part of the book with the leg.
+    fn unread(&self) -> bool {
+        self.book.leaves_out(&self.leg.exchange)
+    }
+}
+
 /// What following one exit order found: whether it changed, and whether it
 /// is still unresolved.
 #[derive(Default)]
@@ -188,7 +195,7 @@ impl RiskMonitor {
             Absence::Hold { alert } => {
                 f.unresolved += 1;
                 if alert {
-                    let of = (held_kind(child.by), akey);
+                    let of = (held_kind(child.by, p.unread()), akey);
                     let what = gone(p.leg, child, id, p.book);
                     self.tell_held((p.key, p.book), of, child, &what);
                 }
@@ -258,7 +265,7 @@ impl RiskMonitor {
                         // stays protected and nothing more is sent for it.
                         f.unresolved += 1;
                         if alert {
-                            let of = (held_kind(child.by), akey);
+                            let of = (held_kind(child.by, p.unread()), akey);
                             let what = not_found(p.leg, child, p.book);
                             self.tell_held((p.key, p.book), of, child, &what);
                         }
@@ -273,7 +280,7 @@ impl RiskMonitor {
                     let alert = self.inner.lock().held(p.key, kind, child, &what);
                     self.raise([alert]);
                 } else if self.absence.hold(akey, akey, &u, p.book.read_at) {
-                    let of = (held_kind(child.by), akey);
+                    let of = (held_kind(child.by, p.unread()), akey);
                     self.tell_held((p.key, p.book), of, child, &what);
                 }
             }

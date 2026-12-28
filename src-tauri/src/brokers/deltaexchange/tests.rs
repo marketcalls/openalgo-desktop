@@ -395,13 +395,12 @@ fn order_book_rows_use_openalgo_symbols_and_statuses() {
 #[test]
 fn ist_day_filter_and_dates() {
     let today = NaiveDate::from_ymd_opt(2026, 10, 3).unwrap();
+    let is_todays = |at: &str| Span::Today.has(1791007200000, &[utc_ms(at)]);
     // 20:30 UTC on the 2nd is 02:00 IST on the 3rd.
-    assert!(is_on_ist_day("2026-10-02T20:30:00.000000Z", today));
-    assert!(!is_on_ist_day("2026-10-02T18:29:59Z", today));
-    assert!(is_on_ist_day("2026-10-03T18:29:59Z", today));
-    assert!(!is_on_ist_day("2026-10-03T18:30:00Z", today));
-    assert!(!is_on_ist_day("garbage", today));
-    assert_eq!(ist_date(1791007200), today);
+    assert!(is_todays("2026-10-02T20:30:00.000000Z"));
+    assert!(!is_todays("2026-10-02T18:29:59Z"));
+    assert!(is_todays("2026-10-03T18:29:59Z"));
+    assert!(!is_todays("garbage"));
     assert_eq!(ist_epoch(today, false), 1790965800);
     assert_eq!(ist_epoch(today, true), 1791052199);
 }

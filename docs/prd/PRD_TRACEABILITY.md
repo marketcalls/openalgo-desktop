@@ -469,7 +469,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-03 | `src-tauri/src/services/order_router.rs` | [orders](../bdd/orders.feature) | 1 of 1 |
 | FR-ORD-04 | `src-tauri/src/services/live_owner.rs` | [action_center](../bdd/action_center.feature), [orders](../bdd/orders.feature) | 2 of 2 |
 | FR-ORD-05 | `src-tauri/src/services/order_service.rs` | [orders](../bdd/orders.feature) | 1 of 1 |
-| FR-ORD-06 | `src-tauri/src/services/order_service/smart.rs` | [orders](../bdd/orders.feature) | 2 of 2 |
+| FR-ORD-06 | `src-tauri/src/services/order_service/smart.rs` | [orders](../bdd/orders.feature) | 3 of 3 |
 | FR-ORD-07 | `src-tauri/src/services/order_service/smart.rs` | [orders](../bdd/orders.feature) | 1 of 1 |
 | FR-ORD-08 | `src-tauri/src/services/batch_order_service.rs` | [orders](../bdd/orders.feature) | 1 of 1 |
 | FR-ORD-09 | `src-tauri/src/services/batch_order_service.rs` | [orders](../bdd/orders.feature) | 2 of 2 |
@@ -487,7 +487,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-21 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
 | FR-ORD-22 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 4 of 4 |
 | FR-ORD-23 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
-| FR-ORD-24 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
+| FR-ORD-24 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 5 of 5 |
 | FR-ORD-25 | `src-tauri/src/services/order_reconciler/held.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 5 of 5 |
 | FR-ORD-26 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-27 | `src-tauri/src/services/order_router.rs` | [action_center](../bdd/action_center.feature) | 2 of 2 |
@@ -631,6 +631,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-50 | `src-tauri/src/scalping/monitor/closing.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-51 | `src-tauri/src/scalping/monitor/reconcile.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-52 | `src-tauri/src/scalping/monitor/telling.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-61 | `src-tauri/src/brokers/common/mapping.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 
 ## [The server build](server-build.md)
 

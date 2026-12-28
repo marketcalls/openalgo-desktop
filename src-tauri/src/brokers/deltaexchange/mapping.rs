@@ -15,7 +15,7 @@ use crate::brokers::common::mapping::{PriceType, Validity};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDateTime;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -205,21 +205,12 @@ pub fn cancel_body(order_id: &str) -> Result<Value> {
     })
 }
 
-/// Whether a UTC `created_at` (`2026-10-03T05:00:00.123456Z`) falls on the
-/// IST calendar day `today` (web: the order and trade books show today in
-/// IST although the venue runs 24x7 on UTC).
-pub fn is_on_ist_day(created_at: &str, today: NaiveDate) -> bool {
-    let head: String = created_at.chars().take(19).collect();
-    NaiveDateTime::parse_from_str(&head, "%Y-%m-%dT%H:%M:%S")
-        .map(|utc| (utc + chrono::Duration::seconds(crate::clock::IST_OFFSET_SECS)).date() == today)
-        .unwrap_or(false)
-}
-
-/// IST calendar date of an epoch-seconds instant.
-pub fn ist_date(epoch_secs: i64) -> NaiveDate {
-    chrono::DateTime::from_timestamp(epoch_secs + crate::clock::IST_OFFSET_SECS, 0)
-        .map(|d| d.date_naive())
-        .unwrap_or_default()
+/// A UTC time of a row (`2026-10-03T05:00:00.123456Z`) in epoch ms; `None` when
+/// it cannot be read.
+pub fn utc_ms(at: &str) -> Option<i64> {
+    let head: String = at.chars().take(19).collect();
+    let utc = NaiveDateTime::parse_from_str(&head, "%Y-%m-%dT%H:%M:%S").ok()?;
+    Some(utc.and_utc().timestamp_millis())
 }
 
 fn truthy_id(s: &str) -> bool {

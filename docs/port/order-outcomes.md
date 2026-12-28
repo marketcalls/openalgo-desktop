@@ -286,6 +286,10 @@ its details, as the book shows no tag").
   in the trade book, and the net position exactly what the owner had before
   sending (`Unconfirmed::net_before`; an owner that does not know it never
   releases automatically). Owners decide through `AbsenceTracker::judge`.
+  The net position (`Corroboration::net`) counts a carried derivative under either
+  word for it: see "One word for a carried position" below. It is not known, and so
+  nothing is released automatically, when a position on the order's exchange is in a
+  contract that the contract list does not have: that row may be the order's.
 - **An order's own number is proof, whoever knows it.** The scalping monitor also
   judges orders the broker had accepted, and every owner is asked which orders are
   its own, so such an order's number is among the known ones.
@@ -374,7 +378,8 @@ placed.
   list shows is still followed. CoinDCX's books are not whole when an answer
   about spot orders has no list, or when a day has 500 spot trades, as many as one read
   shows. Delta Exchange's are not while the first page of a list, all that is read, does
-  not reach back past today's rows, and Nubra's are not when a group of its orders is
+  not reach back past today's rows (see "The day of a venue that never closes" for what
+  is left), and Nubra's are not when a group of its orders is
   something else than a list or `null`. IndMoney's position book names its unread
   segments the same way (`get_positions_and_unread`). It is not on the wire. One read
   is not covered: Groww and Rupeezy stop after 10,000 orders of a day and do not say so.
@@ -398,6 +403,14 @@ placed.
   offset. For Nubra the proof has the time the order was sent (`intentCreatedAt`), where
   the page has that of its last change. A date before 2000 (`0001-01-01`, 1970, 1980)
   stands for none.
+- **The day of a venue that never closes.** The pages of Delta Exchange and CoinDCX show
+  today in IST, as on the web. As proof their books go back 24 hours
+  (`brokers::common::book_span`): an order that filled at 23:59:50 is not missing at
+  00:05. A row whose time cannot be read is kept as well. Two limits stay. With more
+  than one page of ended orders or trades in 24 hours at Delta Exchange, one of
+  yesterday that is older than the page's last row is not seen; asking for a page that
+  reaches back 24 hours would hold every order of a busy account for ever. And with 500
+  spot trades in 24 hours CoinDCX's books are not whole, so the trader is asked.
 - **A detail that the adapter fills in.** For the web's rows some adapters put a value
   where the broker sent none. As proof the row keeps it empty:
   - Tradejini reads a missing side as SELL.
@@ -416,10 +429,27 @@ placed.
   (`matching::in_units_everywhere`) it proves only that there was a trade, and is not
   another quantity either.
 
-"Not placed" has an answer of its own for trades that leave their contract or side out
-(`TRADE_MAY_MATCH` in `order_reconciler/held.rs`): it says so, and the ways on. The
-order is another's once the order book shows that one, or the trader waits until the
-books no longer show the trade, or manages the position at the broker.
+"Not placed" has an answer of its own for trades that leave their contract or side out, or
+are in a contract that the contract list does not have (`TRADE_MAY_MATCH` in
+`order_reconciler/held.rs`): it says so, and the ways on. The order is another's once the
+order book shows that one, or the trader waits until the books no longer show the trade, or
+manages the position at the broker. The answer about a row of the order book
+(`ORDER_MAY_MATCH`) names what it can be in the same way: this order, a row that leaves
+something out, or a contract that is not in the list.
+
+### One word for a carried position
+
+Off NSE, BSE and CRYPTO, NRML and CNC are one position, the carried one, and MIS never
+is (`brokers::common::mapping::position_product` and `same_product`; on the pages
+`src/lib/positionProduct.ts`). An order goes out as NRML, and Nubra, whose API has one
+word for both, shows its position, orders and trades as CNC. Whatever matches a position
+to an order, a stop, a strategy's leg or a request compares by this word:
+`Broker::position_key` and `get_open_position`, the scalping monitor's `leg_position`,
+`matching::same_order`, `Corroboration::net`, the OpenScript runner's net, `/api/v1/openposition`,
+Flow and the strategy pages. What `/api/v1/positionbook` and the Positions page show stays
+the broker's word, as on the web. On NSE and BSE a CNC share is a delivery and NRML does
+not exist, and on CRYPTO a CNC row is an owned coin beside NRML derivatives, so there the
+words stay apart.
 
 ### What "Not placed" is checked against
 

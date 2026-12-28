@@ -15,12 +15,15 @@ use crate::scalping::store::{ExitLeg, MODE_LIVE};
 use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use crate::services::order_reconciler::{part_unread, BookSnapshot, HeldOrder};
 
-/// What kind of alert tells of an order held without an answer: what
-/// `tell_answered` says at the end is about exits.
-pub(super) fn held_kind(by: SentBy) -> &'static str {
-    match by {
-        SentBy::Entry => "page_order",
-        _ => "held",
+/// What kind of alert tells of an order of `by` held without an answer: what
+/// `tell_answered` says at the end is about exits. That its part of the book is
+/// `unread` is told on its own, so that what the whole book says is told too.
+pub(super) fn held_kind(by: SentBy, unread: bool) -> &'static str {
+    match (by, unread) {
+        (SentBy::Entry, false) => "page_order",
+        (SentBy::Entry, true) => "page_unread",
+        (_, false) => "held",
+        (_, true) => "unread",
     }
 }
 

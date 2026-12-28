@@ -22,11 +22,17 @@ const OWNERS_UNKNOWN: &str = "OpenAlgo could not check this order against its ot
 const ORDERS_UNREAD: &str = "OpenAlgo could not read the broker's order book to check this order. Nothing was changed. Try again.";
 const TRADES_UNREAD: &str = "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.";
 
+/// What it answers when the order book shows an order that may be this one: by
+/// what it says, by what it leaves out, or as its contract is not in OpenAlgo's
+/// contract list.
+const ORDER_MAY_MATCH: &str = "The broker's order book shows an order that may be this one, so nothing was changed. It matches this one, or it leaves out what would tell the two apart, or it is in a contract that OpenAlgo does not know. Look at that order in your broker's app. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays and it is this one, manage that order and its position at the broker yourself. Once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
+
 /// What it answers when the trade book shows a trade that is this order's by
 /// all it says, and when that trade leaves out its contract or its side
-/// (IndMoney and Rupeezy take them from the order book).
+/// (IndMoney and Rupeezy take them from the order book), or is in a contract
+/// that is not in OpenAlgo's contract list.
 const TRADE_MATCHES: &str = "The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
-const TRADE_MAY_MATCH: &str = "The broker's trade book shows a trade that may be this order's, but it does not say in which contract it was, or whether it bought or sold, so nothing was changed. Look at that trade in your broker's app. If it is this order's, manage its position at the broker yourself. If it is another order's, try again once the broker's order book shows that order. Otherwise you can mark this one as not placed once the broker's books no longer show the trade, usually the next trading day. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
+const TRADE_MAY_MATCH: &str = "The broker's trade book shows a trade that may be this order's, so nothing was changed. It leaves out its contract, or whether it bought or sold, or it is in a contract that OpenAlgo does not know. Look at that trade in your broker's app. If it is this order's, manage its position at the broker yourself. If it is another order's, try again once the broker's order book shows that order. Otherwise you can mark this one as not placed once the broker's books no longer show the trade, usually the next trading day. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
 
 /// A Live unconfirmed order whose absence from the broker's book is
 /// confirmed but not proven: its claim is held until the trader decides
@@ -192,7 +198,7 @@ impl OrderReconciler {
         let bound = |oid: &str| owned.contains(oid);
         if may_be_placed(&rows, &u, &bound) {
             // An order that cannot be told from another one stays held.
-            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.".into());
+            return Err(ORDER_MAY_MATCH.into());
         }
         let trades = self.gateway.trades(RunMode::Live).await;
         let trades = trades.map_err(|_| TRADES_UNREAD)?;

@@ -247,7 +247,7 @@ pub async fn get_open_position(
             mapping::product_from(p.get("deliveryType").and_then(Value::as_str).unwrap_or(""));
         // The web compares the words, and so finds no NRML position: Nubra's
         // own word for it is CNC.
-        let same = same_product(exchange.as_str(), &prod, product.as_str());
+        let same = same_product(exchange.as_str(), prod, product.as_str());
         if s == symbol && e == exchange.as_str() && same {
             return Ok(mapping::position_net_qty(&p));
         }

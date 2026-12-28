@@ -34,6 +34,7 @@ pub(super) const PER_HIT: &[&str] = &[
 const UNANSWERED: &[&str] = &[
     "no_answer",
     "held",
+    "unread",
     "ambiguous",
     "close_unconfirmed",
     "again",
@@ -43,6 +44,7 @@ const UNANSWERED: &[&str] = &[
 /// answer, or one whose cancel or change was refused.
 const OF_AN_ORDER: &[&str] = &[
     "page_order",
+    "page_unread",
     "page_late",
     "page_hit",
     "page_again 0",
@@ -749,7 +751,21 @@ impl RiskMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scalping::monitor::held_orders::held_kind;
     use crate::scalping::monitor::slkey;
+
+    /// Once a held order is settled the trader is told, and can be told of
+    /// another one: every kind of alert about it is in the list that is
+    /// forgotten then.
+    #[test]
+    fn every_alert_of_a_held_order_ends_with_it() {
+        for unread in [false, true] {
+            assert!(OF_AN_ORDER.contains(&held_kind(SentBy::Entry, unread)));
+            for by in [SentBy::Stop, SentBy::Close] {
+                assert!(UNANSWERED.contains(&held_kind(by, unread)));
+            }
+        }
+    }
 
     #[test]
     fn a_notice_names_the_leg_its_key_does() {
