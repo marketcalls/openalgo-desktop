@@ -880,6 +880,27 @@ async fn a_late_entry_the_leg_cannot_hold_is_told_to_the_trader() {
     assert_eq!(f.sent(n), vec!["SELL 10 exit_sl"]);
 }
 
+/// Three positions of one leg cannot be read back after a restart. Nothing
+/// watches the run then, and that is what the trader reads.
+#[tokio::test]
+async fn a_run_that_cannot_be_read_back_says_that_nothing_watches_it() {
+    let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
+    f.flip(After::BothRefused, 990.0).await;
+    let late = f.last("entry");
+    f.flip(After::ExitRefusedEntryFilled, 990.0).await;
+    f.broker(&late, "complete", 10, 989.0).await;
+    f.t.m.state.clear(f.run);
+    assert!(!recover_run(&f.t.m, f.run).await.ok);
+    let said = f.messages("recovery_failed").remove(0);
+    for part in [
+        "OpenAlgo does not watch it",
+        "no stop-loss, target or square-off is sent for its positions",
+        "at your broker and close them there",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+}
+
 /// The old side's exit is at the broker, not answered yet, while the broker
 /// refuses the new entry, or fills the one it had refused. The exit is then
 /// refused: the old side is watched again, not left with a claim no order

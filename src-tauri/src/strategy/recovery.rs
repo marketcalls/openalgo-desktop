@@ -153,7 +153,7 @@ pub async fn recover_run(module: &StrategyModule, run_id: i64) -> RecoveredRun {
                     &user_id,
                     "recovery_failed",
                     &format!(
-                        "Run {} remains open for manual reconciliation: {}",
+                        "Run {} could not be read back from its orders ({}), so OpenAlgo does not watch it: no stop-loss, target or square-off is sent for its positions. Check them at your broker and close them there.",
                         run_id, msg
                     ),
                     super::store::EventFields {

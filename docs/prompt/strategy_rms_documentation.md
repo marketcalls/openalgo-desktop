@@ -652,7 +652,8 @@ leg's side is derived from its entry action.
 - When durable rows prove ambiguous exposure (more than two held owners on
   one leg, a working exit with no confirmed owner), the run is neither
   installed nor finalised: it stays open and reserves the strategy, with a
-  critical `recovery_failed` event asking for manual reconciliation.
+  critical `recovery_failed` event: nothing watches the run, so its positions
+  are to be checked and closed at the broker.
   Malformed state with no proven exposure is finalised with
   `stop_reason = "recovery_failed"` so it cannot wedge startup.
 - A durable pending stop is recovered with its reason; a held rebuild is

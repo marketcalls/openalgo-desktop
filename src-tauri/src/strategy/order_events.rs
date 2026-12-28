@@ -619,7 +619,7 @@ impl StrategyModule {
             &strategy.user_id,
             "leg_entry_filled",
             &format!(
-                "{} {} {} on leg {} filled after the broker had ended the order ({}). The leg holds another position by now, so OpenAlgo does not watch it: no stop-loss, target or square-off is sent for it. Close it at your broker.",
+                "{} {} {} on leg {} filled after the broker had ended the order ({}). The leg holds another position by now, so OpenAlgo does not watch it: no stop-loss, target or square-off is sent for it. Close it at your broker, and stop this strategy before you restart OpenAlgo, which would count it as still open.",
                 row.action, qty, row.symbol, row.leg_id, order_id
             ),
             super::store::EventFields {
