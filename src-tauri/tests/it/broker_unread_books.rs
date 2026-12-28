@@ -526,6 +526,7 @@ async fn a_samco_position_the_two_books_do_not_settle_is_not_known() {
 async fn close_all_at_samco_does_not_buy_back_what_the_net_book_dropped() {
     let another = option_row("NRML", "BUY", 75).replace("24600CE", "24600PE");
     let sold = carried_over(&option_row("NRML", "SELL", 75));
+    let mut wrong = Vec::new();
     for net in [
         r#"{"status":"Success","positionDetails":[]}"#,
         r#"{"status":"Failure","statusMessage":"No Positions Found"}"#,
@@ -534,11 +535,12 @@ async fn close_all_at_samco_does_not_buy_back_what_the_net_book_dropped() {
         let app = samco_app((200, net)).await;
         app.fake.route(DAY, 200, &sold);
         let (status, said, sent) = app.press_close_all().await;
-        assert!(sent.is_empty(), "{net}: {sent:?}");
-        assert_eq!(status, "error", "{net}: {said}");
-        assert!(said.contains(CALL), "{net}: {said}");
+        if !(sent.is_empty() && status == "error" && said.contains(CALL)) {
+            wrong.push(format!("{net}: {status}, {said}, sent {sent:?}"));
+        }
         app.shutdown().await;
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Both books have the position on one side, in two sizes: the smaller one is
@@ -546,19 +548,23 @@ async fn close_all_at_samco_does_not_buy_back_what_the_net_book_dropped() {
 /// position is closed, as more of it may be open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_all_at_samco_sends_the_smaller_of_two_sizes_and_says_so() {
+    let mut wrong = Vec::new();
     for (side, exit) in [("BUY", "SELL"), ("SELL", "BUY")] {
         for (day, net) in [(75, 150), (150, 75)] {
             let app = samco_app((200, &option_row("NRML", side, net))).await;
             app.fake.route(DAY, 200, &option_row("NRML", side, day));
             let (status, said, orders) = app.press_close_all().await;
-            assert_eq!(orders, sent(exit, 75), "{side} {day} {net}: {said}");
-            assert_eq!(status, "error", "{side} {day} {net}: {said}");
-            for part in ["Closed 0 ", CALL, "75 was sent", "Samco's app"] {
-                assert!(said.contains(part), "{side} {day} {net}: {said}");
+            let told = ["Closed 0 ", CALL, "75 was sent", "Samco's app"];
+            let told = status == "error" && told.iter().all(|part| said.contains(part));
+            if !(told && orders == sent(exit, 75)) {
+                wrong.push(format!(
+                    "DAY {side} {day}, NET {side} {net}: {status}, {said}, sent {orders:?}"
+                ));
             }
             app.shutdown().await;
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A stop does the same: what is held for certain is sold when its price is
