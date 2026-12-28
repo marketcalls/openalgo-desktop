@@ -5,6 +5,7 @@
 use super::closes::Page;
 use super::*;
 use openalgo_desktop_lib::events::{Event, Lane, Subscriber, Topic};
+use openalgo_desktop_lib::state::AppState;
 use openalgo_desktop_lib::strategy::dispatch::AppGateway;
 
 const PUT: &str = "NIFTY06OCT2622000PE";
@@ -493,7 +494,21 @@ async fn a_hanging_position_read_holds_no_other_stop_back() {
 
 /// Every stop notice on the app's bus.
 #[derive(Default)]
-struct Notices(Mutex<Vec<StopNotice>>);
+pub(super) struct Notices(Mutex<Vec<StopNotice>>);
+
+impl Notices {
+    pub(super) fn of(ctx: &AppState) -> Arc<Self> {
+        let notices = Arc::new(Self::default());
+        ctx.bus.subscribe(notices.clone(), Lane::Critical);
+        notices
+    }
+
+    /// How many of them say `words` and need the trader.
+    pub(super) fn say(&self, words: &str) -> usize {
+        let said = |n: &&StopNotice| n.needs_trader && n.text.contains(words);
+        self.0.lock().iter().filter(said).count()
+    }
+}
 
 #[async_trait]
 impl Subscriber for Notices {
@@ -516,8 +531,7 @@ impl Subscriber for Notices {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_held_back_exit_is_told_when_no_database_can_be_written() {
     let p = Page::open().await;
-    let notices = Arc::new(Notices::default());
-    p.h.ctx.bus.subscribe(notices.clone(), Lane::Critical);
+    let notices = Notices::of(&p.h.ctx);
     p.holds(&[(OPT, 65)]);
     p.save_stop("live").await;
     let refuse = "CREATE TRIGGER no_attempt BEFORE UPDATE OF exit_attempt ON scalping_sl_state

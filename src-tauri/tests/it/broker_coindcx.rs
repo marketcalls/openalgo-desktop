@@ -846,6 +846,8 @@ async fn cancel_all_fails_when_the_open_orders_cannot_be_read() {
 
 const FUTURES_ORDERS: &str = "/exchange/v1/derivatives/futures/orders";
 const DAY_MS: i64 = 86_400_000;
+const TRADE_HISTORY: &str = "/exchange/v1/orders/trade_history";
+const FUTURES_TRADES: &str = "/exchange/v1/derivatives/futures/trades";
 
 fn futures_order(id: &str, status: &str, created_at: i64, updated_at: i64) -> Value {
     json!({
@@ -892,6 +894,71 @@ async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
         .collect();
     rows.sort_unstable();
     assert_eq!(rows, [("filling", "complete"), ("stop", "open")]);
+}
+
+/// The pages show what is of today in IST, as on the web. As proof the books go
+/// back 24 hours: an order that filled just before midnight is not missing just
+/// after it. A row whose time cannot be read may be the order too.
+#[tokio::test]
+async fn as_proof_the_books_go_back_a_day() {
+    // From 10:00 IST: today, yesterday evening, 25 hours ago, no time.
+    const HOUR_MS: i64 = 3_600_000;
+    let mut orders: Vec<Value> = [("0", 1), ("1", 11), ("2", 25), ("3", 0)]
+        .iter()
+        .map(|(id, hours)| {
+            let at = NOW_MS - hours * HOUR_MS;
+            futures_order(id, "filled", at, at)
+        })
+        .collect();
+    for key in ["created_at", "updated_at"] {
+        orders[3].as_object_mut().unwrap().remove(key);
+    }
+    for as_proof in [false, true] {
+        let m = Mock::default();
+        // Open buys and sells, then finished buys and sells.
+        for list in [json!([]), json!([]), json!([]), json!(orders)] {
+            m.json("POST", FUTURES_ORDERS, 200, list);
+        }
+        m.json("POST", BALANCES, 200, json!([]));
+        m.json("POST", TRADE_HISTORY, 200, json!([]));
+        let s = serve(&m).await;
+        let b = broker(&s);
+        let rows = if as_proof {
+            let proof = b.orders_as_proof(&auth()).await.unwrap().rows;
+            proof.into_iter().map(|o| o.order).collect()
+        } else {
+            b.get_order_book(&auth()).await.unwrap()
+        };
+        let ids: Vec<_> = rows.into_iter().map(|o| o.order_id).collect();
+        let want: &[&str] = if as_proof { &["0", "1", "3"] } else { &["0"] };
+        assert_eq!(ids, want, "as proof: {as_proof}");
+        let since = m.calls(TRADE_HISTORY)[0].json()["from_timestamp"].clone();
+        let hours = if as_proof { 24 } else { 10 };
+        assert_eq!(since, json!(NOW_MS - hours * HOUR_MS), "{as_proof}");
+    }
+}
+
+/// Which days of futures trades are asked for.
+#[tokio::test]
+async fn as_proof_the_trades_of_yesterday_are_asked_for_too() {
+    let filled = futures_order("a", "filled", NOW_MS, NOW_MS);
+    for (as_proof, from) in [(false, "2026-12-18"), (true, "2026-12-17")] {
+        let m = Mock::default();
+        m.json("POST", FUTURES_ORDERS, 200, json!([filled]));
+        m.json("POST", FUTURES_ORDERS, 200, json!([]));
+        m.json("POST", FUTURES_TRADES, 200, json!([]));
+        m.json("POST", TRADE_HISTORY, 200, json!([]));
+        let s = serve(&m).await;
+        let b = broker(&s);
+        if as_proof {
+            b.trades_as_proof(&auth()).await.unwrap();
+        } else {
+            b.get_trade_book(&auth()).await.unwrap();
+        }
+        let asked = m.calls(FUTURES_TRADES)[0].json();
+        let days = (asked["from_date"].clone(), asked["to_date"].clone());
+        assert_eq!(days, (json!(from), json!("2026-12-18")));
+    }
 }
 
 /// Today's fills of an order placed yesterday are in the trade book.

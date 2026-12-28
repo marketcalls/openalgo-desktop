@@ -431,6 +431,29 @@ async fn an_order_row_that_leaves_something_out_may_be_the_order() {
     }
 }
 
+/// A trade, or an order, in a contract that OpenAlgo's contract list does not
+/// have may be the one without an answer. It says its contract in the broker's
+/// app, so the trader is told what OpenAlgo lacks, not that the row leaves it
+/// out, or that it matches.
+#[tokio::test]
+async fn a_row_in_a_contract_that_openalgo_does_not_know_is_told_as_one() {
+    const UNKNOWN: &str = "in a contract that OpenAlgo does not know";
+    let d = at_indmoney().await;
+    d.closes_without_an_answer("SELL").await;
+    d.passes(30).await;
+    let mut trade = ind_trade(&d, OPT);
+    trade["scrip_code"] = json!("999999");
+    d.f.route(DERIVATIVES, 200, &ind(&json!([trade])));
+    d.does_not_agree(&["trade book shows", UNKNOWN], "a trade")
+        .await;
+    let mut order = ind_order(&d, "DRV-9", "SELL");
+    order["security_id"] = json!("999999");
+    d.f.route("/order-book", 200, &ind(&json!([order])));
+    d.does_not_agree(&["order book shows", UNKNOWN], "an order")
+        .await;
+    d.app.ctx.shutdown().await;
+}
+
 // ------------------------------------------- 2: a part that was not read
 
 /// IndMoney's trade book is read in three parts, and the part for derivatives

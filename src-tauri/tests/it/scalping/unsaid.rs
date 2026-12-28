@@ -4,6 +4,7 @@
 //! each broker answers through its own.
 
 use super::left_out::{at_groww, Desk, GROWW_FNO, NO_ORDERS_READ, NO_SOCKET, PUT, TRADED_AT};
+use super::told::Notices;
 use super::*;
 use crate::api_v1_support::{master, session_time};
 use crate::broker_support::fake;
@@ -633,11 +634,16 @@ fn says(d: &Desk) -> String {
 
 /// While the part of the order book with the order is not read, the trader
 /// reads that, and not that the order is missing from it. Once the book is
-/// whole and does not show the order, they read that.
+/// whole and does not show the order, they read that. They are alerted to
+/// each, once.
 #[tokio::test]
 async fn an_order_whose_part_was_not_read_is_not_said_to_be_missing() {
+    const NOT_READ: &str = "could not read the NFO part";
     for accepted in [true, false] {
         let d = at_groww().await;
+        let alerts = Notices::of(&d.app.ctx);
+        let alerted = |words: &str| (alerts.say(NOT_READ), alerts.say(words));
+        let soon = Duration::from_secs(5);
         d.f.route(GROWW_FNO, 200, REFUSED);
         if accepted {
             d.is_out().await;
@@ -651,12 +657,17 @@ async fn an_order_whose_part_was_not_read_is_not_said_to_be_missing() {
         };
         d.passes(30).await;
         let said = says(&d);
-        assert!(said.contains("could not read the NFO part"), "{said}");
+        assert!(said.contains(NOT_READ), "{said}");
         assert!(!said.contains(missing), "{said}");
+        assert!(within(soon, || alerted(missing) == (1, 0)).await);
         d.f.route(GROWW_FNO, 200, NO_ORDERS);
         d.passes(40).await;
         let said = says(&d);
         assert!(said.contains(missing), "{said}");
+        let both = within(soon, || alerted(missing) == (1, 1)).await;
+        assert!(both, "{missing}: {:?}", alerted(missing));
+        d.passes(40).await;
+        assert_eq!(alerted(missing), (1, 1), "each once");
         d.app.ctx.shutdown().await;
     }
 }
