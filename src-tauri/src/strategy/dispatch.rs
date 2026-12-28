@@ -673,10 +673,7 @@ impl OrderGateway for AppGateway {
                             "data": t.iter().map(acct::trade_row).collect::<Vec<_>>()})),
                         Err(e) => fail(e),
                     },
-                    Book::Positions => match h.broker.get_held_positions(&h.auth).await {
-                        Ok(held) => Reply::ok(held_book::body(&held)),
-                        Err(e) => fail(e),
-                    },
+                    Book::Positions => held_book::read(&ctx, &h).await,
                 }
             }
         };
