@@ -267,7 +267,11 @@ impl RiskMonitor {
 /// the last read of the position book showed `seen`. None when that does not
 /// say; also when it shows nothing beside a stop that protects the other
 /// side: that position is closed, or the book is behind.
-fn held_before(seen: Option<LegPosition>, stop: Option<(Gen, i64)>, side: i64) -> Option<i64> {
+pub(super) fn held_before(
+    seen: Option<LegPosition>,
+    stop: Option<(Gen, i64)>,
+    side: i64,
+) -> Option<i64> {
     let net = match seen? {
         LegPosition::Net(n) => n,
         LegPosition::Missing => 0,

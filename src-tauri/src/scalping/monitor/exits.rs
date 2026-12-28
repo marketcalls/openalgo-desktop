@@ -4,9 +4,9 @@
 use super::closing::Claim;
 use super::reconcile::may_turn_back;
 use super::sending::{Halt, Sending};
-use super::telling::taker;
+use super::telling::{taker, waiting_part};
 use super::{
-    chunks, due, exit_chunk, run_mode, slkey, Due, ExitAttempt, ExitOutcome, Flatness, Gen,
+    chunks, due, exit_chunk, run_mode, slkey, Due, ExitAttempt, ExitOutcome, Flatness, Gen, Inner,
     LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
 };
 use crate::risk::BreachReason;
@@ -62,6 +62,47 @@ pub(super) enum Cleared {
     No,
     /// It could not be removed from the database, so it is still enforced.
     Failed,
+}
+
+impl Inner {
+    /// Notes a zero row of the leg, or that it is none any more, and answers
+    /// whether it is still too new (`RiskMonitor::zero_row_too_new`).
+    pub(super) fn zero_row(
+        &mut self,
+        key: &str,
+        gen: Option<Gen>,
+        zero_row: bool,
+        now: DateTime<Utc>,
+    ) -> bool {
+        if !zero_row {
+            self.zero_since.remove(key);
+            return false;
+        }
+        // Zero for an earlier stop, or long ago, says nothing about the
+        // position this stop protects now.
+        let first = match self.zero_since.get(key) {
+            Some(z) if z.gen == gen && (now - z.last).num_milliseconds() < ZERO_GAP_MS => z.first,
+            _ => now,
+        };
+        let last = now;
+        self.zero_since
+            .insert(key.to_string(), ZeroRows { gen, first, last });
+        (now - first).num_milliseconds() < BOOK_LAG_GRACE_MS
+    }
+
+    /// Whether the stop `gen` of a leg whose position is closed goes, and
+    /// then whether the leg's orders stay. None: it stays. A replacement is
+    /// never touched, nor the stop while an order on it may still fill, the
+    /// page's own included, or one filled so lately that the position book may
+    /// not show it yet. The orders go with the stop, unless the position book
+    /// may yet show a position they have closed: a Close would sell it again.
+    pub(super) fn lets_go(&self, key: &str, gen: Gen, now: DateTime<Utc>) -> Option<bool> {
+        let stop = self.states.get(key).filter(|l| l.gen == gen)?;
+        let side = protected_side(&stop.sl);
+        let sent = self.attempts.get(key).map(|e| &e.attempt);
+        let goes = !sent.is_some_and(|a| !a.ended() || a.unseen(side, now));
+        goes.then(|| sent.is_some_and(|a| may_turn_back(a, now)))
+    }
 }
 
 impl RiskMonitor {
@@ -169,23 +210,8 @@ impl RiskMonitor {
     /// same contract at zero (review P1-4). True while that grace runs; any
     /// other row resets it.
     pub(super) fn zero_row_too_new(&self, key: &str, gen: Option<Gen>, zero_row: bool) -> bool {
-        let mut inner = self.inner.lock();
-        if !zero_row {
-            inner.zero_since.remove(key);
-            return false;
-        }
         let now = self.clock.now();
-        // Zero for an earlier stop, or long ago, says nothing about the
-        // position this stop protects now.
-        let first = match inner.zero_since.get(key) {
-            Some(z) if z.gen == gen && (now - z.last).num_milliseconds() < ZERO_GAP_MS => z.first,
-            _ => now,
-        };
-        let last = now;
-        inner
-            .zero_since
-            .insert(key.to_string(), ZeroRows { gen, first, last });
-        (now - first).num_milliseconds() < BOOK_LAG_GRACE_MS
+        self.inner.lock().zero_row(key, gen, zero_row, now)
     }
 
     /// Exit orders were sent but could not be saved: the trader is told,
@@ -378,7 +404,7 @@ impl RiskMonitor {
             return Err(ExitOutcome::Refused(why.into()));
         }
         if let Some(a) = known.as_ref().filter(|_| !other_side) {
-            self.tell_waiting_part(key, a, a.waiting(net, due), (net, read_at));
+            self.raise(waiting_part(key, a, a.waiting(net, due), (net, read_at)));
         }
         let (quantity, anew) = match due {
             Due::Send { quantity, anew } => (quantity, anew),
@@ -549,13 +575,9 @@ impl RiskMonitor {
 
     /// Forget a closed leg: its row, its state, its subscription when no
     /// other leg needs the instrument, then tell the terminal. Only for the
-    /// stop the exit was decided on: a replacement is never touched, nor the
-    /// row while an order on it may still fill, the page's own included, or
-    /// one filled so lately that the position book may not show it yet. One
-    /// the database does not let go of stays enforced: the next start would
-    /// bring it back. The leg's orders go with their row, unless the position
-    /// book may yet show a position they have closed: a Close would sell it
-    /// again.
+    /// stop the exit was decided on, and when nothing speaks against it
+    /// (`Inner::lets_go`). One the database does not let go of stays
+    /// enforced: the next start would bring it back.
     pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
         // In turn with the writes of the leg's orders: none is added, the
         // page's own included, while the stop goes.
@@ -564,16 +586,12 @@ impl RiskMonitor {
         let (keep_orders, ended) = {
             let now = self.clock.now();
             let inner = self.inner.lock();
-            let Some(stop) = inner.states.get(key).filter(|l| l.gen == gen) else {
+            let Some(keep_orders) = inner.lets_go(key, gen, now) else {
                 return Cleared::No;
             };
-            let side = protected_side(&stop.sl);
-            let sent = inner.attempts.get(key).map(|e| &e.attempt);
-            if sent.is_some_and(|a| !a.ended() || a.unseen(side, now)) {
-                return Cleared::No;
-            }
-            let ended = sent.map(|a| a.children.clone()).unwrap_or_default();
-            (sent.is_some_and(|a| may_turn_back(a, now)), ended)
+            let sent = inner.attempts.get(key);
+            let ended = sent.map(|e| e.attempt.children.clone());
+            (keep_orders, ended.unwrap_or_default())
         };
         if !keep_orders {
             self.keep_numbers(leg, ended).await;

@@ -51,7 +51,7 @@ impl Reads {
         self.turn
     }
 
-    fn begin(&mut self, mode: &str, owner: LiveOwner, at: DateTime<Utc>) -> Reading {
+    pub(super) fn begin(&mut self, mode: &str, owner: LiveOwner, at: DateTime<Utc>) -> Reading {
         Reading {
             mode: mode.to_string(),
             owner,
@@ -62,7 +62,7 @@ impl Reads {
 
     /// The read has ended with `book`. One that began before the last one
     /// ended late, and says less.
-    fn end(&mut self, reading: Reading, book: Value) {
+    pub(super) fn end(&mut self, reading: Reading, book: Value) {
         let last = self.last.get(&reading.mode);
         let since = last.map_or(self.void, |(last, _)| last.turn.max(self.void));
         if reading.turn > since {

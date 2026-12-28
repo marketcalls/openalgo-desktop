@@ -16,7 +16,7 @@
 //! from here, so that the trader can mark it once the order book is back.
 
 use super::reconcile::exit_unconfirmed;
-use super::telling::{begins, late, named, notice, subject, taker};
+use super::telling::{begins, late, named, notice, subject, taker, Alert};
 use super::{
     child_key, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Inner, LegPosition,
     RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
@@ -100,7 +100,7 @@ fn by_position(a: &ExitAttempt, net: i64, now: DateTime<Utc>) -> Ended {
 
 /// The open orders of `a`, on both sides, that have filled by their own
 /// `trades`.
-fn by_trades(leg: &ExitLeg, a: &ExitAttempt, trades: &Corroboration) -> Ended {
+pub(super) fn by_trades(leg: &ExitLeg, a: &ExitAttempt, trades: &Corroboration) -> Ended {
     if !on_both_sides(a) {
         return Ended::new();
     }
@@ -113,6 +113,14 @@ impl Inner {
     /// Whether the order book of `mode` could not be read last time.
     pub(super) fn is_blind(&self, mode: &str) -> bool {
         self.blind.contains_key(mode)
+    }
+
+    /// The order book of `mode` cannot be read, since `now` or longer.
+    pub(super) fn goes_blind(&mut self, mode: &'static str, now: DateTime<Utc>) {
+        self.blind.entry(mode).or_insert_with(|| Blind {
+            since: now,
+            shown: HashMap::new(),
+        });
     }
 
     /// The position book shows `net` for the leg: whether it has for
@@ -135,11 +143,55 @@ impl Inner {
         lasted(since, now)
     }
 
+    /// What the open orders of `a` came to by the position book, which shows
+    /// `net` of the leg now (none: not this leg).
+    pub(super) fn by_the_book(
+        &mut self,
+        (key, leg): (&str, &ExitLeg),
+        a: &ExitAttempt,
+        net: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Ended {
+        let seen = |net: i64| (net, a.children.len());
+        let long = net.filter(|net| self.shown_long(key, leg, seen(*net), now));
+        long.map_or_else(Ended::new, |net| by_position(a, net, now))
+    }
+
     /// The side the leg `key` is on (1 long, -1 short): what the position
     /// book shows says better than its orders `a` which of them may close it.
     fn shown_side(&self, key: &str, a: &ExitAttempt, net: Option<i64>) -> i64 {
         let shown = net.map(i64::signum).filter(|side| *side != 0);
         shown.unwrap_or_else(|| self.held_side(key, a))
+    }
+
+    /// The first order that holds a Close and the stop back because the order
+    /// book has not been read for a while: told once per order. `net`: the
+    /// position the position book shows.
+    pub(super) fn blind_rests(
+        &self,
+        key: &str,
+        net: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Option<Alert> {
+        let e = self.attempts.get(key)?;
+        let blind = self.blind.get(e.leg.mode.as_str())?;
+        if !lasted(blind.since, now) {
+            return None;
+        }
+        // One behind a refused cancel is told of on its own.
+        let holds_up = |c: &&ExitChild| {
+            c.state == ChildState::Working && !c.change_refused && lasted(c.placed_at, now)
+        };
+        let side = self.shown_side(key, &e.attempt, net);
+        let resting = || e.attempt.taking(side).filter(holds_up);
+        let first = resting().next()?;
+        let id = first.order_id.as_deref().unwrap_or_default();
+        let open: i64 = resting().map(ExitChild::open_qty).sum();
+        let message = format!(
+            "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. No Close and no stop sends anything beside it. {}",
+            subject(key, first.by), taker(key), named(resting()), open, what_to_check(key)
+        );
+        Some((key.to_string(), format!("resting {}", id), message))
     }
 }
 
@@ -154,11 +206,7 @@ impl RiskMonitor {
         let (legs, both_sides): (Vec<(String, ExitLeg)>, bool) = {
             let now = self.clock.now();
             let mut inner = self.inner.lock();
-            let blind = Blind {
-                since: now,
-                shown: HashMap::new(),
-            };
-            inner.blind.entry(word).or_insert(blind);
+            inner.goes_blind(word, now);
             // The books of this session say nothing about another's orders.
             let own = |leg: &ExitLeg| {
                 mode == RunMode::Sandbox || leg.owner.refusal(session.as_ref()).is_none()
@@ -210,25 +258,21 @@ impl RiskMonitor {
         let Some(a) = sent else {
             return;
         };
-        let mut ended = trades.map_or_else(Ended::new, |t| by_trades(leg, &a, t));
-        let book = if ended.is_empty() {
-            "position book"
-        } else {
-            "trade book"
-        };
-        {
+        let by_its_trades = trades.map_or_else(Ended::new, |t| by_trades(leg, &a, t));
+        let (book, ended) = {
             let now = self.clock.now();
             let mut inner = self.inner.lock();
-            let seen = |net: i64| (net, a.children.len());
-            let long = net.filter(|net| inner.shown_long(key, leg, seen(*net), now));
+            let by_the_book = inner.by_the_book((key, leg), &a, net, now);
             // Nobody is sending for it now.
             if inner.inflight.contains_key(key) {
                 return;
             }
-            if let Some(net) = long.filter(|_| ended.is_empty()) {
-                ended = by_position(&a, net, now);
+            if by_its_trades.is_empty() {
+                ("position book", by_the_book)
+            } else {
+                ("trade book", by_its_trades)
             }
-        }
+        };
         if ended.is_empty() {
             return;
         }
@@ -315,38 +359,12 @@ impl RiskMonitor {
         }
     }
 
-    /// The trader is told, once per order, of one that holds a Close and the
-    /// stop back because the order book has not been read for a while. `net`:
-    /// the position the position book shows.
+    /// The trader is told of an order that holds a Close and the stop back
+    /// (`Inner::blind_rests`).
     fn tell_blind(&self, key: &str, net: Option<i64>) {
         let now = self.clock.now();
-        let alert = {
-            let inner = self.inner.lock();
-            let Some(e) = inner.attempts.get(key) else {
-                return;
-            };
-            let blind = inner.blind.get(e.leg.mode.as_str());
-            if !blind.is_some_and(|b| lasted(b.since, now)) {
-                return;
-            }
-            // One behind a refused cancel is told of on its own.
-            let holds_up = |c: &&ExitChild| {
-                c.state == ChildState::Working && !c.change_refused && lasted(c.placed_at, now)
-            };
-            let side = inner.shown_side(key, &e.attempt, net);
-            let resting = || e.attempt.taking(side).filter(holds_up);
-            let Some(first) = resting().next() else {
-                return;
-            };
-            let id = first.order_id.as_deref().unwrap_or_default();
-            let open: i64 = resting().map(ExitChild::open_qty).sum();
-            let message = format!(
-                "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. No Close and no stop sends anything beside it. {}",
-                subject(key, first.by), taker(key), named(resting()), open, what_to_check(key)
-            );
-            (format!("resting {}", id), message)
-        };
-        self.alert_once(key, &alert.0, alert.1);
+        let alert = self.inner.lock().blind_rests(key, net, now);
+        self.raise(alert);
     }
 }
 

@@ -864,9 +864,7 @@ impl RiskMonitor {
                 }
             }
         }
-        for (key, reason, message) in alerts {
-            self.alert_once(&key, &reason, message);
-        }
+        self.raise(alerts);
         // Decided under the lock; the work it calls for happens after.
         for (claim, gen, sl, reason) in exits {
             self.spawn(self.clone().run_exit(claim, gen, sl, reason, ltp));
