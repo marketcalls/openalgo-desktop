@@ -285,14 +285,16 @@ impl BookSnapshot {
         found
     }
 
-    /// When several orders of this read could be the placement and all of
-    /// them have filled: one of them, no matter which (`filled_alike`).
-    pub fn filled_alike<'a>(
+    /// When several orders of this read could be the placement, one of
+    /// `waiting` alike of the same position, and it makes no difference which
+    /// of them it is: one of them (`either_one`).
+    pub fn either_one<'a>(
         &'a self,
         u: &Unconfirmed<'_>,
         bound: &dyn Fn(&str) -> bool,
+        waiting: usize,
     ) -> Option<&'a BookOrder> {
-        matching::filled_alike(&self.rows, u, bound, self.tags_reported)
+        matching::either_one(&self.rows, u, bound, self.tags_reported, waiting)
     }
 
     /// This book order belongs to an order its owner knows by its number.
