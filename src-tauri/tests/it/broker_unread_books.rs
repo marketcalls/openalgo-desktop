@@ -387,11 +387,17 @@ impl App {
     async fn press_close_all(&self) -> (String, String, Vec<(String, String)>) {
         let v = self.page("/scalping/api/close_all", json!({})).await;
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        (text(&v["status"]), text(&v["message"]), self.orders())
+    }
+
+    /// The side and size of each order sent so far.
+    fn orders(&self) -> Vec<(String, String)> {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let sent = self.fake.bodies_to(self.place);
         let sent = sent
             .iter()
             .map(|o| (text(&o["transactionType"]), text(&o["quantity"])));
-        (text(&v["status"]), text(&v["message"]), sent.collect())
+        sent.collect()
     }
 }
 
@@ -475,25 +481,32 @@ async fn a_samco_position_traded_today_is_as_the_day_book_says() {
     app.shutdown().await;
 }
 
+/// The row, with the 75 it states as carried over from an earlier day.
+fn carried_over(row: &str) -> String {
+    let stated = r#""carryForwardQuantity":"75","netQuantity""#;
+    row.replace(r#""netQuantity""#, stated)
+}
+
+fn sent(side: &str, quantity: u32) -> Vec<(String, String)> {
+    vec![(side.to_string(), quantity.to_string())]
+}
+
 /// Samco does not say whether the DAY book counts what was carried over. A
 /// position of an earlier day that was sold today can be a short one there:
-/// Close All must not buy it back. When the two books differ it names the
+/// Close All must not buy it back. When the two books are on opposite sides,
+/// or one has nothing left of a position that was carried over, it names the
 /// position and sends nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_samco_position_the_two_books_state_differently_is_not_known() {
-    let carried_over = |row: &str| {
-        let stated = r#""carryForwardQuantity":"75","netQuantity""#;
-        row.replace(r#""netQuantity""#, stated)
-    };
+async fn a_samco_position_the_two_books_do_not_settle_is_not_known() {
     let sold = option_row("NRML", "SELL", 75);
     let gone = carried_over(&option_row("NRML", "BUY", 0));
     let half = option_row("NRML", "BUY", 75);
-    let all = option_row("NRML", "BUY", 150);
+    let none = option_row("NRML", "BUY", 0);
     let sold_carried = carried_over(&sold);
     for (day, (status, net)) in [
         (&sold, (200, &*gone)),
         (&sold, (200, &*half)),
-        (&half, (200, &*all)),
+        (&none, (200, &*half)),
         (&sold_carried, (500, "oops")),
     ] {
         let app = samco_app((status, net)).await;
@@ -504,6 +517,97 @@ async fn a_samco_position_the_two_books_state_differently_is_not_known() {
         assert!(said.contains(CALL), "{day} {net}: {said}");
         app.shutdown().await;
     }
+}
+
+/// A position of an earlier day that was sold today, and that the NET book
+/// does not list any more: nothing is held, though the DAY book has a short
+/// one. Close All bought it back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_all_at_samco_does_not_buy_back_what_the_net_book_dropped() {
+    let another = option_row("NRML", "BUY", 75).replace("24600CE", "24600PE");
+    let sold = carried_over(&option_row("NRML", "SELL", 75));
+    for net in [
+        r#"{"status":"Success","positionDetails":[]}"#,
+        r#"{"status":"Failure","statusMessage":"No Positions Found"}"#,
+        &*another,
+    ] {
+        let app = samco_app((200, net)).await;
+        app.fake.route(DAY, 200, &sold);
+        let (status, said, sent) = app.press_close_all().await;
+        assert!(sent.is_empty(), "{net}: {sent:?}");
+        assert_eq!(status, "error", "{net}: {said}");
+        assert!(said.contains(CALL), "{net}: {said}");
+        app.shutdown().await;
+    }
+}
+
+/// Both books have the position on one side, in two sizes: the smaller one is
+/// held for certain, and Close All sends that. It does not say that the
+/// position is closed, as more of it may be open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_all_at_samco_sends_the_smaller_of_two_sizes_and_says_so() {
+    for (side, exit) in [("BUY", "SELL"), ("SELL", "BUY")] {
+        for (day, net) in [(75, 150), (150, 75)] {
+            let app = samco_app((200, &option_row("NRML", side, net))).await;
+            app.fake.route(DAY, 200, &option_row("NRML", side, day));
+            let (status, said, orders) = app.press_close_all().await;
+            assert_eq!(orders, sent(exit, 75), "{side} {day} {net}: {said}");
+            assert_eq!(status, "error", "{side} {day} {net}: {said}");
+            for part in ["Closed 0 ", CALL, "75 was sent", "Samco's app"] {
+                assert!(said.contains(part), "{side} {day} {net}: {said}");
+            }
+            app.shutdown().await;
+        }
+    }
+}
+
+/// A stop does the same: what is held for certain is sold when its price is
+/// reached, and the stop stays. It sent nothing while the two books differed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_at_samco_sends_the_smaller_of_two_sizes() {
+    use openalgo_desktop_lib::scalping::store::SlUpsert;
+    let app = samco_app((200, &option_row("NRML", "BUY", 150))).await;
+    app.fake.route(DAY, 200, &option_row("NRML", "BUY", 75));
+    let stop = SlUpsert {
+        symbol: CALL.into(),
+        exchange: "NFO".into(),
+        product: "NRML".into(),
+        mode: "live".into(),
+        side: Some("BUY".into()),
+        entry_price: Some(100.0),
+        quantity: Some(150),
+        initial_sl: Some(95.0),
+        is_active: Some(true),
+        ..SlUpsert::default()
+    };
+    app.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    let monitor = app.ctx.scalping.monitor.clone();
+    // The stop is taken first, then its prices are asked for: there is no
+    // feed here.
+    let asked = std::time::Duration::from_secs(5);
+    let _ = tokio::time::timeout(asked, monitor.sync()).await;
+    assert_eq!(monitor.leg_count(), 1);
+    monitor.process_tick(CALL, "NFO", 90.0).await;
+    monitor.wait_idle().await;
+    assert_eq!(app.orders(), sent("SELL", 75));
+    assert_eq!(monitor.leg_count(), 1, "the stop stays");
+    app.shutdown().await;
+}
+
+/// A position whose size the books do not settle is the only one named: the
+/// other contracts of its exchange were read, and none of them is held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_all_at_samco_names_only_the_position_that_is_not_known() {
+    const PUT: &str = "NIFTY28OCT2624600PE";
+    let app = samco_app((200, &option_row("NRML", "BUY", 75))).await;
+    app.fake.route(DAY, 200, &option_row("NRML", "SELL", 75));
+    let store = &app.ctx.scalping.store;
+    store.track(PUT, "NFO", "NRML", "live").unwrap();
+    let (status, said, sent) = app.press_close_all().await;
+    assert!(sent.is_empty(), "{sent:?}");
+    assert_eq!(status, "error", "{said}");
+    assert!(said.contains(CALL) && !said.contains(PUT), "{said}");
+    app.shutdown().await;
 }
 
 /// An order of the page needs to know what was held before it. The position
