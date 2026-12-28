@@ -222,6 +222,37 @@ fn book_or_error(status: reqwest::StatusCode, v: Value, key: &str) -> Result<Val
     Err(samco_error(status, &v, "Samco could not load this book."))
 }
 
+/// The rows of an order book Samco confirmed: a `Success` with its list, or a
+/// `Failure` that says the book is empty. `None` for any other answer, rows
+/// with a `Failure` beside them included (BR-02), and for a server error,
+/// whatever its body says (BR-03).
+fn confirmed_orders(status: reqwest::StatusCode, v: &Value) -> Option<Vec<Value>> {
+    let rows = v.get("orderBookDetails").and_then(Value::as_array);
+    let empty = rows.is_none_or(Vec::is_empty);
+    if status.is_server_error() {
+        None
+    } else if is_success(v) {
+        rows.cloned()
+    } else {
+        (empty && says_empty_book(v)).then(Vec::new)
+    }
+}
+
+/// Today's orders as Samco sends them, for a check that must not take what
+/// was not read for "no orders": none unless Samco confirmed them.
+pub(super) async fn orders_today(b: &SamcoBroker, auth: &AuthToken) -> Option<Vec<Value>> {
+    let read = b.send(Method::GET, "/order/orderBook", auth, None).await;
+    let rows = read
+        .as_ref()
+        .ok()
+        .and_then(|(s, v)| confirmed_orders(*s, v));
+    if rows.is_none() {
+        let why = read.err().map_or("not confirmed", |e| e.code());
+        tracing::warn!("Samco order book was not read: {}", why);
+    }
+    rows
+}
+
 pub async fn get_order_book(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Order>> {
     let (status, v) = b.send(Method::GET, "/order/orderBook", auth, None).await?;
     let v = book_or_error(status, v, "orderBookDetails")?;
@@ -291,26 +322,20 @@ pub async fn get_holdings(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Holdi
 /// sign-in message.
 pub async fn cancel_all_orders(b: &SamcoBroker, auth: &AuthToken) -> Result<CancelAllResult> {
     let (status, v) = b.send(Method::GET, "/order/orderBook", auth, None).await?;
-    // A server error is no answer, whatever its body says (BR-03).
-    let answered = !status.is_server_error();
     let mut result = CancelAllResult::default();
-    let orders: Vec<Value> = match v.get("orderBookDetails") {
-        Some(Value::Array(a)) if answered && is_success(&v) => a.clone(),
-        _ if answered && !is_success(&v) && says_empty_book(&v) => Vec::new(),
-        _ => {
-            tracing::error!(
-                status = status.as_u16(),
-                "Samco order book not confirmed for cancel all: {}",
-                text(v.get("statusMessage"))
-            );
-            return Err(match samco_error(status, &v, "") {
-                e @ AppError::Auth(_) => e,
-                _ => AppError::Broker(
-                    "Samco could not load the order book, so no order was cancelled. Check your orders on Samco and try again."
-                        .into(),
-                ),
-            });
-        }
+    let Some(orders) = confirmed_orders(status, &v) else {
+        tracing::error!(
+            status = status.as_u16(),
+            "Samco order book not confirmed for cancel all: {}",
+            text(v.get("statusMessage"))
+        );
+        return Err(match samco_error(status, &v, "") {
+            e @ AppError::Auth(_) => e,
+            _ => AppError::Broker(
+                "Samco could not load the order book, so no order was cancelled. Check your orders on Samco and try again."
+                    .into(),
+            ),
+        });
     };
     let ids: Vec<String> = orders
         .iter()
