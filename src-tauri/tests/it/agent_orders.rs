@@ -384,10 +384,144 @@ async fn chats_racing_to_send_the_same_order_send_it_once() {
         if out["ok"] == true {
             sent += 1;
         } else {
-            refused_from_another_chat(&out);
+            assert_eq!(out["code"], "duplicate_order", "{}", out);
+            let message = out["message"].as_str().unwrap();
+            assert!(message.contains("another chat"), "{}", message);
         }
     }
     assert_eq!((sent, placed(&h)), (1, 1));
+    h.shutdown().await;
+}
+
+/// Refused as a repeat, told in plain words: nothing was sent, and where to
+/// look before asking again.
+fn refused_as_a_repeat(out: &Value) {
+    assert_eq!(out["status"], "blocked", "{}", out);
+    assert_eq!(out["code"], "duplicate_order", "{}", out);
+    let message = out["message"].as_str().unwrap();
+    for words in ["Nothing was sent for this one", "Order Book"] {
+        assert!(message.contains(words), "{}: {}", words, message);
+    }
+}
+
+/// Place `buy("SBIN")` while the broker takes `seconds` over it.
+async fn answered_after(h: &H, ctx: &ToolCtx, seconds: i64) -> Value {
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    let at_the_broker = async {
+        tokio::time::timeout(std::time::Duration::from_secs(20), gate.entered.notified())
+            .await
+            .expect("no order reached the broker");
+        *h.mock.place_gate.lock() = None;
+        h.clock.advance(chrono::Duration::seconds(seconds));
+        gate.release.notify_one();
+    };
+    tokio::join!(call(ctx, "place_order", buy("SBIN")), at_the_broker).0
+}
+
+/// Approved in two chats at the same moment, the second one's price read
+/// stalled until the broker client gave up: its check came half a minute
+/// after the first order went out, past the window, and it went out too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_order_approved_in_two_chats_goes_out_once_however_long_a_price_takes() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    let (quick, stalled) = (run(&h, "quick"), run(&h, "stalled"));
+    let out = call(&quick, "place_order", buy("SBIN")).await;
+    assert_eq!(out["ok"], true, "{}", out);
+    h.clock.advance(chrono::Duration::milliseconds(29_700));
+    let late = call(&stalled, "place_order", buy("SBIN")).await;
+    assert_eq!(placed(&h), 1, "{}", late);
+    refused_as_a_repeat(&late);
+    // Asked for and approved again, it is a second order.
+    let again = call(&run(&h, "stalled"), "place_order", buy("SBIN")).await;
+    assert_eq!(again["ok"], true, "{}", again);
+    h.shutdown().await;
+}
+
+/// A broker that gives no answer takes 30 seconds to say so, longer than the
+/// window: the order sent again a second later went out twice. The window
+/// runs from the end of that wait, and no longer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_sent_again_after_a_slow_lost_answer_is_refused() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    h.mock
+        .after_send
+        .lock()
+        .push_back((AfterSend::Dropped, "open"));
+    let lost = answered_after(&h, &run(&h, "lost"), 30).await;
+    assert_eq!(lost["status"], "unknown", "{}", lost);
+    h.clock.advance(chrono::Duration::seconds(1));
+    for chat in ["lost", "another"] {
+        let again = call(&run(&h, chat), "place_order", buy("SBIN")).await;
+        assert_eq!(placed(&h), 1, "{}: {}", chat, again);
+        refused_as_a_repeat(&again);
+    }
+    h.clock.advance(chrono::Duration::seconds(9));
+    let later = call(&run(&h, "lost"), "place_order", buy("SBIN")).await;
+    assert_eq!(later["ok"], true, "{}", later);
+    h.shutdown().await;
+}
+
+/// Two identical orders approved together run one after the other. The
+/// second is refused, as on the web, however long the first one takes; when
+/// the broker refuses the first, the second goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_identical_orders_approved_together_go_out_once() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    let together = run(&h, "together");
+    let first = answered_after(&h, &together, 30).await;
+    assert_eq!(first["ok"], true, "{}", first);
+    let second = call(&together, "place_order", buy("SBIN")).await;
+    assert_eq!(second["code"], "duplicate_order", "{}", second);
+    assert_eq!(placed(&h), 1);
+    h.clock.advance(chrono::Duration::seconds(10));
+    h.mock
+        .order_ids
+        .lock()
+        .push_back(Err("Invalid quantity".into()));
+    let together = run(&h, "refused-first");
+    let first = answered_after(&h, &together, 30).await;
+    assert_eq!(first["ok"], false, "{}", first);
+    let second = call(&together, "place_order", buy("SBIN")).await;
+    assert_eq!(second["ok"], true, "{}", second);
+    h.shutdown().await;
+}
+
+/// An order the broker has not answered yet holds back the same one approved
+/// meanwhile. One whose answer never comes, because the trader closed the
+/// page, does so for the two minutes a call may take and the window after
+/// them, not for hours.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_still_at_the_broker_holds_back_the_same_one() {
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    let ctx = run(&h, "slow");
+    let turn = tokio::spawn(async move { call(&ctx, "place_order", buy("SBIN")).await });
+    tokio::time::timeout(std::time::Duration::from_secs(20), gate.entered.notified())
+        .await
+        .expect("no order reached the broker");
+    *h.mock.place_gate.lock() = None;
+    h.clock.advance(chrono::Duration::seconds(60));
+    let meanwhile = call(&run(&h, "another"), "place_order", buy("SBIN")).await;
+    assert_eq!(placed(&h), 0, "{}", meanwhile);
+    refused_as_a_repeat(&meanwhile);
+    turn.abort();
+    gate.release.notify_one();
+    h.clock.advance(chrono::Duration::seconds(69));
+    let still = call(&run(&h, "another"), "place_order", buy("SBIN")).await;
+    refused_as_a_repeat(&still);
+    h.clock.advance(chrono::Duration::seconds(1));
+    let later = call(&run(&h, "another"), "place_order", buy("SBIN")).await;
+    assert_eq!(later["ok"], true, "{}", later);
     h.shutdown().await;
 }
 
