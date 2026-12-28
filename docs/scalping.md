@@ -368,7 +368,8 @@ When a stop or a Close needs you, OpenAlgo tells you in three places:
 - **On your alert channels** (Telegram, WhatsApp, Slack, Discord), so also with
   the browser closed: "Stop Needs You", and "Stop No Longer Needs You" when it is
   over. Every channel that is on and receives at least one group of alerts gets
-  it; there is no separate switch.
+  it; there is no separate switch. Just after OpenAlgo starts, WhatsApp may still
+  be connecting: the message then waits for it, up to two minutes.
 - **On the Health page**, one alert per position, which goes away when it is over
   ([Health monitoring](health-monitoring.md#alerts)).
 
