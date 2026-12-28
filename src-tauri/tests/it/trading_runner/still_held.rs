@@ -126,3 +126,38 @@ async fn an_order_that_works_may_be_a_position() {
         assert_eq!(t.still_held(mode).await["held"], json!([]), "{mode}");
     }
 }
+
+/// An order that waits for approval is not one without an answer: the run
+/// sends its next orders meanwhile, and what waits can be sent after the
+/// trader closed. Its Stop closes nothing until it is approved or rejected.
+#[tokio::test]
+async fn an_order_that_waits_for_approval_is_told_as_that() {
+    let (t, mock) = approvals::setup_live(true).await;
+    let id = t.deploy("SBIN").await;
+    t.start(&id).await;
+    t.buy(&id, 1, 3).await;
+    let held = t.still_held("live").await["held"].clone();
+    assert_eq!(held, json!([sbin(Value::Null, "waiting")]));
+
+    let bought = approvals::sbin_order("MOCK-1", "BUY", 3);
+    *mock.order_book.lock() = Some(Ok(vec![bought]));
+    *mock.positions.lock() = Some(Ok(vec![approvals::sbin_long(3)]));
+    let (_, _, _, pending) = approvals::held_row(&t);
+    let path = format!("/action-center/approve/{}", pending.unwrap());
+    let (s, v) = t.call(Method::POST, &path, Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    let held = t.still_held("live").await["held"].clone();
+    assert_eq!(held, json!([sbin(json!(3), "holds")]));
+
+    for (intent, quantity) in [(2, 2), (3, 1)] {
+        let v = t.order(&id, intent, "sell", quantity).await;
+        assert_eq!(v["sent"], 1, "one that waits holds no other back: {v}");
+        let held = t.still_held("live").await["held"].clone();
+        assert_eq!(held, json!([sbin(json!(3), "waiting")]));
+    }
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::CONFLICT, "Stop cannot close it: {v}");
+    let sent = approvals::placed(&mock);
+    assert_eq!(sent, vec![("BUY".to_string(), 3)]);
+}

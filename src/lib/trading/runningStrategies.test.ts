@@ -91,7 +91,7 @@ describe('what a question before a close says of them', () => {
 
   it('tells of an exit that is already on its way, and offers no second one', () => {
     expect(said(holding('EMA Cross', { stage: 'leaving' }))).toBe(
-      'EMA Cross has already sent an exit for this position, which has not filled completely yet, as far as OpenAlgo knows. If you close here too, both orders can fill, which would open a new position the other way. Check that exit in the Order Book first.'
+      'EMA Cross has already sent an exit for this position, which has not filled completely yet, as far as OpenAlgo knows. If you close here too, both orders can fill, which would open a new position the other way. Check that exit in the Order Book first. If it is cancelled or refused, EMA Cross still counts the position as its own and can send another exit.'
     )
   })
 
@@ -105,8 +105,8 @@ describe('what a question before a close says of them', () => {
 
   it('says the same of an OpenScript strategy, also of what it is known to hold', () => {
     const rest =
-      'Until that is settled, it sends no other order, and Stop cannot close its position. Once it is settled, its next exit can send the same quantity again, which would open a new position the other way. Check the Action Center, and Unconfirmed Orders on the Health page, first.'
-    const order = 'an order it sent has had no answer yet, or waits for your approval.'
+      'Until that is settled, it sends no other order, and Stop cannot close its position. Once it is settled, its next exit can send the same quantity again, which would open a new position the other way. Check Unconfirmed Orders on the Health page first.'
+    const order = 'an order it sent has had no answer yet.'
     expect(said(script('Breakout', { quantity: null, stage: 'unanswered' }))).toBe(
       `The OpenScript strategy Breakout is running and may hold this position: ${order} ${rest}`
     )
@@ -115,9 +115,21 @@ describe('what a question before a close says of them', () => {
     )
   })
 
+  it('does not say that a script sends nothing while an order of it waits for approval', () => {
+    const rest =
+      'It does not know of this close: an exit that you approve there later, or its next exit, can send the same quantity again, which would open a new position the other way. Stop cannot close its position while an order waits. To avoid that, approve or reject what waits, then press Stop for it in the Strategies panel in Charts instead.'
+    const order = 'an order of it waits for your approval in the Action Center.'
+    expect(said(script('Breakout', { quantity: null, stage: 'waiting' }))).toBe(
+      `The OpenScript strategy Breakout is running and may hold this position: ${order} ${rest}`
+    )
+    expect(said(script('Breakout', { stage: 'waiting' }))).toBe(
+      `The OpenScript strategy Breakout is running and still holds this position, but ${order} ${rest}`
+    )
+  })
+
   it('does not advise against closing what nothing watches', () => {
     expect(said(holding('EMA Cross', { quantity: null, stage: 'unwatched' }))).toBe(
-      'EMA Cross may hold this position, but OpenAlgo does not watch it: its run could not be read back from its orders. No stop-loss, target or square-off is sent for it, and Close leg and Stop cannot close it. Closing here does not end the run. OpenAlgo tries to read it back at its next start, so look at the page of EMA Cross then.'
+      'EMA Cross may hold this position, but OpenAlgo does not watch it: its run could not be read back from its orders. No stop-loss, target or square-off is sent for it, and Close leg and Stop cannot close it. Closing here does not end the run. OpenAlgo tries to read it back at its next start. If it can, EMA Cross counts the position as its own again and can send the same quantity again, which would open a new position the other way, so look at the page of EMA Cross then.'
     )
   })
 
