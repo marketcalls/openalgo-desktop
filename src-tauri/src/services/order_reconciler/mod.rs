@@ -1839,6 +1839,54 @@ mod tests {
         }
     }
 
+    /// A row that leaves out what tells one order from another may be the
+    /// order: it is never taken for it, and neither the trader's word nor
+    /// OpenAlgo alone releases the order beside it. One that names something
+    /// else holds nothing.
+    #[tokio::test]
+    async fn a_row_that_leaves_something_out_may_be_the_order() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let flat = Corroboration::from_books(&json!({"data": []}), &json!({"data": []}));
+        let sent = Unconfirmed {
+            net_before: Some(0),
+            ..u(None)
+        };
+        let with = |change: fn(&mut BookOrder)| {
+            let at = "2026-10-07 10:00:02";
+            let mut r = row("1", "NIFTY24500CE", "BUY", 75, None, at);
+            change(&mut r);
+            r
+        };
+        for (shown, may_be) in [
+            (with(|r| r.symbol.clear()), true),
+            (with(|r| r.exchange.clear()), true),
+            (with(|r| r.action.clear()), true),
+            (with(|r| r.action = "UNKNOWN".into()), true),
+            (with(|r| r.quantity = 0), true),
+            (with(|r| r.order_id.clear()), true),
+            (with(|r| r.symbol = "NIFTY24500PE".into()), false),
+            (with(|r| r.exchange = "BFO".into()), false),
+            (with(|r| r.action = "SELL".into()), false),
+            (with(|r| r.quantity = 150), false),
+        ] {
+            let case = format!("{shown:?}");
+            let rows = [shown];
+            let free = |_: &str| false;
+            assert_eq!(find_placed(&rows, &sent, &free, false), Found::Absent);
+            assert_eq!(may_be_placed(&rows, &sent, &free), may_be, "{case}");
+            let live = AbsenceTracker::new();
+            let late = std::iter::once(LIVE_RELEASE_SECS + 60);
+            let reads = (0..=i64::from(ABSENT_READS)).map(|i| i * ABSENT_SPAN_SECS);
+            let mut verdict = Absence::Wait;
+            for secs in reads.chain(late) {
+                let read = t0 + chrono::Duration::seconds(secs);
+                let book = BookSnapshot::new(rows.to_vec(), read).with_corroboration(flat.clone());
+                verdict = live.judge("l", "7", RunMode::Live, &book, &sent).await;
+            }
+            assert_eq!(verdict != Absence::NotPlaced, may_be, "{case}");
+        }
+    }
+
     /// Whose the book's orders are cannot be told: none of them is matched to
     /// a placement, and none releases one either. In Live the trader is asked;
     /// in Sandbox the reads begin to count once it can be told.

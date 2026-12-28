@@ -253,4 +253,47 @@ mod tests {
         bought[0]["action"] = json!("BUY");
         assert!(!book(bought).shows_filled(&a1(0)));
     }
+
+    /// What a row leaves out of its symbol, exchange and side says nothing
+    /// against it: it may be the order's, and one under the order's own number
+    /// is. A row that names something else in any of them is not. A symbol
+    /// without its exchange is the broker's own word for the contract.
+    #[test]
+    fn what_a_trade_leaves_out_says_nothing_against_it() {
+        for (key, value, may_be) in [
+            ("symbol", "", true),
+            ("symbol", "NIFTY24500PE", false),
+            ("exchange", "", true),
+            ("exchange", "BFO", false),
+            ("action", "", true),
+            ("action", "unknown", true),
+            ("action", "BUY", false),
+        ] {
+            let row = |order| {
+                let mut row = trade(order, "T1", json!(130));
+                row[key] = json!(value);
+                book(vec![row])
+            };
+            let case = format!("{key}: {value:?}");
+            assert_eq!(row("B2").trade_seen(&a1(0), &|_| false), may_be, "{case}");
+            assert!(!row("B2").trade_seen(&a1(0), &|id| id == "B2"), "{case}");
+            assert_eq!(row("A1").shows_filled(&a1(0)), may_be, "{case}");
+        }
+        let mut own_word = trade("B2", "T1", json!(130));
+        own_word["symbol"] = json!("NSE_FO|NIFTY 24500 CE");
+        own_word["exchange"] = json!("");
+        assert!(book(vec![own_word]).trade_seen(&a1(0), &|_| false));
+    }
+
+    /// Rupeezy counts MCX in lots, which a row without its exchange does not
+    /// say: 1 may be the lot that is known, or all of it is unknown.
+    #[test]
+    fn a_quantity_without_its_exchange_may_be_in_lots_on_mcx() {
+        let mut short = trade("A1", "T1", json!(1));
+        short["exchange"] = json!("");
+        let on = |exchange| Unconfirmed { exchange, ..a1(1) };
+        let short = book(vec![short]);
+        assert!(short.trade_seen(&on("MCX"), &|_| true));
+        assert!(!short.trade_seen(&on("NFO"), &|_| true));
+    }
 }
