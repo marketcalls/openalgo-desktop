@@ -58,7 +58,7 @@ impl Said {
             Much::Only(said) => (said != sends).then_some(said > sends),
         };
         let stop = truth.stop.filter(|_| by != By::Close);
-        let close = Some(truth.close).filter(|_| by != By::Stop);
+        let close = (by != By::Stop).then_some(truth.close);
         let mut wrong = stop.into_iter().chain(close).filter_map(compare);
         wrong.next()
     }
