@@ -449,6 +449,16 @@ Feature: Flow
     When the trader imports it and exports it again
     Then its nodes and connections are the same as before
 
+  # Source: src-tauri/src/flow/nodes/books.rs
+  # Test: src-tauri/src/flow/nodes/data_tests/strategy_modes.rs "a_workflow_reads_only_the_mode_openalgo_is_in"
+  # Test: src-tauri/src/flow/nodes/data_tests/pnl.rs "the_node_reports_and_refuses_as_the_web"
+  @FR-FLOW-32
+  Scenario: The profit of a workflow is of one mode
+    Given a workflow traded in the sandbox and in Live
+    When its Strategy P&L node runs in Live
+    Then it counts the Live trades only, and its mode is "live"
+    But when the positions cannot be read the node fails, and never answers zero
+
   # Source: src-tauri/src/flow/service/transfer.rs
   # Test: src-tauri/src/server/tests/flow_rules.rs "import_migrates_then_validates"
   @FR-FLOW-28

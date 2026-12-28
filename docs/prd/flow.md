@@ -41,6 +41,8 @@ webhook, or when the trader clicks **Run Now**.
 - **FR-FLOW-12** An order whose answer was lost is not sent again by the workflow, and its branch stops. (`src-tauri/src/flow/nodes/orders.rs`)
 - **FR-FLOW-13** A Close Positions node that names a symbol closes that symbol only; in Semi-Auto it is refused. (`src-tauri/src/flow/nodes/internal.rs`)
 
+- **FR-FLOW-32** Strategy P&L answers for the workflow's own trades in the mode OpenAlgo is in, and says which mode that is; without the position book it is an error, never a zero. (`src-tauri/src/flow/nodes/books.rs`)
+
 ### Triggers
 
 - **FR-FLOW-14** A workflow has exactly one trigger: a schedule, a price alert, an order update or a webhook. (`src-tauri/src/flow/validator/structure.rs`)

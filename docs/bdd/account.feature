@@ -291,6 +291,81 @@ Feature: Books, funds, margin and P&L
     And in analyzer mode it is of the sandbox capital
     But when the funds cannot be read, the chart is shown without a percentage
 
+  # ---------------------------------------------------- positions by strategy
+
+  # Source: src-tauri/src/services/position_strategies_service.rs
+  # Source: src/lib/positionStrategies.ts
+  # Test: src/pages/Positions.strategies.test.tsx "names who holds each position and leaves the figures of the broker alone"
+  # Test: src-tauri/src/services/position_strategies_service/tests/replay.rs "every_call_of_the_webs_own_tests_answers_the_same"
+  @FR-ACC-21
+  Scenario: A position shared by a strategy and the trader
+    Given the strategy "EMA Cross" bought 100 SBIN
+    And the trader bought 50 SBIN by hand in the same product
+    When the trader opens Positions
+    Then SBIN is one row of 150 with the tag "EMA Cross + Manual"
+    And grouped by strategy it is one row of 100 and one of 50
+
+  # Source: src-tauri/src/services/position_strategies_service.rs
+  # Test: src-tauri/src/server/tests/position_strategies.rs "a_book_that_cannot_be_read_is_an_error_and_not_an_empty_answer"
+  # Test: src/pages/Positions.strategies.test.tsx "keeps the positions after %s, with one line and the missing sign"
+  @FR-ACC-21
+  Scenario: The strategies cannot be read
+    When the trader opens Positions
+    Then every position is there with its price and P&L, and "--" for its strategy
+    And the page says that the strategies could not be read
+    But it never says that the trader placed them by hand
+
+  # Source: src/components/books-a/useCloseQuestion.ts
+  # Test: src/pages/Positions.strategies.test.tsx "names the whole quantity and the holders before it closes anything"
+  # Test: src/pages/Positions.strategies.test.tsx "closes at once what one strategy holds"
+  @FR-ACC-22
+  Scenario: Close on a shared position asks first
+    Given SBIN is held by "EMA Cross" and by the trader
+    When the trader presses Close on it
+    Then a question names the mode, the whole quantity and both shares
+    And nothing is sent until the trader confirms
+    But Close on a position of one holder is sent at once
+
+  # Source: src-tauri/src/services/ui_order_service.rs
+  # Test: src-tauri/src/server/tests/position_strategies.rs "a_close_pressed_in_the_other_mode_closes_nothing"
+  # Test: src/pages/Positions.strategies.test.tsx "after %s, says so and shows the mode the server is in"
+  @FR-ACC-23
+  Scenario: OpenAlgo was switched to Live somewhere else
+    Given the page shows the sandbox positions
+    And OpenAlgo was switched to Live from a phone
+    When the trader presses Close or confirms Close All
+    Then no order is sent
+    And the trader reads that OpenAlgo is in Live mode and nothing was closed
+    And the page shows the Live positions
+
+  # Source: src-tauri/src/strategy/book/mod.rs
+  # Test: src-tauri/src/flow/nodes/data_tests/strategy_modes.rs "a_workflow_reads_only_the_mode_openalgo_is_in"
+  @FR-ACC-24
+  Scenario: A strategy goes from the sandbox to Live
+    Given a workflow bought 100 SBIN in the sandbox
+    When OpenAlgo is switched to Live and the workflow buys 10
+    Then the workflow reads 10 held, not 110
+
+  # Source: src-tauri/src/strategy/book/closes.rs
+  # Test: src-tauri/src/strategy/book/tests.rs "a_close_ends_a_long_and_a_short_of_two_strategies_at_its_price"
+  # Test: src-tauri/src/flow/nodes/data_tests/strategy_modes.rs "close_on_the_positions_page_ends_the_leg_in_the_sandbox"
+  @FR-ACC-24
+  Scenario: The trader closes what a strategy holds
+    Given a workflow holds 100 SBIN
+    When the trader presses Close on SBIN and it fills
+    Then the workflow reads nothing held, and the profit at the price of the fill
+    And its exit sells nothing a second time
+
+  # Source: src-tauri/src/strategy/book/undecided.rs
+  # Test: src-tauri/src/strategy/book/tests/upgrade.rs "an_undecided_leg_goes_on_in_each_mode_with_that_modes_trades"
+  # Test: src-tauri/src/strategy/book/tests/upgrade.rs "a_leg_traded_in_both_modes_is_undecided_and_counts_in_both"
+  @FR-ACC-25
+  Scenario: A position from before the update that was traded in both modes
+    Given a strategy held 100 SBIN when the app was updated
+    When the strategy asks what it holds, in Live or in the sandbox
+    Then it is 100, as before the update
+    And Positions asks once whether it was Live or Sandbox
+
   # -------------------------------------------------------------- exports
 
   # Source: src/lib/csvFileName.ts

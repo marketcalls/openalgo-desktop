@@ -46,6 +46,14 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 - **FR-ACC-15** When a book cannot be read, its page says so in place of the table, never that there are no orders, trades or positions. (`src/pages/OrderBook.tsx`)
 - **FR-ACC-20** After a switch between Live and analyzer mode, the books, the GTT tab, the Dashboard and the PnL Tracker drop the other mode's rows and figures at once and read again; when that read fails they show `--` or the reason, never the other mode's money. (`src/hooks/useRequestGeneration.ts`)
 
+### Positions by strategy
+
+- **FR-ACC-21** Positions names who holds each position, in Live and in the sandbox: a strategy, several with the quantity of each, or the trader by hand; it groups, filters and exports by strategy. What nobody is confirmed to hold is said to be so, and a figure that is not known is `--`, never a number. (`src-tauri/src/services/position_strategies_service.rs`)
+- **FR-ACC-22** Close ends the whole position at the broker, so it asks first when a strategy and another holder share it, naming the mode, the quantity and each share. It never waits when that is not known, and the question follows the position while it is open. (`src/components/books-a/useCloseQuestion.ts`)
+- **FR-ACC-23** Close and Close All act only in the mode whose positions are on the page. If OpenAlgo is in the other one by then, nothing is sent, the trader is told, and the page changes to it. (`src-tauri/src/services/ui_order_service.rs`)
+- **FR-ACC-24** What a strategy traded is counted in Live and in the sandbox apart, an intraday position ends with its day, and a Close ends it for every strategy that held it, at its fill price. (`src-tauri/src/strategy/book/mod.rs`)
+- **FR-ACC-25** An update changes no figure a strategy reads: a position of an older version that cannot be told to be Live or sandbox counts in both, as before, until the trader says once which it was. (`src-tauri/src/strategy/book/undecided.rs`)
+
 ### P&L Tracker
 
 - **FR-ACC-16** The PnL Tracker draws the day's P&L minute by minute from today's trades, the open and carried positions and 1-minute candles, with its highest and lowest point and the drawdown. What it could not read, the carried positions or the candles of a symbol, it names on the page and in the reply. (`src-tauri/src/services/pnl_tracker_service.rs`)
@@ -73,6 +81,12 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
   out and gives the total of the rest.
 - An order filled in parts answers the average over its fills; the web can
   answer one fill's price.
+- Positions keeps the rows last read when a refresh fails, with a note; the web
+  shows the error in their place.
+- A symbol closed by a workflow's Close Positions node ends the shares of every
+  strategy in it, like Close, in Live too; the web's book keeps them there.
+- The question about positions of an older version covers closed ones with a
+  profit or loss too; the web has a command for those.
 - The P&L Tracker reads its percentage against the account's real capital; the
   web always divides by 1,00,000.
 - The P&L Tracker keeps two products in one contract apart; the web merges them.

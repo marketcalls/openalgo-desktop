@@ -43,27 +43,97 @@ the bottom.
   the top right of the window says which mode you are in.
 - **Summary cards**: **Open Positions**, **Long**, **Short** and **Total
   P&L**.
-- **Table**: **Symbol**, **Exchange**, **Product**, **Qty**, **Avg Price**,
-  **LTP**, **P&L**, **P&L %**, and a close button on each open row. Click a
-  column header to sort.
-- **Settings**: group rows by **Underlying** or **Underlying & Expiry** (with
-  a subtotal per group), and filter by product (CNC, MIS, NRML), direction
-  (Long, Short) and exchange. Active filters show as chips above the table.
+- **Table**: **Symbol**, **Exchange**, **Product**, **Strategy**, **Qty**,
+  **Avg Price**, **LTP**, **P&L**, **P&L %**, and a close button on each open
+  row. Click a column header to sort.
+- **Settings**: group rows by **Strategy**, **Underlying** or **Underlying &
+  Expiry** (with a subtotal per group), and filter by strategy, product (CNC,
+  MIS, NRML), direction (Long, Short) and exchange. Active filters show as
+  chips above the table.
 
 Prices and P&L update from the live feed; the rows themselves refresh when an
 order is placed, filled or cancelled, and when a position is closed. If a
 refresh fails, the rows you had stay, with a note such as "As read at 10:15:02;
 the refresh at 10:16:40 failed." Choose **Refresh** before you act on them.
 
+### Positions by strategy
+
+Your broker keeps one position per contract. OpenAlgo splits it between your
+strategies from the orders each one sent, in Live and in Sandbox (analyzer
+mode) separately. The **Strategy** column shows:
+
+| Tag | Meaning |
+| --- | --- |
+| A strategy's name | That strategy holds the whole position |
+| Manual | You placed it by hand, in OpenAlgo or in the broker's own app |
+| EMA Cross + Manual | Two holders share it |
+| 3 holders | More than two share it |
+| Not confirmed | OpenAlgo cannot say whose this part is: a strategy's order has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
+| "Manual" (strategy) | A strategy that is itself called Manual |
+| `--` | The strategies could not be read. The positions themselves are correct; press **Refresh** to try again |
+
+The name is the one the order carries: a workflow's name, the strategy name of
+an API order or a webhook, or an OpenScript run's script and interval. Orders
+from the scalping terminal count as Manual, because you press them yourself.
+
+Point at a tag with a dotted line, move to it with the keyboard or tap it to
+see each share or the reason. Shares can point in opposite directions: 100
+bought by one strategy and 150 sold by another is a position of -50. If you
+sell part of a strategy's quantity in the broker's own app, Manual shows a
+negative quantity. Two strategies can also cancel each other out: the broker
+then shows 0 and has nothing to close, while each strategy still shows its own
+share.
+
+In **Settings**, choose **Strategy** under Grouping to see the shares under
+each strategy, or pick names under Strategy to see only theirs. Each row is
+then one share.
+
+- A share's average price and P&L come from its own orders. When they do not
+  explain the whole share, the figure is `--`, and so is any total that needs
+  it. This is usual for Manual when you traded in the broker's own app.
+- Without a strategy filter, **Total P&L** is the broker's. With one, it is the
+  total of the rows shown, and a line above the table says how many positions
+  the filter hides because they are not confirmed.
+- The shares are OpenAlgo's own count. The broker's average can differ, so the
+  P&L of the shares need not add up to the broker's P&L for the position.
+- **Export** writes the rows shown, with a Strategy column.
+
+**One question after an update.** A notice such as "EMA Cross held SBIN before
+OpenAlgo kept Live and Sandbox apart. Which was it?" is about trades of an
+older version that OpenAlgo could not sort by itself. Choose **Live** or
+**Sandbox** once and it goes away. Until you do, those trades count in both, as
+they did before.
+
 ### Closing a position
 
-**One position**: choose the close button at the end of its row. OpenAlgo
-sends a MARKET order for the open quantity, in that symbol, exchange and
-product, at once: there is no confirmation step for a single row. A message
-then says the position was closed, or why not.
+**One position**: choose the close button at the end of its row. It always
+closes the whole position at the broker: OpenAlgo sends a MARKET order for the
+open quantity, in that symbol, exchange and product. When more than one
+strategy holds it, or a strategy and you, OpenAlgo asks first and names the
+mode (Live or Sandbox), the whole quantity and each holder. In every other case
+it closes at once, also when the page cannot tell who holds the position. A
+message then says the position was closed, or why not.
 
-**All positions**: choose **Close All**, then confirm: "This will close all N
-open positions at market price. This action cannot be undone."
+**All positions**: choose **Close All**, then confirm. It closes every open
+position of the account, whatever your filters show. The question names the
+mode and each position, and says how many your filters hide.
+
+**While a question is open** its quantities and holders follow each refresh,
+and your answer closes whatever is open by then. If the last refresh failed, it
+says since when, and you can still close. The question goes away by itself only
+when OpenAlgo changes between Live and Sandbox, or when the one position it is
+about is already closed. Nothing is sent then, and a message says why.
+
+**Close acts only in the mode you see.** If OpenAlgo was switched between Live
+and Sandbox somewhere else, such as on your phone, since the page last
+refreshed, **Close** and **Close All** close nothing, say so, and change the
+page to the mode OpenAlgo is in.
+
+**What a close means for your strategies.** A **Close** ends the share of every
+strategy that held the position, at the price it filled at, so the P&L a
+workflow reads for itself is right afterwards. **Close All** does so in Sandbox;
+in Live the broker does not say which orders it sent, so a strategy's intraday
+share ends with the day and any other stays until the strategy sells it.
 
 **Stop orders stay.** Closing a position does not cancel the SL and SL-M
 orders you have on that symbol. One left behind can trigger later, when you

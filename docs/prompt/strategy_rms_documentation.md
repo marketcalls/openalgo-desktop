@@ -56,7 +56,7 @@ and this file is stale. All paths are under `src-tauri/src/` unless stated.
 | Scheduler | `strategy/scheduler.rs`, `strategy/session.rs` |
 | Public webhook | `strategy/webhook.rs`, `strategy/webhook/pipeline.rs` |
 | Broker-backed books | `strategy/views.rs`, `strategy/store/by_mode.rs` |
-| Per-strategy position book (`strategy` tag) | `strategy/book.rs` |
+| Per-strategy position book (`strategy` tag) | `strategy/book/`, and who holds which position: `services/position_strategies_service.rs` |
 | Contract resolution | `strategy/resolver.rs` |
 | Configuration validation | `strategy/validate.rs`, `strategy/validate/legs.rs` |
 | Live push frames | `strategy/broadcast.rs` |
@@ -621,10 +621,13 @@ the broker id. In the desktop those frames are held in a bounded stash (512
 order ids, 16 frames each, 120 seconds) and replayed the moment the row is
 bound. Whatever the stream misses, the order reconciler folds from the book.
 
-The per-strategy position book (`strategy/book.rs`, the web's
+The per-strategy position book (`strategy/book/`, the web's
 `strategy_book_db.py` and its subscriber) is a separate consumer of the same
 bus: it tags `orderid -> strategy` from `order.placed` and books the unseen
-part of each fill.
+part of each fill, Live and Sandbox apart. An intraday leg ends with its day.
+An order that closes a whole position has no leg of its own: whoever sends one
+publishes `Event::PositionClosing` with its order ids first, and its fill ends
+what every strategy held in that contract.
 
 ## Durability
 
