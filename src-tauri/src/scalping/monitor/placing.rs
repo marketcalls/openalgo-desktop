@@ -3,18 +3,18 @@
 //! Close count it like every other order of the leg, and its predefined
 //! levels are decided here (`predefined`), whether or not the page is there.
 //!
-//! What was held before the first order of a record comes from the position
-//! book, asked just before that order: an answer that comes after it may
-//! show the order's own fill already. The order waits for it, but not long.
+//! What was held before the first order of a record comes from the last read
+//! of the position book, when that can be used (`reads`): the page reads it
+//! when it opens a contract, after every fill and again and again meanwhile,
+//! so as a rule the order goes out at once. Only without such a read is the
+//! book asked first, and the order waits for it, but not long: an answer that
+//! comes after the order may show its own fill already.
 
 use super::exits::protects_short;
 use super::predefined::Levels;
 use super::sending::{never_sent, OnItsWay};
 use super::writes::Saved;
-use super::{
-    child_key, leg_position, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor,
-    SentBy,
-};
+use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor, SentBy};
 use crate::scalping::store::ExitLeg;
 use crate::scalping::unconfirmed::{repeat_refusal, ORDERS_UNREAD};
 use std::sync::Arc;
@@ -110,15 +110,12 @@ impl RiskMonitor {
         self.may_place(leg).await?;
         self.make_way(leg, &order).await?;
         let side = order.side();
-        let read_since = self.inner.lock().clears;
-        let (price, held) = tokio::join!(
+        let (price, ()) = tokio::join!(
             self.price_for(leg, order.levels.as_ref()),
-            self.held_before(leg, side)
+            self.know_the_position(leg)
         );
         let (leg, stop) = self.recorded_as(leg);
-        let own = self.record_of(&leg).is_ok_and(|a| a.is_some());
-        // Read before another record of the leg ended: it says nothing now.
-        let held = held.filter(|_| self.inner.lock().clears == read_since);
+        let held = self.last_seen(&leg);
         let child = ExitChild {
             order_id: None,
             client_tag: None,
@@ -138,7 +135,10 @@ impl RiskMonitor {
         };
         let (now, saved) = self
             .update_attempt(&leg, None, |slot| {
-                if !slot.as_ref().is_some_and(|a| own && a.counts()) {
+                // As it is now: another key may have been pressed meanwhile.
+                let goes_on = |a: &ExitAttempt| a.counts() && !a.of_another(&leg.owner);
+                if !slot.as_ref().is_some_and(goes_on) {
+                    let held = held_before(held, stop, side);
                     *slot = Some(ExitAttempt::of_the_page(held, leg.owner.clone()));
                 }
                 if let Some(a) = slot {
@@ -230,24 +230,41 @@ impl RiskMonitor {
         tokio::time::timeout(BEFORE_ORDER, asked).await.ok()?
     }
 
-    /// The signed position before the first order of a record, on `side`: as
-    /// the position book shows it now. None when it does not say in time;
-    /// also when it shows nothing beside a stop that protects the other side:
-    /// that position is closed, or the book is behind. A record that goes on
-    /// needs none.
-    async fn held_before(&self, leg: &ExitLeg, side: i64) -> Option<i64> {
-        if self.record_of(leg).ok()?.is_some_and(|a| a.counts()) {
-            return None;
+    /// Reads the position book, for at most `BEFORE_ORDER`, when an order of
+    /// the leg begins a record and the last read does not say what is held.
+    async fn know_the_position(&self, leg: &ExitLeg) {
+        let goes_on = self.record_of(leg).ok().flatten();
+        let known = goes_on.is_some_and(|a| a.counts()) || self.last_seen(leg).is_some();
+        if !known {
+            let read = self.positions(&leg.mode);
+            // What it said, `last_seen` knows.
+            let _ = tokio::time::timeout(BEFORE_ORDER, read).await;
         }
-        let read = self.positions(&leg.mode);
-        let book = tokio::time::timeout(BEFORE_ORDER, read).await.ok()?.ok()?;
-        let net = match leg_position(&book.body, &leg.symbol, &leg.exchange, &leg.product) {
-            LegPosition::Net(n) => n,
-            LegPosition::Missing => 0,
-            LegPosition::Unreadable => return None,
-        };
-        let (_, stop) = self.recorded_as(leg);
-        let other_side = stop.is_some_and(|(_, protects)| protects != side);
-        (net != 0 || !other_side).then_some(net)
     }
+
+    /// Where the leg stands by the last read of the position book. While a
+    /// record of it goes on that book can be behind its orders, so it says
+    /// nothing: the record does.
+    fn last_seen(&self, leg: &ExitLeg) -> Option<LegPosition> {
+        let now = self.clock.now();
+        let inner = self.inner.lock();
+        let own = |a: &ExitAttempt| a.counts() && !a.of_another(&leg.owner);
+        let sent = inner.attempts.get(&leg.key());
+        let goes_on = sent.is_some_and(|e| own(&e.attempt));
+        inner.reads.says(leg, now).filter(|_| !goes_on)
+    }
+}
+
+/// The signed position before the first order of a record, one on `side`, when
+/// the last read of the position book showed `seen`. None when that does not
+/// say; also when it shows nothing beside a stop that protects the other
+/// side: that position is closed, or the book is behind.
+fn held_before(seen: Option<LegPosition>, stop: Option<(Gen, i64)>, side: i64) -> Option<i64> {
+    let net = match seen? {
+        LegPosition::Net(n) => n,
+        LegPosition::Missing => 0,
+        LegPosition::Unreadable => return None,
+    };
+    let other_side = stop.is_some_and(|(_, protects)| protects != side);
+    (net != 0 || !other_side).then_some(net)
 }

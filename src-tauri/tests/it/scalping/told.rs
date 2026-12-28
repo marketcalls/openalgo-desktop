@@ -43,7 +43,7 @@ impl M {
 }
 
 /// A:A2. A refused exit is told once, with the broker's reason, and tried
-/// again after 3, 6, 12, 24, 48 and then every 60 seconds.
+/// again after 3, 6, 12 and then every 15 seconds.
 #[tokio::test]
 async fn a_refused_exit_is_told_once_and_tried_again_ever_later() {
     let m = monitor();
@@ -51,7 +51,7 @@ async fn a_refused_exit_is_told_once_and_tried_again_ever_later() {
     m.save_stop().await;
     m.price_after(0, 94.0).await;
     m.told_once(&["Broker rejected the order", "still open", "remove the stop"]);
-    assert_eq!(m.tries(213).await, [3, 9, 21, 45, 93, 153, 213]);
+    assert_eq!(m.tries(66).await, [3, 9, 21, 36, 51, 66]);
     m.told_once(&[]);
     assert_eq!(m.mon.leg_count(), 1, "still protected");
 }
@@ -65,7 +65,7 @@ async fn an_exit_rejected_in_the_order_book_is_told_once_and_tried_ever_later() 
     m.price_after(0, 94.0).await;
     let mut tries = Vec::new();
     let mut seen = 0;
-    for s in 1..=93 {
+    for s in 1..=51 {
         let n = m.sent().len();
         if n > seen {
             let mut row = order_row(&format!("X{n}"), "SELL", 65, "rejected");
@@ -78,7 +78,7 @@ async fn an_exit_rejected_in_the_order_book_is_told_once_and_tried_ever_later() 
             tries.push(s);
         }
     }
-    assert_eq!(tries, [3, 9, 21, 45, 93]);
+    assert_eq!(tries, [3, 9, 21, 36, 51]);
     m.told_once(&["rejected", "Margin shortfall", "still open"]);
 }
 
@@ -92,11 +92,11 @@ async fn a_changed_stop_or_a_fill_starts_the_pauses_again() {
         *m.gw.net.lock() = 130;
         m.save_stop().await;
         m.price_after(0, 94.0).await;
-        assert_eq!(m.tries(21).await, [3, 9, 21], "24 s are next");
+        assert_eq!(m.tries(21).await, [3, 9, 21], "15 s are next");
         if changed_stop {
             m.save_stop().await;
         } else {
-            m.clock.advance(chrono::Duration::seconds(23));
+            m.clock.advance(chrono::Duration::seconds(14));
             *m.gw.refuse.lock() = false;
             m.price_after(1, 93.0).await;
             let mut part = order_row("X5", "SELL", 130, "cancelled");

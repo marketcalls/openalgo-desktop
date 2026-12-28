@@ -14,7 +14,7 @@
 //!   trader's Close holds the same claim, so a stop and a Close, or two
 //!   Closes, never send beside each other. A refused exit releases the claim
 //!   and leaves the leg managed; it is retried after a pause that grows from
-//!   3 seconds to a minute, and the trader is told once per cause.
+//!   3 to 15 seconds, and the trader is told once per cause.
 //! * **Protection stays until the position is flat** (LOG-05, a deliberate
 //!   departure: the web clears on acceptance). An exit is an attempt with
 //!   child orders, a Close's and the page's own included, recorded in memory
@@ -61,7 +61,9 @@
 //! and the exit attempt; `record`: the attempts read back and kept;
 //! `closing`: the claim and the trader's Close; `exits`: a breach's exit and
 //! clearing; `sending`: an exit's orders; `placing`: the page's own orders;
-//! `predefined`: the stop an order of the page brings; `reconcile`: following
+//! `predefined`: the stop an order of the page brings; `reads`: the last read
+//! of each position book; `reconcile`: following
+//! the orders in the order book, and `blind` while it cannot be read;
 //! all of them in the broker's book; `retries`: the pauses between tries; `telling`: what the
 //! trader hears.
 
@@ -88,12 +90,14 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod attempt;
+mod blind;
 mod closing;
 mod consumer;
 mod exits;
 mod leftover;
 mod placing;
 mod predefined;
+mod reads;
 mod reconcile;
 mod record;
 mod retries;
@@ -107,6 +111,7 @@ pub use closing::{Ask, NotClosed, Positions, CLOSE_UNDER_WAY};
 pub use consumer::STOPS_UNREAD;
 pub use placing::{Answer, NewOrder, NotSent, Placing};
 pub use predefined::{Distance, Levels};
+pub use reads::Reading;
 pub use reconcile::ScalpingOrders;
 pub use sending::{Halt, Part, Sent};
 pub use watch::{WatchNotice, WatchSink};
@@ -319,6 +324,10 @@ struct Inner {
     /// position book read earlier may be behind what was sent since
     /// (`closing::Positions`).
     moves: u64,
+    /// The position books as they were read last (`reads`).
+    reads: reads::Reads,
+    /// The order books, by mode, that could not be read last time.
+    blind: HashMap<&'static str, blind::Blind>,
     /// Each leg's writer locks (`writes`), kept while anyone holds or
     /// awaits them.
     writers: HashMap<String, Arc<writes::LegWriters>>,
@@ -380,6 +389,8 @@ pub struct RiskMonitor {
     symbols: SymbolResolver,
     freeze: FreezeLimits,
     inner: Mutex<Inner>,
+    /// When OpenAlgo was opened: what happened before is not in `inner`.
+    opened: DateTime<Utc>,
     sync_wanted: Notify,
     /// The watcher is to look now.
     watch_wanted: Notify,
@@ -436,6 +447,7 @@ fn fold_child(child: &mut ExitChild, b: &BookOrder) {
 impl RiskMonitor {
     pub fn new(deps: MonitorDeps) -> Arc<Self> {
         Arc::new(Self {
+            opened: deps.clock.now(),
             store: deps.store,
             gateway: deps.gateway,
             prices: deps.prices,
@@ -533,6 +545,8 @@ impl RiskMonitor {
         let held: Vec<Key> = {
             let mut inner = self.inner.lock();
             inner.states.clear();
+            inner.reads.forget(None);
+            inner.blind.clear();
             let Inner {
                 attempts,
                 inflight,

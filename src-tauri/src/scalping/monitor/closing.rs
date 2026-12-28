@@ -7,6 +7,7 @@
 //! sender: a stop that has sent nothing yet gives way to it, and of any other
 //! the trader is told who is at work, and nothing is sent.
 
+use super::blind::may_have_filled;
 use super::sending::{Halt, Sending, Sent};
 use super::telling::Alert;
 use super::{
@@ -15,7 +16,7 @@ use super::{
     POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
-use crate::scalping::unconfirmed::{repeat_refusal, ORDERS_UNREAD};
+use crate::scalping::unconfirmed::{mode_word, repeat_refusal, ORDERS_UNREAD};
 use crate::services::live_owner::LiveOwner;
 use crate::strategy::dispatch::{Book, RunMode};
 use chrono::{DateTime, Utc};
@@ -248,7 +249,13 @@ impl RiskMonitor {
 
     /// `mode`'s position book.
     async fn position_book(&self, mode: RunMode) -> Result<Value, String> {
+        let reading = self.reading_positions(mode_word(mode));
         let read = self.gateway.book(mode, Book::Positions).await;
+        if let Ok(book) = &read {
+            let left_out = book.get("unread").and_then(Value::as_array);
+            let unread = left_out.into_iter().flatten().filter_map(Value::as_str);
+            self.positions_read(reading, book, &unread.collect::<Vec<_>>());
+        }
         read.map_err(|reply| read_error(&reply))
     }
 
@@ -379,7 +386,8 @@ impl RiskMonitor {
                 (row, self.clock.now())
             }
         };
-        let net = held(leg, known.as_ref(), pos)?;
+        let blind = self.inner.lock().is_blind(&leg.mode);
+        let net = held(leg, known.as_ref(), pos, blind)?;
         if ask.is_some_and(|ask| (ask.action == "SELL") != (net > 0)) {
             let side = if net > 0 { "long" } else { "short" };
             return refused(409, format!(
@@ -392,7 +400,7 @@ impl RiskMonitor {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
                 self.ask_for_a_pass();
-                return refused(409, covered(leg, known.as_ref(), net));
+                return refused(409, covered(leg, known.as_ref(), net, blind));
             }
             Due::Flat => return Err(NotClosed::Flat(nothing_open(leg))),
         };
@@ -437,15 +445,20 @@ impl RiskMonitor {
                 leg.symbol, why
             ));
         };
+        let now = self.clock.now();
         let mut inner = self.inner.lock();
-        inner.forget_closed(self.clock.now());
-        if inner.last_closed.contains_key(&leg.key()) {
-            return refused(502, format!(
-                "Nothing was sent for {}: the position book could not be read ({}), and a position in it was closed less than a minute ago, so this one may be closed already. Refresh the positions and try again in a moment.",
-                leg.symbol, why
-            ));
-        }
-        Ok(LegPosition::Net(side(ask) * ask.quantity))
+        inner.forget_closed(now);
+        let since = if inner.last_closed.contains_key(&leg.key()) {
+            "a position in it was closed less than a minute ago, so this one may be closed already"
+        } else if (now - self.opened).num_milliseconds() < ROW_OLD_MS {
+            "OpenAlgo was started less than a minute ago, so it does not know whether this position was closed just before"
+        } else {
+            return Ok(LegPosition::Net(side(ask) * ask.quantity));
+        };
+        refused(502, format!(
+            "Nothing was sent for {}: the position book could not be read ({}), and {}. Refresh the positions and try again in a moment.",
+            leg.symbol, why, since
+        ))
     }
 
     /// An order of the page the broker did not confirm may be the same sale
@@ -506,10 +519,15 @@ impl RiskMonitor {
 }
 
 /// The signed position to close, or that there is none.
-fn held(leg: &ExitLeg, known: Option<&ExitAttempt>, pos: LegPosition) -> Result<i64, NotClosed> {
+fn held(
+    leg: &ExitLeg,
+    known: Option<&ExitAttempt>,
+    pos: LegPosition,
+    blind: bool,
+) -> Result<i64, NotClosed> {
     match pos {
         LegPosition::Net(n) if n != 0 => Ok(n),
-        _ if known.is_some_and(ExitAttempt::working) => refused(409, under_way(leg, known)),
+        _ if known.is_some_and(ExitAttempt::working) => refused(409, under_way(leg, known, blind)),
         LegPosition::Net(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
             Err(NotClosed::Flat(nothing_open(leg)))
@@ -541,7 +559,9 @@ fn nothing_open(leg: &ExitLeg) -> String {
     )
 }
 
-fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>) -> String {
+/// What a Close is told of the orders that may still close the position;
+/// `blind`: the order book cannot be read.
+fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, blind: bool) -> String {
     let mut open = known.iter().flat_map(|a| &a.children);
     let hidden = open.find(|c| c.change_refused && !c.terminal());
     if let Some(id) = hidden.and_then(|c| c.order_id.as_deref()) {
@@ -549,6 +569,10 @@ fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>) -> String {
             "Order {} for {} may still close this position: the broker refused a cancel or a change of it and shows it as rejected. Nothing was sent for this Close. Check the order at your broker. If it has ended, mark it as not placed on the Health page, then press Close again.",
             id, leg.symbol
         );
+    }
+    let mut accepted = known.iter().flat_map(|a| &a.children);
+    if let Some(c) = accepted.find(|c| blind && !c.terminal()) {
+        return may_have_filled(leg, c);
     }
     format!(
         "An exit for {} is already placed and not filled yet. Nothing was sent for this Close. Check the order book.",
@@ -558,9 +582,9 @@ fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>) -> String {
 
 /// What the trader is told when orders sent earlier cover the position of
 /// `net`.
-fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64) -> String {
+fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) -> String {
     if known.is_some_and(|a| a.taking(net.signum()).next().is_some()) {
-        under_way(leg, known)
+        under_way(leg, known, blind)
     } else {
         format!(
             "The exit for {} has filled and the position book has not caught up yet. Nothing was sent for this Close. If the position is still there in half a minute, press Close again.",

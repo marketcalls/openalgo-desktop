@@ -13,6 +13,7 @@ use super::core::{
 use crate::brokers::common::order_poll;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade};
+use crate::scalping::store::{MODE_ANALYZE, MODE_LIVE};
 use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
@@ -325,9 +326,19 @@ pub async fn positionbook(ctx: &AppState) -> Reply {
 
 /// `positionbook` from a side the caller decided once (`analyze`: the
 /// sandbox), so a caller sizing orders from it sends them to the same side.
+///
+/// The scalping monitor notes what was read, so that the next order of the
+/// page does not have to wait for the broker to know what is held. A crypto
+/// venue's rows are not in the shape it reads.
 pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
+    let monitor = &ctx.scalping.monitor;
     if analyze {
-        return sandbox(ctx.sandbox.positionbook().await);
+        let reading = monitor.reading_positions(MODE_ANALYZE);
+        let reply = sandbox(ctx.sandbox.positionbook().await);
+        if reply.is_success() {
+            monitor.positions_read(reading, &reply.body, &[]);
+        }
+        return reply;
     }
     let h = match handle(ctx) {
         Ok(h) => h,
@@ -340,9 +351,14 @@ pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
             Err(e) => broker_fail(&e),
         };
     }
-    match h.broker.get_positions(&h.auth).await {
-        Ok(p) => Reply::ok(json!({"status": "success",
-            "data": p.iter().map(position_row).collect::<Vec<_>>()})),
+    let reading = monitor.reading_positions(MODE_LIVE);
+    match h.broker.get_positions_and_unread(&h.auth).await {
+        Ok((p, unread)) => {
+            let body = json!({"status": "success",
+                "data": p.iter().map(position_row).collect::<Vec<_>>()});
+            monitor.positions_read(reading, &body, unread);
+            Reply::ok(body)
+        }
         Err(e) => broker_fail(&e),
     }
 }

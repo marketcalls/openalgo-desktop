@@ -282,11 +282,14 @@ impl RiskMonitor {
     /// no account, or another name for the same one, when it was saved before
     /// accounts were recorded as they are now. A session that names no
     /// account itself takes nothing away from what the row says: the books
-    /// of another account must not settle this stop (LOG-07).
+    /// of another account must not settle this stop (LOG-07). A row that names
+    /// no broker says nothing: without the session's name the orders on
+    /// record would count as another broker's, and be sent again.
     fn leg_of_stop(&self, sl: &SlState) -> ExitLeg {
         let mut leg = ExitLeg::of(sl);
         let session = LiveOwner::active(self.gateway.as_ref());
-        let named = |s: &LiveOwner| sl.mode == MODE_LIVE && !s.account.is_empty();
+        let live = sl.mode == MODE_LIVE;
+        let named = |s: &LiveOwner| live && (!s.account.is_empty() || sl.owner.broker.is_empty());
         if let Some(session) = session.filter(named) {
             leg.owner = session;
         }

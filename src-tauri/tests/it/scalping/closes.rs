@@ -535,13 +535,15 @@ async fn a_close_pressed_again_after_a_reload_sells_nothing_more() {
 
 /// A:X1. Stopped out, back in within seconds and the stop saved again: the
 /// old exit fills, the book shows the new position, and the next price
-/// beyond the stop sells it.
+/// beyond the stop sells it. (The price is back above the stop when they buy:
+/// `an_entry_beside_the_stops_own_exit_is_refused`.)
 #[tokio::test]
 async fn a_position_entered_again_during_the_old_exit_is_protected_at_once() {
     let p = Page::open().await;
     p.holds(&[(OPT, 65)]);
     p.save_stop("live").await;
     p.price(94.0).await;
+    p.price(100.0).await;
     let entry = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
         "action": "BUY", "quantity": 65, "lots": 1});
     let (s, b) = p.post("/scalping/api/order", entry).await;
@@ -564,6 +566,7 @@ async fn a_rejected_new_entry_does_not_let_the_stop_sell_the_old_position_again(
     p.holds(&[(OPT, 65)]);
     p.save_stop("live").await;
     p.price(94.0).await;
+    p.price(100.0).await;
     let entry = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
         "action": "BUY", "quantity": 65, "lots": 1});
     assert_eq!(p.post("/scalping/api/order", entry).await.0, StatusCode::OK);

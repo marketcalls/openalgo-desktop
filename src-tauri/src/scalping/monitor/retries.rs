@@ -1,6 +1,7 @@
 //! How often a stop's exit is tried again. A refused exit order is followed
-//! by a growing pause (3, 6, 12, 24, 48, then 60 seconds): a broker that says
-//! no is not asked twenty times a minute. An exit that never went out (the
+//! by a growing pause (3, 6, 12, then 15 seconds): a broker that says no is not
+//! asked twenty times a minute, and once its reason is gone the position does
+//! not wait long for its exit. An exit that never went out (the
 //! position book could not be read, no session, not saved) is tried every
 //! three seconds, as nothing was refused.
 
@@ -9,9 +10,9 @@ use super::{elapsed_ms, Gen, Inner, EXIT_RETRY_COOLDOWN_MS};
 use chrono::{DateTime, Utc};
 
 /// The longest pause between two tries.
-const PAUSE_MAX_MS: i64 = 60_000;
+const PAUSE_MAX_MS: i64 = 15_000;
 /// Doublings after which the pause is `PAUSE_MAX_MS` anyway.
-const DOUBLINGS_MAX: u32 = 5;
+const DOUBLINGS_MAX: u32 = 3;
 /// A stop whose last try is older was not beyond its price meanwhile: the
 /// next hit is told anew.
 const NEW_HIT_MS: i64 = 600_000;
@@ -78,9 +79,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pause_grows_from_3_seconds_to_a_minute() {
+    fn the_pause_grows_from_3_seconds_to_15() {
         let pauses: Vec<i64> = (0..=8).map(|n| pause_ms(n) / 1000).collect();
-        assert_eq!(pauses, [3, 3, 6, 12, 24, 48, 60, 60, 60]);
+        assert_eq!(pauses, [3, 3, 6, 12, 15, 15, 15, 15, 15]);
         assert_eq!(pause_ms(u32::MAX), PAUSE_MAX_MS);
     }
 }

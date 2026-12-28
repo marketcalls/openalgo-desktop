@@ -17,7 +17,7 @@ use openalgo_desktop_lib::db::sqlite::{checkouts, SqliteDb};
 use openalgo_desktop_lib::events::subscribers::socketio::UiEmitter;
 use openalgo_desktop_lib::events::StopNotice;
 use openalgo_desktop_lib::scalping::monitor::{
-    chunks, ChildState, ExitAttempt, ExitChild, MonitorDeps, RiskMonitor, ScalpingOrders,
+    chunks, ChildState, ExitAttempt, ExitChild, MonitorDeps, NewOrder, RiskMonitor, ScalpingOrders,
     BOOK_LAG_GRACE_MS,
 };
 use openalgo_desktop_lib::scalping::store::{SlUpsert, Store};
@@ -42,6 +42,7 @@ mod exit_record;
 mod late_answers;
 mod leftover;
 mod old_stops;
+mod read_ahead;
 mod sequences;
 mod server_stop;
 mod three_orders;
@@ -2690,9 +2691,9 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     assert_eq!(placed(&h).len(), 2);
 }
 
-/// The page went away while its order was at a broker that shows the tags, so
-/// the order's tag was never recorded: the book's row carries it, but nothing
-/// says that it is this order's. It is not taken for it (an API program's
+/// The task of an order ended before its answer came, at a broker that shows
+/// the tags, so the order's tag was never recorded: the book's row carries it,
+/// but nothing says that it is this order's. It is not taken for it (an API program's
 /// order looks the same), and "Not placed" is refused while the row works.
 #[tokio::test]
 async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits() {
@@ -2707,14 +2708,14 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
         let (cookie, csrf) = (Some(cookie.as_str()), Some(csrf.as_str()));
         call(&h, req(Method::POST, path, Some(body), cookie, csrf))
     };
-    let gate = Arc::new(PlaceGate::default());
-    *h.mock.place_gate.lock() = Some(gate.clone());
-    tokio::select! {
-        _ = post("/scalping/api/order", page_entry()) => panic!("answered"),
-        () = gate.entered.notified() => {}
-    }
-    *h.mock.place_gate.lock() = None;
     let monitor = &h.ctx.scalping.monitor;
+    let leg = monitor.exit_leg("live", OPT, "NFO", "NRML");
+    let order = NewOrder {
+        action: "BUY".into(),
+        quantity: 65,
+        levels: None,
+    };
+    drop(monitor.begin_order(&leg, order).await.unwrap());
     let sent = monitor.exit_attempt("live", OPT, "NFO", "NRML").unwrap();
     assert_eq!(sent.children[0].client_tag, None);
     closes::order_book(&h, &[("MOCK-1", "BUY", 65, "open")]);

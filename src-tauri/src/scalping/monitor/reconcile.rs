@@ -391,7 +391,8 @@ impl RiskMonitor {
     pub async fn reconcile_book(&self, mode: RunMode, book: &BookSnapshot) -> usize {
         let now = self.clock.now();
         let mut pending: Vec<(String, ExitLeg, ExitAttempt)> = {
-            let inner = self.inner.lock();
+            let mut inner = self.inner.lock();
+            inner.blind.remove(mode_word(mode));
             let attempts = inner
                 .attempts
                 .iter()
@@ -574,7 +575,7 @@ impl RiskMonitor {
     /// against the position book (none: it could not be read). A leg that is
     /// flat is cleared; an attempt the book agrees with is over, and a stop
     /// still there protects what is left on its own.
-    async fn settle(&self, key: &str, leg: &ExitLeg, book: Option<&Value>) {
+    pub(super) async fn settle(&self, key: &str, leg: &ExitLeg, book: Option<&Value>) {
         let pos = book.map(|b| leg_position(b, &leg.symbol, &leg.exchange, &leg.product));
         self.decide_levels(leg, pos).await;
         // As it stands now: a sender may have begun while the book was read.
@@ -774,6 +775,12 @@ impl OrderOwner for ScalpingOrders {
             Some(m) => m.reconcile_book(mode, book).await,
             None => 0,
         })
+    }
+
+    async fn book_unread(&self, mode: RunMode) {
+        if let Some(m) = self.0.upgrade() {
+            m.order_book_unread(mode).await;
+        }
     }
 
     fn held_orders(&self) -> Vec<HeldOrder> {

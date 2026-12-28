@@ -106,6 +106,14 @@ pub(super) async fn fold(
     (unresolved, folded)
 }
 
+/// The order book of `mode` could not be read: said to everyone who holds
+/// orders there.
+pub(super) async fn book_unread(holders: &[Arc<dyn OrderOwner>], mode: RunMode) {
+    for o in holders {
+        o.book_unread(mode).await;
+    }
+}
+
 impl BookSnapshot {
     /// Ask `owners`, on the blocking pool, which of this read's orders are
     /// already theirs ([`OrderOwner::owned_among`]), once: matching then

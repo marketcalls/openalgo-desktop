@@ -3,6 +3,7 @@
 //! event bus; the monitor knows none of the three). Each cause is told once,
 //! never once per price, and one word follows when it is over.
 
+use super::blind::what_to_check;
 use super::{child_key, ChildState, ExitAttempt, ExitChild, Inner, MonitorAlert};
 use super::{RiskMonitor, SentBy};
 use crate::events::StopNotice;
@@ -79,7 +80,7 @@ fn quoted(why: &str) -> String {
 }
 
 /// The names of `orders` as the order book shows them.
-fn named<'a>(orders: impl Iterator<Item = &'a ExitChild>) -> String {
+pub(super) fn named<'a>(orders: impl Iterator<Item = &'a ExitChild>) -> String {
     let ids: Vec<&str> = orders.filter_map(|c| c.order_id.as_deref()).collect();
     match ids.as_slice() {
         [one] => format!("order {}", one),
@@ -150,10 +151,17 @@ impl Inner {
             SentBy::Entry => "your order",
             SentBy::Stop => "its exit",
         };
-        let message = format!(
-            "{}: the price is beyond the stop and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel it there, the stop sends a new exit while the price is beyond it.",
-            subject(key, SentBy::Stop), what, named(resting()), open
-        );
+        let message = if self.is_blind(&sl.mode) {
+            format!(
+                "{}: the price is beyond the stop, but the order book cannot be read, so OpenAlgo does not know whether {} has filled: {} for {}. No second order is sent while it may still fill. {}",
+                subject(key, SentBy::Stop), what, named(resting()), open, what_to_check(key)
+            )
+        } else {
+            format!(
+                "{}: the price is beyond the stop and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel it there, the stop sends a new exit while the price is beyond it.",
+                subject(key, SentBy::Stop), what, named(resting()), open
+            )
+        };
         Some((key.to_string(), reason, message))
     }
 }

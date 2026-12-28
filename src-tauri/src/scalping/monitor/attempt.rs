@@ -461,8 +461,9 @@ impl ExitAttempt {
     }
 
     /// Notes at `now` what became of the orders since `before`: once one was
-    /// added or ended, the position book may be behind again.
-    pub(super) fn note_change(&mut self, before: Option<&Self>, now: DateTime<Utc>) {
+    /// added or ended, the position book may be behind again. Answers whether
+    /// one ended.
+    pub(super) fn note_change(&mut self, before: Option<&Self>, now: DateTime<Utc>) -> bool {
         let ended = |a: &Self| a.children.iter().filter(|c| c.terminal()).count();
         let before = before.filter(|b| b.id == self.id);
         let (orders, over) = before.map_or((0, 0), |b| (b.children.len(), ended(b)));
@@ -472,6 +473,13 @@ impl ExitAttempt {
         if over < ended(self) {
             self.settled_at = Some(now);
         }
+        over < ended(self)
+    }
+
+    /// Its orders went through another broker or account than `owner`.
+    pub(super) fn of_another(&self, owner: &LiveOwner) -> bool {
+        let own = self.owner.as_ref();
+        own.is_some_and(|o| o.refusal(Some(owner)).is_some())
     }
 
     pub(super) fn to_json(&self) -> Option<String> {

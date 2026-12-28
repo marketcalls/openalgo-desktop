@@ -117,7 +117,9 @@ impl RiskMonitor {
                 change(&mut slot);
                 let mut slot = slot.filter(|a| !a.children.is_empty());
                 if let Some(attempt) = &mut slot {
-                    attempt.note_change(before.as_ref(), now);
+                    if attempt.note_change(before.as_ref(), now) {
+                        inner.reads.traded(&leg.symbol, &leg.exchange, now);
+                    }
                     let (leg, attempt) = (leg.clone(), attempt.clone());
                     inner.attempts.insert(key.clone(), LegExit { leg, attempt });
                 }

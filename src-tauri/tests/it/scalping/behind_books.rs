@@ -144,8 +144,9 @@ async fn an_unreadable_order_book_does_not_hold_up_the_next_position() {
     }
 }
 
-/// Finding 4: until then the trader is told the cause, not that the exit has
-/// not filled, which nobody knows; and that the Sell key still sells.
+/// Finding 4: the position book still shows the position, so nothing says what
+/// became of the Close. The trader is told the cause, not that the exit has
+/// not filled, which nobody knows.
 #[tokio::test]
 async fn a_close_held_up_by_an_unreadable_order_book_says_so() {
     let p = Page::open().await;

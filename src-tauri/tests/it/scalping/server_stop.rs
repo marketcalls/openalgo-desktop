@@ -163,6 +163,7 @@ async fn levels_that_make_no_price_are_told() {
 async fn an_order_without_any_price_is_told_and_gets_its_stop_with_one() {
     let p = Page::open().await;
     p.holds(&[]);
+    quote(&p.h, 0.0);
     let levels = json!({"sl": {"value": 5, "unit": "PTS"}});
     let (s, b) = p.sends("BUY", 65, levels).await;
     assert_eq!(s, StatusCode::OK, "{b}");

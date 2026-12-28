@@ -111,12 +111,8 @@ impl Sending<'_> {
     /// after the exit was decided. `own`: the attempt the exit is sent in,
     /// and how many orders of the page it had then.
     fn overtaken(&self, there: Option<&ExitAttempt>, own: (&str, usize)) -> bool {
-        let elsewhere = |a: &ExitAttempt| {
-            let owner = a.owner.as_ref();
-            owner.is_some_and(|o| o.refusal(Some(&self.leg.owner)).is_some())
-        };
         // Another session's record is over, and this one takes its place.
-        let Some(there) = there.filter(|a| !elsewhere(a)) else {
+        let Some(there) = there.filter(|a| !a.of_another(&self.leg.owner)) else {
             return false;
         };
         let known = self.known.as_ref().filter(|k| k.id == there.id);

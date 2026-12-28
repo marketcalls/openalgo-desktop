@@ -1,9 +1,11 @@
 //! Generated sequences of three orders on one contract (monitor level): the
 //! page's Buy and Sell keys, the trader's Close and stops that fire, at a
 //! broker that fills late, in parts and out of order, rejects and refuses,
-//! and whose position book is behind. However they fall: no stop and no
-//! Close sells more than is held and not already being sold, the stop is on
-//! the side that is held at the end, and it closes exactly that.
+//! and whose position book is behind. That book goes through every position
+//! there was, fill by fill, and at any of them a price, a Close or a read may
+//! come. However they fall: no stop and no Close sells more than is held and
+//! not already being sold, the stop is on the side that is held at the end,
+//! and it closes exactly that.
 
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
@@ -15,6 +17,11 @@ const SEQUENCES: u64 = 400;
 const IN_ONE_RUN: u64 = 40;
 /// Seconds between two passes of the order reconciler.
 const PASS_SECS: i64 = 2;
+/// One lot: what the broker fills at a time.
+const LOT: i64 = 65;
+/// How often in one sequence something happens at a position the book shows
+/// on its way.
+const LOOKS: u32 = 8;
 
 /// Marsaglia's xorshift: the same table in every run.
 struct Dice(u64);
@@ -66,12 +73,14 @@ impl Working {
 struct Broker {
     m: M,
     dice: Dice,
-    /// What is really held, and what the position book showed of it at the
-    /// passes since.
+    /// What is really held, and the positions the book has still to show, each
+    /// with the pass it is shown from.
     net: i64,
-    shown: VecDeque<i64>,
+    shown: VecDeque<(u64, i64)>,
     /// How many passes that book is behind.
-    behind: usize,
+    behind: u64,
+    passes: u64,
+    looks: u32,
     orders: Vec<Working>,
     /// Which exits are refused at once, by their number.
     refused: Vec<bool>,
@@ -115,8 +124,10 @@ impl Broker {
             m,
             dice,
             net: held,
-            shown: VecDeque::from([held]),
+            shown: VecDeque::new(),
             behind,
+            passes: 0,
+            looks: LOOKS,
             orders: Vec::new(),
             refused,
             exits: 0,
@@ -129,7 +140,7 @@ impl Broker {
     fn takes(&mut self, id: String, buys: bool, quantity: i64) {
         let fills = match self.dice.of(6) {
             0 => 0,
-            1 => quantity / 130 * 65,
+            1 => quantity / (2 * LOT) * LOT,
             _ => quantity,
         };
         let wait = self.dice.of(4);
@@ -235,16 +246,33 @@ impl Broker {
         self.m.price_after(0, 100.0).await;
     }
 
-    /// The orders move on, and the order reconciler reads the books.
+    /// The orders move on, and the order reconciler reads the books, before
+    /// or after the position book has moved on too.
     async fn pass(&mut self, secs: i64) {
         self.m.clock.advance(chrono::Duration::seconds(secs));
-        let mut moved = 0;
+        self.passes += 1;
+        self.fill();
+        let ahead = self.dice.of(2) == 0;
+        if ahead {
+            self.catch_up().await;
+        }
+        self.reconcile().await;
+        if !ahead {
+            self.catch_up().await;
+        }
+    }
+
+    /// What fills in this pass, lot by lot and in any order.
+    fn fill(&mut self) {
+        let mut lots = Vec::new();
         for o in self.orders.iter_mut().filter(|o| o.status == "open") {
             if o.wait > 0 {
                 o.wait -= 1;
             } else if o.filled < o.fills {
-                moved += o.signed(o.fills - o.filled);
-                o.filled = o.fills;
+                while o.filled < o.fills {
+                    lots.push(o.signed(LOT));
+                    o.filled += LOT;
+                }
                 if o.filled == o.quantity {
                     o.status = "complete";
                 }
@@ -256,12 +284,40 @@ impl Broker {
                 };
             }
         }
-        self.net += moved;
-        self.shown.push_back(self.net);
-        while self.shown.len() > self.behind + 1 {
-            self.shown.pop_front();
+        while !lots.is_empty() {
+            let next = self.dice.of(lots.len() as u64);
+            self.net += lots.remove(usize::try_from(next).unwrap());
+            self.shown.push_back((self.passes + self.behind, self.net));
         }
-        *self.m.gw.net.lock() = self.shown[0];
+    }
+
+    /// The position book shows each position that is due, one after another,
+    /// and at some of them something happens.
+    async fn catch_up(&mut self) {
+        while self
+            .shown
+            .front()
+            .is_some_and(|(due, _)| *due <= self.passes)
+        {
+            let (_, net) = self.shown.pop_front().unwrap();
+            *self.m.gw.net.lock() = net;
+            self.story.push(format!("the book shows {net}"));
+            let what = self.dice.of(6);
+            if self.looks == 0 || what > 3 {
+                continue;
+            }
+            self.looks -= 1;
+            match what {
+                0 => self.hit(1).await,
+                1 => self.close().await,
+                2 => self.reconcile().await,
+                // The page reads its list.
+                _ => drop(self.m.mon.positions("live").await),
+            }
+        }
+    }
+
+    async fn reconcile(&mut self) {
         let row = |o: &Working| {
             let mut row = order_row(&o.id, action(o.buys), o.quantity, o.status);
             row["filled_quantity"] = json!(o.filled);
@@ -272,11 +328,11 @@ impl Broker {
         self.m.mon.sync().await;
     }
 
+    /// Until every order has ended, the position book shows what is held, and
+    /// it has had its time.
     async fn settle(&mut self) {
-        while self.orders.iter().any(|o| o.status == "open") {
-            self.pass(PASS_SECS).await;
-        }
-        for _ in 0..=self.behind {
+        let open = |b: &Self| b.orders.iter().any(|o| o.status == "open");
+        while open(self) || !self.shown.is_empty() {
             self.pass(PASS_SECS).await;
         }
         for _ in 0..4 {

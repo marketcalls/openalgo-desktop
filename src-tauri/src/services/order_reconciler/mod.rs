@@ -374,6 +374,9 @@ pub trait OrderOwner: Send + Sync {
     /// (then nothing of them was settled, and the destination's gap stays
     /// open).
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> crate::error::Result<usize>;
+    /// The order book of `mode` could not be read in this pass. For an owner
+    /// that can tell by other means what became of its orders.
+    async fn book_unread(&self, _mode: RunMode) {}
     /// Live unconfirmed orders held for the trader's decision (P0-3).
     fn held_orders(&self) -> Vec<HeldOrder> {
         Vec::new()
@@ -660,6 +663,9 @@ impl OrderReconciler {
                             mode.as_str(),
                             e
                         );
+                        if !self.closing.is_cancelled() {
+                            owners::book_unread(holders, mode).await;
+                        }
                         false
                     }
                 }

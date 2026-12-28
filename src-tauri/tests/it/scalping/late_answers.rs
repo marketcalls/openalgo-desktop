@@ -133,6 +133,8 @@ async fn a_second_close_from_an_old_row_on_an_unread_book_sends_nothing() {
 #[tokio::test]
 async fn a_refused_close_can_be_pressed_again_on_an_unread_book() {
     let m = monitor();
+    // Not in the first minute after the start: a row may be from before it.
+    m.clock.advance(chrono::Duration::seconds(61));
     *m.gw.unread.lock() = Some("Too many requests");
     m.gw.script.lock().push_back(Some("No margin"));
     assert_eq!(m.close_row(65).await, "sent 0");

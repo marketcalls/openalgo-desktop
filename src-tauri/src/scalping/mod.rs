@@ -43,6 +43,7 @@ use std::sync::{Arc, Weak};
 
 pub use monitor::{MonitorDeps, RiskMonitor};
 pub use store::Store;
+use store::MODE_ANALYZE;
 
 /// One scalping backend per app context.
 pub struct Scalping {
@@ -66,7 +67,8 @@ impl Scalping {
 
 /// Starts the monitor with a broker session, has it look again when the
 /// instrument list was loaded, and stops it when the session ends (logout,
-/// the daily boundary).
+/// the daily boundary). It also hears of every order in OpenAlgo, whoever
+/// placed it: a position book read before that says nothing of its contract.
 struct Lifecycle {
     monitor: Weak<RiskMonitor>,
 }
@@ -82,6 +84,12 @@ impl Subscriber for Lifecycle {
             Topic::BrokerConnected,
             Topic::CacheLoaded,
             Topic::BrokerSessionEnded,
+            Topic::OrderPlaced,
+            Topic::OrderUnconfirmed,
+            Topic::OrderUpdate,
+            Topic::PositionClosed,
+            Topic::SandboxOrderFilled,
+            Topic::SandboxAutoSquareoff,
         ]
     }
 
@@ -93,6 +101,17 @@ impl Subscriber for Lifecycle {
             Event::BrokerConnected { .. } => m.start(),
             Event::CacheLoaded { .. } => m.look_again(),
             Event::BrokerSessionEnded { .. } => m.stop().await,
+            Event::OrderPlaced {
+                symbol, exchange, ..
+            }
+            | Event::OrderUnconfirmed {
+                symbol, exchange, ..
+            } => m.contract_traded(symbol, exchange),
+            Event::OrderUpdate(u) => m.contract_traded(&u.symbol, &u.exchange),
+            Event::PositionClosed { .. } => m.positions_moved(None),
+            Event::SandboxOrderFilled { .. } | Event::SandboxAutoSquareoff { .. } => {
+                m.positions_moved(Some(MODE_ANALYZE));
+            }
             _ => {}
         }
     }
