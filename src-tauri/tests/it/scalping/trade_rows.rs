@@ -89,18 +89,22 @@ async fn a_part_is_not_the_whole_order_where_the_rows_name_the_orders_quantity()
     }
 }
 
-/// The same Close has filled in two trades, each with the order's 130 on its
-/// row. They add up to all of it, so the 65 that are held can be sold.
+/// A Close and a Buy of 130 have filled in two trades each, with the order's 130
+/// on every row. The position is where it was, so only the trades can say it:
+/// they add up to all of both orders, and the 130 that are held can be sold.
 #[tokio::test]
-async fn an_order_that_filled_in_parts_is_over_where_the_rows_name_its_quantity() {
+async fn orders_that_filled_in_parts_are_over_where_the_rows_name_their_quantity() {
+    let bought = |trade| ("MOCK-2", 130, trade, "BUY", 65);
     for broker in BROKERS {
-        let p = Page::out_in_part_and_in_again().await;
-        p.trade_rows(broker, &[PART, BOUGHT, REST]);
-        p.holds(&[(OPT, 65)]);
+        let p = holding(130).await;
+        p.lists(&[OPT], "live");
+        p.sells_by("Close", 130).await;
+        p.order("BUY", 130).await;
+        p.trade_rows(broker, &[PART, REST, bought("T2"), bought("T4")]);
         p.blind_for(90).await;
         assert!(p.states().is_empty(), "{broker}: {:?}", p.states());
         assert_eq!(p.stop(), long(95.0), "{broker}");
-        assert_eq!(p.sells_now("the stop").await, 65, "{broker}");
+        assert_eq!(p.sells_now("the stop").await, 130, "{broker}");
     }
 }
 
