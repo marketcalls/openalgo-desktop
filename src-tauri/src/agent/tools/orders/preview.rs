@@ -40,6 +40,7 @@ pub async fn smart_order_preview(
         conversation_id: None,
         run_id: String::new(),
         session_id: String::new(),
+        approved_at: app.now(),
         user_id: user.to_string(),
         api_key: key,
         caps: Capabilities::default(),

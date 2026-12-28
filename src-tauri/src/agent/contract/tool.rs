@@ -16,6 +16,7 @@ use super::viz::VizSink;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -275,6 +276,10 @@ pub struct ToolCtx {
     pub conversation_id: Option<i64>,
     pub run_id: String,
     pub session_id: String,
+    /// When the trader's request came in that this context serves: their
+    /// approval, for the calls it lets run. The duplicate-order check counts
+    /// to it, not to the time a call gets its turn.
+    pub approved_at: DateTime<Utc>,
     /// The signed-in OpenAlgo user.
     pub user_id: String,
     /// The trader's OpenAlgo API key: the in-process `/api/v1` resolves the

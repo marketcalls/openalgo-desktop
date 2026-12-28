@@ -18,7 +18,8 @@
 //! 6. product
 //! 7. quantity
 //! 8. session order cap
-//! 9. duplicate-order window, in this chat and across the trader's others
+//! 9. duplicate-order window, in this chat and across the trader's others,
+//!    counted to the trader's approval
 //! 10. notional cap and limit-price deviation (fail open without a price)
 //! 11. affordability against available funds (fails open)
 //!
@@ -38,7 +39,7 @@ pub mod num;
 mod tests;
 
 use crate::agent::safety::limits::RiskLimits;
-use book::{Book, Claimed};
+use book::{Book, Claimed, Moment};
 use chrono::{DateTime, Utc};
 use intent::{arg, missing_keys_message, normalise, Intent, ORDER_KEYS, REQUIRED_KEYS};
 use num::{fmt2, py_decimal, py_repr, py_str, py_text_or_empty, quantize2};
@@ -190,7 +191,7 @@ impl Verdict {
         })
     }
 
-    /// The claim this verdict holds, for a release or a commit.
+    /// The claim this verdict holds, to give back or to settle.
     pub fn claim_token(&self) -> Option<&str> {
         self.details.get("claim_token").and_then(Value::as_str)
     }
@@ -486,7 +487,7 @@ pub fn check_order(
     gate_in: &Gate,
     book: &mut Book,
     args: &Map<String, Value>,
-    now: DateTime<Utc>,
+    at: Moment,
     token: Option<&str>,
 ) -> Verdict {
     if let Some(refused) = gate(limits, gate_in) {
@@ -502,7 +503,7 @@ pub fn check_order(
         return refused;
     }
     let sandbox = gate_in.analyzer_mode;
-    let claimed = match book.claim(std::slice::from_ref(&intent), limits, sandbox, now, token) {
+    let claimed = match book.claim(std::slice::from_ref(&intent), limits, sandbox, at, token) {
         Ok(c) => c,
         Err(refused) => return refused,
     };
@@ -544,7 +545,7 @@ pub fn check_basket(
     book: &mut Book,
     legs: &[Value],
     available_funds: &Value,
-    now: DateTime<Utc>,
+    at: Moment,
     token: Option<&str>,
 ) -> Verdict {
     if let Some(refused) = gate(limits, gate_in) {
@@ -561,7 +562,7 @@ pub fn check_basket(
         Ok(i) => i,
         Err(refused) => return refused,
     };
-    let claimed = match book.claim(&intents, limits, gate_in.analyzer_mode, now, token) {
+    let claimed = match book.claim(&intents, limits, gate_in.analyzer_mode, at, token) {
         Ok(c) => c,
         Err(refused) => return refused,
     };
@@ -809,9 +810,10 @@ pub fn release(book: &mut Book, verdict: &Verdict) -> bool {
     book.rollback(verdict.claim_token())
 }
 
-/// The claimed order was dispatched: keep its count and fingerprint.
-pub fn commit(book: &mut Book, verdict: &Verdict) -> bool {
-    book.commit(verdict.claim_token())
+/// The claimed order went out: keep its count and fingerprint. `answered` is
+/// false when no answer came, so it may or may not have been placed.
+pub fn settle(book: &mut Book, verdict: &Verdict, now: DateTime<Utc>, answered: bool) -> bool {
+    book.settle(verdict.claim_token(), now, answered)
 }
 
 /// The order fields of a modification, as the guard reads them.

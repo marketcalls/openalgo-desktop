@@ -38,6 +38,7 @@ fn trading(h: &H) {
     settings(h, &[("trading_enabled", "true")]);
 }
 
+/// A run of the chat `session`, whose calls the trader approves now.
 fn run(h: &H, session: &str) -> ToolCtx {
     ToolCtx {
         app: h.ctx.clone(),
@@ -45,6 +46,7 @@ fn run(h: &H, session: &str) -> ToolCtx {
         conversation_id: Some(1),
         run_id: format!("run-{}", session),
         session_id: session.into(),
+        approved_at: h.ctx.now(),
         user_id: "trader".into(),
         api_key: Secret::new(h.key.clone()),
         caps: Capabilities {

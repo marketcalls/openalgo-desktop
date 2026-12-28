@@ -19,6 +19,7 @@ use crate::agent::websearch::settings::Config as WebSearchConfig;
 use crate::security::Secret;
 use crate::services::apikey_service::ApiKeyService;
 use crate::state::AppState;
+use chrono::{DateTime, Utc};
 use genai::chat::ChatMessage;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -192,6 +193,8 @@ pub struct Turnkey {
     pub require_vision: bool,
     /// A resume: a failure reads "Could not resume the run".
     pub resuming: bool,
+    /// When the request came in ([`ToolCtx::approved_at`]).
+    pub asked_at: DateTime<Utc>,
 }
 
 /// One run, built.
@@ -315,6 +318,7 @@ pub async fn run_parts(app: &Arc<AppState>, key: Turnkey) -> Result<RunParts, Re
             .session_id
             .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        approved_at: key.asked_at,
         user_id: key.caller.user.clone(),
         api_key: key.api_key,
         caps,

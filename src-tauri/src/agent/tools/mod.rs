@@ -134,6 +134,7 @@ pub(crate) mod testing {
 
     pub fn ctx(app: Arc<AppState>, surface: Surface, caps: Capabilities) -> ToolCtx {
         ToolCtx {
+            approved_at: app.now(),
             app,
             surface,
             conversation_id: Some(1),
