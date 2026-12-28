@@ -174,7 +174,6 @@ fn test_tools(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
         echo("get_quote", false),
         echo("draw", false),
         echo("place_order", true),
-        echo("approval_time", true),
     ]
 }
 
@@ -426,12 +425,16 @@ async fn an_approval_pauses_the_turn_and_resumes_it_once() {
 /// the decision came in, not when the card's turn began.
 #[tokio::test]
 async fn an_approved_call_knows_when_it_was_approved() {
+    const APPROVAL_TIME: &[ToolGroup] = &[ToolGroup {
+        build: |_| vec![echo("approval_time", true)],
+        ..TEST_TOOLKITS[0]
+    }];
     let h = harness(vec![
         Reply::Calls(vec![("c9", "approval_time", r#"{"symbol":"SBIN"}"#.into())]),
         Reply::Text(vec!["Done."]),
     ])
     .await;
-    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    h.ctx().agent.set_toolkits(APPROVAL_TIME);
     let (confirm, conv) = paused(&h).await;
     h.t.clock.advance(chrono::Duration::minutes(4));
     let approved = json!(h.ctx().now());
