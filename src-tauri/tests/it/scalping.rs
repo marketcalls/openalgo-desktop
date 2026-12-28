@@ -40,11 +40,14 @@ mod behind_books;
 mod closes;
 mod dark_books;
 mod exit_record;
+mod last_word;
 mod late_answers;
 mod left_out;
 mod leftover;
 mod old_stops;
+mod one_answer;
 mod proof;
+mod protected_or_told;
 mod read_ahead;
 mod same_size;
 mod sequences;
@@ -53,7 +56,9 @@ mod three_orders;
 mod told;
 mod trade_rows;
 mod trails;
+mod true_words;
 mod unannounced;
+mod unfinished;
 mod unsaid;
 mod watched;
 
@@ -626,6 +631,9 @@ async fn stop_loss_states_round_trip_with_validation() {
         assert!(fields.remove("watched").is_some());
         assert_eq!(fields.remove("last_price_at"), Some(Value::Null));
         assert_eq!(fields.remove("waits_for"), Some(Value::Null));
+        // The web's too, with nothing in them yet.
+        assert_eq!(fields.remove("exit_state"), Some(Value::Null));
+        assert_eq!(fields.remove("exit_message"), Some(Value::Null));
     };
     let mut saved = b.clone();
     page_only(&mut saved["data"]);
@@ -2784,10 +2792,10 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
 }
 
 /// LOG-08 with a freeze-split exit from the scalping page: the first
-/// chunk's answer is lost. The split sends nothing after it, the
-/// chunk is recorded as unconfirmed with its own quantity, and the order
-/// book settles it: the next Close sends the rest. A broker that shows the
-/// tag of each order finds it by that alone.
+/// chunk's answer is lost. The split sends nothing after it, and the chunk is
+/// recorded as unconfirmed with its own quantity. The next Close sends the
+/// rest, which was never sent, and the order book settles the chunk. A broker
+/// that shows the tag of each order finds it by that alone.
 #[tokio::test]
 async fn a_split_exit_records_the_chunk_the_broker_did_not_confirm() {
     for shows_tags in [false, true] {
@@ -2847,17 +2855,18 @@ async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
         record.children.iter().map(state).collect::<Vec<_>>()
     };
     assert_eq!(chunks(), [(first, true)]);
-    let (s, _) = call(&h, close()).await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(placed(&h).len(), 1, "nothing more reached the broker");
-
-    // The book shows the chunk: settled, and the page can exit the rest.
-    h.ctx.reconciler.pass().await;
-    assert_eq!(chunks(), [(first, false)]);
+    let sold = || placed(&h).iter().map(|(_, q)| q).sum::<i64>();
     let (s, b) = call(&h, close()).await;
-    assert_eq!(s, StatusCode::OK, "{}", b);
-    let sold: i64 = placed(&h).iter().map(|(_, q)| q).sum();
-    assert_eq!(sold, 65 * 60, "each lot once");
+    assert_eq!(s, StatusCode::CONFLICT, "the chunk is still in doubt: {b}");
+    assert_eq!(sold(), 65 * 60, "each lot once: {b}");
+    assert_eq!(chunks()[0], (first, true));
+
+    // The book shows the chunk: settled, and nothing is left to send.
+    h.ctx.reconciler.pass().await;
+    assert_eq!(chunks()[0], (first, false));
+    let (s, b) = call(&h, close()).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert_eq!(sold(), 65 * 60, "each lot once: {b}");
 }
 
 /// DB-01: a tick that moves a trailing stop saves it off the async

@@ -190,6 +190,14 @@ pub(super) fn child_key(leg: &str, attempt: &str, idx: usize) -> String {
     format!("{}#{}#{}", leg, attempt, idx)
 }
 
+/// The leg's key, the attempt's id and the order's place in a `child_key`.
+pub(super) fn parse_child_key(id: &str) -> Option<(&str, &str, usize)> {
+    let mut parts = id.rsplitn(3, '#');
+    let place = parts.next()?.parse().ok()?;
+    let attempt = parts.next()?;
+    Some((parts.next()?, attempt, place))
+}
+
 /// The record of one leg: every order sent for it, since the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExitAttempt {
@@ -257,7 +265,7 @@ impl ExitAttempt {
     }
 
     /// The exit orders, without the page's own.
-    fn exits(&self) -> impl Iterator<Item = &ExitChild> {
+    pub(super) fn exits(&self) -> impl Iterator<Item = &ExitChild> {
         self.children.iter().filter(|c| c.by != SentBy::Entry)
     }
 
@@ -430,18 +438,36 @@ impl ExitAttempt {
         ((net + self.open(net.signum())) * net.signum()).max(0) - sent
     }
 
-    /// The part of a position on `side` no order was sent for: what may
-    /// still be sent. None when the position before them is not known.
-    fn left(&self, side: i64) -> Option<i64> {
-        self.expected().map(|n| n + self.open(side))
+    /// What nobody has taken of a position on `side`, nor still may: what may
+    /// be sent for it now. The smaller of what the record leaves and what a
+    /// position book at `shown` does, less what is still being taken; none
+    /// when neither is known. When only the position before the orders is not
+    /// known, the book is taken to be behind all that was sold.
+    ///
+    /// The one answer for what an exit sends ([`due`]) and for what the trader
+    /// is told about it (`covers`).
+    pub(super) fn free(&self, side: i64, shown: Option<i64>) -> Option<i64> {
+        let on_side = |q: i64| (q * side).max(0);
+        let less_open = |q: i64| q + self.open(side);
+        let by_book = shown.map(less_open);
+        let by_record = self.expected().map(less_open);
+        let left = by_record.or(by_book.map(|q| q + self.filled_against(side)))?;
+        Some(on_side(left).min(by_book.map_or(i64::MAX, on_side)))
     }
 
-    /// Orders that may still fill cover all of a long (`short`: a short), so
-    /// there is nothing to decide until they end.
-    pub(super) fn covers(&self, short: bool) -> bool {
-        let side = if short { -1 } else { 1 };
-        let left = self.left(side);
-        self.taking(side).next().is_some() && left.is_some_and(|n| n * side <= 0)
+    /// Orders that may still fill leave nothing of a position on `side` to
+    /// send an exit for, by a position book at `shown` (`free`). Nor do they
+    /// when nobody knows what was held: a second exit may be one too many.
+    pub(super) fn covers(&self, side: i64, shown: Option<i64>) -> bool {
+        self.taking(side).next().is_some() && self.free(side, shown).is_none_or(|q| q == 0)
+    }
+
+    /// How many orders of the page have added to a position on `side`, or
+    /// still may: one more may be a new position.
+    pub(super) fn entries(&self, side: i64) -> usize {
+        let adds = |c: &&ExitChild| c.by == SentBy::Entry && c.signed(side) > 0;
+        let orders = self.children.iter().filter(adds);
+        orders.filter(|c| c.filled > 0 || !c.terminal()).count()
     }
 
     /// The orders ended and left nothing of the position.
@@ -504,11 +530,10 @@ impl ExitAttempt {
         self.taking(side).next().is_none() && self.had_time(read_at)
     }
 
-    /// Some exit of `by` (of anyone: `None`) without a definite answer.
-    pub(super) fn unconfirmed(&self, by: Option<SentBy>) -> Option<(usize, &ExitChild)> {
-        let open = |c: &ExitChild| c.state == ChildState::Unconfirmed && c.by != SentBy::Entry;
-        let mut each = self.children.iter().enumerate();
-        each.find(|(_, c)| open(c) && by.is_none_or(|by| c.by == by))
+    /// The first Close without a definite answer.
+    pub(super) fn close_in_doubt(&self) -> Option<&ExitChild> {
+        let mut orders = self.children.iter();
+        orders.find(|c| c.state == ChildState::Unconfirmed && c.by == SentBy::Close)
     }
 
     /// Notes at `now` what became of the orders since `before`: once one was
@@ -585,25 +610,18 @@ pub fn due(attempt: Option<&ExitAttempt>, net: i64, read_at: DateTime<Utc>) -> D
             anew: over,
         };
     }
-    // Each on the side the book shows; nothing on the other side.
-    let on_side = |q: i64| (q * side).max(0);
-    let left = a.left(side);
     if !a.takes(side) {
         // Nothing of it was sold, so the book shows no lot too many. The
-        // orders have no more say, unless they know of more.
-        let all = left.is_none_or(|left| on_side(left) <= held);
+        // orders have no more say, unless they know of more, or may.
+        let all = a.expected().is_some_and(|left| left * side <= held);
         return Due::Send {
             quantity: held,
             anew: over && all,
         };
     }
-    let by_book = net + a.open(side);
-    // The position before them is not known: as if the book were behind all
-    // that was sold.
-    let left = left.unwrap_or_else(|| by_book + a.filled_against(side));
-    match on_side(left).min(on_side(by_book)) {
-        0 => Due::Covered,
-        quantity => Due::Send {
+    match a.free(side, Some(net)) {
+        None | Some(0) => Due::Covered,
+        Some(quantity) => Due::Send {
             quantity,
             anew: false,
         },

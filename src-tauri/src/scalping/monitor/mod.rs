@@ -62,10 +62,11 @@
 //! `closing`: the claim and the trader's Close; `exits`: a breach's exit and
 //! clearing; `sending`: an exit's orders; `placing`: the page's own orders;
 //! `predefined`: the stop an order of the page brings; `reads`: the last read
-//! of each position book; `reconcile`: following
-//! the orders in the order book, and `blind` while it cannot be read;
-//! all of them in the broker's book; `retries`: the pauses between tries; `telling`: what the
-//! trader hears.
+//! of each position book; `reconcile`: following the orders in the order
+//! book, and `blind` while it cannot be read; `retries`: the pauses between
+//! tries; `telling`: what the trader hears; `rest`: what is left of a
+//! position beside its orders, and what they were told of it; `unfinished`:
+//! what the row of a stop says.
 
 use super::store::{SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -94,15 +95,20 @@ mod blind;
 mod closing;
 mod consumer;
 mod exits;
+mod held_orders;
 mod leftover;
 mod placing;
 mod predefined;
 mod reads;
 mod reconcile;
 mod record;
+mod rest;
 mod retries;
 mod sending;
+#[cfg(test)]
+mod sequence_tests;
 mod telling;
+mod unfinished;
 mod watch;
 mod writes;
 
@@ -313,6 +319,9 @@ struct Inner {
     alerted: HashSet<String>,
     /// Legs the trader was alerted about and not yet told that it is over.
     troubled: HashSet<String>,
+    /// What the trader was told last is left of each position beside its
+    /// orders (`rest`).
+    words: HashMap<String, rest::Word>,
     /// The zero rows of a leg its stop's own exit orders did not close: a
     /// fresh entry's row can lag the book, so zero is flat only after
     /// BOOK_LAG_GRACE_MS of zero reads (review P1-4).
@@ -355,6 +364,7 @@ impl Inner {
         let sent = &self.attempts;
         self.zero_since
             .retain(|k, _| keys.contains(k) || sent.contains_key(k));
+        self.words.retain(|k, _| sent.contains_key(k));
         self.writers
             .retain(|k, w| keys.contains(k) || sent.contains_key(k) || Arc::strong_count(w) > 1);
         // A Close being sent still has to say what became of it.
@@ -656,6 +666,7 @@ impl RiskMonitor {
             + i.last_emit.len()
             + i.owed.len()
             + i.writers.len()
+            + i.words.len()
             + i.watch.len()
             + self.absence.len()
     }
@@ -855,12 +866,18 @@ impl RiskMonitor {
             }
             // The claim, written in the same hold as the check.
             for (key, gen, sl, reason) in breached {
-                alerts.extend(inner.close_unanswered(&key, &sl, now));
-                alerts.extend(inner.page_order_unanswered(&key, now));
-                alerts.extend(inner.exit_rests(&key, &sl, now));
-                alerts.extend(self.held_back(inner, &key, &sl));
                 if let Some(claim) = self.claim_breach(inner, &key, &sl, now) {
                     exits.push((claim, gen, sl, reason));
+                    continue;
+                }
+                // By the position book as it was read last. An exit that is
+                // decided now says so itself, once it has read it.
+                let sender = inner.sender(&key);
+                if sender != Some(SentBy::Stop) {
+                    alerts.extend(self.reached(inner, &key, &sl, now));
+                }
+                if sender.is_none() {
+                    alerts.extend(inner.exit_rests(&key, &sl, now));
                 }
             }
         }

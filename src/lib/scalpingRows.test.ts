@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SLState } from '@/hooks/useTrailingSL'
+import type { StopExitState } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from './scalpingRows'
 
@@ -174,6 +175,7 @@ describe('buildPositionRows', () => {
         ...over,
       },
     })
+    const exit = (state: StopExitState) => ({ state, message: 'No margin' })
     const issue = (quantity: number, over: Partial<SLState>) =>
       buildPositionRows([pos({ quantity })], [], stop(over))[0].stopIssue
 
@@ -194,6 +196,26 @@ describe('buildPositionRows', () => {
       ['a stop for a long on a short', -65, { watched: false }, 'wrong_side'],
       ['a stop behind an order', 65, { watched: false, waitsFor: 'order 7' }, 'on_hold'],
       ['a closed position', 0, { side: 'SELL' as const, watched: false }, null],
+      ['an exit that is refused', 65, { watched: true, exit: exit('retrying') }, 'retrying'],
+      ['one that is refused, without prices', 65, { exit: exit('retrying') }, 'not_known'],
+      [
+        'one that is refused, behind an order',
+        65,
+        { watched: true, waitsFor: 'order 7', exit: exit('retrying') },
+        'on_hold',
+      ],
+      [
+        'an order nobody has confirmed',
+        65,
+        { watched: false, waitsFor: 'your Close of 65', exit: exit('needs_you') },
+        'needs_you',
+      ],
+      [
+        'an order nobody has confirmed on a short',
+        -65,
+        { exit: exit('needs_you_retrying') },
+        'wrong_side',
+      ],
     ])('%s', (_name, quantity, over, want) => {
       expect(issue(quantity, over)).toBe(want)
     })

@@ -32,7 +32,7 @@ impl M {
         self.mon.sync().await;
     }
 
-    async fn remove_stop(&self) {
+    pub(super) async fn remove_stop(&self) {
         self.store
             .delete_sl(OPT, "NFO", "MIS", Some("live"))
             .unwrap();

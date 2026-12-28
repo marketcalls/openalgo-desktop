@@ -20,14 +20,23 @@ import { scalpingApi } from '@/api/scalping'
 import { followStoredMode, modeRefusal, requestMode } from '@/lib/scalpingMode'
 import { isBookOf } from '@/lib/trading/bookMode'
 import type { AppMode } from '@/stores/themeStore'
-import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
+import type {
+  ScalpingAction,
+  ScalpingProduct,
+  ScalpingSLState,
+  StopExitState,
+} from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 import { useRequestGeneration } from './useRequestGeneration'
 
 const MIN_TRAIL_PROFIT = 1 // don't trail until >= 1 rupee in profit
-const SL_NOT_SAVED = 'Stop-loss not saved. This position is not protected. Try again.'
-const SL_NOT_REMOVED = 'Stop-loss not removed. It is still active. Try again.'
+// Desktop: a request whose answer was lost may have done its work, and an earlier stop may be
+// there still, so neither says more than OpenAlgo knows. The row shows what the server holds.
+const SL_NOT_SAVED =
+  'OpenAlgo did not confirm the stop-loss. Unless its row shows a stop, treat this position as not protected, and try again.'
+const SL_NOT_REMOVED =
+  'OpenAlgo did not confirm that the stop-loss was removed. Treat it as active as long as the row shows it, and try again.'
 const STAY = { duration: Number.POSITIVE_INFINITY }
 
 /** Desktop: how often the stops are read again, as no event tells of a stop that lost its prices. */
@@ -54,12 +63,14 @@ export interface SLState {
   watched?: boolean
   // Desktop: the order it waits for before it sends anything, if any.
   waitsFor?: string
+  // Desktop: an exit of it that has not got through, if any.
+  exit?: { state: StopExitState; message: string }
 }
 
 type TrailLevel = 'highestPrice' | 'lowestPrice' | 'currentSl'
 
 /** Desktop: a stop to save. Trail levels left out stay where OpenAlgo has them. */
-export type StopToSave = Omit<SLState, TrailLevel | 'watched' | 'waitsFor'> &
+export type StopToSave = Omit<SLState, TrailLevel | 'watched' | 'waitsFor' | 'exit'> &
   Partial<Pick<SLState, TrailLevel>>
 
 // Keyed by exchange:symbol:product to match the DB uniqueness
@@ -98,6 +109,7 @@ function fromBackend(s: ScalpingSLState): SLState {
     active: s.is_active ?? true,
     watched: s.watched ?? undefined,
     waitsFor: s.waits_for ?? undefined,
+    exit: s.exit_state ? { state: s.exit_state, message: s.exit_message ?? '' } : undefined,
   }
 }
 

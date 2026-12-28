@@ -3,6 +3,7 @@
 
 use super::closing::Claim;
 use super::reconcile::may_turn_back;
+use super::rest::TRIED_AGAIN;
 use super::sending::{Halt, Sending};
 use super::telling::{taker, waiting_part};
 use super::{
@@ -95,13 +96,16 @@ impl Inner {
     /// never touched, nor the stop while an order on it may still fill, the
     /// page's own included, or one filled so lately that the position book may
     /// not show it yet. The orders go with the stop, unless the position book
-    /// may yet show a position they have closed: a Close would sell it again.
+    /// may yet show a position they have closed, which a Close would sell
+    /// again, or does not show yet what they left: the next order would begin
+    /// on a position that is not there.
     pub(super) fn lets_go(&self, key: &str, gen: Gen, now: DateTime<Utc>) -> Option<bool> {
         let stop = self.states.get(key).filter(|l| l.gen == gen)?;
         let side = protected_side(&stop.sl);
         let sent = self.attempts.get(key).map(|e| &e.attempt);
         let goes = !sent.is_some_and(|a| !a.ended() || a.unseen(side, now));
-        goes.then(|| sent.is_some_and(|a| may_turn_back(a, now)))
+        let unseen_yet = |a: &ExitAttempt| a.expected() != Some(0) && !a.had_time(now);
+        goes.then(|| sent.is_some_and(|a| may_turn_back(a, now) || unseen_yet(a)))
     }
 }
 
@@ -117,7 +121,9 @@ impl RiskMonitor {
         ltp: f64,
     ) {
         let key = claim.key().to_string();
-        let outcome = match self.decide_exit(&claim, gen, &sl).await {
+        let decided = self.decide_exit(&claim, gen, &sl).await;
+        self.tell_reached(&key, gen, &sl);
+        let outcome = match decided {
             Ok(exit) => self.send_decided(&claim, gen, &sl, exit).await,
             Err(nothing_to_send) => nothing_to_send,
         };
@@ -138,6 +144,7 @@ impl RiskMonitor {
                 orders,
                 unconfirmed,
             } => {
+                self.inner.lock().exit_sent(&key);
                 tracing::info!(
                     "Scalping {} exit for {} sent in {} order(s) near {:.2} ({} unconfirmed); the stop stays until the position is flat",
                     why,
@@ -155,6 +162,7 @@ impl RiskMonitor {
                 );
             }
             ExitOutcome::Refused(msg) => {
+                self.inner.lock().note_problem(&key, msg);
                 tracing::warn!(
                     "Scalping {} exit for {} was refused and the position is still open; it stays protected and will be retried: {}",
                     why,
@@ -238,7 +246,7 @@ impl RiskMonitor {
             key,
             &format!("other_side {}", gen.1),
             format!(
-                "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit was sent, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
+                "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit is sent for it, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
                 sl.symbol,
                 sl.exchange,
                 side(protects_short(sl)),
@@ -290,12 +298,8 @@ impl RiskMonitor {
     /// (LOG-07), or exit orders sent earlier that could not be read back.
     fn exit_blocked(&self, key: &str, sl: &SlState) -> Option<String> {
         if let Err(e) = self.gateway.authorised(run_mode(&sl.mode)) {
-            self.tell_not_closed(
-                key,
-                SentBy::Stop,
-                &e,
-                &format!("its exit was not sent: {}", e),
-            );
+            let what = format!("its exit was not sent: {}", e);
+            self.tell_not_through(key, SentBy::Stop, &e, &what);
             return Some(e);
         }
         if let Some(why) = self.owner_refusal(key, sl) {
@@ -342,7 +346,7 @@ impl RiskMonitor {
                 key,
                 "too_many_orders",
                 format!(
-                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays; check the position at the broker and close it there.",
+                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays. Check the position at the broker. Before you close it there, remove the stop here first.",
                     sl.symbol, sl.exchange, why
                 ),
             );
@@ -411,6 +415,8 @@ impl RiskMonitor {
             Due::Covered => {
                 // What covers it may have ended: ask the order book now.
                 self.ask_for_a_pass();
+                let rests = self.inner.lock().exit_rests(key, sl, read_at);
+                self.raise(rests);
                 return Err(ExitOutcome::Waiting);
             }
             Due::Flat => return Err(ExitOutcome::Flat),
@@ -443,7 +449,7 @@ impl RiskMonitor {
         }
         let (pos, flat) = read.map_err(|why| {
             self.tell_book_unread(key, &why);
-            ExitOutcome::Refused(why)
+            ExitOutcome::Refused(format!("the position book could not be read: {}", why))
         })?;
         // This stop's own orders closed it, or zero has to last.
         let own = known.is_some_and(|a| a.closed_for(gen));
@@ -484,6 +490,9 @@ impl RiskMonitor {
             anew: exit.anew,
         };
         let sent = self.send_exit(&sending, &exit.parts).await;
+        if matches!(sent.halt, None | Some(Halt::Overtaken)) && !sent.parts.is_empty() {
+            self.tell_had_fired(claim.key(), gen, sl, &sent);
+        }
         self.stop_outcome(claim.key(), sl, sent)
     }
 
@@ -513,7 +522,7 @@ impl RiskMonitor {
                     )
                 };
                 self.tell_not_closed(key, SentBy::Stop, why, &what);
-                ExitOutcome::Refused(why.clone())
+                ExitOutcome::Refused(what)
             }
             Some(Halt::StopGone) if first => ExitOutcome::Stale,
             Some(Halt::StopGone) => {
@@ -534,9 +543,10 @@ impl RiskMonitor {
                     key,
                     "persist",
                     format!(
-                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is tried again while the price is beyond the stop. If it does not go through, close the position yourself, a Live one in your broker's app.",
+                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is {}. If it does not go through, close the position yourself, a Live one in your broker's app, and remove the stop here first.",
                         sl.symbol,
-                        if first { "it" } else { "the rest of it" }
+                        if first { "it" } else { "the rest of it" },
+                        TRIED_AGAIN
                     ),
                 );
                 ExitOutcome::Refused("The exit could not be saved before sending".into())

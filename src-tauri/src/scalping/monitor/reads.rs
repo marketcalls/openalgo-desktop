@@ -87,6 +87,20 @@ impl Reads {
         self.last.retain(|of, _| mode.is_some_and(|m| m != of));
     }
 
+    /// The net position of `leg` in the last read of its book, however long
+    /// ago, 0 when that showed none; none without a read of its session, or
+    /// one that did not say. What was sent since is not in it: the record of
+    /// the orders is counted beside it (`ExitAttempt::free`).
+    pub(super) fn shown(&self, leg: &ExitLeg) -> Option<i64> {
+        let (read, book) = self.last.get(&leg.mode)?;
+        let own = leg.mode != MODE_LIVE || leg.owner.refusal(Some(&read.owner)).is_none();
+        match leg_position(book, &leg.symbol, &leg.exchange, &leg.product) {
+            LegPosition::Net(net) if own => Some(net),
+            LegPosition::Missing if own => Some(0),
+            _ => None,
+        }
+    }
+
     /// Where `leg` stands by the last read; none when it says nothing.
     pub(super) fn says(&self, leg: &ExitLeg, now: DateTime<Utc>) -> Option<LegPosition> {
         let (read, book) = self.last.get(&leg.mode)?;

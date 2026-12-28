@@ -14,10 +14,10 @@
 //! order of the record is open the position can still turn, and back again, so
 //! the levels of all of them are kept until the last one has ended.
 
-use super::telling::{notice, order_words, subject};
+use super::telling::{notice, order_words, subject, Alert};
 use super::{
-    update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor,
-    SentBy, SL_UPDATE_EVENT,
+    update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, LegExit, LegPosition,
+    RiskMonitor, SentBy, SL_UPDATE_EVENT,
 };
 use crate::scalping::store::{ExitLeg, SlState, SlUpsert, MODE_LIVE};
 use chrono::{DateTime, Utc};
@@ -240,9 +240,12 @@ impl ExitAttempt {
 impl ExitAttempt {
     /// The first of the orders that may still close all of a position on the
     /// side of the order at `i`, so that no stop for it sends anything.
-    fn holds_a_stop_up(&self, i: usize) -> Option<&ExitChild> {
+    /// `shown`: the position book's last word on the leg.
+    fn holds_a_stop_up(&self, i: usize, shown: Option<i64>) -> Option<&ExitChild> {
         let side = self.children.get(i)?.signed(1);
-        self.taking(side).next().filter(|_| self.covers(side < 0))
+        self.taking(side)
+            .next()
+            .filter(|_| self.covers(side, shown))
     }
 }
 
@@ -478,10 +481,17 @@ impl RiskMonitor {
     /// The predefined stop-loss of the order at `i` is not set, for `why`:
     /// said once per order and kind.
     fn tell_not_set(&self, key: &str, (kind, i): (&str, usize), why: &str) {
-        let (next, record) = {
+        let (next, record, leaves) = {
             let inner = self.inner.lock();
-            let sent = inner.attempts.get(key).map(|e| &e.attempt);
-            let waits_for = sent.and_then(|a| a.holds_a_stop_up(i)).map(order_words);
+            let sent = inner.attempts.get(key);
+            let holder = |e: &LegExit| {
+                let shown = inner.reads.shown(&e.leg);
+                e.attempt.holds_a_stop_up(i, shown).map(order_words)
+            };
+            let waits_for = sent.and_then(holder);
+            let order = sent.and_then(|e| e.attempt.children.get(i));
+            let side = order.map_or(0, |c| c.signed(1));
+            let leaves = waits_for.is_some().then(|| (side, inner.left(key, side)));
             let next = match waits_for {
                 // No stop does anything then, neither the one that is there
                 // nor one the trader sets.
@@ -494,7 +504,8 @@ impl RiskMonitor {
                     if inner.states.contains_key(key) { "The stop that is there stays as it is. " } else { "" }
                 ),
             };
-            (next, sent.map(|a| a.id.clone()).unwrap_or_default())
+            let record = sent.map(|e| e.attempt.id.clone());
+            (next, record.unwrap_or_default(), leaves)
         };
         let message = format!(
             "{}: its predefined stop-loss is not set, because {}. {}",
@@ -503,7 +514,9 @@ impl RiskMonitor {
             next
         );
         let reason = format!("predefined {} {}#{}", kind, record, i);
-        self.alert_once(key, &reason, message);
+        let mut alert = Alert::new(key, reason, message);
+        alert.leaves = leaves;
+        self.raise([alert]);
     }
 }
 

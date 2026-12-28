@@ -25,8 +25,8 @@ const TRADES_UNREAD: &str = "OpenAlgo could not read the broker's trade book to 
 /// What it answers when the trade book shows a trade that is this order's by
 /// all it says, and when that trade leaves out its contract or its side
 /// (IndMoney and Rupeezy take them from the order book).
-const TRADE_MATCHES: &str = "The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed.";
-const TRADE_MAY_MATCH: &str = "The broker's trade book shows a trade that may be this order's, but it does not say in which contract it was, or whether it bought or sold, so nothing was changed. Look at that trade in your broker's app. If it is this order's, manage its position at the broker yourself. If it is another order's, try again once the broker's order book shows that order. Otherwise you can mark this one as not placed once the broker's books no longer show the trade, usually the next trading day.";
+const TRADE_MATCHES: &str = "The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
+const TRADE_MAY_MATCH: &str = "The broker's trade book shows a trade that may be this order's, but it does not say in which contract it was, or whether it bought or sold, so nothing was changed. Look at that trade in your broker's app. If it is this order's, manage its position at the broker yourself. If it is another order's, try again once the broker's order book shows that order. Otherwise you can mark this one as not placed once the broker's books no longer show the trade, usually the next trading day. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
 
 /// A Live unconfirmed order whose absence from the broker's book is
 /// confirmed but not proven: its claim is held until the trader decides
@@ -192,7 +192,7 @@ impl OrderReconciler {
         let bound = |oid: &str| owned.contains(oid);
         if may_be_placed(&rows, &u, &bound) {
             // An order that cannot be told from another one stays held.
-            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed.".into());
+            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.".into());
         }
         let trades = self.gateway.trades(RunMode::Live).await;
         let trades = trades.map_err(|_| TRADES_UNREAD)?;

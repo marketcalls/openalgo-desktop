@@ -135,8 +135,8 @@ pub(crate) async fn close_managed(
     })
 }
 
-/// What the page is answered: that nothing was sent, or could not be saved,
-/// no order event tells it.
+/// What the page is answered: that nothing was sent, that it could not be
+/// saved, or that a part was held back, no order event tells it.
 fn page_answer(leg: &ExitLeg, closed: Result<Sent, NotClosed>) -> Reply {
     let sent = match closed {
         Ok(sent) => sent,
@@ -144,7 +144,8 @@ fn page_answer(leg: &ExitLeg, closed: Result<Sent, NotClosed>) -> Reply {
     };
     let r = answer(leg, &sent);
     let unsaved = !matches!(sent.halt, None | Some(Halt::Refused(_)));
-    if unsaved && !r.is_success() {
+    let held_back = sent.unshown > 0 || sent.in_doubt.is_some();
+    if (unsaved || held_back) && !r.is_success() {
         untold(r)
     } else {
         r
@@ -165,7 +166,10 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
     let open = sent.wanted - sent.quantity();
     if sent.parts.last().is_some_and(|p| !p.confirmed) {
         let rest = if open > 0 {
-            format!(" The other {} was not sent.", open)
+            format!(
+                " The other {} was not sent. Press Close again for that part.",
+                open
+            )
         } else {
             String::new()
         };
@@ -198,6 +202,12 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
             "{}: {} was sent. {} more from your last order is not in the position book yet, so it was not closed. Refresh the positions and close it again in a few seconds.",
             leg.symbol, sent.quantity(), sent.unshown
         ));
+    }
+    if let Some(in_doubt) = &sent.in_doubt {
+        return err(
+            409,
+            format!("{}: {} was sent. {}", leg.symbol, sent.quantity(), in_doubt),
+        );
     }
     let mut body = match sent.parts.as_slice() {
         [one] => json!({"status": "success", "orderid": one.order_id}),

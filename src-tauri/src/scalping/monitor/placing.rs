@@ -204,7 +204,7 @@ impl RiskMonitor {
         }
         self.record_of(leg).or_else(|why| not_sent(409, why))?;
         if self.lost_an_answer(leg, |c| c.by != SentBy::Stop) {
-            return not_sent(409, repeat_refusal(&leg.symbol));
+            return not_sent(409, repeat_refusal(leg));
         }
         Ok(())
     }

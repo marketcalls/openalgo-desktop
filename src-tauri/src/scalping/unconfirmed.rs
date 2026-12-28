@@ -35,7 +35,7 @@ use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::services::core::Reply;
 use crate::services::order_reconciler::{
-    held_message, Absence, AbsenceTracker, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    part_unread, Absence, AbsenceTracker, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
 };
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
@@ -54,11 +54,37 @@ pub const ORDERS_UNREAD: &str =
     "The scalping orders could not be read just now, so nothing was sent. Try again in a moment.";
 
 /// What a repeat is told while an order for the contract is unconfirmed.
-pub fn repeat_refusal(symbol: &str) -> String {
+pub fn repeat_refusal(leg: &ExitLeg) -> String {
     format!(
-        "An earlier order for {} was not confirmed by the broker, so nothing more is sent for it until the order book settles it. Check the order book.",
-        symbol
+        "An earlier order for {} was not confirmed by the broker and may have been placed, so nothing was sent for this one. {}",
+        leg.symbol,
+        way_out(leg, "try again")
     )
+}
+
+/// The way out of a Live order nobody has confirmed. What follows once the
+/// trader has done it comes after it.
+pub(super) const MARK_IT: &str = "Check the order book. If the order is not there, the Health page lists it after about half a minute: mark it as not placed there";
+
+/// Said wherever a trader may close the position somewhere else: its stop does
+/// not know of that before the position book shows it, and could sell again.
+pub(super) const REMOVE_IT_FIRST: &str =
+    "If the position has a stop here, remove the stop here first.";
+
+/// What the trader does about an order of `leg` that was not confirmed, before
+/// they do `again` what was refused.
+pub(super) fn way_out(leg: &ExitLeg, again: &str) -> String {
+    if leg.mode == MODE_LIVE {
+        format!(
+            "{}, then {}. You can also close the position in your broker's app. {}",
+            MARK_IT, again, REMOVE_IT_FIRST
+        )
+    } else {
+        format!(
+            "OpenAlgo looks for it in the order book. In half a minute, {}.",
+            again
+        )
+    }
 }
 
 /// Refuse an order for a contract the page has an unconfirmed order for:
@@ -66,7 +92,7 @@ pub fn repeat_refusal(symbol: &str) -> String {
 pub(crate) fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
     match open_for(&ctx.sqlite, leg, None) {
         Ok(false) => None,
-        Ok(true) => Some(Reply::error(409, repeat_refusal(&leg.symbol))),
+        Ok(true) => Some(Reply::error(409, repeat_refusal(leg))),
         Err(e) => {
             tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
             Some(Reply::error(500, ORDERS_UNREAD))
@@ -263,6 +289,25 @@ fn unconfirmed_of(p: &Pending) -> Unconfirmed<'_> {
     }
 }
 
+/// What the trader is told of the order `p` of an earlier version, which `book`
+/// does not show, or whose part of it was not read: what it holds back, and
+/// that a stop goes on.
+fn not_found(p: &Pending, book: &BookSnapshot) -> String {
+    let holds = "Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop on this contract is not held back by it.";
+    let what = if book.leaves_out(&p.exchange) {
+        format!("{} {}", part_unread(&p.exchange, "was placed"), holds)
+    } else {
+        format!(
+            "OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again. {} Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page. If it is there, OpenAlgo cannot tell that it is this one: manage that order in your broker's app.",
+            holds
+        )
+    };
+    format!(
+        "Scalping page: the broker did not confirm the {} {} {} on {}, and {}",
+        p.action, p.quantity, p.symbol, p.exchange, what
+    )
+}
+
 /// The scalping page as an owner of orders.
 pub struct ScalpingOrders {
     ctx: Weak<AppState>,
@@ -371,7 +416,7 @@ impl OrderOwner for ScalpingOrders {
                             // Live: never released on absence alone (P0-3).
                             unresolved += 1;
                             if alert {
-                                let msg = held_message("Scalping page", &u, book);
+                                let msg = not_found(p, book);
                                 self.absence.describe(&key, &msg);
                                 book.alert_held(msg);
                             }
@@ -524,10 +569,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_repeat_says_the_way_out_of_its_destination() {
+        for (mode, words) in [
+            (MODE_LIVE, ["Health page", "then press Close again"]),
+            (MODE_ANALYZE, ["OpenAlgo looks for it", "press Close again"]),
+        ] {
+            let leg = ExitLeg {
+                symbol: "NIFTY".into(),
+                exchange: "NFO".into(),
+                product: "MIS".into(),
+                mode: mode.into(),
+                owner: Default::default(),
+            };
+            let said = way_out(&leg, "press Close again");
+            assert!(words.iter().all(|w| said.contains(w)), "{mode}: {said}");
+            assert!(repeat_refusal(&leg).contains("NIFTY"));
+        }
+    }
+
+    #[test]
     fn the_table_is_created_twice_without_harm() {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         migrate(&c).unwrap();
-        assert!(repeat_refusal("NIFTY").contains("NIFTY"));
     }
 }

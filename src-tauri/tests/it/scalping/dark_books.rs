@@ -15,7 +15,7 @@ const DONE: &str = "complete";
 
 impl Page {
     /// `secs` of passes without an order book, one every five seconds.
-    async fn dark_for(&self, secs: i64) {
+    pub(super) async fn dark_for(&self, secs: i64) {
         for _ in 0..secs / 5 {
             self.blind_pass(5).await;
         }
@@ -35,7 +35,7 @@ impl Page {
     }
 
     /// The stop as the page lists it.
-    async fn listed(&self) -> Value {
+    pub(super) async fn listed(&self) -> Value {
         let (cookie, csrf) = session(&self.h);
         let get = req(
             Method::GET,

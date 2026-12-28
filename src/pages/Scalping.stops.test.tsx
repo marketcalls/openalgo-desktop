@@ -843,6 +843,18 @@ describe('A row whose stop does not protect it', () => {
     expect(screen.getByText(/while order 2612280001 may still close/)).toBeInTheDocument()
   })
 
+  it.each([
+    ['retrying', 'Trying again'],
+    ['needs_you', 'Needs you'],
+    ['needs_you_retrying', 'Needs you, trying again'],
+  ] as const)('says of an exit that has not got through (%s)', async (exit_state, title) => {
+    const exit_message = 'The last exit did not get through: No margin.'
+    nowStopped(stop({ exit_state, exit_message }))
+    await openPage([held(75)])
+    expect(await screen.findByText(title)).toBeInTheDocument()
+    expect(screen.getByText(exit_message)).toBeInTheDocument()
+  })
+
   it('says Wrong side when the stop is for a short and a long is held', async () => {
     nowStopped(stop({ side: 'SELL', initial_sl: 115, current_sl: 115 }))
     await openPage([held(75)])

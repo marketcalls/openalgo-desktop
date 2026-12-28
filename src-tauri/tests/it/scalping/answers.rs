@@ -79,19 +79,20 @@ async fn an_exit_refused_for_a_stated_reason_is_sent_again_after_the_cooldown() 
 }
 
 /// A Close of three orders stops at the first one in doubt, whatever the
-/// broker said of it, and pressed again it sends nothing: that order may have
-/// taken its part off already. A stated reason ends it too, and then the
-/// trader may press it again.
+/// broker said of it. Pressed again it sends the next one, for the part no
+/// order was sent for, and never one that is in doubt a second time: after
+/// three of them nothing is left to send. A stated reason ends it too, and
+/// then all of it may be sent again.
 #[tokio::test]
-async fn a_close_stops_at_an_order_in_doubt_and_is_not_sent_again() {
+async fn a_close_stops_at_an_order_in_doubt_and_never_sends_that_part_again() {
     let doubt = r#"{"status":false,"message":"Something Went Wrong, Please Try After Sometime","errorcode":"AB1004","data":null}"#;
     let reason =
         r#"{"status":false,"message":"RMS:Margin Exceeds","errorcode":"AB1007","data":null}"#;
     for (status, said, sent) in [
-        (200, doubt, [1, 1]),
-        (408, reason, [1, 1]),
-        (502, "", [1, 1]),
-        (200, reason, [1, 2]),
+        (200, doubt, [1, 2, 3, 3]),
+        (408, reason, [1, 2, 3, 3]),
+        (502, "", [1, 2, 3, 3]),
+        (200, reason, [1, 2, 3, 4]),
     ] {
         let f = fake().await;
         let app = long_at_angel(&f, 1755 * 3);
