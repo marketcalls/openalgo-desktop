@@ -1,5 +1,5 @@
 //! A position book the broker did not return, or returned in part, says so
-//! beside its rows (`Broker::get_positions_and_unread`), for every broker
+//! beside its rows (`Broker::get_held_positions`), for every broker
 //! whose position page shows such an answer as a book without those rows.
 //!
 //! `/api/v1/positionbook` keeps the web's answer for each of them: the rows
@@ -25,11 +25,11 @@ use tower::ServiceExt;
 
 const INDIAN: &[&str] = &["NSE", "BSE", "NFO", "BFO", "MCX"];
 
-/// How many rows the position book has, and the exchanges it says were not
-/// read.
+/// How many positions the terminal's checks get, and the exchanges that were
+/// not read.
 async fn read(b: &dyn Broker, auth: &AuthToken) -> (usize, Vec<String>) {
     let (rows, unread) = b
-        .get_positions_and_unread(auth)
+        .get_held_positions(auth)
         .await
         .unwrap_or_else(|e| panic!("{}", e.client_message()));
     (rows.len(), unread.iter().map(|e| e.to_string()).collect())
@@ -485,6 +485,9 @@ async fn an_order_at_samco_does_not_take_the_shown_book_for_all_there_is() {
         "product": "NRML", "quantity": 75, "lots": 1});
     app.page("/scalping/api/order", order).await;
     assert_eq!(app.fake.bodies_to(app.place).len(), 1);
-    assert_eq!(app.fake.sent(NET), 1);
+    let calls = app.fake.calls.lock().clone();
+    let first = |key: &str| calls.iter().position(|c| c.contains(key));
+    let read = first(NET).expect("the order went out without that read");
+    assert!(Some(read) < first(app.place), "{calls:?}");
     app.shutdown().await;
 }

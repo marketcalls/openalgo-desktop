@@ -13,6 +13,7 @@ pub mod catalog;
 pub mod coindcx;
 pub mod common;
 pub mod compositedge;
+mod credentials;
 pub mod definedge;
 pub mod deltaexchange;
 pub mod dhan;
@@ -62,6 +63,7 @@ use async_trait::async_trait;
 use common::mapping::{Exchange, OrderStatus, PriceType, Product};
 use common::streaming::{BrokerFeed, OrderFeed};
 use common::symbols::SymbolResolver;
+pub use credentials::{AuthResponse, BrokerCredentials};
 use std::collections::HashMap;
 use std::sync::Arc;
 use types::*;
@@ -399,6 +401,23 @@ pub trait Broker: Send + Sync {
         auth: &AuthToken,
     ) -> Result<(Vec<Position>, Vec<&'static str>)> {
         Ok((self.get_positions(auth).await?, Vec::new()))
+    }
+
+    /// What the account holds, for the checks before an order or an exit,
+    /// and the exchanges that were not read: the position book, unless that
+    /// leaves open positions out (`shows_every_position`).
+    async fn get_held_positions(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        self.get_positions_and_unread(auth).await
+    }
+
+    /// Whether the position book, when it was read, has every open position.
+    /// Samco's has not those carried over from an earlier day: the page shows
+    /// it as the web's does, and no check goes by it.
+    fn shows_every_position(&self) -> bool {
+        true
     }
 
     /// Whether this adapter tags every order with its own client tag and
@@ -799,53 +818,6 @@ pub struct RatePlan {
     pub label: &'static str,
     /// The limits it allows, for the trader.
     pub hint: &'static str,
-}
-
-/// Broker credentials for authentication. `Debug` is redacted.
-#[derive(Clone, Default, serde::Deserialize)]
-pub struct BrokerCredentials {
-    pub api_key: String,
-    pub api_secret: Option<String>,
-    pub client_id: Option<String>,
-    pub password: Option<String>,
-    pub totp: Option<String>,
-    pub request_token: Option<String>,
-    pub auth_code: Option<String>,
-    /// Second key pair of the XTS family (market-data session).
-    #[serde(default)]
-    pub api_key_market: Option<String>,
-    #[serde(default)]
-    pub api_secret_market: Option<String>,
-    /// The callback address the authorize URL was built with; brokers that
-    /// check it on the code exchange (Upstox) repeat it byte for byte.
-    #[serde(default)]
-    pub redirect_uri: Option<String>,
-}
-
-impl std::fmt::Debug for BrokerCredentials {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BrokerCredentials")
-            .field("api_key", &"[REDACTED]")
-            .field("client_id", &self.client_id.as_ref().map(|_| "[set]"))
-            .finish_non_exhaustive()
-    }
-}
-
-/// Authentication response from broker
-#[derive(Clone)]
-pub struct AuthResponse {
-    pub auth_token: String,
-    pub feed_token: Option<String>,
-    pub user_id: String,
-    pub user_name: Option<String>,
-}
-
-impl std::fmt::Debug for AuthResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthResponse")
-            .field("user_id", &self.user_id)
-            .finish_non_exhaustive()
-    }
 }
 
 /// The adapters compiled into this build, sharing one symbol master.

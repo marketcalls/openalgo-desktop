@@ -253,19 +253,75 @@ pub async fn get_positions(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Posi
     Ok(get_positions_and_unread(b, auth).await?.0)
 }
 
-/// The position book, and every exchange when Samco sent a list with a
-/// "Failure" beside it: the page shows the list, empty or not.
+/// The position book, and every exchange when Samco did not confirm it.
 pub async fn get_positions_and_unread(
     b: &SamcoBroker,
     auth: &AuthToken,
 ) -> Result<(Vec<Position>, Vec<&'static str>)> {
-    let (status, v) = raw_positions(b, auth, "DAY").await?;
+    let (rows, confirmed) = position_book(b, auth, "DAY").await?;
+    Ok((rows, unread_unless(confirmed)))
+}
+
+/// One of Samco's two position books, and whether Samco confirmed it: it can
+/// send a list, empty or not, with a "Failure" beside it.
+async fn position_book(
+    b: &SamcoBroker,
+    auth: &AuthToken,
+    kind: &str,
+) -> Result<(Vec<Position>, bool)> {
+    let (status, v) = raw_positions(b, auth, kind).await?;
     let confirmed = positions_ok(&v) || says_no_positions(&v, &["statusMessage"]);
     let v = book_or_error(status, v, "positionDetails")?;
-    Ok((
-        mapping::positions(&v, b.resolver()),
-        unread_unless(confirmed),
-    ))
+    Ok((mapping::positions(&v, b.resolver()), confirmed))
+}
+
+/// The DAY book, and the positions carried over from an earlier day, which
+/// only the NET book lists (web `_collect_open_positions`, where a contract
+/// the DAY book lists is as that book says too). Delivery shares of an
+/// earlier day are holdings.
+///
+/// Such a position is as large as the NET book says only while the contract
+/// was not traded today. When it was, or the order book does not say, nobody
+/// knows what is left of it: its exchange counts as not read, so that no
+/// exit is sent for shares that are gone.
+pub async fn get_held_positions(
+    b: &SamcoBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
+    let (day, net) = tokio::join!(position_book(b, auth, "DAY"), position_book(b, auth, "NET"));
+    let (mut held, day_read) = day?;
+    let (mut carried, net_read) = net.unwrap_or_else(|e| {
+        tracing::warn!("Samco NET positions failed: {}", e.code());
+        (Vec::new(), false)
+    });
+    if !(day_read && net_read) {
+        return Ok((held, unread_unless(false)));
+    }
+    let same = |p: &Position, symbol: &str, exchange: &str, product: &str| {
+        p.symbol == symbol && p.exchange == exchange && p.product == product
+    };
+    carried.retain(|p| {
+        let in_day_book = |d: &Position| same(p, &d.symbol, &d.exchange, &d.product);
+        p.quantity != 0 && p.product != Product::Cnc.as_str() && !held.iter().any(in_day_book)
+    });
+    let mut unread = Vec::new();
+    if !carried.is_empty() {
+        let orders = get_order_book(b, auth).await;
+        if let Err(e) = &orders {
+            tracing::warn!("Samco order book failed: {}", e.code());
+        }
+        carried.retain(|p| {
+            let filled =
+                |o: &Order| o.filled_quantity > 0 && same(p, &o.symbol, &o.exchange, &o.product);
+            let untouched = orders.as_ref().is_ok_and(|o| !o.iter().any(filled));
+            if !untouched {
+                unread.extend(p.exchange.parse::<Exchange>().map(Exchange::as_str));
+            }
+            untouched
+        });
+    }
+    held.extend(carried);
+    Ok((held, unread))
 }
 
 pub async fn get_holdings(b: &SamcoBroker, auth: &AuthToken) -> Result<Vec<Holding>> {

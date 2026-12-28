@@ -672,13 +672,13 @@ impl OrderGateway for AppGateway {
                             "data": t.iter().map(acct::trade_row).collect::<Vec<_>>()})),
                         Err(e) => fail(e),
                     },
-                    Book::Positions => match h.broker.get_positions_and_unread(&h.auth).await {
+                    Book::Positions => match h.broker.get_held_positions(&h.auth).await {
                         Ok((p, unread)) => {
                             let mut body = json!({"status": "success",
                                 "data": p.iter().map(acct::position_row).collect::<Vec<_>>()});
                             if !unread.is_empty() {
-                                // Never on the wire: for the scalping
-                                // monitor's position checks.
+                                // For the app's own checks: a page that
+                                // shows this book leaves it out.
                                 body["unread"] = json!(unread);
                             }
                             Reply::ok(body)

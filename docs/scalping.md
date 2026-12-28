@@ -431,7 +431,9 @@ mode does not hold up the Close of the same contract in the other.
   done only when the broker accepted all of them; otherwise the message says how
   much is still open and why.
 - **Close All Positions** (F6) closes the positions in the scalping list and
-  names each one it could not close, with the reason.
+  names each one it could not close, with the reason. With Samco that includes a
+  position you carried over from an earlier day, which the Positions tab does not
+  show: Samco's position book of the day leaves it out.
 - **Right after an entry** the position book may not show it yet. Close and F6 then
   say so, and how much was not closed, instead of reporting that all is closed.
   Press again in a few seconds.
