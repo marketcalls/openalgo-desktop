@@ -23,6 +23,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod samco_record;
+
 const INDIAN: &[&str] = &["NSE", "BSE", "NFO", "BFO", "MCX"];
 
 /// How many positions the terminal's checks get, and the exchanges that were
@@ -439,6 +441,15 @@ async fn close_all_at_samco_says_when_an_earlier_days_positions_are_not_known() 
             (200, held.as_str()),
             r#"{"status":"Failure","statusMessage":"Please try again"}"#,
         ),
+        // A list Samco did not confirm, and a row that does not say what filled.
+        (
+            (200, held.as_str()),
+            r#"{"status":"Failure","statusMessage":"Please try again","orderBookDetails":[]}"#,
+        ),
+        (
+            (200, held.as_str()),
+            &*sold.replace(r#""filledQuantity":"75","#, ""),
+        ),
     ] {
         let app = samco_app(carried).await;
         app.fake.route("/order/orderBook", 200, orders);
@@ -572,28 +583,10 @@ async fn close_all_at_samco_sends_the_smaller_of_two_sizes_and_says_so() {
 /// reached, and the stop stays. It sent nothing while the two books differed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_at_samco_sends_the_smaller_of_two_sizes() {
-    use openalgo_desktop_lib::scalping::store::SlUpsert;
     let app = samco_app((200, &option_row("NRML", "BUY", 150))).await;
     app.fake.route(DAY, 200, &option_row("NRML", "BUY", 75));
-    let stop = SlUpsert {
-        symbol: CALL.into(),
-        exchange: "NFO".into(),
-        product: "NRML".into(),
-        mode: "live".into(),
-        side: Some("BUY".into()),
-        entry_price: Some(100.0),
-        quantity: Some(150),
-        initial_sl: Some(95.0),
-        is_active: Some(true),
-        ..SlUpsert::default()
-    };
-    app.ctx.scalping.store.upsert_sl(&stop).unwrap();
-    let monitor = app.ctx.scalping.monitor.clone();
-    // The stop is taken first, then its prices are asked for: there is no
-    // feed here.
-    let asked = std::time::Duration::from_secs(5);
-    let _ = tokio::time::timeout(asked, monitor.sync()).await;
-    assert_eq!(monitor.leg_count(), 1);
+    app.protects("BUY", 150, 95.0).await;
+    let monitor = &app.ctx.scalping.monitor;
     monitor.process_tick(CALL, "NFO", 90.0).await;
     monitor.wait_idle().await;
     assert_eq!(app.orders(), sent("SELL", 75));

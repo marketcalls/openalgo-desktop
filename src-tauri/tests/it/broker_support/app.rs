@@ -23,6 +23,7 @@ use tower::ServiceExt;
 /// The app with one real adapter signed in, and its fake broker.
 pub struct App {
     pub ctx: Arc<AppState>,
+    pub clock: Arc<ManualClock>,
     key: String,
     pub fake: Fake,
     /// Where the adapter sends an order.
@@ -44,11 +45,12 @@ impl App {
         let symbols = SymbolResolver::new();
         let adapter = broker(symbols.clone(), &fake.base);
         let id = adapter.id().to_string();
+        let clock = ManualClock::new(session_time());
         let ctx = AppState::open(
             dir.path(),
             OpenOptions {
                 keystore: Arc::new(MemoryKeyStore::new()),
-                clock: ManualClock::new(session_time()),
+                clock: clock.clone(),
                 brokers: Arc::new(BrokerRegistry::with_symbols(symbols, vec![adapter])),
             },
         )
@@ -74,6 +76,7 @@ impl App {
         .unwrap();
         App {
             ctx,
+            clock,
             key,
             fake,
             place,

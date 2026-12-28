@@ -129,13 +129,19 @@ pub(super) async fn positions(b: &SamcoBroker, auth: &AuthToken) -> Result<Held>
 mod tests {
     use super::*;
 
-    /// What is left of `carried` once `today` was traded against it.
-    fn left(carried: i32, today: i32) -> i32 {
-        if carried.signum() == -today.signum() {
-            carried.signum() * (carried.abs() - today.abs()).max(0)
-        } else {
-            carried
-        }
+    /// What is left of `carried` after `trades`, one after another: a trade
+    /// against it takes from it, and none gives it back.
+    fn left(carried: i32, trades: &[i32]) -> i32 {
+        trades.iter().fold(carried, |left, trade| {
+            let then = left + trade;
+            if left.signum() != -trade.signum() {
+                left
+            } else if then.signum() == left.signum() {
+                then
+            } else {
+                0
+            }
+        })
     }
 
     /// The rows a book can have for `quantity`: a position with nothing open
@@ -147,42 +153,51 @@ mod tests {
         }
     }
 
-    /// For every pair of a carried part and today's trades, and every meaning
-    /// Samco's books can have: an exit of the size taken from them is never
-    /// larger than what is held nor on the wrong side, nothing that is held
-    /// counts as closed, and a position of today alone is known whole.
+    /// For every part carried over, every three trades of the day in their
+    /// order, and every meaning Samco's books can have: an exit of the size
+    /// taken from them is never larger than what is held nor on the wrong
+    /// side, nothing that is held counts as closed, and a position of today
+    /// alone is known whole. (A position in neither book is not looked at
+    /// here: the terminal never takes a missing row for a closed position.)
     #[test]
     fn a_size_is_right_whatever_the_two_books_mean() {
-        let mut states = 0;
-        for (carried, today) in (-4..=4).flat_map(|c| (-6..=6).map(move |t| (c, t))) {
+        let some = || -3..=3;
+        let trades =
+            || some().flat_map(move |a| some().flat_map(move |b| some().map(move |c| [a, b, c])));
+        let mut looked_at = 0;
+        for (carried, trades) in some().flat_map(|c| trades().map(move |t| (c, t))) {
+            let today: i32 = trades.iter().sum();
             let held = carried + today;
-            let meanings = [today, held]
-                .into_iter()
-                .flat_map(|day| [carried, left(carried, today), held].map(|net| (day, net)));
-            for (day, net) in meanings {
-                states += 1;
-                let pairs = rows(day).into_iter();
-                for (d, n) in pairs.flat_map(|d| rows(net).into_iter().map(move |n| (d, n))) {
-                    let said = size(d, n, carried != 0);
-                    let what = format!("carried {carried}, today {today}: {d:?} {n:?} {said:?}");
-                    if carried == 0 {
-                        assert_eq!(said, Size::Held(held), "{what}");
-                    }
-                    let taken = match said {
-                        Size::Held(q) | Size::AtLeast(q) => q,
-                        Size::IfUntraded(q) if today == 0 => q,
-                        Size::IfUntraded(_) | Size::Unknown => continue,
-                    };
-                    if taken == 0 {
-                        assert_eq!(held, 0, "{what}");
-                    } else {
-                        assert_eq!(taken.signum(), held.signum(), "{what}");
-                        assert!(taken.abs() <= held.abs(), "{what}");
-                    }
+            let day = [today, held, held - left(carried, &trades)];
+            let net = [
+                carried,
+                left(carried, &trades),
+                left(carried, &[today]),
+                held,
+            ];
+            let books = day.into_iter().flat_map(rows);
+            let books = books.flat_map(|d| net.into_iter().flat_map(rows).map(move |n| (d, n)));
+            for (d, n) in books.filter(|(d, n)| d.is_some() || n.is_some()) {
+                looked_at += 1;
+                let said = size(d, n, carried != 0);
+                let what = format!("carried {carried}, today {trades:?}: {d:?} {n:?} {said:?}");
+                if carried == 0 {
+                    assert_eq!(said, Size::Held(held), "{what}");
+                }
+                let taken = match said {
+                    Size::Held(q) | Size::AtLeast(q) => q,
+                    Size::IfUntraded(q) if trades == [0; 3] => q,
+                    Size::IfUntraded(_) | Size::Unknown => continue,
+                };
+                if taken == 0 {
+                    assert_eq!(held, 0, "{what}");
+                } else {
+                    assert_eq!(taken.signum(), held.signum(), "{what}");
+                    assert!(taken.abs() <= held.abs(), "{what}");
                 }
             }
         }
-        assert_eq!(states, 702);
+        assert_eq!(looked_at, 41_806);
     }
 
     /// The rule, case by case.
