@@ -715,9 +715,12 @@ fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) ->
     if known.is_some_and(|a| a.taking(net.signum()).next().is_some()) {
         under_way(leg, known, net, blind)
     } else {
+        // Without the position before the orders the book may be right.
+        let is_behind = known.is_some_and(|a| a.expected().is_some());
         format!(
-            "The exit for {} has filled and the position book has not caught up yet. Nothing was sent for this Close. If the position is still there in half a minute, press Close again.",
-            leg.symbol
+            "The exit for {} has filled and the position book {} yet. Nothing was sent for this Close. If the position is still there in half a minute, press Close again.",
+            leg.symbol,
+            if is_behind { "has not caught up" } else { "may not show it" }
         )
     }
 }

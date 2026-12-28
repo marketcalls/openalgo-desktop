@@ -158,6 +158,17 @@ Feature: The scalping terminal
     Then 65 are sold
     And the message says that 65 more are not in the position book yet and to close again
 
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/behind_books.rs "a_close_says_what_it_held_back_for_an_order_the_book_may_not_show"
+  # Test: src-tauri/tests/it/broker_unread_books/samco_record.rs "a_close_at_samco_says_what_it_did_not_send"
+  @FR-SCL-50
+  Scenario: A Close right after a sell says what it held back
+    Given the trader holds 195 of a call and the position book does not answer before the next order
+    And 65 are sold with the Sell key and the position book shows 130
+    When the trader presses Close All Positions
+    Then 65 are sold
+    And the message says that 65 more may still be open and to press Close again in half a minute
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "takes net qty from the positionbook (authoritative), not trade imbalance"
   # Test: src/lib/scalpingRows.test.ts "scopes rows to trackedKeys"
