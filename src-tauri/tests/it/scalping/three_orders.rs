@@ -17,8 +17,8 @@
 //! or all it has filled so far, or that cannot be read either.
 //!
 //! And all of that at once while the price stays beyond the stop, on a
-//! position book that was too slow for the first order: then the second rule
-//! is checked after every pass, too (`protected_or_told`).
+//! position book that was too slow for the first order: then the second and
+//! the third rule are checked after every pass, too (`protected_or_told`).
 
 use super::protected_or_told::Watch;
 use super::*;
@@ -495,7 +495,10 @@ impl Broker {
         let side = |s: SlState| if s.side == "BUY" { 1 } else { -1 };
         let protects = self.stop().map(side) == Some(self.net.signum());
         let hit = protects && self.price_stays();
-        let wrong = self.watch.looks(&self.m, hit, self.exits);
+        let shown = *self.m.gw.net.lock();
+        let is_read = !self.trouble.unread.contains(&self.passes);
+        let shown = Some(shown).filter(|net| is_read && net * self.net > 0);
+        let wrong = self.watch.looks(&self.m, hit, self.exits, shown);
         self.wrong.extend(wrong);
     }
 

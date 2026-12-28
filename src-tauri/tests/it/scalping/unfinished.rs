@@ -45,6 +45,27 @@ async fn an_exit_that_is_refused_is_on_the_row_until_one_fills() {
     assert_eq!(row(&p).await, Default::default(), "it has filled");
 }
 
+/// The broker refuses the first exit and takes the next one, which has not
+/// filled yet: the row does not say that the last one did not get through.
+#[tokio::test]
+async fn an_exit_that_was_sent_again_says_that_it_waits_for_its_fill() {
+    let p = long_65().await;
+    p.answers(&[Err("No margin"), Ok("A2")]);
+    p.price(94.0).await;
+    says(&row(&p).await.1, &["last exit did not get through"]);
+    p.price_after(4, 93.0).await;
+    let (state, said) = row(&p).await;
+    assert_eq!(state, "retrying", "{said}");
+    says(&said, &["No margin", "sent again", "has not filled yet"]);
+    assert!(!said.contains("last exit"), "{said}");
+    p.pass(1, &[("A2", "SELL", 65, "rejected")]).await;
+    let (_, said) = row(&p).await;
+    says(
+        &said,
+        &["last exit did not get through", "A2", "tried again"],
+    );
+}
+
 /// An order the broker takes and then rejects is a refusal too.
 #[tokio::test]
 async fn an_exit_rejected_after_it_was_accepted_is_on_the_row() {

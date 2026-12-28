@@ -13,7 +13,7 @@ const PROTECTS_THE_REST: &str = "The stop still protects the other 65";
 impl M {
     /// A key pressed on the page: the broker accepts it as `id`, or its
     /// answer is lost.
-    async fn presses(&self, action: &str, quantity: i64, id: Option<&str>) {
+    pub(super) async fn presses(&self, action: &str, quantity: i64, id: Option<&str>) {
         let leg = self.mon.exit_leg("live", OPT, "NFO", "MIS");
         let order = NewOrder {
             action: action.into(),
@@ -30,7 +30,7 @@ impl M {
 
     /// The same while the position book takes longer than the half second an
     /// order waits for it: what was held before it is not known.
-    async fn presses_on_a_slow_book(&self, action: &str, quantity: i64, id: &str) {
+    pub(super) async fn presses_on_a_slow_book(&self, action: &str, quantity: i64, id: &str) {
         let slow = self.gw.gate();
         self.presses(action, quantity, Some(id)).await;
         self.gw.release();
@@ -40,7 +40,7 @@ impl M {
     }
 
     /// `secs` of passes without an order book, one every five seconds.
-    async fn dark_for(&self, secs: i64) {
+    pub(super) async fn dark_for(&self, secs: i64) {
         for _ in 0..secs / 5 {
             self.clock.advance(chrono::Duration::seconds(5));
             self.mon.order_book_unread(RunMode::Live).await;
