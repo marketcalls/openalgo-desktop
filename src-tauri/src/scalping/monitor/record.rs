@@ -81,7 +81,7 @@ impl RiskMonitor {
                     };
                     if ended {
                         // What they filled will never be known.
-                        let undecided = attempt.has_levels();
+                        let undecided = attempt.has_undecided();
                         attempt.children.iter_mut().for_each(|c| c.levels = None);
                         found.ended.push((leg.clone(), undecided));
                     }

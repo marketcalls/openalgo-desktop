@@ -212,6 +212,9 @@ pub struct ExitAttempt {
     /// The last stop an order of the page brought with it (`predefined`).
     #[serde(default)]
     pub set: Option<(i64, i64)>,
+    /// The order whose levels are in force, by its place.
+    #[serde(default)]
+    pub(super) set_by: Option<usize>,
     /// The position book has shown the position these orders left, so it
     /// is not behind them any more.
     #[serde(default)]
@@ -233,6 +236,7 @@ impl ExitAttempt {
             settled_at: None,
             stop: None,
             set: None,
+            set_by: None,
             agreed: false,
             owner: Some(owner),
         }

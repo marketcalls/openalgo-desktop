@@ -9,6 +9,10 @@
 //! order that only takes from the position, or that filled nothing, sets
 //! nothing and removes nothing. Until then the stop that is there stays. When
 //! nothing proves it in time the trader is told, once.
+//!
+//! The latest order on the side that is held has its stop in force. While any
+//! order of the record is open the position can still turn, and back again, so
+//! the levels of all of them are kept until the last one has ended.
 
 use super::telling::{notice, subject};
 use super::{
@@ -57,6 +61,10 @@ pub struct Levels {
     /// saved since is newer than these levels.
     #[serde(default)]
     pub(super) seen: Option<(i64, i64)>,
+    /// Decided once: they were set, or those of a later order were. They have
+    /// a say again only when the position turns back to this order's side.
+    #[serde(default)]
+    decided: bool,
 }
 
 impl Levels {
@@ -66,6 +74,7 @@ impl Levels {
             target,
             price,
             seen: None,
+            decided: false,
         }
     }
 }
@@ -103,13 +112,14 @@ fn verdict(a: &ExitAttempt, i: usize, pos: Option<LegPosition>, now: DateTime<Ut
     let filled = order.filled > 0;
     let before = a.before(i);
     let earlier_ended = a.children[..i].iter().all(|c| c.terminal());
+    let none_since = a.children[i + 1..].iter().all(|c| c.filled == 0);
     let others_ended = || {
         let mut others = a.children.iter().enumerate().filter(|(n, _)| *n != i);
         others.all(|(_, c)| c.terminal())
     };
     let proven = match before {
         // Nothing was held: whatever fills is on its side.
-        Some(0) if earlier_ended => true,
+        Some(0) if earlier_ended && none_since => true,
         Some(_) => {
             let by_record = filled && a.expected().is_some_and(|n| n * side > 0);
             by_record || (others_ended() && a.only_by(i, held.unwrap_or_default()))
@@ -154,11 +164,15 @@ fn prices(l: &Levels, price: f64, side: i64) -> Result<(f64, f64), String> {
     Ok((stop, target.map_or(0.0, |t| (price + away * t).max(0.0))))
 }
 
-/// The levels to decide about: which order's stop is to be set, and which
+/// The levels to decide about: which order's stop is to be set now, and which
 /// orders have no say any more.
 struct Decided {
     set: Option<usize>,
     over: Vec<usize>,
+}
+
+fn undecided(c: &ExitChild) -> bool {
+    c.levels.is_some_and(|l| !l.decided)
 }
 
 impl ExitAttempt {
@@ -167,32 +181,40 @@ impl ExitAttempt {
         self.children.iter().any(|c| c.levels.is_some())
     }
 
-    /// One of them was answered, so that the position book can decide them.
-    fn levels_wait(&self) -> bool {
+    /// What becomes of some of them is not decided yet.
+    pub(super) fn has_undecided(&self) -> bool {
+        self.children.iter().any(undecided)
+    }
+
+    /// Something is to be decided: about an order that was answered, which the
+    /// position book can do, or because the position has turned.
+    fn levels_wait(&self, now: DateTime<Utc>) -> bool {
         let answered = |c: &ExitChild| c.state != ChildState::Unconfirmed;
-        self.children
-            .iter()
-            .any(|c| c.levels.is_some() && answered(c))
+        let mut each = self.children.iter();
+        each.any(|c| undecided(c) && answered(c)) || self.decided(None, now).set.is_some()
     }
 
     fn decided(&self, pos: Option<LegPosition>, now: DateTime<Utc>) -> Decided {
-        let (mut set, mut over) = (None, Vec::new());
-        for (i, c) in self.children.iter().enumerate().rev() {
-            if c.levels.is_none() {
-                continue;
-            }
-            // The latest order proven to hold has the say over earlier ones.
+        let (mut holds, mut waits, mut over) = (None, false, Vec::new());
+        let with_levels = |i: &usize| self.children[*i].levels.is_some();
+        for i in (0..self.children.len()).rev().filter(with_levels) {
             match verdict(self, i, pos, now) {
-                _ if set.is_some() => over.push(i),
+                // The latest one proven to hold has the say over earlier ones.
                 Verdict::Set => {
-                    set = Some(i);
-                    over.push(i);
+                    holds = Some(i);
+                    break;
                 }
                 Verdict::Nothing => over.push(i),
-                Verdict::Wait => {}
+                Verdict::Wait => waits = true,
             }
         }
-        Decided { set, over }
+        if self.ended() && !waits {
+            over = (0..self.children.len()).filter(with_levels).collect();
+        }
+        Decided {
+            set: holds.filter(|_| holds != self.set_by),
+            over,
+        }
     }
 
     /// The order whose proof is late: accepted `PROOF_MS` ago, and what is
@@ -210,7 +232,7 @@ impl ExitAttempt {
                 .sum();
             let reaches = self.expected().is_none_or(|n| n * side + coming > 0);
             let answered = c.state != ChildState::Unconfirmed;
-            c.levels.is_some() && answered && !recent(c, now) && reaches
+            undecided(c) && answered && !recent(c, now) && reaches
         })
     }
 }
@@ -248,13 +270,20 @@ impl RiskMonitor {
                 Set::Failed => return,
             }
         }
-        if over.is_empty() {
+        if set.is_none() && over.is_empty() {
             return;
         }
         self.update_attempt(leg, None, |slot| {
             let Some(c) = slot.as_mut().filter(|c| c.id == a.id) else {
                 return;
             };
+            if let Some(i) = set {
+                c.set_by = Some(i);
+                let earlier = c.children.iter_mut().take(i + 1);
+                earlier
+                    .filter_map(|o| o.levels.as_mut())
+                    .for_each(|l| l.decided = true);
+            }
             for &i in &over {
                 if let Some(order) = c.children.get_mut(i) {
                     order.levels = None;
@@ -265,7 +294,8 @@ impl RiskMonitor {
             }
         })
         .await;
-        if set.is_none() && self.attempt_with_levels(&key).is_none() {
+        let nothing = set.is_none() && over.iter().any(|&i| undecided(&a.children[i]));
+        if nothing && !self.levels_undecided(&key) {
             let how = "it opened no position of its own, so no stop-loss was set for it";
             self.tell_levels_over(&key, how);
         }
@@ -274,7 +304,13 @@ impl RiskMonitor {
     /// Whether levels of the leg wait for what the position book shows.
     pub(super) fn levels_wait(&self, key: &str) -> bool {
         let a = self.attempt_with_levels(key);
-        a.is_some_and(|a| a.levels_wait())
+        a.is_some_and(|a| a.levels_wait(self.clock.now()))
+    }
+
+    fn levels_undecided(&self, key: &str) -> bool {
+        let inner = self.inner.lock();
+        let sent = inner.attempts.get(key);
+        sent.is_some_and(|e| e.attempt.has_undecided())
     }
 
     fn attempt_with_levels(&self, key: &str) -> Option<ExitAttempt> {
@@ -407,10 +443,10 @@ impl RiskMonitor {
         {
             let inner = self.inner.lock();
             for (key, e) in &inner.attempts {
-                if !e.attempt.has_levels() {
+                if !e.attempt.has_undecided() {
                     continue;
                 }
-                let mut open = e.attempt.children.iter().filter(|c| c.levels.is_some());
+                let mut open = e.attempt.children.iter().filter(|c| undecided(c));
                 fresh |= open.any(|c| recent(c, now));
                 if let Some(i) = e.attempt.unproven(now) {
                     late.push((key.clone(), i, e.attempt.children[i].clone()));
@@ -636,6 +672,29 @@ mod tests {
             let last = a.children.len() - 1;
             assert_eq!(verdict(&a, last, pos, at(2)), want, "{name}");
         }
+    }
+
+    /// A Buy of 130 that is still open, and a Sell that filled: the short has
+    /// its stop, and the Buy keeps its levels, as it turns the position when it
+    /// fills. Those of the last order on the held side are in force, and are
+    /// not written again.
+    #[test]
+    fn an_open_order_keeps_its_levels_until_every_order_has_ended() {
+        use ChildState::{Filled, Working};
+        let mut a = ExitAttempt::of_the_page(Some(65), LiveOwner::default());
+        a.children = vec![order(130, 0, Working), order(-130, 130, Filled)];
+        let decided = |a: &ExitAttempt| {
+            let d = a.decided(None, at(2));
+            (d.set, d.over)
+        };
+        assert_eq!(decided(&a), (Some(1), vec![]), "65 short");
+        a.set_by = Some(1);
+        assert_eq!(decided(&a), (None, vec![]));
+        a.children[0] = order(130, 130, Filled);
+        assert_eq!(decided(&a), (Some(0), vec![]), "65 long");
+        a.set_by = Some(0);
+        let shown = a.decided(Some(LegPosition::Net(65)), at(2));
+        assert_eq!((shown.set, shown.over), (None, vec![0, 1]));
     }
 
     /// What the book shows counts once it had its time.

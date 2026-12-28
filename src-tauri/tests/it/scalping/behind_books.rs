@@ -202,13 +202,31 @@ async fn a_late_book_does_not_sell_again_what_was_bought_and_sold() {
     assert_eq!(p.stop(), None, "nothing is held");
     p.holds(&[(OPT, 65)]);
     let (s, b) = p.close(OPT, 65).await;
-    assert_eq!(p.sold(OPT), 65, "{b}");
+    assert_eq!(p.sold(OPT), 0, "sold as much as bought: {b}");
     assert!(!s.is_success(), "{b}");
     p.pass(1, &both).await;
     // Once the book had its time, it is taken at its word again.
     p.pass(50, &both).await;
     let (s, b) = p.close(OPT, 65).await;
     assert!(s.is_success(), "{b}");
+}
+
+/// Found by the generated sequences: a Buy that turns the position back is
+/// still open when a later Sell has made it short. Each has its stop for as
+/// long as its side is held, whichever of them fills first.
+#[tokio::test]
+async fn an_order_that_fills_after_a_later_one_still_gets_its_stop() {
+    let p = long_65().await;
+    p.order("BUY", 130).await;
+    p.order("SELL", 130).await;
+    let rows = |buy| [("MOCK-1", "BUY", 130, buy), ("MOCK-2", "SELL", 130, DONE)];
+    p.pass(1, &rows(OPEN)).await;
+    p.holds(&[(OPT, -65)]);
+    p.pass(1, &rows(OPEN)).await;
+    assert_eq!(p.stop(), short(105.0), "65 short");
+    p.pass(12, &rows(DONE)).await;
+    assert_eq!(p.stop(), long(95.0), "65 long");
+    assert!(p.alerts().is_empty(), "{:?}", p.alerts());
 }
 
 /// Found by the generated sequences: the long is turned round, and a Buy is

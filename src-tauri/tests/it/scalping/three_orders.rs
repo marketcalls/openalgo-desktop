@@ -12,8 +12,9 @@ use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, New
 use openalgo_desktop_lib::scalping::store::SlState;
 use std::collections::VecDeque;
 
-/// Sequences in all, and in one run of the monitor.
-const SEQUENCES: u64 = 400;
+/// Sequences in all, and in one run of the monitor. For a longer search by
+/// hand, `SCALPING_SEQUENCES=401-4000` plays those instead.
+const SEQUENCES: std::ops::RangeInclusive<u64> = 1..=400;
 const IN_ONE_RUN: u64 = 40;
 /// Seconds between two passes of the order reconciler.
 const PASS_SECS: i64 = 2;
@@ -400,11 +401,19 @@ impl Broker {
     }
 }
 
+fn sequences() -> std::ops::RangeInclusive<u64> {
+    let Ok(asked) = std::env::var("SCALPING_SEQUENCES") else {
+        return SEQUENCES;
+    };
+    let (from, to) = asked.split_once('-').unwrap();
+    from.parse().unwrap()..=to.parse().unwrap()
+}
+
 #[tokio::test]
 async fn three_orders_in_any_order_end_with_the_right_stop() {
     let mut wrong = Vec::new();
     let mut m = monitor();
-    for seed in 1..=SEQUENCES {
+    for seed in sequences() {
         let mut b = Broker::with(m, seed).await;
         b.plays().await;
         let failed = !b.wrong.is_empty();
