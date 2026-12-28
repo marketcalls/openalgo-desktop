@@ -61,10 +61,13 @@ test('6. the Agent saves a workflow after the trader approves it', async ({ page
     )
     await page.getByRole('button', { name: 'Send the message' }).click()
 
-    // The approval card, in a trader's words.
-    const sentence = `Save the workflow "${name} (imported)" to Flow. It is saved inactive and does not run until you activate it.`
-    await expect(page.getByText(sentence)).toBeVisible()
-    await expect(page.getByText('3 nodes, 2 connections')).toBeVisible()
+    // The approval card, in a trader's words, with the whole workflow on it.
+    await expect(page.getByText(`Save the workflow "${name} (imported)" to Flow`)).toBeVisible()
+    await expect(
+      page.getByText('It is saved inactive and does not run until you activate it.')
+    ).toBeVisible()
+    await expect(page.getByText(/^The whole workflow, \d+ lines:$/)).toBeVisible()
+    await expect(page.locator('pre', { hasText: 'NIFTY at {{quote.data.ltp}}' })).toBeVisible()
     expect(await session.workflows()).not.toContainEqual(
       expect.objectContaining({ name: `${name} (imported)` })
     )

@@ -16,17 +16,21 @@
 //! that program is what a deployed strategy starts from.
 //!
 //! Saving pauses for the trader's approval (its spec's `needs_approval`): it
-//! writes a file the trader may later run.
+//! writes a file the trader may later run, so the approval card shows the
+//! whole source as it will be written ([`save_card`]).
 //!
 //! [`ScriptStore::save`]: crate::trading::scripts::ScriptStore::save
 
 use super::specs::web_or_log;
 use crate::agent::contract::json::{dumps_capped_ordered, strip_code_fence};
 use crate::agent::contract::tool::{
-    AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
 use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::reordering;
 use crate::agent::safety::audit::{self, Entry, Phase};
+use crate::agent::tool_guard;
+use crate::agent::tools::save_card::SaveCard;
 use crate::agent::tools::service::py_repr;
 use crate::trading::names::is_script_name;
 use crate::trading::scripts::{Replace, SaveError, Saved, StoredScript, MAX_SOURCE_BYTES};
@@ -192,8 +196,17 @@ async fn list(ctx: &ToolCtx) -> ToolOutcome {
     )
 }
 
-/// The script name checked against the store's rule, `.oscript` added when
-/// missing (the web's `_require_filename`).
+/// A script's file name, `.oscript` added when missing.
+fn script_name(given: &str) -> String {
+    let mut name = given.trim().to_string();
+    if !name.is_empty() && !name.to_lowercase().ends_with(EXTENSION) {
+        name.push_str(EXTENSION);
+    }
+    name
+}
+
+/// The script name checked against the store's rule (the web's
+/// `_require_filename`).
 fn require_filename(raw: Option<&Value>) -> Result<String, ToolOutcome> {
     let Some(given) = raw.and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
         return Err(ToolOutcome::invalid_argument(
@@ -202,10 +215,7 @@ fn require_filename(raw: Option<&Value>) -> Result<String, ToolOutcome> {
             Some("Pass a short name such as 'ema_cross'."),
         ));
     };
-    let mut name = given.trim().to_string();
-    if !name.to_lowercase().ends_with(EXTENSION) {
-        name.push_str(EXTENSION);
-    }
+    let name = script_name(given);
     if !is_script_name(&name) {
         return Err(ToolOutcome::invalid_argument(
             "filename",
@@ -229,8 +239,22 @@ fn python_type(v: Option<&Value>) -> &'static str {
     }
 }
 
-/// The source: a string, a fence around the whole of it removed, not
-/// empty, within the store's size limit (the web's `_require_source`).
+/// The source as a save writes it: a fence around the whole of it removed,
+/// and every line ended with a line feed. A carriage return alone shows no
+/// new line on the card and stays inside a comment when compiled, but the
+/// editor starts a new line there, so code after it would come alive at the
+/// trader's first edit.
+fn written_source(source: &str) -> String {
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
+    if source.trim_start().starts_with("```") {
+        strip_code_fence(&source)
+    } else {
+        source
+    }
+}
+
+/// The source as written: a string, not empty, within the store's size
+/// limit, and reading as it is stored (the web's `_require_source`).
 fn require_source(raw: Option<&Value>) -> Result<String, ToolOutcome> {
     let Some(source) = raw.and_then(Value::as_str) else {
         return Err(ToolOutcome::invalid_argument(
@@ -239,11 +263,7 @@ fn require_source(raw: Option<&Value>) -> Result<String, ToolOutcome> {
             Some("Pass the complete OpenScript source as one string."),
         ));
     };
-    let text = if source.trim_start().starts_with("```") {
-        strip_code_fence(source)
-    } else {
-        source.to_string()
-    };
+    let text = written_source(source);
     if text.trim().is_empty() {
         return Err(ToolOutcome::invalid_argument(
             "source",
@@ -262,7 +282,47 @@ fn require_source(raw: Option<&Value>) -> Result<String, ToolOutcome> {
             Some("Write a shorter script."),
         ));
     }
+    reordering::refuse("source", &text)?;
     Ok(text)
+}
+
+/// The approval card of a save: the file, whether it replaces one, and the
+/// source whole (web `approval_views.py:openscript_card`).
+fn save_card(args: &Map<String, Value>) -> Card {
+    let mut card = SaveCard::default();
+    let filename = args.get("filename").and_then(Value::as_str);
+    let filename = card.legible("filename", &script_name(filename.unwrap_or_default()));
+    card.show("filename", filename);
+    let source = match args.get("source").and_then(Value::as_str) {
+        Some(sent) => {
+            let written = written_source(sent);
+            if written.len() > MAX_SOURCE_BYTES {
+                card.too_long("source", written.len(), MAX_SOURCE_BYTES, "bytes");
+                String::new()
+            } else {
+                card.legible("source", &written)
+            }
+        }
+        None => {
+            card.hide(
+                "source",
+                "The source did not arrive as text, so there is nothing to show or save. Reject this and ask again.".into(),
+            );
+            String::new()
+        }
+    };
+    card.show("source", source);
+    let replace = args
+        .get("replace")
+        .map_or(Ok(json!(false)), tool_guard::to_bool);
+    if replace.is_err() {
+        card.hide(
+            "replace",
+            "It does not say clearly whether this replaces a script you already have. Reject this and ask again.".into(),
+        );
+    }
+    card.show("replace", replace.unwrap_or(json!(false)));
+    card.done()
 }
 
 /// The refusal for a taken name, saying what to do instead.
@@ -400,6 +460,13 @@ async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
 impl AgentTool for ScriptTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    fn card(&self, args: &Map<String, Value>) -> Card {
+        match self.kind {
+            Kind::Save => save_card(args),
+            Kind::List => Card::redacted(args),
+        }
     }
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {

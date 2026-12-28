@@ -477,7 +477,13 @@ on NIFTY crosses above 30, and send me a Telegram alert". The Agent:
 2. checks it with **validate_flow**, the same check Import runs, and corrects
    it until it passes;
 3. saves it with **save_flow**, which waits for your approval on a card that
-   shows the workflow's name, nodes and connections.
+   shows the workflow's name and the whole workflow, line by line, as it will
+   be saved.
+
+A workflow with a password, key or token written in it is not saved, whether
+the Agent wrote it or you pasted it in the chat. The Agent puts a placeholder
+such as `{{api_token}}` there instead, and you enter the real value on the Flow
+page.
 
 The workflow is saved **inactive**, under its name, with a new webhook
 address. The Agent never activates, runs or changes a workflow's webhook: open

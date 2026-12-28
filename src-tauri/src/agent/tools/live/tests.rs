@@ -7,7 +7,7 @@ use super::*;
 use crate::agent::contract::frames::Frame;
 use crate::agent::contract::tool::Surface;
 use crate::agent::contract::viz::VizSink;
-use crate::agent::tools::testkit::{map, Kit};
+use crate::agent::tools::testkit::{map, master_rows, row, Kit};
 use crate::brokers::types::Quote;
 use serde_json::json;
 
@@ -386,6 +386,105 @@ async fn named_legs_take_nulls_objects_and_text() {
         )
         .await;
     assert!(out.is_ok(), "{:?}", out);
+}
+
+/// CRUDEOIL as MCX lists it on 9 October 2026: the October future is still
+/// trading while the 17NOV26 options belong to the November one, 222 lower,
+/// and nothing outlives the 17DEC26 options.
+fn load_crude(kit: &Kit) {
+    let mut rows = master_rows();
+    for (future, expiry, ltp) in [
+        ("CRUDEOIL19OCT26FUT", "19-OCT-26", 9522.0),
+        ("CRUDEOIL19NOV26FUT", "19-NOV-26", 9300.0),
+    ] {
+        rows.push(row(future, "MCX", "FUT", expiry, 0.0, 100));
+        kit.mock.set_quote(quote_of(future, "MCX", ltp));
+    }
+    for (expiry, master) in [("17NOV26", "17-NOV-26"), ("17DEC26", "17-DEC-26")] {
+        for strike in (9100_i32..=9700).step_by(100) {
+            for right in ["CE", "PE"] {
+                let symbol = format!("CRUDEOIL{}{}{}", expiry, strike, right);
+                let k = f64::from(strike);
+                rows.push(row(&symbol, "MCX", right, master, k, 100));
+                kit.mock.set_quote(quote_of(&symbol, "MCX", 150.0));
+            }
+        }
+    }
+    kit.app().symbols.load(rows);
+}
+
+/// openalgo#2767: a commodity straddle was measured against the near-month
+/// future (9,522) while its strike came from the options' own (9,300), so
+/// the card's spot, ATM and re-strike note named another month's price.
+#[tokio::test]
+async fn a_commodity_straddle_is_measured_against_its_own_months_future() {
+    let kit = Kit::new();
+    load_crude(&kit);
+    let ctx = kit.ctx(Surface::Chat);
+    let out = kit
+        .call_in(
+            &GROUP,
+            &ctx,
+            "stream_combo",
+            json!({"underlying": "CRUDEOIL", "exchange": "MCX", "expiry": "17NOV26"}),
+        )
+        .await;
+    assert!(out.is_ok(), "{:?}", out);
+    let (spec, title) = card(&ctx.viz, "live_combo");
+    assert_eq!(spec["spot"]["symbol"], "CRUDEOIL19NOV26FUT", "{:?}", spec);
+    assert_eq!(spec["atm"]["strike"], 9300.0);
+    assert_eq!(title, "CRUDEOIL 17NOV26 9300 straddle");
+    assert_eq!(spec["legs"][0]["symbol"], "CRUDEOIL17NOV269300CE");
+    assert!(out.text().contains("with spot 9,300.00"), "{}", out.text());
+    let asked = spec["subscribe"].to_string();
+    assert!(!asked.contains("CRUDEOIL19OCT26FUT"), "{}", asked);
+}
+
+/// The same for contracts the trader named, and for a basis, whose spot leg
+/// is that future.
+#[tokio::test]
+async fn named_commodity_legs_and_a_basis_read_the_same_future() {
+    let kit = Kit::new();
+    load_crude(&kit);
+    for args in [
+        json!({"legs": ["MCX:CRUDEOIL17NOV269300CE", "MCX:CRUDEOIL17NOV269300PE"]}),
+        json!({"underlying": "CRUDEOIL", "exchange": "MCX", "expiry": "17NOV26", "structure": "basis"}),
+    ] {
+        let ctx = kit.ctx(Surface::Chat);
+        let out = kit
+            .call_in(&GROUP, &ctx, "stream_combo", args.clone())
+            .await;
+        assert!(out.is_ok(), "{}: {:?}", args, out);
+        let (spec, _) = card(&ctx.viz, "live_combo");
+        assert_eq!(spec["spot"]["symbol"], "CRUDEOIL19NOV26FUT", "{}", args);
+        assert_eq!(spec["atm"]["strike"], 9300.0, "{}", args);
+        let asked = spec["subscribe"].to_string();
+        assert!(!asked.contains("CRUDEOIL19OCT26FUT"), "{}: {}", args, asked);
+    }
+}
+
+/// Options no listed future outlives are refused: another month's price is
+/// never offered in its place.
+#[tokio::test]
+async fn commodity_options_without_a_future_of_their_own_open_no_card() {
+    let kit = Kit::new();
+    load_crude(&kit);
+    for args in [
+        json!({"underlying": "CRUDEOIL", "exchange": "MCX", "expiry": "17DEC26"}),
+        json!({"legs": ["MCX:CRUDEOIL17DEC269300CE"]}),
+    ] {
+        let ctx = kit.ctx(Surface::Chat);
+        let out = kit
+            .call_in(&GROUP, &ctx, "stream_combo", args.clone())
+            .await;
+        assert_eq!(
+            out.text(),
+            "The 'underlying' argument is invalid: CRUDEOIL has no futures contract expiring on or after 17DEC26 on MCX, and MCX lists no spot instrument Check the underlying and the expiry, or re-download the master contract.",
+            "{}",
+            args
+        );
+        assert!(ctx.viz.drain().is_empty());
+    }
 }
 
 #[tokio::test]

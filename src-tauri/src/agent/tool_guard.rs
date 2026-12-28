@@ -238,7 +238,8 @@ fn to_number(value: &Value) -> Result<Value, &'static str> {
     }
 }
 
-fn to_bool(value: &Value) -> Result<Value, &'static str> {
+/// A boolean argument as a run reads it (`"yes"` and 1 are true).
+pub(crate) fn to_bool(value: &Value) -> Result<Value, &'static str> {
     const PARSE: &str = "Input should be a valid boolean, unable to interpret input";
     match value {
         Value::Bool(_) => Ok(value.clone()),

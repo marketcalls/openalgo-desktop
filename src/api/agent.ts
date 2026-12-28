@@ -711,11 +711,11 @@ export interface ConfirmRequirement {
   id: string
   tool_call_id: string
   tool_name: string
-  /** Model supplied and already redacted by the server. */
+  /** Model supplied and already redacted by the server; a save's text is whole instead. */
   args: Record<string, unknown>
   /**
    * Required arguments the call does not carry, named by the server from the
-   * tool's own signature. Absent on a requirement stored before it existed.
+   * tool's own signature, and what a save's card could not show. Absent on a requirement stored before it existed.
    * A tool that takes no arguments has none missing, so it stays approvable.
    */
   missing?: string[]

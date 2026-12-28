@@ -21,6 +21,7 @@ use crate::agent::safety::{guard, previews};
 use crate::agent::tools::order_vocab::split_exchange_prefix;
 use crate::services::order_service::SmartDecision;
 use serde_json::{json, Map, Value};
+use std::time::Instant;
 
 /// A tool's checked intention, ready to send.
 pub(super) struct Plan {
@@ -162,6 +163,7 @@ pub(super) async fn place_order(
         &session(ctx),
         guard_args(&order, quantity, ltp, funds),
         reads::analyzer_mode(ctx),
+        ctx.approved_at,
     )
     .await
     .map_err(internal)?;
@@ -266,6 +268,7 @@ pub(super) async fn place_smart_order(
         &session(ctx),
         guard_args(&checked, size, ltp, funds),
         reads::analyzer_mode(ctx),
+        ctx.approved_at,
     )
     .await
     .map_err(internal)?;
@@ -461,8 +464,11 @@ pub(super) async fn close_all_positions(
 }
 
 /// A smart order's checked order, sent only while the position is the one
-/// it was sized from; a plain `placeorder`, never `placesmartorder`.
+/// it was sized from; a plain `placeorder`, never `placesmartorder`. The
+/// read and the order share [`DISPATCH_TIMEOUT`], the longest an order on
+/// its way holds the same one back.
 async fn send_checked(ctx: &ToolCtx, c: &CheckedOrder) -> Sent {
+    let started = Instant::now();
     let (symbol, exchange, product) = (&c.names.0, &c.names.1, &c.names.2);
     let now = reads::open_position_quantity(ctx, symbol, exchange, product).await;
     let names = (symbol.as_str(), exchange.as_str(), product.as_str());
@@ -473,8 +479,12 @@ async fn send_checked(ctx: &ToolCtx, c: &CheckedOrder) -> Sent {
         },
         AtDispatch::Nothing(message) => Sent::NothingPlaced(message.to_string()),
         AtDispatch::Send { .. } => Sent::of(
-            ctx.api_post("placeorder", c.order.clone(), DISPATCH_TIMEOUT)
-                .await,
+            ctx.api_post(
+                "placeorder",
+                c.order.clone(),
+                DISPATCH_TIMEOUT.saturating_sub(started.elapsed()),
+            )
+            .await,
         ),
     }
 }

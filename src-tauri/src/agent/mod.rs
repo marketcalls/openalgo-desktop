@@ -26,6 +26,8 @@
 //! - `tool_guard`: a call's arguments read, checked and coerced before the
 //!   tool runs, and the correction the model reads when they do not fit.
 //! - `redact`: secrets out of anything shown, stored or logged.
+//! - `reordering`: the invisible characters that make text read differently
+//!   from what is saved.
 //! - `words`: what a word of a message is to the two taint boundaries
 //!   (web search and external data).
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
@@ -69,6 +71,7 @@ pub mod plan;
 pub mod prompts;
 pub mod providers;
 pub mod redact;
+pub mod reordering;
 pub mod reply;
 pub mod resolver;
 pub mod run;

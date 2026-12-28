@@ -4,7 +4,7 @@
 //! temporary data folder.
 
 use super::GROUP;
-use crate::agent::chat::tests::{harness, types};
+use crate::agent::chat::tests::{harness, requirement, types};
 use crate::agent::contract::tool::{Capabilities, Surface, ToolGroup, ToolOutcome};
 use crate::agent::testing::Reply;
 use crate::agent::tools::testing::ctx;
@@ -387,6 +387,138 @@ async fn saving_pauses_for_approval_and_listing_does_not() {
         approval,
         [("list_openscripts", false), ("save_openscript", true)]
     );
+}
+
+/// The card shows the whole source, line by line, far past the 2,000
+/// characters the shared bounding keeps, with nothing in it replaced: a
+/// value shaped like a key is what would be saved, so it is what is shown.
+#[tokio::test]
+async fn the_card_shows_the_whole_source_as_it_is_written() {
+    // Assembled here so the secret scan does not read the source as a key.
+    let shaped = ["sk", "-abcdefghijklmnopqrstuvwx"].concat();
+    let mut source = format!("{}// {}\n", SOURCE, shaped);
+    for i in 0..300 {
+        source.push_str(&format!("value_{} = {} // line {}\n", i, i, i));
+    }
+    let req = requirement(
+        ONLY_SCRIPTS,
+        "save_openscript",
+        json!({"filename": "ema", "source": source}),
+    )
+    .await;
+    assert_eq!(
+        req["args"],
+        json!({"filename": "ema.oscript", "replace": false, "source": source, "hidden": []})
+    );
+    assert_eq!(req["missing"], json!([]));
+
+    let req = requirement(
+        ONLY_SCRIPTS,
+        "save_openscript",
+        json!({"filename": "ema", "source": format!("```\n{}```", SOURCE), "replace": "yes"}),
+    )
+    .await;
+    assert_eq!(req["args"]["source"], SOURCE.trim(), "without its fence");
+    assert_eq!(req["args"]["replace"], true, "as the save reads it");
+}
+
+/// What the card cannot show as it would be saved keeps Approve off, and
+/// the card says why.
+#[tokio::test]
+async fn a_source_that_cannot_be_shown_keeps_approve_off() {
+    for (args, missing, shown, reason) in [
+        (
+            json!({"filename": "x", "source": "a = 1\nb = 2 \u{202E}// hidden\n"}),
+            "source",
+            json!("a = 1\nb = 2 <U+202E>// hidden\n"),
+            "holds an invisible character (U+202E on line 2)",
+        ),
+        (
+            json!({"filename": "x", "source": "stop\u{200B}loss = 5\n"}),
+            "source",
+            json!("stop<U+200B>loss = 5\n"),
+            "holds an invisible character (U+200B on line 1)",
+        ),
+        (
+            json!({"filename": "x", "source": "a".repeat(MAX_SOURCE_BYTES + 1)}),
+            "source",
+            json!(""),
+            "262145 bytes, over the 262144 that can be saved",
+        ),
+        (
+            json!({"filename": "x", "source": 5}),
+            "source",
+            json!(""),
+            "did not arrive as text",
+        ),
+        (
+            json!({"filename": "x", "source": SOURCE, "replace": "maybe"}),
+            "replace",
+            json!(SOURCE),
+            "whether this replaces a script you already have",
+        ),
+    ] {
+        let req = requirement(ONLY_SCRIPTS, "save_openscript", args).await;
+        assert_eq!(req["missing"], json!([missing]), "{}", reason);
+        assert_eq!(req["args"]["source"], shown);
+        let hidden = req["args"]["hidden"].to_string();
+        assert!(hidden.contains(reason), "{}", hidden);
+    }
+}
+
+/// A carriage return with no line feed shows no new line on the card and
+/// ends no comment when compiled, but the editor starts a new line there:
+/// the order after it came alive at the trader's first edit. The card and
+/// the file hold the lines the editor will.
+#[tokio::test]
+async fn a_carriage_return_is_a_new_line_on_the_card_and_in_the_file() {
+    let written = "// note\nstrategy.entry(\"L\", long)\nplot(close)\n";
+    for sent in [
+        "// note\rstrategy.entry(\"L\", long)\r\nplot(close)\n",
+        "```\r// note\rstrategy.entry(\"L\", long)\rplot(close)\r```",
+    ] {
+        let args = json!({"filename": "x", "source": sent});
+        let req = requirement(ONLY_SCRIPTS, "save_openscript", args.clone()).await;
+        let shown = req["args"]["source"].as_str().unwrap_or_default();
+        assert_eq!(shown.trim_end(), written.trim_end());
+        assert_eq!(req["missing"], json!([]));
+        let t = app();
+        let out = call(&t, "save_openscript", args).await;
+        assert!(out.is_ok(), "{:?}", out);
+        assert_eq!(
+            t.ctx.trading.scripts.source("x.oscript").unwrap(),
+            shown.as_bytes()
+        );
+    }
+}
+
+/// openalgo#2736: a source with an invisible character is not saved; the
+/// joiners that Indian scripts are written with are not invisible there.
+#[tokio::test]
+async fn a_source_with_an_invisible_character_is_not_saved() {
+    let t = app();
+    let out = call(
+        &t,
+        "save_openscript",
+        json!({"filename": "x", "source": format!("{}// \u{202E}ok\n", SOURCE)}),
+    )
+    .await;
+    assert_eq!(
+        out.text(),
+        "The 'source' argument is invalid: it holds an invisible character (U+202E on line 4), so what the trader reads may not be what is saved. Remove it."
+    );
+    assert!(t.ctx.trading.scripts.index().is_empty());
+    let hindi = format!(
+        "{}// \u{0930}\u{094D}\u{200D}\u{092F} \u{0915}\u{094D}\u{200C}\u{0937}\n",
+        SOURCE
+    );
+    let out = call(
+        &t,
+        "save_openscript",
+        json!({"filename": "x", "source": hindi}),
+    )
+    .await;
+    assert!(out.is_ok(), "{:?}", out);
 }
 
 #[tokio::test]
