@@ -715,6 +715,17 @@ Feature: The scalping terminal
     Then a Close and the stop send nothing
     And the trader is told which order it is and to check it in the broker's app
 
+  # Source: src-tauri/src/services/order_reconciler/trades.rs
+  # Test: src-tauri/tests/it/scalping/trade_rows.rs "a_part_is_not_the_whole_order_where_the_rows_name_the_orders_quantity"
+  @FR-SCL-48
+  Scenario: The trade book names the whole order's quantity beside a part of it
+    Given a Close of 130 was accepted, 65 of it have filled and 65 rest at the broker
+    And the order book cannot be read since
+    And the trader bought 65 of the contract again
+    When the trade book lists the 65 with the order's quantity of 130
+    Then a Close, F6 and the stop send nothing beside the 65 that rest
+    And the trader is told which order it is
+
   # Source: src-tauri/src/scalping/monitor/blind.rs
   # Test: src-tauri/tests/it/scalping/dark_books.rs "an_order_that_opens_a_short_in_the_dark_gets_its_stop"
   @FR-SCL-48
