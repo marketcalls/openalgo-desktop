@@ -147,6 +147,17 @@ Feature: The scalping terminal
     Then it is refused because the quantity is not a whole number of lots
     And a close of 65 goes out as one sell order
 
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/behind_books.rs "a_close_before_the_book_shows_the_entry_says_so"
+  # Test: src-tauri/tests/it/scalping/behind_books.rs "close_all_says_what_the_book_does_not_show_yet"
+  @FR-SCL-50
+  Scenario: Close All right after a buy says what it could not close
+    Given the trader holds 65 of a call and buys 65 more
+    And the order book shows the buy filled while the position book still shows 65
+    When the trader presses Close All Positions
+    Then 65 are sold
+    And the message says that 65 more are not in the position book yet and to close again
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "takes net qty from the positionbook (authoritative), not trade imbalance"
   # Test: src/lib/scalpingRows.test.ts "scopes rows to trackedKeys"
@@ -464,6 +475,25 @@ Feature: The scalping terminal
     When the position is long
     Then the row says "Wrong side" and asks the trader to set the stop again
 
+  # Source: src/components/scalping/StopNote.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "says On hold, and for which order, while the stop sends nothing beside it"
+  @FR-SCL-45
+  Scenario: A stop that waits for an order is marked on its row
+    Given a long position has a stop
+    When an order sent earlier may still close the position
+    Then the row says "On hold" and names that order
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping/behind_books.rs "a_stop_saved_on_an_old_row_does_not_replace_the_right_one"
+  # Test: src/hooks/useTrailingSL.ack.test.ts "shows why the server refuses the stop itself, and keeps the one it has"
+  @FR-SCL-49
+  Scenario: A stop for the side that was just left is not saved
+    Given a sell of 130 has turned 65 long to 65 short
+    And the position book still shows 65 long
+    When the trader sets a stop on that row
+    Then it is not saved, and the message says that 65 short are held now
+    And the stop of the short position stays
+
   # Watching
 
   # Source: src-tauri/src/risk/position.rs
@@ -662,7 +692,27 @@ Feature: The scalping terminal
     Then the stop sells the new position
 
   # Source: src-tauri/src/scalping/monitor/blind.rs
+  # Test: src-tauri/tests/it/scalping/dark_books.rs "in_again_soon_after_a_close_can_be_sold_after_half_a_minute"
+  # Test: src-tauri/tests/it/scalping/dark_books.rs "in_and_out_in_the_dark_does_not_hold_the_next_position_up"
+  @FR-SCL-48
+  Scenario: The trader is in again before the position book has settled the Close
+    Given a Close was accepted and the order book cannot be read since
+    And the trader bought the contract again ten seconds later
+    When the position book has shown the new position for 30 seconds
+    Then a Close and the stop sell the new position
+
+  # Source: src-tauri/src/scalping/monitor/blind.rs
+  # Test: src-tauri/tests/it/scalping/dark_books.rs "an_order_that_opens_a_short_in_the_dark_gets_its_stop"
+  @FR-SCL-48
+  Scenario: A Sell from flat that has not filled yet is not taken for cancelled
+    Given the trader's long position is sold and the order book cannot be read
+    When the trader sells again, and the position book shows zero for 40 seconds
+    And then shows a short position
+    Then the short position gets its predefined stop
+
+  # Source: src-tauri/src/scalping/monitor/blind.rs
   # Test: src-tauri/tests/it/scalping/behind_books.rs "a_close_held_up_by_an_unreadable_order_book_says_so"
+  # Test: src-tauri/tests/it/scalping/dark_books.rs "a_stop_that_is_held_back_in_the_dark_says_so"
   @FR-SCL-48
   Scenario: The trader is told which order holds a position up
     Given a Close was accepted and the order book cannot be read since
@@ -743,6 +793,29 @@ Feature: The scalping terminal
     Then no second exit goes out
     When the order book shows an exit filled for that contract and the position is flat
     Then the stop is cleared
+
+  # Source: src-tauri/src/scalping/monitor/reconcile.rs
+  # Source: src-tauri/src/services/order_reconciler/seen.rs
+  # Test: src-tauri/tests/it/scalping/same_size.rs "a_lost_sell_is_not_an_earlier_one_of_the_same_size"
+  # Test: src-tauri/tests/it/scalping/same_size.rs "a_lost_sell_that_shows_a_read_later_is_not_sold_beside"
+  # Test: src-tauri/tests/it/scalping/same_size.rs "an_order_seen_before_the_key_was_pressed_is_not_the_lost_one"
+  @FR-SCL-51
+  Scenario: A lost answer is not taken for an earlier order of the same size
+    Given the trader sold 65, bought 65 and sold 65 again within a minute
+    And the answer to the last sell was lost
+    When the order book shows only the first sell
+    Then the last one still counts as not confirmed
+    And the stop sells nothing beside it until it is settled
+
+  # Source: src-tauri/src/scalping/monitor/telling.rs
+  # Test: src-tauri/tests/it/scalping/dark_books.rs "a_lost_sell_that_holds_the_stop_back_in_the_dark_is_told"
+  @FR-SCL-52
+  Scenario: A Sell without an answer that holds the stop back is told
+    Given the trader sold a long position with the key and the answer was lost
+    And the order book cannot be read
+    When 10 seconds have passed, or the price reaches the stop
+    Then the trader is told that the stop sends nothing beside that order
+    And the order is on the Health page
 
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"

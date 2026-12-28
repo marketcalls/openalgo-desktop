@@ -93,6 +93,13 @@ without a message.
   order of the page before it is sent, counts what is already being sold, and
   keeps that count through a restart. Pressing Close again says that your Close
   is already under way. An order that cannot be written down is not sent.
+- **The position's row says "On hold"** while its stop waits for an earlier order
+  that may still close the position, and names that order. This happens when your
+  broker does not answer or its order book cannot be read. OpenAlgo sends nothing
+  beside such an order, so watch the position yourself until the note goes away.
+- **Close and F6 right after an entry no longer say that all is closed** when your
+  broker's position book does not show the new order yet. They say how much was not
+  closed, and that you should press again in a few seconds.
 - **You are told when a stop or a Close did not close your position:** with a
   message on every page that stays until you close it, on Telegram, WhatsApp,
   Slack or Discord, also with the browser closed, and with one alert for each

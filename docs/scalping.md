@@ -103,6 +103,9 @@ A row says so when its stop does not protect the position:
 - **Not known**: OpenAlgo has not said yet whether prices reach the stop, as for
   a moment after it was set. Watch the position yourself until the note goes
   away.
+- **On hold**: an order sent earlier may still close the position, so the stop and
+  the target send nothing beside it. The row names that order. Check it, and watch
+  the position yourself until the note goes away.
 - **Wrong side**: the stop was set for a position the other way round. Press
   **Edit** and set it again.
 
@@ -121,7 +124,9 @@ asks for.
   order book shows the order filled and that leaves you on its side, or when
   the position book shows it.
 - **You change the stop yourself meanwhile:** yours stays, unless your order turns
-  the position round and yours is for the side you no longer hold.
+  the position round and yours is for the side you no longer hold. Once OpenAlgo
+  knows that the order has turned it, a stop for the old side is refused, because
+  the row you set it on is out of date. The message says what you hold now.
 
 A stop is never set for a side nobody can be sure of. When 10 seconds do not show
 what became of the order, or there is no price, you are told once, with the
@@ -210,6 +215,14 @@ or not since your last order in that contract ended, is it read before the order
 goes out, for at most half a second. A trade you make in your broker's own app is
 known here after the next read.
 
+One key press can wait longer: an order for a contract that still has an earlier
+stop on the same side. That stop must not close the new position, so OpenAlgo first
+makes sure that the price is not already beyond it. If no price has come for 10
+seconds, it asks for one, which takes at most a second. If the price is beyond the
+stop, it reads the position book, for at most 5 seconds, to see whether the old
+position is closed. An order that takes something off the position is not held up
+by this.
+
 If the position book cannot be read, **Close** goes by the row you pressed. Not
 when something of that position was sold just before, or may be being sold, and
 not in the minute after a position in that contract was closed or OpenAlgo was
@@ -218,11 +231,23 @@ Refresh the positions and press Close again.
 
 If the order book cannot be read, OpenAlgo does not see whether an order has
 filled. A Close and a stop send nothing beside one that may still close the
-position, and say which order it is. It counts as filled once the position book
-has shown for 30 seconds just what it leaves, and as over once the position has
-been gone for 30 seconds. If neither comes, you are told after half a minute:
-check the order in your broker's app, and if it has ended while the position is
-still open, close the position there.
+position, and say which order it is. The position book settles it instead:
+
+- All open orders count as filled once it has shown for 30 seconds just what they
+  leave, and the last of them was sent at least 30 seconds ago. That holds also when
+  you were out and in again meanwhile.
+- An order that was to close the position is over once the position has been gone
+  for 30 seconds.
+- An order whose answer was lost is not settled like this. It waits for the order
+  book.
+
+So right after a Close and a new entry, that new position can stay without a
+working stop for about half a minute, and longer when the position book shows
+something else. The row says **On hold** after 10 seconds, and after half a minute
+you get a message that names the order. If the price reaches the stop before that,
+you are told then. Check the order in your broker's app. If it has ended while the
+position is still open, close the position there. You are told when the stop works
+again.
 
 A stop does not stay behind when you close its position yourself on the
 page (**Close**, **Close All Positions** or F6). A Close is followed in the order
@@ -283,7 +308,8 @@ be left with nothing watching it.
   while it works on. It is listed under Unconfirmed Orders on the Health page and
   not sent again, and a stop you save meanwhile says that it waits for it. It is
   over once the position book has shown for 30 seconds that nothing is left of its
-  position, or when you mark it as not placed.
+  position, or when you mark it as not placed. One that was to open a position ends
+  only when you mark it.
 - **A part you add elsewhere while the exit is on its way waits.** OpenAlgo does
   not know of an order in your broker's own app. The stop sells that part about half
   a minute after that exit has ended, once the position book can be
@@ -297,14 +323,18 @@ be left with nothing watching it.
   are told to remove the stop or set it again. While the position book is only
   behind the orders sent, the stop waits for it.
 - **An order the broker did not confirm holds the position.** While a stop's
-  exit or your Close has no answer, that quantity is not sent again. You are
-  told after 10 seconds, and again when it is settled. Check the order book; if
-  the order is not there, mark it as not placed on the Health page. An order of
-  the Buy or Sell key the broker did not confirm holds the next order of those
-  keys back, and a Close or a stop only when it is on the same side: one that adds
-  to the position does not. When two
-  orders in the book could be it, a stop on that contract sends nothing until
-  both have filled or the next trading day begins, and says so when you save it.
+  exit, your Close or an order of the key that takes from the position has no
+  answer, that quantity is not sent again. You are told after 10 seconds, at once
+  when the price reaches the stop, and again when it is settled. Check the order
+  book; if the order is not there, mark it as not placed on the Health page. It is
+  listed there also while the order book cannot be read, but you can mark it only
+  once the book is back. An order that adds to the position holds only the next
+  order of the Buy and Sell keys back, not a Close or a stop.
+- **Two orders in the book that could be the unconfirmed one** hold the stop and
+  Close on that contract until both have filled or the next trading day begins, and
+  a stop you save meanwhile says so. Orders OpenAlgo knows are left out: those of
+  the page, a Close or a stop earlier that day, and those that were in the book
+  before the unconfirmed one was sent.
 - **An exit goes only through the account the stop was set on.** A Live stop
   records the broker and account. If OpenAlgo is signed in to another broker
   or account, the exit is not sent there; the stop stays and you are alerted.
@@ -389,6 +419,9 @@ mode does not hold up the Close of the same contract in the other.
   much is still open and why.
 - **Close All Positions** (F6) closes the positions in the scalping list and
   names each one it could not close, with the reason.
+- **Right after an entry** the position book may not show it yet. Close and F6 then
+  say so, and how much was not closed, instead of reporting that all is closed.
+  Press again in a few seconds.
 - **Cancel All Orders** (F7) cancels every open order, not only the
   scalping list's, as the API's cancel-all does.
 
@@ -482,7 +515,9 @@ analyzer mode, those at your broker in Live mode.
 | A list answered from the other mode just as the mode changes | Kept for up to a minute, and shown again in the mode it was asked for | Not kept and not shown |
 | Positions after a mode change | Those read up to a minute ago, with Close | Read again before one can be closed from its row |
 | When the positions are read | After an order | Also every 20 seconds, so that an order does not wait for the broker |
-| An accepted exit while the order book cannot be read | Not followed | Holds the position until the position book has settled it for 30 seconds; you are told |
+| An accepted exit while the order book cannot be read | Not followed | Holds the position until the position book has settled it for 30 seconds; the row says On hold, and you are told |
+| F6 or Close when an order has just filled that the position book does not show yet | Closes what the book shows, and reports success | The same is closed, and the message says what was not |
+| A stop saved for a side your last order has just left | Saved | Refused, with what you hold now |
 | Positions that could not be read | Shown as none, until something else reads them again | Said to be not read, and asked for again every 5 seconds |
 | The day's trades while they are not read | Counted as none, so the MTM leaves out what is booked | Not known: `--`, and Close stays |
 | Close pressed again before the first press is answered | Sent again | Not sent |
@@ -498,9 +533,9 @@ analyzer mode, those at your broker in Live mode.
 | Routes | `src-tauri/src/server/routes/scalping.rs` (`/scalping/api/*`, the web's paths and bodies) |
 | Service | `src-tauri/src/scalping/service/` (resolution, entries, a Close, the scalping list, stops; `mode.rs` for the optional `mode` in a request's body: a 409 that names the stored mode when it is another, and the stored mode when there is none). The scalping list and the stops name the mode they are for in `mode`, also when they are empty |
 | Predefined levels | An order of the page (`POST /scalping/api/order`) may carry `predefined`: `sl` and `target`, each `{"value", "unit"}` with `PTS` or `PCT`, and `price`, the live price they are measured from; without it OpenAlgo asks for one |
-| Stop fields | `GET /scalping/api/sl` and the answer to a save add to the web's row `watched` (the contract's prices are followed now; null while the feed has not answered yet) and `last_price_at` (epoch milliseconds of its last price, or null) |
+| Stop fields | `GET /scalping/api/sl` and the answer to a save add to the web's row `watched` (the contract's prices are followed now; null while the feed has not answered yet) , `last_price_at` (epoch milliseconds of its last price, or null) and `waits_for` (the order the stop is on hold for, in words, or null) |
 | Unannounced answers | `"unannounced": true` on an answer to an order, Close or Close All that no order event tells of: nothing reached the order services, or a Close could not be saved. In analyzer mode the page leaves every other message to that event (`tellFailure` in `Scalping.tsx`) |
-| Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's unconfirmed orders that versions before 1.0.16 recorded (they are in `exit_attempt` now); `scalping/expiry.rs` for stops on expired contracts |
+| Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's unconfirmed orders that versions before 1.0.16 recorded (they are in `exit_attempt` now) and, for the trading day, the numbers of orders whose record is over; `scalping/expiry.rs` for stops on expired contracts |
 | Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs`, the record of a leg's orders and what it proves; `placing.rs`, the page's orders, written into that record before they are sent; `predefined.rs`, when a predefined stop is set; `reads.rs`, the last read of each position book, whoever read it; `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`; `reconcile.rs`, following the orders, and `blind.rs` while the order book cannot be read; `retries.rs` for the pauses, `telling.rs` for what the trader is told); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |
-| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |
+| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, restarts and stops set by hand), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |

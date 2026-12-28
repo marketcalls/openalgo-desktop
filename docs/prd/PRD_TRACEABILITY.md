@@ -623,10 +623,14 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-42 | `src/components/scalping/SetSLDialog.tsx` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-43 | `src/lib/trading/bookMode.ts` | [scalping](../bdd/scalping.feature) | 5 of 5 |
 | FR-SCL-44 | `src-tauri/src/scalping/monitor/predefined.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
-| FR-SCL-45 | `src/components/scalping/StopNote.tsx` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-45 | `src/components/scalping/StopNote.tsx` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-46 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-47 | `src-tauri/src/scalping/monitor/reads.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
-| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
+| FR-SCL-49 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-50 | `src-tauri/src/scalping/monitor/closing.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-51 | `src-tauri/src/scalping/monitor/reconcile.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-52 | `src-tauri/src/scalping/monitor/telling.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 
 ## [The server build](server-build.md)
 

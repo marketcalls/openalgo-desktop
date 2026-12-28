@@ -120,7 +120,9 @@ In Live mode an order that never shows up is not released on its absence
 alone: the position it belongs to (a strategy, a scalping stop, an
 OpenScript run) stays held, a critical alert is raised once, and the order is
 listed under **Unconfirmed Orders** as "{action} {quantity} {symbol}
-({exchange})", with the time since it was sent.
+({exchange})", with the time since it was sent. A scalping order without an answer
+is listed there also while your broker's order book cannot be read. **Not placed**
+works once the book can be read again.
 
 What to do:
 

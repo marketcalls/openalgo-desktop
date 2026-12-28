@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.17.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent's new layout in 1.0.18.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12

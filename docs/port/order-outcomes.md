@@ -377,10 +377,17 @@ monitor (`scalping/monitor`):
 - **While the order book cannot be read** (`OrderOwner::book_unread`,
   `monitor/blind.rs`) an accepted order holds the position. The position book alone
   settles it: filled once it has shown for 30 seconds just what all open orders
-  leave, when they are all on one side; over once the position they were to close
-  has been gone for 30 seconds. A missing row settles nothing, and an order
-  without an answer is never settled like this. Otherwise the trader is told once
-  per order.
+  leave, each of them accepted at least 30 seconds ago; over once the position they
+  were to close has been gone for 30 seconds. Orders on both sides are settled too:
+  the book shows the same when none of them has filled, but that takes two market
+  orders, one each way, that both rest at the broker. "Over" is only for orders that
+  take from what the ended orders left: from flat an order opens a position, and a
+  book at zero says only that it has not filled yet. A missing row settles nothing,
+  and an order without an answer is never settled like this. Meanwhile the row says
+  which order its stop waits for (`waits_for`) and the trader is told once per
+  order. A Live order without an answer is on the Health page from there
+  (`AbsenceTracker::hold_unread`), and its absence is counted from the first book
+  that misses it.
 - **The predefined levels travel with the order** and stay on it in the record
   until its last order has ended (`monitor/predefined.rs`, `verdict`): the stop
   is set for a side that is proven to be held, by the order's own fill or by the
@@ -390,11 +397,27 @@ monitor (`scalping/monitor`):
   that is held has its stop in force: when an order still open turns the position
   back, that order's own stop is set. An order that only takes from the position
   sets nothing. A stop the trader saved meanwhile for the
-  same side stays.
+  same side stays. One for the other side than the fills left is refused (409,
+  `stop_for_old_side`) until the position book had its 30 seconds: it was set on a
+  row from before them. A Close or a stop that reads the position book first
+  decides about levels still open, and a record with undecided levels is never
+  replaced by a new one.
 - **An order without a definite answer** holds the position: a Close is refused
   until the order book settles it, and the trader is told after 10 seconds
   (`telling::tell_unanswered`, on a timer, so also while the order book cannot be
-  read) and once more when it is settled.
+  read) and once more when it is settled. That includes an order of the Sell or Buy
+  key when it takes from the position (`Inner::page_order_late`), and it is told at
+  once when the price reaches the stop (`Inner::page_order_unanswered`).
+- **An order of a record that is over is still known.** Its number stays in
+  `scalping_unconfirmed` (status `ended`) until the next trading day, so it is not
+  taken for a later order of the same contract, side and size whose answer was
+  lost, and its trade is no reason to refuse "Not placed". For the same reason an
+  order that was in an order book read before the lost one was sent is left out
+  (`BookSnapshot::seen_before`); that is known only since OpenAlgo was started.
+- **An exit is overtaken by an order of the page** when the record's count of them
+  (`ExitAttempt::pressed`, which only goes up) is not the one the exit was decided
+  with, or when the record is gone. Counting the orders that are there missed a
+  refused one that a new one had replaced.
 - **Two orders in the book that could be the unanswered one** are told apart by
   nothing. The exit is held (listed under Unconfirmed Orders) until every one of
   them has filled: then it makes no difference which one it was, and the first is

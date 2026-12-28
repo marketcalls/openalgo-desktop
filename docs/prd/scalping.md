@@ -55,7 +55,8 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-17** A stop is shown only after OpenAlgo has saved it, and a save or a removal that fails says so and leaves the dialog open. (`src/hooks/useTrailingSL.ts`)
 - **FR-SCL-18** Stops are kept for NFO, BFO, MCX and CDS positions; one for a stock on NSE or BSE is refused. (`src-tauri/src/scalping/service/mod.rs`)
 - **FR-SCL-42** Changing only the target leaves a stop that has trailed where it is, and before a save that puts it back to the price it was set at the dialog says so with both prices. (`src/components/scalping/SetSLDialog.tsx`)
-- **FR-SCL-45** A stop that gets no prices, that is not known yet to get them, or that was set for the other side of the position, says so on the position's row, with what to do. (`src/components/scalping/StopNote.tsx`)
+- **FR-SCL-45** A stop that gets no prices, that is not known yet to get them, that waits for an order sent earlier, or that was set for the other side of the position, says so on the position's row, with what to do. (`src/components/scalping/StopNote.tsx`)
+- **FR-SCL-49** A stop for the side the trader's last order has just left is not saved, and the message says what is held now. (`src-tauri/src/scalping/monitor/exits.rs`)
 
 ### Watching the stop
 
@@ -74,7 +75,8 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-28** An exit order, and an order of the page, is saved before it is sent, and one that cannot be saved is not sent. (`src-tauri/src/scalping/monitor/sending.rs`)
 - **FR-SCL-46** A stop and a Close never sell what an order of the Sell key is already selling: that order counts from the moment the broker accepted it, whatever the position book shows. (`src-tauri/src/scalping/monitor/attempt.rs`)
 - **FR-SCL-47** An order of the page goes out without asking the broker for anything first when the position book was read in the last 30 seconds and since the last order of its contract ended; a read that may be behind that order, or that has not ended, is never used. (`src-tauri/src/scalping/monitor/reads.rs`)
-- **FR-SCL-48** While the order book cannot be read, an accepted order that may close a position holds it until the position book has shown for 30 seconds what became of it, and the trader is told which order it is. (`src-tauri/src/scalping/monitor/blind.rs`)
+- **FR-SCL-48** While the order book cannot be read, an accepted order that may close a position holds it until the position book has shown for 30 seconds what became of it, also when the trader is in again meanwhile, and the trader is told which order it is. (`src-tauri/src/scalping/monitor/blind.rs`)
+- **FR-SCL-50** A Close and Close All never report a position as closed while an order has added to it that the position book does not show yet; they say what was not closed. (`src-tauri/src/scalping/monitor/closing.rs`)
 - **FR-SCL-29** After a restart, an exit that was on its way is looked up in the order book and never sent a second time. (`src-tauri/src/scalping/monitor/attempt.rs`)
 - **FR-SCL-30** Exit orders from before the last 03:00 IST are treated as ended when OpenAlgo starts, and the stop protects the position again. (`src-tauri/src/scalping/monitor/mod.rs`)
 - **FR-SCL-31** A stop that is changed or removed while its exit is being prepared is obeyed as it stands now: the old decision sends nothing. (`src-tauri/src/scalping/monitor/exits.rs`)
@@ -83,6 +85,8 @@ that brings the prices ([market-data.md](market-data.md)).
 ### When something is unclear
 
 - **FR-SCL-33** An entry or exit whose answer was lost is not sent again: orders for that contract are refused until the order book settles it, also after a restart. (`src-tauri/src/scalping/unconfirmed.rs`)
+- **FR-SCL-51** An order whose answer was lost is never taken for an earlier one of the same contract, side and size: not for one OpenAlgo has followed that day, and not for one the order book showed before it was sent. (`src-tauri/src/scalping/monitor/reconcile.rs`)
+- **FR-SCL-52** An order of the page without an answer that may have closed the position is told to the trader after 10 seconds, and at once when the price reaches the stop. (`src-tauri/src/scalping/monitor/telling.rs`)
 - **FR-SCL-34** A Live order the broker's book never shows is held on the Health page until the trader marks it not placed; time alone never releases it. (`src-tauri/src/scalping/unconfirmed.rs`)
 - **FR-SCL-35** When the saved stops cannot be read, the page keeps the last ones of the mode it is in and says they may be out of date, and the monitor goes on enforcing those it holds. (`src/components/scalping/StopsUnavailable.tsx`)
 - **FR-SCL-36** Each protection problem is told to the trader once, not on every price. (`src-tauri/src/scalping/monitor/mod.rs`)
