@@ -88,7 +88,7 @@ fn net_before(o: &OrderRow, session_start: DateTime<Utc>) -> Option<i64> {
     }
 }
 
-fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
+pub(super) fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
     for f in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
         if let Ok(n) = NaiveDateTime::parse_from_str(&o.placed_at, f) {
             return Some(n.and_utc());

@@ -47,23 +47,28 @@ fn side_word(leg: &LegState) -> &'static str {
     }
 }
 
-/// What a trader reads of a position whose exit did not go through: its size
-/// and side, and the stop that is watched, if it has one.
-fn still_open(leg: &LegState) -> String {
+/// What a trader reads of the stop that is watched for a position, if it has
+/// one.
+fn watched_by(leg: &LegState) -> String {
     let risk = risk_adapter::leg_to_position_risk(leg);
-    let stop = risk.ok().and_then(|r| r.stop_price);
+    match risk.ok().and_then(|r| r.stop_price) {
+        Some(stop) => format!(
+            "OpenAlgo watches it with its stop-loss at {}.",
+            crate::risk::format_price(stop)
+        ),
+        None => "It has no stop-loss of its own.".to_string(),
+    }
+}
+
+/// The same of a position whose exit did not go through, with its size and
+/// side.
+fn still_open(leg: &LegState) -> String {
     format!(
         "{} {} {} is still open. {}",
         leg.qty,
         leg.symbol,
         side_word(leg),
-        match stop {
-            Some(stop) => format!(
-                "OpenAlgo watches it with its stop-loss at {}.",
-                crate::risk::format_price(stop)
-            ),
-            None => "It has no stop-loss of its own.".to_string(),
-        }
+        watched_by(leg)
     )
 }
 
@@ -78,6 +83,22 @@ fn way_out(old: &LegState, alone: bool) -> String {
         "A {}_exit alert closes it alone; Close leg closes the new side too, if that has filled.",
         side_word(old)
     )
+}
+
+/// What a trader reads of a position of `leg` that filled on after it was
+/// closed: the stop that is watched for it, and how to close it again.
+pub(crate) fn open_again(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
+    let of = |s: &&LegState| s.position_ref.as_deref() == position_ref;
+    let side = leg.sides().find(of)?;
+    let way_out = if leg.sides().any(|s| !of(&s) && s.status == "open") {
+        format!(
+            "A {}_exit alert closes it alone; Close leg closes the other side of the leg too.",
+            side_word(side)
+        )
+    } else {
+        "Use Close leg to close it.".to_string()
+    };
+    Some(format!("{} {}", watched_by(side), way_out))
 }
 
 impl StrategyModule {

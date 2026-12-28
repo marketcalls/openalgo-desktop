@@ -100,7 +100,7 @@ impl StrategyModule {
                     .state
                     .with_run(run_id, |r| {
                         r.leg(lid)
-                            .is_some_and(|l| l.status == "open" && l.entry_status != "complete")
+                            .is_some_and(|l| l.status == "open" && !l.entry_filled())
                     })
                     .unwrap_or(false);
                 if unfilled {

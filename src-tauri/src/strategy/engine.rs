@@ -42,6 +42,7 @@ use serde_json::{json, Value};
 
 mod close_answer;
 mod exits;
+pub(crate) use exits::open_again;
 mod fills;
 pub(crate) use fills::FillOutcome;
 mod kill_switch;
@@ -150,6 +151,7 @@ pub struct FillOpts {
     pub filled_qty: Option<i64>,
     pub order_row_id: Option<i64>,
     pub position_ref: Option<String>,
+    /// All its order has filled so far (an entry's; never what is held).
     pub cumulative_filled_qty: Option<i64>,
     pub order_terminal: bool,
     pub allow_prior_order_correction: bool,

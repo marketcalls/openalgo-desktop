@@ -291,8 +291,9 @@ impl StrategyModule {
         }
     }
 
-    /// When this session began: what banked P&L is read for.
-    fn session_start(&self) -> DateTime<Utc> {
+    /// When this session began: what banked P&L is read for, and whether an
+    /// order of a recovered run can still be working.
+    pub(super) fn session_start(&self) -> DateTime<Utc> {
         super::session::session_started_at(self.clock.now(), self.session.0, self.session.1)
     }
 }

@@ -279,7 +279,8 @@ Other signal rules, as on the web:
 - **An entry that may still become a position takes its leg**, also after a
   restart, when it reads as `configured`: a repeated alert is a no-op and the
   opposite one answers `flip_pending`. The web, and the desktop before 1.0.16,
-  sent a second entry then.
+  sent a second entry then. The same holds after a restart while an entry that
+  has filled in part works on, also once that part is closed.
 - **A leg returns to `configured` after an exit**, not `closed`, so the same
   symbol can be signalled again in the same session. Its realized P&L
   accumulates on the leg.
@@ -626,6 +627,16 @@ costs one indexed lookup on `broker_order_id`.
   valuation waits for a priced witness.
 - **The leg is resized to what actually filled**, and a terminal partial
   quantity is still exposure in every status.
+- **An entry adds only what is new.** The broker states an order as a whole
+  (10 filled in all), and part of that may be closed when more of it fills:
+  after a restart the filled part can be closed while the rest works, and a
+  broker can fill an entry it had cancelled. The leg then holds the new part
+  beside what it still held, never the whole order again, on either side of a
+  flip. It is open again with its own stop, its prices are read, and the trader
+  is told (`leg_entry_filled`). The entry price is the average of the whole
+  order, and the result of the closed part is counted from it too, as recovery
+  counts it from the rows. The web sets the leg to the whole order, and so did
+  the desktop before 1.0.16: a leg already closed was closed a second time.
 - **An exit on a leg whose entry never filled books nothing.**
 
 A Sandbox MARKET order fills inside the dispatch call, before its row carries
@@ -657,6 +668,11 @@ leg's side is derived from its entry action.
 - Order status is normalised in one place, and an unrecognised status reads
   as working: reading an unknown exit as dead would let a second exit be
   placed, which opens the opposite position.
+- An entry that **filled in part and still works** leaves a leg that can be
+  closed and still waits for the rest (`entry_status` `partial`): its run is
+  not finished while more of it may fill, a stop cancels the rest first, and
+  what fills later is held and watched, as without a restart. An entry of an
+  earlier session is not waited for: a day order has ended by then.
 - When durable rows prove ambiguous exposure (more than two held owners on
   one leg, a working exit with no confirmed owner), the run is neither
   installed nor finalised: it stays open and reserves the strategy, with a

@@ -16,16 +16,22 @@
 //! reconciler looks for it in the order book. It is never sent again, and
 //! never taken for "not placed" here.
 //!
+//! An entry that has filled in part and still works leaves a leg that can be
+//! closed and still waits for the rest (`state::ENTRY_FILLS_ON`), so a run
+//! whose filled part is closed is not finished while more of it may fill.
+//!
 //! When durable rows prove ambiguous exposure (more than two held owners on
 //! one leg, a working exit with no confirmed owner) the run is not installed
 //! and not finalised: it stays open and reserved with a critical
 //! `recovery_failed` event. Malformed state with no proven exposure is
 //! finalised as `recovery_failed` so it cannot wedge startup.
 
-use super::state::{LegState, RunState};
+use super::reconcile::placed_at;
+use super::state::{LegState, RunState, ENTRY_FILLS_ON};
 use super::store::{OrderRow, Store};
 use super::tick_feed::Key;
 use super::StrategyModule;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -321,6 +327,7 @@ async fn recover_inner(
         checkpoint.as_ref(),
         &config_legs,
         run.stop_requested_reason.is_some(),
+        module.session_start(),
     )?;
     let symbols = rebuilt.subscribed_symbols();
     let legs = rebuilt.legs.len();
@@ -412,10 +419,10 @@ struct Recovered {
     priced: bool,
 }
 
-/// What a leg's entry filled: the quantity the broker reported, whether it
-/// filled (reported, a filled status, or the checkpoint saying so while
-/// the order is not dead), the entry quantity and its average price.
-fn entry_fill(entry: &OrderRow, cp: &Value) -> (Option<i64>, bool, i64, f64) {
+/// What a leg's entry filled: whether it did (a reported quantity, a filled
+/// status, or the checkpoint saying so while the order is not dead), the
+/// quantity (the reported one where there is one) and its average price.
+fn entry_fill(entry: &OrderRow, cp: &Value) -> (bool, i64, f64) {
     let reported = entry.filled_qty.filter(|q| *q > 0);
     let cp_filled = cp["entry_status"].as_str() == Some("complete");
     let entry_filled = reported.is_some()
@@ -434,7 +441,7 @@ fn entry_fill(entry: &OrderRow, cp: &Value) -> (Option<i64>, bool, i64, f64) {
     } else {
         0.0
     };
-    (reported, entry_filled, entry_qty, entry_avg)
+    (entry_filled, entry_qty, entry_avg)
 }
 
 /// The exits' fills against what the entry opened: the quantity left, the
@@ -477,18 +484,32 @@ fn apply_exits(
     (remaining, realized, priced, last_exit_avg)
 }
 
+/// Whether the rest of an entry that filled in part may still fill. A day
+/// order ends with its day, so not one of an earlier session: its end was
+/// never reported, and waiting for it would keep the run open for good.
+fn fills_on(entry: &OrderRow, session_start: DateTime<Utc>) -> bool {
+    (1..entry.qty).contains(&entry.filled_qty.unwrap_or(0))
+        && order_is_working(&entry.status)
+        && placed_at(entry).is_none_or(|t| t >= session_start)
+}
+
 /// The rebuilt leg's status, entry status and quantity: open with what is
 /// left, closed, rejected (a dead entry) or still configured.
 fn rebuilt_status(
     entry: &OrderRow,
     entry_filled: bool,
     remaining: i64,
+    session_start: DateTime<Utc>,
 ) -> (&'static str, String, i64) {
     let entry_status_norm = normalise_order_status(&entry.status);
-    if entry_filled && remaining > 0 {
-        ("open", "complete".to_string(), remaining)
-    } else if entry_filled {
-        ("closed", "complete".to_string(), 0)
+    if entry_filled {
+        let status = if remaining > 0 { "open" } else { "closed" };
+        let entry_status = if fills_on(entry, session_start) {
+            ENTRY_FILLS_ON
+        } else {
+            "complete"
+        };
+        (status, entry_status.to_string(), remaining)
     } else if order_is_dead(&entry.status) {
         ("rejected", entry_status_norm.to_string(), entry.qty)
     } else {
@@ -500,8 +521,8 @@ fn rebuild_position(
     leg_id: i64,
     position_ref: Option<String>,
     group: &[&OrderRow],
-    cp: &Value,
-    cfg: &Value,
+    (cp, cfg): (&Value, &Value),
+    session_start: DateTime<Utc>,
 ) -> Result<Recovered, RecoveryError> {
     let entries: Vec<&&OrderRow> = group.iter().filter(|o| o.kind == "entry").collect();
     if entries.is_empty() {
@@ -524,7 +545,7 @@ fn rebuild_position(
         )));
     }
     let position = position_from_action(&entry.action)?;
-    let (reported, entry_filled, entry_qty, entry_avg) = entry_fill(entry, cp);
+    let (entry_filled, entry_qty, entry_avg) = entry_fill(entry, cp);
     let opened = if entry_filled { entry_qty } else { 0 };
     let (remaining, realized, priced, last_exit_avg) =
         apply_exits(&exits, &position, entry_avg, opened);
@@ -534,7 +555,7 @@ fn rebuild_position(
             leg_id
         )));
     }
-    let (status, entry_status, qty) = rebuilt_status(entry, entry_filled, remaining);
+    let (status, entry_status, qty) = rebuilt_status(entry, entry_filled, remaining, session_start);
     let active = working.last().map(|o| (o.id, o.kind.clone()));
     let num = |k: &str| cp[k].as_f64().or_else(|| cfg[k].as_f64());
     let trail = |k: &str| {
@@ -556,7 +577,7 @@ fn rebuild_position(
         position_ref,
         entry_order_id: Some(entry.id),
         entry_status,
-        entry_filled_qty: reported.unwrap_or(if entry_filled { entry_qty } else { 0 }),
+        entry_filled_qty: opened,
         entry_avg,
         exit_order_id: active.as_ref().map(|a| a.0),
         exit_claim_token: None,
@@ -601,6 +622,7 @@ fn rebuild_state(
     checkpoint: Option<&Value>,
     config_legs: &Value,
     stopping: bool,
+    session_start: DateTime<Utc>,
 ) -> Result<RunState, RecoveryError> {
     let cp_legs = checkpoint
         .map(|c| c["leg_state"].clone())
@@ -621,9 +643,18 @@ fn rebuild_state(
         let mut positions = Vec::new();
         for (pref, group) in groups {
             let cp = checkpoint_for(&cp_leg, pref.as_deref());
-            positions.push(rebuild_position(leg_id, pref, &group, &cp, &cfg)?);
+            let read = rebuild_position(leg_id, pref, &group, (&cp, &cfg), session_start)?;
+            positions.push(read);
         }
         positions.sort_by_key(|p| p.rank);
+        // The leg went on from a closed position, so it does not wait for the
+        // rest of that entry: if it fills, it is taken back
+        // (`StateRegistry::take_back_entry`).
+        if let Some((_, earlier)) = positions.split_last_mut() {
+            for p in earlier.iter_mut().filter(|p| p.leg.status == "closed") {
+                p.leg.entry_status = "complete".into();
+            }
+        }
         let priced = positions.iter().all(|p| p.priced);
         let durable_realized: f64 = positions.iter().map(|p| p.leg.realized_pnl).sum();
         let managed: Vec<usize> = positions

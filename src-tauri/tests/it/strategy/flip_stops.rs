@@ -20,6 +20,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 mod close_leg;
+mod late_fills;
 mod repeated_alert;
 
 /// How the broker answered the flip's two orders.

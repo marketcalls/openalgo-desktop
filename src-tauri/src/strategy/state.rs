@@ -24,6 +24,13 @@ pub fn new_position_ref() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
+/// The `entry_status` of a leg read back after a restart with part of its
+/// entry filled and the rest still working at the broker. What has filled can
+/// be exited like any position. The leg waits for the rest all the same, also
+/// once that part is closed: its run stays open, it takes no second entry, and
+/// what fills later is held and watched (`engine::fills`).
+pub(crate) const ENTRY_FILLS_ON: &str = "partial";
+
 /// One leg's live state. Field names are the checkpoint's `leg_state` keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LegState {
@@ -68,9 +75,19 @@ impl LegState {
         self.exit_kind.is_some() || self.exit_claim_token.is_some() || self.exit_order_id.is_some()
     }
 
-    /// Whether this leg's entry may still become a position.
+    /// Whether this leg's entry may still become a position, or add to one.
     fn awaits_entry(&self) -> bool {
-        self.entry_status == "pending" || self.entry_status == "open"
+        self.entry_status == "pending" || self.entry_status == "open" || self.entry_fills_on()
+    }
+
+    /// Whether the entry has filled in part and works on ([`ENTRY_FILLS_ON`]).
+    fn entry_fills_on(&self) -> bool {
+        self.entry_status == ENTRY_FILLS_ON
+    }
+
+    /// Whether what the entry filled is confirmed, so that it can be exited.
+    pub(crate) fn entry_filled(&self) -> bool {
+        self.entry_status == "complete" || self.entry_fills_on()
     }
 
     /// Whether this leg still owns exposure, or an entry that may become one.
@@ -246,12 +263,18 @@ impl RunState {
             .collect()
     }
 
-    /// Every `(symbol, exchange)` the run needs ticks for.
+    /// Every `(symbol, exchange)` the run needs ticks for: what it holds, and
+    /// what an entry may still open.
     pub fn subscribed_symbols(&self) -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = self
             .legs
             .values()
-            .filter(|l| l.status == "configured" || l.status == "open" || l.superseded.is_some())
+            .filter(|l| {
+                l.status == "configured"
+                    || l.status == "open"
+                    || l.awaits_entry()
+                    || l.superseded.is_some()
+            })
             .map(|l| (l.symbol.clone(), l.exchange.clone()))
             .collect();
         v.sort();
@@ -373,7 +396,7 @@ impl StateRegistry {
     pub fn claim_leg_exit(&self, run_id: i64, leg_id: i64, kind: &str) -> Option<ExitClaim> {
         self.with_run(run_id, |run| {
             let leg = run.leg_mut(leg_id)?;
-            if leg.status != "open" || leg.entry_status != "complete" || leg.exit_in_flight() {
+            if leg.status != "open" || !leg.entry_filled() || leg.exit_in_flight() {
                 return None;
             }
             Some(leg.claim_exit(kind))
@@ -406,7 +429,7 @@ impl StateRegistry {
                 if leg.status != "open" || leg.exit_in_flight() {
                     continue;
                 }
-                if leg.entry_status != "complete" {
+                if !leg.entry_filled() {
                     unfilled.push(leg.clone());
                     continue;
                 }
@@ -459,10 +482,13 @@ impl StateRegistry {
             if live_position.as_deref() == Some(requested.as_str()) {
                 return EntryDecision::Note(already);
             }
-            // After a restart, a leg whose entry works on or has no answer
-            // reads as `configured` (`recovery`) and no claim holds it: a
-            // repeated alert must not send that entry a second time.
-            if let Some(l) = leg.filter(|l| l.status != "open" && l.awaits_entry()) {
+            // After a restart no claim holds a leg whose entry works on or
+            // has no answer (`recovery`): a repeated alert must not send that
+            // entry a second time. Nor can the leg turn while more of its
+            // entry may fill: the flip's exit is for what is held now.
+            let waits =
+                |l: &&LegState| l.awaits_entry() && (l.status != "open" || l.entry_fills_on());
+            if let Some(l) = leg.filter(waits) {
                 return EntryDecision::Note(if l.position == requested {
                     already
                 } else {

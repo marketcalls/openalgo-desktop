@@ -3,7 +3,7 @@
 
 use super::{exit_fill_quantities, FillOpts, StrategyModule};
 use crate::strategy::risk_adapter;
-use crate::strategy::state::{LegState, RunState};
+use crate::strategy::state::{LegState, RunState, ENTRY_FILLS_ON};
 use futures_util::future::BoxFuture;
 
 /// Whether an exit fill settles the leg's flip-outgoing (superseded)
@@ -12,7 +12,7 @@ use futures_util::future::BoxFuture;
 fn settles_superseded(leg: &LegState, opts: &FillOpts, is_entry: bool) -> bool {
     !is_entry
         && leg.superseded.as_ref().is_some_and(|sup| {
-            (opts.position_ref.is_some() && sup.position_ref == opts.position_ref)
+            is_position(sup, opts)
                 || (opts.position_ref.is_none()
                     && opts.order_row_id.is_some()
                     && sup.exit_order_id == opts.order_row_id)
@@ -84,42 +84,68 @@ fn stale_fill(leg: &LegState, leg_id: i64, opts: &FillOpts, is_entry: bool) -> O
     None
 }
 
-/// An entry fill: the entry price, the filled size managed, and the
-/// entry's status. True when the entry order is complete.
+/// Whether the fill names this position.
+fn is_position(leg: &LegState, opts: &FillOpts) -> bool {
+    opts.position_ref.is_some() && leg.position_ref == opts.position_ref
+}
+
+/// An entry fill: the entry price, the quantity held and the entry's status.
+///
+/// The broker states an entry order as a whole, and part of what it filled
+/// may be closed by then: after a restart an entry can fill on once its first
+/// part was exited, and a broker can fill an entry it had cancelled. So a
+/// position takes up only what this fill adds to what was counted
+/// (`entry_filled_qty`), never the order's whole quantity: that would close
+/// what is not held. The price is the average of the whole order, so the
+/// result of the part already closed is counted from it too, as the order
+/// rows say it (`recovery`).
 fn apply_entry_fill(
     leg: &mut LegState,
     opts: &FillOpts,
     price: Option<f64>,
     (leg_id, run_id): (i64, i64),
     warnings: &mut Vec<String>,
-) -> bool {
+) {
+    let counted = leg.entry_filled_qty;
+    // Before its first fill a leg carries the quantity it asked for.
+    let held = if counted > 0 { leg.qty } else { 0 };
+    let filled = match (opts.cumulative_filled_qty, opts.filled_qty) {
+        (Some(whole), _) => whole.max(counted),
+        (None, Some(new)) => counted + new,
+        (None, None) if counted > 0 => counted,
+        (None, None) => leg.qty,
+    };
     match price {
-        Some(p) => leg.entry_avg = p,
+        Some(p) => {
+            let closed = (counted - held) as f64;
+            if closed > 0.0 && leg.entry_avg > 0.0 {
+                let sign = if leg.position == "B" { 1.0 } else { -1.0 };
+                leg.realized_pnl -= (p - leg.entry_avg) * closed * sign;
+            }
+            leg.entry_avg = p;
+        }
         None => warnings.push(format!(
             "Leg {} on run {} filled without a usable average price; managing its quantity with valuation unavailable",
             leg_id, run_id
         )),
     }
-    let managed = opts.cumulative_filled_qty.or(opts.filled_qty);
-    if let Some(q) = managed {
-        if q != leg.qty {
-            warnings.push(format!(
-                "Leg {} on run {} filled {} of {}; managing the filled size",
-                leg_id, run_id, q, leg.qty
-            ));
-            leg.qty = q;
-        }
+    let now = held + filled - counted;
+    if now != leg.qty {
+        warnings.push(format!(
+            "Leg {} on run {}: its entry has filled {}; managing {} (was {})",
+            leg_id, run_id, filled, now, leg.qty
+        ));
+        leg.qty = now;
     }
-    if let Some(c) = opts.cumulative_filled_qty {
-        leg.entry_filled_qty = c;
-    }
+    leg.entry_filled_qty = filled;
     leg.entry_status = if opts.order_terminal {
         "complete".into()
+    } else if leg.entry_filled() {
+        ENTRY_FILLS_ON.into()
     } else {
         "open".into()
     };
-    leg.status = "open".into();
-    opts.order_terminal
+    leg.status = if now > 0 { "open" } else { "closed" }.into();
 }
 
 /// An exit fill: the realized P&L on the quantity it closed, the quantity
@@ -185,7 +211,10 @@ pub(crate) enum FillOutcome {
     Ignored,
     Applied {
         went_flat: bool,
+        /// The fill of an entry that has ended.
         entry_applied: bool,
+        /// The position held nothing before this fill of its entry.
+        opened: bool,
         strategy_id: i64,
     },
 }
@@ -226,21 +255,32 @@ impl StrategyModule {
                 let Some(leg) = run.leg_mut(leg_id) else {
                     return FillOutcome::Ignored;
                 };
-                let mut entry_applied = false;
+                let mut opened = is_entry && leg.status != "open";
+                let ids = (leg_id, run_id);
                 if settles_superseded(leg, opts, is_entry) {
                     // Settle the outgoing position from its own entry and
                     // size; the live position is untouched.
                     settle_superseded(leg, opts, price);
+                } else if let Some(old) = leg
+                    .superseded
+                    .as_deref_mut()
+                    .filter(|old| is_entry && is_position(old, opts))
+                {
+                    // The broker had ended the old side's entry and fills
+                    // more of it. The leg keeps the realized result.
+                    opened = old.qty <= 0;
+                    apply_entry_fill(old, opts, price, ids, &mut warnings);
+                    leg.realized_pnl += std::mem::take(&mut old.realized_pnl);
                 } else {
                     if let Some(w) = stale_fill(leg, leg_id, opts, is_entry) {
                         warnings.push(w);
                         return FillOutcome::Ignored;
                     }
                     if is_entry {
-                        entry_applied =
-                            apply_entry_fill(leg, opts, price, (leg_id, run_id), &mut warnings);
+                        apply_entry_fill(leg, opts, price, ids, &mut warnings);
+                        opened &= leg.qty > 0;
                     } else {
-                        apply_exit_fill(leg, opts, price, (leg_id, run_id), &mut warnings);
+                        apply_exit_fill(leg, opts, price, ids, &mut warnings);
                     }
                 }
                 leg.settle_flip();
@@ -248,7 +288,8 @@ impl StrategyModule {
                 refresh_run_pnl(run);
                 FillOutcome::Applied {
                     went_flat: !run.requires_management(),
-                    entry_applied,
+                    entry_applied: is_entry && opts.order_terminal,
+                    opened,
                     strategy_id,
                 }
             })
@@ -261,7 +302,9 @@ impl StrategyModule {
 
     /// What follows a fill applied by [`Self::fill_state`]: a late exit
     /// after the run was finalised reconciles its P&L from the rows, an
-    /// entry may complete a pending stop, and a run left flat is finished.
+    /// entry may complete a pending stop, and a run left flat (by its last
+    /// exit, or by an entry that ended when its filled part was closed) is
+    /// finished.
     /// True when the run went flat.
     pub(crate) async fn after_fill(
         &self,
@@ -283,13 +326,13 @@ impl StrategyModule {
                 went_flat,
                 entry_applied,
                 strategy_id,
+                ..
             } => (went_flat, entry_applied, strategy_id),
         };
 
         if entry_applied {
             // The entry may have filled after a stop reported it unfilled.
             self.reconcile_pending_stop(run_id).await;
-            return false;
         }
         if !went_flat {
             return false;

@@ -19,7 +19,7 @@
 use super::{
     new_leg_state, ClaimId, ExitClaim, ExitScope, LegSpec, LegState, RunState, StateRegistry,
 };
-use crate::strategy::store::OrderRow;
+use crate::strategy::store::{OrderFactFold, OrderRow};
 
 impl LegState {
     /// The leg and, while a flip has one, its old side.
@@ -39,10 +39,12 @@ impl LegState {
     /// Settles what a flip left once one of its orders has ended. An old
     /// side with nothing left is forgotten. When the leg itself holds
     /// nothing and waits for nothing (its entry ended unfilled, or it was
-    /// closed), the old side is the leg again, unless an exit of it is
-    /// under way: that one's end settles it.
+    /// closed and its entry has ended), the old side is the leg again, unless
+    /// an exit of it is under way: that one's end settles it.
     pub(crate) fn settle_flip(&mut self) {
-        let over = matches!(self.status.as_str(), "rejected" | "closed") && !self.exit_in_flight();
+        let over = matches!(self.status.as_str(), "rejected" | "closed")
+            && !self.exit_in_flight()
+            && !self.entry_fills_on();
         let Some(mut old) = self.superseded.take_if(|old| !old.exit_in_flight()) else {
             return;
         };
@@ -183,17 +185,18 @@ impl StateRegistry {
         });
     }
 
-    /// An entry that had ended unfilled fills after all, when the leg has
-    /// gone on without it: its position is the leg again, and the one the
-    /// leg holds on the other side is the old side again. Nothing changes
-    /// when the leg follows it still, or cannot follow it (the leg holds two
-    /// positions, or one on the same side): that fill is then ignored.
-    pub(crate) fn take_back_entry(&self, row: &OrderRow) {
-        self.with_run(row.run_id, |run| take_back(run, row));
+    /// An entry the broker had ended fills after all (`fold`), when the leg
+    /// has gone on without it: its position is the leg again. If the leg
+    /// holds one on the other side, the older of the two is the old side, as
+    /// recovery reads them back. Nothing changes when the leg follows it
+    /// still, or cannot follow it (the leg holds two positions, or one on the
+    /// same side): that fill is then ignored.
+    pub(crate) fn take_back_entry(&self, row: &OrderRow, fold: &OrderFactFold) {
+        self.with_run(row.run_id, |run| take_back(run, row, fold));
     }
 }
 
-fn take_back(run: &mut RunState, row: &OrderRow) {
+fn take_back(run: &mut RunState, row: &OrderRow, fold: &OrderFactFold) {
     let Some(leg) = run.leg_mut(row.leg_id) else {
         return;
     };
@@ -207,7 +210,7 @@ fn take_back(run: &mut RunState, row: &OrderRow) {
         "S"
     };
     let other_side = leg.status == "open"
-        && leg.entry_status == "complete"
+        && leg.entry_filled()
         && leg.superseded.is_none()
         && leg.position != position;
     if leg.requires_management() && !other_side {
@@ -232,7 +235,16 @@ fn take_back(run: &mut RunState, row: &OrderRow) {
     });
     if let Ok(mut entry) = taken {
         entry.entry_order_id = Some(row.id);
-        *leg = entry.replacing(leg.clone());
+        // Nothing is held of it yet: what it had filled before was closed
+        // before the leg went on.
+        entry.qty = 0;
+        entry.entry_filled_qty = fold.previous_filled_qty;
+        entry.entry_avg = fold.previous_average_fill_price.unwrap_or(0.0);
+        if other_side && leg.entry_order_id.is_some_and(|newer| newer > row.id) {
+            leg.superseded = Some(Box::new(entry));
+        } else {
+            *leg = entry.replacing(leg.clone());
+        }
     }
 }
 

@@ -312,6 +312,22 @@ Feature: Strategy module and risk management
       | fills only part of the order                   | has the quantity that was filled  |
       | reports the fill before it answered the order  | is filled once the answer is here |
 
+  # Source: src-tauri/src/strategy/engine/fills.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "an_entry_cancelled_after_its_part_was_closed_is_not_closed_again"
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "the_rest_of_an_entry_is_held_beside_what_was_closed_of_it"
+  @FR-RMS-25
+  Scenario Outline: An entry ends after part of it was closed
+    Given an entry for 10 that filled 4, and the app was started again
+    And its stop loss has closed those 4
+    When the entry <ends>
+    Then the leg holds <held>
+    And <next>
+
+    Examples:
+      | ends                  | held    | next                                              |
+      | is cancelled          | nothing | no further exit is sent                           |
+      | fills the other 6 too | 6       | the trader is told, and the next exit is for 6    |
+
   # Source: src-tauri/src/strategy/engine/exits.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_engine.rs "an_exit_uses_the_symbol_the_run_holds_not_a_re_resolved_one"
   @FR-RMS-26
@@ -488,6 +504,16 @@ Feature: Strategy module and risk management
       | position              | result                               |
       | held an open position | carries on with its legs and its stops |
       | was already flat      | is finished                          |
+
+  # Source: src-tauri/src/strategy/recovery.rs
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "a_run_waits_for_the_rest_of_an_entry_before_it_ends"
+  # Test: src-tauri/tests/it/strategy/flip_stops/late_fills.rs "stop_cancels_the_rest_of_an_entry_whose_part_was_closed"
+  @FR-RMS-36
+  Scenario: The rest of an entry is waited for after a restart
+    Given the app closed while an entry had filled in part and the rest was working
+    And after the restart the filled part was closed
+    Then the run stays open until the entry has filled or ended
+    And a stop cancels the rest of the entry
 
   # Source: src-tauri/src/strategy/recovery.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_recovery.rs "a_durable_pending_stop_is_recovered_with_its_reason"
