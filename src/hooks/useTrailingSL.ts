@@ -17,15 +17,10 @@
  */
 import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
-import { followStoredMode, MODE_NAME, modeRefusal, requestMode } from '@/lib/scalpingMode'
+import { followStoredMode, modeRefusal, requestMode } from '@/lib/scalpingMode'
 import { isBookOf } from '@/lib/trading/bookMode'
 import type { AppMode } from '@/stores/themeStore'
-import type {
-  ScalpingAction,
-  ScalpingMode,
-  ScalpingProduct,
-  ScalpingSLState,
-} from '@/types/scalping'
+import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 import { useRequestGeneration } from './useRequestGeneration'
@@ -35,10 +30,10 @@ const SL_NOT_SAVED = 'Stop-loss not saved. This position is not protected. Try a
 const SL_NOT_REMOVED = 'Stop-loss not removed. It is still active. Try again.'
 const STAY = { duration: Number.POSITIVE_INFINITY }
 
-/** Desktop: the order went out in `entry` mode, and its stop was refused in `now`. */
-function entryUnprotected(symbol: string, entry: ScalpingMode, now: ScalpingMode): string {
-  return `Order placed in ${MODE_NAME[entry]} mode, but OpenAlgo is in ${MODE_NAME[now]} mode now, so its stop-loss was not saved. The position in ${symbol} is not protected. Switch back to ${MODE_NAME[entry]} mode and set the stop-loss from the position's row.`
-}
+/** Desktop: how often the stops are read again, as no event tells of a stop that lost its prices. */
+export const STOPS_READ_AGAIN_MS = 10_000
+/** Desktop: the same while OpenAlgo has not said yet whether a stop is watched. */
+export const STOPS_NOT_KNOWN_READ_AGAIN_MS = 2_000
 
 export interface SLState {
   symbol: string
@@ -55,7 +50,14 @@ export interface SLState {
   currentSl: number
   target: number // take-profit price (0 = no target)
   active: boolean
+  // Desktop: whether prices reach the stop. Undefined is not known, never watched.
+  watched?: boolean
 }
+
+type TrailLevel = 'highestPrice' | 'lowestPrice' | 'currentSl'
+
+/** Desktop: a stop to save. Trail levels left out stay where OpenAlgo has them. */
+export type StopToSave = Omit<SLState, TrailLevel | 'watched'> & Partial<Pick<SLState, TrailLevel>>
 
 // Keyed by exchange:symbol:product to match the DB uniqueness
 // (database/scalping_db.py UniqueConstraint) and avoid MIS/NRML collisions.
@@ -91,11 +93,12 @@ function fromBackend(s: ScalpingSLState): SLState {
     currentSl: s.current_sl ?? s.initial_sl ?? entry,
     target: s.target ?? 0,
     active: s.is_active ?? true,
+    watched: s.watched ?? undefined,
   }
 }
 
 function toBackend(
-  s: SLState
+  s: StopToSave
 ): Partial<ScalpingSLState> & Pick<ScalpingSLState, 'symbol' | 'exchange' | 'product'> {
   return {
     symbol: s.symbol,
@@ -175,9 +178,10 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
 
   const warnedRef = useRef(false)
   const requests = useRequestGeneration()
-  // Load active SL states for display. Fully event-driven — refreshed when the
+  // Load active SL states for display. Event-driven — refreshed when the
   // server-side risk monitor pushes a 'scalping_sl_update' (trail/clear) or on
-  // any order event (e.g. the monitor's auto-exit). No polling interval.
+  // any order event (e.g. the monitor's auto-exit). Desktop: also read again
+  // every STOPS_READ_AGAIN_MS while there are stops.
   const loadStates = useCallback(() => {
     const token = requests.begin()
     scalpingApi
@@ -215,6 +219,16 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
     loadStates()
   }, [loadStates, shown])
 
+  const stops = Object.values(slMap)
+  const hasStops = stops.length > 0
+  const isAllKnown = stops.every((sl) => sl.watched !== undefined)
+  useEffect(() => {
+    if (!hasStops) return
+    const wait = isAllKnown ? STOPS_READ_AGAIN_MS : STOPS_NOT_KNOWN_READ_AGAIN_MS
+    const timer = setInterval(loadStates, wait)
+    return () => clearInterval(timer)
+  }, [hasStops, isAllKnown, loadStates])
+
   useOrderEventRefresh(loadStates, {
     events: ['scalping_sl_update', 'order_event', 'analyzer_update', 'close_position_event'],
     delay: 200,
@@ -224,30 +238,29 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
   // server has saved it, and a save or a removal that fails says so. The web
   // showed the stop first and dropped the error, so a trader could watch a
   // stop that nothing enforced. The promise tells the dialog whether to close.
-  // `entry` is the mode of the order the stop is for, when it follows one: the
-  // mode can have been switched since, and the stop must never go to the other.
   const setSL = useCallback(
-    async (sl: SLState, entry?: ScalpingMode): Promise<boolean> => {
-      const mode = entry ?? requestMode(shown)
+    async (sl: StopToSave): Promise<boolean> => {
+      const mode = requestMode(shown)
       try {
         const resp = await scalpingApi.saveSL({ ...toBackend(sl), mode })
         if (resp.status !== 'success') throw new Error(resp.message)
         if (mode !== requestMode(shownRef.current)) return true
-        const saved = resp.data ? fromBackend(resp.data) : sl
-        setSlMap((prev) => ({ ...prev, [slKey(sl.symbol, sl.exchange, sl.product)]: saved }))
+        const { data } = resp
+        if (data) {
+          const key = slKey(sl.symbol, sl.exchange, sl.product)
+          setSlMap((prev) => ({ ...prev, [key]: fromBackend(data) }))
+        } else {
+          loadStates()
+        }
         return true
       } catch (e) {
         const refused = modeRefusal(e, mode)
-        let reason = SL_NOT_SAVED
-        if (refused) {
-          const { mode: now, message } = refused
-          reason = (entry ? entryUnprotected(sl.symbol, entry, now) : message) + follow(now)
-        }
+        const reason = refused ? refused.message + follow(refused.mode) : SL_NOT_SAVED
         showToast.error(reason, undefined, STAY)
         return false
       }
     },
-    [shown, follow]
+    [loadStates, shown, follow]
   )
 
   const clearSL = useCallback(

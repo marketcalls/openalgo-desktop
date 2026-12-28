@@ -12,7 +12,7 @@ const { CE, scalping, error, ok } = vi.hoisted(() => ({
   CE: 'NIFTY28OCT2625000CE',
   scalping: { placeOrder: vi.fn(), closeLeg: vi.fn(), closeAll: vi.fn(), cancelAll: vi.fn() },
   error: vi.fn(),
-  ok: (data: unknown) => async () => ({ status: 'success', data }),
+  ok: (data: unknown) => async () => ({ status: 'success', data, mode: 'analyze' }),
 }))
 
 vi.mock('@/api/scalping', () => {
@@ -78,7 +78,10 @@ vi.mock('@/stores/authStore', () => {
 vi.mock('@/stores/themeStore', () => {
   const state = { appMode: 'analyzer' }
   const useThemeStore = (select: (s: typeof state) => unknown) => select(state)
-  return { useThemeStore: Object.assign(useThemeStore, { getState: () => state }) }
+  return {
+    useThemeStore: Object.assign(useThemeStore, { getState: () => state }),
+    onModeChange: () => () => {},
+  }
 })
 
 const WHY = 'Nothing was sent. An earlier stop-loss is still active for this contract.'

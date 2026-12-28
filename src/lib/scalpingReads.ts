@@ -17,12 +17,15 @@ const READ_AGAIN_MS = 5_000
  * `shownWith` are the lists it is put together with on the page. They can have
  * been read while this one failed, and a position can have been closed since, so
  * when this one comes back they are forgotten and read again too.
+ *
+ * `everyMs`: once it has been read, it is read again this often.
  */
 export function readUntilKnown<T>(
   client: QueryClient,
   queryKey: QueryKey,
   read: () => Promise<T>,
-  shownWith: QueryKey[]
+  shownWith: QueryKey[],
+  everyMs?: number
 ) {
   return {
     queryKey,
@@ -37,7 +40,7 @@ export function readUntilKnown<T>(
     meta: { untilKnown: true },
     retry: (failures: number) => client.getQueryData(queryKey) !== undefined && failures < 1,
     refetchInterval: (query: { state: { data: unknown } }) =>
-      query.state.data === undefined ? READ_AGAIN_MS : (false as const),
+      query.state.data === undefined ? READ_AGAIN_MS : (everyMs ?? (false as const)),
   }
 }
 

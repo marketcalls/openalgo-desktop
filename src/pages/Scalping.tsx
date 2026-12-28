@@ -42,18 +42,21 @@ import { Switch } from '@/components/ui/switch'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useModePeriod } from '@/hooks/useModePeriod'
+import { useModeSwitchedElsewhere } from '@/hooks/useModeSwitchedElsewhere'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
-import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { useStopCleared } from '@/hooks/useStopCleared'
+import { findLegSL, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
 import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { MISSING } from '@/lib/classes'
-import { type FollowMode, followStoredMode, modeRefusal, requestMode } from '@/lib/scalpingMode'
 import {
-  currentEntryPrice,
-  PREDEFINED_STOP_NOT_SET,
-  predefinedConfigProblem,
-  predefinedLevels,
-} from '@/lib/scalpingPredefinedStop'
+  type FollowMode,
+  followStoredMode,
+  modeRefusal,
+  requestMode,
+  switchedElsewhere,
+} from '@/lib/scalpingMode'
+import { predefinedConfigProblem, predefinedLevels } from '@/lib/scalpingPredefinedStop'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { notRead, readUntilKnown } from '@/lib/scalpingReads'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from '@/lib/scalpingRows'
@@ -68,7 +71,6 @@ import type {
   OptionChainRow,
   OptionType,
   ScalpingAction,
-  ScalpingMode,
   ScalpingPositionRow,
   ScalpingProduct,
   SearchInstrument,
@@ -107,9 +109,14 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
 const closeName = (mode: AppMode, row: ScalpingPositionRow) =>
   `${mode}:${slKey(row.symbol, row.exchange, row.product)}`
 // Desktop: what the trader can do about a list that could not be read.
+// OpenAlgo takes what is held before an order from the last read of the positions,
+// up to 30 seconds old. While the page is open there is always one, so no order
+// waits for the broker to be asked first.
+const POSITIONS_EVERY_MS = 20_000
 const OPEN_AGAIN = 'Open this page again to try once more.'
 const TRIED_AGAIN = 'OpenAlgo tries again every few seconds.'
 const CLOSE_AT_BROKER = " If a position cannot wait, close it in your broker's own app."
+const STAY = { duration: Number.POSITIVE_INFINITY }
 const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
@@ -472,7 +479,8 @@ export default function Scalping() {
   // event (tab focus), not an interval. The query key includes appMode so toggling
   // Analyze/Live re-fetches the corresponding (sandbox vs live) positions/books.
   // Desktop: a Close is sent from these rows, so they are only ever this mode's
-  // (bookOf) and read since the page has shown it (useModePeriod).
+  // (bookOf) and read since the page has shown it (useModePeriod). The positions
+  // are read again every POSITIONS_EVERY_MS too.
   const period = useModePeriod(appMode)
   const listKey = (list: string) => ['scalping', list, appMode, period]
   const positionsRead = useQuery({
@@ -480,7 +488,8 @@ export default function Scalping() {
       queryClient,
       listKey('positions'),
       async () => bookOf(await tradingApi.getPositions(apiKey ?? ''), appMode),
-      [listKey('orders'), listKey('trades')]
+      [listKey('orders'), listKey('trades')],
+      POSITIONS_EVERY_MS
     ),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
@@ -585,6 +594,7 @@ export default function Scalping() {
   // Refresh the books on order/position events instead of polling. The short delay lets
   // the server finish persisting before we refetch (was 500ms; 150ms keeps the UI snappy).
   useOrderEventRefresh(refreshBooks, { events: [...BOOK_EVENTS], delay: 150 })
+  useStopCleared(refreshBooks)
 
   // Subscribe the live feed for underlying (Quote, for %chg), CE/PE legs, AND
   // every symbol in the position book — so book LTP and P&L update in realtime.
@@ -717,6 +727,14 @@ export default function Scalping() {
     followStoredMode(now)
     return wasOn ? ONE_CLICK_OFF : ''
   }, [])
+  // Desktop: the same when the page only hears of the switch. The mode is
+  // stored by now and not drawn yet, so flushSync draws both at once.
+  const onSwitchedElsewhere = useCallback((now: AppMode) => {
+    if (!stateRef.current.armed) return
+    flushSync(() => setArmed(false))
+    showToast.error(switchedElsewhere(now) + ONE_CLICK_OFF, undefined, STAY)
+  }, [])
+  useModeSwitchedElsewhere(onSwitchedElsewhere)
   const { slMap, slUnavailable, setSL, clearSL } = useTrailingSL(appMode, followMode)
 
   // Position book: derived rows from positions + today's trades + SL,
@@ -806,57 +824,6 @@ export default function Scalping() {
   // scalping. Held-key auto-repeat is additionally filtered via e.repeat below.
   const lastFireRef = useRef(0)
 
-  // After an entry, auto-attach the global predefined SL / Target (points or %
-  // of the fill LTP) so the websocket SL engine manages the exit.
-  // Desktop change (UI-03): measured from a fresh price, never skipped silently
-  // (lib/scalpingPredefinedStop).
-  const attachPredefinedSL = useCallback(
-    async (
-      leg: SelectedLeg,
-      action: ScalpingAction,
-      quantity: number,
-      prod: ScalpingProduct,
-      mode: ScalpingMode
-    ) => {
-      const cfg = predefRef.current
-      if (!cfg.slOn && !cfg.tgtOn) return
-      const ltp = await currentEntryPrice(
-        marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`),
-        Date.now(),
-        TICK_STALE_MS,
-        async () =>
-          apiKey
-            ? (await tradingApi.getQuotes(apiKey, leg.symbol, leg.exchange)).data?.ltp
-            : undefined
-      )
-      const levels = ltp === null ? null : predefinedLevels(cfg, ltp, action)
-      if (ltp === null || !levels?.ok) {
-        const reason = levels && !levels.ok ? levels.reason : PREDEFINED_STOP_NOT_SET
-        showToast.error(reason, undefined, { duration: Number.POSITIVE_INFINITY })
-        return
-      }
-      const { initialSl, target } = levels
-      const stop = {
-        symbol: leg.symbol,
-        exchange: leg.exchange,
-        product: prod,
-        side: action,
-        entry: ltp,
-        quantity,
-        initialSl,
-        trailingEnabled: false,
-        trailingStep: 0,
-        highestPrice: ltp,
-        lowestPrice: ltp,
-        currentSl: initialSl,
-        target,
-        active: true,
-      }
-      await setSL(stop, mode)
-    },
-    [setSL, apiKey]
-  )
-
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction) => {
       const s = stateRef.current
@@ -899,8 +866,10 @@ export default function Scalping() {
       // emits no socket event on failure, or on a transport error (no response).
       // The live LTP from the WS feed — sent so the sandbox engine can price the fill
       // without its own (slow, retry-prone) per-order quote fetch. Ignored in live mode.
-      const legLtp = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
-      const mode = requestMode(s.appMode)
+      const tick = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)
+      const legLtp = tick?.data?.ltp
+      const ltp = legLtp != null && legLtp > 0 ? legLtp : undefined
+      const isFresh = tick?.lastUpdate != null && now - tick.lastUpdate < TICK_STALE_MS
       try {
         const res = await scalpingApi.placeOrder({
           symbol: leg.symbol,
@@ -909,15 +878,16 @@ export default function Scalping() {
           quantity,
           product: s.product,
           lots: sentLots,
-          ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
-          mode,
+          ltp,
+          mode: requestMode(s.appMode),
+          // Desktop change (UI-03): OpenAlgo sets the predefined SL / Target,
+          // for an order that opened a position (lib/scalpingPredefinedStop).
+          predefined: predefinedLevels(predefRef.current, isFresh ? ltp : undefined),
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
-        if (res.status === 'success') {
-          attachPredefinedSL(leg, action, quantity, s.product, res.mode ?? mode)
-          // Books refresh from this order's SocketIO event (order_event / analyzer_update)
-          // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
-        } else if (s.appMode === 'live') {
+        // Books refresh from this order's SocketIO event (order_event / analyzer_update)
+        // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
+        if (res.status !== 'success' && s.appMode === 'live') {
           showToast.error(res.message ?? 'Order failed', 'orders')
         }
       } catch (e) {
@@ -925,7 +895,7 @@ export default function Scalping() {
         tellFailure(e, s.appMode, followMode)
       }
     },
-    [attachPredefinedSL, followMode]
+    [followMode]
   )
 
   // Note: close-all / cancel-all (F6/F7) and the trailing-SL auto-exit are
@@ -1920,7 +1890,7 @@ export default function Scalping() {
         quantity={slDialogQty}
         ltp={slDialogTick?.ltp || slDialogPos?.ltp}
         existing={slDialogExisting}
-        onSave={(sl: SLState) => setSL(sl)}
+        onSave={setSL}
         onClear={
           slDialogExisting && slDialogTarget
             ? () =>

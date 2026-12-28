@@ -7,7 +7,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
-import { type SLState, useTrailingSL } from './useTrailingSL'
+import {
+  type SLState,
+  STOPS_NOT_KNOWN_READ_AGAIN_MS,
+  STOPS_READ_AGAIN_MS,
+  useTrailingSL,
+} from './useTrailingSL'
 
 const api = vi.hoisted(() => ({
   getSLStates: vi.fn(),
@@ -300,5 +305,78 @@ describe('useTrailingSL and the mode the stops are for', () => {
       Array(2).fill('OpenAlgo is in Analyzer mode now. One-Click is off now.')
     )
     expect(result.current.slMap[key]).toBeDefined()
+  })
+
+  it('leaves out of the request what it is told to leave to the server', async () => {
+    const { result } = await mounted()
+    api.saveSL.mockResolvedValue({ status: 'success', data: savedRow })
+    const { currentSl, highestPrice, lowestPrice, ...settings } = stop
+    await act(async () => {
+      await result.current.setSL(settings)
+    })
+    const sent = JSON.parse(JSON.stringify(api.saveSL.mock.calls[0][0]))
+    expect(sent).toMatchObject({ initial_sl: 90 })
+    for (const level of ['current_sl', 'highest_price', 'lowest_price']) {
+      expect(sent).not.toHaveProperty(level)
+    }
+  })
+})
+
+describe('useTrailingSL and whether a stop is watched', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads the list again while it has stops, as no event tells of a lost price', async () => {
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [{ ...savedRow, watched: true }] })
+    const { result } = renderHook(() => useTrailingSL('live'))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(result.current.slMap[key]?.watched).toBe(true)
+
+    api.getSLStates.mockResolvedValue({
+      status: 'success',
+      data: [{ ...savedRow, watched: false }],
+    })
+    await act(() => vi.advanceTimersByTimeAsync(STOPS_READ_AGAIN_MS))
+    expect(result.current.slMap[key]?.watched).toBe(false)
+
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
+    await act(() => vi.advanceTimersByTimeAsync(STOPS_READ_AGAIN_MS))
+    const reads = api.getSLStates.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(5 * STOPS_READ_AGAIN_MS))
+    expect(api.getSLStates).toHaveBeenCalledTimes(reads)
+  })
+
+  it('never takes a stop for watched that the server says nothing of', async () => {
+    for (const said of [{}, { watched: null }]) {
+      api.getSLStates.mockResolvedValue({ status: 'success', data: [{ ...savedRow, ...said }] })
+      const { result, unmount } = renderHook(() => useTrailingSL('live'))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(result.current.slMap[key]).toBeDefined()
+      expect(result.current.slMap[key]?.watched).toBeUndefined()
+      unmount()
+    }
+  })
+
+  it('asks again soon for a stop just saved, until the server knows', async () => {
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
+    const { result } = renderHook(() => useTrailingSL('live'))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    api.saveSL.mockResolvedValue({ status: 'success', data: { ...savedRow, watched: null } })
+    await act(async () => {
+      await result.current.setSL(stop)
+    })
+    expect(result.current.slMap[key]?.watched).toBeUndefined()
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [{ ...savedRow, watched: true }] })
+    await act(() => vi.advanceTimersByTimeAsync(STOPS_NOT_KNOWN_READ_AGAIN_MS))
+    expect(result.current.slMap[key]?.watched).toBe(true)
+    const reads = api.getSLStates.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(STOPS_READ_AGAIN_MS - 1))
+    expect(api.getSLStates).toHaveBeenCalledTimes(reads)
   })
 })

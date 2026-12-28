@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SLState } from '@/hooks/useTrailingSL'
 import type { Position, Trade } from '@/types/trading'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from './scalpingRows'
 
@@ -150,6 +151,41 @@ describe('buildPositionRows', () => {
       buyAvg: null,
       sellQty: null,
       sellAvg: null,
+    })
+  })
+
+  describe('a stop that does not protect its row', () => {
+    const stop = (over: Partial<SLState>): Record<string, SLState> => ({
+      [`NFO:${SYM}:NRML`]: {
+        symbol: SYM,
+        exchange: 'NFO',
+        product: 'NRML',
+        side: 'BUY',
+        entry: 100,
+        quantity: 65,
+        initialSl: 95,
+        trailingEnabled: false,
+        trailingStep: 0,
+        highestPrice: 100,
+        lowestPrice: 100,
+        currentSl: 95,
+        target: 0,
+        active: true,
+        ...over,
+      },
+    })
+    const issue = (quantity: number, over: Partial<SLState>) =>
+      buildPositionRows([pos({ quantity })], [], stop(over))[0].stopIssue
+
+    it.each([
+      ['a watched stop of its side', 65, { watched: true }, null],
+      ['a stop nobody has said it of', 65, {}, 'not_known'],
+      ['a stop without prices', 65, { watched: false }, 'not_watched'],
+      ['a stop for a short', 65, { side: 'SELL' as const }, 'wrong_side'],
+      ['a stop for a long on a short', -65, { watched: false }, 'wrong_side'],
+      ['a closed position', 0, { side: 'SELL' as const, watched: false }, null],
+    ])('%s', (_name, quantity, over, want) => {
+      expect(issue(quantity, over)).toBe(want)
     })
   })
 

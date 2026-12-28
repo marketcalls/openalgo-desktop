@@ -11,7 +11,12 @@
  * P&L stays visible until the session/day resets.
  */
 import { findLegSL, type SLState } from '@/hooks/useTrailingSL'
-import type { ScalpingPosition, ScalpingPositionRow, ScalpingProduct } from '@/types/scalping'
+import type {
+  ScalpingPosition,
+  ScalpingPositionRow,
+  ScalpingProduct,
+  StopIssue,
+} from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
 
 interface Agg {
@@ -54,6 +59,14 @@ export function readPositions(positions: Position[]): ScalpingPosition[] {
     ltp: asNumber(p.ltp) || undefined,
     pnl: asNumber(p.pnl),
   }))
+}
+
+/** Desktop: why a stop does not protect the open side `side`, or nobody can say that it does. */
+function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side']): StopIssue | null {
+  if (!sl || side === '-') return null
+  if (sl.side !== side) return 'wrong_side'
+  if (sl.watched === undefined) return 'not_known'
+  return sl.watched ? null : 'not_watched'
 }
 
 // Order/position events that should refresh the books (event-driven, no polling).
@@ -186,6 +199,7 @@ export function buildPositionRows(
       sl: sl ? sl.currentSl : null,
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
+      stopIssue: stopIssueOf(sl, side),
       realizedPnl: fromTrades(realizedPnl),
       unrealizedPnl,
       totalPnl: fromTrades(unrealizedPnl === null ? null : realizedPnl + unrealizedPnl),

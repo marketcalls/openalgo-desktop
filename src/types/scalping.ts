@@ -84,6 +84,22 @@ export interface ScalpingOrderRequest {
   lots?: number // sent on manual entry so the lot cap is enforced server-side
   ltp?: number // live WS LTP; used as a prefetched quote so sandbox skips its quote fetch
   mode?: ScalpingMode // desktop: the mode the page shows; nothing is sent in the other one
+  predefined?: PredefinedLevels // desktop, order only: OpenAlgo sets the stop, not the page
+}
+
+export type PredefinedUnit = 'PTS' | 'PCT'
+
+/** A distance from the price, as the trader entered it. */
+export interface PredefinedLevel {
+  value: number
+  unit: PredefinedUnit
+}
+
+/** Desktop: the predefined stop-loss and target of an order. */
+export interface PredefinedLevels {
+  sl?: PredefinedLevel
+  target?: PredefinedLevel
+  price?: number // what they are measured from; OpenAlgo asks for it when missing
 }
 
 export interface ScalpingOrderResponse {
@@ -94,7 +110,6 @@ export interface ScalpingOrderResponse {
   results?: { symbol: string; status: 'success' | 'error' }[]
   // Desktop: no order event tells of this answer, so the page has to.
   unannounced?: boolean
-  mode?: ScalpingMode // desktop, order only: the side the entry went to
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.
@@ -114,6 +129,8 @@ export interface ScalpingSLState {
   current_sl: number | null
   target: number | null
   is_active: boolean
+  // Desktop: whether prices reach this stop. Null or missing is not known.
+  watched?: boolean | null
 }
 
 type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
@@ -121,6 +138,9 @@ type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
 /** Desktop: a position whose figures are numbers. One that is not known is undefined. */
 export type ScalpingPosition = Omit<Position, PositionFigure> &
   Partial<Pick<Position, PositionFigure>>
+
+/** Desktop: why the stop on a row does not protect its position. */
+export type StopIssue = 'not_known' | 'not_watched' | 'wrong_side'
 
 export interface SLStatesResponse {
   status: string
@@ -142,6 +162,7 @@ export interface ScalpingPositionRow {
   sl: number | null
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
+  stopIssue: StopIssue | null
   realizedPnl: number | null // null = today's trades are not read, as for buy and sell below
   unrealizedPnl: number | null // null = the LTP or the average is not known
   totalPnl: number | null
