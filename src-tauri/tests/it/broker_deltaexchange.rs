@@ -966,6 +966,42 @@ async fn close_on_the_positions_page_sends_the_exact_size() {
     app.shutdown().await;
 }
 
+/// A scalping stop left from the broker used before does not change how
+/// Close All closes a Delta account: in exact sizes, the fraction of a coin
+/// included.
+#[tokio::test]
+async fn a_stop_from_another_broker_does_not_round_close_all() {
+    use openalgo_desktop_lib::scalping::store::SlUpsert;
+    use openalgo_desktop_lib::services::ui_order_service::close_all_positions;
+    let m = books_mock();
+    let placed = r#"{"success":true,"result":{"id":7300,"product_id":1600}}"#;
+    m.on("POST", "/v2/orders", 200, placed);
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    let stop = SlUpsert {
+        symbol: "NIFTY06OCT2622000CE".into(),
+        exchange: "NFO".into(),
+        product: "MIS".into(),
+        mode: "live".into(),
+        side: Some("BUY".into()),
+        entry_price: Some(100.0),
+        quantity: Some(65),
+        initial_sl: Some(95.0),
+        is_active: Some(true),
+        ..Default::default()
+    };
+    app.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    app.ctx.scalping.monitor.sync().await;
+    let r = close_all_positions(&app.ctx, None).await;
+    assert!(r.is_success(), "{}", r.body);
+    let orders = m.calls("POST", "/v2/orders");
+    let orders: Vec<Value> = orders.iter().map(Seen::json).collect();
+    let sizes: Vec<_> = orders.iter().map(|o| &o["size"]).collect();
+    assert_eq!(orders.len(), 4, "{sizes:?}");
+    assert!(sizes.contains(&&json!(0.01)), "{sizes:?}");
+    app.shutdown().await;
+}
+
 /// The wallet could not be read, so nobody knows whether the balance the
 /// trader closes is still there: Close says so and sends nothing, as on the
 /// web. It never says that there is no such position.

@@ -13,6 +13,7 @@ use crate::events::{Event, Mode};
 use crate::sandbox::Apart;
 use crate::scalping::service::close_apart;
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE, MODE_LIVE};
+use crate::services::batch_order_service::SPLIT_PAUSE;
 use crate::services::core::{
     analyzer_request, broker_handle, meta, publish, safe_request, BrokerHandle, Reply,
 };
@@ -46,11 +47,23 @@ pub async fn close_all_decided(ctx: &AppState, req: &Value, route: Route, analyz
         Err(r) => return r,
     };
     let reply = match managed {
-        Ok(managed) => at_the_broker(ctx, &h, &managed).await,
+        Ok(managed) => at_the_broker(ctx, &h, &traded_there(&h, managed)).await,
         Err(unread) => Reply::error(500, unread),
     };
     publish(ctx, closed(Mode::Live, safe_request(req), &reply));
     reply
+}
+
+/// The legs of the exchanges this broker trades. A stop left from another
+/// broker says nothing of a crypto account, whose exact sizes only its own
+/// close-all knows.
+fn traded_there(h: &BrokerHandle, mut managed: Vec<ExitLeg>) -> Vec<ExitLeg> {
+    let trades = h.broker.supported_exchanges();
+    managed.retain(|leg| {
+        let mut here = trades.iter().map(|e| e.as_str());
+        here.any(|e| e.eq_ignore_ascii_case(&leg.exchange))
+    });
+    managed
 }
 
 async fn at_the_broker(ctx: &AppState, h: &BrokerHandle, managed: &[ExitLeg]) -> Reply {
@@ -87,7 +100,11 @@ async fn one_by_one(
     let read = broker_call(&h.id, h.broker.get_positions_and_unread(&h.auth)).await;
     let (positions, unread) = read?;
     let mut result = CloseAllResult::default();
-    for p in positions.iter().filter(|p| p.quantity != 0) {
+    let open = positions.iter().filter(|p| p.quantity != 0);
+    for (k, p) in open.enumerate() {
+        if k > 0 {
+            tokio::time::sleep(SPLIT_PAUSE).await;
+        }
         let label = format!("{} ({})", p.symbol, p.exchange);
         let own = managed.iter().find(|leg| {
             leg.symbol == p.symbol
