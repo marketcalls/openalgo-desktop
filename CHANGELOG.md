@@ -137,10 +137,11 @@ without a message.
 - **The stop-loss window says when saving moves a trailed stop back** to the
   price it was set at, with both prices.
 
-**Other ways to close do not ask the stop first:** close all over the API or
-Telegram, and an order from a chart. Right after a stop has fired or after a
-Close, wait for the position to go before you use them. The AI Agent's own new
-layout, announced for this version, comes later, from 1.0.18 on.
+**Other ways to close do not ask the stop first:** Close All on the Positions
+page, close all over the API or Telegram, and an order from a chart. Right after
+a stop has fired or after a Close, wait for the position to go before you use
+them. The AI Agent's own new layout, announced for this version, comes later,
+from 1.0.18 on.
 
 ### Dependencies
 
