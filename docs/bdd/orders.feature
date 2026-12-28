@@ -282,7 +282,7 @@ Feature: Placing, changing and cancelling orders
   # Source: src-tauri/src/services/order_service.rs
   # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_places_a_fractional_crypto_order_with_the_saved_leverage"
   # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_books_report_exact_crypto_sizes_like_the_web"
-  # Test: src-tauri/tests/it/broker_deltaexchange.rs "closing_a_fractional_crypto_position_sells_its_exact_size"
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "close_on_the_positions_page_sends_the_exact_size"
   @FR-ORD-16
   Scenario: A fraction of a coin is traded exactly
     Given the trader is logged in to Delta Exchange in Live mode

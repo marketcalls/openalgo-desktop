@@ -358,13 +358,13 @@ Feature: The Agent and the chart Assistant
     And no key, token or password is in it
 
   # Source: src-tauri/src/agent/tools/flow_gen.rs
-  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "saving_pauses_for_approval_with_a_card_that_counts_the_workflow"
+  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "saving_pauses_for_approval_with_a_card_that_shows_the_whole_workflow"
   # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice"
   @FR-AI-23
   Scenario: The Agent writes a workflow
     Given the trader asked on the Agent page for a workflow
     When the Agent wants to save it
-    Then a card shows its nodes and connections, and nothing is saved yet
+    Then a card shows the whole workflow, line by line, and nothing is saved yet
     And after the approval the workflow is in Flow, switched off
     And the Assistant and voice cannot save a workflow at all
 
