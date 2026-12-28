@@ -89,9 +89,25 @@ mod tests {
     use chrono::{TimeZone, Utc};
     use serde_json::json;
 
+    /// A row that says what it alone traded.
     fn trade(order: &str, id: &str, quantity: Value) -> Value {
         json!({"symbol": "NIFTY24500CE", "exchange": "NFO", "action": "SELL", "quantity": quantity,
-               "orderid": order, "tradeid": id, "timestamp": "2026-10-07 10:00:05"})
+               "fill": quantity, "orderid": order, "tradeid": id,
+               "timestamp": "2026-10-07 10:00:05"})
+    }
+
+    /// Two rows of `A1`, whose quantity is `quantity` and each of which says
+    /// `told` of what has traded.
+    fn two_rows(quantity: i64, told: &Value) -> Vec<Value> {
+        let row = |id: &str| {
+            let mut row = trade("A1", id, json!(quantity));
+            row["fill"] = Value::Null;
+            for (key, traded) in told.as_object().unwrap() {
+                row[key] = traded.clone();
+            }
+            row
+        };
+        vec![row("T1"), row("T2")]
     }
 
     fn book(trades: Vec<Value>) -> Corroboration {
@@ -141,6 +157,36 @@ mod tests {
             let unread = book(vec![part(), trade("A1", "T2", quantity)]);
             assert!(unread.trade_seen(&a1(65), &known));
         }
+    }
+
+    /// A row whose quantity is the whole order's: what it traded is beside it.
+    /// Without that it proves that the order was placed, and not how much of
+    /// it has filled.
+    #[test]
+    fn a_row_that_names_the_orders_quantity_is_not_all_of_it() {
+        let part = &two_rows(130, &json!({"fill": 65}))[..1];
+        assert!(!book(part.to_vec()).shows_filled(&a1(0)));
+        assert!(book(part.to_vec()).trade_seen(&a1(0), &|_| true));
+        assert!(!book(part.to_vec()).trade_seen(&a1(65), &|_| true));
+        let both = book(two_rows(130, &json!({"fill": 65})));
+        assert!(both.shows_filled(&a1(0)));
+        assert!(both.trade_seen(&a1(65), &|_| true));
+        let untold = book(two_rows(130, &json!({}))[..1].to_vec());
+        assert!(!untold.shows_filled(&a1(0)));
+        assert!(untold.trade_seen(&a1(65), &|_| true), "more may have");
+    }
+
+    /// Rows that may each say what the order has filled so far are not added
+    /// up: two of 65 are 65 or 130, and only one of 130 is all of it.
+    #[test]
+    fn rows_that_say_what_has_filled_so_far_are_not_added_up() {
+        let halves = book(two_rows(65, &json!({"filled_so_far": 65})));
+        assert!(!halves.shows_filled(&a1(0)));
+        assert!(halves.trade_seen(&a1(65), &|_| true), "it may be 130");
+        let known = book(two_rows(65, &json!({"filled_so_far": 65}))[..1].to_vec());
+        assert!(!known.trade_seen(&a1(65), &|_| true));
+        let all = book(two_rows(130, &json!({"filled_so_far": 130})));
+        assert!(all.shows_filled(&a1(0)));
     }
 
     /// A trade that names no order may be anybody's, whatever an owner says
