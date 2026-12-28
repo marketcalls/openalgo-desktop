@@ -41,9 +41,21 @@ pub struct Unconfirmed<'a> {
     pub price: Option<f64>,
     /// The trigger price, compared for SL and SL-M orders.
     pub trigger_price: Option<f64>,
+    /// The broker's number of an order it has accepted, whose owner judges
+    /// it because the order book does not show it any more. Its own row and
+    /// its own trades are proof, whoever knows the number.
+    pub order_id: Option<&'a str>,
+    /// What its owner has counted of its fills.
+    pub filled: i64,
 }
 
 impl Unconfirmed<'_> {
+    /// Whether the broker's number `order_id` is this order's own.
+    pub(super) fn is_order(&self, order_id: &str) -> bool {
+        let own = self.order_id.map(str::trim).filter(|own| !own.is_empty());
+        own == Some(order_id.trim())
+    }
+
     fn shape(&self) -> Shape<'_> {
         Shape {
             pricetype: self.pricetype.unwrap_or_default(),
@@ -229,12 +241,19 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// name executed, rejected and cancelled as the final states). A fill that
 /// the order book leaves out reads as 0 too; the trade book, which the caller
 /// reads next, still shows it (`Corroboration::trade_seen`).
+///
+/// The row with the order's own number is there whoever knows that number
+/// (`bound`). Only that it was rejected or cancelled, or that a change of it
+/// was refused, is what the trader is asked about: their word stands then,
+/// unless more of it has filled than its owner knew.
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
 ) -> bool {
     let tag = tag_of(u.client_tag);
+    let up_to_the_trader =
+        |r: &BookOrder| (withdrawn(r) || r.change_refused) && r.filled_quantity <= u.filled;
     let looks_like_it = |r: &BookOrder| {
         !bound(&r.order_id)
             && same_order(u, r)
@@ -244,6 +263,7 @@ pub fn may_be_placed(
                 && tag_of(r.client_tag.as_deref()).is_some())
     };
     book.iter().any(|r| match r.standing {
+        _ if u.is_order(&r.order_id) => !up_to_the_trader(r),
         Standing::Another => false,
         Standing::Unclear => looks_like_it(r),
         Standing::Unjudged | Standing::Tied(_) => match (tag, tag_of(r.client_tag.as_deref())) {
@@ -276,6 +296,8 @@ impl Miss {
             if tag.is_some() {
                 held.client_tag = tag;
             }
+            held.order_id = u.order_id.map(str::to_string);
+            held.filled = u.filled;
             return first;
         }
         self.held = Some(HeldOrder {
@@ -290,6 +312,8 @@ impl Miss {
             product: u.product.map(str::to_string),
             client_tag: tag,
             placed_at: u.placed_at,
+            order_id: u.order_id.map(str::to_string),
+            filled: u.filled,
         });
         true
     }
@@ -336,7 +360,12 @@ impl AbsenceTracker {
     ///   working look-alike in the order book, no matching trade in the
     ///   trade book, and the net position still exactly what the owner had
     ///   before sending (`u.net_before`). The trade book and positions are
-    ///   read only then, not on every pass.
+    ///   read only then, not on every pass. An order that filled in part is
+    ///   the trader's: its fill moved the position already.
+    ///
+    /// Whose the book's orders are may not be known (`BookSnapshot::owned`).
+    /// None of them was matched then, so one of them may be this order, and
+    /// such a read releases nothing.
     ///
     /// The owner forgets the key once it settles the order.
     pub async fn judge(
@@ -348,11 +377,21 @@ impl AbsenceTracker {
         u: &Unconfirmed<'_>,
     ) -> Absence {
         let now = book.read_at;
+        // One with a number of its own is looked for by that.
+        let unsearched = !book.owners_known && u.order_id.is_none();
+        if unsearched && mode == RunMode::Sandbox {
+            return Absence::Wait;
+        }
         if !self.absent(key, now) {
             return Absence::Wait;
         }
         if mode == RunMode::Sandbox {
             return Absence::NotPlaced;
+        }
+        if unsearched {
+            // The trader is told all the same.
+            let alert = self.hold(key, id, u, now);
+            return Absence::Hold { alert };
         }
         let Some(since) = self.misses.lock().get(key).map(|e| e.since) else {
             return Absence::Wait;
@@ -360,16 +399,16 @@ impl AbsenceTracker {
         let long = (now - since).num_seconds() >= LIVE_RELEASE_SECS;
         // A working order of the same instrument and side that was not
         // matched (an unreadable time, a changed price) could be this one.
-        // A row another order already owns is accounted for.
+        // A row that is known to be another order is accounted for.
         let lookalike = book.rows.iter().any(|r| {
             r.symbol.trim().eq_ignore_ascii_case(u.symbol.trim())
                 && r.exchange.trim().eq_ignore_ascii_case(u.exchange.trim())
                 && r.action.trim().eq_ignore_ascii_case(u.action.trim())
                 && !matches!(r.status.trim(), "complete" | "completed" | "filled")
                 && !withdrawn(r)
-                && !book.owned(&r.order_id)
+                && (u.is_order(&r.order_id) || !book.known_owned(&r.order_id))
         });
-        if long && !lookalike && u.net_before.is_some() {
+        if long && !lookalike && u.net_before.is_some() && u.filled == 0 {
             // Read without holding the lock (a network read), and only now.
             let corr = book.corroboration().await;
             let net_now = corr
@@ -377,7 +416,7 @@ impl AbsenceTracker {
                 .and_then(|c| c.net(u.symbol, u.exchange, u.product));
             let traded = corr
                 .as_ref()
-                .map(|c| c.trade_seen(u, &|oid: &str| book.owned(oid)));
+                .map(|c| c.trade_seen(u, &|oid: &str| book.known_owned(oid)));
             if traded == Some(false) && net_now.is_some() && net_now == u.net_before {
                 tracing::warn!(
                     "Unconfirmed {} {} {} on {}: absent for {} s, no matching trade, position as before sending; released as not placed",

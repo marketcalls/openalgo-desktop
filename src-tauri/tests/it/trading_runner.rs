@@ -2474,8 +2474,11 @@ impl OrderOwner for Holder {
     fn has_open_orders(&self, _mode: RunMode) -> bool {
         true
     }
-    fn owned_among(&self, _order_ids: &[String]) -> std::collections::HashSet<String> {
-        Default::default()
+    fn owned_among(
+        &self,
+        _order_ids: &[String],
+    ) -> openalgo_desktop_lib::error::Result<std::collections::HashSet<String>> {
+        Ok(Default::default())
     }
     async fn reconcile(
         &self,

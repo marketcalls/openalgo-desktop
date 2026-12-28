@@ -11,6 +11,10 @@ use serde_json::Value;
 /// What "Not placed" answers while the order's request is still on its way.
 pub const STILL_ON_ITS_WAY: &str = "OpenAlgo is still waiting for the broker's answer to this order, and it may still be placed. Nothing was changed. Try again in a minute.";
 
+/// What "Not placed" answers when an owner of orders could not say which of
+/// the broker's are its own.
+const OWNERS_UNKNOWN: &str = "OpenAlgo could not check this order against its other orders just now. Nothing was changed. Try again.";
+
 /// A Live unconfirmed order whose absence from the broker's book is
 /// confirmed but not proven: its claim is held until the trader decides
 /// or corroboration releases it (P0-3).
@@ -36,6 +40,12 @@ pub struct HeldOrder {
     pub client_tag: Option<String>,
     #[serde(skip)]
     pub placed_at: Option<DateTime<Utc>>,
+    /// The broker's number, when it had accepted the order, and what of it is
+    /// known to have filled.
+    #[serde(skip)]
+    pub order_id: Option<String>,
+    #[serde(skip)]
+    pub filled: i64,
 }
 
 impl HeldOrder {
@@ -54,6 +64,8 @@ impl HeldOrder {
             pricetype: None,
             price: None,
             trigger_price: None,
+            order_id: self.order_id.as_deref(),
+            filled: self.filled,
         }
     }
 }
@@ -128,7 +140,8 @@ impl OrderReconciler {
 
     /// Read the order book and the trade book once, and refuse "not placed"
     /// when either shows the held order (a matching order, several, or a
-    /// matching trade) or cannot be read.
+    /// matching trade) or cannot be read, or when nobody can say whose the
+    /// orders in them are.
     async fn recheck_not_placed(&self, held: &HeldOrder) -> Result<(), String> {
         let u = held.unconfirmed();
         let rows = self
@@ -141,6 +154,7 @@ impl OrderReconciler {
             })?;
         let ids = rows.iter().map(|r| r.order_id.clone()).collect();
         let owned = owners::owned(&self.owners(), ids).await;
+        let owned = owned.ok_or(OWNERS_UNKNOWN)?;
         let bound = |oid: &str| owned.contains(oid);
         if may_be_placed(&rows, &u, &bound) {
             // An order that cannot be told from another one stays held.
@@ -155,6 +169,7 @@ impl OrderReconciler {
             })?;
         let trades = Corroboration::from_books(&trades, &Value::Null);
         let owned = owners::owned(&self.owners(), trades.traded_orders()).await;
+        let owned = owned.ok_or(OWNERS_UNKNOWN)?;
         if trades.trade_seen(&u, &|oid: &str| owned.contains(oid)) {
             return Err("The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed.".into());
         }

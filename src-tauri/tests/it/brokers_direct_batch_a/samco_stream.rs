@@ -46,12 +46,12 @@ impl OrderOwner for HoldsTheOrder {
     fn has_open_orders(&self, mode: RunMode) -> bool {
         mode == RunMode::Live
     }
-    fn owned_among(&self, order_ids: &[String]) -> std::collections::HashSet<String> {
-        order_ids
-            .iter()
-            .filter(|id| *id == ORDER)
-            .cloned()
-            .collect()
+    fn owned_among(
+        &self,
+        order_ids: &[String],
+    ) -> openalgo_desktop_lib::error::Result<std::collections::HashSet<String>> {
+        let own = order_ids.iter().filter(|id| *id == ORDER);
+        Ok(own.cloned().collect())
     }
     async fn reconcile(
         &self,

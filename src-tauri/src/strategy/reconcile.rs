@@ -115,6 +115,9 @@ fn sought<'a>(
         pricetype: Some(&o.pricetype),
         price: Some(o.price),
         trigger_price: Some(o.trigger_price),
+        // Only a row without a number is looked for.
+        order_id: None,
+        filled: 0,
     }
 }
 
@@ -294,12 +297,8 @@ impl StrategyModule {
     }
 
     /// Which of these broker order ids already belong to a strategy order.
-    /// Unknown counts as all of them, so no other owner binds one.
-    pub fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        self.store.owned_broker_ids(order_ids).unwrap_or_else(|e| {
-            tracing::warn!("Strategy orders could not be read to tell their own: {}", e);
-            order_ids.iter().cloned().collect()
-        })
+    pub fn owned_among(&self, order_ids: &[String]) -> Result<HashSet<String>> {
+        self.store.owned_broker_ids(order_ids)
     }
 
     /// An unconfirmed order the book does not show: settled as never placed
@@ -699,11 +698,11 @@ impl OrderOwner for StrategyOrders {
         self.0.upgrade().is_some_and(|m| m.has_open_orders(mode))
     }
 
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        self.0
-            .upgrade()
-            .map(|m| m.owned_among(order_ids))
-            .unwrap_or_default()
+    fn owned_among(&self, order_ids: &[String]) -> Result<HashSet<String>> {
+        match self.0.upgrade() {
+            Some(m) => m.owned_among(order_ids),
+            None => Ok(HashSet::new()),
+        }
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> Result<usize> {

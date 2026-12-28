@@ -67,15 +67,29 @@ pub(super) async fn none_held(owners: &[Arc<dyn OrderOwner>]) -> bool {
     .await
 }
 
-/// The ids among `ids` that some owner already holds. Unknown, every one
-/// counts as held: no placement is bound to an order that may be another's.
-pub(super) async fn owned(owners: &[Arc<dyn OrderOwner>], ids: Vec<String>) -> HashSet<String> {
+/// The ids among `ids` that some owner already holds. None when one of the
+/// owners could not say: a placement is then matched to none of these orders,
+/// each of which may be another's, and none of them is left out of what may
+/// prove that an order was placed.
+pub(super) async fn owned(
+    owners: &[Arc<dyn OrderOwner>],
+    ids: Vec<String>,
+) -> Option<HashSet<String>> {
     if ids.is_empty() {
-        return HashSet::new();
+        return Some(HashSet::new());
     }
-    let every = ids.iter().cloned().collect();
-    off_runtime(owners, every, move |owners| {
-        owners.iter().flat_map(|o| o.owned_among(&ids)).collect()
+    off_runtime(owners, None, move |owners| {
+        let mut held = HashSet::new();
+        for o in owners {
+            match o.owned_among(&ids) {
+                Ok(own) => held.extend(own),
+                Err(e) => {
+                    tracing::warn!("The {} orders could not be read: {}", o.name(), e);
+                    return None;
+                }
+            }
+        }
+        Some(held)
     })
     .await
 }
@@ -119,9 +133,11 @@ impl BookSnapshot {
     /// already theirs ([`OrderOwner::owned_among`]), once: matching then
     /// reads it from memory, never an owner's saved rows on the pass's
     /// async worker.
-    pub async fn owned_by(self, owners: &[Arc<dyn OrderOwner>]) -> Self {
+    pub async fn owned_by(mut self, owners: &[Arc<dyn OrderOwner>]) -> Self {
         let ids = self.rows.iter().map(|r| r.order_id.clone()).collect();
-        *self.owned.lock() = owned(owners, ids).await;
+        let held = owned(owners, ids).await;
+        self.owners_known = held.is_some();
+        *self.owned.lock() = held.unwrap_or_default();
         self
     }
 

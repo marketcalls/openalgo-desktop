@@ -762,6 +762,8 @@ pub(super) fn exit_unconfirmed<'a>(leg: &'a ExitLeg, child: &'a ExitChild) -> Un
         pricetype: Some("MARKET"),
         price: None,
         trigger_price: None,
+        order_id: child.order_id.as_deref(),
+        filled: child.filled,
     }
 }
 
@@ -779,11 +781,10 @@ impl OrderOwner for ScalpingOrders {
         self.0.upgrade().is_some_and(|m| m.has_working_exits(mode))
     }
 
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        self.0
-            .upgrade()
-            .map(|m| m.owned_among(order_ids))
-            .unwrap_or_default()
+    fn owned_among(&self, order_ids: &[String]) -> crate::error::Result<HashSet<String>> {
+        let monitor = self.0.upgrade();
+        let own = monitor.map(|m| m.owned_among(order_ids));
+        Ok(own.unwrap_or_default())
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> crate::error::Result<usize> {

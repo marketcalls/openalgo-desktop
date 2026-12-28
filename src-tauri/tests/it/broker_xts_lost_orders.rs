@@ -166,8 +166,8 @@ impl OrderOwner for Owner {
     fn has_open_orders(&self, _: RunMode) -> bool {
         false
     }
-    fn owned_among(&self, _: &[String]) -> HashSet<String> {
-        HashSet::new()
+    fn owned_among(&self, _: &[String]) -> openalgo_desktop_lib::error::Result<HashSet<String>> {
+        Ok(HashSet::new())
     }
     async fn reconcile(
         &self,
@@ -197,6 +197,8 @@ fn held(client_tag: Option<String>, placed_at: DateTime<Utc>) -> HeldOrder {
         product: Some("MIS".into()),
         client_tag,
         placed_at: Some(placed_at),
+        order_id: None,
+        filled: 0,
     }
 }
 

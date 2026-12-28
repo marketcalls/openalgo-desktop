@@ -21,7 +21,7 @@ type Fill = (&'static str, &'static str, &'static str, i64);
 
 impl Page {
     /// What the broker's trade book shows from here on, traded just now.
-    fn trades(&self, fills: &[Fill]) {
+    pub(super) fn trades(&self, fills: &[Fill]) {
         let ist = self.h.clock.now() + chrono::Duration::minutes(330);
         let row = |(order, trade, side, quantity): &Fill| Trade {
             order_id: order.to_string(),
@@ -212,7 +212,11 @@ async fn a_part_that_is_known_does_not_keep_the_trader_from_marking_it() {
         p.h.ctx.reconciler.pass().await;
         let part = ("MOCK-1", "T1", "SELL", 65);
         let more = ("MOCK-1", "T2", "SELL", 65);
-        let fills = if went_on { vec![part, more] } else { vec![part] };
+        let fills = if went_on {
+            vec![part, more]
+        } else {
+            vec![part]
+        };
         p.trades(&fills);
         p.holds(&[(OPT, if went_on { 0 } else { 65 })]);
         p.passes_for(30, &[]).await;
@@ -234,7 +238,7 @@ impl OrderOwner for Unasked {
     fn has_open_orders(&self, _: RunMode) -> bool {
         false
     }
-    fn owned_among(&self, _: &[String]) -> HashSet<String> {
+    fn owned_among(&self, _: &[String]) -> openalgo_desktop_lib::error::Result<HashSet<String>> {
         panic!("this owner cannot be asked")
     }
     async fn reconcile(
@@ -260,8 +264,9 @@ impl Page {
     }
 }
 
-/// The answer to a Close was lost, and the order is in the order book. Whose the orders there are cannot be told, so it is not taken for the
-/// lost one, and it does not vanish either: nothing is sold again.
+/// The answer to a Close was lost, and the order is in the order book. Whose
+/// the orders there are cannot be told, so it is not taken for the lost one,
+/// and it does not vanish either: nothing is sold again.
 #[tokio::test]
 async fn an_order_nobody_can_be_asked_about_is_not_released() {
     for panics in [true, false] {

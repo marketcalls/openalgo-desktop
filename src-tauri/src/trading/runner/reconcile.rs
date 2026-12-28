@@ -76,6 +76,9 @@ pub(super) fn unconfirmed_of(o: &store::OrderRow) -> Unconfirmed<'_> {
         pricetype: Some(o.pricetype.as_str()),
         price: o.price,
         trigger_price: o.trigger_price,
+        // Only a row without a number is looked for.
+        order_id: None,
+        filled: 0,
     }
 }
 
@@ -140,25 +143,16 @@ impl Runner {
     }
 
     /// Which of these destination order ids already belong to the
-    /// runner's rows. Unknown counts as all of them, so no other owner
-    /// binds one.
-    pub fn owned_among(&self, orderids: &[String]) -> HashSet<String> {
-        let read = self.db.conn().and_then(|c| {
-            let mut owned = HashSet::new();
-            for id in orderids {
-                if store::owns_orderid(&c, id)? {
-                    owned.insert(id.clone());
-                }
+    /// runner's rows.
+    pub fn owned_among(&self, orderids: &[String]) -> crate::error::Result<HashSet<String>> {
+        let conn = self.db.conn()?;
+        let mut owned = HashSet::new();
+        for id in orderids {
+            if store::owns_orderid(&conn, id)? {
+                owned.insert(id.clone());
             }
-            Ok(owned)
-        });
-        read.unwrap_or_else(|e| {
-            tracing::warn!(
-                "OpenScript orders could not be read to tell their own: {}",
-                e
-            );
-            orderids.iter().cloned().collect()
-        })
+        }
+        Ok(owned)
     }
 
     fn running_entry(&self, deployment: &str, mode: &str) -> Option<Arc<RunEntry>> {
@@ -473,11 +467,11 @@ impl OrderOwner for RunnerOrders {
         self.0.upgrade().is_some_and(|r| r.has_unconfirmed(mode))
     }
 
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        self.0
-            .upgrade()
-            .map(|r| r.owned_among(order_ids))
-            .unwrap_or_default()
+    fn owned_among(&self, order_ids: &[String]) -> crate::error::Result<HashSet<String>> {
+        match self.0.upgrade() {
+            Some(r) => r.owned_among(order_ids),
+            None => Ok(HashSet::new()),
+        }
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> crate::error::Result<usize> {

@@ -257,6 +257,9 @@ fn unconfirmed_of(p: &Pending) -> Unconfirmed<'_> {
         pricetype: Some("MARKET"),
         price: None,
         trigger_price: None,
+        // Only a row without a number is looked for.
+        order_id: None,
+        filled: 0,
     }
 }
 
@@ -300,26 +303,19 @@ impl OrderOwner for ScalpingOrders {
         read.unwrap_or(true)
     }
 
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
+    fn owned_among(&self, order_ids: &[String]) -> Result<HashSet<String>> {
         let Some(ctx) = self.ctx.upgrade() else {
-            return HashSet::new();
+            return Ok(HashSet::new());
         };
-        let read = ctx.sqlite.conn().and_then(|c| {
-            // One read of the table, not one per order of the book.
-            let mut st = c.prepare_cached(
-                "SELECT orderid FROM scalping_unconfirmed WHERE orderid IS NOT NULL",
-            )?;
-            let known = st
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<HashSet<_>>>()?;
-            let ours = order_ids.iter().filter(|id| known.contains(*id));
-            Ok(ours.cloned().collect())
-        });
-        // Unknown: every one counts as owned, so no other owner binds it.
-        read.unwrap_or_else(|e| {
-            tracing::warn!("Scalping orders could not be read to tell their own: {}", e);
-            order_ids.iter().cloned().collect()
-        })
+        let conn = ctx.sqlite.conn()?;
+        // One read of the table, not one per order of the book.
+        let mut st = conn
+            .prepare_cached("SELECT orderid FROM scalping_unconfirmed WHERE orderid IS NOT NULL")?;
+        let known = st
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        let ours = order_ids.iter().filter(|id| known.contains(*id));
+        Ok(ours.cloned().collect())
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> Result<usize> {
