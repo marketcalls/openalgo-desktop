@@ -444,22 +444,23 @@ async fn close_all_at_samco_says_when_an_earlier_days_positions_are_not_known() 
     }
 }
 
-/// What the DAY book says of a contract counts, not what the NET book does:
-/// it has today's orders. Delivery shares of an earlier day are holdings, as
-/// at every other broker.
+/// A position bought today is as the DAY book says, whether the NET book has
+/// it too or lists nothing carried over. Delivery shares of an earlier day are
+/// holdings, as at every other broker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_samco_position_traded_today_is_as_the_day_book_says() {
-    let held = option_row("NRML", "BUY", 150);
-    let app = samco_app((200, &held)).await;
     let day = option_row("NRML", "BUY", 75);
-    app.fake.route(DAY, 200, &day);
-    let (_, said, sent) = app.press_close_all().await;
-    assert_eq!(sent, [("SELL".to_string(), "75".to_string())], "{said}");
-    app.shutdown().await;
+    for net in [&day, &option_row("NRML", "BUY", 0)] {
+        let app = samco_app((200, net)).await;
+        app.fake.route(DAY, 200, &day);
+        let (_, said, sent) = app.press_close_all().await;
+        assert_eq!(sent, [("SELL".to_string(), "75".to_string())], "{said}");
+        app.shutdown().await;
+    }
 
-    let app = samco_app((200, &held)).await;
-    app.fake.route(DAY, 200, &option_row("NRML", "BUY", 0));
     let closed_none = ("success", "Closed 0 scalping position(s)", Vec::new());
+    let app = samco_app((200, &option_row("NRML", "BUY", 0))).await;
+    app.fake.route(DAY, 200, &option_row("NRML", "BUY", 0));
     let (status, said, sent) = app.press_close_all().await;
     assert_eq!((&*status, &*said, sent), closed_none);
     app.shutdown().await;
@@ -472,6 +473,37 @@ async fn a_samco_position_traded_today_is_as_the_day_book_says() {
     let (status, said, sent) = app.press_close_all().await;
     assert_eq!((&*status, &*said, sent), closed_none);
     app.shutdown().await;
+}
+
+/// Samco does not say whether the DAY book counts what was carried over. A
+/// position of an earlier day that was sold today can be a short one there:
+/// Close All must not buy it back. When the two books differ it names the
+/// position and sends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_samco_position_the_two_books_state_differently_is_not_known() {
+    let carried_over = |row: &str| {
+        let stated = r#""carryForwardQuantity":"75","netQuantity""#;
+        row.replace(r#""netQuantity""#, stated)
+    };
+    let sold = option_row("NRML", "SELL", 75);
+    let gone = carried_over(&option_row("NRML", "BUY", 0));
+    let half = option_row("NRML", "BUY", 75);
+    let all = option_row("NRML", "BUY", 150);
+    let sold_carried = carried_over(&sold);
+    for (day, (status, net)) in [
+        (&sold, (200, &*gone)),
+        (&sold, (200, &*half)),
+        (&half, (200, &*all)),
+        (&sold_carried, (500, "oops")),
+    ] {
+        let app = samco_app((status, net)).await;
+        app.fake.route(DAY, 200, day);
+        let (status, said, sent) = app.press_close_all().await;
+        assert!(sent.is_empty(), "{day} {net}: {sent:?}");
+        assert_eq!(status, "error", "{day} {net}: {said}");
+        assert!(said.contains(CALL), "{day} {net}: {said}");
+        app.shutdown().await;
+    }
 }
 
 /// An order of the page needs to know what was held before it. The position
