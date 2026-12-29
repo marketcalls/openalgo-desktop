@@ -42,14 +42,19 @@ fn row(d: &Desk) -> Value {
     json!({"exchange": "NSEFO", "symboltoken": token, "symbol": "NIFTY"})
 }
 
-/// `quantity` of the test contract in Motilal's position book.
-fn holds(d: &Desk, quantity: i64) {
+/// The row of a position of `quantity` in the test contract.
+fn held(d: &Desk, quantity: i64) -> Value {
     let mut held = row(d);
     held["productname"] = json!("NORMAL");
     held["buyquantity"] = json!(65);
     held["sellquantity"] = json!(65 - quantity);
     held["buyamount"] = json!(6500.0);
-    d.f.route(POSITIONS, 200, &answer(&json!([held])));
+    held
+}
+
+/// `quantity` of the test contract in Motilal's position book.
+fn holds(d: &Desk, quantity: i64) {
+    d.f.route(POSITIONS, 200, &answer(&json!([held(d, quantity)])));
 }
 
 /// The order `ID` of 65 in Motilal's order book.
@@ -201,7 +206,13 @@ async fn an_old_stop_on_mis_is_removed_and_told_of() {
     let store = &d.app.ctx.scalping.store;
     store.track(OPT, "NFO", "MIS", "live").unwrap();
     d.saves_a_stop_on("MIS").await;
-    let words = [OPT, "Motilal Oswal", "MIS (stop-loss 95)", "removed", "NRML"];
+    let words = [
+        OPT,
+        "Motilal Oswal",
+        "MIS (stop-loss 95)",
+        "removed",
+        "NRML",
+    ];
     assert!(hears(&d, &words).await, "{:?}", alerts(&d));
     assert_eq!(listed(&d), (vec![], vec![json!("NRML")]));
     d.price(94.0).await;
@@ -230,20 +241,24 @@ async fn an_old_stop_on_mis_leaves_the_one_on_nrml() {
     d.app.ctx.shutdown().await;
 }
 
-/// A stop of another account, or of the sandbox, is not this session's to
-/// remove.
+/// A stop of another account, one that does not say whose it is, or one of
+/// the sandbox is not this session's to remove.
 #[tokio::test]
 async fn a_stop_of_another_session_stays() {
     let d = at_motilal().await;
     let mut other = leg("live");
     other.owner = Some(LiveOwner::new("zerodha", "ZZ9999"));
     let store = &d.app.ctx.scalping.store;
+    let mut unsaid = leg("live");
+    unsaid.symbol = "NIFTY06OCT2622100CE".into();
+    unsaid.owner = None;
     store.upsert_sl(&other).unwrap();
+    store.upsert_sl(&unsaid).unwrap();
     store.upsert_sl(&leg("analyze")).unwrap();
     d.app.ctx.scalping.monitor.sync().await;
     let stops = store.active_sl(None).unwrap();
     let products: Vec<&str> = stops.iter().map(|s| &*s.product).collect();
-    assert_eq!(products, ["MIS", "MIS"]);
+    assert_eq!(products, ["MIS", "MIS", "MIS"]);
     d.price(94.0).await;
     assert_eq!(sent(&d), NOTHING);
     d.app.ctx.shutdown().await;
@@ -425,7 +440,7 @@ async fn openposition_answers_the_rows_own_word() {
 #[tokio::test]
 async fn a_deployments_positions_do_not_carry_the_checks_own_notes() {
     let d = at_motilal().await;
-    let mut unknown = row(&d);
+    let mut unknown = held(&d, 65);
     unknown["symboltoken"] = json!(999_999);
     unknown["symbol"] = json!("NOT_IN_THE_LIST");
     d.f.route(POSITIONS, 200, &answer(&json!([unknown])));
