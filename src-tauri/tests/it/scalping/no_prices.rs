@@ -13,13 +13,13 @@ const CLOSE_SENDS_130: &str = "A Close still sends the other 130.";
 
 impl M {
     /// The feed streams like this from now on.
-    async fn feed_is(&self, now: Streaming) {
+    pub(super) async fn feed_is(&self, now: Streaming) {
         *self.prices.streams.lock() = now;
         self.mon.sync().await;
     }
 
     /// What the row of the stop says of its exit.
-    fn on_the_row(&self) -> String {
+    pub(super) fn on_the_row(&self) -> String {
         let leg = self.mon.exit_leg("live", OPT, "NFO", "MIS");
         let said = self.mon.unfinished(&leg.key());
         said.map(|u| u.message).unwrap_or_default()

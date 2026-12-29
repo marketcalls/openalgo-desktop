@@ -5,8 +5,10 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum By {
     Stop,
+    Target,
     Close,
-    Both,
+    /// Each of them.
+    Any,
 }
 
 /// How much of the position they are said to send.
@@ -38,8 +40,10 @@ pub(super) struct Truth {
     /// 1 long, -1 short.
     pub(super) side: i64,
     pub(super) held: i64,
-    /// What the stop would send for it now; none without a stop.
+    /// What its stop-loss, and its target, would send for it when it is
+    /// reached now; none when that is not set.
     pub(super) stop: Option<i64>,
+    pub(super) target: Option<i64>,
     /// What a Close would.
     pub(super) close: i64,
 }
@@ -57,35 +61,56 @@ impl Said {
             Much::Something => (sends == 0 && truth.held > 0).then_some(true),
             Much::Only(said) => (said != sends).then_some(said > sends),
         };
-        let stop = truth.stop.filter(|_| by != By::Close);
-        let close = (by != By::Stop).then_some(truth.close);
-        let mut wrong = stop.into_iter().chain(close).filter_map(compare);
-        wrong.next()
+        // Whoever is promised something of a level that is not set leans on
+        // nothing.
+        let wrong = |sends: Option<i64>| match sends {
+            Some(sends) => compare(sends),
+            None => (by != By::Any && much != Much::Only(0)).then_some(true),
+        };
+        let each = [
+            (By::Stop, truth.stop),
+            (By::Target, truth.target),
+            (By::Close, Some(truth.close)),
+        ];
+        let those = each.iter().filter(|(one, _)| by == By::Any || by == *one);
+        those.filter_map(|(_, sends)| wrong(*sends)).next()
     }
 }
 
-/// What stands before the quantity that a stop or a Close still sends.
-const THIS_MUCH: [(By, &str); 4] = [
+/// What stands before the quantity that a stop, a target or a Close still sends.
+const THIS_MUCH: [(By, &str); 6] = [
     (By::Stop, "still protects the other "),
+    (By::Target, "still closes the other "),
     (By::Close, "still sends the other "),
     (By::Stop, "it protects "),
+    (By::Target, "It closes "),
     (By::Close, "a Close sends "),
 ];
 /// The words that say that nothing is sent.
-const NOTHING: [(By, &str); 9] = [
-    (By::Both, "o Close and no stop"),
-    (By::Both, "o second order is sent"),
-    (By::Both, "othing more is sent for this position"),
-    (By::Stop, "o other exit is sent"),
+const NOTHING: [(By, &str); 17] = [
+    (By::Any, "o Close and no stop"),
     (By::Stop, "o stop on this contract sends anything"),
+    (By::Stop, "does not send an exit until"),
+    (By::Any, "o Close, no stop and no target"),
+    (By::Any, "o second order is sent"),
+    (By::Any, "othing more is sent for this position"),
+    (By::Stop, "o other exit is sent"),
+    (By::Stop, "o exit is sent for this position until"),
+    (By::Target, "o exit is sent for this position until"),
+    (By::Stop, "o stop and no target on this contract"),
+    (By::Target, "o stop and no target on this contract"),
     (By::Stop, "stop on this contract sends nothing"),
     (By::Stop, "the stop sends nothing"),
-    (By::Stop, "does not send an exit until"),
+    (By::Target, "the target sends nothing"),
+    (By::Stop, "the stop and the target send nothing"),
+    (By::Target, "the stop and the target send nothing"),
     (By::Close, "a Close sends nothing"),
 ];
-/// The words that say that all of the position is protected.
-const ALL: [(By, &str); 2] = [
+/// The words that say that all of the position is closed when the stop or the
+/// target is reached, or by a Close.
+const ALL: [(By, &str); 3] = [
     (By::Stop, "still protects the position."),
+    (By::Target, "still closes the position when"),
     (By::Close, "still closes all that is open."),
 ];
 /// The words that promise another exit, whatever else is under way.

@@ -128,7 +128,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     expect(cleared).toBe(false)
     expect(result.current.slMap[key]).toBeDefined()
     expect(toast.error).toHaveBeenCalledWith(
-      'OpenAlgo did not confirm that the stop-loss was removed. Treat it as active as long as the row shows it, and try again.',
+      'OpenAlgo did not confirm the removal. Treat the stop-loss or the target as active as long as the row shows it, and try again.',
       undefined,
       { duration: Number.POSITIVE_INFINITY }
     )

@@ -47,6 +47,7 @@ mod leftover;
 mod no_prices;
 mod old_stops;
 mod one_answer;
+mod only_a_target;
 mod other_side;
 mod proof;
 mod protected_or_told;
@@ -54,6 +55,7 @@ mod read_ahead;
 mod same_size;
 mod sequences;
 mod server_stop;
+mod signed_in;
 mod three_orders;
 mod told;
 mod trade_rows;
@@ -727,6 +729,10 @@ struct FakeGateway {
     signed_out: Mutex<Option<&'static str>>,
     /// The broker signed in to instead of the usual one.
     other_broker: Mutex<Option<&'static str>>,
+    /// How often it was asked who is signed in, and the database that is read
+    /// for each answer, as after a sign-in whose keys could not be read.
+    asked: std::sync::atomic::AtomicU32,
+    keys: Mutex<Option<Arc<SqliteDb>>>,
     /// Positions in the book beside `OPT`'s.
     also: Mutex<Vec<(&'static str, i64)>>,
     /// The order book's rows, when a test reads it through the gateway.
@@ -817,6 +823,9 @@ impl OrderGateway for FakeGateway {
         OrderStatusResult::default()
     }
     fn authorised(&self, _: RunMode) -> Result<(), String> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let keys = self.keys.lock().clone();
+        drop(keys.map(|db| db.conn()));
         self.signed_out.lock().map_or(Ok(()), |why| Err(why.into()))
     }
     fn broker_name(&self, _: RunMode) -> String {
