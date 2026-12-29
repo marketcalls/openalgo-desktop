@@ -362,7 +362,10 @@ async fn a_stop_behind_an_unclear_exit_says_that_it_does_not_fire() {
     m.save_stop().await;
     let told = m.told();
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].contains(OPT) && told[1].contains(NO_EXIT), "{told:?}");
+    assert!(
+        told[1].contains(OPT) && told[1].contains(NO_EXIT),
+        "{told:?}"
+    );
     m.price_after(3600, 93.0).await;
     m.price_after(4, 93.0).await;
     assert_eq!(m.sent(), [-65], "never a second one");
