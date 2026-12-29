@@ -741,7 +741,7 @@ impl Play {
         }
         let due = due(known, net, now);
         let waiting =
-            known.and_then(|a| waiting_part(&self.key, a, a.waiting(net, due), (net, now)));
+            known.and_then(|a| waiting_part((&self.key, sl), a, a.waiting(net, due), (net, now)));
         self.hears(waiting);
         match due {
             Due::Send { quantity, anew } => {

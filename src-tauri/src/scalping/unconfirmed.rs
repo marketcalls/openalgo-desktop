@@ -66,10 +66,11 @@ pub fn repeat_refusal(leg: &ExitLeg) -> String {
 /// trader has done it comes after it.
 pub(super) const MARK_IT: &str = "Check the order book. If the order is not there, the Health page lists it after about half a minute: mark it as not placed there";
 
-/// Said wherever a trader may close the position somewhere else: its stop does
-/// not know of that before the position book shows it, and could sell again.
+/// Said wherever a trader may close the position somewhere else: its stop or
+/// its target does not know of that before the position book shows it, and could
+/// sell again.
 pub(super) const REMOVE_IT_FIRST: &str =
-    "If the position has a stop here, remove the stop here first.";
+    "If the position has a stop or a target here, remove it here first.";
 
 /// What the trader does about an order of `leg` that was not confirmed, before
 /// they do `again` what was refused.
@@ -292,7 +293,7 @@ fn unconfirmed_of(p: &Pending) -> Unconfirmed<'_> {
 /// What the trader is told of the order `p` of an earlier version, which the
 /// order book does not show: what it holds back, and that a stop goes on.
 fn not_found(p: &Pending) -> String {
-    let what = "OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again. Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop on this contract is not held back by it. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page. If it is there, OpenAlgo cannot tell that it is this one: manage that order in your broker's app.";
+    let what = "OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again. Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop or a target on this contract is not held back by it. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page. If it is there, OpenAlgo cannot tell that it is this one: manage that order in your broker's app.";
     format!(
         "Scalping page: the broker did not confirm the {} {} {} on {}, and {}",
         p.action, p.quantity, p.symbol, p.exchange, what

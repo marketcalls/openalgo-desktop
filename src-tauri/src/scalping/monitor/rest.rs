@@ -16,8 +16,9 @@
 
 use super::blind::what_to_check;
 use super::exits::protected_side;
+use super::guard::{sends_nothing, Guard, ONLY_A_TARGET};
 use super::idle::Idle;
-use super::telling::{order_words, sentence, subject, Alert};
+use super::telling::{order_words, sentence, Alert};
 use super::{ChildState, ExitAttempt, ExitChild, Inner, LegExit, SentBy};
 use crate::scalping::store::MODE_LIVE;
 use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
@@ -26,11 +27,6 @@ use chrono::{DateTime, Utc};
 /// How long something else must be left before the trader is told: the books
 /// can be behind each other for a moment.
 const CHANGED_MS: i64 = 10_000;
-
-/// When an exit that did not get through is sent again. True whatever else is
-/// under way: beside an order that may close all of it nothing is sent.
-pub(super) const TRIED_AGAIN: &str =
-    "tried again while the price is beyond the stop, for what no other order may still close";
 
 /// What the orders under way leave of a position for its stop, or for a Close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,8 +63,8 @@ pub(super) struct Open {
     /// 1 long, -1 short.
     pub(super) side: i64,
     pub(super) left: Left,
-    /// The leg has a stop: for this side, or for the other one.
-    stop: Option<bool>,
+    /// What is set on the leg, and whether it is for this side.
+    set: Option<(Guard, bool)>,
     /// It is on the other side than its orders, or its stop, were for.
     turned: bool,
     /// How much is held, signed, when that is known: from the position book, or
@@ -80,12 +76,12 @@ pub(super) struct Open {
 }
 
 impl Rest {
-    /// Nothing is left of a position on `side` for its stop.
+    /// Nothing is left of a position on `side` for what is set on it.
     pub(super) fn nothing(side: i64) -> Self {
         Self::Open(Open {
             side,
             left: Left::Beside(0),
-            stop: Some(true),
+            set: Some((Guard::Stop, true)),
             turned: false,
             net: None,
             by_book: false,
@@ -112,7 +108,7 @@ impl Rest {
     pub(super) fn says(&self) -> String {
         match self {
             Self::Unknown => " OpenAlgo does not know what you hold in this contract. Check the position before you close anything.".to_string(),
-            Self::Gone { waits: true } => " The position book shows no open position. Until this order is settled, a stop on this contract may send nothing.".to_string(),
+            Self::Gone { waits: true } => " The position book shows no open position. Until this order is settled, a stop or a target on this contract may send nothing.".to_string(),
             Self::Gone { waits: false } => " The position book shows no open position.".to_string(),
             Self::Open(o) if o.turned => o.is_there() + &o.is_sent(),
             Self::Open(o) => o.is_sent(),
@@ -141,7 +137,7 @@ impl Rest {
             Self::Open(word) if word.side == now.side => word,
             _ => return now.by_book,
         };
-        let idle = same.stop == now.stop && same.idle != now.idle;
+        let idle = same.is_set_for_it() == now.is_set_for_it() && same.idle != now.idle;
         now.left != same.left || (idle && !now.left.is_nothing())
     }
 }
@@ -152,11 +148,17 @@ impl Open {
         self.idle.is_none() && !self.turned
     }
 
-    fn has_stop(&self) -> bool {
-        self.stop == Some(true)
+    /// Something is set on the leg: for this side, or for the other one.
+    fn is_set_for_it(&self) -> Option<bool> {
+        self.set.map(|(_, for_it)| for_it)
     }
 
-    /// How much is held, and that no stop protects it.
+    /// What is set for it.
+    fn guard(&self) -> Option<Guard> {
+        self.set.and_then(|(guard, for_it)| for_it.then_some(guard))
+    }
+
+    /// How much is held, and that nothing is set for it.
     fn is_there(&self) -> String {
         let words = |side: i64| if side < 0 { "short" } else { "long" };
         let held = match self.net {
@@ -172,12 +174,9 @@ impl Open {
             ),
             None => String::new(),
         };
-        let stop = match self.stop {
-            Some(true) => String::new(),
-            Some(false) => format!(
-                " The stop here was set for a {} position and does not protect it.",
-                words(-self.side)
-            ),
+        let stop = match self.set {
+            Some((_, true)) => String::new(),
+            Some((guard, false)) => guard.is_for_another(words(-self.side)),
             None => " No stop here protects it.".to_string(),
         };
         held + &stop
@@ -191,15 +190,10 @@ impl Open {
             Left::Beside(rest) => format!(" A Close still sends the other {}.", rest),
             Left::All => " A Close still closes all that is open.".to_string(),
         };
-        match (&self.idle, self.left) {
-            (Some(idle), _) => idle.says(self.has_stop(), &close),
-            (None, Left::Beside(rest)) if self.has_stop() => {
-                format!(" The stop still protects the other {}.", rest)
-            }
-            (None, Left::All) if self.has_stop() => {
-                " The stop still protects the position.".to_string()
-            }
-            _ => close,
+        match (&self.idle, self.guard()) {
+            (Some(idle), guard) => idle.says(guard, &close),
+            (None, Some(guard)) => guard.does(self.left),
+            (None, None) => close,
         }
     }
 }
@@ -236,12 +230,6 @@ impl Inner {
         Left::Beside(free.unwrap_or_default())
     }
 
-    /// The leg has a stop for a position on `side`.
-    pub(super) fn has_a_stop_for(&self, key: &str, side: i64) -> bool {
-        let stop = self.states.get(key);
-        stop.is_some_and(|l| protected_side(&l.sl) == side)
-    }
-
     /// The position of the leg `key` beside its orders. `was`: the side of the
     /// one they, or its stop, were for (0: not known). What the position book
     /// shows says better which side it is on now.
@@ -262,12 +250,14 @@ impl Inner {
         if side == 0 && is_open {
             return Rest::Unknown;
         }
-        let stop = self.states.get(key).map(|l| protected_side(&l.sl) == side);
+        let stop = self.states.get(key).map(|l| &l.sl);
+        let set = stop.map(|sl| (Guard::of(sl), protected_side(sl) == side));
+        let for_another = set.is_some_and(|(_, for_it)| !for_it);
         Rest::Open(Open {
             side,
             left: self.left(key, side),
-            stop,
-            turned: stop == Some(false) || (stop.is_none() && was != 0 && was != side),
+            set,
+            turned: for_another || (set.is_none() && was != 0 && was != side),
             net,
             by_book: shown.is_some(),
             idle: self.idle(key, side, now),
@@ -364,13 +354,9 @@ impl Inner {
             Rest::Open(was) if was.side == now.side => Some(was),
             _ => None,
         };
-        let by_stop = was.is_some() && now.has_stop();
-        let subject = subject(key, if by_stop { SentBy::Stop } else { first.by });
-        let (sender, it) = if now.has_stop() {
-            ("the stop", "it")
-        } else {
-            ("a Close", "a Close")
-        };
+        let guard = now.guard();
+        let by_stop = was.is_some() && guard.is_some();
+        let subject = self.subject(key, if by_stop { SentBy::Stop } else { first.by });
         let next = || self.what_settles(key, e, (word.was, &about), &rest);
         let message = match (was, now.left) {
             // Another position than the one the trader was told of.
@@ -388,20 +374,28 @@ impl Inner {
                 }
             ),
             (Some(_), Left::Beside(0)) => format!(
-                "{}: nothing more is sent for this position now. {} may still close it or a part of it, so {} sends nothing until that is settled. {}",
-                subject, sentence(&orders), sender, next()
+                "{}: nothing more is sent for this position now. {} may still close it or a part of it, so {} until that is settled. {}",
+                subject, sentence(&orders), sends_nothing(guard), next()
             ),
             (Some(_), _) if now.idle.is_some() => format!("{}:{}", subject, now.is_sent()),
             (Some(was), _) if was.idle.is_some() => {
+                let it = if guard.is_some() { "it" } else { "a Close" };
                 format!("{}: {} can send orders again.{}", subject, it, now.is_sent())
             }
-            (Some(_), Left::Beside(left)) => format!(
-                "{}: {} {} of the position now. No more than that is sent while {} may still close a part of it.",
-                subject,
-                if now.has_stop() { "it protects" } else { "a Close sends" },
-                left,
-                orders
-            ),
+            (Some(_), Left::Beside(left)) => {
+                let what = match guard {
+                    Some(Guard::Target) => format!(
+                        "{} It closes {} of the position now, when it is reached.",
+                        ONLY_A_TARGET, left
+                    ),
+                    Some(_) => format!("it protects {} of the position now.", left),
+                    None => format!("a Close sends {} of the position now.", left),
+                };
+                format!(
+                    "{}: {} No more than that is sent while {} may still close a part of it.",
+                    subject, what, orders
+                )
+            }
             (Some(_), Left::All) => format!("{}:{}", subject, now.is_sent()),
         };
         Some(Alert::new(key, "rest", message).leaves(word.was, rest))

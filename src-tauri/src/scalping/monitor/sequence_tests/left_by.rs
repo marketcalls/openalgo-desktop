@@ -87,10 +87,7 @@ const THIS_MUCH: [(By, &str); 6] = [
     (By::Close, "a Close sends "),
 ];
 /// The words that say that nothing is sent.
-const NOTHING: [(By, &str); 17] = [
-    (By::Any, "o Close and no stop"),
-    (By::Stop, "o stop on this contract sends anything"),
-    (By::Stop, "does not send an exit until"),
+const NOTHING: [(By, &str); 14] = [
     (By::Any, "o Close, no stop and no target"),
     (By::Any, "o second order is sent"),
     (By::Any, "othing more is sent for this position"),

@@ -418,6 +418,10 @@ impl RiskMonitor {
                 .map(|(k, e)| (k.clone(), e.leg.clone(), e.attempt.clone()))
                 .collect()
         };
+        if !pending.is_empty() {
+            // What is said of a position in this pass depends on it.
+            self.ask_who().await;
+        }
         // A leg whose order the book does not show may need other books read:
         // the ones it answers for go first, so none waits for those.
         pending.sort_by_key(|(_, _, a)| !shown(a, book));
@@ -518,7 +522,7 @@ impl RiskMonitor {
             None => "you marked it as not placed.".to_string(),
         };
         if self.forget_order_told(key, id) {
-            self.ask_who();
+            self.ask_who().await;
             let left = {
                 let now = self.clock.now();
                 let mut inner = self.inner.lock();
@@ -576,7 +580,7 @@ impl RiskMonitor {
         for (akey, c) in &over {
             self.absence.forget(akey);
             let how = format!(
-                "the position that order {} was to close is not open any more. The order is not waited for any longer, and holds back no stop on this contract.",
+                "the position that order {} was to close is not open any more. The order is not waited for any longer, and holds back no stop and no target on this contract.",
                 c.order_id.as_deref().unwrap_or_default()
             );
             self.tell_order_over(key, (c.by, akey), &how);
@@ -636,7 +640,7 @@ impl RiskMonitor {
                 let alerted = closed && self.inner.lock().troubled.remove(key);
                 self.end_record(leg, &a).await;
                 if closed {
-                    self.tell_closed(key, false, alerted);
+                    self.tell_closed(key, alerted);
                 }
                 if let Some(LegPosition::Net(net)) = pos {
                     self.tell_wrong_side(key, net);

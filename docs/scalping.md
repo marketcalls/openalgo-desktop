@@ -88,15 +88,24 @@ Two ways to protect a position:
   trailed stays where it is. Another trailing step, or turning trailing off,
   puts it back to the price it was set at; the dialog says so before you save,
   with both prices. To keep the stop where it is, enter that price as the
-  stop-loss price.
+  stop-loss price. A position with only a target shows an empty stop-loss
+  field, and you can change the target without entering a stop-loss.
 
 Trailing moves the stop only in your favour (up for a long, down for a
 short) and starts only once the position is at least one point in profit.
 The Positions tab shows each row's SL, TP and TSL.
 
+**A target alone does not protect a position.** It closes the position when the
+price goes your way, and nothing closes it when the price goes the other way,
+however far. So where OpenAlgo says of a stop that it protects the position, it
+says of a position with only a target: "Only a target is set for this position, no
+stop-loss. The target still closes the position when it is reached." With both set,
+the stop protects the position, and you are told which of the two was reached.
+
 Stops are kept for positions on NFO, BFO, MCX and CDS, as on the web.
 
-A row says so when its stop does not protect the position:
+A row says so when its stop or its target cannot act, and names the one that is
+set:
 
 - **Not watched**: no prices reach OpenAlgo for the contract, so the stop and
   the target cannot act. Watch the position yourself until the note goes away.
@@ -166,8 +175,8 @@ monitor inside the app checks every price for every protected position:
 - A contract your broker's feed does not take (it can be full) is asked for
   again after 5, 10 and 30 seconds and then every minute, so its stop is
   watched as soon as there is room.
-- **You are told when a stop is not watched**: "Scalping stop not
-  watched: ..." appears once on the Health page, with the reason and what to
+- **You are told when a stop is not watched**: "Scalping stop or target
+  not watched: ..." appears once on the Health page, with the reason and what to
   do, about 30 seconds after a contract could not be subscribed, a minute
   after the feed went down, and at once when the broker refused or ended the
   feed. It goes away by itself once the prices are back. The page does not
@@ -402,7 +411,7 @@ otherwise be left with nothing watching it.
 - **What you are told of the position is what the position book shows.** The order
   without an answer may have turned it: hold 65 long, press Sell for 130, and once the
   position book shows 65 short the message, the Health page and the reminders say so,
-  that no stop protects it (or that the stop here was set for the other side), and what
+  that no stop protects it (or that what is set here was for the other side), and what
   a Close sends. "No open position" is said only when the book shows none. When neither
   the book nor your orders say what you hold, the message says that OpenAlgo does not
   know, and promises nothing about a Close.
@@ -444,8 +453,9 @@ otherwise be left with nothing watching it.
   or account, the exit is not sent there; the stop stays and you are alerted.
 - **Each problem is reported once**, not on every price, and once more when it is
   over; an order nobody has confirmed is reported again after 5 and 15 minutes.
-  Whoever closes a position in the broker's app is told to remove its stop here first,
-  because the stop would sell it again until the position book shows it closed.
+  Whoever closes a position in the broker's app is told to remove its stop or its
+  target here first, because either would sell it again until the position book shows
+  it closed.
   See [How you are told](#how-you-are-told). A stop whose prices do not
   come is reported as `scalping_not_watched`.
 
@@ -475,6 +485,9 @@ refuses an exit:
 > the price is beyond the stop, for what no other order may still close. If you
 > close the position in your broker's app, remove the stop here first.
 
+For a position with only a target the message begins "Scalping target for" and
+speaks of the target.
+
 The same refusal is not repeated until there was a fill, you changed the stop, or
 the stop is hit again after ten quiet minutes. A page you open later does not show
 an earlier message; the Health page does, and the row of the position says what is
@@ -482,12 +495,12 @@ still open:
 
 | On the row | What it means |
 | --- | --- |
-| **Trying again** | The last exit did not get through, and it is tried again while the price is beyond the stop, for what no other order may still close. Or it was sent again and has not filled yet |
-| **Needs you** | An order that may have closed the position has not been confirmed. That part is not sent again, and the row says what is left for the stop, or why the stop sends nothing |
+| **Trying again** | The last exit did not get through, and it is tried again while the price is beyond the stop or the target, for what no other order may still close. Or it was sent again and has not filled yet |
+| **Needs you** | An order that may have closed the position has not been confirmed. That part is not sent again, and the row says what is left for the stop or the target, or why it sends nothing |
 | **Needs you, trying again** | Both: a part is not confirmed, and another part was refused |
-| **On hold** | An order at your broker may still close all of the position, so the stop sends nothing |
-| **Not watched**, **Not known** | No prices reach the stop, or OpenAlgo cannot say yet whether they do. Shown beside **Needs you** as well |
-| **Wrong side** | The stop was set for the other side of the position |
+| **On hold** | An order at your broker may still close all of the position, so the stop and the target send nothing |
+| **Not watched**, **Not known** | No prices reach the stop or the target, or OpenAlgo cannot say yet whether they do. Shown beside **Needs you** as well |
+| **Wrong side** | The stop or the target was set for the other side of the position |
 
 ## When the stop list cannot be read
 
@@ -660,6 +673,6 @@ analyzer mode, those at your broker in Live mode.
 | Stop fields | `GET /scalping/api/sl` and the answer to a save add to the web's row `watched` (the contract's prices are followed now; null while the feed has not answered yet), `last_price_at` (epoch milliseconds of its last price, or null) and `waits_for` (the order the stop is on hold for, in words, or null). `exit_state` (`retrying`, `needs_you`, `needs_you_retrying`, or null) and `exit_message` are the web's |
 | Unannounced answers | `"unannounced": true` on an answer to an order, Close or Close All that no order event tells of: nothing reached the order services, or a Close could not be saved. In analyzer mode the page leaves every other message to that event (`tellFailure` in `Scalping.tsx`) |
 | Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's unconfirmed orders that versions before 1.0.16 recorded (they are in `exit_attempt` now) and, for the trading day, the numbers of orders whose record is over; `scalping/expiry.rs` for stops on expired contracts |
-| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs`, the record of a leg's orders and what it proves; `placing.rs`, the page's orders, written into that record before they are sent; `predefined.rs`, when a predefined stop is set; `reads.rs`, the last read of each position book, whoever read it; `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`; `reconcile.rs`, following the orders, and `blind.rs` while the order book cannot be read (the trade book is read only there, and only for orders on both sides); `retries.rs` for the pauses, `telling.rs` for what the trader is told, `unfinished.rs` for what the row says of an exit that has not got through and for the reminders, `rest.rs` for how a position stands beside its orders and what is left for a stop or a Close, in words, `idle.rs` for why nothing is sent for it whatever is left, and `held_orders.rs` for the orders that cannot be followed); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
+| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs`, the record of a leg's orders and what it proves; `placing.rs`, the page's orders, written into that record before they are sent; `predefined.rs`, when a predefined stop is set; `reads.rs`, the last read of each position book, whoever read it; `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`; `reconcile.rs`, following the orders, and `blind.rs` while the order book cannot be read (the trade book is read only there, and only for orders on both sides); `retries.rs` for the pauses, `telling.rs` for what the trader is told, `unfinished.rs` for what the row says of an exit that has not got through and for the reminders, `rest.rs` for how a position stands beside its orders and what is left for a stop or a Close, in words, `idle.rs` for why nothing is sent for it whatever is left, `guard.rs` for what is set on it (a stop, a target or both), in words, and `held_orders.rs` for the orders that cannot be followed); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |
-| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `proof.rs` (what proves that an order was placed or filled), `trade_rows.rs` (trade books whose rows name the whole order's quantity), `left_out.rs` (books that leave something out, read through the adapters of IndMoney, Rupeezy, Groww and Tradejini), `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, orders that rest on both sides meanwhile, restarts and stops set by hand; `one_answer.rs` and `protected_or_told.rs`: what the stop sends and what the trader is told agree; `last_word.rs`: what a message says of the rest stays true, or is corrected; `true_words.rs`: what is told of an order that cannot be followed is what the stop sends; `unfinished.rs`: an exit that has not got through), `scalping/monitor/sequence_tests.rs` (every sequence of up to three orders, with three rules after each step: never more sent than held, protected or told, and the last word is true), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |
+| Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`, `old_stops.rs`, `server_stop.rs`, `read_ahead.rs`, `behind_books.rs`, `dark_books.rs`, `proof.rs` (what proves that an order was placed or filled), `trade_rows.rs` (trade books whose rows name the whole order's quantity), `left_out.rs` (books that leave something out, read through the adapters of IndMoney, Rupeezy, Groww and Tradejini), `same_size.rs`, `sequences.rs`, and `three_orders.rs`, a table of generated sequences, also with lost answers, books that cannot be read, orders that rest on both sides meanwhile, restarts and stops set by hand; `one_answer.rs` and `protected_or_told.rs`: what the stop sends and what the trader is told agree; `last_word.rs`: what a message says of the rest stays true, or is corrected; `true_words.rs`: what is told of an order that cannot be followed is what the stop sends; `only_a_target.rs`: a position with a target alone is not said to be protected; `signed_in.rs`: a price is judged while the database is busy; `unfinished.rs`: an exit that has not got through), `scalping/monitor/sequence_tests.rs` (every sequence of up to three orders, with five rules after each step: never more sent than held, protected or told, the last word is true, so is the row, and only what is set, or was reached, is named), `tests/it/scalping_page.rs` (the mode); `Scalping.stops.test.tsx`, `src/api/scalping.test.ts`, `useTrailingSL.ack.test.ts`, `SetSLDialog.test.tsx`, `StopNote.test.tsx`, `StopsUnavailable.test.tsx`, `Scalping.unannounced.test.tsx` |

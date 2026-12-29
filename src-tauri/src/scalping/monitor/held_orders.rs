@@ -152,7 +152,6 @@ impl RiskMonitor {
     ) {
         self.absence.describe(akey, what);
         let reason = format!("{} {}", kind, akey);
-        self.ask_who();
         let now = self.clock.now();
         let alert = self.inner.lock().held((key, reason), child, what, now);
         book.alert_held(alert.text.clone());
@@ -166,7 +165,7 @@ impl RiskMonitor {
         if held.is_empty() {
             return held;
         }
-        self.ask_who();
+        self.ask_who_now();
         let now = self.clock.now();
         let inner = self.inner.lock();
         for order in &mut held {
