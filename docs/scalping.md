@@ -625,12 +625,30 @@ mode does not hold up the Close of the same contract in the other.
 **Close** and **Close All** on the Positions page and in Charts, `closeposition`
 from an API client, Telegram and WhatsApp, a Flow and the AI Agent check with the
 stop first, as Close does here: a position whose exit is on its way is not sold
-again, and Close All names it. While you have a stop on any position, Close All
-also names the exchanges whose positions your broker did not return. An order with a quantity of its own does not,
+again, and Close All names it. An order with a quantity of its own does not,
 such as one from a chart, a strategy's own exit, or a client's order: right after
 a stop was hit or a Close was pressed, wait for the position to go before you
 send one, or it can be sold twice. OpenAlgo web has this limit for Close All too
 ([order outcomes](port/order-outcomes.md#one-sender-per-scalping-position)).
+
+**Close All on the Positions page beside a stop.** In Live, while you have a stop
+on any position, or an order of this page is still followed (it is open, has had
+no answer, or ended less than a minute ago), Close All closes one position after
+the other, each with a MARKET order of its own:
+
+- It reads each position again when its turn comes, and sells what is held then.
+  One that was closed in the meantime is not sold a second time. If your broker
+  does not answer, nothing is sent for that position and the message names it.
+- It says when an order of this page has just filled and the position book does
+  not show the position yet, and names the exchanges whose positions your broker
+  did not return.
+- With Fyers this replaces the broker's single request to exit all positions.
+- An order above the exchange's freeze quantity is not split, except for a
+  position with a stop. If your broker refuses it, the message names the
+  position: close it in parts.
+
+Without a stop and without such an order, the broker's own way of closing all
+positions is used, as before.
 
 **What your strategies hold ends with the position.** When a stop, a Close, F6 or
 a Sell of all of it closes a position that a workflow or another strategy holds a

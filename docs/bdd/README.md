@@ -27,12 +27,12 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.16: 28 files, 1017 scenarios (186 of them outlines with several
+As of 1.0.16: 28 files, 1021 scenarios (188 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
 | --- | --- | --- | --- | --- |
-| [account.feature](account.feature) | Books, funds, margin and P&L | 46 | 11 | 1 |
+| [account.feature](account.feature) | Books, funds, margin and P&L | 48 | 12 | 1 |
 | [action_center.feature](action_center.feature) | Semi-Auto and the Action Center | 10 | 1 | 0 |
 | [agent.feature](agent.feature) | The Agent and the chart Assistant | 40 | 20 | 0 |
 | [analysis_tools.feature](analysis_tools.feature) | Options and analysis tools | 50 | 8 | 1 |
@@ -53,7 +53,7 @@ examples), 9 without an automated test.
 | [orders.feature](orders.feature) | Placing, changing and cancelling orders | 28 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
-| [scalping.feature](scalping.feature) | The scalping terminal | 110 | 8 | 0 |
+| [scalping.feature](scalping.feature) | The scalping terminal | 112 | 9 | 0 |
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
 | [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 66 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |

@@ -49,9 +49,10 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-21 | `src-tauri/src/services/position_strategies_service.rs` | [account](../bdd/account.feature) | 4 of 4 |
 | FR-ACC-22 | `src/components/books-a/useCloseQuestion.ts` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature), [scalping](../bdd/scalping.feature) | 2 of 2 |
-| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 6 of 6 |
+| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 7 of 7 |
 | FR-ACC-25 | `src-tauri/src/strategy/book/undecided.rs` | [account](../bdd/account.feature) | 1 of 1 |
-| FR-ACC-26 | `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 7 of 7 |
+| FR-ACC-26 | `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 8 of 8 |
+| FR-ACC-27 | `src-tauri/src/strategy/book/products.rs`, `src-tauri/src/services/running_positions.rs` | [account](../bdd/account.feature) | 2 of 2 |
 
 ## [The Agent, the chart Assistant and MCP](agent-and-mcp.md)
 
@@ -651,7 +652,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-62 | `src-tauri/src/scalping/monitor/idle.rs`, `src/lib/scalpingRows.ts` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-63 | `src-tauri/src/brokers/common/mapping.rs`, `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-64 | `src-tauri/src/scalping/monitor/one_product.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
-| FR-SCL-70 | `src-tauri/src/services/order_service/close_all.rs`, `src-tauri/src/services/order_service/smart.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
+| FR-SCL-70 | `src-tauri/src/services/order_service/close_all.rs`, `src-tauri/src/services/order_service/smart.rs` | [scalping](../bdd/scalping.feature) | 6 of 6 |
 | FR-SCL-71 | `src-tauri/src/scalping/monitor/shares.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 
 ## [The server build](server-build.md)

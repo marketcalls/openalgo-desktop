@@ -233,6 +233,37 @@ Feature: The scalping terminal
     And a size that Samco's lists show differently is sold as far as it is certain
     And the message says what may still be open, instead of reporting success
 
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_closes_what_is_held_when_it_comes_to_a_position"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_waits_for_a_close_of_the_same_position"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_leaves_a_position_to_a_stop_that_was_set_meanwhile"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_sends_nothing_for_a_position_it_cannot_read_again"
+  @FR-SCL-70
+  Scenario Outline: A position changes while Close All is at another one
+    Given the trader holds a call with a stop on it, and 65 of a put without one
+    And Close All is waiting for the broker's answer for the call
+    When <what happens> to the put
+    Then Close All <does> when it comes to it
+
+    Examples:
+      | what happens                              | does                              |
+      | a Close on its row sells all of it        | sends nothing for it              |
+      | a strategy turns it into 65 short         | buys 65 back                      |
+      | a stop is set, is hit and sells all of it | sends nothing for it              |
+      | an answer without the positions comes     | sends nothing for it and names it |
+
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_names_a_buy_that_the_position_book_does_not_show"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_does_not_take_a_resting_order_for_a_position"
+  @FR-SCL-70
+  Scenario: Close All right after a Buy on the Scalping page
+    Given a Buy of 65 of a call has just filled and the position book does not show it yet
+    And the trader holds a put
+    When the trader presses Close All on the Positions page
+    Then the put is sold
+    And the message says that the call may still be open, instead of reporting success
+    But an order that has rested at the broker for a minute is not called a position
+
   # Source: src-tauri/src/services/ui_order_service.rs
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_close_pressed_before_a_mode_switch_sends_nothing_in_either_mode"
   @FR-SCL-70 @FR-ACC-23

@@ -81,7 +81,7 @@ without a message.
   fails**, not only "Failed to close all positions", so that you do not press
   it a second time and turn the position around.
 - **Close All and F6 no longer say that everything is closed when your
-  positions could not be read.** At INDmoney, AliceBlue, mStock, 5 Paisa and
+  positions could not be read.** At INDmoney, AliceBlue, mStock, 5paisa and
   Samco, a failed read of the position book looked like an empty one. The
   scalping page now says which position was not read and that nothing was sent
   for it.
@@ -242,8 +242,13 @@ without a message.
   Close All on the Positions page and in Charts, `closeposition` over the API,
   Telegram, WhatsApp, a workflow and the Agent. A stop that fires at the same
   moment and one of these no longer sell the position twice, in Live and in
-  Sandbox. Close All then also says when a part may still be open, or when your
-  broker did not return the positions of an exchange. An order with a quantity of
+  Sandbox. Close All then also says when a part may still be open, when a
+  position from a Scalping order that has just filled is not in your broker's
+  position book yet, or when your broker did not return the positions of an
+  exchange. It closes one position after the other and reads each again first, so
+  one that you or a strategy closed in the meantime is not sold a second time. If
+  it cannot be read then, nothing is sent for it and the message names it. An
+  order with a quantity of
   its own does not ask, such as one from a chart: right after a stop has fired
   or after a Close, wait for the position to go before you send one.
 - **What a workflow holds ends when a scalping stop, a Close, F6 or a Sell of all
@@ -286,6 +291,15 @@ without a message.
   position as open, and an exit built on it could sell a second time. An intraday
   position now also ends with its day. A position the Agent closes counts the
   same way.
+- **Nubra and Motilal Oswal: a strategy's F&O position is found although the
+  broker shows another product for it.** Nubra shows NRML as CNC, and Motilal
+  Oswal shows every F&O position as NRML, also one bought as MIS. Positions names
+  the strategy, Close asks first and ends what a workflow holds, and Strategy P&L
+  has the price of the position. At Motilal Oswal, Strategy P&L now says NRML for
+  what a workflow buys as MIS, and still counts it the next day, as the broker
+  carries it. **Before you update there, close F&O positions that a workflow
+  bought as MIS on an earlier day.** Strategy P&L shows them as closed after the
+  update, so an exit that reads what is held does not sell them.
 - **Close asks first while a running strategy holds the position.** A strategy
   that runs on the Strategies page, and an OpenScript strategy that runs in
   Charts, do not know of your Close: their next stop-loss, target, square-off or
