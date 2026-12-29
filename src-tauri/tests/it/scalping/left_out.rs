@@ -17,6 +17,7 @@ use openalgo_desktop_lib::brokers::Broker;
 use openalgo_desktop_lib::scalping::service;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::strategy::dispatch::AppGateway;
+use openalgo_desktop_lib::strategy::engine::FillOpts;
 
 pub(super) const PUT: &str = "NIFTY06OCT2622000PE";
 pub(super) const NO_SOCKET: &str = "ws://127.0.0.1:1";
@@ -65,6 +66,31 @@ impl Desk {
         stop.owner = LiveOwner::of_session(&self.app.ctx);
         self.app.ctx.scalping.store.upsert_sl(&stop).unwrap();
         self.app.ctx.scalping.monitor.sync().await;
+    }
+
+    /// A strategy called EMA Cross runs in `mode` and is long 65 of the test
+    /// contract, bought as `product`.
+    pub(super) async fn a_strategy_holds(&self, mode: RunMode, product: &str) {
+        let strategies = &self.app.ctx.strategy;
+        let leg = json!({"id": 1, "symbol": OPT, "exchange": "NFO", "side": "both", "qty": 65,
+            "qty_mode": "units", "segment": "options"});
+        let settings = json!({"name": "EMA Cross", "strategy_kind": "signal", "legs": [leg],
+            "universe_tab": "stocks_fno", "underlying": "NIFTY", "underlying_exchange": "NSE_INDEX",
+            "strategy_type": "positional", "product": product});
+        let store = &strategies.store;
+        let id = store.create_strategy("trader", &settings).unwrap().0.id;
+        let live = mode == RunMode::Live;
+        store.set_live_enabled(id, "trader", live).unwrap();
+        self.app.ctx.sqlite.set_analyze_mode(!live).unwrap();
+        let strategy = store.get_strategy(id, "trader").unwrap().unwrap();
+        let first = json!(1);
+        let signal = strategies.handle_signal(&strategy, "long_entry", Some(&first), None, None);
+        let done = signal.await;
+        assert!(done.acted(), "{done:?}");
+        let (run, filled) = (done.run_id.unwrap(), FillOpts::default());
+        strategies
+            .apply_fill(run, 1, Some(100.0), true, filled)
+            .await;
     }
 
     /// The row's Close of 65: what the page is told.

@@ -6,6 +6,7 @@
 //! is there, and close it once.
 
 use super::left_out::{Desk, NO_SOCKET};
+use super::strategy_shares::{a_workflow_bought, reports, shares_in};
 use super::unsaid::numbers;
 use super::*;
 use crate::api_v1_support::session_time;
@@ -18,6 +19,9 @@ use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_reconciler::{
     Absence, AbsenceTracker, Found, Unconfirmed,
 };
+use openalgo_desktop_lib::services::running_positions::running_positions;
+use openalgo_desktop_lib::services::ui_order_service::close_position;
+use openalgo_desktop_lib::strategy::book::{BookOrder as Order, StrategyBook};
 use openalgo_desktop_lib::strategy::dispatch::AppGateway;
 use openalgo_desktop_lib::trading::runner::books::{self, Listed, OwnBook};
 use openalgo_desktop_lib::trading::runner::services::AppServices;
@@ -330,6 +334,108 @@ async fn a_stop_saved_and_removed_under_mis_is_the_positions() {
     assert_eq!(said.body["deleted"], true, "{}", said.body);
     assert_eq!(listed(&d).0, Vec::<Value>::new());
     d.app.ctx.shutdown().await;
+}
+
+// ------------------------------------------------- what the strategies hold
+
+/// What the strategies hold in Live by the strategy book: product, quantity.
+fn shares(d: &Desk) -> Vec<(String, f64)> {
+    let book = &d.app.ctx.strategy.book;
+    let (legs, _) = book.counted_legs(RunMode::Live, None).unwrap();
+    let held = legs.into_iter().filter(|leg| leg.quantity != 0.0);
+    held.map(|leg| (leg.product, leg.quantity)).collect()
+}
+
+/// The order `ID` closes the position: the stop's, or the one of Close on the
+/// Positions page. Motilal has filled it.
+async fn is_closed(d: &Desk, by_the_stop: bool) {
+    if by_the_stop {
+        d.saves_a_stop_on("NRML").await;
+        d.price(94.0).await;
+    } else {
+        let said = close_position(&d.app.ctx, OPT, "NFO", "NRML", None).await;
+        assert!(said.is_success(), "{}", said.body);
+    }
+    assert_eq!(sent(d), one_exit());
+    reports(&d.app.ctx.strategy.book, ID, "SELL", 65);
+}
+
+/// A workflow bought 65 as MIS: it has the NRML position of the page, and
+/// whoever closes that ends the workflow's share, which would sell it a second
+/// time.
+#[tokio::test]
+async fn a_close_ends_what_a_workflow_bought_as_mis() {
+    for by_the_stop in [true, false] {
+        let d = at_motilal().await;
+        let book = &d.app.ctx.strategy.book;
+        a_workflow_bought(book, (OPT, "MIS"), 65);
+        assert_eq!(shares(&d), [("NRML".to_string(), 65.0)]);
+        is_closed(&d, by_the_stop).await;
+        shares_in(book, RunMode::Live, &[]).await;
+        d.app.ctx.shutdown().await;
+    }
+}
+
+/// Motilal carries the position to the next day, and the workflow holds it
+/// then too: its exit runs while something is open.
+#[tokio::test]
+async fn what_a_workflow_bought_as_mis_is_held_the_next_day() {
+    let d = at_motilal().await;
+    a_workflow_bought(&d.app.ctx.strategy.book, (OPT, "MIS"), 65);
+    d.app.clock.advance(chrono::Duration::days(1));
+    assert_eq!(shares(&d), [("NRML".to_string(), 65.0)]);
+    d.app.ctx.shutdown().await;
+}
+
+/// The app was updated during the day: the version before kept the share under
+/// MIS. A close ends it, and the workflow's own exit does, without leaving a
+/// short position that nobody has.
+#[tokio::test]
+async fn a_share_from_before_the_update_ends_with_its_position() {
+    for by_a_close in [true, false] {
+        let d = at_motilal().await;
+        let ctx = &d.app.ctx;
+        let before = StrategyBook::new(ctx.sqlite.clone(), d.app.clock.clone(), (3, 0));
+        a_workflow_bought(&before, (OPT, "MIS"), 65);
+        assert_eq!(shares(&d), [("MIS".to_string(), 65.0)]);
+        let book = &ctx.strategy.book;
+        if by_a_close {
+            is_closed(&d, false).await;
+        } else {
+            let exit = Order {
+                orderid: "W2",
+                mode: RunMode::Live,
+                user_id: "trader",
+                strategy: "RSI",
+                symbol: OPT,
+                exchange: "NFO",
+                product: "MIS",
+            };
+            book.record_order(&exit).unwrap();
+            reports(book, "W2", "SELL", 65);
+        }
+        shares_in(book, RunMode::Live, &[]).await;
+        d.app.ctx.shutdown().await;
+    }
+}
+
+/// Before a Close the page asks what the running strategies hold: one that
+/// bought as MIS is named for the NRML position, and the page is told on which
+/// exchanges a close of MIS is a close of that. The sandbox has both products.
+#[tokio::test]
+async fn a_running_strategy_is_named_for_the_one_position() {
+    let all = json!(["NFO", "BFO", "MCX", "CDS"]);
+    for (mode, product, nrml_only) in [
+        (RunMode::Live, "NRML", all),
+        (RunMode::Sandbox, "MIS", json!([])),
+    ] {
+        let d = at_motilal().await;
+        d.a_strategy_holds(mode, "MIS").await;
+        let answer = running_positions(&d.app.ctx, mode).await.body;
+        assert_eq!(answer["held"][0]["product"], product, "{answer}");
+        assert_eq!(answer["nrml_only"], nrml_only, "{answer}");
+        d.app.ctx.shutdown().await;
+    }
 }
 
 // ------------------------------- the last check before an order is released

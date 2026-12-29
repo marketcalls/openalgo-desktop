@@ -5,6 +5,7 @@
 //! intraday position of the same contract stays another one.
 
 use super::left_out::Desk;
+use super::strategy_shares::{a_workflow_bought, reports, shares_in};
 use super::unsaid::{at_nubra, nubra, nubra_order, order_book, ref_id, NUBRA_AT, NUBRA_ORDERS};
 use super::*;
 use crate::api_v1_support::session_time;
@@ -12,6 +13,7 @@ use openalgo_desktop_lib::scalping::service;
 use openalgo_desktop_lib::services::account_service;
 use openalgo_desktop_lib::services::order_reconciler::{Absence, AbsenceTracker, Unconfirmed};
 use openalgo_desktop_lib::services::order_service::{place_smart_order, Route};
+use openalgo_desktop_lib::services::running_positions::running_positions;
 use openalgo_desktop_lib::services::ui_order_service::close_position;
 use openalgo_desktop_lib::strategy::dispatch::AppGateway;
 
@@ -170,6 +172,45 @@ async fn an_intraday_position_is_not_the_carried_one() {
         let said = service::close_leg(&d.app.ctx, row.as_object().unwrap()).await;
         assert!(!said.is_success(), "{}", said.body);
         assert_eq!(sent(&d), NOTHING, "a Close of {product}, {shown} shown");
+        d.app.ctx.shutdown().await;
+    }
+}
+
+// ------------------------------------------------- what the strategies hold
+
+/// A workflow bought it as NRML, and the row of the Positions page says CNC.
+/// The Close of that row ends the workflow's share, which would sell it a
+/// second time. A share in an intraday position of the contract stays.
+#[tokio::test]
+async fn a_close_of_the_cnc_row_ends_what_a_workflow_bought_as_nrml() {
+    for (product, left) in [("NRML", vec![]), ("MIS", vec![("RSI", 65.0)])] {
+        let d = at_nubra_with(CARRIED).await;
+        let book = &d.app.ctx.strategy.book;
+        a_workflow_bought(book, (OPT, product), 65);
+        let said = closes(&d, false).await;
+        assert_eq!(said["status"], "success", "{said}");
+        assert_eq!(sent(&d), one_exit());
+        reports(book, said["orderid"].as_str().unwrap(), "SELL", 65);
+        shares_in(book, RunMode::Live, &left).await;
+        d.app.ctx.shutdown().await;
+    }
+}
+
+/// Before a Close the page asks what the running strategies hold. It is told
+/// NRML for the carried position, which the page finds in the CNC row
+/// (`positionProduct`), and MIS for the other one.
+#[tokio::test]
+async fn a_running_strategy_is_named_by_its_own_position() {
+    for product in ["NRML", "MIS"] {
+        let d = at_nubra_with(CARRIED).await;
+        d.a_strategy_holds(RunMode::Live, product).await;
+        let answer = running_positions(&d.app.ctx, RunMode::Live).await.body;
+        let held = &answer["held"][0];
+        assert_eq!(
+            (&held["product"], &held["quantity"]),
+            (&json!(product), &json!(65))
+        );
+        assert_eq!(answer["nrml_only"], json!([]), "{answer}");
         d.app.ctx.shutdown().await;
     }
 }

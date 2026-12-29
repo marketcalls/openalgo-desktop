@@ -794,6 +794,21 @@ describe('contracts', () => {
     expect(contractKey(own, 'sandbox')).not.toBe(contractKey(position, 'sandbox'))
   })
 
+  it('matches a carried derivative whichever word the broker has for it', () => {
+    const contract = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+    const row = { ...SBIN, ...contract, product: 'CNC' as const, quantity: 130 }
+    const shares = ['NRML', 'MIS', 'CNC'].map((product) =>
+      rowsOf([row], [leg('EMA Cross', 130, { ...contract, product })]).map(({ holder }) => holder)
+    )
+    expect(shares).toEqual([[EMA], [MANUAL], [EMA]])
+    const own = leg('EMA Cross', 130, { ...contract, product: 'NRML' })
+    expect(contractKey(own, 'sandbox')).not.toBe(contractKey(row, 'sandbox'))
+    const owned = { ...SBIN, product: 'CNC' as const }
+    expect(rowsOf([owned], [leg('EMA Cross', 150, { product: 'NRML' })])).toMatchObject([
+      { holder: MANUAL },
+    ])
+  })
+
   it('leaves out a contract whose quantity changed since its strategies were read', () => {
     const other = { ...SBIN, symbol: 'INFY' }
     const quantities = contractQuantities([SBIN, other], 'live')
@@ -858,6 +873,16 @@ describe('isShared', () => {
     const now = { ...SBIN, quantity: 170 }
     expect(isShared(now, read(150, [leg('EMA Cross', 100)]))).toBe(true)
     expect(isShared(now, read(150, [leg('EMA Cross', 150)]))).toBe(false)
+  })
+
+  it('is so for a carried derivative whichever word the broker has for it', () => {
+    const contract = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+    const row = { ...SBIN, ...contract, product: 'CNC' as const, quantity: 130 }
+    const own = ['EMA Cross', 'RSI Dip'].map((name) =>
+      leg(name, 65, { ...contract, product: 'NRML' })
+    )
+    const quantities = contractQuantities([row], 'live')
+    expect(isShared(row, { mode: 'live', legs: own, undecided: [], quantities })).toBe(true)
   })
 
   it('is not so for a contract that was not there when they were read', () => {
