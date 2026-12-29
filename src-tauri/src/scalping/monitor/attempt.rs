@@ -850,7 +850,18 @@ mod tests {
             a
         };
         assert_eq!(left(&unknown(record(0, sold(Filled, 65))), 130), 65);
-        assert_eq!(left(&unknown(record(0, sold(Working, 0))), 130), 0);
+        // Not seen to fill yet: the book may show it, and then 65 stay open.
+        assert_eq!(left(&unknown(record(0, sold(Working, 0))), 130), 65);
+        let on_its_way = record(195, sold(Working, 0));
+        assert_eq!(left(&on_its_way, 195), 0, "it sells the rest");
+        assert_eq!(left(&on_its_way, 130), 65, "the book shows it already");
+        // Sold and bought again: the book can be from before both or after.
+        for state in [Working, Filled] {
+            let filled = if state == Filled { 65 } else { 0 };
+            let bought = order(SentBy::Entry, 65, 0, Working);
+            let both = [sold(state, filled), vec![bought]].concat();
+            assert_eq!(left(&record(130, both), 130), 65, "{state:?}");
+        }
     }
 
     /// No position is shown, and what was held before the page's orders is not
@@ -872,6 +883,10 @@ mod tests {
         let sold = |by| order(by, -65, 65, Filled);
         assert!(!unknown(vec![bought(), sold(SentBy::Entry)]).may_have_opened(at(1)));
         assert!(!unknown(vec![sold(SentBy::Close)]).may_have_opened(at(1)));
+        // One that may still fill counts for as long as it is open.
+        let open = order(SentBy::Entry, 65, 0, Working);
+        assert!(unknown(vec![open.clone()]).may_have_opened(at(300)));
+        assert!(!record(0, vec![open]).may_have_opened(at(1)));
         assert!(!record(0, vec![bought()]).may_have_opened(at(1)));
     }
 

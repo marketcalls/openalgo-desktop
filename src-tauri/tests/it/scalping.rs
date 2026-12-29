@@ -63,6 +63,7 @@ mod true_words;
 mod unannounced;
 mod unfinished;
 mod unsaid;
+mod unseen_fills;
 mod watched;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
