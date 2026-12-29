@@ -58,13 +58,14 @@ pub mod wisdom;
 pub mod zebu;
 pub mod zerodha;
 
+pub use credentials::{AuthResponse, BrokerCredentials, RatePlan};
+
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
 use common::mapping::{position_product, same_product, Exchange, OrderStatus, PriceType, Product};
 use common::position_read::Held;
 use common::streaming::{BrokerFeed, OrderFeed};
 use common::symbols::SymbolResolver;
-pub use credentials::{AuthResponse, BrokerCredentials};
 use std::collections::HashMap;
 use std::sync::Arc;
 use types::*;
@@ -340,11 +341,20 @@ pub trait Broker: Send + Sync {
         Ok(result)
     }
 
+    /// The product under which this broker's books show an order that was
+    /// sent as `product`. Another one where the broker has one product for
+    /// several of OpenAlgo's: what reads the books for an order or a position
+    /// has to look under that one.
+    fn book_product(&self, _exchange: Exchange, product: Product) -> Product {
+        product
+    }
+
     /// The position `get_open_position` answers for, as a lock key: a smart
     /// order or a close holds it from reading the position until its order
     /// is placed, so two that name one position differently must share it.
     fn position_key(&self, symbol: &str, exchange: Exchange, product: Product) -> String {
-        let product = position_product(exchange.as_str(), product.as_str());
+        let shown = self.book_product(exchange, product);
+        let product = position_product(exchange.as_str(), shown.as_str());
         format!("{}:{}:{}", exchange, symbol, product)
     }
 
@@ -821,15 +831,6 @@ pub trait Broker: Send + Sync {
     ) -> common::streaming::OrderUpdate {
         update
     }
-}
-
-/// One API plan of a broker (`Broker::rate_plans`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RatePlan {
-    pub id: &'static str,
-    pub label: &'static str,
-    /// The limits it allows, for the trader.
-    pub hint: &'static str,
 }
 
 /// The adapters compiled into this build, sharing one symbol master.

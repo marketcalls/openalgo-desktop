@@ -160,8 +160,8 @@ impl RiskMonitor {
             let key = leg.key();
             let (what, next) = if stop {
                 (
-                    "Scalping stop for",
-                    "No further exit is sent for it automatically. Check the position and the order book at the broker, then remove and set the stop again.",
+                    "Scalping stop or target for",
+                    "No further exit is sent for it automatically. Check the position and the order book at the broker, then remove what is set on it here and set it again.",
                 )
             } else {
                 // No stop holds them, and none is there to remove.

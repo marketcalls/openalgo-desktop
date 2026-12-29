@@ -10,7 +10,7 @@
 use super::core::{
     analyze_mode, analyzer_logged, broker_handle, float, round2, s, BrokerHandle, Reply, UNEXPECTED,
 };
-use crate::brokers::common::mapping::same_product;
+use crate::brokers::common::mapping::position_product;
 use crate::brokers::common::order_poll;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade, Traded};
@@ -537,6 +537,14 @@ fn prices_reply(price: Value, trigger_price: Value) -> Reply {
     }}))
 }
 
+/// Whether a row that shows `shown` is the position of `product`: that is its
+/// word, as OpenAlgo web compares it, or its broker's word for that product
+/// (Nubra shows an NRML position as CNC). A question for CNC is never answered
+/// with the size of an NRML row.
+fn answers_for(exchange: &str, shown: &str, product: &str) -> bool {
+    shown == product || position_product(exchange, shown) == product
+}
+
 /// `openposition`.
 pub async fn open_position(ctx: &AppState, req: &Value) -> Reply {
     let (symbol, exchange, product) = (s(req, "symbol"), s(req, "exchange"), s(req, "product"));
@@ -585,7 +593,7 @@ pub async fn open_position(ctx: &AppState, req: &Value) -> Reply {
                 .find(|p| {
                     p.symbol == symbol
                         && p.exchange == exchange
-                        && same_product(&exchange, &p.product, &product)
+                        && answers_for(&exchange, &p.product, &product)
                 })
                 .map(|p| p.quantity)
                 .unwrap_or(0);

@@ -153,7 +153,7 @@ async fn a_rest_the_stop_protects_again_is_told() {
     m.save_stop().await;
     m.presses("SELL", 130, Some("E1")).await;
     m.dark_for(40).await;
-    let said = m.heard(0, &[OPT, "E1", "No Close and no stop"]);
+    let said = m.heard(0, &[OPT, "E1", "No Close, no stop and no target"]);
     assert_eq!(said, 1, "{:?}", m.alerts.lock());
     m.presses("BUY", 130, Some("E2")).await;
     *m.gw.net.lock() = 260;

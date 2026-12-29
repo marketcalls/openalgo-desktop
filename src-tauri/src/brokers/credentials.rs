@@ -1,6 +1,15 @@
-//! What a sign-in takes and gives. The `Debug` of both is redacted.
+//! What a sign-in takes and gives, and a broker's API plans.
 
-/// Broker credentials for authentication.
+/// One API plan of a broker (`Broker::rate_plans`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RatePlan {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// The limits it allows, for the trader.
+    pub hint: &'static str,
+}
+
+/// Broker credentials for authentication. `Debug` is redacted.
 #[derive(Clone, Default, serde::Deserialize)]
 pub struct BrokerCredentials {
     pub api_key: String,

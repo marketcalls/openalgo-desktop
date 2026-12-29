@@ -17,6 +17,7 @@ import { KeyValueList } from '@/components/ui/key-value-list'
 import { Label } from '@/components/ui/label'
 import type { SLState, StopToSave } from '@/hooks/useTrailingSL'
 import { priceDecimals } from '@/lib/scalpingPrice'
+import { isStopPrice } from '@/lib/scalpingRows'
 import { cn } from '@/lib/utils'
 import type { ScalpingAction, ScalpingProduct, SelectedLeg } from '@/types/scalping'
 
@@ -84,11 +85,14 @@ export function SetSLDialog({
   // fields were last seeded from, so the dialog never paints one frame of the
   // previous leg's values the way an effect would.
   const settings = settingsOf(existing)
+  // Desktop: with only a target OpenAlgo keeps a stop no price reaches. That is
+  // no stop-loss to show: the field stays empty.
+  const noStop = existing && !isStopPrice(existing.initialSl) ? existing.initialSl : null
   const [seededFrom, setSeededFrom] = useState({ open: false, settings })
   if (open !== seededFrom.open || settings !== seededFrom.settings) {
     setSeededFrom({ open, settings })
     if (open) {
-      setStoploss(existing ? String(existing.initialSl) : '')
+      setStoploss(existing && noStop === null ? String(existing.initialSl) : '')
       setTrailingEnabled(existing ? existing.trailingEnabled : false)
       setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
       setTargetPrice(existing?.target ? String(existing.target) : '')
@@ -134,23 +138,26 @@ export function SetSLDialog({
   const step = Number(trailingStep)
   const stop: StopSettings = {
     side,
-    initialSl: slNum,
+    initialSl: stoploss === '' && noStop !== null ? noStop : slNum,
     trailingEnabled,
     trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
   }
   const isSameStop = existing !== undefined && stopOf(stop) === stopOf(existing)
+  // Only the target of a position without a stop-loss is changed.
+  const isTargetAlone = stoploss === '' && noStop !== null && isSameStop && tgtNum > 0
   const trailedTo =
     existing?.side === side && existing.currentSl !== existing.initialSl
       ? existing.currentSl.toFixed(decimals)
       : null
-  const goesBack = trailedTo !== null && !isSameStop && slNum === existing?.initialSl
+  const goesBack =
+    trailedTo !== null && !isSameStop && noStop === null && slNum === existing?.initialSl
 
   // Desktop: an entry of 0 would start trailing a long at once.
   const entry = [entryPrice, ltp, existing?.entry].find((price) => price != null && price > 0)
 
   const handleSave = async () => {
     if (!leg || entry === undefined) return
-    if (!Number.isFinite(slNum) || slNum <= 0) return
+    if (!isTargetAlone && (!Number.isFinite(slNum) || slNum <= 0)) return
     if (quantity <= 0) return
     // Block wrong-side stop/target (immediate exit) and an inert trailing config.
     if (directionError || targetError || trailingError) return
@@ -232,6 +239,9 @@ export function SetSLDialog({
               className={cn(FIGURE_INPUT, fieldError(directionError))}
             />
             {directionError && <p className="text-xs leading-4 text-loss">{directionError}</p>}
+            {noStop !== null && trailedTo === null && stoploss === '' && (
+              <p className="text-xs leading-4 text-text-2">Only a target is set, no stop-loss.</p>
+            )}
             {trailedTo !== null && isSameStop && (
               <p className="text-xs leading-4 text-text-2">
                 It has trailed to {trailedTo} and stays there when you change only the target.
@@ -320,7 +330,7 @@ export function SetSLDialog({
               saving ||
               quantity <= 0 ||
               entry === undefined ||
-              !stoploss ||
+              (!stoploss && !isTargetAlone) ||
               !!directionError ||
               !!targetError ||
               !!trailingError

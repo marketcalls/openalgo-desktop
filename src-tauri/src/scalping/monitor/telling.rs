@@ -6,7 +6,8 @@
 use super::blind::what_to_check;
 use super::closing::ANSWER_WAIT_MS;
 use super::exits::protected_side;
-use super::rest::{without_a_book, Rest, TRIED_AGAIN};
+use super::guard::{subject_of, Guard};
+use super::rest::{without_a_book, Rest};
 use super::{child_key, ChildState, ExitAttempt, ExitChild, Gen, Inner, LegExit, LegPosition};
 use super::{MonitorAlert, RiskMonitor, SentBy};
 use crate::brokers::setup_guide::display_name;
@@ -14,6 +15,7 @@ use crate::events::StopNotice;
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use chrono::{DateTime, Utc};
+use std::sync::Arc;
 
 /// How long an exit order may be without an answer, or without a fill while
 /// the price stays beyond the stop, before the trader is told.
@@ -101,14 +103,20 @@ pub(super) fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice 
 
 /// What a message about an order of `by` begins with.
 pub(super) fn subject(key: &str, by: SentBy) -> String {
-    let leg = notice(key, String::new(), true);
-    format!("{} {} {}", begins(by), leg.symbol, leg.exchange)
+    on_leg(begins(by), key)
 }
 
-/// Whose order a message is about, before the contract's name.
+/// `what` about the contract of the leg `key`.
+pub(super) fn on_leg(what: &str, key: &str) -> String {
+    let leg = notice(key, String::new(), true);
+    format!("{} {} {}", what, leg.symbol, leg.exchange)
+}
+
+/// Whose order a message is about, before the contract's name. An exit is that
+/// of a stop or of a target (`Inner::subject`).
 pub(super) fn begins(by: SentBy) -> &'static str {
     match by {
-        SentBy::Stop => "Scalping stop for",
+        SentBy::Stop => "Scalping exit for",
         SentBy::Close => "Your scalping Close of",
         SentBy::Entry => "Your scalping order for",
     }
@@ -143,7 +151,7 @@ pub(super) fn named<'a>(orders: impl Iterator<Item = &'a ExitChild>) -> String {
 pub(super) fn order_words(c: &ExitChild) -> String {
     match (c.order_id.as_deref(), c.by) {
         (Some(id), _) => format!("order {}", id),
-        (None, SentBy::Stop) => format!("the stop's exit of {}", c.qty),
+        (None, SentBy::Stop) => format!("the exit of {}", c.qty),
         (None, SentBy::Close) => format!("your Close of {}", c.qty),
         (None, SentBy::Entry) => format!("your {} of {}", c.action, c.qty),
     }
@@ -222,15 +230,16 @@ impl Inner {
             SentBy::Entry => "your order",
             SentBy::Stop => "its exit",
         };
+        let level = self.level_reached(key, sl);
         let message = if self.is_blind(&sl.mode) {
             format!(
-                "{}: the price is beyond the stop, but the order book cannot be read, so OpenAlgo does not know whether {} has filled: {} for {}. No second order is sent while it may still fill. {}",
-                subject(key, SentBy::Stop), what, named(resting()), open, what_to_check(key)
+                "{}: the price is beyond {}, but the order book cannot be read, so OpenAlgo does not know whether {} has filled: {} for {}. No second order is sent while it may still fill. {}",
+                subject_of(key, sl), level, what, named(resting()), open, what_to_check(key)
             )
         } else {
             format!(
-                "{}: the price is beyond the stop and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel {} there, the exit is {}.",
-                subject(key, SentBy::Stop), what, named(resting()), open, them, TRIED_AGAIN
+                "{}: the price is beyond {} and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel {} there, the exit is {}.",
+                subject_of(key, sl), level, what, named(resting()), open, them, Guard::of(sl).tried_again()
             )
         };
         let side = protected_side(sl);
@@ -275,14 +284,12 @@ impl Inner {
         let was = self.side_beside(key, c);
         let rest = self.rest(key, was, now);
         let what = if !takes {
-            let levels = if c.levels.is_some() {
-                ", and its predefined stop-loss is not set until it is found"
-            } else {
-                ""
-            };
+            let levels = c.levels.map_or(String::new(), |l| {
+                format!(", and its {} not set until it is found", l.words().0)
+            });
             format!("It may have filled{}.{}", levels, rest.says())
         } else if rest.is_nothing() && !rest.is_turned() {
-            "It may have closed the position or a part of it, so no Close and no stop sends anything beside it.".to_string()
+            "It may have closed the position or a part of it, so no Close, no stop and no target sends anything beside it.".to_string()
         } else if rest.is_a_part() {
             format!(
                 "It may have closed {} of the position, so that part is not sent again.{}",
@@ -336,7 +343,7 @@ impl Inner {
         }
         let message = format!(
             "{}: no answer from {} yet for {} {} of this exit. Check the order book. Wait for the next message before you close anything yourself.",
-            subject(key, first.by), taker(key), n, if n == 1 { "order" } else { "orders" }
+            self.subject(key, first.by), taker(key), n, if n == 1 { "order" } else { "orders" }
         );
         // Which orders it is about, for the word at their end.
         let each = orders.iter().map(|(i, _)| child_key(key, &a.id, *i));
@@ -367,21 +374,18 @@ impl Inner {
     /// could not be sent: `what` happened. `seen`: the position book has just
     /// shown the position.
     pub(super) fn not_closed(&self, key: &str, by: SentBy, what: &str, seen: bool) -> String {
-        let has_stop = self.states.contains_key(key);
-        let next = match by {
-            SentBy::Close => "Press Close again if you want to be out.".to_string(),
-            _ if !has_stop => {
-                "It has no stop any more: close it yourself if you want to be out.".to_string()
-            }
-            _ => {
+        let next = match (by, self.guard(key)) {
+            (SentBy::Close, _) => "Press Close again if you want to be out.".to_string(),
+            (_, None) => "No stop and no target is set for it any more: close it yourself if you want to be out.".to_string(),
+            (_, Some(guard)) => {
                 let there = if key.starts_with(MODE_LIVE) {
                     "in your broker's app"
                 } else {
                     "yourself"
                 };
                 format!(
-                    "The exit is {}. If you close the position {}, remove the stop here first.",
-                    TRIED_AGAIN, there
+                    "The exit is {}. If you close the position {}, remove the {} here first.",
+                    guard.tried_again(), there, guard.noun()
                 )
             }
         };
@@ -390,7 +394,8 @@ impl Inner {
         } else {
             "Check whether the position is still open."
         };
-        format!("{}: {}. {} {}", subject(key, by), quoted(what), open, next)
+        let subject = self.subject(key, by);
+        format!("{}: {}. {} {}", subject, quoted(what), open, next)
     }
 
     /// The order the stop of a leg waits for (`RiskMonitor::waits_for`).
@@ -421,9 +426,9 @@ impl Inner {
         Some(alert.leaves(side, rest))
     }
 
-    /// The stop of a leg was reached beside its `order`, which nobody has
-    /// confirmed and which may have closed the position on the side it `was`;
-    /// that stands like `rest`.
+    /// The stop or the target of a leg was reached beside its `order`, which
+    /// nobody has confirmed and which may have closed the position on the side
+    /// it `was`; that stands like `rest`.
     pub(super) fn reached_beside(
         &self,
         key: &str,
@@ -431,9 +436,12 @@ impl Inner {
         (was, order): (i64, &str),
         rest: &Rest,
     ) -> String {
+        let stop = self.states.get(key);
+        let level = stop.map_or("its level", |l| self.level_reached(key, &l.sl));
         format!(
-            "{}: the stop was reached, but {} has not confirmed {}, so that quantity is not sent again.{} {}",
-            subject(key, SentBy::Stop),
+            "{}: {} was reached, but {} has not confirmed {}, so that quantity is not sent again.{} {}",
+            self.subject(key, SentBy::Stop),
+            level,
             taker(key),
             order,
             rest.says(),
@@ -469,9 +477,9 @@ pub(super) fn more_may_be_open(leg: &ExitLeg) -> String {
 
 /// More is held than the exit orders under way, or just filled, were for:
 /// that part waits until they have ended and the position book has caught up,
-/// which the trader cannot see.
+/// which the trader cannot see. `sl`: the stop, or the target, that was hit.
 pub(super) fn waiting_part(
-    key: &str,
+    (key, sl): (&str, &SlState),
     a: &ExitAttempt,
     waiting: i64,
     (held, now): (LegPosition, DateTime<Utc>),
@@ -488,11 +496,13 @@ pub(super) fn waiting_part(
         0
     };
     let ended = a.settled_at.filter(|_| a.ended());
+    let guard = Guard::of(sl);
     let what = if added > 0 {
         format!(
-            "the position is now {}, {} more than its exit is for. The stop closes the added {}",
+            "the position is now {}, {} more than its exit is for. The {} closes the added {}",
             held.amount(),
             added,
+            guard.noun(),
             added
         )
     } else if ended.is_some_and(|t| (now - t).num_milliseconds() >= LATE_MS) {
@@ -500,18 +510,22 @@ pub(super) fn waiting_part(
             "its exit has filled, but the position book still shows {}. {}",
             held.amount(),
             if is_known {
-                "If you added to the position, the stop closes that part"
+                format!(
+                    "If you added to the position, the {} closes that part",
+                    guard.noun()
+                )
             } else {
-                "If that is still open, the stop closes it"
+                format!("If that is still open, the {} closes it", guard.noun())
             }
         )
     } else {
         return None;
     };
     let message = format!(
-        "{}: {} about half a minute after that exit has ended, if the price is still beyond the stop.",
-        subject(key, SentBy::Stop),
-        what
+        "{}: {} about half a minute after that exit has ended, if the price is still beyond {}.",
+        subject_of(key, sl),
+        what,
+        guard.either()
     );
     Some(Alert::new(key, format!("added {}", a.id), message))
 }
@@ -561,17 +575,12 @@ impl RiskMonitor {
     /// The position of a leg is closed. Said when the trader was alerted
     /// about it since the start (`alerted`); an alert from before it, which
     /// the Health page still lists, ends without a word.
-    pub(super) fn tell_closed(&self, key: &str, had_stop: bool, alerted: bool) {
-        let what = if had_stop {
-            "Scalping stop for"
-        } else {
-            "Scalping position in"
-        };
+    pub(super) fn tell_closed(&self, key: &str, alerted: bool) {
         let mut over = notice(key, String::new(), false);
         if alerted {
             over.text = format!(
-                "{} {} {}: the position is closed. Nothing more is sent for it.",
-                what, over.symbol, over.exchange
+                "{}: the position is closed. Nothing more is sent for it.",
+                on_leg("Scalping position in", key)
             );
         }
         self.tell(over);
@@ -599,9 +608,12 @@ impl RiskMonitor {
     /// What the trader was told of an order of `by` is over: `how`, in whole
     /// sentences.
     pub(super) fn tell_over(&self, key: &str, by: SentBy, how: &str) {
-        self.inner.lock().troubled.remove(key);
-        let text = format!("{}: {}", subject(key, by), how);
-        self.tell(notice(key, text, false));
+        let subject = {
+            let mut inner = self.inner.lock();
+            inner.troubled.remove(key);
+            inner.subject(key, by)
+        };
+        self.tell(notice(key, format!("{}: {}", subject, how), false));
     }
 
     /// An exit did not get through: told once per `cause`, and at most
@@ -636,14 +648,14 @@ impl RiskMonitor {
         self.tell_cause(key, cause, message);
     }
 
-    /// The stop was hit and the position book could not be read: whether
-    /// the position is still open is not known.
-    pub(super) fn tell_book_unread(&self, key: &str, why: &str) {
+    /// The stop or the target `sl` was hit and the position book could not be
+    /// read: whether the position is still open is not known.
+    pub(super) fn tell_book_unread(&self, key: &str, sl: &SlState, why: &str) {
         let message = format!(
             "{}: the position book could not be read, so no exit was sent: {}. The position may still be open. The exit is {}. Check the position yourself.",
-            subject(key, SentBy::Stop),
+            subject_of(key, sl),
             quoted(why),
-            TRIED_AGAIN
+            Guard::of(sl).tried_again()
         );
         self.tell_cause(key, why, message);
     }
@@ -665,16 +677,22 @@ impl RiskMonitor {
         self.inner.lock().waits_for(key, now)
     }
 
-    /// Tell the trader of orders the broker has not answered for a while, not
-    /// when the same order was told of already, and of what is left of a
-    /// position when that has changed since they were told. Asked for every
-    /// second and after each pass, so also while the order book cannot be read.
-    pub(super) fn tell_unanswered(&self) {
+    /// The look at every second: who is signed in first, while an order is
+    /// open, as what is said of a position depends on it.
+    pub(super) async fn look_at_unanswered(self: Arc<Self>) {
         let is_open = |e: &LegExit| !e.attempt.ended();
         let any_open = self.inner.lock().attempts.values().any(is_open);
         if any_open {
-            self.ask_who();
+            self.ask_who().await;
         }
+        self.tell_unanswered();
+    }
+
+    /// Tell the trader of orders the broker has not answered for a while, not
+    /// when the same order was told of already, and of what is left of a
+    /// position when that has changed since they were told. Done every second
+    /// and after each pass, so also while the order book cannot be read.
+    pub(super) fn tell_unanswered(&self) {
         let now = self.clock.now();
         let late = self.inner.lock().unanswered(now);
         self.raise(late);
@@ -768,12 +786,12 @@ impl RiskMonitor {
         let (_, order) = each.find(|(i, c)| !c.terminal() && held(*i, c))?;
         let message = match order.order_id.as_deref().filter(|_| order.change_refused) {
             Some(id) => format!(
-                "{}: this stop does not send an exit until order {} is settled. The broker refused a cancel or a change of that order, and it may still close the position. Check it at your broker. If it has ended, mark it as not placed on the Health page. Until then, watch this position yourself.",
-                subject(key, SentBy::Stop), id
+                "{}: no exit is sent for this position until order {} is settled. The broker refused a cancel or a change of that order, and it may still close the position. Check it at your broker. If it has ended, mark it as not placed on the Health page. Until then, watch this position yourself.",
+                subject_of(key, sl), id
             ),
             None => format!(
-                "{}: this stop does not send an exit until an earlier order is settled. There was no clear answer to an order of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
-                subject(key, SentBy::Stop), order.qty
+                "{}: no exit is sent for this position until an earlier order is settled. There was no clear answer to an order of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
+                subject_of(key, sl), order.qty
             ),
         };
         let side = protected_side(sl);
@@ -798,9 +816,8 @@ impl RiskMonitor {
     }
 
     /// The same of the stop `gen`, which has just read the position book to
-    /// decide its exit.
+    /// decide its exit, and noted who is signed in (`exit_blocked`).
     pub(super) fn tell_reached(&self, key: &str, gen: Gen, sl: &SlState) {
-        self.ask_who();
         let now = self.clock.now();
         let alerts = {
             let inner = self.inner.lock();

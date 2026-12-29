@@ -16,7 +16,6 @@ use super::{
     Due, ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
     POSITION_REREADS, POSITION_REREAD_MS,
 };
-use crate::brokers::common::mapping::position_product;
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{
     mode_word, repeat_refusal, way_out, ORDERS_UNREAD, REMOVE_IT_FIRST,
@@ -255,8 +254,8 @@ fn refused<T>(status: u16, why: impl Into<String>) -> Result<T, NotClosed> {
 
 impl RiskMonitor {
     /// The leg an exit from the page is for, by the one word for its product:
-    /// a page may name it as the broker does. A Live one goes through the
-    /// session signed in now.
+    /// a page may name it as the broker does, or as the order was sent. A Live
+    /// one goes through the session signed in now.
     pub fn exit_leg(&self, mode: &str, symbol: &str, exchange: &str, product: &str) -> ExitLeg {
         let live = mode == MODE_LIVE;
         let owner = live.then(|| LiveOwner::active(self.gateway.as_ref()));
@@ -264,7 +263,7 @@ impl RiskMonitor {
         ExitLeg {
             symbol: symbol.to_string(),
             exchange: exchange.to_string(),
-            product: position_product(exchange, product).to_string(),
+            product: self.leg_product(mode, exchange, product),
             mode: mode.to_string(),
             owner,
         }
@@ -377,10 +376,12 @@ impl RiskMonitor {
             None => {}
             Some(h) if h.by == SentBy::Stop && !h.sending => {}
             Some(h) if h.by == SentBy::Stop => {
+                let stop = inner.states.get(&key);
+                let level = stop.map_or("its level", |l| inner.level_reached(&key, &l.sl));
                 return refused(409, format!(
-                    "The stop for {} was hit and its exit is being sent now. Nothing was sent for this Close.",
-                    leg.symbol
-                ))
+                    "{} for {} was hit and its exit is being sent now. Nothing was sent for this Close.",
+                    sentence(level), leg.symbol
+                ));
             }
             Some(_) => return refused(409, CLOSE_UNDER_WAY),
         }
@@ -609,7 +610,7 @@ pub(super) fn held(
 /// cannot be read back.
 pub(super) fn unreadable_orders(leg: &ExitLeg) -> String {
     format!(
-        "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop and set it again.",
+        "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop or its target and set it again.",
         leg.symbol
     )
 }

@@ -14,6 +14,7 @@
 //! order of the record is open the position can still turn, and back again, so
 //! the levels of all of them are kept until the last one has ended.
 
+use super::guard::{Guard, NO_STOP_ABOVE};
 use super::rest::Rest;
 use super::telling::{notice, order_words, subject, Alert};
 use super::{
@@ -29,9 +30,6 @@ use std::time::Duration;
 const PROOF_MS: i64 = 10_000;
 /// Longest wait for a price.
 const PRICE_WAIT: Duration = Duration::from_secs(1);
-/// The stop of a short that has a target alone, as the page has always put
-/// it: no price reaches it (JavaScript's largest whole number).
-const NO_STOP_ABOVE: f64 = 9_007_199_254_740_991.0;
 
 /// A distance from the price, in points or in percent of it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -76,6 +74,16 @@ impl Levels {
             price,
             seen: None,
             decided: false,
+        }
+    }
+
+    /// What they are, with the verb, and the word for them in the next
+    /// sentence.
+    pub(super) fn words(&self) -> (&'static str, &'static str) {
+        match Guard::with(self.sl.is_some(), self.target.is_some()) {
+            Some(Guard::Target) => ("predefined target is", "it"),
+            Some(Guard::Both) => ("predefined stop-loss and target are", "them"),
+            Some(Guard::Stop) | None => ("predefined stop-loss is", "it"),
         }
     }
 }
@@ -269,8 +277,17 @@ impl RiskMonitor {
                     let stop = row
                         .current_sl
                         .filter(|_| order.levels.is_some_and(|l| l.sl.is_some()));
+                    let has_target = order.levels.is_some_and(|l| l.target.is_some());
                     let how = match stop {
-                        Some(level) => format!("its predefined stop-loss is set at {}", level),
+                        Some(level) => format!(
+                            "its predefined stop-loss is set at {}{}",
+                            level,
+                            if has_target {
+                                ", and its target too"
+                            } else {
+                                ""
+                            }
+                        ),
                         None => "its predefined target is set".to_string(),
                     };
                     self.tell_levels_over(&key, &how);
@@ -305,7 +322,7 @@ impl RiskMonitor {
         .await;
         let nothing = set.is_none() && over.iter().any(|&i| undecided(&a.children[i]));
         if nothing && !self.levels_undecided(&key) {
-            let how = "it opened no position of its own, so no stop-loss was set for it";
+            let how = "it opened no position of its own, so nothing was set for it";
             self.tell_levels_over(&key, how);
         }
     }
@@ -475,10 +492,10 @@ impl RiskMonitor {
         }
     }
 
-    /// The predefined stop-loss of the order at `i` is not set, for `why`:
-    /// said once per order and kind.
+    /// The predefined levels of the order at `i` are not set, for `why`: said
+    /// once per order and kind.
     fn tell_not_set(&self, key: &str, (kind, i): (&str, usize), why: &str) {
-        let (next, record, leaves) = {
+        let (what, next, record, leaves) = {
             let inner = self.inner.lock();
             let sent = inner.attempts.get(key);
             let holder = |e: &LegExit| {
@@ -488,25 +505,33 @@ impl RiskMonitor {
             let waits_for = sent.and_then(holder);
             let order = sent.and_then(|e| e.attempt.children.get(i));
             let side = order.map_or(0, |c| c.signed(1));
+            let levels = order.and_then(|c| c.levels);
+            let (what, them) = levels.map_or(("predefined levels are", "them"), |l| l.words());
             let leaves = waits_for.is_some().then(|| (side, Rest::nothing(side)));
             let next = match waits_for {
                 // No stop does anything then, neither the one that is there
                 // nor one the trader sets.
                 Some(order) => format!(
-                    "No stop on this contract sends anything while {} may still close the position. Check the order book and the position book at your broker, and watch the position yourself until then.",
+                    "No stop and no target on this contract sends anything while {} may still close the position. Check the order book and the position book at your broker, and watch the position yourself until then.",
                     order
                 ),
-                None => format!(
-                    "{}Check the order book and the position book at your broker. If you hold the position and its row shows no stop-loss for it in a minute, set one there yourself.",
-                    if inner.states.contains_key(key) { "The stop that is there stays as it is. " } else { "" }
-                ),
+                None => {
+                    let there = inner.guard(key).map_or(String::new(), |guard| {
+                        format!("The {} that is there stays as it is. ", guard.noun())
+                    });
+                    format!(
+                        "{}Check the order book and the position book at your broker. If you hold the position and its row does not show {} in a minute, set {} there yourself.",
+                        there, them, them
+                    )
+                }
             };
             let record = sent.map(|e| e.attempt.id.clone());
-            (next, record.unwrap_or_default(), leaves)
+            (what, next, record.unwrap_or_default(), leaves)
         };
         let message = format!(
-            "{}: its predefined stop-loss is not set, because {}. {}",
+            "{}: its {} not set, because {}. {}",
             subject(key, SentBy::Entry),
+            what,
             why,
             next
         );
@@ -518,8 +543,8 @@ impl RiskMonitor {
 }
 
 impl RiskMonitor {
-    /// The trader was told that a predefined stop-loss is not set, and that is
-    /// over: `how`.
+    /// The trader was told that predefined levels are not set, and that is over:
+    /// `how`.
     fn tell_levels_over(&self, key: &str, how: &str) {
         let told = {
             let mut inner = self.inner.lock();
@@ -536,7 +561,7 @@ impl RiskMonitor {
     /// trading day, which no book shows any more.
     pub(super) fn tell_levels_lost(&self, key: &str) {
         let message = format!(
-            "{}: OpenAlgo was closed before it saw whether the order opened a position, so its predefined stop-loss may not be set. Check the position book at your broker. If you hold the position and its row shows no stop-loss for it, set one there yourself.",
+            "{}: OpenAlgo was closed before it saw whether the order opened a position, so what it came with, a predefined stop-loss or target, may not be set. Check the position book at your broker. If you hold the position and its row does not show what you predefined, set it there yourself.",
             subject(key, SentBy::Entry)
         );
         self.alert_once(key, "predefined lost", message);

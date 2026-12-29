@@ -92,6 +92,11 @@ pub trait RunnerServices: Send + Sync {
     fn coin_markets(&self, symbol: &str, _exchange: &str) -> Vec<String> {
         vec![symbol.to_string()]
     }
+    /// The product the position book of `mode` shows a holding under that was
+    /// bought as `product` (`OrderGateway::book_product`).
+    fn book_product(&self, _mode: RunMode, _exchange: &str, product: &str) -> String {
+        product.to_string()
+    }
     /// Whether the exchange trades on this date (the market calendar).
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool;
     /// The instrument record the engine reads (`/openscript/instrument`).
@@ -320,6 +325,10 @@ impl RunnerServices for AppServices {
         };
         let master = ctx.symbols.snapshot();
         crate::trading::instrument::coin_markets(&master, symbol, exchange)
+    }
+
+    fn book_product(&self, mode: RunMode, exchange: &str, product: &str) -> String {
+        self.gateway.book_product(mode, exchange, product)
     }
 
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool {

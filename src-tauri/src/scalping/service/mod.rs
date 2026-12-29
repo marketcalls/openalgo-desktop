@@ -9,7 +9,7 @@
 //! page action. The order routes are `orders`, a Close is `closes`.
 
 use super::monitor::{slkey, LEG_EXCHANGES};
-use super::store::{SlState, SlUpsert, MODE_ANALYZE, MODE_LIVE};
+use super::store::{SlState, SlUpsert, Tracked, MODE_ANALYZE, MODE_LIVE};
 use crate::brokers::common::symbols::SymToken;
 use crate::services::core::{analyze_mode, broker_handle, Reply};
 use crate::services::live_owner::LiveOwner;
@@ -595,23 +595,34 @@ pub fn futures(ctx: &AppState, underlying: &str, exchange: &str) -> Reply {
 
 /// `GET /scalping/api/tracked`. The answer names its mode, also when the list
 /// is empty: the page keeps the list under the mode it shows, which can be
-/// the other one for a moment after a switch.
+/// the other one for a moment after a switch. A contract is on it under the
+/// product that the position book shows it under, once. `nrml_only` names the
+/// exchanges on which the broker has no MIS, when there are any.
 pub fn tracked(ctx: &AppState) -> Reply {
     let mode = match current_mode(ctx) {
         Ok(m) => m,
         Err(r) => return r,
     };
-    match ctx.scalping.store.tracked(Some(mode)) {
-        Ok(rows) => Reply::ok(json!({
-            "status": "success",
-            "data": rows.iter().map(|t| t.to_dict()).collect::<Vec<_>>(),
-            "mode": mode,
-        })),
-        Err(e) => {
-            tracing::error!("Scalping list could not be read: {}", e);
-            Reply::ok(json!({"status": "success", "data": [], "mode": mode}))
+    let monitor = &ctx.scalping.monitor;
+    let rows = ctx.scalping.store.tracked(Some(mode)).unwrap_or_else(|e| {
+        tracing::error!("Scalping list could not be read: {}", e);
+        Vec::new()
+    });
+    let mut listed: Vec<Tracked> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let product = monitor.leg_product(mode, &row.exchange, &row.product);
+        let row = Tracked { product, ..row };
+        if !listed.contains(&row) {
+            listed.push(row);
         }
     }
+    let data: Vec<Value> = listed.iter().map(Tracked::to_dict).collect();
+    let mut body = json!({"status": "success", "data": data, "mode": mode});
+    let nrml_only = monitor.nrml_only(mode);
+    if !nrml_only.is_empty() {
+        body["nrml_only"] = json!(nrml_only);
+    }
+    Reply::ok(body)
 }
 
 pub fn reset_tracked(ctx: &AppState) -> Reply {
@@ -718,10 +729,12 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(analyze) => mode_name(analyze),
         Err(r) => return r,
     };
+    let monitor = &ctx.scalping.monitor;
     let mut u = SlUpsert {
         symbol,
+        // The product of the position it protects.
+        product: monitor.leg_product(mode, &exchange, &product),
         exchange,
-        product,
         mode: mode.to_string(),
         side: Some(side),
         quantity: Some(quantity),
@@ -758,7 +771,6 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     if let Some(v) = body.get("is_active") {
         u.is_active = Some(truthy(v));
     }
-    let monitor = &ctx.scalping.monitor;
     if u.is_active != Some(false) {
         if let Some(why) = monitor.stop_for_old_side(&u) {
             return err(409, why);
@@ -778,7 +790,7 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
 }
 
 /// What the page reads when a stop could not be removed.
-pub const STOP_NOT_REMOVED: &str = "The stop-loss was not removed: OpenAlgo could not write to its data folder. It is still active. Check that the disk has free space and try again.";
+pub const STOP_NOT_REMOVED: &str = "The stop-loss or target was not removed: OpenAlgo could not write to its data folder. It is still active. Check that the disk has free space and try again.";
 
 /// `DELETE /scalping/api/sl`. A removal the database refused is an error, as
 /// on the web, or the page would drop a stop that is still enforced.
@@ -796,6 +808,8 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(analyze) => mode_name(analyze),
         Err(r) => return r,
     };
+    let monitor = &ctx.scalping.monitor;
+    let product = monitor.leg_product(mode, &exchange, &product);
     let deleted = match ctx
         .scalping
         .store
@@ -807,6 +821,6 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
             return err(500, STOP_NOT_REMOVED);
         }
     };
-    ctx.scalping.monitor.request_sync();
+    monitor.request_sync();
     Reply::ok(json!({"status": "success", "deleted": deleted}))
 }

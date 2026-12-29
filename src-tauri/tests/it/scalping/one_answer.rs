@@ -141,8 +141,9 @@ async fn a_message_says_what_the_stop_still_protects() {
             }
             let told = m.alerts.lock().clone();
             let of_a_part = m.heard(0, &[OPT, PROTECTS_THE_REST]);
-            let nothing_is_sent = m.heard(0, &["no Close and no stop"]);
-            let nothing_is_sent = nothing_is_sent + m.heard(0, &["No Close and no stop"]);
+            let nothing_is_sent = m.heard(0, &["no Close, no stop and no target"]);
+            let nothing_is_sent =
+                nothing_is_sent + m.heard(0, &["No Close, no stop and no target"]);
             if held == 130 {
                 assert_eq!(of_a_part, 1, "{trouble}: {told:?}");
                 assert_eq!(nothing_is_sent, 0, "{trouble}: {told:?}");

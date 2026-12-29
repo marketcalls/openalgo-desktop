@@ -282,7 +282,7 @@ export default function Scalping() {
   // Order-entry controls. The One-Click arm state is captured/persisted across reloads.
   const [armed, setArmed] = useState<boolean>(loadArmed)
   const [lots, setLots] = useState(1)
-  const [product, setProduct] = useState<ScalpingProduct>('NRML')
+  const [chosenProduct, setProduct] = useState<ScalpingProduct>('NRML')
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
 
   // Live charts are opt-in (default off) and heavy — when off, the ScalpChart
@@ -520,6 +520,10 @@ export default function Scalping() {
   const { data: ordResp } = ordersRead
   const { data: trdResp } = tradesRead
   const { data: trackedResp } = trackedRead
+  // Desktop: a broker may have no MIS on F&O (Motilal Oswal). NRML is the
+  // product there, whatever was chosen for the sandbox.
+  const nrmlOnly = trackedResp?.nrml_only?.includes(exchange) ?? false
+  const product = nrmlOnly ? 'NRML' : chosenProduct
   // Desktop: what has not been read is not known, never "none". Each list is
   // scoped to the scalping list, so without that one none of them is known.
   const positionsUnread = notRead(
@@ -1489,7 +1493,7 @@ export default function Scalping() {
         <SelectContent>
           {/* Raw OpenAlgo product codes (docs/prompt/order-constants.md):
               MIS / NRML / CNC — not Intraday/Margin/Delivery. */}
-          <SelectItem value="MIS">MIS</SelectItem>
+          {!nrmlOnly && <SelectItem value="MIS">MIS</SelectItem>}
           {segment !== 'EQUITY' && <SelectItem value="NRML">NRML</SelectItem>}
           {segment === 'EQUITY' && <SelectItem value="CNC">CNC</SelectItem>}
         </SelectContent>

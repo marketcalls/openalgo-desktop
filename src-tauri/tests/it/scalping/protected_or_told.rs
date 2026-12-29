@@ -3,7 +3,9 @@
 //! exit was sent, or the row or a message says which order the stop waits for:
 //! that nobody knows why it is quiet is a failure of its own, whatever the
 //! reason. And whatever the last message says of the position and of what is
-//! sent for it is what the position book shows and what the stop would send.
+//! sent for it is what the position book shows and what the stop would send:
+//! whether the stop is hit or not, also for a position that an order has turned,
+//! which its stop is not for, and for one without a stop.
 
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{due, Due};
@@ -26,6 +28,7 @@ pub(super) struct Watch {
     exits: usize,
     sent: i64,
     told: usize,
+    over: usize,
     heard: i64,
     /// When the row last said what the stop waits for.
     row: i64,
@@ -34,6 +37,9 @@ pub(super) struct Watch {
     /// since when that is not so.
     word: Option<(i64, Vec<Said>, bool)>,
     untrue: Option<i64>,
+    /// When OpenAlgo was started last: it tells of the orders anew, but not of
+    /// each that was told of before.
+    started: i64,
 }
 
 /// The order may still take from a position on `side`.
@@ -42,12 +48,28 @@ fn takes(c: &ExitChild, side: i64) -> bool {
 }
 
 impl Watch {
+    pub(super) fn starts_again(&mut self, m: &M) {
+        self.started = m.clock.now().timestamp();
+    }
+
+    /// The first message of these that says something of the position.
+    fn first_word<'a>(mut texts: impl Iterator<Item = &'a String>) -> Option<Vec<Said>> {
+        // What was so when the position book was read last says nothing of now.
+        let is_of_now = |text: &&String| !text.contains("when OpenAlgo tried last");
+        texts.find_map(|text| {
+            let says = said(text);
+            let says_something = !says.is_empty() || !is_of_now(&text);
+            says_something.then(|| if is_of_now(&text) { says } else { Vec::new() })
+        })
+    }
+
+    /// `stop`: the side of the position the stop is for, when there is one.
     /// `hit`: something is held, and the price is beyond the stop on it.
     /// `shown`: what a position book that can be read shows of it.
     pub(super) fn looks(
         &mut self,
         m: &M,
-        hit: bool,
+        (stop, hit): (Option<i64>, bool),
         exits: usize,
         shown: Option<i64>,
     ) -> Option<String> {
@@ -56,30 +78,30 @@ impl Watch {
         if exits > self.exits {
             (self.exits, self.sent) = (exits, now);
         }
-        let told = m.alerts.lock().clone();
-        if told.len() > self.told {
-            let latest = told[self.told..].iter().rev();
-            let says = latest.map(|t| said(t)).find(|says| !says.is_empty());
+        let (told, over) = (m.alerts.lock().clone(), m.over.lock().clone());
+        // What is over is said before what is left.
+        let latest = told[self.told..].iter().rev();
+        let latest = latest.chain(over[self.over..].iter().rev());
+        if let Some(says) = Self::first_word(latest) {
             let takes = |c: &ExitChild| shown.is_some_and(|net| takes(c, net.signum()));
             let taking = m.mon.exit_attempt("live", OPT, "NFO", "MIS");
             let taking = taking.is_some_and(|a| a.children.iter().any(takes));
-            let word = says.map(|says| (now, says, taking));
-            self.word = word.or(self.word.take());
-            (self.told, self.heard) = (told.len(), now);
+            self.word = Some((now, says, taking));
         }
+        if told.len() > self.told {
+            self.heard = now;
+        }
+        (self.told, self.over) = (told.len(), over.len());
         let leg = m.mon.exit_leg("live", OPT, "NFO", "MIS");
         if m.mon.waits_for(&leg.key()).is_some() {
             self.row = now;
         }
         let sent = m.mon.exit_attempt("live", OPT, "NFO", "MIS");
-        let Some(since) = self.hit else {
-            self.untrue = None;
-            return None;
-        };
-        let untrue = self.is_untrue(sent.as_ref(), shown.unwrap_or_default(), m);
+        let untrue = self.is_untrue(sent.as_ref(), (shown.unwrap_or_default(), stop), m);
         if untrue.is_some() {
             return untrue;
         }
+        let since = self.hit?;
         let ended = sent.as_ref().and_then(|a| a.settled_at);
         let ended = ended.map_or(0, |t| t.timestamp());
         let quiet = since.max(self.sent).max(self.row).max(ended);
@@ -98,9 +120,15 @@ impl Watch {
         })
     }
 
-    /// The last word about the position has not been what the stop would send
-    /// for a while, with the position book at `net` (0: it says nothing).
-    fn is_untrue(&mut self, sent: Option<&ExitAttempt>, net: i64, m: &M) -> Option<String> {
+    /// The last word about the position has not been what the `stop` for that
+    /// side would send for a while, or a Close, with the position book at `net`
+    /// (0: it says nothing).
+    fn is_untrue(
+        &mut self,
+        sent: Option<&ExitAttempt>,
+        (net, stop): (i64, Option<i64>),
+        m: &M,
+    ) -> Option<String> {
         let now = m.clock.now();
         let sends = match due(sent, net, now) {
             Due::Send { quantity, .. } => quantity,
@@ -118,13 +146,14 @@ impl Watch {
         };
         let word = self.word.as_ref();
         let word = word.filter(|(at, _, taking)| stands(*at, *taking));
+        let word = word.filter(|(at, _, _)| self.hit.is_some() || *at > self.started);
         let word = word.filter(|_| net != 0 && (is_waiting || had_time));
         let untrue = word.and_then(|(_, says, _)| {
-            // The stop is one for the side that is held: it was hit.
             let truth = Truth {
                 side: net.signum(),
                 held: net.abs(),
-                stop: Some(sends),
+                stop: stop.map(|side| if side == net.signum() { sends } else { 0 }),
+                target: None,
                 close: sends,
             };
             let is_wrong = |says: &&Said| says.says_too_much(truth).is_some();

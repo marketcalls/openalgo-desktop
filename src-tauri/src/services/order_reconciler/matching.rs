@@ -471,9 +471,10 @@ impl AbsenceTracker {
         if long && !lookalike(book, u) && u.net_before.is_some() && u.filled == 0 {
             // Read without holding the lock (a network read), and only now.
             let corr = book.corroboration().await;
+            let product = book.booked(u);
             let net_now = corr
                 .as_ref()
-                .and_then(|c| c.net(u.symbol, u.exchange, u.product));
+                .and_then(|c| c.net(u.symbol, u.exchange, product.as_deref()));
             let traded = corr.as_ref().map(|c| {
                 c.trades_left_out(u.exchange) || c.trade_seen(u, &|oid: &str| book.known_owned(oid))
             });

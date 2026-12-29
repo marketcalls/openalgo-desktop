@@ -114,7 +114,9 @@ async fn a_stop_that_is_held_back_in_the_dark_says_so() {
     p.stop_becomes(long(95.0), "accepted").await;
     p.sells_by("Close", 65).await;
     p.dark_for(35).await;
-    let told = p.hears(&[OPT, "MOCK-2", "No Close and no stop"]).await;
+    let told = p
+        .hears(&[OPT, "MOCK-2", "No Close, no stop and no target"])
+        .await;
     assert!(told, "{:?}", p.alerts());
     let row = p.listed().await;
     let waits_for = row["waits_for"].as_str().unwrap_or_default();
