@@ -2,6 +2,7 @@
 //! app closes one position, against the real app with the mock broker: every
 //! position is sold once, and the trader is told when it was not.
 
+use super::told::Notices;
 use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
 use openalgo_desktop_lib::events::Event;
@@ -16,6 +17,7 @@ const UNDER_WAY: &str = "Your Close is already under way. Nothing was sent for t
 /// The app with the trader signed in, order books read only when asked for.
 pub(super) struct Page {
     pub(super) h: H,
+    pub(super) notices: Arc<Notices>,
     cookie: String,
     csrf: String,
 }
@@ -62,7 +64,13 @@ impl Page {
         let mon = h.ctx.scalping.monitor.clone();
         wait_for(|| mon.is_running()).await;
         let (cookie, csrf) = session(&h);
-        Self { h, cookie, csrf }
+        let notices = Notices::of(&h.ctx);
+        Self {
+            h,
+            notices,
+            cookie,
+            csrf,
+        }
     }
 
     /// What the broker's position book shows (MIS).
@@ -165,7 +173,8 @@ impl Page {
             .sum()
     }
 
-    /// The scalping alerts raised on the Health page.
+    /// The scalping alerts on the Health page: the last message about each
+    /// position, whatever was said before it (`hears`).
     pub(super) fn alerts(&self) -> Vec<String> {
         let conn = self.h.ctx.logs.conn().unwrap();
         let sql = "SELECT message FROM health_alerts WHERE alert_type LIKE 'scalping_protection%'";

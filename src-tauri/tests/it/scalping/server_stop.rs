@@ -71,10 +71,18 @@ impl Page {
         self.h.ctx.scalping.monitor.sync().await;
     }
 
-    /// The trader was told something with all of `words` in it.
+    /// The trader was told something with all of `words` in it. Every page and
+    /// the Health page keep the last message about a position only, and the
+    /// look at every second can bring the next one at any moment. So this goes
+    /// by all that was said, once the Health page has the last of it.
     pub(super) async fn hears(&self, words: &[&str]) -> bool {
-        let said = |a: &String| words.iter().all(|w| a.contains(w));
-        within(Duration::from_secs(2), || self.alerts().iter().any(said)).await
+        let is_it = |text: &String| words.iter().all(|w| text.contains(w));
+        let heard = || {
+            let told = self.notices.needing_the_trader();
+            let last = told.last();
+            told.iter().any(is_it) && last.is_some_and(|text| self.alerts().contains(text))
+        };
+        within(Duration::from_secs(10), heard).await
     }
 }
 

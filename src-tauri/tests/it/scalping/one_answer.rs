@@ -88,6 +88,33 @@ async fn a_stop_behind_a_sell_on_a_position_not_known_says_so() {
     assert!(waits_for.contains("MOCK-1"), "{row}");
 }
 
+/// The same, and what is said a moment later of the stop that came with the
+/// Sell: it is not set yet. On every page and on the Health page that message
+/// takes the place of the one before it, so it does not say that the stop that
+/// is there stays as it is, which sends nothing while the Sell may still fill.
+#[tokio::test]
+async fn the_word_on_the_new_stop_says_that_the_one_there_waits() {
+    let p = long_65().await;
+    let slow = p.hold_positions();
+    p.order("SELL", 65).await;
+    slow.release.notify_one();
+    p.pass(5, &[("MOCK-1", "SELL", 65, "open")]).await;
+    p.price_after(6, 90.0).await;
+    let not_set = "predefined stop-loss is not set";
+    for words in ["beyond the stop", not_set] {
+        assert!(p.hears(&[OPT, words]).await, "{words}: {:?}", p.alerts());
+    }
+    let told = p.notices.needing_the_trader();
+    let last: Vec<_> = told.iter().filter(|text| text.contains(not_set)).collect();
+    let [last] = last[..] else {
+        panic!("told once: {told:#?}");
+    };
+    let waits = "No stop and no target on this contract sends anything while order MOCK-1 may still close the position";
+    assert!(last.contains(waits), "{last}");
+    assert!(!last.contains("stays as it is"), "{last}");
+    assert_eq!(p.sold(OPT), 65, "nothing is sent beside it");
+}
+
 /// Finding 2: bought from flat while the position book is slow, sold with a
 /// Close, and bought again two minutes later, with an order book that cannot
 /// be read. Nothing says whether the Close has filled, so the stop sends

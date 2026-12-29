@@ -920,3 +920,97 @@ async fn a_book_that_is_right_by_chance_ends_no_record() {
     m.price_after(2, 94.0).await;
     assert_eq!(m.sent(), [-65]);
 }
+
+/// TEMPORARY: what the time of these tests goes to, on this machine.
+#[tokio::test]
+async fn zz_figures() {
+    use std::fmt::Write as _;
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::time::Instant;
+    let mut out = String::new();
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    writeln!(out, "a sleep of 2 ms: {:.2} ms", ms(t) / 200.0).unwrap();
+    let t = Instant::now();
+    for _ in 0..200 {
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+    }
+    writeln!(out, "a blocking task: {:.3} ms", ms(t) / 200.0).unwrap();
+    let t = Instant::now();
+    let m = monitor();
+    writeln!(out, "a monitor: {:.1} ms", ms(t)).unwrap();
+    {
+        let c = m.db.conn().unwrap();
+        for level in ["FULL", "NORMAL", "OFF"] {
+            c.execute_batch(&format!("PRAGMA synchronous={level}"))
+                .unwrap();
+            let t = Instant::now();
+            for i in 0..200 {
+                c.execute("UPDATE settings SET analyze_mode = ?1", [i % 2])
+                    .unwrap();
+            }
+            writeln!(out, "a commit, {level}: {:.3} ms", ms(t) / 200.0).unwrap();
+        }
+    }
+    let t = Instant::now();
+    unsynced(&m);
+    writeln!(out, "eight connections: {:.1} ms", ms(t)).unwrap();
+    let t = Instant::now();
+    for _ in 0..200 {
+        m.mon.sync().await;
+    }
+    writeln!(out, "a sync: {:.3} ms", ms(t) / 200.0).unwrap();
+    for kind in [Kind::Calm, Kind::PriceStays] {
+        for (off, spin) in [(false, false), (true, false), (false, true), (true, true)] {
+            super::exit_record::SPIN.store(spin, SeqCst);
+            let mut m = monitor();
+            if off {
+                unsynced(&m);
+            }
+            let t = Instant::now();
+            for seed in 401..=420 {
+                let mut b = Broker::with(m, seed, kind).await;
+                b.plays().await;
+                assert!(b.wrong.is_empty());
+                m = b.m;
+            }
+            writeln!(
+                out,
+                "{kind:?}, 20 plays, without the disk {off}, without the sleeps {spin}: {:.0} ms",
+                ms(t)
+            )
+            .unwrap();
+        }
+    }
+    super::exit_record::SPIN.store(false, SeqCst);
+    for _ in 0..3 {
+        let t = Instant::now();
+        let p = super::closes::Page::open().await;
+        writeln!(out, "the app: {:.0} ms", ms(t)).unwrap();
+        p.is_long(65).await;
+        let t = Instant::now();
+        for _ in 0..20 {
+            p.pass(5, &[]).await;
+        }
+        writeln!(out, "a pass of the app: {:.1} ms", ms(t) / 20.0).unwrap();
+        let t = Instant::now();
+        for _ in 0..20 {
+            p.price_after(5, 94.0).await;
+        }
+        writeln!(out, "a price in the app: {:.1} ms", ms(t) / 20.0).unwrap();
+        let t = Instant::now();
+        p.h.shutdown().await;
+        writeln!(out, "its end: {:.0} ms", ms(t)).unwrap();
+    }
+    panic!("FIGURES\n{out}");
+}
+
+fn unsynced(m: &M) {
+    let all: Vec<_> = (0..8).map(|_| m.db.conn().unwrap()).collect();
+    for c in &all {
+        c.execute_batch("PRAGMA synchronous=OFF").unwrap();
+    }
+}

@@ -508,6 +508,13 @@ impl Notices {
         notices
     }
 
+    /// Those that need the trader, in the order they were told.
+    pub(super) fn needing_the_trader(&self) -> Vec<String> {
+        let told = self.0.lock();
+        let needing = told.iter().filter(|n| n.needs_trader);
+        needing.map(|n| n.text.clone()).collect()
+    }
+
     /// How many of them say `words` and need the trader.
     pub(super) fn say(&self, words: &str) -> usize {
         let said = |n: &&StopNotice| n.needs_trader && n.text.contains(words);
