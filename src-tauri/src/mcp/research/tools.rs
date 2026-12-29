@@ -257,7 +257,7 @@ fn trend_snapshot(cols: &Cols, out: &mut Map<String, Value>, last_close: Value) 
     out.insert(
         "legend".into(),
         json!({
-            "supertrend": "[supertrend_value, direction(+1 up / -1 down)]",
+            "supertrend": "[supertrend_value, direction(-1 up / +1 down)]",
             "adx_di": "[+DI, -DI, ADX]",
             "ichimoku": "[tenkan, kijun, senkou_a, senkou_b, chikou]",
         }),
@@ -358,6 +358,18 @@ fn many(o: Out) -> Vec<Vec<f64>> {
     }
 }
 
+/// Supertrend's direction (`ta::supertrend`, as TradingView's): -1 while the
+/// trend is up, the line under the price, and +1 while it is down. The web's
+/// research tools read it the other way round (openalgo#2986).
+fn trend_is_up(direction: f64) -> bool {
+    direction < 0.0
+}
+
+/// See [`trend_is_up`].
+fn trend_is_down(direction: f64) -> bool {
+    direction > 0.0
+}
+
 /// `(x > lvl) & (x.shift(1) <= lvl)` style threshold crossings.
 fn threshold(x: &[f64], now: impl Fn(f64) -> bool, before: impl Fn(f64) -> bool) -> Vec<bool> {
     (0..x.len())
@@ -409,8 +421,8 @@ async fn detect_signals(
             let v = many(ta::call("supertrend", &[&h, &l, &close], &no_params()).map_err(&act)?);
             let d = &v[1];
             (
-                threshold(d, |x| x > 0.0, |x| x <= 0.0),
-                threshold(d, |x| x < 0.0, |x| x >= 0.0),
+                threshold(d, trend_is_up, trend_is_down),
+                threshold(d, trend_is_down, trend_is_up),
                 json!({"supertrend": opt(ta::last(&v[0])), "direction": opt(ta::last(d))}),
             )
         }
@@ -504,12 +516,11 @@ fn screen_check(
             let (h, l) = (df.col("high")?, df.col("low")?);
             let v = many(ta::call("supertrend", &[&h, &l, &close], &no_params())?);
             let m = ta::last(&v[1]);
-            // As the web: a positive direction counts as bullish.
             let passed = m.is_some_and(|m| {
                 if condition == "supertrend_bullish" {
-                    m > 0.0
+                    trend_is_up(m)
                 } else {
-                    m < 0.0
+                    trend_is_down(m)
                 }
             });
             Some((opt(m), passed))

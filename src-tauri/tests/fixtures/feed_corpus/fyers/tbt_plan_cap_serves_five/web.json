@@ -2,7 +2,7 @@
   "generated_by": "scripts/feed_corpus/web_expected.py",
   "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "fyers",
-  "inputs_sha256": "605b1605de42bd0adcbb7716558be05a55a1d560609224ebea75738fde0792a7",
+  "inputs_sha256": "9d4f5c4708787639d2d98bf5c4973e5bc488586201b2e4b312ba615c26ffa706",
   "instruments": [
     {
       "symbol": "RELIANCE",

@@ -681,19 +681,21 @@ fn bfo_gtt(kind: GttTriggerType) -> GttRequest {
 }
 
 /// web test_bfo_market_is_still_a_protected_limit: on BFO a MARKET GTT is
-/// still a Market-Price-Protected LIMIT, around the LTP for SINGLE and
-/// each trigger for OCO.
+/// still a Market-Price-Protected LIMIT, around its own trigger (SINGLE
+/// too, web openalgo#2975).
 #[test]
 fn a_bfo_market_gtt_is_still_a_protected_limit() {
     let row = master().by_symbol("BFO", "SENSEX03NOV2682000CE").unwrap();
-    // An option at 100: the 2 % slab, on the 0.05 tick.
-    let r = apply_mpp(&bfo_gtt(GttTriggerType::Single), &row, Some(100.0)).unwrap();
+    // An option with its trigger at 100: the 2 % slab, on the 0.05 tick.
+    let mut at_100 = bfo_gtt(GttTriggerType::Single);
+    at_100.trigger_price = 100.0;
+    let r = apply_mpp(&at_100, &row).unwrap();
     assert_eq!((r.pricetype, r.price), (PriceType::Limit, 102.0));
-    // No LTP: the price is sent as a LIMIT unchanged (web logs and goes on).
-    let r = apply_mpp(&bfo_gtt(GttTriggerType::Single), &row, None).unwrap();
-    assert_eq!((r.pricetype, r.price), (PriceType::Limit, 901.0));
+    // At 900.5 the slab is 1 %: 909.505, on the tick 909.5.
+    let r = apply_mpp(&bfo_gtt(GttTriggerType::Single), &row).unwrap();
+    assert_eq!((r.pricetype, r.price), (PriceType::Limit, 909.5));
     // OCO: 1 % past each trigger.
-    let r = apply_mpp(&bfo_gtt(GttTriggerType::Oco), &row, None).unwrap();
+    let r = apply_mpp(&bfo_gtt(GttTriggerType::Oco), &row).unwrap();
     assert_eq!((r.stoploss, r.target), (888.8, 999.9));
     let body = place_body(&r, &row).unwrap();
     assert_eq!(body["orderInfo"]["leg1"]["type"], 1);
@@ -701,13 +703,13 @@ fn a_bfo_market_gtt_is_still_a_protected_limit() {
 }
 
 /// web test_market_is_sent_natively_outside_bfo: everywhere else a MARKET
-/// GTT goes as it came, whatever the LTP.
+/// GTT goes as it came.
 #[test]
 fn a_market_gtt_outside_bfo_is_not_converted() {
     let row = master().by_symbol("NSE", "SBIN").unwrap();
     for kind in [GttTriggerType::Single, GttTriggerType::Oco] {
         let req = gtt(kind, PriceType::Market);
-        let r = apply_mpp(&req, &row, Some(954.1)).unwrap();
+        let r = apply_mpp(&req, &row).unwrap();
         assert_eq!(r.pricetype, PriceType::Market);
         assert_eq!((r.price, r.stoploss, r.target), (901.0, 879.0, 991.0));
     }

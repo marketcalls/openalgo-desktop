@@ -12,6 +12,7 @@
 //! | nothing, or `status` other than `error`, no `condition` | runs every child |
 //! | `"condition": <bool>` | runs the matching `true`/`yes` or `false`/`no` children, every wire into a gate, and every unhandled wire |
 //! | `"status": "error"`, no `condition` | records the failure, stops this branch |
+//! | the same, [`NodeOutcome::in_the_market`] | records the failure, runs every child |
 //! | `"status": "error"` with `condition` | records the failure, runs neither branch, still runs the unhandled wires |
 //! | [`NodeOutcome::abort`] | ends the whole run as failed, branches not yet visited included (the web: a handler that raises) |
 //!
@@ -88,6 +89,7 @@ impl From<Result<NodeOutcome, NodeAbort>> for NodeOutcome {
 pub struct NodeOutcome {
     result: Option<Value>,
     abort: Option<String>,
+    in_the_market: bool,
 }
 
 impl NodeOutcome {
@@ -100,8 +102,21 @@ impl NodeOutcome {
     pub fn result(v: Value) -> Self {
         Self {
             result: Some(v),
-            abort: None,
+            ..Self::default()
         }
+    }
+
+    /// Say whether some of this node's orders were placed. A failed node with
+    /// orders in the market does not stop its branch: the nodes behind it may
+    /// be the stop or the square-off of what was placed.
+    pub fn in_the_market(mut self, placed: bool) -> Self {
+        self.in_the_market = placed;
+        self
+    }
+
+    /// Some of the node's orders were placed, though it may have failed.
+    pub fn is_in_the_market(&self) -> bool {
+        self.in_the_market
     }
 
     /// `{"status": "error", "message": message}`: the branch stops.
@@ -126,8 +141,8 @@ impl NodeOutcome {
     /// [`NodeOutcome::error`].
     pub fn abort(message: impl Into<String>) -> Self {
         Self {
-            result: None,
             abort: Some(message.into()),
+            ..Self::default()
         }
     }
 

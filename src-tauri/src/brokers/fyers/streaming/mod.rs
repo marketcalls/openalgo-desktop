@@ -28,7 +28,9 @@
 //!   unsubscribed topic is dropped locally and is gone after a reconnect.
 //! * A subscribe frame carries at most 100 topics and 2048 bytes
 //!   (`frames`, openalgo#2735): a larger one was acknowledged and streamed
-//!   nothing.
+//!   nothing. For a symbol whose quote and depth topics are in one frame
+//!   Fyers streams the depth alone (measured in web openalgo#2982), so the two
+//!   kinds go in frames of their own, quotes first.
 //! * Nothing Fyers does not send is published (web #2318, #2323, #2376): an
 //!   update frame is applied whole and published once; a field the record
 //!   does not hold is marked absent and left out of the frames, never sent
@@ -412,10 +414,15 @@ impl HsmFeed {
     }
 
     /// The subscribe frames for `topics`, each within the HSM caps
-    /// (`frames`, openalgo#2735).
+    /// (`frames`, openalgo#2735): the quote and index topics first, then the
+    /// depth topics in frames of their own. For a symbol with both in one
+    /// frame Fyers streams the depth alone (web openalgo#2982).
     fn frames(topics: &[String]) -> Vec<Message> {
-        let frames: Vec<Message> = chunk_topics(topics)
-            .into_iter()
+        let (depth, quotes): (Vec<String>, Vec<String>) =
+            topics.iter().cloned().partition(|t| t.starts_with("dp|"));
+        let frames: Vec<Message> = [quotes, depth]
+            .iter()
+            .flat_map(|kind| chunk_topics(kind))
             .map(|c| Message::Binary(subscribe_frame(c, HSM_CHANNEL)))
             .collect();
         if !frames.is_empty() {

@@ -41,6 +41,16 @@ without a message.
   (openalgo#2940). The two limit prices were exchanged on the GTT page, and
   Modify sent them to Fyers that way. **If you modified an OCO GTT at Fyers
   from OpenAlgo, check its prices in the Fyers app.**
+- **Zerodha, Angel One and Fyers (BFO): a single GTT at MARKET now has its
+  limit around its trigger**, not around the price of the day you set it. A
+  buy above the price, or a sell below it, could trigger and never fill
+  (openalgo#2975). **Look at the single GTTs you already have there: they keep
+  their old limit, also when you press Save on the GTT tab, which shows them
+  as LIMIT.** If the limit of a buy is below its trigger, or the limit of a
+  sell is above it, type a new limit there, above the trigger for a buy and
+  below it for a sell. Or cancel the GTT and place it again.
+- **Fyers: a symbol opened with market depth shows its last price**, on
+  Charts, the Option Chain and wherever depth is shown (openalgo#2982).
 
 ### Orders
 
@@ -103,15 +113,16 @@ without a message.
   stop that was hit was removed without an order, the Scalping page and its
   Close All left the position out, and a smart order that asks for 65 bought 65
   more each time it was sent. The position book still shows Nubra's word.
-- **Motilal Oswal: the Scalping page offers NRML only for F&O.** The broker has
-  one product for F&O and carries it to the next day, and OpenAlgo shows it as
-  NRML. An order you placed as MIS became an NRML position that the page did not
-  list, and nothing was sold when the price reached its stop. An MIS order is
-  now refused there before it is sent; analyzer mode has MIS as before. A stop
-  you still have on MIS from an earlier version is removed once you are signed
-  in to that account, and a message gives you its prices: set it again if you
-  still hold the position. An MIS order of a strategy whose confirmation was
-  lost is found there now, and stopping an OpenScript run closes the position it
+- **Motilal Oswal: the Scalping page offers NRML only for F&O.** The broker
+  has one product for F&O and carries it to the next day, and OpenAlgo shows
+  it as NRML. An order you placed as MIS became an NRML position that the page
+  did not list, and nothing was sold when the price reached its stop. An MIS
+  order is now refused there before it is sent; analyzer mode has MIS as
+  before. A stop you still have on MIS from an earlier version is removed once
+  you are signed in to that account, and a message gives you its prices: set
+  it again if you still hold the position. One whose contract has expired goes
+  without a message. An MIS order of a strategy whose confirmation was lost is
+  found there now, and stopping an OpenScript run closes the position it
   opened as MIS.
 - **Samco: Close All and F6 on the scalping page also close a position you
   carried over from an earlier day.** They said that nothing was open.
@@ -422,6 +433,22 @@ without a message.
   entered the same leg a second time. The button stayed off with "Leg is not
   open" although the position was open. It is also offered when a change of
   side was refused by the broker and the old position is still held.
+
+### Flow, Arbitrage and AI clients
+
+- **Flow: a run says when a leg of a Multi-Leg node is missing.** The run is
+  marked as failed and its log names the leg, or says that it may be placed
+  when the broker did not confirm it. Until now it read as a success, or as
+  "node failed" alone. If at least one leg is confirmed as placed, the next
+  nodes still run, so your stop or square-off goes out; one you drew for the
+  missing leg goes out too. If none is confirmed they do not run, also when a
+  leg may be at the broker: look in the order book, and place your stop
+  yourself if the leg is there.
+- **Calendar Arbitrage** says that both legs are sent together, not the BUY
+  first.
+- **AI clients over MCP: Supertrend is read the right way round.** The bullish
+  screen found falling stocks and the bearish one rising stocks, and a turn
+  was named by the wrong side (openalgo#2986).
 
 ### The AI Agent
 

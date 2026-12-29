@@ -28,7 +28,7 @@ webhook, or when the trader clicks **Run Now**.
 ### Running
 
 - **FR-FLOW-05** A workflow runs once at a time: a trigger that comes during a run is refused, not queued. (`src-tauri/src/flow/executor/mod.rs`)
-- **FR-FLOW-06** A node that fails stops its own branch; the other branches go on and the reason is in the run's log. (`src-tauri/src/flow/executor/walk.rs`)
+- **FR-FLOW-06** A node that fails stops its own branch; the other branches go on and the reason is in the run's log. A Multi-Leg node of which only some legs were placed fails the run too, but the nodes after it go on: they may be the stop or the square-off of those legs. (`src-tauri/src/flow/executor/walk.rs`)
 - **FR-FLOW-07** A condition that cannot be decided, because a price or a book could not be read, takes neither the true nor the false branch. (`src-tauri/src/flow/executor/walk.rs`)
 - **FR-FLOW-08** A workflow that runs in circles is ended at a fixed number of steps. (`src-tauri/src/flow/executor/mod.rs`)
 - **FR-FLOW-09** Every run is kept with its log; a run cut off because the app closed is marked as not finished when the app opens again. (`src-tauri/src/flow/store/executions.rs`)
@@ -38,7 +38,7 @@ webhook, or when the trader clicks **Run Now**.
 
 - **FR-FLOW-10** An order node follows analyzer mode and Semi-Auto as any API client does, and its order carries the workflow's name as strategy unless the node names another. (`src-tauri/src/flow/contract/node.rs`)
 - **FR-FLOW-11** An order with a field that is still an unfilled placeholder is not sent. (`src-tauri/src/flow/executor/walk.rs`)
-- **FR-FLOW-12** An order whose answer was lost is not sent again by the workflow, and its branch stops. (`src-tauri/src/flow/nodes/orders.rs`)
+- **FR-FLOW-12** An order whose answer was lost is not sent again by the workflow, and its branch stops, except after a Multi-Leg node of which another leg was placed (FR-FLOW-06). (`src-tauri/src/flow/nodes/orders.rs`)
 - **FR-FLOW-13** A Close Positions node that names a symbol closes that symbol only; in Semi-Auto it is refused. (`src-tauri/src/flow/nodes/internal.rs`)
 
 - **FR-FLOW-32** Strategy P&L answers for the workflow's own trades in the mode OpenAlgo is in, and says which mode that is; without the position book it is an error, never a zero. (`src-tauri/src/flow/nodes/books.rs`)

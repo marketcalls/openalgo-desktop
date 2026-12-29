@@ -11,7 +11,9 @@
 //!   wired fails rather than deciding on part of its condition.
 //! - A wire into a gate carries a value, not control: it is always
 //!   followed from an evaluated condition, whichever branch it leaves.
-//! - A failed node stops its branch; a condition that could not be
+//! - A failed node stops its branch, unless some of its orders were placed
+//!   (a Multi-Leg node with a leg missing): the nodes behind it may be the
+//!   stop or the square-off of those. A condition that could not be
 //!   evaluated takes neither branch and records no result (so a gate it
 //!   feeds stays waiting), but its unhandled wires still run.
 //! - An order node with an unresolved `{{...}}` in a field that reaches the
@@ -127,6 +129,14 @@ impl<'a> Walk<'a> {
                 if outcome.condition_met().is_some() {
                     self.ctx.log(
                         format!("{} could not be evaluated ({})", node_type, message),
+                        ERROR,
+                    );
+                } else if outcome.is_in_the_market() {
+                    self.ctx.log(
+                        format!(
+                            "{} node failed ({}) Some of its orders were placed, so the nodes after it still run.",
+                            node_type, message
+                        ),
                         ERROR,
                     );
                 } else {

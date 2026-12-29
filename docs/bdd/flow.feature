@@ -171,6 +171,24 @@ Feature: Flow
     And the other branch still runs
     And the run's log has the broker's reason
 
+  # Source: src-tauri/src/flow/nodes/options.rs
+  # Test: src-tauri/src/flow/executor/tests/multi_leg.rs "a_short_leg_keeps_its_exit_when_the_other_leg_is_refused"
+  # Test: src-tauri/src/flow/executor/tests/multi_leg.rs "a_short_leg_keeps_its_exit_when_the_other_has_no_answer"
+  # Test: src-tauri/src/flow/executor/tests/multi_leg.rs "nothing_follows_a_straddle_that_was_not_placed"
+  @FR-FLOW-06
+  Scenario Outline: A leg that was placed keeps the exit drawn for it
+    Given a workflow that sells a call and a put and then places its exit
+    When the broker <answers>
+    Then the run is marked as failed and names the leg that is missing
+    And the exit <follows>
+
+    Examples:
+      | answers                                        | follows       |
+      | takes the call and refuses the put             | is placed     |
+      | takes the put and does not answer for the call | is placed     |
+      | refuses both                                   | is not placed |
+      | does not answer for either                     | is not placed |
+
   # Source: src-tauri/src/flow/executor/walk.rs
   # Test: src-tauri/src/flow/executor/tests.rs "a_condition_that_could_not_be_evaluated_takes_neither_branch"
   # Test: src-tauri/src/flow/nodes/conditions/tests.rs "position_check_refuses_rather_than_reading_zero"
@@ -237,7 +255,7 @@ Feature: Flow
   # Test: src-tauri/src/flow/nodes/orders/tests.rs "a_lost_answer_is_never_sent_again_and_stops_the_branch"
   @FR-FLOW-12
   Scenario: An order without an answer is not repeated
-    Given a workflow whose order was sent and got no answer
+    Given a workflow whose single order was sent and got no answer
     Then the workflow does not send it again
     And the nodes after it do not run
 

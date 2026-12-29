@@ -1,8 +1,10 @@
 //! Market Price Protection (web `utils/mpp_slab.py`).
 //!
-//! Where a broker only accepts LIMIT (Kite GTT), a MARKET request is sent as
-//! a LIMIT at LTP plus (BUY) or minus (SELL) a slab percentage, rounded to
-//! the instrument's tick size. A price that is not finite matches no slab
+//! Where a broker only accepts LIMIT, a MARKET request is sent as a LIMIT at
+//! LTP plus (BUY) or minus (SELL) a slab percentage, rounded to the
+//! instrument's tick size. A GTT (Kite, Angel One, Fyers on BFO) goes out when
+//! its trigger is reached, so its limit is taken from the trigger instead of
+//! the LTP. A price that is not finite matches no slab
 //! and is refused (web #2052), so a NaN or infinite quote never becomes a
 //! limit price.
 
