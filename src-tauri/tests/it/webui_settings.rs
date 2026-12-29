@@ -2,6 +2,7 @@
 //! analyze mode, desktop server settings (and its alias), leverage,
 //! playground.
 
+#[cfg(feature = "desktop")]
 use crate::broker_session_e2e::free_ports;
 use crate::webui_support;
 

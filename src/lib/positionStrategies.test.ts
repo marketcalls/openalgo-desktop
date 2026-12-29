@@ -643,18 +643,15 @@ describe('a holder that has left an open position', () => {
 
   it('is no holder when it is pages that closed each other out, and keeps what they made', () => {
     const flatPage = { newest: 0 }
-    const legs = [
-      leg('EMA Cross', 100),
-      page('Charts', 50, flatPage),
-      page('Scalping', -50, flatPage),
-    ]
-    const flat = split(
-      { quantity: 100, pnl: 1500 },
-      legs.with(2, page('Scalping', -50, { ...flatPage, average_price: 820 }))
-    )
+    const others = [leg('EMA Cross', 100), page('Charts', 50, flatPage)]
+    const flat = split({ quantity: 100, pnl: 1500 }, [
+      ...others,
+      page('Scalping', -50, { ...flatPage, average_price: 820 }),
+    ])
     expect(namedHolders(flat)).toMatchObject([{ holder: EMA, quantity: 100 }])
     expect(flat.left).toMatchObject([{ holder: BOTH_PAGES, quantity: 0, pnl: 500 }])
-    expect(split({ quantity: 100 }, legs).left).toEqual([])
+    const same = [...others, page('Scalping', -50, flatPage)]
+    expect(split({ quantity: 100 }, same).left).toEqual([])
   })
 
   it('is left out when it made nothing', () => {

@@ -359,7 +359,7 @@ describe('grouping by strategy', () => {
   it('counts the contract multiplier in the percent of a group', async () => {
     mocks.isCrypto = true
     save({ grouping: 'strategy' })
-    const crypto = { exchange: 'CRYPTO', product: 'NRML' }
+    const crypto = { exchange: 'CRYPTO', product: 'NRML' } as const
     const bitcoin = { ...crypto, average_price: 100, ltp: 110, lot_size: 0.001 }
     await open(
       [position('BTCUSDFUT', 30, bitcoin)],
