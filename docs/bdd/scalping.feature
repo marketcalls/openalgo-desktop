@@ -973,6 +973,25 @@ Feature: The scalping terminal
     When the prices are back for 10 seconds
     Then the trader is told that the stop still protects the other 130
 
+  # Source: src-tauri/src/scalping/monitor/guard.rs
+  # Source: src/components/scalping/StopNote.tsx
+  # Test: src-tauri/tests/it/scalping/only_a_target.rs "a_target_alone_is_not_said_to_protect_the_rest"
+  # Test: src-tauri/tests/it/scalping/only_a_target.rs "a_target_alone_is_not_said_to_protect_beside_an_order_that_adds"
+  # Test: src-tauri/tests/it/scalping/only_a_target.rs "without_prices_it_says_what_sends_nothing"
+  # Test: src-tauri/tests/it/scalping/only_a_target.rs "with_both_the_one_that_is_reached_is_named"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_with_only_a_target"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_with_a_stop_and_a_target"
+  # Test: src/components/scalping/StopNote.test.tsx "%s, stop-loss %s, target %s"
+  @FR-SCL-62
+  Scenario: A target alone is not said to protect the position
+    Given a long position of 260 with a target and no stop-loss, and a Sell of 130 whose answer was lost
+    Then the message, the row, the Health page and the reminders say that only a target is set
+    And that the target still closes the other 130 when it is reached
+    When the price falls, however far
+    Then no exit is sent
+    When the price reaches the target
+    Then the trader is told that the target was reached, and 130 are sold
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "says beside it that no prices come: %s"
   # Test: src/pages/Scalping.stops.test.tsx "says Not watched beside Needs you while no price reaches the stop"

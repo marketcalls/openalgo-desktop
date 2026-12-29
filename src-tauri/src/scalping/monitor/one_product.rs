@@ -6,8 +6,9 @@
 //! what it was set for, which may be closed since: it is removed and the trader
 //! is told, because it could else sell what they hold now.
 
-use super::telling::{notice, subject};
-use super::{run_mode, slkey, RiskMonitor, SentBy, LEG_EXCHANGES};
+use super::guard::{subject_of, NO_STOP_ABOVE};
+use super::telling::notice;
+use super::{run_mode, slkey, RiskMonitor, LEG_EXCHANGES};
 use crate::brokers::common::mapping::Product;
 use crate::brokers::setup_guide::display_name;
 use crate::events::StopNotice;
@@ -55,7 +56,7 @@ impl NrmlOnly {
     /// What the trader is told of a stop that was removed.
     fn says(&self, s: &SlState) -> StopNotice {
         let price = |name: &str, at: Option<f64>| {
-            let at = at.filter(|at| *at > 0.0);
+            let at = at.filter(|at| *at > 0.0 && *at < NO_STOP_ABOVE);
             at.map(|at| format!("{name} {at}"))
         };
         let levels = [
@@ -70,8 +71,8 @@ impl NrmlOnly {
         };
         let key = slkey(MODE_LIVE, &s.symbol, &s.exchange, NRML);
         let text = format!(
-            "{}: {} has one product for F&O, which OpenAlgo shows as NRML. The stop that you set under {}{} did not work there and was removed. If you still hold the position and it has no other stop, set one on its row on the Scalping page now.",
-            subject(&key, SentBy::Stop),
+            "{}: {} has one product for F&O, which OpenAlgo shows as NRML. What you set under {}{} did not work there and was removed. If you still hold the position and its row on the Scalping page has no stop, set one there now.",
+            subject_of(&key, s),
             display_name(&self.session.broker),
             s.product,
             levels

@@ -18,7 +18,7 @@
 use super::held_orders::not_looked_for;
 use super::reconcile::exit_unconfirmed;
 use super::rest::Rest;
-use super::telling::{late, named, notice, resting_reason, subject, taker, Alert};
+use super::telling::{late, named, notice, resting_reason, taker, Alert};
 use super::{
     child_key, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Inner, LegPosition,
     RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
@@ -190,14 +190,14 @@ impl Inner {
         let open: i64 = resting().map(ExitChild::open_qty).sum();
         let beside = match &rest {
             Rest::Open(_) if rest.is_nothing() && !rest.is_turned() => {
-                "No Close and no stop sends anything beside it.".to_string()
+                "No Close, no stop and no target sends anything beside it.".to_string()
             }
             Rest::Open(_) => format!("That part is not sent again.{}", rest.says()),
             _ => rest.says().trim_start().to_string(),
         };
         let message = format!(
             "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. {} {}",
-            subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
+            self.subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
         );
         let reason = resting_reason(&e.attempt, side, first);
         Some(Alert::new(key, reason, message).leaves(was, rest))
@@ -229,6 +229,8 @@ impl RiskMonitor {
         if legs.is_empty() {
             return;
         }
+        // What is said of a position from here on depends on it.
+        self.ask_who().await;
         let book = self.positions(word).await.ok();
         let book = book.as_ref().map(|b| &b.body);
         let trades = if both_sides {
@@ -338,10 +340,12 @@ impl RiskMonitor {
             let rest = inner.rest(key, side, now);
             match &rest {
                 Rest::Gone { .. } => "No position is open any more.".to_string(),
-                Rest::Open(open) if open.acts() && inner.has_a_stop_for(key, side) => {
-                    "A Close and the stop send orders for it again.".to_string()
-                }
-                Rest::Open(open) if open.acts() => "A Close sends orders for it again.".to_string(),
+                Rest::Open(open) if open.acts() => match inner.guard_for(key, side) {
+                    Some(guard) => {
+                        format!("A Close and {} send orders for it again.", guard.either())
+                    }
+                    None => "A Close sends orders for it again.".to_string(),
+                },
                 _ => rest.says().trim_start().to_string(),
             }
         };
@@ -404,7 +408,7 @@ pub(super) fn may_have_filled(leg: &ExitLeg, c: &ExitChild) -> String {
     let what = match c.by {
         SentBy::Entry => "your order",
         SentBy::Close => "your Close",
-        SentBy::Stop => "the exit of the stop",
+        SentBy::Stop => "an exit OpenAlgo sent",
     };
     format!(
         "Nothing was sent for this Close. {} already closes the position in {}, and the order book cannot be read, so OpenAlgo does not know whether it has filled. {}",

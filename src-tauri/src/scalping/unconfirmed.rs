@@ -66,10 +66,11 @@ pub fn repeat_refusal(leg: &ExitLeg) -> String {
 /// trader has done it comes after it.
 pub(super) const MARK_IT: &str = "Check the order book. If the order is not there, the Health page lists it after about half a minute: mark it as not placed there";
 
-/// Said wherever a trader may close the position somewhere else: its stop does
-/// not know of that before the position book shows it, and could sell again.
+/// Said wherever a trader may close the position somewhere else: its stop or
+/// its target does not know of that before the position book shows it, and could
+/// sell again.
 pub(super) const REMOVE_IT_FIRST: &str =
-    "If the position has a stop here, remove the stop here first.";
+    "If the position has a stop or a target here, remove it here first.";
 
 /// What the trader does about an order of `leg` that was not confirmed, before
 /// they do `again` what was refused.
@@ -293,7 +294,7 @@ fn unconfirmed_of(p: &Pending) -> Unconfirmed<'_> {
 /// does not show, or whose part of it was not read: what it holds back, and
 /// that a stop goes on.
 fn not_found(p: &Pending, book: &BookSnapshot) -> String {
-    let holds = "Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop on this contract is not held back by it.";
+    let holds = "Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop or a target on this contract is not held back by it.";
     let what = if book.leaves_out(&p.exchange) {
         format!("{} {}", part_unread(&p.exchange, "was placed"), holds)
     } else {

@@ -66,7 +66,8 @@
 //! book, and `blind` while it cannot be read; `retries`: the pauses between
 //! tries; `telling`: what the trader hears; `rest`: how a position stands
 //! beside its orders, and what they were told of it; `idle`: why nothing is sent
-//! for it whatever its orders leave; `unfinished`: what the row of a stop says.
+//! for it whatever its orders leave; `guard`: what is set on it, a stop, a target
+//! or both, in words; `unfinished`: what the row of a stop says.
 
 use super::store::{SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -95,6 +96,7 @@ mod blind;
 mod closing;
 mod consumer;
 mod exits;
+mod guard;
 mod held_orders;
 mod idle;
 mod leftover;

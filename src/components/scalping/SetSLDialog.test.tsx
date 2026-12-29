@@ -180,6 +180,61 @@ describe('SetSLDialog and a stop that has trailed', () => {
   })
 })
 
+describe('SetSLDialog on a position with a target alone', () => {
+  // OpenAlgo keeps it with a stop that no price reaches.
+  const targetAlone = (side: 'BUY' | 'SELL', none: number, target: number) => {
+    const onSave = vi.fn().mockResolvedValue(true)
+    const alone = { ...existing, side, initialSl: none, currentSl: none, target }
+    render(
+      <SetSLDialog
+        open
+        onOpenChange={() => {}}
+        leg={leg}
+        product="NRML"
+        side={side}
+        entryPrice={100}
+        quantity={75}
+        ltp={100}
+        existing={alone}
+        onSave={onSave}
+      />
+    )
+    return onSave
+  }
+  const stopLoss = () => screen.getByLabelText('Stop-loss price')
+  const save = () => screen.getByRole('button', { name: 'Save' })
+
+  it.each([
+    ['a long', 'BUY' as const, 0, 110, '120'],
+    ['a short', 'SELL' as const, Number.MAX_SAFE_INTEGER, 90, '80'],
+  ])('shows no stop-loss on %s, and saves another target', async (_name, side, none, was, to) => {
+    const onSave = targetAlone(side, none, was)
+    expect(stopLoss()).toHaveValue(null)
+    expect(screen.getByText('Only a target is set, no stop-loss.')).toBeInTheDocument()
+    const target = screen.getByLabelText('Target price (optional)')
+    await userEvent.clear(target)
+    expect(save()).toBeDisabled()
+    await userEvent.type(target, to)
+    await userEvent.click(save())
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    const sent = onSave.mock.calls[0][0]
+    expect(sent).toMatchObject({ side, initialSl: none, target: Number(to) })
+    expect(sent).not.toHaveProperty('currentSl')
+  })
+
+  it('saves a stop-loss that is entered, and trails only from one', async () => {
+    const onSave = targetAlone('BUY', 0, 110)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Enable trailing stop-loss' }))
+    await userEvent.type(screen.getByLabelText('Trailing step'), '5')
+    expect(save()).toBeDisabled()
+    await userEvent.type(stopLoss(), '90')
+    expect(screen.queryByText('Only a target is set, no stop-loss.')).not.toBeInTheDocument()
+    await userEvent.click(save())
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ initialSl: 90, currentSl: 90, target: 110 })
+  })
+})
+
 describe('SetSLDialog without an average price', () => {
   it('measures the stop from the last price, as the average is not known', async () => {
     const onSave = vi.fn().mockResolvedValue(true)

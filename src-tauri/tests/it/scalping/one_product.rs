@@ -31,6 +31,7 @@ const ID: &str = "1300000000000777";
 /// Side, lots and product type of an order as Motilal got it.
 type Sent = (String, i64, String);
 const NOTHING: [Sent; 0] = [];
+const NO_STOPS: [&str; 0] = [];
 
 fn answer(data: &Value) -> String {
     json!({"status": "SUCCESS", "message": "", "errorcode": "", "data": data}).to_string()
@@ -223,6 +224,24 @@ async fn an_old_stop_on_mis_is_removed_and_told_of() {
     d.price(93.0).await;
     assert_eq!(sent(&d), one_exit());
     the_stop_goes_once_flat(&d, "set again").await;
+    d.app.ctx.shutdown().await;
+}
+
+/// The page saves the stop of a short with a target alone as the largest whole
+/// number. The trader is told of the target, and of no stop at that price.
+#[tokio::test]
+async fn an_old_target_on_mis_is_told_of_as_a_target() {
+    let d = at_motilal().await;
+    let mut short = leg("live");
+    short.side = Some("SELL".into());
+    short.initial_sl = Some(9_007_199_254_740_991.0);
+    short.target = Some(80.0);
+    short.owner = LiveOwner::of_session(&d.app.ctx);
+    d.app.ctx.scalping.store.upsert_sl(&short).unwrap();
+    d.app.ctx.scalping.monitor.sync().await;
+    let words = ["Scalping target for", OPT, "MIS (target 80)", "removed"];
+    assert!(hears(&d, &words).await, "{:?}", alerts(&d));
+    assert_eq!(listed(&d).0, NO_STOPS);
     d.app.ctx.shutdown().await;
 }
 

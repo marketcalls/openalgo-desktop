@@ -6,7 +6,9 @@
 //! connection (up to the pool's 10 s) no leg was judged and the bounded
 //! tick channel skipped prices. A sync whose read fails is tried again
 //! after a capped backoff, and the trader is told when it keeps failing: a
-//! stop saved meanwhile is not watched until the stops are read.
+//! stop saved meanwhile is not watched until the stops are read. The look at
+//! orders without an answer runs beside the ticks too: it asks who is signed
+//! in, which can wait for a pooled connection as long.
 
 use super::RiskMonitor;
 use crate::brokers::common::streaming::{FeedEvent, MarketEvent};
@@ -37,7 +39,8 @@ const STOPS_READ_AGAIN: &str =
 /// What the trader is told when the stops keep failing to be read.
 pub const STOPS_UNREAD: &str = "Scalping stops could not be read from OpenAlgo's data folder, so a stop saved or changed recently may not be watched yet. Stops already watched stay in place, and OpenAlgo keeps trying. Check that the disk has free space; if this lasts, watch your open positions yourself and restart OpenAlgo.";
 
-type SyncFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+/// Work that runs beside the ticks.
+type Beside = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// The consumer's loop, until `token` is cancelled (`RiskMonitor::stop`).
 /// `ticks` is subscribed before the task starts, so no tick sent after
@@ -48,7 +51,8 @@ pub(super) async fn consume(
     mut ticks: Option<broadcast::Receiver<MarketEvent>>,
     token: CancellationToken,
 ) {
-    let mut syncing: Option<SyncFuture> = None;
+    let mut syncing: Option<Beside> = None;
+    let mut looking: Option<Beside> = None;
     let mut look = tokio::time::interval(LOOK_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -63,9 +67,12 @@ pub(super) async fn consume(
             _ = in_flight(&mut syncing), if syncing.is_some() => syncing = None,
             // A timer, not a pass: the order book may be unreadable too.
             _ = look.tick() => {
-                m.tell_unanswered();
+                if looking.is_none() {
+                    looking = Some(Box::pin(m.clone().look_at_unanswered()));
+                }
                 m.look_for_proof();
             }
+            _ = in_flight(&mut looking), if looking.is_some() => looking = None,
             ev = recv(&mut ticks) => match ev {
                 Ok(ev) => {
                     let FeedEvent::Tick(t) = ev.as_ref() else { continue };
@@ -83,10 +90,10 @@ pub(super) async fn consume(
     }
 }
 
-/// The sync in flight; pending when there is none.
-async fn in_flight(syncing: &mut Option<SyncFuture>) {
-    match syncing {
-        Some(sync) => sync.await,
+/// The work in flight; pending when there is none.
+async fn in_flight(beside: &mut Option<Beside>) {
+    match beside {
+        Some(work) => work.await,
         None => std::future::pending().await,
     }
 }

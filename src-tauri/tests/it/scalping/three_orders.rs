@@ -261,6 +261,7 @@ impl Broker {
         m.mon.sync().await;
         m.clock.advance(chrono::Duration::seconds(60));
         m.alerts.lock().clear();
+        m.over.lock().clear();
         // The numbers begin anew in each sequence.
         let old_numbers = "DELETE FROM scalping_unconfirmed";
         m.db.conn().unwrap().execute(old_numbers, []).unwrap();
@@ -442,6 +443,7 @@ impl Broker {
             self.story.push("a restart".into());
             self.m.mon.stop().await;
             self.m.mon.sync().await;
+            self.watch.starts_again(&self.m);
         }
         let row = *self.m.gw.net.lock();
         if self.dice.of(12) == 0 && row != 0 {
@@ -493,12 +495,12 @@ impl Broker {
     /// Whether the stop of what is held protects it, or somebody was told.
     fn look_at_the_stop(&mut self) {
         let side = |s: SlState| if s.side == "BUY" { 1 } else { -1 };
-        let protects = self.stop().map(side) == Some(self.net.signum());
-        let hit = protects && self.price_stays();
+        let stop = self.stop().map(side);
+        let hit = stop == Some(self.net.signum()) && self.price_stays();
         let shown = *self.m.gw.net.lock();
         let is_read = !self.trouble.unread.contains(&self.passes);
         let shown = Some(shown).filter(|net| is_read && net * self.net > 0);
-        let wrong = self.watch.looks(&self.m, hit, self.exits, shown);
+        let wrong = self.watch.looks(&self.m, (stop, hit), self.exits, shown);
         self.wrong.extend(wrong);
     }
 

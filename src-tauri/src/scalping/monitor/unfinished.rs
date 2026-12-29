@@ -4,9 +4,10 @@
 //! stop went away, or was changed, while its orders were on their way.
 
 use super::exits::protected_side;
-use super::rest::{without_a_book, Rest, TRIED_AGAIN};
+use super::guard::{subject_of, Guard};
+use super::rest::{without_a_book, Rest};
 use super::sending::Sent;
-use super::telling::{late, may_take, order_words, quoted, sentence, subject, taker, Alert};
+use super::telling::{late, may_take, order_words, quoted, sentence, taker, Alert};
 use super::{child_key, run_mode, ChildState, ExitChild, Gen, Inner, LegExit, RiskMonitor, SentBy};
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{mode_word, way_out, MARK_IT};
@@ -51,14 +52,15 @@ impl Inner {
                     quoted(what)
                 );
             }
+            let then = if self.has_prices(stop, now) {
+                Guard::of(&stop.sl).tried_again()
+            } else {
+                "not tried again before prices reach OpenAlgo".to_string()
+            };
             format!(
                 "The last exit did not get through: {}. It is {}.",
                 quoted(what),
-                if self.has_prices(stop, now) {
-                    TRIED_AGAIN
-                } else {
-                    "not tried again before prices reach OpenAlgo"
-                }
+                then
             )
         });
         let state = match (&unclear, &refused) {
@@ -96,15 +98,22 @@ impl Inner {
     /// `rest` now.
     pub(super) fn next_step(&self, key: &str, leg: &ExitLeg, was: i64, rest: &Rest) -> String {
         if self.is_blind(&leg.mode) {
-            without_a_book(key, rest)
-        } else if rest.is_turned() && !rest.is_nothing() {
-            "Check the order book and the position.".to_string()
-        } else if !self.has_a_stop_for(key, was) {
-            way_out(leg, "press Close again")
-        } else if leg.mode == MODE_LIVE {
-            format!("{}, and the stop does not wait for it any longer.", MARK_IT)
+            return without_a_book(key, rest);
+        }
+        if rest.is_turned() && !rest.is_nothing() {
+            return "Check the order book and the position.".to_string();
+        }
+        let Some(guard) = self.guard_for(key, was) else {
+            return way_out(leg, "press Close again");
+        };
+        let waits = format!("the {} does not wait for it any longer", guard.noun());
+        if leg.mode == MODE_LIVE {
+            format!("{}, and {}.", MARK_IT, waits)
         } else {
-            "OpenAlgo looks for it in the order book. If it was not placed, the stop does not wait for it any longer.".to_string()
+            format!(
+                "OpenAlgo looks for it in the order book. If it was not placed, {}.",
+                waits
+            )
         }
     }
 
@@ -164,7 +173,7 @@ impl Inner {
         let order = order_words(&r.order);
         let head = format!(
             "{}: {} has still not confirmed {}, sent {} minutes ago",
-            subject(&r.key, r.order.by),
+            self.subject(&r.key, r.order.by),
             taker(&r.key),
             order,
             r.minutes
@@ -176,7 +185,7 @@ impl Inner {
             // Said once, and this time is over all the same.
             self.alerted.insert(format!("{}|{}", r.key, r.open));
             let message = format!(
-                "{}. The position book shows no open position any more, so that order may have closed it. Until it is settled, a stop on this contract may send nothing. {}",
+                "{}. The position book shows no open position any more, so that order may have closed it. Until it is settled, a stop or a target on this contract may send nothing. {}",
                 head, next
             );
             return Alert::new(&r.key, r.gone.as_str(), message).leaves(r.side, rest);
@@ -203,7 +212,7 @@ impl RiskMonitor {
     /// What the row of the stop of the leg `key` says of its exit; none while
     /// there is nothing to say.
     pub fn unfinished(&self, key: &str) -> Option<Unfinished> {
-        self.ask_who();
+        self.ask_who_now();
         let now = self.clock.now();
         self.inner.lock().unfinished(key, now)
     }
@@ -234,7 +243,7 @@ impl RiskMonitor {
             Some(there) if there == gen => return,
             Some(_) => (
                 "changed",
-                "The new level protects only what that exit leaves of the position.",
+                "What you set now counts only for what that exit leaves of the position.",
             ),
             None => ("removed", "It sends nothing more."),
         };
@@ -247,8 +256,8 @@ impl RiskMonitor {
             q => format!(", {} of it without a clear answer", q),
         };
         let message = format!(
-            "Scalping stop for {} {}: it had already fired when you {} it. Its exit of {} was sent{}. {} Check the order book and the position.",
-            sl.symbol, sl.exchange, did, sent.quantity(), unclear, now
+            "{}: it had already fired when you {} it. Its exit of {} was sent{}. {} Check the order book and the position.",
+            subject_of(key, sl), did, sent.quantity(), unclear, now
         );
         self.alert_once(key, &format!("fired {}", gen.1), message);
     }
