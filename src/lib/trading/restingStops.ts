@@ -260,12 +260,23 @@ export async function closePositionAndTell(
   return answer
 }
 
+/** The words of a Close All's error with the exchange behind each, if one is given: "SBIN (NSE)". */
+const WORDS = /([^\s:,()]*[^\s:,().])(?: \((\w+)\))?/g
+
+/** Whether the error of a Close All names the position on `symbol`. */
+function isNamed(error: string, { symbol, exchange }: Instrument): boolean {
+  return [...error.matchAll(WORDS)].some(
+    ([, word, on]) => word === symbol && (on === undefined || on === exchange)
+  )
+}
+
 /**
  * Square off every position, then tell once of the stops left on what was
  * open: `rows` is the position book as the page has it. A stop on any other
  * symbol was there without a position, so the close did not change what it
- * does. When only some could be closed, Live's error names each one still open
- * as "SYMBOL (EXCHANGE): reason", and their stops are left out; the sandbox
+ * does. When only some could be closed, Live's error names each one that may
+ * still be open, and their stops are left out. An error that names none, and
+ * no exchange that was not read, is of a close that sent nothing. The sandbox
  * says so in its position book. `meant` as in `closePositionAndTell`.
  */
 export async function closeAllPositionsAndTell(
@@ -281,8 +292,10 @@ export async function closeAllPositionsAndTell(
     return answer
   } catch (e) {
     const failed = (e as { response?: { data?: { message?: unknown } } }).response?.data?.message
-    if (typeof failed === 'string' && failed.includes('could not be squared off')) {
-      void tellRestingStops((o) => onClosed(o) && !failed.includes(` ${nameOf(o)}:`), mode)
+    if (typeof failed === 'string') {
+      const said = ['could not be squared off', 'did not return all positions']
+      const isInPart = rows.some((p) => isNamed(failed, p)) || said.some((s) => failed.includes(s))
+      if (isInPart) void tellRestingStops((o) => onClosed(o) && !isNamed(failed, o), mode)
     }
     throw e
   }

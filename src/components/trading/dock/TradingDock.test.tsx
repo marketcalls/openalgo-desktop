@@ -164,6 +164,24 @@ describe('the question before a close', () => {
     expect(namedModes()).toEqual([])
   })
 
+  // Nubra has one word for all that is carried: the strategy's NRML position is a CNC row there.
+  it('names the running strategy of a carried option that the broker shows as CNC', async () => {
+    const option = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+    const row = { ...SBIN, ...option, product: 'CNC' }
+    fake.api.getPositions.mockResolvedValue({ status: 'success', data: [row] })
+    fake.api.getRunningPositions.mockResolvedValue({
+      status: 'success',
+      mode: 'live',
+      held: [{ ...holding, ...option, product: 'NRML' }],
+      unread: [],
+    })
+    await open('positions', 'live')
+    const asked = await ask(`Close CNC position in ${option.symbol}`)
+    expect(
+      await asked.findByText(/^EMA Cross is running and still holds this position\./)
+    ).toBeInTheDocument()
+  })
+
   it('says so when that could not be read', async () => {
     fake.api.getRunningPositions.mockRejectedValue(new Error('Network Error'))
     await open('positions', 'live')

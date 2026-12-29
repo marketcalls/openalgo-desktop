@@ -757,6 +757,21 @@ async fn read_open_position(
     .await
 }
 
+/// Whether the closes that wait for a price cover all of an open position.
+pub(super) async fn close_is_pending(
+    core: &Arc<Core>,
+    symbol: &str,
+    exchange: &str,
+    product: &str,
+) -> SbResult<bool> {
+    let read = read_open_position(core, symbol, exchange, product).await?;
+    Ok(read.is_some_and(|(pos, _, exits)| in_orders(&exits) >= pos.quantity.abs()))
+}
+
+fn in_orders(exits: &[OrderRow]) -> i64 {
+    exits.iter().map(|o| o.quantity).sum()
+}
+
 /// Resting closes already cover the whole position: the latest one is
 /// the answer and nothing more is placed.
 fn close_already_pending(
@@ -842,7 +857,7 @@ pub(crate) async fn close_position_outcome(
             "No open position found for {symbol}"
         )));
     };
-    let covered: i64 = exits.iter().map(|o| o.quantity).sum();
+    let covered = in_orders(&exits);
     let remaining = pos.quantity.abs() - covered;
     if remaining <= 0 {
         return Ok(close_already_pending(symbol, exchange, product, &exits));

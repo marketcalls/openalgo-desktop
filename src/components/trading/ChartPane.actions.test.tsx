@@ -277,6 +277,25 @@ describe('order rows in the chart menu', () => {
     expect(fake.api.closePosition).not.toHaveBeenCalled()
   })
 
+  // Nubra has one word for all that is carried: the strategy's NRML position is a CNC row there.
+  it('names the running strategy of a carried position that the broker shows as CNC', async () => {
+    const { symbol, exchange, quantity } = position()
+    const holding = { kind: 'strategy', name: 'EMA Cross', strategy_id: 7, stage: 'holds' }
+    fake.api.getRunningPositions.mockResolvedValue({
+      status: 'success',
+      mode: 'live',
+      held: [{ ...holding, symbol, exchange, product: 'NRML', quantity }],
+      unread: [],
+    })
+    const bridge = bridgeWith({ orders: [], positions: [{ ...position(), product: 'CNC' }] })
+    const { view, owner } = await mount(bridge)
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    fireEvent.click(view.getByRole('button', { name: 'Close position' }))
+    expect(
+      await within(view.getByRole('alertdialog')).findByText(/^EMA Cross is running/)
+    ).toBeInTheDocument()
+  })
+
   // Desktop. Its rows are the positions of the mode it was opened in.
   it('closes an open menu when OpenAlgo changes to Live', async () => {
     useThemeStore.setState({ appMode: 'analyzer' })

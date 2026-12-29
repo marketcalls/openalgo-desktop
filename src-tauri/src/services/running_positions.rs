@@ -9,10 +9,15 @@
 //! (`strategy::held`) and the runner's own orders (`trading::runner::held`),
 //! never from the names in the strategy book. What cannot be read is told as
 //! `unread` or fails the answer; it is never left out.
+//!
+//! A position is told by the product that the broker's books show for it. One
+//! sent as MIS is an NRML position at Motilal Oswal, and the page that closes
+//! that one would otherwise find nobody who holds it.
 
+use crate::scalping::store::MODE_LIVE;
 use crate::services::core::Reply;
 use crate::state::AppState;
-use crate::strategy::RunMode;
+use crate::strategy::{OrderGateway, RunMode};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -83,10 +88,14 @@ pub async fn running_positions(ctx: &Arc<AppState>, mode: RunMode) -> Reply {
     let read = ctx.blocking(move |ctx| {
         let mut runs = ctx.strategy.held_by_runs(mode)?;
         runs.extend(ctx.trading.runner.held_by_runs(mode));
-        Ok(runs)
+        if mode == RunMode::Sandbox {
+            return Ok((runs, Vec::new()));
+        }
+        as_the_books_have_it(&mut runs, ctx.strategy.gateway.as_ref());
+        Ok((runs, ctx.scalping.monitor.nrml_only(MODE_LIVE)))
     });
     match read.await {
-        Ok(runs) => Reply::ok(answer(mode, &runs)),
+        Ok((runs, nrml_only)) => Reply::ok(answer(mode, &runs, &nrml_only)),
         Err(e) => {
             tracing::error!("Could not read what the running strategies hold: {}", e);
             Reply::error(
@@ -97,7 +106,20 @@ pub async fn running_positions(ctx: &Arc<AppState>, mode: RunMode) -> Reply {
     }
 }
 
-fn answer(mode: RunMode, runs: &[Holds]) -> Value {
+/// Names what the runs hold in Live by the products of the broker's books.
+fn as_the_books_have_it(runs: &mut [Holds], gateway: &dyn OrderGateway) {
+    for contract in runs
+        .iter_mut()
+        .flat_map(|run| run.held.iter_mut().flatten())
+    {
+        contract.product =
+            gateway.book_product(RunMode::Live, &contract.exchange, &contract.product);
+    }
+}
+
+/// `nrml_only`: the exchanges on which the broker has no MIS, so that a close
+/// of it there is one of the NRML position.
+fn answer(mode: RunMode, runs: &[Holds], nrml_only: &[&str]) -> Value {
     #[derive(Serialize)]
     struct Held<'a> {
         #[serde(flatten)]
@@ -118,5 +140,6 @@ fn answer(mode: RunMode, runs: &[Holds]) -> Value {
         "mode": mode.as_str(),
         "held": held,
         "unread": unread.collect::<Vec<_>>(),
+        "nrml_only": nrml_only,
     })
 }

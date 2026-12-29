@@ -28,6 +28,10 @@
 //! some brokers use. A leg from before the two were kept apart may be
 //! undecided (`undecided`).
 //!
+//! **A leg is in its position.** A Live order is kept under the product that
+//! the broker's books show for it, which may not be the one it was sent with
+//! (`products`).
+//!
 //! **A leg ends with its position.** An intraday leg is flat from the next
 //! exchange day on, delivery shares are holdings from then on (`figures`),
 //! and an order that closes a whole position ends what every leg held in it
@@ -45,6 +49,7 @@
 mod closes;
 mod figures;
 mod fills;
+mod products;
 mod read;
 mod rows;
 mod schema;
@@ -64,7 +69,7 @@ pub use sorting::sort_undecided;
 pub(crate) use subscriber::CLOSE;
 pub use subscriber::{register, SCALPING_EXIT};
 
-use super::dispatch::RunMode;
+use super::dispatch::{OrderGateway, RunMode};
 use crate::db::sqlite::symbol_renames::{rename_rows, RenameTally, SavedNames, SymbolRename};
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
@@ -87,6 +92,8 @@ pub struct StrategyBook {
     db: Arc<SqliteDb>,
     clock: Arc<dyn crate::clock::Clock>,
     session: (u32, u32),
+    /// Who knows the products of the broker's books (`products`).
+    gateway: Option<Arc<dyn OrderGateway>>,
     /// Serialises the watermark read-modify-write and the tag/drain pair.
     /// Crash atomicity of each fold comes from its transaction, not this.
     lock: Mutex<()>,
@@ -152,6 +159,7 @@ impl StrategyBook {
             db,
             clock,
             session,
+            gateway: None,
             lock: Mutex::new(()),
         }
     }
@@ -232,9 +240,17 @@ impl StrategyBook {
         if order.orderid.is_empty() || order.strategy.is_empty() {
             return Ok(false);
         }
+        let kept = self.kept(order.mode, order.exchange, order.product);
+        let order = &BookOrder {
+            product: &kept.product,
+            ..*order
+        };
         let _g = self.lock.lock();
         let mut conn = self.db.conn()?;
-        rows::insert_tag(&conn, order, None, &self.stamp())?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.gather(&tx, (order.symbol, order.exchange), &kept, order.mode)?;
+        rows::insert_tag(&tx, order, None, &self.stamp())?;
+        tx.commit()?;
         self.drain_pending_fills(&mut conn, order.orderid, order.mode)?;
         Ok(true)
     }
@@ -255,11 +271,13 @@ impl StrategyBook {
             );
             return Ok(false);
         }
+        let kept = self.kept(close.mode, close.exchange, close.product);
         let _g = self.lock.lock();
         let mut conn = self.db.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = self.stamp();
-        let contract = position_contract(close.symbol, close.exchange, close.product, close.mode);
+        self.gather(&tx, (close.symbol, close.exchange), &kept, close.mode)?;
+        let contract = position_contract(close.symbol, close.exchange, &kept.product, close.mode);
         let held = closes::held_in(&tx, &contract, close.mode, &self.today(), &now)?;
         let shares = closes::shares(&held, close.orders);
         let sent = close.orders.iter().zip(&shares);
@@ -271,7 +289,7 @@ impl StrategyBook {
                 strategy: close.placed_by,
                 symbol: close.symbol,
                 exchange: close.exchange,
-                product: close.product,
+                product: &kept.product,
             };
             rows::insert_tag(&tx, &tag, Some(share), &now)?;
         }

@@ -6,8 +6,9 @@
 //! has just fired, or fires meanwhile, and a Close All never sell it twice.
 //! With none of those the broker's own close-all does it, or the sandbox's.
 
-use super::{uncertain_legs, Route, CLOSE_IN_SEMI_AUTO};
-use crate::brokers::common::mapping::same_product;
+use super::{stripe, uncertain_legs, Route, CLOSE_IN_SEMI_AUTO};
+use crate::brokers::common::mapping::{same_product, Exchange, Product};
+use crate::brokers::common::position_read::Held;
 use crate::brokers::setup_guide::display_name;
 use crate::brokers::types::{CloseAllResult, Position};
 use crate::events::{Event, Mode};
@@ -21,6 +22,14 @@ use crate::services::core::{
 use crate::services::latency_probe::broker_call;
 use crate::state::AppState;
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::time::Duration;
+
+/// The longest a Close All waits for the positions before it goes on to the
+/// next one.
+const READ_WAIT: Duration = Duration::from_secs(5);
+/// When it asks once more: some brokers answer one such request a second.
+const READ_AGAIN: Duration = Duration::from_secs(1);
 
 /// `closeposition` on the side the caller decided (`analyze`: the sandbox).
 pub async fn close_all_decided(ctx: &AppState, req: &Value, route: Route, analyze: bool) -> Reply {
@@ -139,6 +148,14 @@ impl Closed {
             format!("{}: {}", label(p), why)
         });
     }
+
+    /// Nothing was sent for `p`, because its size could not be read again.
+    fn not_read(&mut self, p: &Position) {
+        self.said.push(format!(
+            "{}: what is held of it could not be read just now, so nothing was sent for it and it may still be open. Refresh the positions and close it again.",
+            label(p)
+        ));
+    }
 }
 
 /// `text` with its full stop, which a broker's own words may lack.
@@ -153,6 +170,13 @@ fn label(p: &Position) -> String {
     format!("{} ({})", p.symbol, p.exchange)
 }
 
+/// Whether the terminal's `leg` is the position `p`.
+fn is_of(leg: &ExitLeg, p: &Position) -> bool {
+    leg.symbol == p.symbol
+        && leg.exchange.eq_ignore_ascii_case(&p.exchange)
+        && same_product(&leg.exchange, &leg.product, &p.product)
+}
+
 /// Every open position the broker holds: the `managed` ones by the terminal,
 /// each of the others with an order of its own. Which are managed was asked
 /// before the positions were read, so one that a stop closes meanwhile is not
@@ -160,29 +184,23 @@ fn label(p: &Position) -> String {
 ///
 /// The terminal closes a position whose size is not certain too (Samco's two
 /// lists), stop or not: it sends no more than what is held for certain, and
-/// says what may be left.
+/// says what may be left. It also knows of an order that has just filled and
+/// is not in the position book yet, which is said.
 async fn one_by_one(
     ctx: &AppState,
     h: &BrokerHandle,
     managed: &[ExitLeg],
 ) -> crate::error::Result<Closed> {
+    let read_at = ctx.clock.now();
     let held = broker_call(&h.id, h.broker.get_held_positions(&h.auth)).await?;
     let monitor = &ctx.scalping.monitor;
-    let leg_of = |p: &Position| {
-        let own = managed.iter().find(|leg| {
-            leg.symbol == p.symbol
-                && leg.exchange.eq_ignore_ascii_case(&p.exchange)
-                && same_product(&leg.exchange, &leg.product, &p.product)
-        });
-        own.cloned()
-    };
+    let leg_of = |p: &Position| managed.iter().find(|leg| is_of(leg, p)).cloned();
     let known = held.positions.iter().filter(|p| p.quantity != 0);
     let known = known.map(|p| (p, leg_of(p)));
-    let not_certain = held.at_least.iter().chain(&held.unknown).map(|p| {
-        let leg = monitor.exit_leg(MODE_LIVE, &p.symbol, &p.exchange, &p.product);
-        (p, Some(leg))
-    });
+    let not_certain = held.at_least.iter().chain(&held.unknown);
+    let not_certain = not_certain.map(|p| (p, Some(leg_for(ctx, p))));
     let mut closed = Closed::default();
+    let mut turns = HashSet::new();
     for (k, (p, leg)) in known.chain(not_certain).enumerate() {
         if k > 0 {
             tokio::time::sleep(SPLIT_PAUSE).await;
@@ -190,10 +208,20 @@ async fn one_by_one(
         if let Some(leg) = leg {
             closed.by_the_terminal(p, close_apart(ctx, &leg).await);
         } else {
-            let placed = broker_call(&h.id, h.broker.square_off(&h.auth, p)).await;
-            closed.result.record(&label(p), placed);
+            let key = position_key(h, p);
+            if turns.insert(key.clone()) {
+                as_it_is_now(ctx, h, (p, &key), &mut closed).await;
+            }
         }
     }
+    let is_open = |leg: &&ExitLeg| {
+        let sized = held.positions.iter().filter(|p| p.quantity != 0);
+        let mut open = sized.chain(&held.at_least).chain(&held.unknown);
+        open.any(|p| is_of(leg, p)) || not_returned(&held, &leg.exchange)
+    };
+    let unseen = managed.iter().filter(|leg| !is_open(leg));
+    let unseen = unseen.filter_map(|leg| monitor.may_be_unseen(leg, read_at));
+    closed.said.extend(unseen);
     if !held.unread.is_empty() {
         let broker = display_name(&h.id);
         closed.said.push(format!(
@@ -202,6 +230,73 @@ async fn one_by_one(
         ));
     }
     Ok(closed)
+}
+
+/// The leg the terminal closes `p` as.
+fn leg_for(ctx: &AppState, p: &Position) -> ExitLeg {
+    let monitor = &ctx.scalping.monitor;
+    monitor.exit_leg(MODE_LIVE, &p.symbol, &p.exchange, &p.product)
+}
+
+/// The lock key of a position ([`stripe`]).
+fn position_key(h: &BrokerHandle, p: &Position) -> String {
+    match (p.exchange.parse::<Exchange>(), p.product.parse::<Product>()) {
+        (Ok(exchange), Ok(product)) => h.broker.position_key(&p.symbol, exchange, product),
+        _ => format!("{}:{}:{}", p.exchange, p.symbol, p.product),
+    }
+}
+
+/// Whether the broker left the positions of `exchange` out.
+fn not_returned(held: &Held, exchange: &str) -> bool {
+    held.unread.iter().any(|e| e.eq_ignore_ascii_case(exchange))
+}
+
+/// Closes a position that had no stop as it is when its turn comes. The ones
+/// before it took their time, and somebody else may have closed it since, all
+/// or a part, or set a stop on it. From this read to its order it has the
+/// lock that a row's Close and a smart order take, so that no two of them go
+/// by the same size.
+async fn as_it_is_now(
+    ctx: &AppState,
+    h: &BrokerHandle,
+    (p, key): (&Position, &str),
+    closed: &mut Closed,
+) {
+    let _guard = stripe(key).lock().await;
+    let leg = leg_for(ctx, p);
+    if ctx.scalping.monitor.manages(&leg).await {
+        return closed.by_the_terminal(p, close_apart(ctx, &leg).await);
+    }
+    let Some(held) = held_now(h).await else {
+        return closed.not_read(p);
+    };
+    let mut not_certain = held.at_least.iter().chain(&held.unknown);
+    if not_certain.any(|row| is_of(&leg, row)) {
+        return closed.by_the_terminal(p, close_apart(ctx, &leg).await);
+    }
+    let rows: Vec<&Position> = held.positions.iter().filter(|r| is_of(&leg, r)).collect();
+    if rows.is_empty() && not_returned(&held, &p.exchange) {
+        return closed.not_read(p);
+    }
+    for row in rows.into_iter().filter(|row| row.quantity != 0) {
+        let placed = broker_call(&h.id, h.broker.square_off(&h.auth, row)).await;
+        closed.result.record(&label(row), placed);
+    }
+}
+
+/// What the account holds now, in good time or not at all. A read sends no
+/// order, so one that failed is tried once more.
+async fn held_now(h: &BrokerHandle) -> Option<Held> {
+    for wait in [Duration::ZERO, READ_AGAIN] {
+        tokio::time::sleep(wait).await;
+        let read = broker_call(&h.id, h.broker.get_held_positions(&h.auth));
+        match tokio::time::timeout(READ_WAIT, read).await {
+            Ok(Ok(held)) => return Some(held),
+            Ok(Err(e)) => tracing::warn!("Close All could not read the positions: {}", e.code()),
+            Err(_) => tracing::warn!("Close All: the broker did not send the positions in time"),
+        }
+    }
+    None
 }
 
 /// The `managed` positions by the terminal, the others by the sandbox itself.

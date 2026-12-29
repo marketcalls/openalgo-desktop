@@ -127,6 +127,145 @@ async fn close_all_beside_a_stop_says_what_is_still_open() {
     }
 }
 
+/// Close All beside a stop goes from one position to the next, and somebody
+/// else can close one that it has not come to yet: what is held then is sold,
+/// on its side, and not what was held at the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_all_closes_what_is_held_when_it_comes_to_a_position() {
+    for way in [Way::All, Way::Api] {
+        for left in [0, 65, -65] {
+            let p = Page::open().await;
+            p.holds(&[(OPT, 65), (PUT, 130)]);
+            p.save_stop("live").await;
+            let gate = p.hold_orders();
+            let meanwhile = async {
+                p.first_order_waits(&gate).await;
+                p.holds(&[(OPT, 65), (PUT, left)]);
+                gate.release.notify_one();
+            };
+            let ((s, b), ()) = tokio::join!(way.press(&p, "live"), meanwhile);
+            assert_eq!(p.sold(PUT), left, "{way:?}: {b}");
+            assert_eq!((s, p.sold(OPT)), (StatusCode::OK, 65), "{way:?}: {b}");
+            p.h.shutdown().await;
+        }
+    }
+}
+
+/// The order of a row's Close is at the broker when Close All comes to the
+/// same position: it waits for that one, and sells nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_all_waits_for_a_close_of_the_same_position() {
+    let p = Page::open().await;
+    p.holds(&[(OPT, 65), (PUT, 65)]);
+    p.save_stop("live").await;
+    let gate = p.hold_orders();
+    let row = json!({"symbol": PUT, "exchange": "NFO", "product": "MIS", "mode": "live"});
+    let all = async {
+        p.first_order_waits(&gate).await;
+        let filled = async {
+            wait_for(|| p.sold(OPT) == 65).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            p.holds(&[(OPT, 65), (PUT, 0)]);
+            gate.release.notify_one();
+        };
+        tokio::join!(Way::All.press(&p, "live"), filled).0
+    };
+    let (one, all) = tokio::join!(p.post("/close_position", row), all);
+    assert_eq!(one.0, StatusCode::OK, "{}", one.1);
+    assert_eq!(all.0, StatusCode::OK, "{}", all.1);
+    assert_eq!((p.sold(OPT), p.sold(PUT)), (65, 65));
+}
+
+/// A stop is set on the other position while Close All is at the first, and
+/// it is hit. The position book is late: the terminal knows that its exit is
+/// on its way, and nothing more is sold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_all_leaves_a_position_to_a_stop_that_was_set_meanwhile() {
+    let p = Page::open().await;
+    p.holds(&[(OPT, 65), (PUT, 65)]);
+    p.save_stop("live").await;
+    let gate = p.hold_orders();
+    let meanwhile = async {
+        p.first_order_waits(&gate).await;
+        let (scalping, mut stop) = (&p.h.ctx.scalping, leg("live"));
+        stop.symbol = PUT.into();
+        scalping.store.upsert_sl(&stop).unwrap();
+        scalping.monitor.sync().await;
+        scalping.monitor.process_tick(PUT, "NFO", 94.0).await;
+        wait_for(|| p.sold(PUT) == 65).await;
+        gate.release.notify_one();
+    };
+    let ((_, b), ()) = tokio::join!(Way::All.press(&p, "live"), meanwhile);
+    assert_eq!((p.sold(OPT), p.sold(PUT)), (65, 65), "{b}");
+}
+
+/// What is held of a position cannot be read when Close All comes to it:
+/// nothing is sent for it by the size from before, and it is named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_all_sends_nothing_for_a_position_it_cannot_read_again() {
+    for exchange_left_out in [false, true] {
+        let p = Page::open().await;
+        p.holds(&[(OPT, 65), (PUT, 65)]);
+        p.save_stop("live").await;
+        let gate = p.hold_orders();
+        let meanwhile = async {
+            p.first_order_waits(&gate).await;
+            if exchange_left_out {
+                p.holds(&[]);
+                *p.h.mock.unread_positions.lock() = &["NFO"];
+            } else {
+                *p.h.mock.positions.lock() = Some(Err("Try again later".into()));
+            }
+            gate.release.notify_one();
+        };
+        let ((s, b), ()) = tokio::join!(Way::All.press(&p, "live"), meanwhile);
+        assert_eq!(p.sold(PUT), 0, "{b}");
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
+        let message = b["message"].as_str().unwrap();
+        for part in [PUT, "could not be read", "may still be open"] {
+            assert!(message.contains(part), "{part}: {b}");
+        }
+        p.h.shutdown().await;
+    }
+}
+
+/// A Buy of the scalping page has just filled, and the position book does not
+/// show it: Close All closes the rest, and does not say that all is closed.
+#[tokio::test]
+async fn close_all_names_a_buy_that_the_position_book_does_not_show() {
+    for way in [Way::All, Way::Api] {
+        for shown in [&[(PUT, 65)][..], &[(OPT, 0), (PUT, 65)][..], &[][..]] {
+            let p = Page::open().await;
+            p.holds(shown);
+            let (s, b) = p.sends("BUY", 65, Value::Null).await;
+            assert_eq!(s, StatusCode::OK, "{b}");
+            p.pass(1, &[("MOCK-1", "BUY", 65, "complete")]).await;
+            let (_, b) = way.press(&p, "live").await;
+            let rest = if shown.is_empty() { 0 } else { 65 };
+            assert_eq!((p.sold(OPT), p.sold(PUT)), (-65, rest), "{b}");
+            assert_eq!(b["status"], "error", "{way:?}: {b}");
+            let message = b["message"].as_str().unwrap();
+            let named = [OPT, "has just filled", "does not show it yet"];
+            assert!(named.iter().all(|n| message.contains(n)), "{b}");
+            p.h.shutdown().await;
+        }
+    }
+}
+
+/// A Buy of the scalping page that has been at the broker for a minute is an
+/// order, and no position: Close All closes the others and is done.
+#[tokio::test]
+async fn close_all_does_not_take_a_resting_order_for_a_position() {
+    let p = Page::open().await;
+    p.holds(&[(PUT, 65)]);
+    let (s, b) = p.sends("BUY", 65, Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    p.pass(60, &[("MOCK-1", "BUY", 65, "open")]).await;
+    let (s, b) = Way::All.press(&p, "live").await;
+    assert_eq!((s, p.sold(PUT)), (StatusCode::OK, 65), "{b}");
+    assert_eq!(b["message"], "All Open Positions Squared Off");
+}
+
 /// The broker did not return some exchanges: Close All closes the rest, names
 /// those exchanges once, and is no success.
 #[tokio::test]
@@ -204,6 +343,27 @@ async fn in_the_sandbox_a_stop_sells_nothing_beside_a_close_that_waits() {
         assert_eq!(sandbox_net(&p).await, 0, "{way:?}: {b}");
         p.h.shutdown().await;
     }
+}
+
+/// The exit of a position with a stop waits for a price in the sandbox. Close
+/// All pressed again says that, as it does for a position without a stop, and
+/// not that closing it failed.
+#[tokio::test]
+async fn close_all_pressed_again_in_the_sandbox_says_that_the_exit_waits() {
+    let p = Page::open().await;
+    long_in_the_sandbox(&p).await;
+    p.h.mock.quotes.lock().remove(&format!("NFO:{OPT}"));
+    for press in 1..=2 {
+        let (s, b) = Way::Api.press(&p, "sandbox").await;
+        assert_eq!(
+            (s, &b["failed_closures"]),
+            (StatusCode::OK, &json!(0)),
+            "{press}: {b}"
+        );
+        let waits = "Closed 0 positions (1 close order waiting for a price)";
+        assert_eq!(b["message"], waits, "{press}");
+    }
+    assert_eq!(sandbox_net(&p).await, 65);
 }
 
 /// Close All in the sandbox says how many are closed, also with a stop on

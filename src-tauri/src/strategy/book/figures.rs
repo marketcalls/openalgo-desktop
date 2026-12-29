@@ -2,7 +2,7 @@
 //! database (web `database/strategy_book_db.py`).
 
 use super::super::dispatch::RunMode;
-use crate::brokers::common::mapping::Exchange;
+use crate::brokers::common::mapping::{position_product, Exchange};
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
 use chrono_tz::Asia::Kolkata;
 
@@ -86,16 +86,20 @@ pub fn is_carried(exchange: &str, product: &str) -> bool {
 /// What tells one position from another in the position book of a mode.
 ///
 /// A crypto venue has no products. Its brokers take any with an order and
-/// list the contract under one, so there the product is left empty. The
-/// sandbox keeps a position for each product on every exchange.
+/// list the contract under one, so there the product is left empty. A carried
+/// derivative is one position under either word for it (`position_product`).
+/// The sandbox keeps a position for each product on every exchange.
 pub fn position_contract(
     symbol: &str,
     exchange: &str,
     product: &str,
     mode: RunMode,
 ) -> (String, String, String) {
-    let one_product = mode == RunMode::Live && exchange == Exchange::Crypto.as_str();
-    let product = if one_product { "" } else { product };
+    let product = match mode {
+        RunMode::Sandbox => product,
+        RunMode::Live if exchange == Exchange::Crypto.as_str() => "",
+        RunMode::Live => position_product(exchange, product),
+    };
     (symbol.into(), exchange.into(), product.into())
 }
 

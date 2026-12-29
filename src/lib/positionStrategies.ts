@@ -1,4 +1,5 @@
 import { asNumber, nonZero } from '@/components/agent/viz/spec'
+import { positionProduct } from '@/lib/positionProduct'
 import { keyedRows } from '@/lib/rowKeys'
 import type { BookMode, Position, StrategyLeg, UndecidedLeg } from '@/types/trading'
 
@@ -92,8 +93,9 @@ export interface ReadStrategies {
 type Contract = Pick<StrategyLeg, 'symbol' | 'exchange' | 'product'>
 
 export function contractKey({ symbol, exchange, product }: Contract, mode: BookMode): string {
+  if (mode === 'sandbox') return `${exchange}:${symbol}:${product}`
   // Delta Exchange and CoinDCX take an order's product but report every futures position as NRML.
-  const reported = exchange === 'CRYPTO' && mode === 'live' ? '' : product
+  const reported = exchange === 'CRYPTO' ? '' : positionProduct(exchange, product)
   return `${exchange}:${symbol}:${reported}`
 }
 

@@ -539,6 +539,43 @@ Feature: Books, funds, margin and P&L
     Then the question says that OpenAlgo could not read it, and what can happen
     And nothing is sent until the trader confirms
 
+  # Source: src-tauri/src/services/running_positions.rs
+  # Source: src/lib/positionStrategies.ts
+  # Test: src/lib/trading/runningStrategies.test.ts "finds a carried position under either word for it, in Live"
+  # Test: src/lib/trading/runningStrategies.test.ts "finds the one position of a broker that has no MIS on the exchange"
+  # Test: src/pages/Positions.running.test.tsx "asks for a carried option whichever word the broker has for it"
+  # Test: src/components/trading/dock/TradingDock.test.tsx "names the running strategy of a carried option that the broker shows as CNC"
+  # Test: src/components/trading/ChartPane.actions.test.tsx "names the running strategy of a carried position that the broker shows as CNC"
+  # Test: src/components/agent/OrderApproval.test.tsx "names it for a carried option asked for as %s"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "a_running_strategy_is_named_for_the_one_position"
+  # Test: src-tauri/tests/it/scalping/carried.rs "a_running_strategy_is_named_by_its_own_position"
+  @FR-ACC-27 @FR-ACC-26
+  Scenario Outline: Close on a position the broker shows under another product
+    Given the running strategy "EMA Cross" bought 65 of an NFO option as <sent> at <broker>
+    And <broker> shows the position as <shown>
+    When the trader presses Close on it
+    Then the question names "EMA Cross" before anything is sent
+
+    Examples:
+      | broker        | sent | shown |
+      | Nubra         | NRML | CNC   |
+      | Motilal Oswal | MIS  | NRML  |
+
+  # Source: src-tauri/src/strategy/book/products.rs
+  # Test: src-tauri/tests/it/scalping/carried.rs "a_close_of_the_cnc_row_ends_what_a_workflow_bought_as_nrml"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "a_close_ends_what_a_workflow_bought_as_mis"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "what_a_workflow_bought_as_mis_is_held_the_next_day"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "a_share_from_before_the_update_ends_with_its_position"
+  # Test: src-tauri/src/strategy/book/tests.rs "a_carried_derivative_is_one_position_under_either_word"
+  # Test: src/lib/positionStrategies.test.ts "matches a carried derivative whichever word the broker has for it"
+  @FR-ACC-27 @FR-ACC-24
+  Scenario: A workflow's share of a position the broker shows under another product
+    Given a workflow bought 65 of an NFO option as MIS at Motilal Oswal, which shows it as NRML
+    Then Positions names the workflow for that position
+    And the workflow reads 65 held, the next day too
+    When the trader presses Close on the position and it fills
+    Then the workflow reads nothing held
+
   # -------------------------------------------------------------- exports
 
   # Source: src/lib/csvFileName.ts

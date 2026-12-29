@@ -182,4 +182,38 @@ describe('what a question before a close says of them', () => {
     expect(runningInWords(held, 'live', { ...btc, product: 'NRML' })).toHaveLength(1)
     expect(runningInWords(held, 'sandbox', { ...btc, product: 'NRML' })).toEqual([])
   })
+
+  // Nubra has one word for all that is carried: an NRML position is a CNC row there.
+  it('finds a carried position under either word for it, in Live', () => {
+    const option = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+    for (const [held, row] of [
+      ['NRML', 'CNC'],
+      ['CNC', 'NRML'],
+    ]) {
+      const own = running([holding('EMA Cross', { ...option, product: held })])
+      expect(runningInWords(own, 'live', { ...option, product: row })).toHaveLength(1)
+      expect(runningInWords(own, 'sandbox', { ...option, product: row })).toEqual([])
+    }
+  })
+
+  it('keeps an intraday position, and shares that are owned, apart from it', () => {
+    const none = (exchange: string, held: string, row: string) => {
+      const own = running([holding('EMA Cross', { exchange, product: held })])
+      expect(runningInWords(own, 'live', { symbol: 'SBIN', exchange, product: row })).toEqual([])
+    }
+    none('NFO', 'MIS', 'CNC')
+    none('NFO', 'NRML', 'MIS')
+    none('NSE', 'NRML', 'CNC')
+    none('BSE', 'CNC', 'NRML')
+  })
+
+  // Motilal Oswal has one product for F&O. The answer names it for what is held, and the
+  // Agent can ask for the other one.
+  it('finds the one position of a broker that has no MIS on the exchange', () => {
+    const option = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+    const own = running([holding('EMA Cross', { ...option, product: 'NRML' })])
+    const asked = { ...option, product: 'MIS' }
+    expect(runningInWords({ ...own, nrml_only: ['NFO', 'BFO'] }, 'live', asked)).toHaveLength(1)
+    expect(runningInWords({ ...own, nrml_only: ['BFO'] }, 'live', asked)).toEqual([])
+  })
 })

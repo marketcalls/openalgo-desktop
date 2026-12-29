@@ -128,6 +128,18 @@ describe('Close on a position that a running strategy holds', () => {
     )
   })
 
+  // Nubra has one word for all that is carried: the strategy's NRML position is a CNC row there.
+  it('asks for a carried option whichever word the broker has for it', async () => {
+    const option = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+    running(held('Iron Fly', { ...option, product: 'NRML', quantity: 65 }))
+    await open(undefined, false, [{ ...SBIN, ...option, product: 'CNC', quantity: 65 }])
+    await pressClose(option.symbol)
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'Iron Fly is running and still holds this position.'
+    )
+    expect(mocks.closePosition).not.toHaveBeenCalled()
+  })
+
   it('goes by what runs, not by who the book names', async () => {
     running(held('Breakout', { kind: 'openscript', strategy_id: null }))
     await open([])

@@ -281,3 +281,19 @@ fn a_close_of_a_contract_that_is_not_named_whole_is_refused() {
     kit.fill(LIVE, "2", -100.0, 510.0, true);
     assert_eq!(kit.left("A"), (100.0, 0.0));
 }
+
+/// A broker can have one word for all that is carried (Nubra shows CNC): a
+/// leg bought as NRML is in that row. Shares that are owned, an intraday
+/// position and the sandbox's products are positions of their own.
+#[test]
+fn a_carried_derivative_is_one_position_under_either_word() {
+    let told = |exchange, product, mode| position_contract("X", exchange, product, mode).2;
+    for exchange in ["NFO", "BFO", "MCX", "CDS"] {
+        assert_eq!(told(exchange, "CNC", LIVE), "NRML");
+        assert_eq!(told(exchange, "NRML", LIVE), "NRML");
+        assert_eq!(told(exchange, "MIS", LIVE), "MIS");
+        assert_eq!(told(exchange, "CNC", SANDBOX), "CNC");
+    }
+    assert_eq!(told("NSE", "CNC", LIVE), "CNC");
+    assert_eq!(told("CRYPTO", "MIS", LIVE), "", "a crypto venue has none");
+}

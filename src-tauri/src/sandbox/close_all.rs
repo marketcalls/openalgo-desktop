@@ -1,5 +1,6 @@
 //! `closeposition` without a symbol: close everything open.
 
+use super::db::PositionRow;
 use super::positions::{self, CloseOutcome};
 use super::replies::{CloseAllReply, Message, ANALYZE, SUCCESS};
 use super::types::SbResult;
@@ -65,18 +66,17 @@ impl Sandbox {
         let mut open: Vec<_> = rows.iter().filter(|p| p.quantity != 0).collect();
         let mut tally = Tally::default();
         for leg in apart {
-            let all = open.len();
-            open.retain(|p| {
-                let same = p.symbol == leg.symbol
+            let (own, others): (Vec<_>, Vec<_>) = open.into_iter().partition(|p| {
+                p.symbol == leg.symbol
                     && p.exchange.eq_ignore_ascii_case(&leg.exchange)
-                    && same_product(&leg.exchange, p.product.as_str(), &leg.product);
-                !same
+                    && same_product(&leg.exchange, p.product.as_str(), &leg.product)
             });
-            match (leg.sent, open.len() < all) {
-                (Some(true), false) => tally.count(CloseOutcome::Filled),
-                (Some(true), true) => tally.count(CloseOutcome::Pending),
-                (_, true) => tally.count(CloseOutcome::Failed),
-                (_, false) => {}
+            open = others;
+            match (leg.sent, own.first()) {
+                (Some(true), None) => tally.count(CloseOutcome::Filled),
+                (Some(true), Some(_)) => tally.count(CloseOutcome::Pending),
+                (_, Some(p)) => tally.count(self.not_sent(p).await),
+                (_, None) => {}
             }
         }
         if rows.is_empty() && tally.closed == 0 {
@@ -96,5 +96,15 @@ impl Sandbox {
             failed_closures: tally.failed,
             mode: ANALYZE,
         })
+    }
+
+    /// What an open position counts as when nothing was sent for it: an exit
+    /// that waits for a price may be there from before.
+    async fn not_sent(&self, p: &PositionRow) -> CloseOutcome {
+        let leg = (&p.symbol, &p.exchange, p.product.as_str());
+        match positions::close_is_pending(self.core(), leg.0, leg.1, leg.2).await {
+            Ok(true) => CloseOutcome::Pending,
+            _ => CloseOutcome::Failed,
+        }
     }
 }

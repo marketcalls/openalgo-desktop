@@ -120,6 +120,22 @@ describe('OrderApproval', () => {
       })
     })
 
+    // A strategy bought it as NRML. Nubra shows it as CNC, and Motilal Oswal has no MIS there.
+    it.each([
+      ['CNC', []],
+      ['NRML', []],
+      ['MIS', ['NFO']],
+    ])('names it for a carried option asked for as %s', async (product, nrml_only) => {
+      const option = { symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' }
+      const holds = { ...held, ...option, product: 'NRML' }
+      const { data } = answer('live')
+      client.get.mockResolvedValue({ data: { ...data, held: [holds], nrml_only } })
+      renderWithQuery(<OrderApproval requirement={close({ ...option, product })} />)
+      expect(
+        await screen.findByText(/^EMA Cross is running and still holds this position\./)
+      ).toBeInTheDocument()
+    })
+
     it('names them for a close of every position', async () => {
       client.get.mockResolvedValue(answer('live'))
       renderWithQuery(

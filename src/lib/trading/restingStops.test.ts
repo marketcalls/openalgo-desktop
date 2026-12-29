@@ -145,6 +145,53 @@ describe('the stop orders a closed position leaves behind', () => {
     expect(said()[0]).toMatch(/^A stop order is still open on NIFTY28JAN27FUT \(NFO\)\./)
   })
 
+  // The scalping terminal answers for a position with a stop, in its own words.
+  it.each([
+    'NIFTY06OCT2622000CE: 65 is still open. The order was refused: No margin.',
+    'The exit for NIFTY06OCT2622000CE has filled and the position book has not caught up yet.',
+    '1 position(s) could not be squared off and are still open: X (NFO): No margin. NIFTY06OCT2622000CE (NFO): The position book could not be read.',
+  ])('tells of the other stops when it is the terminal that names one: %s', async (message) => {
+    const refused = { response: { data: { message } } }
+    fake.api.closeAllPositions.mockRejectedValue(refused)
+    book(
+      { ...STOP, symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' },
+      { ...STOP, symbol: 'NIFTY06OCT2622000PE', exchange: 'NFO' }
+    )
+    const rows = [held('NIFTY06OCT2622000CE', 'NFO'), held('NIFTY06OCT2622000PE', 'NFO')]
+    await expect(closeAllPositionsAndTell(rows)).rejects.toBe(refused)
+    await settle()
+    expect(said()).toHaveLength(1)
+    expect(said()[0]).toMatch(/^A stop order is still open on NIFTY06OCT2622000PE \(NFO\)\./)
+  })
+
+  it('tells of them when only some exchanges could not be read', async () => {
+    const message = 'Samco did not return all positions of BFO, so others may still be open there.'
+    fake.api.closeAllPositions.mockRejectedValue({ response: { data: { message } } })
+    book(STOP)
+    await expect(closeAllPositionsAndTell([SBIN_HELD])).rejects.toBeDefined()
+    await settle()
+    expect(said()).toHaveLength(1)
+  })
+
+  it('says nothing when a close all sent nothing at all', async () => {
+    const message = 'The orders sent earlier could not be read. Nothing was sent.'
+    fake.api.closeAllPositions.mockRejectedValue({ response: { data: { message } } })
+    book(STOP)
+    await expect(closeAllPositionsAndTell([SBIN_HELD])).rejects.toBeDefined()
+    await settle()
+    expect(said()).toEqual([])
+  })
+
+  it('does not take a symbol for another one that it is a part of', async () => {
+    const message = 'NIFTYBEES (NSE): 65 is still open. SBIN (BSE): No answer.'
+    fake.api.closeAllPositions.mockRejectedValue({ response: { data: { message } } })
+    book({ ...STOP, symbol: 'NIFTY' }, STOP)
+    const rows = [held('NIFTYBEES'), held('NIFTY'), SBIN_HELD, held('SBIN', 'BSE')]
+    await expect(closeAllPositionsAndTell(rows)).rejects.toBeDefined()
+    await settle()
+    expect(said()[0]).toMatch(/^2 stop orders are still open\. NIFTY \(NSE\).*SBIN \(NSE\)/)
+  })
+
   it.each(['cancelled amo', 'canceled by user', 'rejected by exchange', 'expired today'])(
     'does not count a stop that is %s',
     async (order_status) => {

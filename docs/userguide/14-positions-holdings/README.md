@@ -80,6 +80,12 @@ name of an API order or a webhook, or an OpenScript run's script and interval.
 Two strategies of the same name on one contract show their ids too. The order
 that a GTT sends in Sandbox when it triggers belongs to whoever placed the GTT.
 
+Your broker can show another product than the one the order had. Nubra shows an
+NRML position in F&O, MCX or currency as CNC. Motilal Oswal shows every F&O
+position as NRML, also one bought as MIS, and carries it to the next day. In Live
+OpenAlgo knows that these are the same position, here and in **Strategy P&L** of
+a workflow.
+
 Point at a tag with a dotted line, move to it with the keyboard or tap it to
 see each share or the reason. Shares can point in opposite directions: 100
 bought by one strategy and 150 sold by another is a position of -50. If you
@@ -133,7 +139,10 @@ then says the position was closed, or why not.
 **All positions**: choose **Close All**, then confirm. It closes every open
 position of the account, whatever your filters show. The question names the
 mode, each position and every running strategy that holds one, and says how many
-your filters hide.
+your filters hide. In Live, while a position has a stop from the **Scalping**
+page, OpenAlgo closes one position after the other and reads each again first, so
+one that was closed in the meantime is not sold a second time. If a position
+cannot be read then, nothing is sent for it and the message names it.
 
 **While a question is open** its quantities and holders follow each refresh,
 and your answer closes whatever is open by then. If the last refresh failed, it
@@ -214,7 +223,7 @@ for example:
   says so. Keep it if it protects shares you still own.
 - **After Close All** one message names the stops on the symbols you had open
   (the first five, then a count). A stop on any other symbol is not named, and
-  neither is the stop of a position that could not be closed.
+  neither is the stop of a position that the close named as not closed.
 - **After Close half** on the chart the message names a stop that is larger
   than what you have left. When it triggers, the rest of it opens a position
   the other way.
