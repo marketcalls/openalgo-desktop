@@ -13,7 +13,7 @@ use super::legs::{
     OPTION_TYPES,
 };
 use super::orders::{
-    finish, invalid_price_reason, runtime_order_error, VALID_ACTIONS, VALID_PRICE_TYPES,
+    finish, invalid_price_reason, runtime_order_error, succeeded, VALID_ACTIONS, VALID_PRICE_TYPES,
     VALID_PRODUCT_TYPES,
 };
 use super::NodeFamily;
@@ -641,9 +641,41 @@ impl FlowNode for OptionsMultiOrderNode {
             strategy: ctx.strategy_tag(data),
             strike_int: None,
         };
-        let result = ctx.client.options_multi_order(&order).await;
+        let result = by_its_legs(ctx.client.options_multi_order(&order).await);
         finish(ctx, data, "Options multi-order result", result)
     }
+}
+
+/// The reply of `optionsmultiorder` with the status its legs give it. The API
+/// answers `success` for an order it carried out, whatever became of the legs:
+/// each leg's row says that, and each order's of a leg that was split. The web
+/// goes by the first word alone, so a run logged a spread as placed whose
+/// hedge was refused, and went on to the next node.
+fn by_its_legs(mut reply: Value) -> Value {
+    let rows = |of: &Value, key: &str| -> Vec<Value> {
+        let rows = of.get(key).and_then(Value::as_array);
+        rows.cloned().unwrap_or_default()
+    };
+    let in_full = |leg: &Value| succeeded(leg) && rows(leg, "split_results").iter().all(succeeded);
+    let short: Vec<String> = rows(&reply, "results")
+        .iter()
+        .filter(|leg| !in_full(leg))
+        .map(|leg| pyfmt::str(&leg["leg"]))
+        .collect();
+    // A reply that is an error says why itself.
+    let Some((last, others)) = short.split_last().filter(|_| succeeded(&reply)) else {
+        return reply;
+    };
+    let legs = if others.is_empty() {
+        format!("Leg {last} was")
+    } else {
+        format!("Leg {} and leg {last} were", others.join(", leg "))
+    };
+    reply["status"] = json!("error");
+    reply["message"] = json!(format!(
+        "{legs} not placed in full. Check the order book, then place what is missing yourself."
+    ));
+    reply
 }
 
 #[cfg(test)]

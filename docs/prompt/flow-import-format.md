@@ -1094,6 +1094,10 @@ Legs are placed in order and **a multi-leg basket fails leg by leg** - if leg
 three is rejected, legs one and two are already filled. That is why a malformed
 strike or expiry is refused at save time rather than at run time.
 
+**Desktop:** the node fails when a leg, or any order of a leg that was split,
+was not placed. Its branch stops, and its `message` names the legs; the rows of
+all legs stay in `results`. OpenAlgo web goes on as if the strategy was placed.
+
 ```json
 {
   "id": "node_2",

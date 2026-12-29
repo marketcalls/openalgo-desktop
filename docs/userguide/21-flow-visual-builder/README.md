@@ -397,7 +397,9 @@ for it.
 When a node fails (the broker refused an order, a check could not be made,
 the Telegram bot is stopped), nothing below it runs and the run is recorded as
 failed with the broker's or the service's own words. Put independent work on
-its own branch from the trigger.
+its own branch from the trigger. A **Multi-Leg** node fails too when only some
+of its legs were placed: the run log names the legs that were not, and those
+that were are in your order book.
 
 ### When a workflow does not run
 
