@@ -1218,7 +1218,7 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/turned_twice.rs "beside_a_target_that_is_no_price_no_older_level_stays"
   # Test: src-tauri/tests/it/scalping/turned_twice.rs "the_levels_of_an_order_that_is_filling_stay_beside_the_next_one"
   @FR-SCL-72
-  Scenario: An order that opens a position leaves nothing of what was set before
+  Scenario: An order with a level that opens a position leaves nothing of what was set before
     Given nothing is held, and a stop-loss from an earlier position is still set
     When the trader sells 65 with only a predefined target
     Then only that target is set
@@ -1256,6 +1256,31 @@ Feature: The scalping terminal
     And the position book still shows 65 long
     When the trader sells 65 more
     Then the stop-loss stays
+
+  # Source: src-tauri/src/scalping/monitor/leftover.rs
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "an_order_waits_while_the_book_shows_the_side_before_the_last_two_orders"
+  @FR-SCL-73
+  Scenario: An order waits while the position book is two orders behind
+    Given the trader turned 65 long into 65 short with a predefined stop-loss, and closed the 65 short
+    And the position book still shows 65 long, and the price is beyond that stop-loss
+    When the trader sells 65 with nothing ticked
+    Then nothing is sent, and the trader is asked to try again in a few seconds
+    When the position book shows that nothing is held
+    Then the stop-loss is removed, and the next Sell is sent
+
+  # Source: src-tauri/src/scalping/monitor/leftover.rs
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "a_part_that_is_certain_on_the_other_side_takes_the_old_stop_away"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "a_part_that_is_certain_on_its_own_side_keeps_the_stop"
+  @FR-SCL-73
+  Scenario Outline: A certain part of a position at Samco decides about an old stop
+    Given a stop-loss for a short position, and Samco's lists show at least 65 <side> for certain
+    When the trader sells 130 with nothing ticked
+    Then the old stop-loss <stop>
+
+    Examples:
+      | side  | stop                                               |
+      | long  | is removed before the order, and the trader is told |
+      | short | stays                                              |
 
   # Source: src/components/scalping/SetSLDialog.tsx
   # Test: src/components/scalping/SetSLDialog.test.tsx "is saved for the side that is held: %s"

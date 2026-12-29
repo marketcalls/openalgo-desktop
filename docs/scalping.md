@@ -79,8 +79,11 @@ Two ways to protect a position:
   only takes something off a position, or that is refused, leaves the stop there
   as it is. With only **Target** ticked, an order that adds to a position sets
   the target and leaves the position's own stop. With only **SL** ticked, it sets
-  the stop and leaves the position's own target. An order that opens a position or
-  turns one round leaves nothing of what was set before. See
+  the stop and leaves the position's own target. An order with one of the two
+  ticked that opens a position or turns one round leaves nothing of what was set
+  before. With neither ticked, a stop or target that is still on the row of a
+  closed position stays while the price has not reached it, and counts for the
+  new position: look at the row first. See
   [When a predefined stop is set](#when-a-predefined-stop-is-set).
 - **Per position**: **Set SL** (or **Set Call SL** and **Set Put SL**) in the
   order card, or **Risk** on a row of the Positions tab, opens "SL, Target,
@@ -349,7 +352,8 @@ position back, OpenAlgo removes it before that order goes out, wherever the pric
 and says so: "it was set for a short position, and the position is now 65 long."
 So the new position has only what that order brings. OpenAlgo does this when the
 position book, or its own orders while the book is behind them, show the position on
-the other side. When neither does, the old stop stays, as it may be right. When it
+the other side. At Samco the part of a position that is certain is enough for that;
+on the stop's own side it keeps the stop. When neither does, the old stop stays, as it may be right. When it
 cannot be removed, an order that would open a position on its side is not sent, and
 the message says why; one that only closes what you hold goes out.
 

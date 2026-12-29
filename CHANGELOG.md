@@ -61,11 +61,13 @@ without a message.
   no longer leads to a second exit.** These brokers then show the order as
   rejected although it still works. OpenAlgo now keeps following it, for
   scalping stops, strategies and OpenScript runs. The order may also have
-  ended without the broker saying so. Nothing more is sent for its position
-  until then, so OpenAlgo tells you once for each such order what to check. For
-  a scalping order you can mark it as not placed on the Health page once it has
-  ended, and the stop works again. The Close leg button of a strategy says that
-  an exit is under way, not that the leg is not open.
+  ended without the broker saying so. For a strategy or an OpenScript run
+  nothing more is sent for its position until then; a scalping stop and Close
+  still send what that order leaves of the position. OpenAlgo tells you once
+  for each such order what to check. A scalping order you can mark as not
+  placed on the Health page once it has ended, and the stop covers the whole
+  position again. The Close leg button of a strategy says that an exit is
+  under way, not that the leg is not open.
 - **A split order over the API goes on after every error your broker states**,
   as on OpenAlgo web. This is new for two answers, after which 1.0.15 did not
   send the remaining parts: an IIFL Capital error code without an order number,
@@ -142,61 +144,83 @@ without a message.
 - **A stop-loss, a Close and your Buy and Sell keys no longer sell the same
   position twice.** OpenAlgo counts every order of the Scalping page, also
   after you leave the page, change the stop or restart. A stop does not sell
-  what your Sell key is selling already, and neither does Close. A second press
-  of Close before the first is answered sends nothing.
-- **You are told when a stop needs you**, on every page, on your alert channels
-  and on the Health page: when the broker refuses its exit, gives no answer, or
-  an exit does not fill. The row says **Trying again** or **Needs you** with
-  the reason, also on a page you open later. For an order without an answer that
-  may have closed your position you are told again after 5 and 15 minutes.
+  what your Sell key is selling already, and neither does Close. A second
+  press of Close before the first is answered sends nothing.
+- **You are told when a stop needs you**, on every page, on your alert
+  channels and on the Health page: when the broker refuses its exit, gives no
+  answer, or an exit does not fill. The row says **Trying again** or **Needs
+  you** with the reason, also on a page you open later. For an order without
+  an answer that may have closed your position, you are told again after 5 and
+  15 minutes.
 - **An order without an answer holds back only its own quantity**, for as long
-  as the position book shows the whole position: the stop protects the rest and
-  Close sells the rest. Once the position book shows the position without that
-  part, nothing is sent for the rest either, because that order may still take
-  it. The part in doubt is not sent again until the order book shows what
+  as the position book shows the whole position: the stop protects the rest
+  and Close sells the rest. Once the position book shows the position without
+  that part, nothing is sent for the rest either, because that order may still
+  take it. The part in doubt is not sent again until the order book shows what
   became of it, or you mark the order as not placed on the Health page. A Buy
   without an answer holds back neither the stop nor Close.
 - **What a message says of your stop is what the stop does.** Beside an order
-  that is not settled it says that the stop still protects the position, or how
-  much of it, or that nothing more is sent. When that changes for 10 seconds
-  while the position is open, another message says so, and the Health page shows
-  it as it is when you look.
-  You are asked to manage the position yourself only when nothing more is sent
-  for it. When you may have to close it in your broker's app, the message says
-  to remove the stop in OpenAlgo first, because the stop could sell it once
-  more.
-- **What a message says of your position is what the position book shows.** If
-  an order without an answer has turned it, the message says how much is held
-  on the other side and that no stop protects it. When OpenAlgo cannot tell what
-  you hold, it says so. A stop is not said to protect while no prices reach
-  OpenAlgo, you are not signed in to that account, or the position book cannot be
-  read: you are told that you have to watch the position yourself.
-- **A position with only a target is not said to be protected by a stop.** The
-  row and the messages say that no stop-loss is set, and that the target closes
-  the position when it is reached. You can change that target without entering a
-  stop-loss.
-- **The predefined stop-loss and target are set by OpenAlgo itself**, also when
-  you leave the page or close the browser right after the order, and only for a
-  position that is really there. Selling a part of a position, or an order the
-  broker rejects, no longer changes the stop you had.
-- **A stop left from an earlier position no longer sells your new one.** It is
-  removed first, or the new order is not sent and you are told why.
+  that is not settled it says that the stop still protects the position, or
+  how much of it, or that nothing more is sent. It says so too when the stop
+  cannot send anything: no prices reach OpenAlgo, you are not signed in to
+  that account, or the position book cannot be read. When that changes for 10
+  seconds, as long as the position is open, another message says so, and the
+  Health page shows it when you look. You are asked to manage the position
+  yourself only when nothing more is sent for it. When you may have to close
+  it in your broker's app, the message says to remove the stop or the target
+  in OpenAlgo first, because it could sell it once more.
+- **A position with only a target is not said to be protected.** The messages,
+  the row and the Health page say that no stop-loss is set, and that the
+  target still closes the position, or what is left of it, when it is reached.
+  Nothing closes it when the price goes the other way. With both set, you are
+  told which of the two was reached. The window that Edit opens for such a
+  position no longer shows a stop-loss of 0 or a very large number. You can
+  set or change a target there without a stop-loss, on any position, and you
+  are told before you save when that takes a stop-loss away.
+- **What a message says of your position is what the position book shows.**
+  When an order without an answer has turned it, you are told how much you
+  hold on the other side now, that no stop protects it, and what Close does.
+  When nobody knows what you hold, it says that.
+- **The predefined stop-loss and target are set by OpenAlgo itself**, also
+  when you leave the page or close the browser right after the order, and only
+  for a position that is really there. Selling a part of a position, or an
+  order the broker rejects, no longer changes the stop you had.
+- **A predefined target that is no price no longer keeps the stop-loss beside
+  it from being set.** On an option you sell at 8, a target of 10 points, or
+  of 100% and more, is not above 0. The stop-loss is set, and you are told
+  that the target is not, and why. An order that adds to a position leaves
+  what you had set and it does not bring: with only a predefined stop-loss it
+  no longer removes the position's target, and with only a target no longer
+  the stop-loss.
+- **A stop or target left from an earlier position no longer closes your new
+  one.** When the earlier position is closed and the price is already beyond
+  its stop or target, that is removed first, or the new order is not sent and
+  you are told why. When your orders turned the position round, what was set
+  for it is removed before an order that may turn it back, and you are told.
+  When you sell 130 to turn 65 long into 65 short, the short has only what
+  that order brings. With neither SL nor Target ticked, a stop or target that
+  is still on the row of a closed position stays while the price has not
+  reached it, and counts for the new position.
 - **Close and F6 work while the broker is slow.** OpenAlgo waits at most 5
   seconds for the position book, then says so. They also say what they could
   not close.
 - **Every stop you see is watched, or the row says that it is not**: Not
-  watched, Not known, On hold, or Wrong side. Not watched is shown beside Needs
-  you as well. Prices are asked for again when the broker's feed refused the
-  contract.
+  watched, Not known, On hold, or Wrong side. Not watched is shown beside
+  Needs you as well. A row on which neither a stop-loss nor a target is set
+  says Nothing set. Prices are asked for again when the broker's feed refused
+  the contract.
 - A stop you change or remove while its exit is being sent tells you that it
-  had already fired, and how much was sent. A stop that cannot be removed stays
-  in force and says so.
+  had already fired, and how much was sent. A stop that cannot be removed
+  stays in force and says so.
 - When saving or removing a stop gets no answer, the page no longer says that
-  the position is not protected, or that the stop is still active: it says that
-  this is not confirmed, and to go by what the row shows.
+  the position is not protected, or that the stop is still active: it says
+  that this is not confirmed, and to go by what the row shows.
 - A trailing stop keeps its last level when you change only the target.
 - An exit whose cancel or change the broker refused no longer blocks the stop
   for the rest of the day.
+- The questions before you quit or update, and the refusal of a broker switch,
+  speak of positions with a scalping stop or target, and no longer promise
+  that they are protected.
 - **A stop no longer sells a position that an earlier order is still selling.**
   Several rare cases are closed. When your broker's order list could not be
   read and you were out of a position and in again, OpenAlgo took both orders
