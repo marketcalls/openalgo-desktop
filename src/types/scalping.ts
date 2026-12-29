@@ -150,7 +150,13 @@ export type ScalpingPosition = Omit<Position, PositionFigure> &
 export type StopExitState = 'retrying' | 'needs_you' | 'needs_you_retrying'
 
 /** Desktop: why the stop on a row does not protect its position, or not yet. */
-export type StopIssue = 'not_known' | 'not_watched' | 'on_hold' | 'wrong_side' | StopExitState
+export type StopIssue =
+  | 'nothing_set'
+  | 'not_known'
+  | 'not_watched'
+  | 'on_hold'
+  | 'wrong_side'
+  | StopExitState
 
 export interface SLStatesResponse {
   status: string
@@ -173,7 +179,7 @@ export interface ScalpingPositionRow {
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
   stopIssue: StopIssue | null
-  stopAlso: StopIssue | null // that no price reaches it, beside another issue
+  stopAlso: StopIssue | null // that nothing is set or no price reaches it, beside another issue
   stopWaitsFor?: string // the order a stop that is on hold waits for
   stopExitMessage?: string // what an exit that has not got through says
   realizedPnl: number | null // null = today's trades are not read, as for buy and sell below

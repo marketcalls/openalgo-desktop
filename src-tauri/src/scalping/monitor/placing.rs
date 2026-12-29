@@ -23,7 +23,7 @@ use std::time::Duration;
 
 /// The longest an order of the page waits for the position book, and for a
 /// price its levels are measured from.
-const BEFORE_ORDER: Duration = Duration::from_millis(500);
+pub(super) const BEFORE_ORDER: Duration = Duration::from_millis(500);
 
 /// An order the page is about to send.
 pub struct NewOrder {
@@ -36,7 +36,7 @@ pub struct NewOrder {
 
 impl NewOrder {
     /// 1 buys, -1 sells.
-    fn side(&self) -> i64 {
+    pub(super) fn side(&self) -> i64 {
         if self.action.eq_ignore_ascii_case("BUY") {
             1
         } else {
@@ -128,6 +128,7 @@ impl RiskMonitor {
             self.price_for(leg, order.levels.as_ref()),
             self.know_the_position(leg)
         );
+        self.turned_stop_goes(leg, &order).await?;
         let (leg, stop) = self.recorded_as(leg);
         let held = self.last_seen(&leg);
         // The last read of the position book has to say so too, and not only
@@ -162,8 +163,11 @@ impl RiskMonitor {
                 let goes_on =
                     |a: &ExitAttempt| (a.counts() || brought(a)) && !a.of_another(&leg.owner);
                 if !slot.as_ref().is_some_and(goes_on) {
-                    let held = held_before(held, stop, side);
-                    *slot = Some(ExitAttempt::on(held, leg.owner.clone()));
+                    let before = held_before(held, stop, side);
+                    *slot = Some(ExitAttempt {
+                        net0_absent: held == Some(LegPosition::Missing),
+                        ..ExitAttempt::on(before, leg.owner.clone())
+                    });
                 }
                 if let Some(a) = slot {
                     // An order against the stop closes what it protects.

@@ -73,20 +73,32 @@ function stopShown(sl: SLState | undefined): number | null {
   return sl && isStopPrice(sl.currentSl) ? sl.currentSl : null
 }
 
+/** Desktop: the target price a row shows. */
+function targetShown(sl: SLState | undefined): number | null {
+  return sl && sl.target > 0 ? sl.target : null
+}
+
+/** Desktop: neither a stop-loss nor a target is on it, so there is nothing that could wait or be watched. */
+function hasNeither(sl: SLState): boolean {
+  return stopShown(sl) === null && targetShown(sl) === null
+}
+
 /** Desktop: why a stop does not protect the open side `side`, or nobody can say that it does. */
 function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side']): StopIssue | null {
   if (!sl || side === '-') return null
-  if (sl.side !== side) return 'wrong_side'
+  const isSet = !hasNeither(sl)
+  if (isSet && sl.side !== side) return 'wrong_side'
   const isRetrying = sl.exit?.state === 'retrying'
   // An order nobody has confirmed says more than that the stop waits for it.
   if (sl.exit && !isRetrying) return sl.exit.state
-  if (sl.waitsFor) return 'on_hold'
+  if (isSet && sl.waitsFor) return 'on_hold'
   // Without prices nothing is tried again.
   return unwatched(sl) ?? (isRetrying ? 'retrying' : null)
 }
 
-/** Desktop: no price reaches a stop, or nobody can say that one does. */
+/** Desktop: nothing is set, or no price reaches what is, or nobody can say that one does. */
 function unwatched(sl: SLState): StopIssue | null {
+  if (hasNeither(sl)) return 'nothing_set'
   if (sl.watched === undefined) return 'not_known'
   return sl.watched ? null : 'not_watched'
 }
@@ -228,7 +240,7 @@ export function buildPositionRows(
       netQty,
       ltp,
       sl: stopShown(sl),
-      target: sl && sl.target > 0 ? sl.target : null,
+      target: targetShown(sl),
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
       stopIssue,
       stopAlso: stopAlsoOf(sl, stopIssue),

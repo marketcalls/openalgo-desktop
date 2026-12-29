@@ -37,4 +37,12 @@ describe('StopNote names what is set on the row', () => {
     expect(container).toHaveTextContent(says)
     if (sl === null) expect(screen.queryByText(/stop/)).not.toBeInTheDocument()
   })
+
+  it('that nothing is set, and what follows from it', () => {
+    const { container } = render(<StopNote row={row('nothing_set', null, null)} />)
+    expect(screen.getByText('Nothing set')).toBeInTheDocument()
+    expect(container).toHaveTextContent(
+      'No stop-loss and no target is set here, so OpenAlgo does not close this position by its price. Press Set to set one.'
+    )
+  })
 })

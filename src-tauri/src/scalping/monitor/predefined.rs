@@ -10,15 +10,20 @@
 //! nothing and removes nothing. Until then the stop that is there stays. When
 //! nothing proves it in time the trader is told, once.
 //!
+//! What is set already stays beside an order's levels only when the order adds
+//! to the position it is for. From flat, or from the other side, the row is
+//! written new: a level of an earlier position never counts for the next one.
+//!
 //! The latest order on the side that is held has its stop in force. While any
 //! order of the record is open the position can still turn, and back again, so
 //! the levels of all of them are kept until the last one has ended.
 
+use super::exits::{protected_side, Cleared};
 use super::guard::{Guard, NO_STOP_ABOVE};
 use super::rest::Rest;
 use super::telling::{notice, order_words, subject, Alert};
 use super::{
-    update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, LegExit, LegPosition,
+    update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, Inner, LegExit, LegPosition,
     RiskMonitor, SentBy, SL_UPDATE_EVENT,
 };
 use crate::scalping::store::{ExitLeg, SlState, SlUpsert, MODE_LIVE};
@@ -47,6 +52,43 @@ impl Distance {
             self.value
         }
     }
+
+    /// Why a `level` this far below `price` on `exchange` is no price; none when
+    /// it is one.
+    fn too_far(self, level: &str, price: f64, exchange: &str) -> Option<String> {
+        let most = if self.percent { 100.0 } else { price };
+        if self.value < most {
+            return None;
+        }
+        let unit = if self.percent {
+            "%"
+        } else if self.value == 1.0 {
+            " point"
+        } else {
+            " points"
+        };
+        Some(format!(
+            "a {} {}{} below the price of {} is not above 0",
+            level,
+            self.value,
+            unit,
+            on_the_row(price, exchange)
+        ))
+    }
+}
+
+/// A price as the row of its position shows it: with four decimals on a currency
+/// contract, else with two.
+fn on_the_row(price: f64, exchange: &str) -> String {
+    let (decimals, halves) = match exchange {
+        "CDS" | "BCD" => (4, 32.0),
+        _ => (2, 8.0),
+    };
+    // The page rounds a half up, Rust to the even digit. Only an eighth, or a
+    // 32nd at four decimals, is exactly a half.
+    let is_half = price * halves % 2.0 == 1.0;
+    let price = if is_half { price.next_up() } else { price };
+    format!("{:.*}", decimals, price)
 }
 
 /// The predefined levels an order came with.
@@ -149,24 +191,70 @@ fn verdict(a: &ExitAttempt, i: usize, pos: Option<LegPosition>, now: DateTime<Ut
     }
 }
 
-/// The stop and target of an order on `side` (1 buys), or why there is no
-/// such price.
-fn prices(l: &Levels, price: f64, side: i64) -> Result<(f64, f64), String> {
-    let sl = l.sl.map(|d| d.points(price));
-    let target = l.target.map(|d| d.points(price));
-    if let Some(points) = sl.filter(|p| side > 0 && *p >= price) {
-        return Err(format!(
-            "a stop-loss of {} points is more than the price of {}",
-            points, price
-        ));
-    }
-    let away = side as f64;
-    let stop = match sl {
-        Some(points) => price - away * points,
-        None if side > 0 => 0.0,
-        None => NO_STOP_ABOVE,
+/// The levels of an order as prices.
+struct Prices {
+    stop: Option<f64>,
+    target: Option<f64>,
+    /// Why there is no such price for the target it came with.
+    no_target: Option<String>,
+}
+
+/// The stop and target of an order on `side` (1 buys), or why nothing of it can
+/// be set. Below the price a level can be too far away: the stop of a long,
+/// without which its target is not set either, and the target of a short, whose
+/// stop is set all the same. A target of 0 would mean none, and nobody would be
+/// told.
+fn prices(l: &Levels, price: f64, side: i64, exchange: &str) -> Result<Prices, String> {
+    let too_far = |level, d: Option<Distance>| d.and_then(|d| d.too_far(level, price, exchange));
+    let no_target = if side > 0 {
+        if let Some(why) = too_far("stop-loss", l.sl) {
+            return Err(why);
+        }
+        None
+    } else {
+        too_far("target", l.target)
     };
-    Ok((stop, target.map_or(0.0, |t| (price + away * t).max(0.0))))
+    let away = side as f64;
+    let stop = l.sl.map(|d| price - away * d.points(price));
+    match no_target {
+        Some(why) if stop.is_none() => Err(why),
+        no_target => Ok(Prices {
+            stop,
+            target: l
+                .target
+                .filter(|_| no_target.is_none())
+                .map(|d| price + away * d.points(price)),
+            no_target,
+        }),
+    }
+}
+
+/// The whole row of a position that `order` holds, from `price` on.
+fn whole_row(leg: &ExitLeg, order: &ExitChild, price: f64, levels: &Prices) -> SlUpsert {
+    let (side, no_stop) = if order.signed(1) > 0 {
+        ("BUY", 0.0)
+    } else {
+        ("SELL", NO_STOP_ABOVE)
+    };
+    let stop = levels.stop.unwrap_or(no_stop);
+    SlUpsert {
+        symbol: leg.symbol.clone(),
+        exchange: leg.exchange.clone(),
+        product: leg.product.clone(),
+        mode: leg.mode.clone(),
+        side: Some(side.into()),
+        entry_price: Some(price),
+        quantity: Some(order.qty),
+        initial_sl: Some(stop),
+        trailing_enabled: Some(false),
+        trailing_step: Some(0.0),
+        highest_price: Some(price),
+        lowest_price: Some(price),
+        current_sl: Some(stop),
+        target: Some(levels.target.unwrap_or(0.0)),
+        is_active: Some(true),
+        owner: (leg.mode == MODE_LIVE).then(|| leg.owner.clone()),
+    }
 }
 
 /// The levels to decide about: which order's stop is to be set now, and which
@@ -243,6 +331,24 @@ impl ExitAttempt {
 }
 
 impl ExitAttempt {
+    /// The order at `i` adds to a position on its side: to the one before it, or
+    /// to what the order whose levels are in force still opens. Also when nobody
+    /// knows what was held: no level goes on a doubt.
+    fn adds(&self, i: usize) -> bool {
+        let side = self.children.get(i).map_or(0, |c| c.signed(1));
+        let in_force = self.set_by.filter(|by| *by < i);
+        let opening = in_force.and_then(|by| self.children.get(by));
+        opening.is_some_and(|c| !c.terminal() && c.signed(side) > 0)
+            || self.before(i).is_none_or(|n| n * side > 0)
+    }
+
+    /// The stop on the leg stays beside a target of the order at `i`: it adds to
+    /// the position, or only a position book without a row for the leg says that
+    /// nothing was held before it.
+    fn leaves_the_stop(&self, i: usize) -> bool {
+        self.adds(i) || (self.net0_absent && self.before(i) == Some(0))
+    }
+
     /// The first of the orders that may still close all of a position on the
     /// side of the order at `i`, so that no stop for it sends anything.
     /// `shown`: the position book's last word on the leg.
@@ -270,27 +376,10 @@ impl RiskMonitor {
         let Decided { set, over } = a.decided(pos, self.clock.now());
         let mut gen = None;
         if let Some(i) = set {
-            let order = &a.children[i];
             match self.set_predefined(leg, &a, i).await {
-                Set::Done(row) => {
+                Set::Done { row, no_target } => {
                     gen = Some((row.id, row.version));
-                    let stop = row
-                        .current_sl
-                        .filter(|_| order.levels.is_some_and(|l| l.sl.is_some()));
-                    let has_target = order.levels.is_some_and(|l| l.target.is_some());
-                    let how = match stop {
-                        Some(level) => format!(
-                            "its predefined stop-loss is set at {}{}",
-                            level,
-                            if has_target {
-                                ", and its target too"
-                            } else {
-                                ""
-                            }
-                        ),
-                        None => "its predefined target is set".to_string(),
-                    };
-                    self.tell_levels_over(&key, &how);
+                    self.tell_set(&key, (&a, i), &row, no_target);
                 }
                 Set::Kept | Set::Unusable => {}
                 Set::Failed => return,
@@ -354,8 +443,9 @@ impl RiskMonitor {
 
     /// Writes the stop of order `i` over the one that is there, as the
     /// trader's own save does, unless the trader has changed that one since
-    /// the order was sent and it is on the position's side. A target alone
-    /// leaves the rest of such a stop as it is.
+    /// the order was sent and it is on the position's side. What an order that
+    /// adds to a position did not bring, or what of it is no price, stays as it
+    /// is there. Any other order begins a new row.
     async fn set_predefined(&self, leg: &ExitLeg, a: &ExitAttempt, i: usize) -> Set {
         let key = leg.key();
         let order = &a.children[i];
@@ -367,40 +457,25 @@ impl RiskMonitor {
             None => self.price_now(leg).await,
         };
         let Some(price) = price else {
-            self.tell_not_set(
-                &key,
-                ("price", i),
-                "there is no current price for this contract. OpenAlgo keeps asking for one",
-            );
+            let why = "there is no current price for this contract. OpenAlgo keeps asking for one";
+            self.tell_not_set(&key, i, Missed::Yet("price"), why);
             return Set::Failed;
         };
-        let (stop, target) = match prices(&levels, price, side) {
+        let ours: [Option<Gen>; 2] = [levels.seen, a.set];
+        let prices = match prices(&levels, price, side, &leg.exchange) {
             Ok(p) => p,
             Err(why) => {
-                self.tell_not_set(&key, ("levels", i), &why);
+                if !a.leaves_the_stop(i) && !self.old_row_goes(leg, ours, side).await {
+                    self.tell_not_saved(&key, i);
+                    return Set::Failed;
+                }
+                self.tell_not_set(&key, i, Missed::NoPrice, &why);
                 return Set::Unusable;
             }
         };
-        let whole = SlUpsert {
-            symbol: leg.symbol.clone(),
-            exchange: leg.exchange.clone(),
-            product: leg.product.clone(),
-            mode: leg.mode.clone(),
-            side: Some(if side > 0 { "BUY" } else { "SELL" }.into()),
-            entry_price: Some(price),
-            quantity: Some(order.qty),
-            initial_sl: Some(stop),
-            trailing_enabled: Some(false),
-            trailing_step: Some(0.0),
-            highest_price: Some(price),
-            lowest_price: Some(price),
-            current_sl: Some(stop),
-            target: Some(target),
-            is_active: Some(true),
-            owner: (leg.mode == MODE_LIVE).then(|| leg.owner.clone()),
-        };
-        let ours: [Option<Gen>; 2] = [levels.seen, a.set];
-        let target_alone = levels.sl.is_none();
+        let whole = whole_row(leg, order, price, &prices);
+        let target_alone = levels.sl.is_none() && a.leaves_the_stop(i);
+        let keeps_target = prices.target.is_none() && a.adds(i);
         let change = move |there: Option<&SlState>| {
             let side = whole.side.as_deref().unwrap_or_default();
             let there = there.filter(|s| s.side.eq_ignore_ascii_case(side));
@@ -415,6 +490,11 @@ impl RiskMonitor {
                     target: whole.target,
                     ..SlUpsert::default()
                 }),
+                // Nothing written is what is there.
+                Some(_) if keeps_target => Some(SlUpsert {
+                    target: None,
+                    ..whole
+                }),
                 Some(_) => Some(whole),
             }
         };
@@ -424,15 +504,37 @@ impl RiskMonitor {
             Some(Some(row)) => {
                 self.enforce(&key, &row);
                 self.ui.emit(SL_UPDATE_EVENT, update_payload(&row)).await;
-                Set::Done(Box::new(row))
+                Set::Done {
+                    row: Box::new(row),
+                    no_target: prices.no_target,
+                }
             }
             Some(None) => Set::Kept,
             None => {
-                let why = "OpenAlgo could not write to its data folder. It keeps trying. Check that the disk has free space";
-                self.tell_not_set(&key, ("saved", i), why);
+                self.tell_not_saved(&key, i);
                 Set::Failed
             }
         }
+    }
+
+    /// What was set for an earlier position on `side` goes, as an order began a
+    /// new one and brought nothing that could take its place. Not when it is none
+    /// of `ours`: the trader has set that since. False when it could not be
+    /// removed.
+    async fn old_row_goes(&self, leg: &ExitLeg, ours: [Option<Gen>; 2], side: i64) -> bool {
+        let key = leg.key();
+        let old = |inner: &Inner| {
+            let stop = inner.states.get(&key)?;
+            let is_old = protected_side(&stop.sl) == side && ours.contains(&Some(stop.gen));
+            is_old.then_some(stop.gen)
+        };
+        let found = old(&self.inner.lock());
+        let Some(gen) = found else {
+            return true;
+        };
+        let goes = |inner: &Inner, _| (old(inner) == Some(gen)).then_some(true);
+        let tell = |_| self.tell(notice(&key, String::new(), false));
+        self.take_off((&key, gen), leg, goes, tell).await != Cleared::Failed
     }
 
     /// The stop written as `row` holds from here on: in place of the one held
@@ -485,16 +587,54 @@ impl RiskMonitor {
                 order.action.to_lowercase(),
                 order.qty
             );
-            self.tell_not_set(&key, ("proof", i), &what);
+            self.tell_not_set(&key, i, Missed::Yet("proof"), &what);
         }
         if fresh {
             self.ask_for_a_pass();
         }
     }
 
+    /// The levels of the order at `i` of `a` are set, as `row`: that is said when
+    /// the trader was told before that they are not. After it, that its target
+    /// is not, for `no_target`.
+    fn tell_set(
+        &self,
+        key: &str,
+        (a, i): (&ExitAttempt, usize),
+        row: &SlState,
+        no_target: Option<String>,
+    ) {
+        let levels = a.children.get(i).and_then(|c| c.levels);
+        let stop = row
+            .current_sl
+            .filter(|_| levels.is_some_and(|l| l.sl.is_some()))
+            .map(|level| on_the_row(level, &row.exchange));
+        let has_target = no_target.is_none() && levels.is_some_and(|l| l.target.is_some());
+        let how = match stop {
+            Some(ref level) if has_target => format!(
+                "its predefined stop-loss is set at {}, and its target too",
+                level
+            ),
+            Some(ref level) => format!("its predefined stop-loss is set at {}", level),
+            None => "its predefined target is set".to_string(),
+        };
+        self.tell_levels_over(key, &how);
+        if let (Some(why), Some(stop)) = (no_target, stop) {
+            let there = row.target.is_some_and(|t| t > 0.0);
+            let stop = stop.as_str();
+            self.tell_not_set(key, i, Missed::Target { stop, there }, &why);
+        }
+    }
+
+    /// The predefined levels of the order at `i` could not be saved.
+    fn tell_not_saved(&self, key: &str, i: usize) {
+        let why = "OpenAlgo could not write to its data folder. It keeps trying. Check that the disk has free space";
+        self.tell_not_set(key, i, Missed::Yet("saved"), why);
+    }
+
     /// The predefined levels of the order at `i` are not set, for `why`: said
     /// once per order and kind.
-    fn tell_not_set(&self, key: &str, (kind, i): (&str, usize), why: &str) {
+    fn tell_not_set(&self, key: &str, i: usize, missed: Missed<'_>, why: &str) {
         let (what, next, record, leaves) = {
             let inner = self.inner.lock();
             let sent = inner.attempts.get(key);
@@ -506,24 +646,20 @@ impl RiskMonitor {
             let order = sent.and_then(|e| e.attempt.children.get(i));
             let side = order.map_or(0, |c| c.signed(1));
             let levels = order.and_then(|c| c.levels);
-            let (what, them) = levels.map_or(("predefined levels are", "them"), |l| l.words());
+            let (what, them) = match (missed, levels) {
+                (Missed::Target { .. }, _) => ("predefined target is", "it"),
+                (_, Some(l)) => l.words(),
+                (_, None) => ("predefined levels are", "them"),
+            };
             let leaves = waits_for.is_some().then(|| (side, Rest::nothing(side)));
             let next = match waits_for {
                 // No stop does anything then, neither the one that is there
                 // nor one the trader sets.
                 Some(order) => format!(
-                    "No stop and no target on this contract sends anything while {} may still close the position. Check the order book and the position book at your broker, and watch the position yourself until then.",
-                    order
+                    "{}No stop and no target on this contract sends anything while {} may still close the position. Check the order book and the position book at your broker, and watch the position yourself until then.",
+                    missed.set_beside(), order
                 ),
-                None => {
-                    let there = inner.guard(key).map_or(String::new(), |guard| {
-                        format!("The {} that is there stays as it is. ", guard.noun())
-                    });
-                    format!(
-                        "{}Check the order book and the position book at your broker. If you hold the position and its row does not show {} in a minute, set {} there yourself.",
-                        there, them, them
-                    )
-                }
+                None => missed.next(inner.guard(key), inner.guard_for(key, side), them),
             };
             let record = sent.map(|e| e.attempt.id.clone());
             (what, next, record.unwrap_or_default(), leaves)
@@ -535,7 +671,7 @@ impl RiskMonitor {
             why,
             next
         );
-        let reason = format!("predefined {} {}#{}", kind, record, i);
+        let reason = format!("predefined {} {}#{}", missed.kind(), record, i);
         let mut alert = Alert::new(key, reason, message);
         alert.leaves = leaves;
         self.raise([alert]);
@@ -568,9 +704,70 @@ impl RiskMonitor {
     }
 }
 
+/// What of an order's predefined levels is not set.
+#[derive(Debug, Clone, Copy)]
+enum Missed<'a> {
+    /// None of them yet: OpenAlgo goes on trying. Which wait it is.
+    Yet(&'static str),
+    /// None of them: they make no price.
+    NoPrice,
+    /// Its target, which makes none, beside its stop-loss at `stop`, as the row
+    /// shows it. `there`: the position has a target already.
+    Target { stop: &'a str, there: bool },
+}
+
+impl Missed<'_> {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Yet(kind) => kind,
+            Self::NoPrice => "levels",
+            Self::Target { .. } => "target",
+        }
+    }
+
+    /// What of the order is set, in a sentence that ends with a space.
+    fn set_beside(self) -> String {
+        match self {
+            Self::Target { stop, .. } => format!("Its stop-loss is set at {}. ", stop),
+            Self::Yet(_) | Self::NoPrice => String::new(),
+        }
+    }
+
+    /// What stays, and what the trader does about `them`. `there`: what is set
+    /// on the contract; `held`: what is set for the order's own side.
+    fn next(self, there: Option<Guard>, held: Option<Guard>, them: &str) -> String {
+        match (self, held) {
+            (Self::Yet(_), _) => format!(
+                "{}Check the order book and the position book at your broker. If you hold the position and its row does not show {} in a minute, set {} there yourself.",
+                there.map_or("", Guard::stays), them, them
+            ),
+            (Self::Target { stop, there: true }, _) => format!(
+                "Its stop-loss is set at {}, and the target that is there stays as it is. To change it, press Edit on the row of the position.",
+                stop
+            ),
+            (Self::Target { .. }, _) => format!(
+                "{}If you want a target, set it on the row of the position yourself.",
+                self.set_beside()
+            ),
+            (Self::NoPrice, Some(guard)) => format!(
+                "{}To change that, press Edit on the row of the position.",
+                guard.stays()
+            ),
+            (Self::NoPrice, None) => format!(
+                "If you hold the position, set {} on its row yourself.",
+                them
+            ),
+        }
+    }
+}
+
 /// What setting a predefined stop came to.
 enum Set {
-    Done(Box<SlState>),
+    /// It is written as `row`. `no_target`: why the order's target is not.
+    Done {
+        row: Box<SlState>,
+        no_target: Option<String>,
+    },
     /// The trader's newer stop stays.
     Kept,
     /// The levels make no price: told, and over.
@@ -606,6 +803,44 @@ mod tests {
             closes: false,
             levels: Some(Levels::new(None, None, Some(100.0))),
         }
+    }
+
+    /// What an order at 8 with these levels gets: its stop, its target and what
+    /// is said of the target; or why nothing is set.
+    fn at_8(sl: Option<f64>, target: Option<(f64, bool)>, side: i64) -> Result<Prices, String> {
+        let distance = |(value, percent)| Distance { value, percent };
+        let levels = Levels::new(sl.map(|v| distance((v, false))), target.map(distance), None);
+        prices(&levels, 8.0, side, "NFO")
+    }
+
+    /// Below the price a level can be too far away. It is never written as 0,
+    /// which means none.
+    #[test]
+    fn a_level_that_is_no_price_is_said_and_never_none() {
+        for (target, says) in [
+            ((1.0, false), None),
+            ((7.95, false), None),
+            ((99.0, true), None),
+            ((8.0, false), Some("8 points")),
+            ((8.5, false), Some("8.5 points")),
+            ((100.0, true), Some("100%")),
+        ] {
+            let why = says.map(|d| format!("a target {d} below the price of 8.00 is not above 0"));
+            let beside = at_8(Some(5.0), Some(target), -1).unwrap();
+            assert_eq!((beside.stop, &beside.no_target), (Some(13.0), &why));
+            assert_eq!(beside.target.is_none(), why.is_some(), "{target:?}");
+            assert!(beside.target.is_none_or(|t| t > 0.0), "{target:?}");
+            let alone = at_8(None, Some(target), -1);
+            assert_eq!(alone.err(), why, "{target:?} alone");
+            // A long's is above the price, however far.
+            let long = at_8(None, Some(target), 1).unwrap();
+            assert!(long.target > Some(8.0) && long.no_target.is_none());
+        }
+        let long = at_8(Some(9.0), Some((1.0, false)), 1).err();
+        let why = "a stop-loss 9 points below the price of 8.00 is not above 0";
+        assert_eq!(long.as_deref(), Some(why));
+        let short = at_8(Some(9.0), None, -1).unwrap();
+        assert_eq!((short.stop, short.target), (Some(17.0), None));
     }
 
     /// The rule, for the last of the orders, on a book read a second after

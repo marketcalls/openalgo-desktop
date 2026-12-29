@@ -169,8 +169,9 @@ with X." The X session ends only when the sign-in to Y completes; if it fails,
 X stays connected.
 
 A switch is refused while something on X still depends on its session: Live
-strategies, OpenScript runs or scalping protection still running, orders whose
-outcome is not known yet, or exits that are partly filled. Positions and
+strategies or OpenScript runs still running, Live positions with a scalping stop
+or target, orders whose outcome is not known yet, or exits that are partly
+filled. Positions and
 working orders you placed by hand stay at X and are no longer watched by
 OpenAlgo. Analyzer-mode runs carry on with the new broker's prices.
 
@@ -223,7 +224,7 @@ Logging out of OpenAlgo also ends the broker session.
 | Sahi says the API key is not approved for today | Approve the key in Sahi web, Profile, API Dashboard, then log in again |
 | Sahi refuses orders from this computer | Register the internet address this computer's traffic leaves from as a static IP on your Sahi account (Sahi web, Profile, API Dashboard) |
 | Symbols missing | **Data**, **Master Contract** in the side menu: **Force Download** |
-| Switch to another broker refused | Stop the Live strategies, OpenScript runs or scalping protection the card names, or let pending orders settle |
+| Switch to another broker refused | Stop the Live strategies or OpenScript runs, or remove the scalping stops and targets, that the card names, or let pending orders settle |
 
 More in [Troubleshooting](../../user/troubleshooting.md#broker-sign-in-fails).
 If it still fails, ask on [Discord](https://discord.com/invite/UPh7QPsNhP) with

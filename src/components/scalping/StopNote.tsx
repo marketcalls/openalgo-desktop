@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import type { ScalpingPositionRow, StopIssue } from '@/types/scalping'
 
 const TITLE: Record<StopIssue, string> = {
+  nothing_set: 'Nothing set',
   wrong_side: 'Wrong side',
   on_hold: 'On hold',
   not_watched: 'Not watched',
@@ -27,6 +28,9 @@ const URGENT = new Set<StopIssue>(['wrong_side', 'needs_you', 'needs_you_retryin
 
 function reasonFor(issue: StopIssue, row: ScalpingPositionRow): string {
   const { side, stopWaitsFor, stopExitMessage } = row
+  if (issue === 'nothing_set') {
+    return 'No stop-loss and no target is set here, so OpenAlgo does not close this position by its price. Press Set to set one.'
+  }
   const { set, isOne } = levelsOf(row)
   if (issue === 'on_hold') {
     return `This ${set} ${isOne ? 'sends' : 'send'} nothing while ${stopWaitsFor} may still close the position. Check that order, and watch the position yourself until this clears.`

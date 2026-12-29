@@ -271,7 +271,7 @@ running on the broker you are logged in to (X):
 
 | On X | Switching to another broker |
 | --- | --- |
-| Live strategies, OpenScript runs or scalping protection still running | Refused until you stop them. The card names what is running. |
+| Live strategies or OpenScript runs still running, or Live positions with a scalping stop or target | Refused until you stop the runs and remove the stops and targets. The card names them. |
 | Orders whose outcome is not known yet | Refused until they are settled; check the order book at X. |
 | Exits that are partly filled | Refused until they finish. |
 | Working orders and positions you placed by hand | Allowed after you confirm. They stay at X, and OpenAlgo no longer watches them. |

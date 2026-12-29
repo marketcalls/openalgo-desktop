@@ -91,7 +91,7 @@ export interface BrokerList {
   logged_in: string | null
   /**
    * Why the logged-in broker's session cannot end for a switch now (Live
-   * strategies, OpenScript runs or scalping protection still running,
+   * strategies or OpenScript runs, scalping stops or targets,
    * orders not yet settled), or null. The server refuses such a switch
    * whatever the page does.
    */

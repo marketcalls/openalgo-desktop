@@ -374,7 +374,7 @@ async fn switch_row1_a_live_strategy_run_refuses_the_switch_until_it_is_stopped(
         switch_to_angel(&a).await,
         &[
             "Zerodha still has 1 running Live strategy.",
-            "stop the strategies and protection",
+            "First stop the strategies, then switch.",
         ],
     );
     let out = a.ctx.strategy.stop_run(run, USER, "manual").await;
@@ -417,7 +417,7 @@ async fn switch_row1_live_scalping_protection_refuses_the_switch_until_it_is_rem
     refused(
         &a,
         switch_to_angel(&a).await,
-        &["Zerodha still has 1 position under scalping protection"],
+        &["Zerodha still has 1 position with a scalping stop or target"],
     );
     assert!(a
         .ctx
@@ -454,7 +454,7 @@ async fn switch_row1_a_stop_on_an_expired_contract_does_not_refuse_the_switch() 
     refused(
         &a,
         switch_to_angel(&a).await,
-        &["Zerodha still has 1 position under scalping protection"],
+        &["Zerodha still has 1 position with a scalping stop or target"],
     );
     store
         .delete_sl("NIFTY07OCT2624500CE", "NFO", "NRML", Some("live"))

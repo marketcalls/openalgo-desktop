@@ -39,6 +39,7 @@ function dialog(props: {
   onSave: (sl: StopToSave) => Promise<boolean>
   onClear?: () => Promise<boolean>
   existing?: SLState
+  side?: 'BUY' | 'SELL'
   entryPrice?: number
   ltp?: number
 }) {
@@ -222,6 +223,21 @@ describe('SetSLDialog on a position with a target alone', () => {
     expect(sent).not.toHaveProperty('currentSl')
   })
 
+  it.each([
+    ['a long', 'BUY' as const, 0, '120'],
+    ['a short', 'SELL' as const, Number.MAX_SAFE_INTEGER, '80'],
+  ])('does not say that a target is set when none is, on %s', async (_name, side, none, to) => {
+    const onSave = targetAlone(side, none, 0)
+    const target = screen.getByLabelText('Target price (optional)')
+    expect([stopLoss(), target].map((field) => (field as HTMLInputElement).value)).toEqual(['', ''])
+    expect(screen.queryByText(/Only a target is set/)).not.toBeInTheDocument()
+    expect(save()).toBeDisabled()
+    await userEvent.type(target, to)
+    await userEvent.click(save())
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ initialSl: none, target: Number(to) })
+  })
+
   it('saves a stop-loss that is entered, and trails only from one', async () => {
     const onSave = targetAlone('BUY', 0, 110)
     await userEvent.click(screen.getByRole('checkbox', { name: 'Enable trailing stop-loss' }))
@@ -232,6 +248,88 @@ describe('SetSLDialog on a position with a target alone', () => {
     await userEvent.click(save())
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
     expect(onSave.mock.calls[0][0]).toMatchObject({ initialSl: 90, currentSl: 90, target: 110 })
+  })
+})
+
+describe('SetSLDialog and a target without a stop-loss', () => {
+  const NONE = { BUY: 0, SELL: Number.MAX_SAFE_INTEGER }
+  const ONLY = 'Only a target is set, no stop-loss.'
+  const REMOVES = 'Saving removes the stop-loss. A target alone does not protect the position.'
+  const stopLoss = () => screen.getByLabelText('Stop-loss price')
+  const target = () => screen.getByLabelText('Target price (optional)')
+  const save = () => screen.getByRole('button', { name: 'Save' })
+  const open = (side: 'BUY' | 'SELL', row?: Partial<SLState>) => {
+    const onSave = vi.fn().mockResolvedValue(true)
+    dialog({ onSave, side, existing: row && { ...existing, ...row } })
+    return onSave
+  }
+  // The other side's row: with a stop-loss that trails, and with a target alone.
+  const trailing = { trailingEnabled: true, trailingStep: 5, highestPrice: 120, lowestPrice: 80 }
+  const ofA = {
+    long: { side: 'BUY' as const, initialSl: 88, currentSl: 115, target: 114, ...trailing },
+    short: { side: 'SELL' as const, initialSl: 112, currentSl: 85, target: 86, ...trailing },
+    longTarget: { side: 'BUY' as const, initialSl: NONE.BUY, currentSl: NONE.BUY, target: 114 },
+    shortTarget: { side: 'SELL' as const, initialSl: NONE.SELL, currentSl: NONE.SELL, target: 86 },
+  }
+
+  it.each([
+    ['a long with nothing set', 'BUY' as const, undefined, '120'],
+    ['a short with nothing set', 'SELL' as const, undefined, '80'],
+    ['a long whose row is a short with a stop-loss', 'BUY' as const, ofA.short, '120'],
+    ['a short whose row is a long with a stop-loss', 'SELL' as const, ofA.long, '80'],
+    ['a long whose row is a short with a target', 'BUY' as const, ofA.shortTarget, '120'],
+    ['a short whose row is a long with a target', 'SELL' as const, ofA.longTarget, '80'],
+  ])('is saved for the side that is held: %s', async (_name, side, row, to) => {
+    const onSave = open(side, row)
+    expect(screen.queryByText(ONLY)).not.toBeInTheDocument()
+    const trails = screen.getByRole('checkbox', { name: 'Enable trailing stop-loss' })
+    if (row && 'trailingEnabled' in row) await userEvent.click(trails)
+    await userEvent.clear(stopLoss())
+    await userEvent.clear(target())
+    expect(save()).toBeDisabled()
+    await userEvent.type(target(), to)
+    expect(screen.queryByText(REMOVES)).not.toBeInTheDocument()
+    await userEvent.click(save())
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    // Every level is sent: one left out would stay as it was for the other side.
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      side,
+      initialSl: NONE[side],
+      currentSl: NONE[side],
+      trailingEnabled: false,
+      highestPrice: 100,
+      lowestPrice: 100,
+      target: Number(to),
+    })
+  })
+
+  it.each([
+    ['a long', 'BUY' as const, '99', 'Long (BUY): target must be above 100.00'],
+    ['a short', 'SELL' as const, '101', 'Short (SELL): target must be below 100.00'],
+  ])('is refused once the price has passed it, on %s', async (_name, side, to, says) => {
+    open(side)
+    await userEvent.type(target(), to)
+    expect(screen.getByText(says)).toBeInTheDocument()
+    expect(save()).toBeDisabled()
+  })
+
+  it('says before Save that it takes the stop-loss away', async () => {
+    const onSave = open('BUY', { target: 110 })
+    await userEvent.clear(stopLoss())
+    expect(screen.getByRole('alert')).toHaveTextContent(REMOVES)
+    await userEvent.click(save())
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ initialSl: 0, currentSl: 0, target: 110 })
+  })
+
+  it('is not saved while the stop-loss field holds what is no number', async () => {
+    const onSave = open('BUY')
+    await userEvent.type(target(), '120')
+    // "90,5" in a browser that lets it be typed: the field is read as empty.
+    Object.defineProperty(stopLoss(), 'validity', { value: { badInput: true } })
+    await userEvent.click(save())
+    expect(screen.getByText('Enter the stop-loss as a number, or empty the field.')).toBeVisible()
+    expect(onSave).not.toHaveBeenCalled()
   })
 })
 

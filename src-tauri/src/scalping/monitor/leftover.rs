@@ -11,6 +11,13 @@
 //! side of the stop is no entry: it is how the trader gets out, and always
 //! goes.
 //!
+//! A position that is on the other side than the stop is treated like a closed
+//! one, wherever the price is: the next order may turn it back, and what was
+//! set for the position before would count for the new one
+//! (`turned_stop_goes`). That it is there is shown by the position book, or by
+//! the leg's own orders while the book can be behind them. Without either the
+//! stop stays.
+//!
 //! While orders that close the position are under way and the price is
 //! beyond the stop, an entry is refused too: that stop would sell it at once.
 //!
@@ -22,7 +29,9 @@
 //! (LOG-07).
 
 use super::exits::{protected_side, protects_short, Cleared};
-use super::placing::{not_sent, NewOrder, NotSent};
+use super::guard::{subject_of, Guard};
+use super::placing::{not_sent, NewOrder, NotSent, BEFORE_ORDER};
+use super::telling::notice;
 use super::{
     leg_position, leg_risk, ExitAttempt, Gen, Inner, LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS,
 };
@@ -43,6 +52,30 @@ struct OldStop {
     /// Orders that close its position are under way, or the position book
     /// may not show them yet.
     closing: bool,
+}
+
+/// A stop for the other side than its position is on.
+struct Turned {
+    gen: Gen,
+    sl: SlState,
+    /// The record of the orders that turned it, while the position book can be
+    /// behind them.
+    by_orders: Option<ExitAttempt>,
+}
+
+impl Turned {
+    /// The position on the other side than the stop is for, when that is proven.
+    /// `shown`: what the position book says of the leg. One from before some of
+    /// the orders does not speak against them.
+    fn position(&self, shown: Option<LegPosition>) -> Option<i64> {
+        let orders = self.by_orders.as_ref();
+        let left = orders.and_then(ExitAttempt::expected);
+        match shown {
+            Some(LegPosition::Net(n)) if n * protected_side(&self.sl) < 0 => Some(n),
+            Some(LegPosition::Net(n)) => left.filter(|_| orders.is_some_and(|a| a.passed(n))),
+            _ => left,
+        }
+    }
 }
 
 /// Whether something happened so short a time before `now` that the position
@@ -86,6 +119,39 @@ impl Inner {
             closing,
         })
     }
+
+    /// The stop on `leg` when its position is on the other side, by what is
+    /// known here. None when an order that is under way, or ended a moment ago,
+    /// opens a position on the stop's own side, nor for a stop saved so lately
+    /// that the position book may be from before the position it is for.
+    fn turned_stop(&self, leg: &ExitLeg, now: DateTime<Utc>) -> Option<Turned> {
+        let key = leg.key();
+        let stop = self.states.get(&key)?;
+        let side = protected_side(&stop.sl);
+        let own = |a: &&ExitAttempt| a.counts() && !a.of_another(&leg.owner);
+        let sent = self.attempts.get(&key).map(|e| &e.attempt).filter(own);
+        if sent.is_some_and(|a| a.taking(-side).next().is_some() || a.unseen(side, now)) {
+            return None;
+        }
+        let by_orders = sent.filter(|a| a.turned(stop.gen, side, now).is_some());
+        let by_book = match self.reads.says(leg, now) {
+            Some(LegPosition::Net(n)) => Some(n),
+            _ => None,
+        };
+        let by_record = sent.and_then(ExitAttempt::expected);
+        let net = if sent.is_some_and(|a| !a.had_time(now)) {
+            by_record.or(by_book)
+        } else {
+            by_book.or(by_record)
+        };
+        let old = || !lately(now)(stop.since) || self.reads.traded_since(leg, stop.since);
+        let turned = net.is_some_and(|n| n * side < 0) && (by_orders.is_some() || old());
+        turned.then(|| Turned {
+            gen: stop.gen,
+            sl: stop.sl.clone(),
+            by_orders: by_orders.cloned(),
+        })
+    }
 }
 
 impl RiskMonitor {
@@ -111,7 +177,7 @@ impl RiskMonitor {
             inner.old_stop(&key, self.clock.now())
         };
         match old {
-            Some(old) => self.old_stop_makes_way(leg, old).await,
+            Some(old) => self.old_stop_makes_way(leg, order, old).await,
             None => Ok(()),
         }
     }
@@ -120,7 +186,12 @@ impl RiskMonitor {
     /// already beyond it and it would exit the new position at once. An open
     /// position keeps its stop, and so does a stop the price has not reached
     /// (one set before its entry).
-    async fn old_stop_makes_way(&self, leg: &ExitLeg, old: OldStop) -> Result<(), NotSent> {
+    async fn old_stop_makes_way(
+        &self,
+        leg: &ExitLeg,
+        order: &NewOrder,
+        old: OldStop,
+    ) -> Result<(), NotSent> {
         let OldStop { gen, sl, .. } = &old;
         if self.elsewhere(sl) {
             return Ok(());
@@ -139,6 +210,9 @@ impl RiskMonitor {
             Some(BreachReason::Target) => "target",
             _ => "stop-loss",
         };
+        if self.turned_stop_goes(leg, order).await? {
+            return Ok(());
+        }
         if old.closing {
             return not_sent(409, format!(
                 "Nothing was sent. The price is beyond the {} of your position in {} {}, and orders that close that position are still under way, so it would close the new position at once. Place the order again once the position is closed.",
@@ -155,6 +229,9 @@ impl RiskMonitor {
                 level, leg.symbol, leg.product, level, leg.product
             )),
             Ok(LegPosition::Net(0) | LegPosition::Missing) => self.remove_old(leg, *gen, level).await,
+            Ok(LegPosition::Net(net)) if net * protected_side(sl) < 0 => {
+                self.remove_turned(leg, order, (*gen, sl), net).await
+            }
             Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) if closed => not_sent(409, format!(
                 "Nothing was sent. The exit of your earlier position in {} {} has just filled, and the position book does not show that yet. The {} of that position is still active and would close the new one at once. Please try again in a few seconds.",
                 leg.symbol, leg.product, level
@@ -164,6 +241,70 @@ impl RiskMonitor {
                 "Nothing was sent. An earlier {} is still active for {} {}, and the price is already beyond it. The position book could not be read just now, so OpenAlgo cannot tell whether that {} would close the new position at once. Please try again in a moment.",
                 level, leg.symbol, leg.product, level
             )),
+        }
+    }
+
+    /// Before an order of the page goes out on `leg`: what was set for the
+    /// position before the one that is held goes, when that is on the other side
+    /// and the order may turn it back. Answers whether nothing of it is left
+    /// that would count for what the order opens.
+    pub(super) async fn turned_stop_goes(
+        &self,
+        leg: &ExitLeg,
+        order: &NewOrder,
+    ) -> Result<bool, NotSent> {
+        let turned = || self.inner.lock().turned_stop(leg, self.clock.now());
+        let against = |t: &Turned| protected_side(&t.sl) != order.side() || self.elsewhere(&t.sl);
+        let Some(turned) = turned().filter(|t| !against(t)) else {
+            return Ok(false);
+        };
+        // What it said, the reads know. Without an answer in time the last one
+        // counts, if it still says anything.
+        let _ = tokio::time::timeout(BEFORE_ORDER, self.positions(&leg.mode)).await;
+        let shown = self.inner.lock().reads.says(leg, self.clock.now());
+        let Some(net) = turned.position(shown) else {
+            return Ok(false);
+        };
+        let stop = (turned.gen, &turned.sl);
+        self.remove_turned(leg, order, stop, net).await?;
+        Ok(true)
+    }
+
+    /// Remove the stop `gen`, whose position was turned: `net` is held on the
+    /// other side. Not when the leg's orders say otherwise since. While it
+    /// cannot be removed, no order goes out that opens a position on its side.
+    async fn remove_turned(
+        &self,
+        leg: &ExitLeg,
+        order: &NewOrder,
+        (gen, sl): (Gen, &SlState),
+        net: i64,
+    ) -> Result<(), NotSent> {
+        let key = leg.key();
+        let goes = |inner: &Inner, now| {
+            let turned = inner.turned_stop(leg, now).filter(|t| t.gen == gen);
+            turned.map(|_| inner.attempts.contains_key(&key))
+        };
+        let (was, is) = if net < 0 {
+            ("long", "short")
+        } else {
+            ("short", "long")
+        };
+        let guard = Guard::of(sl);
+        let tell = |_| {
+            // Nobody misses a row with neither level.
+            let text = guard.map(|_| format!(
+                "{}: it was set for a {} position, and the position is now {} {}. OpenAlgo removed it before your order, so that it does not close a new {} position.",
+                subject_of(&key, sl), was, net.abs(), is, was
+            ));
+            self.tell(notice(&key, text.unwrap_or_default(), false));
+        };
+        match (self.take_off((&key, gen), leg, goes, tell).await, guard) {
+            (Cleared::Failed, Some(guard)) if order.quantity > net.abs() => not_sent(503, format!(
+                "Nothing was sent. The {} on {} {} was set for a {} position and could not be removed just now, and it would count for the new {} position. Try again. If it keeps happening, check that the disk has free space and restart OpenAlgo.",
+                guard.noun(), leg.symbol, leg.product, was, was
+            )),
+            _ => Ok(()),
         }
     }
 

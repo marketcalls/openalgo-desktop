@@ -3,7 +3,7 @@
 //!
 //! | On the logged-in broker A | Switching to B |
 //! | --- | --- |
-//! | Running Live strategies, OpenScript runs or scalping protection | refused until they are stopped; the message names them |
+//! | Running Live strategies or OpenScript runs, scalping stops and targets | refused until they are stopped or removed; the message names them |
 //! | Placements whose outcome is not yet known (LOG-08) | refused until reconciled |
 //! | Exits partly filled | refused until they reach a final state |
 //! | Working orders and positions placed by hand | allowed after the confirm; they stay at A |
@@ -29,7 +29,7 @@ pub struct SwitchBlockers {
     pub strategy_runs: u32,
     /// Running Live OpenScript runs.
     pub openscript_runs: u32,
-    /// Active Live scalping protection (stops and targets).
+    /// Live positions with a scalping stop or target.
     pub scalping_stops: u32,
     /// Placements whose outcome is not yet known.
     pub uncertain_placements: u32,
@@ -66,8 +66,8 @@ impl SwitchBlockers {
             ),
             count(
                 self.scalping_stops,
-                "position under scalping protection",
-                "positions under scalping protection",
+                "position with a scalping stop or target",
+                "positions with a scalping stop or target",
             ),
             count(
                 self.uncertain_placements,
@@ -88,8 +88,14 @@ impl SwitchBlockers {
             n => format!("{} and {}", items[..n - 1].join(", "), items[n - 1]),
         };
         let mut next = Vec::new();
-        if self.strategy_runs + self.openscript_runs + self.scalping_stops > 0 {
-            next.push("stop the strategies and protection");
+        let runs = self.strategy_runs + self.openscript_runs > 0;
+        match (runs, self.scalping_stops > 0) {
+            (true, true) => {
+                next.push("stop the strategies and remove the scalping stops and targets")
+            }
+            (true, false) => next.push("stop the strategies"),
+            (false, true) => next.push("remove the scalping stops and targets"),
+            (false, false) => {}
         }
         if self.uncertain_placements > 0 {
             next.push("check the order book until every order is settled");
@@ -196,7 +202,7 @@ mod tests {
         };
         assert_eq!(
             b.refusal("Zerodha").unwrap(),
-            "Zerodha still has 2 running Live strategies and 1 position under scalping protection. They are not moved to another broker. First stop the strategies and protection, then switch. Nothing was changed."
+            "Zerodha still has 2 running Live strategies and 1 position with a scalping stop or target. They are not moved to another broker. First stop the strategies and remove the scalping stops and targets, then switch. Nothing was changed."
         );
         let b = SwitchBlockers {
             openscript_runs: 1,
@@ -206,7 +212,7 @@ mod tests {
         };
         assert_eq!(
             b.refusal("Fyers").unwrap(),
-            "Fyers still has 1 running Live OpenScript run, 3 orders whose outcome is not known yet and 1 exit still filling. They are not moved to another broker. First stop the strategies and protection, then check the order book until every order is settled, then wait for the exits to finish, then switch. Nothing was changed."
+            "Fyers still has 1 running Live OpenScript run, 3 orders whose outcome is not known yet and 1 exit still filling. They are not moved to another broker. First stop the strategies, then check the order book until every order is settled, then wait for the exits to finish, then switch. Nothing was changed."
         );
     }
 }

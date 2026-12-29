@@ -2160,7 +2160,7 @@ async fn a_live_openscript_run_refuses_a_broker_switch_until_it_is_paused() {
         why
     );
     assert!(
-        why.contains("stop the strategies and protection"),
+        why.contains("First stop the strategies, then switch."),
         "{}",
         why
     );

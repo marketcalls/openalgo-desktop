@@ -4,6 +4,8 @@
 //! the target, and every message, the row, the Health page and the reminders
 //! said that the stop protects the rest. The recheck of 29 December.
 
+use super::closes::Page;
+use super::leftover::quote;
 use super::true_words::{protects_the_other, two_alike, NOTHING_MORE, PROTECTS_ALL};
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Distance, Levels};
@@ -57,7 +59,7 @@ impl M {
     }
 
     /// Everything the trader reads now, or was told.
-    fn everything(&self) -> String {
+    pub(super) fn everything(&self) -> String {
         let mut all = self.alerts.lock().clone();
         all.extend(self.over.lock().clone());
         all.extend([self.on_the_row(), self.listed_there()]);
@@ -65,7 +67,7 @@ impl M {
     }
 
     /// Nothing the trader reads speaks of a stop as one that is set.
-    fn names_no_stop(&self, case: &str) {
+    pub(super) fn names_no_stop(&self, case: &str) {
         let all = self.everything();
         for words in ["the stop", "The stop", "this stop", "Scalping stop"] {
             assert!(!all.contains(words), "{case}: {words}: {all}");
@@ -312,4 +314,62 @@ async fn both_are_said_to_protect_beside_a_buy() {
     m.presses("BUY", 130, None).await;
     m.passes_with(5, &two_alike("BUY", 130)).await;
     m.is_told_and_listed(&[OPT, PROTECTS_ALL], "both");
+}
+
+/// A target alone, saved as the page does it (`SetSLDialog`): on a position with
+/// nothing set, on one whose row is for the other side, with a stop-loss or
+/// without, and in place of its own stop-loss. The stop that no price reaches is
+/// for the side that is held, so no price closes the position before the target.
+#[tokio::test]
+async fn a_target_alone_is_taken_whatever_the_row_was() {
+    let row = |held: i64, has_stop: bool| SlUpsert {
+        side: Some(closing(-held).into()),
+        initial_sl: Some(match (has_stop, held > 0) {
+            (true, _) => better(held, -12.0),
+            (false, true) => 0.0,
+            (false, false) => NO_STOP_ABOVE,
+        }),
+        target: Some(better(held, 14.0)),
+        trailing_enabled: Some(has_stop),
+        trailing_step: has_stop.then_some(20.0),
+        ..leg("live")
+    };
+    for held in [65, -65] {
+        for (there, was) in [
+            ("nothing", None),
+            ("the other side's stop", Some(row(-held, true))),
+            ("the other side's target", Some(row(-held, false))),
+            ("its own stop", Some(row(held, true))),
+        ] {
+            let case = format!("{held} held, {there}");
+            let p = Page::open().await;
+            quote(&p.h, 100.0);
+            p.holds(&[(OPT, held)]);
+            let scalping = &p.h.ctx.scalping;
+            if let Some(was) = was {
+                scalping.store.upsert_sl(&was).unwrap();
+            }
+            scalping.monitor.sync().await;
+            let none = if held > 0 { 0.0 } else { NO_STOP_ABOVE };
+            let side = closing(-held);
+            // The page sends the largest number as a whole one.
+            let sent = none as i64;
+            let body = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
+                "side": side, "entry_price": 100, "quantity": 65, "initial_sl": sent,
+                "trailing_enabled": false, "trailing_step": 0, "highest_price": 100,
+                "lowest_price": 100, "current_sl": sent, "target": better(held, 10.0),
+                "is_active": true});
+            let (s, b) = p.post("/scalping/api/sl", body).await;
+            assert_eq!(s, StatusCode::OK, "{case}: {b}");
+            scalping.monitor.sync().await;
+            let want = (side.to_string(), none, better(held, 10.0));
+            assert_eq!(p.stop(), Some(want), "{case}");
+            for points in [0.0, -50.0, -99.0, 9.0] {
+                p.price_after(1, better(held, points)).await;
+                assert_eq!(p.sold(OPT), 0, "{case}: closed at {points}");
+            }
+            p.price_after(1, better(held, 10.0)).await;
+            assert_eq!(p.sold(OPT), held, "{case}: the target");
+        }
+    }
 }

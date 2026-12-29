@@ -259,7 +259,7 @@ impl Inner {
             return Rest::Unknown;
         }
         let stop = self.states.get(key).map(|l| &l.sl);
-        let set = stop.map(|sl| (Guard::of(sl), protected_side(sl) == side));
+        let set = stop.and_then(|sl| Some((Guard::of(sl)?, protected_side(sl) == side)));
         let for_another = set.is_some_and(|(_, for_it)| !for_it);
         Rest::Open(Open {
             side,
