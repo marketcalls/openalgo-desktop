@@ -588,7 +588,8 @@ export default function Arbitrage() {
               {tradeRow ? `${tradeRow.pair.underlying} calendar spread` : 'Spread order'}
             </DialogTitle>
             <DialogDescription>
-              Two-leg basket order. BUY leg is executed before the SELL leg for margin efficiency.
+              Two-leg basket order. Both legs are sent together, and one can be filled when the
+              other is refused. Check the order book after placing it.
             </DialogDescription>
           </DialogHeader>
 
