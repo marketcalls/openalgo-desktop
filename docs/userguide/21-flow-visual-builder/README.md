@@ -406,7 +406,8 @@ on the other legs:
 
 - **At least one leg was placed**: the nodes below it still run, so the stop or
   the square-off you drew for it goes out. One you drew for the missing leg goes
-  out as well; cancel it if you do not want it.
+  out as well. Cancel it if it still waits. If it was a MARKET order it has
+  filled and is a position of its own: close it.
 - **No leg is known to be placed**: nothing below it runs.
 
 ### When a workflow does not run

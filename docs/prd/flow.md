@@ -38,7 +38,7 @@ webhook, or when the trader clicks **Run Now**.
 
 - **FR-FLOW-10** An order node follows analyzer mode and Semi-Auto as any API client does, and its order carries the workflow's name as strategy unless the node names another. (`src-tauri/src/flow/contract/node.rs`)
 - **FR-FLOW-11** An order with a field that is still an unfilled placeholder is not sent. (`src-tauri/src/flow/executor/walk.rs`)
-- **FR-FLOW-12** An order whose answer was lost is not sent again by the workflow, and its branch stops. (`src-tauri/src/flow/nodes/orders.rs`)
+- **FR-FLOW-12** An order whose answer was lost is not sent again by the workflow, and its branch stops, except after a Multi-Leg node of which another leg was placed (FR-FLOW-06). (`src-tauri/src/flow/nodes/orders.rs`)
 - **FR-FLOW-13** A Close Positions node that names a symbol closes that symbol only; in Semi-Auto it is refused. (`src-tauri/src/flow/nodes/internal.rs`)
 
 - **FR-FLOW-32** Strategy P&L answers for the workflow's own trades in the mode OpenAlgo is in, and says which mode that is; without the position book it is an error, never a zero. (`src-tauri/src/flow/nodes/books.rs`)

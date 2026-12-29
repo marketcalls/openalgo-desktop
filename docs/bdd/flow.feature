@@ -255,7 +255,7 @@ Feature: Flow
   # Test: src-tauri/src/flow/nodes/orders/tests.rs "a_lost_answer_is_never_sent_again_and_stops_the_branch"
   @FR-FLOW-12
   Scenario: An order without an answer is not repeated
-    Given a workflow whose order was sent and got no answer
+    Given a workflow whose single order was sent and got no answer
     Then the workflow does not send it again
     And the nodes after it do not run
 
