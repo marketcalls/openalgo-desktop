@@ -906,6 +906,21 @@ pub struct GttRequest {
     pub strategy: Option<String>,
 }
 
+impl GttRequest {
+    /// The trigger of a SINGLE GTT: `trigger_price` where it is set, else
+    /// the one of the two OCO triggers that the request carries
+    /// (`placegttorder` and `modifygttorder` name a SINGLE's trigger so).
+    pub fn single_trigger(&self) -> f64 {
+        if self.trigger_price != 0.0 {
+            self.trigger_price
+        } else if self.triggerprice_sl > 0.0 {
+            self.triggerprice_sl
+        } else {
+            self.triggerprice_tg
+        }
+    }
+}
+
 /// GTT acknowledgement.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GttResponse {

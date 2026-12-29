@@ -52,11 +52,11 @@ pub fn gtt_ok(v: &Value) -> bool {
     }
 }
 
-/// web `_apply_mpp_if_market`, for a BFO MARKET GTT only: SINGLE protects
-/// the limit around LTP (kept as sent when no LTP is known), OCO protects
-/// each leg around its own trigger; pricetype becomes LIMIT. Any other
-/// GTT goes as it came.
-pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: Option<f64>) -> Result<GttRequest> {
+/// web `_apply_mpp_if_market`, for a BFO MARKET GTT only: every limit goes
+/// around its own trigger, which is where the price is when Fyers sends the
+/// order (web openalgo#2975), and the pricetype becomes LIMIT. Any other GTT
+/// goes as it came.
+pub fn apply_mpp(req: &GttRequest, row: &SymToken) -> Result<GttRequest> {
     let mut r = req.clone();
     if !needs_mpp(&r) {
         return Ok(r);
@@ -76,17 +76,12 @@ pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: Option<f64>) -> R
                 r.target = protected_price(r.triggerprice_tg, r.action, &it, tick)?;
             }
         }
-        GttTriggerType::Single => match last_price.filter(|p| *p > 0.0) {
-            Some(lp) => {
-                r.last_price = Some(lp);
-                r.price = protected_price(lp, r.action, &it, tick)?;
+        GttTriggerType::Single => {
+            let trigger = r.single_trigger();
+            if trigger > 0.0 {
+                r.price = protected_price(trigger, r.action, &it, tick)?;
             }
-            None => tracing::warn!(
-                "GTT price protection: no last price for {} on {}; sending the price as LIMIT",
-                r.key.symbol,
-                r.key.exchange
-            ),
-        },
+        }
     }
     r.pricetype = PriceType::Limit;
     Ok(r)
@@ -113,16 +108,7 @@ pub fn order_info(req: &GttRequest, row: &SymToken) -> Result<Value> {
     let qty = lots::to_fyers(req.quantity, row, "Quantity")?;
     let leg = |price, trigger| leg(price, trigger, qty, market);
     Ok(match req.trigger_type {
-        GttTriggerType::Single => {
-            let trigger = if req.trigger_price != 0.0 {
-                req.trigger_price
-            } else if req.triggerprice_sl > 0.0 {
-                req.triggerprice_sl
-            } else {
-                req.triggerprice_tg
-            };
-            json!({ "leg1": leg(req.price, trigger) })
-        }
+        GttTriggerType::Single => json!({ "leg1": leg(req.price, req.single_trigger()) }),
         GttTriggerType::Oco => {
             let (mut tg_t, mut sl_t) = (req.triggerprice_tg, req.triggerprice_sl);
             let (mut tg_p, mut sl_p) = (req.target, req.stoploss);
@@ -160,29 +146,10 @@ pub fn modify_body(trigger_id: &str, req: &GttRequest, row: &SymToken) -> Result
     Ok(json!({ "id": trigger_id, "orderInfo": order_info(req, row)? }))
 }
 
-async fn adjusted(
-    b: &FyersBroker,
-    auth: &AuthToken,
-    req: &GttRequest,
-) -> Result<(GttRequest, SymToken)> {
+/// The request as it is sent, and the contract it is for.
+fn adjusted(b: &FyersBroker, req: &GttRequest) -> Result<(GttRequest, SymToken)> {
     let row = b.lookup(&req.key)?;
-    let needs_ltp = needs_mpp(req)
-        && req.trigger_type == GttTriggerType::Single
-        && req.last_price.filter(|p| *p > 0.0).is_none();
-    let lp = if needs_ltp {
-        match super::data::get_quote(b, auth, &req.key).await {
-            Ok(q) if q.ltp > 0.0 => Some(q.ltp),
-            Ok(_) => None,
-            Err(e @ AppError::Auth(_)) => return Err(e),
-            Err(e) => {
-                tracing::warn!("Fyers GTT last price lookup failed: {}", e.code());
-                None
-            }
-        }
-    } else {
-        req.last_price
-    };
-    Ok((apply_mpp(req, &row, lp)?, row))
+    Ok((apply_mpp(req, &row)?, row))
 }
 
 fn id_of(v: &Value) -> String {
@@ -209,7 +176,7 @@ async fn send(b: &FyersBroker, auth: &AuthToken, method: Method, body: &Value) -
 }
 
 pub async fn place_gtt(b: &FyersBroker, auth: &AuthToken, req: &GttRequest) -> Result<GttResponse> {
-    let (r, row) = adjusted(b, auth, req).await?;
+    let (r, row) = adjusted(b, req)?;
     let v = send(b, auth, Method::POST, &place_body(&r, &row)?).await?;
     let id = id_of(&v);
     if id.is_empty() {
@@ -229,7 +196,7 @@ pub async fn modify_gtt(
     if trigger_id.is_empty() {
         return Err(AppError::Validation("trigger_id is required".into()));
     }
-    let (r, row) = adjusted(b, auth, req).await?;
+    let (r, row) = adjusted(b, req)?;
     let v = send(b, auth, Method::PATCH, &modify_body(trigger_id, &r, &row)?).await?;
     let id = id_of(&v);
     Ok(GttResponse {

@@ -29,9 +29,11 @@ fn lookup(b: &ZerodhaBroker, key: &QuoteKey) -> Result<SymToken> {
     })
 }
 
-/// Apply MPP to a MARKET GTT: SINGLE protects the limit around LTP, OCO
-/// protects each leg around its own trigger. Returns the adjusted request.
-pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: f64) -> Result<GttRequest> {
+/// Apply MPP to a MARKET GTT: every limit goes around its own trigger, which
+/// is where the price is when Kite sends the order. The last price of the day
+/// the GTT was set is not (web openalgo#2975): a breakout buy went out with a
+/// limit below its trigger and never filled. Returns the adjusted request.
+pub fn apply_mpp(req: &GttRequest, row: &SymToken) -> Result<GttRequest> {
     let mut r = req.clone();
     if r.pricetype != PriceType::Market {
         return Ok(r);
@@ -52,8 +54,9 @@ pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: f64) -> Result<Gt
             }
         }
         GttTriggerType::Single => {
-            if last_price > 0.0 {
-                r.price = protected_price(last_price, r.action, &it, tick)?;
+            let trigger = r.single_trigger();
+            if trigger > 0.0 {
+                r.price = protected_price(trigger, r.action, &it, tick)?;
             }
         }
     }
@@ -88,16 +91,7 @@ pub fn gtt_body(
             vec![req.triggerprice_sl, req.triggerprice_tg],
             vec![leg(req.stoploss), leg(req.target)],
         ),
-        GttTriggerType::Single => {
-            let trigger = if req.trigger_price != 0.0 {
-                req.trigger_price
-            } else if req.triggerprice_sl > 0.0 {
-                req.triggerprice_sl
-            } else {
-                req.triggerprice_tg
-            };
-            ("single", vec![trigger], vec![leg(req.price)])
-        }
+        GttTriggerType::Single => ("single", vec![req.single_trigger()], vec![leg(req.price)]),
     };
     let condition = json!({
         "exchange": ex,
@@ -108,6 +102,7 @@ pub fn gtt_body(
     Ok((kind.to_string(), condition, Value::Array(orders)))
 }
 
+/// The last price that Kite wants beside every trigger.
 async fn last_price(b: &ZerodhaBroker, auth: &AuthToken, req: &GttRequest) -> Result<f64> {
     if let Some(lp) = req.last_price.filter(|p| *p > 0.0) {
         return Ok(lp);
@@ -131,7 +126,7 @@ async fn send(
 ) -> Result<GttResponse> {
     let row = lookup(b, &req.key)?;
     let lp = last_price(b, auth, req).await?;
-    let adjusted = apply_mpp(req, &row, lp)?;
+    let adjusted = apply_mpp(req, &row)?;
     let (kind, condition, orders) = gtt_body(&adjusted, &row, lp)?;
     let form = [
         ("type", kind),
