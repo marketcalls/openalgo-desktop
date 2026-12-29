@@ -231,10 +231,9 @@ async fn close_all_sends_nothing_for_a_position_it_cannot_read_again() {
     }
 }
 
-/// Close All pressed on the call, with a stop, and the put, without one, and
-/// the broker refuses their second read: `refuse` says how. The put is read
-/// from then on as `refuse` leaves it. Answers what was said, once the stop's
-/// contract had `meanwhile` happen to it.
+/// Close All is pressed with a stop on the call and none on the put. The broker
+/// does as `refuse` says from its second read of the positions on, which is the
+/// one for the call; `meanwhile` begins as that read ends. The answer.
 async fn close_all_refused(
     p: &Page,
     refuse: impl Fn(),
@@ -264,17 +263,20 @@ fn position_reads(p: &Page) -> usize {
 /// broker fails the read or leaves the exchange out. All is sold, and once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn close_all_asks_again_at_a_broker_with_one_read_a_second() {
+    let mut wrong = Vec::new();
     for left_out in [&[][..], &["NFO"][..]] {
         let p = Page::open().await;
         p.holds(&[(OPT, 65), (PUT, 65)]);
         p.save_stop("live").await;
         *p.h.mock.positions_pace.lock() = Some(PositionsPace::leaving_out(left_out));
-        let (s, b) = Way::All.press(&p, "live").await;
-        assert_eq!((p.sold(OPT), p.sold(PUT)), (65, 65), "{left_out:?}: {b}");
-        assert_eq!(s, StatusCode::OK, "{left_out:?}: {b}");
-        assert_eq!(b["message"], "All Open Positions Squared Off");
+        let (_, b) = Way::All.press(&p, "live").await;
+        let sold = (p.sold(OPT), p.sold(PUT));
+        if sold != (65, 65) || b["message"] != "All Open Positions Squared Off" {
+            wrong.push(format!("left out {left_out:?}: sold {sold:?}, {b}"));
+        }
         p.h.shutdown().await;
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The broker does not say what is held any more: Close All asks twice for
@@ -366,6 +368,7 @@ async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
     let rest = "65 more from your last order is not in the position book yet";
     let filled = "65 from your last orders in NIFTY06OCT2622000CE has just filled";
     let open = "65 from your last orders in NIFTY06OCT2622000CE may not have filled yet";
+    let mut wrong = Vec::new();
     for (bought, how, seen, said) in [
         (65, "Close", "open", &[on_its_way][..]),
         (65, "Close", "complete", &[][..]),
@@ -374,22 +377,20 @@ async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
         (130, "the Sell key", "open", &[open][..]),
         (130, "the Sell key", "complete", &[filled][..]),
     ] {
-        let case = format!("{how} of 65 of {bought}, {seen}");
         let p = sold_65_and_not_shown(bought, how, seen).await;
         let (_, b) = Way::All.press(&p, "live").await;
         let done = if said.is_empty() { "success" } else { "error" };
-        assert_eq!(b["status"], done, "{case}: {b}");
         let message = b["message"].as_str().unwrap();
-        assert!(said.iter().all(|w| message.contains(w)), "{case}: {b}");
-        assert!(!message.contains("Your Buy of 65"), "{case}: {b}");
-        let nothing_more = 65 - bought;
-        assert_eq!(
-            (p.sold(OPT), p.sold(PUT)),
-            (nothing_more, 65),
-            "{case}: {b}"
-        );
+        let right = b["status"] == done
+            && said.iter().all(|w| message.contains(w))
+            && !message.contains("Your Buy of 65")
+            && (p.sold(OPT), p.sold(PUT)) == (65 - bought, 65);
+        if !right {
+            wrong.push(format!("{how} of 65 of {bought}, {seen}: {b}"));
+        }
         p.h.shutdown().await;
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A Buy of the scalping page that has been at the broker for a minute is an

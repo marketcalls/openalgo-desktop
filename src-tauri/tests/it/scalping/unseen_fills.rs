@@ -336,3 +336,22 @@ async fn a_row_from_before_a_sell_without_an_answer_says_its_part_once() {
     says("the row", &b, &["130 was sent", "65 more may be closed by"]);
     assert!(!why(&b).contains(NOT_SHOWN), "{b}");
 }
+
+/// 130 bought and 65 sold by key, both filled, and the position book shows
+/// nothing yet: F6 says that 65 may be open, and does not call that the size of
+/// the Buy.
+#[tokio::test]
+async fn what_two_orders_leave_is_not_the_size_of_the_buy() {
+    let p = Page::open().await;
+    p.lists(&[OPT], "live");
+    p.holds(&[]);
+    p.order("BUY", 130).await;
+    let bought = ("MOCK-1", "BUY", 130, DONE);
+    p.pass(1, &[bought]).await;
+    p.order("SELL", 65).await;
+    p.pass(1, &[bought, ("MOCK-2", "SELL", 65, DONE)]).await;
+    let b = p.closes_by("F6", 0).await;
+    says("F6", &b, &["65 from your last orders", "has just filled"]);
+    assert!(!why(&b).contains("Your Buy of 65"), "{b}");
+    assert_eq!(p.sold(OPT), 65 - 130, "nothing more: {b}");
+}
