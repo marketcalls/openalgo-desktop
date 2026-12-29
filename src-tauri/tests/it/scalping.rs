@@ -45,6 +45,7 @@ mod late_answers;
 mod left_out;
 mod leftover;
 mod no_prices;
+mod no_such_price;
 mod old_stops;
 mod one_answer;
 mod only_a_target;

@@ -116,6 +116,8 @@ impl Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sets {
     Nothing,
+    /// A row, and neither a stop-loss nor a target on it.
+    Neither,
     Stop,
     Target,
     Both,
@@ -309,7 +311,8 @@ fn owner() -> LiveOwner {
 /// What is set on a long, saved for the `n`th time: a target alone is kept with
 /// a stop of zero, which no price reaches, and nothing at all is not saved.
 fn stop(n: i64, sets: Sets) -> SlState {
-    let price = if sets == Sets::Target { 0.0 } else { 95.0 };
+    let has_stop = matches!(sets, Sets::Stop | Sets::Both);
+    let price = if has_stop { 95.0 } else { 0.0 };
     let has_target = matches!(sets, Sets::Target | Sets::Both);
     SlState {
         symbol: OPT.into(),
@@ -338,6 +341,11 @@ fn stop(n: i64, sets: Sets) -> SlState {
 /// The stop `sl` has a stop-loss, and a target.
 fn has(sl: &SlState) -> (bool, bool) {
     (sl.current_sl > Some(0.0), sl.target.is_some())
+}
+
+/// No price reaches anything on `sl`.
+fn has_neither(sl: &SlState) -> bool {
+    has(sl) == (false, false)
 }
 
 /// `text` speaks of the `level` of the position as one that is set.
@@ -690,7 +698,8 @@ impl Play {
     /// A price beyond the stop, or the target (`RiskMonitor::process_tick`).
     fn price(&mut self) {
         let (now, comes) = (self.now(), self.prices_come());
-        let Some(leg) = self.inner.states.get_mut(&self.key).filter(|_| comes) else {
+        let leg = self.inner.states.get_mut(&self.key);
+        let Some(leg) = leg.filter(|l| comes && !has_neither(&l.sl)) else {
             return;
         };
         leg.priced = Some((now, self.world.beyond));
@@ -1025,7 +1034,7 @@ impl Play {
         let secs = self.secs;
         let since = |was: Option<i64>, is: bool| is.then(|| was.unwrap_or(secs));
         self.held = since(self.held, self.broker.net > 0);
-        self.stop_there = since(self.stop_there, self.stop().is_some());
+        self.stop_there = since(self.stop_there, self.has() != (false, false));
         if self.row_says().is_some() {
             self.row_said = secs;
         }
@@ -1332,9 +1341,11 @@ fn each_rule_notices_a_stop_that_is_not_set() {
         (Sets::Both, STOP, false),
         (Sets::Target, STOP, true),
         (Sets::Nothing, STOP, true),
+        (Sets::Neither, STOP, true),
         (Sets::Target, TARGET, false),
         (Sets::Stop, TARGET, true),
         (Sets::Nothing, TARGET, true),
+        (Sets::Neither, TARGET, true),
     ] {
         let mut p = on(sets, 94.0);
         let named = hears(&mut p, says);
@@ -1486,6 +1497,25 @@ fn every_sequence_without_a_stop() {
             page_reads: STEP,
             sets: Sets::Nothing,
             ..world(dark_for, true, known)
+        });
+    }
+}
+
+/// A row on which neither a stop-loss nor a target is set, as an earlier version
+/// could leave one: it is a position without a stop.
+#[test]
+fn every_sequence_with_neither_level_on_the_row() {
+    for (twin, dark_for, no_prices) in [
+        (false, ALWAYS, (ALWAYS, ALWAYS)),
+        (true, 0, (ALWAYS, ALWAYS)),
+        (false, 60, (30, 90)),
+    ] {
+        no_rule_is_broken(World {
+            twin,
+            page_reads: STEP,
+            sets: Sets::Neither,
+            no_prices,
+            ..world(dark_for, true, true)
         });
     }
 }

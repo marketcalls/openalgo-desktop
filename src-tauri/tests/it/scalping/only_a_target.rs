@@ -57,7 +57,7 @@ impl M {
     }
 
     /// Everything the trader reads now, or was told.
-    fn everything(&self) -> String {
+    pub(super) fn everything(&self) -> String {
         let mut all = self.alerts.lock().clone();
         all.extend(self.over.lock().clone());
         all.extend([self.on_the_row(), self.listed_there()]);
@@ -65,7 +65,7 @@ impl M {
     }
 
     /// Nothing the trader reads speaks of a stop as one that is set.
-    fn names_no_stop(&self, case: &str) {
+    pub(super) fn names_no_stop(&self, case: &str) {
         let all = self.everything();
         for words in ["the stop", "The stop", "this stop", "Scalping stop"] {
             assert!(!all.contains(words), "{case}: {words}: {all}");
