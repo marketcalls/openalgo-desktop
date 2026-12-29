@@ -31,6 +31,7 @@ use super::held_orders::unclear;
 use super::placing::held_before;
 use super::reconcile::{past_following, settled, Settled};
 use super::record::LegExit;
+use super::rest::Rest;
 use super::telling::{waiting_part, Alert};
 use super::writes::trail;
 use super::*;
@@ -171,9 +172,10 @@ struct Word {
     /// When, in seconds.
     at: i64,
     says: Vec<Said>,
-    /// The side the position book showed then (1 long, -1 short), and whether
-    /// an order that may take from it was open: the message is about that, else
-    /// about one that adds to it.
+    /// The side the position book showed then (1 long, -1 short), or when it
+    /// showed nothing the one the message is about, and whether an order that
+    /// may take from it was open: the message is about that, else about one that
+    /// adds to it.
     side: i64,
     beside_one_that_takes: bool,
 }
@@ -527,9 +529,11 @@ impl Play {
             self.checks_the_names(&alert.text);
             let says = said(&alert.text);
             if !says.is_empty() {
-                let side = match self.broker.shows(self.secs).signum() {
-                    0 => 1,
-                    side => side,
+                let side = match (self.broker.shows(self.secs).signum(), &alert.leaves) {
+                    // The position book is behind: the side it was told for.
+                    (0, Some((_, Rest::Open(open)))) if open.side != 0 => open.side,
+                    (0, _) => 1,
+                    (side, _) => side,
                 };
                 let takes = |a: &ExitAttempt| a.taking(side).next().is_some();
                 self.word = Some(Word {
@@ -1491,7 +1495,7 @@ fn every_sequence_while_no_prices_come_for_a_minute() {
 /// The trader has no stop: what is said is what a Close sends.
 #[test]
 fn every_sequence_without_a_stop() {
-    for (twin, dark_for, known) in [(false, ALWAYS, false), (true, 0, true)] {
+    for (twin, dark_for, known) in [(false, ALWAYS, false), (true, 0, true), (false, 60, true)] {
         no_rule_is_broken(World {
             twin,
             page_reads: STEP,
