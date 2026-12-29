@@ -87,11 +87,12 @@ without a message.
   Samco, a failed read of the position book looked like an empty one. The
   scalping page now says which position was not read and that nothing was sent
   for it.
-- **Close, Close All and F6 on the scalping page say when a part may still be
-  open.** Right after an order, OpenAlgo cannot always tell whether your
-  broker's position book shows that order already. It then sends only what is
-  certain, so that nothing is sold twice, and says how much more may be open
-  and when to press Close again.
+- **Close, Close All and F6 on the scalping page say when a part is not
+  closed.** Right after an order, your broker's position book may not show it
+  yet, or OpenAlgo cannot tell whether it does. It then sends only what is
+  certain, so that nothing is sold twice, says how much was not closed or may
+  still be open, and asks you to press Close again in a few seconds or in half
+  a minute. Close on a row is for the quantity that the row shows.
 - **Delta Exchange: a wallet that could not be read is no longer taken for an
   empty one.** Close on a spot balance says that the position could not be
   read, not that there is none. Close All closes the contracts and tells you
