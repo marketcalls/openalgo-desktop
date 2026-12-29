@@ -1,8 +1,9 @@
 //! A broker with one product for F&O: Motilal Oswal takes MIS and NRML alike
 //! as NORMAL, carries both to the next day and shows both as NRML. Its own
 //! mapping, through the whole app: an MIS order is refused before anything is
-//! sent, and a stop, a Close, a strategy's order and a run's Stop that still
-//! name MIS find the one position that is there, and sell it once.
+//! sent, a stop that an earlier version left on MIS is told of, and a Close, a
+//! strategy's order and a run's Stop that name MIS find the one position that
+//! is there, and close it once.
 
 use super::left_out::{Desk, NO_SOCKET};
 use super::unsaid::numbers;
@@ -190,63 +191,34 @@ async fn analyzer_mode_still_takes_an_intraday_order() {
     d.app.ctx.shutdown().await;
 }
 
-/// A stop that an earlier version saved under MIS: the price goes through it,
-/// the one position is sold once, and the stop goes when it is flat. The
-/// trader has been told that the stop is on NRML now.
+/// A stop that an earlier version saved under MIS never found its position,
+/// which may be closed since. It does not come to life with an update and sell
+/// what is held now: it goes, and the trader is told, with its price, to set
+/// it again. The position is on the page then, under NRML.
 #[tokio::test]
-async fn an_old_stop_on_mis_sells_the_position_once() {
+async fn an_old_stop_on_mis_is_removed_and_told_of() {
     let d = at_motilal().await;
     let store = &d.app.ctx.scalping.store;
     store.track(OPT, "NFO", "MIS", "live").unwrap();
     d.saves_a_stop_on("MIS").await;
-    assert!(
-        hears(&d, &[OPT, "Motilal Oswal", "MIS", "NRML"]).await,
-        "{:?}",
-        alerts(&d)
-    );
-    // The row of the position is NRML: the page finds both under it.
-    assert_eq!(listed(&d), (vec![json!("NRML")], vec![json!("NRML")]));
-    d.price(96.0).await;
-    assert_eq!(sent(&d), NOTHING, "above the stop");
+    let words = [OPT, "Motilal Oswal", "MIS (stop-loss 95)", "removed", "NRML"];
+    assert!(hears(&d, &words).await, "{:?}", alerts(&d));
+    assert_eq!(listed(&d), (vec![], vec![json!("NRML")]));
+    d.price(94.0).await;
+    assert_eq!(sent(&d), NOTHING);
+    // The one that is set again works.
+    d.saves_a_stop_on("NRML").await;
     d.price(94.0).await;
     d.price(93.0).await;
     assert_eq!(sent(&d), one_exit());
-    the_stop_goes_once_flat(&d, "the stop").await;
-    assert_eq!(alerts(&d).len(), 1, "told once: {:?}", alerts(&d));
+    the_stop_goes_once_flat(&d, "set again").await;
     d.app.ctx.shutdown().await;
 }
 
-/// The exit of an old stop was on its way when OpenAlgo was closed. It is
-/// still known after the start, so nothing is sold a second time.
+/// The position has a stop on NRML as well: that one stays, and it sells the
+/// position once.
 #[tokio::test]
-async fn the_exit_of_an_old_stop_is_still_known_after_a_restart() {
-    let d = at_motilal().await;
-    let mut old = leg("live");
-    old.owner = LiveOwner::of_session(&d.app.ctx);
-    let store = &d.app.ctx.scalping.store;
-    let row = store.upsert_sl(&old).unwrap();
-    let exit = json!({"id": "a1", "net0": 65, "children": [{"order_id": ID, "action": "SELL",
-        "qty": 65, "state": "working", "placed_at": session_time().to_rfc3339()}]});
-    store
-        .set_exit_attempt(row.id, Some(&exit.to_string()))
-        .unwrap();
-    d.app.ctx.scalping.monitor.sync().await;
-    shows(&d, "SELL", "Confirm");
-    d.passes(15).await;
-    d.price(94.0).await;
-    assert_eq!(sent(&d), NOTHING, "the exit is on its way");
-    shows(&d, "SELL", "Traded");
-    holds(&d, 0);
-    d.passes(30).await;
-    d.price(94.0).await;
-    assert_eq!(sent(&d), NOTHING, "it has filled");
-    d.app.ctx.shutdown().await;
-}
-
-/// A stop on MIS and one on NRML are on one position there: the price goes
-/// through both, and it is sold once.
-#[tokio::test]
-async fn an_old_stop_on_mis_and_one_on_nrml_sell_one_position_once() {
+async fn an_old_stop_on_mis_leaves_the_one_on_nrml() {
     let d = at_motilal().await;
     d.saves_a_stop_on("NRML").await;
     d.saves_a_stop_on("MIS").await;
@@ -259,9 +231,9 @@ async fn an_old_stop_on_mis_and_one_on_nrml_sell_one_position_once() {
 }
 
 /// A stop of another account, or of the sandbox, is not this session's to
-/// change.
+/// remove.
 #[tokio::test]
-async fn a_stop_of_another_session_keeps_its_product() {
+async fn a_stop_of_another_session_stays() {
     let d = at_motilal().await;
     let mut other = leg("live");
     other.owner = Some(LiveOwner::new("zerodha", "ZZ9999"));
@@ -283,7 +255,7 @@ async fn a_stop_of_another_session_keeps_its_product() {
 async fn a_close_under_either_product_and_the_stop_sell_once() {
     for product in ["MIS", "NRML"] {
         let d = at_motilal().await;
-        d.saves_a_stop_on("MIS").await;
+        d.saves_a_stop_on("NRML").await;
         let close = json!({"symbol": OPT, "exchange": "NFO", "product": product,
             "action": "SELL", "quantity": 65});
         let said = service::close_leg(&d.app.ctx, close.as_object().unwrap()).await;
