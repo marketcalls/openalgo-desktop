@@ -572,11 +572,13 @@ mode does not hold up the Close of the same contract in the other.
 
   Stop of an OpenScript strategy goes by the two lists too. Where the size is
   not known, or the strategy holds more than the smaller size, it sends nothing
-  and the strategy keeps running. Close All on the Positions page, Close there on
-  a contract without a scalping stop, and `closeposition` from an API client go
-  by Samco's list of today wherever it has the position. The Strategy page's
-  Stop goes by what the strategy itself bought and sold. So look at a position
-  you carried over in Samco's app before you use one of these.
+  and the strategy keeps running. While you have a stop on any position, Close All
+  on the Positions page and `closeposition` from an API client go by both lists
+  for every position, as F6 does, and say what may still be open. Without a stop
+  they go by Samco's list of today wherever it has the position, and so does
+  Close there on a contract without a scalping stop. The Strategy page's Stop
+  goes by what the strategy itself bought and sold. So look at a position you
+  carried over in Samco's app before you use one of these.
 - **Within half a minute of a Sell** (or a Buy, for a short position) OpenAlgo
   may not know whether the position book shows that order already: the book did not
   answer in time before the order, or Samco's lists had two sizes. Close and F6
@@ -594,7 +596,8 @@ mode does not hold up the Close of the same contract in the other.
 **Close** and **Close All** on the Positions page and in Charts, `closeposition`
 from an API client, Telegram and WhatsApp, a Flow and the AI Agent check with the
 stop first, as Close does here: a position whose exit is on its way is not sold
-again, and Close All names it. An order with a quantity of its own does not,
+again, and Close All names it. While you have a stop on any position, Close All
+also names the exchanges whose positions your broker did not return. An order with a quantity of its own does not,
 such as one from a chart, a strategy's own exit, or a client's order: right after
 a stop was hit or a Close was pressed, wait for the position to go before you
 send one, or it can be sold twice. OpenAlgo web has this limit for Close All too
@@ -603,7 +606,10 @@ send one, or it can be sold twice. OpenAlgo web has this limit for Close All too
 **What your strategies hold ends with the position.** When a stop, a Close, F6 or
 a Sell of all of it closes a position that a workflow or another strategy holds a
 part of, that part ends there too, so its Strategy P&L does not go on holding
-what was sold. A Close or a Sell of a part is counted as Scalping's own trade.
+what was sold. A Close or a Sell of a part is counted as Scalping's own trade. So
+is an exit after which a part may still be open: Samco's lists have two sizes, or
+the position book does not show your last order yet. The workflow then keeps what
+it held until an exit closes all of the position.
 
 All of them work in the mode the page shows: sandbox positions and orders in
 analyzer mode, those at your broker in Live mode.

@@ -177,6 +177,7 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "in_the_sandbox_a_stop_sells_nothing_beside_a_close_that_waits"
   # Test: src-tauri/tests/it/agent_orders.rs "the_agents_close_sells_nothing_more_than_the_stop_did"
   # Test: src-tauri/tests/it/agent_orders.rs "a_stop_that_fires_during_the_agents_close_sells_nothing_more"
+  # Test: src-tauri/tests/it/agent_orders.rs "in_the_sandbox_the_agents_close_and_a_stop_sell_it_once"
   @FR-SCL-70
   Scenario Outline: A stop and a close from another page never sell the same position twice
     Given the trader holds 65 of a call with a stop on it, and a put without one
@@ -206,6 +207,20 @@ Feature: The scalping terminal
     When the trader presses Close All on the Positions page
     Then the message names both, that they are still open, and why
 
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Test: src-tauri/tests/it/broker_unread_books/close_all.rs "close_all_at_samco_beside_a_stop_goes_by_both_lists"
+  # Test: src-tauri/tests/it/broker_unread_books/close_all.rs "close_all_at_samco_says_when_a_list_was_not_read"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_beside_a_stop_names_the_exchanges_that_were_not_read"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_after_a_filled_stop_does_not_call_the_position_open"
+  @FR-SCL-70
+  Scenario: Close All beside a stop goes by what the account holds
+    Given the trader holds a call at Samco with a stop on it
+    And a put carried over from yesterday that Samco's list of today does not have
+    When the trader presses Close All on the Positions page
+    Then the call and the put are sold
+    And a size that Samco's lists show differently is sold as far as it is certain
+    And the message says what may still be open, instead of reporting success
+
   # Source: src-tauri/src/services/ui_order_service.rs
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_close_pressed_before_a_mode_switch_sends_nothing_in_either_mode"
   @FR-SCL-70 @FR-ACC-23
@@ -226,6 +241,19 @@ Feature: The scalping terminal
     When the stop, a Close, F6 or a Sell of all 65 closes the position
     Then the workflow's Strategy P&L holds nothing of it any more
     And a Close or a Sell of only a part leaves the workflow what it bought
+
+  # Source: src-tauri/src/scalping/monitor/shares.rs
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "an_exit_that_holds_a_part_back_leaves_the_share_open"
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "an_exit_beside_a_buy_not_shown_yet_leaves_as_much_open"
+  # Test: src-tauri/tests/it/broker_unread_books/samco_record.rs "an_exit_of_what_is_certain_at_samco_leaves_the_share_open"
+  # Test: src-tauri/tests/it/broker_unread_books/samco_record.rs "a_sell_at_samco_ends_no_share_while_more_may_be_held"
+  @FR-SCL-71
+  Scenario: An exit that may leave a part open ends no share
+    Given a workflow holds 195 of a call and 65 were sold with the Sell key
+    And the position book may not show that sale yet
+    When a stop or a Close sells the 65 that are certain
+    Then the workflow keeps its 195 and the sales count as Scalping's own
+    And the workflow holds nothing once an exit has closed the rest
 
   # Source: src-tauri/src/scalping/monitor/shares.rs
   # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_refused_part_leaves_its_share_until_the_next_exit"
