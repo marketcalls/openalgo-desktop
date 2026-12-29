@@ -89,11 +89,10 @@ impl Sending<'_> {
     /// What of the position is left to orders sent earlier that may still
     /// fill.
     fn left_to_others(&self, wanted: i64) -> i64 {
+        let net = self.held.shown().unwrap_or_default();
         let known = self.known.as_ref().filter(|_| !self.anew);
-        let open = known.map_or(0, |a| {
-            a.taking(self.net.signum()).map(ExitChild::open_qty).sum()
-        });
-        open.min((self.net.abs() - wanted).max(0))
+        let open = known.map_or(0, |a| a.taking(net.signum()).map(ExitChild::open_qty).sum());
+        open.min((net.abs() - wanted).max(0))
     }
 
     /// The orders of this exit, `planned` in these parts, of which `sent`
@@ -236,7 +235,7 @@ mod tests {
                 "{net0} {before:?}"
             );
         }
-        let unknown = ExitAttempt::of_the_page(None, LiveOwner::default());
+        let unknown = ExitAttempt::on(LegPosition::Unreadable, LiveOwner::default());
         assert!(!unknown.closed_by(&next));
     }
 

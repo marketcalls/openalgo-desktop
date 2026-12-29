@@ -377,6 +377,35 @@ async fn a_close_before_the_book_shows_the_entry_says_so() {
     }
 }
 
+/// The same when the position book did not answer in time before the Buy: what
+/// was held before it is not known, and a row of 0 may be from before it. Once
+/// the book had its time the row is believed.
+#[tokio::test]
+async fn a_row_of_zero_right_after_a_buy_is_not_taken_for_closed() {
+    let p = Page::open().await;
+    quote(&p.h, 100.0);
+    p.holds(&[(OPT, 0)]);
+    let slow = p.hold_positions();
+    p.order("BUY", 65).await;
+    slow.release.notify_one();
+    p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
+    let contract = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
+    let answers = [
+        ("F6", p.close_all().await),
+        ("Close", p.close(OPT, 65).await),
+        ("Positions", p.post("/close_position", contract).await),
+    ];
+    for (from, (_, b)) in answers {
+        assert_eq!(b["status"], "error", "{from}: {b}");
+        let may = "may not show your last order yet";
+        assert!(why(&b).contains(may), "{from}: {b}");
+    }
+    p.h.clock.advance(chrono::Duration::seconds(31));
+    let (_, b) = p.close_all().await;
+    assert_eq!(b["status"], "success", "{b}");
+    assert_eq!(p.sold(OPT), -65, "nothing was sold");
+}
+
 /// Finding 7, with a part shown: 65 of the 130 held are in the book, F6 sells
 /// those and says that 65 more stay open.
 #[tokio::test]
@@ -389,6 +418,54 @@ async fn close_all_says_what_the_book_does_not_show_yet() {
     assert_eq!(p.sold(OPT), 0, "65 bought, 65 sold");
     assert_eq!(b["status"], "error", "{b}");
     assert!(why(&b).contains("65 more"), "{b}");
+}
+
+/// Finding 3 of 29 December: the position book did not answer in time before the
+/// Sell key's order, so what was held before it is not known, and for half a
+/// minute an exit counts that sale off what the book shows once more. 130 are
+/// held and 65 are sent: no way to close says that the position is closed. Half
+/// a minute later the rest goes.
+#[tokio::test]
+async fn a_close_says_what_it_held_back_for_an_order_the_book_may_not_show() {
+    for way in ["F6", "Close", "Positions"] {
+        let p = holding(195).await;
+        p.lists(&[OPT], "live");
+        let slow = p.hold_positions();
+        p.order("SELL", 65).await;
+        slow.release.notify_one();
+        let record =
+            p.h.ctx
+                .scalping
+                .monitor
+                .exit_attempt("live", OPT, "NFO", "MIS");
+        assert!(record.is_some_and(|a| a.net0_unknown), "not known before");
+        let sold = ("MOCK-1", "SELL", 65, DONE);
+        p.holds(&[(OPT, 130)]);
+        p.pass(4, &[sold]).await;
+        let presses = |quantity| {
+            let contract = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
+            let p = &p;
+            async move {
+                match way {
+                    "F6" => p.close_all().await.1,
+                    "Close" => p.close(OPT, quantity).await.1,
+                    _ => p.post("/close_position", contract).await.1,
+                }
+            }
+        };
+        let b = presses(130).await;
+        assert_eq!(p.sold(OPT), 130, "{way}: {b}");
+        assert_eq!(b["status"], "error", "{way}: {b}");
+        for part in ["65 was sent", "65 more may still be open"] {
+            assert!(why(&b).contains(part), "{way}: {b}");
+        }
+        p.holds(&[(OPT, 65)]);
+        p.pass(1, &[sold, ("MOCK-2", "SELL", 65, DONE)]).await;
+        p.h.clock.advance(chrono::Duration::seconds(31));
+        let b = presses(65).await;
+        assert_eq!(b["status"], "success", "{way}: {b}");
+        assert_eq!(p.sold(OPT), 195, "{way}");
+    }
 }
 
 /// A note of 28 December: the position has turned, and the row the trader sets

@@ -162,7 +162,7 @@ impl RiskMonitor {
                     |a: &ExitAttempt| (a.counts() || brought(a)) && !a.of_another(&leg.owner);
                 if !slot.as_ref().is_some_and(goes_on) {
                     let held = held_before(held, stop, side);
-                    *slot = Some(ExitAttempt::of_the_page(held, leg.owner.clone()));
+                    *slot = Some(ExitAttempt::on(held, leg.owner.clone()));
                 }
                 if let Some(a) = slot {
                     // An order against the stop closes what it protects.
@@ -282,20 +282,19 @@ impl RiskMonitor {
     }
 }
 
-/// The signed position before the first order of a record, one on `side`, when
-/// the last read of the position book showed `seen`. None when that does not
+/// The position before the first order of a record, one on `side`, when the
+/// last read of the position book showed `seen`. Not known when that does not
 /// say; also when it shows nothing beside a stop that protects the other
 /// side: that position is closed, or the book is behind.
 pub(super) fn held_before(
     seen: Option<LegPosition>,
     stop: Option<(Gen, i64)>,
     side: i64,
-) -> Option<i64> {
-    let net = match seen? {
-        LegPosition::Net(n) => n,
-        LegPosition::Missing => 0,
-        LegPosition::Unreadable => return None,
-    };
+) -> LegPosition {
     let other_side = stop.is_some_and(|(_, protects)| protects != side);
-    (net != 0 || !other_side).then_some(net)
+    match seen.unwrap_or(LegPosition::Unreadable) {
+        LegPosition::Net(0) | LegPosition::Missing if other_side => LegPosition::Unreadable,
+        LegPosition::Missing => LegPosition::Net(0),
+        held => held,
+    }
 }

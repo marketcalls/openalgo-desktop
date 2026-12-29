@@ -104,11 +104,7 @@ fn verdict(a: &ExitAttempt, i: usize, pos: Option<LegPosition>, now: DateTime<Ut
         return Verdict::Wait;
     }
     let side = order.signed(1);
-    let held = match pos {
-        Some(LegPosition::Net(n)) => Some(n),
-        Some(LegPosition::Missing) => Some(0),
-        _ => None,
-    };
+    let held = pos.and_then(LegPosition::shown);
     let shown = held.is_some_and(|n| n * side > 0);
     let filled = order.filled > 0;
     let before = a.before(i);
@@ -134,7 +130,7 @@ fn verdict(a: &ExitAttempt, i: usize, pos: Option<LegPosition>, now: DateTime<Ut
     // Once every order has ended the position book says it, when it had its
     // time or shows what the orders left.
     match held {
-        Some(n) if a.ended() && (a.expected() == held || a.had_time(now)) => {
+        Some(n) if a.ended() && (a.agrees_with(pos) || a.had_time(now)) => {
             if n * side > 0 {
                 Verdict::Set
             } else {
@@ -700,7 +696,8 @@ mod tests {
         ];
         for (name, held, children, pos, want) in cases {
             let owner = LiveOwner::default();
-            let mut a = ExitAttempt::of_the_page(held, owner);
+            let held = held.map_or(LegPosition::Unreadable, LegPosition::Net);
+            let mut a = ExitAttempt::on(held, owner);
             a.children = children;
             a.settled_at = a.ended().then(|| at(1));
             let last = a.children.len() - 1;
@@ -715,7 +712,7 @@ mod tests {
     #[test]
     fn an_open_order_keeps_its_levels_until_every_order_has_ended() {
         use ChildState::{Filled, Working};
-        let mut a = ExitAttempt::of_the_page(Some(65), LiveOwner::default());
+        let mut a = ExitAttempt::on(LegPosition::Net(65), LiveOwner::default());
         a.children = vec![order(130, 0, Working), order(-130, 130, Filled)];
         let decided = |a: &ExitAttempt| {
             let d = a.decided(None, at(2));
@@ -734,7 +731,7 @@ mod tests {
     /// What the book shows counts once it had its time.
     #[test]
     fn a_book_that_had_its_time_decides() {
-        let mut a = ExitAttempt::of_the_page(None, LiveOwner::default());
+        let mut a = ExitAttempt::on(LegPosition::Unreadable, LiveOwner::default());
         a.children = vec![order(-65, 65, ChildState::Filled)];
         a.settled_at = Some(at(1));
         let after = |secs| verdict(&a, 0, Some(LegPosition::Net(65)), at(secs));

@@ -552,16 +552,22 @@ mode does not hold up the Close of the same contract in the other.
   over. Once you trade a carried-over position again, the two can state it
   differently, and this page sends only what is held for certain.
   - Both lists have it on the same side, in two sizes: a stop, Close, Close All
-    and F6 send the smaller size. More of the position may still be open. Close
-    All and F6 say so. After a stop or a Close of one row, look in Samco's app.
+    and F6 send the smaller size. More of the position may still be open. All of
+    them say so and none of them says that the position is closed; a stop says
+    it once. Look in Samco's app and close there what is still open. If the
+    position has a stop here, remove the stop here first. No stop or Close sends
+    more for the position until half a minute after that exit has filled, unless
+    you add to it. After that the stop, or a Close you press, sends what is
+    certain then.
   - They are on opposite sides, or one has nothing left of what you carried
     over: the size is not known. A stop, Close, Close All and F6 then send
     nothing for it, for as long as the lists differ, which can be all day. Close
     All and F6 name the position, and the stop tells you once its price is
     reached. Close such a position in Samco's app.
-  - Both lists have nothing of a position you carried over, sold and bought
-    again: it can still be open, so it is treated in the same way. One you only
-    sold is closed.
+  - Both lists show 0 for a position you carried over, sold and bought again: it
+    can still be open, so it is treated in the same way. One you only sold is
+    closed. If neither list shows it at all, F6 cannot name it, so look in
+    Samco's app.
   - Both lists have the same size: it is taken as the size of the position.
 
   Stop of an OpenScript strategy goes by the two lists too. Where the size is
@@ -571,9 +577,17 @@ mode does not hold up the Close of the same contract in the other.
   by Samco's list of today wherever it has the position. The Strategy page's
   Stop goes by what the strategy itself bought and sold. So look at a position
   you carried over in Samco's app before you use one of these.
+- **Within half a minute of a Sell** (or a Buy, for a short position) OpenAlgo
+  may not know whether the position book shows that order already: the book did not
+  answer in time before the order, or Samco's lists had two sizes. Close and F6
+  then count the order off once more, so that nothing is sold twice. They say how
+  much more may still be open, and are no success. Press Close again half a minute
+  later for that part.
 - **Right after an entry** the position book may not show it yet. Close and F6 then
   say so, and how much was not closed, instead of reporting that all is closed.
-  Press again in a few seconds.
+  Press again in a few seconds. If the book did not answer in time before the
+  entry and shows no position after it, they say that it may not show your last
+  order yet: press again in half a minute.
 - **Cancel All Orders** (F7) cancels every open order, not only the
   scalping list's, as the API's cancel-all does.
 

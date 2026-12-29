@@ -566,7 +566,10 @@ impl RiskMonitor {
         pos: Option<LegPosition>,
     ) -> Option<ExitAttempt> {
         let stop = self.inner.lock().states.get(key).map(|l| l.gen);
-        let gone = matches!(pos?, LegPosition::Net(n) if n * a.side() <= 0);
+        let gone = match pos? {
+            LegPosition::Net(n) | LegPosition::AtLeast(n) => n * a.side() <= 0,
+            LegPosition::Missing | LegPosition::Unreadable => false,
+        };
         if self.zero_row_too_new(key, stop, gone) || !gone {
             return None;
         }
@@ -648,8 +651,8 @@ impl RiskMonitor {
                 if closed {
                     self.tell_closed(key, false, alerted);
                 }
-                if let Some(LegPosition::Net(net)) = pos {
-                    self.tell_wrong_side(key, net);
+                if let Some(pos) = pos {
+                    self.tell_wrong_side(key, pos);
                 }
             }
             Settled::Closed(gen) | Settled::Zero(gen) => {
@@ -682,16 +685,17 @@ impl RiskMonitor {
         .await;
     }
 
-    /// The orders of a leg are over and left it at `net`: a stop there for
-    /// the other side does not protect it.
-    fn tell_wrong_side(&self, key: &str, net: i64) {
+    /// The orders of a leg are over and the position book shows it at `pos`: a
+    /// stop there for the other side does not protect it.
+    fn tell_wrong_side(&self, key: &str, pos: LegPosition) {
+        let net = pos.shown().unwrap_or_default();
         let stop = {
             let inner = self.inner.lock();
             inner.states.get(key).map(|l| (l.gen, l.sl.clone()))
         };
         if let Some((gen, sl)) = stop.filter(|(_, sl)| net != 0 && protects_short(sl) != (net < 0))
         {
-            self.tell_other_side(key, gen, &sl, net);
+            self.tell_other_side(key, gen, &sl, pos);
         }
     }
 
@@ -744,7 +748,7 @@ pub(super) fn settled(
         _ if a.only_refused() => Settled::Wait,
         Some(LegPosition::Net(0)) if a.took() => Settled::Zero(gen),
         _ if shown => Settled::Over,
-        Some(LegPosition::Net(_) | LegPosition::Missing) if past => Settled::Over,
+        Some(pos) if past && pos.shown().is_some() => Settled::Over,
         _ => Settled::Wait,
     }
 }

@@ -5,12 +5,10 @@
 
 use super::orders::OrderFields;
 use super::{err, is_order_exchange, mode_name, untold};
-use crate::brokers::setup_guide::display_name;
 use crate::scalping::monitor::{Ask, Halt, NotClosed, Positions, Sent};
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
 use crate::scalping::unconfirmed::NOT_CONFIRMED;
 use crate::services::core::Reply;
-use crate::services::held_book::may_hold_more;
 use crate::services::order_service::{uncertain_legs, NO_OPEN_POSITION};
 use crate::state::AppState;
 use serde_json::{json, Value};
@@ -100,27 +98,8 @@ async fn close_one_listed(ctx: &AppState, leg: &ExitLeg, book: &mut Positions) -
         Err(NotClosed::Flat(_)) => None,
         // Traded earlier and closed since; one with a stop should be there.
         Err(NotClosed::Missing(_)) if !monitor.manages(leg).await => None,
-        closed => {
-            let sent = closed.as_ref().map_or(0, Sent::quantity);
-            let r = page_answer(leg, closed);
-            let more = may_hold_more(&book.body, &leg.symbol, &leg.exchange, &leg.product);
-            Some(if r.is_success() && more {
-                untold(err(409, more_may_be_open(leg, sent)))
-            } else {
-                r
-            })
-        }
+        closed => Some(page_answer(leg, closed)),
     }
-}
-
-/// What is said of an exit of `sent` that the broker accepted, when its two
-/// position lists state the position in different sizes: the smaller one was
-/// sent, and nobody can say that the position is closed.
-fn more_may_be_open(leg: &ExitLeg, sent: i64) -> String {
-    let broker = display_name(&leg.owner.broker);
-    format!(
-        "{sent} was sent. {broker}'s two position lists show different sizes for it, so more of it may still be open. Check it in {broker}'s app."
-    )
 }
 
 /// Close one position asked for elsewhere in the app (the Positions page, a

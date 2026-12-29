@@ -11,6 +11,7 @@
 
 use super::{Levels, BOOK_LAG_GRACE_MS};
 use crate::brokers::common::mapping::same_product;
+use crate::services::held_book::at_least;
 use crate::services::live_owner::LiveOwner;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,12 +22,45 @@ use serde_json::Value;
 pub enum LegPosition {
     /// A row for the leg with this net quantity (0: positively flat).
     Net(i64),
+    /// This much of it is held for certain, never 0, and more may be: the
+    /// broker states the position in two sizes (`held_book`). An exit sends
+    /// it. It proves nothing of what is left once it is sold.
+    AtLeast(i64),
     /// No row for the leg: an empty or lagging book (right after an entry),
     /// or a broker that drops closed rows. Never read as flat on its own.
     Missing,
     /// A row whose quantity cannot be read, or no row on an exchange whose
     /// positions the broker did not return this time.
     Unreadable,
+}
+
+impl LegPosition {
+    /// What the book shows of the leg, sells negative: 0 without a row, none
+    /// when it does not say.
+    pub(super) fn shown(self) -> Option<i64> {
+        match self {
+            Self::Net(n) | Self::AtLeast(n) => Some(n),
+            Self::Missing => Some(0),
+            Self::Unreadable => None,
+        }
+    }
+
+    /// How much that is, for a message: "75", or "at least 75".
+    pub(super) fn amount(self) -> String {
+        let quantity = self.shown().unwrap_or_default().abs();
+        match self {
+            Self::AtLeast(_) => format!("at least {}", quantity),
+            _ => quantity.to_string(),
+        }
+    }
+
+    /// The quantity of a row that says how much is held, and not only a part.
+    pub(super) fn exact(self) -> Option<i64> {
+        match self {
+            Self::Net(n) => Some(n),
+            _ => None,
+        }
+    }
 }
 
 fn word<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -40,8 +74,10 @@ fn net_of(row: &Value) -> LegPosition {
         Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
         _ => None,
     };
-    match quantity.filter(|q| q.is_finite()) {
-        Some(q) => LegPosition::Net(q as i64),
+    match quantity.filter(|q| q.is_finite()).map(|q| q as i64) {
+        Some(0) if at_least(row) => LegPosition::Unreadable,
+        Some(q) if at_least(row) => LegPosition::AtLeast(q),
+        Some(q) => LegPosition::Net(q),
         None => LegPosition::Unreadable,
     }
 }
@@ -93,7 +129,7 @@ pub fn flatness(pos: LegPosition, attempt: Option<&ExitAttempt>) -> Flatness {
     match pos {
         LegPosition::Net(0) if none_filled => Flatness::Unknown,
         LegPosition::Net(0) => Flatness::Flat,
-        LegPosition::Net(n) => Flatness::Open(n),
+        LegPosition::Net(n) | LegPosition::AtLeast(n) => Flatness::Open(n),
         LegPosition::Missing if attempt.is_some_and(ExitAttempt::flattened) => Flatness::Flat,
         LegPosition::Missing | LegPosition::Unreadable => Flatness::Unknown,
     }
@@ -212,7 +248,8 @@ pub struct ExitAttempt {
     /// The signed net position before the first order.
     pub net0: i64,
     /// That position is not known: the book could not be read when the page's
-    /// first order went out, or had to be taken for one that is behind.
+    /// first order went out, or had to be taken for one that is behind. Or
+    /// only a part of it was certain, which `net0` then is (else 0).
     #[serde(default)]
     pub net0_unknown: bool,
     pub children: Vec<ExitChild>,
@@ -262,12 +299,11 @@ impl ExitAttempt {
         }
     }
 
-    /// A new attempt that begins with an order of the page, on a position of
-    /// `held` (none: not known).
-    pub(super) fn of_the_page(held: Option<i64>, owner: LiveOwner) -> Self {
+    /// A new attempt on the position `held`, as far as that is known.
+    pub(super) fn on(held: LegPosition, owner: LiveOwner) -> Self {
         Self {
-            net0_unknown: held.is_none(),
-            ..Self::new(held.unwrap_or_default(), owner)
+            net0_unknown: held.exact().is_none(),
+            ..Self::new(held.shown().unwrap_or_default(), owner)
         }
     }
 
@@ -355,9 +391,20 @@ impl ExitAttempt {
 
     /// The position the orders before the one at `i` left, by their fills.
     pub(super) fn before(&self, i: usize) -> Option<i64> {
-        let fills = self.children.iter().take(i);
-        let fills: i64 = fills.map(|c| c.signed(c.filled.max(0))).sum();
-        (!self.net0_unknown).then_some(self.net0 + fills)
+        (!self.net0_unknown).then_some(self.net0 + self.fills(i))
+    }
+
+    /// What the orders before the one at `i` filled, sells negative.
+    fn fills(&self, i: usize) -> i64 {
+        let orders = self.children.iter().take(i);
+        orders.map(|c| c.signed(c.filled.max(0))).sum()
+    }
+
+    /// What the orders left of the position, or of the part of it that was
+    /// certain; none when nothing of it was.
+    fn certain(&self) -> Option<i64> {
+        let known = !self.net0_unknown || self.net0 != 0;
+        known.then(|| self.net0 + self.fills(self.children.len()))
     }
 
     /// The position book, at `net`, shows that the order at `i` opened a
@@ -446,6 +493,18 @@ impl ExitAttempt {
         missing.clamp(0, added) * side
     }
 
+    /// The page's orders may have opened a position that a book which shows
+    /// none does not have yet. What was held before them is not known, and they
+    /// did not cancel out: nothing is held if the book shows them already, and
+    /// what they filled if it is behind them.
+    pub(super) fn may_have_opened(&self, now: DateTime<Utc>) -> bool {
+        let entered = |c: &ExitChild| c.by == SentBy::Entry && c.filled > 0;
+        self.net0_unknown
+            && self.children.iter().any(entered)
+            && self.fills(self.children.len()) != 0
+            && !self.had_time(now)
+    }
+
     /// The most of a position on `side` (1 long, -1 short) the position book
     /// can show by what is known here: the one before the first order, and the
     /// page's entries since.
@@ -472,18 +531,33 @@ impl ExitAttempt {
     /// What nobody has taken of a position on `side`, nor still may: what may
     /// be sent for it now. The smaller of what the record leaves and what a
     /// position book at `shown` does, less what is still being taken; none
-    /// when neither is known. When only the position before the orders is not
-    /// known, the book is taken to be behind all that was sold.
+    /// when neither is known. When the position before the orders is not
+    /// known, the book is taken to be behind all that was sold, and of a
+    /// position that was certain only up to a part the record leaves no more
+    /// than of that part.
     ///
     /// The one answer for what an exit sends ([`due`]) and for what the trader
     /// is told about it (`covers`).
     pub(super) fn free(&self, side: i64, shown: Option<i64>) -> Option<i64> {
-        let on_side = |q: i64| (q * side).max(0);
-        let less_open = |q: i64| q + self.open(side);
-        let by_book = shown.map(less_open);
-        let by_record = self.expected().map(less_open);
-        let left = by_record.or(by_book.map(|q| q + self.filled_against(side)))?;
-        Some(on_side(left).min(by_book.map_or(i64::MAX, on_side)))
+        let unseen = if self.net0_unknown {
+            self.filled_against(side)
+        } else {
+            0
+        };
+        let by_book = shown.map(|net| net + unseen);
+        let limits = [by_book, self.certain()].into_iter().flatten();
+        let on_side = |q: i64| ((q + self.open(side)) * side).max(0);
+        limits.map(on_side).min()
+    }
+
+    /// How much of what an exit of the position of `net` does not send
+    /// (`held_back`) nobody knows to be closed, or about to be: no open order
+    /// is for it, and no sale the book is behind explains it. Whether the book
+    /// shows a sale already is not known when the position before it is not.
+    pub(super) fn unexplained(&self, net: i64, held_back: i64) -> i64 {
+        let side = net.signum();
+        let sold = self.expected().map_or(0, |_| self.filled_against(side));
+        (held_back - (self.open(side) + sold).abs()).max(0)
     }
 
     /// Orders that may still fill leave nothing of a position on `side` to
@@ -509,6 +583,8 @@ impl ExitAttempt {
     /// The position book, read as `pos`, shows what the orders left.
     pub(super) fn agrees_with(&self, pos: Option<LegPosition>) -> bool {
         match pos {
+            // `AtLeast` is no proof: the part that is certain can be what the
+            // orders left while a list of the broker is behind them.
             Some(LegPosition::Net(n)) => self.expected() == Some(n),
             Some(LegPosition::Missing) => self.flattened(),
             _ => false,
@@ -749,6 +825,83 @@ mod tests {
             let book = serde_json::json!({ "data": rows });
             assert_eq!(leg_position(&book, "X", exchange, product), want, "{book}");
         }
+        for (quantity, want) in [(75i64, LegPosition::AtLeast(75)), (0, Unreadable)] {
+            let mut row = row("NFO", "NRML", quantity.into());
+            row["at_least"] = true.into();
+            let book = serde_json::json!({"data": [row]});
+            assert_eq!(leg_position(&book, "X", "NFO", "NRML"), want, "{book}");
+        }
+    }
+
+    /// 75 of a position are certain, and more may be held: the exit of the 75
+    /// has filled, and says nothing about the rest. No list proves that the
+    /// position is closed, and until the lists had their time nothing more is
+    /// sent, whatever they show.
+    #[test]
+    fn an_exit_of_what_is_certain_proves_nothing_of_the_rest() {
+        let sold = order(SentBy::Close, -75, 75, Filled);
+        let mut a = ExitAttempt::on(LegPosition::AtLeast(75), LiveOwner::default());
+        a.children = vec![sold];
+        a.settled_at = Some(at(0));
+        assert_eq!((a.expected(), a.flattened()), (None, false));
+        for shown in [0, 75, 150, 300] {
+            assert!(!a.agrees_with(Some(LegPosition::Net(shown))), "{shown}");
+            assert_eq!(a.free(1, Some(shown)), Some(0), "{shown}");
+        }
+        assert_eq!(due(Some(&a), 150, at(24)), Due::Covered);
+        let (quantity, anew) = (150, true);
+        assert_eq!(due(Some(&a), 150, at(30)), Due::Send { quantity, anew });
+    }
+
+    /// 225 were held and 75 are sold: a row that says "at least 150" may be
+    /// the smaller of two lists of which one is behind, and proves nothing.
+    #[test]
+    fn a_row_that_is_certain_up_to_a_part_agrees_with_nothing() {
+        let a = record(225, vec![order(SentBy::Entry, -75, 75, Filled)]);
+        assert!(a.agrees_with(Some(LegPosition::Net(150))));
+        assert!(!a.agrees_with(Some(LegPosition::AtLeast(150))));
+    }
+
+    /// What a Close did not send of a position the book shows, and nothing
+    /// known here explains.
+    #[test]
+    fn what_a_close_held_back_is_explained_by_known_orders_only() {
+        let sold = |state, filled| vec![order(SentBy::Entry, -65, filled, state)];
+        let held_back = |a: &ExitAttempt, net: i64| net - a.free(1, Some(net)).unwrap();
+        let left = |a: &ExitAttempt, net| a.unexplained(net, held_back(a, net));
+        let filled = record(130, sold(Filled, 65));
+        assert_eq!(left(&filled, 130), 0, "the book is behind the sale");
+        assert_eq!(left(&filled, 65), 0, "it shows the sale");
+        assert_eq!(left(&filled, 195), 65, "somebody else bought");
+        let unknown = |mut a: ExitAttempt| {
+            a.net0_unknown = true;
+            a.net0 = 0;
+            a
+        };
+        assert_eq!(left(&unknown(record(0, sold(Filled, 65))), 130), 65);
+        assert_eq!(left(&unknown(record(0, sold(Working, 0))), 130), 0);
+    }
+
+    /// No position is shown, and what was held before the page's orders is not
+    /// known: a Buy may have opened one. Not once it was sold again, nor when
+    /// the book had its time, nor when the position before is known (`unshown`
+    /// says how much then).
+    #[test]
+    fn an_order_may_have_opened_what_the_book_does_not_show() {
+        let bought = || order(SentBy::Entry, 65, 65, Filled);
+        let unknown = |children| {
+            let mut a = record(0, children);
+            a.net0_unknown = true;
+            a.settled_at = Some(at(0));
+            a
+        };
+        let a = unknown(vec![bought()]);
+        assert!(a.may_have_opened(at(29)));
+        assert!(!a.may_have_opened(at(30)));
+        let sold = |by| order(by, -65, 65, Filled);
+        assert!(!unknown(vec![bought(), sold(SentBy::Entry)]).may_have_opened(at(1)));
+        assert!(!unknown(vec![sold(SentBy::Close)]).may_have_opened(at(1)));
+        assert!(!record(0, vec![bought()]).may_have_opened(at(1)));
     }
 
     /// What the page's orders added that the position book does not show: of
