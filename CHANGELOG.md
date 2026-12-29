@@ -185,21 +185,24 @@ without a message.
   Several rare cases are closed. When your broker's order list could not be
   read and you were out of a position and in again, OpenAlgo took both orders
   for filled because the position looked the same. It now waits until the
-  broker's trade list shows each order filled in full, by what each trade says
-  it traded; until then the row says "On hold", and a message names the order
-  to check in your broker's app. If that order is still open there, cancel it
-  before you close the position yourself. An accepted order that has gone from
-  the order list is not given up while the trade list shows a fill you were not
-  told of, and you cannot mark it as not placed then. The same holds when an
-  order or a trade in the broker's lists does not say its contract, or whether
-  it bought or sold, as at IndMoney and Rupeezy: OpenAlgo asks you to look at
-  it in your broker's app. When the broker does not return all of its order
-  list or trade list, as can happen at HDFC Sky, Groww and IndMoney, or
-  OpenAlgo cannot check an order against its other orders for a moment, "Not
-  placed" changes nothing and asks you to try again. At Nubra, an order whose
-  confirmation was lost is now found in the order list; its times were read as
-  Indian time before, though they are in UTC. At some brokers the trade list
-  cannot show that an order has filled; the scalping guide names them.
+  broker's trade list shows each order filled in full; until then the row says
+  "On hold", and a message names the order to check in your broker's app. If
+  that order is still open there, cancel it before you close the position
+  yourself. At some brokers the trade list cannot show that an order has
+  filled; the scalping guide names them.
+- **An order without an answer is not given up while your broker's lists may
+  still show it.** You cannot mark it as not placed while an order or a trade
+  there may be that order. That includes one that does not say its contract or
+  whether it bought or sold, as at IndMoney and Rupeezy, and one in a contract
+  that OpenAlgo does not know. The message says what to look at in your
+  broker's app. OpenAlgo does not give a Live order up by itself either while
+  one of your positions may come from it. When the broker does not return all
+  of its order list or trade list, as can happen at HDFC Sky, Groww and
+  IndMoney, nothing changes and you are asked to try again.
+- **Orders whose confirmation was lost are found in more cases.** At Nubra
+  their times were read as Indian time, though they are in UTC. At Delta
+  Exchange and CoinDCX an order that filled just before midnight was missing
+  just after it.
 - **Set and Edit open the stop-loss window again on a Live position.** Until
   now this replaced the whole app with an error screen, F6 and Close All
   included.
