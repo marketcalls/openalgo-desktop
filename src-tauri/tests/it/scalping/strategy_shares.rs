@@ -297,3 +297,23 @@ async fn an_exit_that_holds_a_part_back_leaves_the_share_open() {
         p.h.shutdown().await;
     }
 }
+
+/// 65 more were bought by key, and the position book does not show them yet:
+/// an exit sends the 65 it shows, and as many stay open. The strategies hold
+/// those between them, and not nothing.
+#[tokio::test]
+async fn an_exit_beside_a_buy_not_shown_yet_leaves_as_much_open() {
+    for by in EVERYONE.into_iter().filter(|by| !matches!(by, By::Sell)) {
+        let p = holding(65).await;
+        held_by_a_workflow(&p, 65);
+        p.lists(&[OPT], "live");
+        p.order("BUY", 65).await;
+        filled(&p, "MOCK-1", "BUY", 65);
+        p.pass(1, &[("MOCK-1", "BUY", 65, "complete")]).await;
+        by.closes(&p, "live", 65).await;
+        assert_eq!(p.sold(OPT), 0, "{by:?}: 65 bought, 65 sold");
+        filled(&p, "MOCK-2", "SELL", 65);
+        shares_become(&p, RunMode::Live, &[("RSI", 65.0)]).await;
+        p.h.shutdown().await;
+    }
+}
