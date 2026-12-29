@@ -690,7 +690,7 @@ These ask for the same claim:
 | Close on a row, Close All and F6 on the scalping page | `scalping/service/closes.rs` |
 | Close on the Positions page and in the dock of Charts | `ui_order_service::close_position`, for a position with a scalping stop or exit orders under way |
 | Flow's Close Positions node with a symbol, the Agent's close (also one approved in the Action Center) | `order_service::smart`, for every smart order that is a close of the whole position, the same |
-| `/api/v1/closeposition`, Close All on the Positions page and in the dock, Telegram's and WhatsApp's close-all, Flow's Close Positions without a symbol, the Agent's and MCP's close-all | `order_service::close_all`: which positions the monitor manages is asked before the position book is read; those are closed by it, each of the others with an order of its own. With none managed the broker's own close-all runs, as on the web |
+| `/api/v1/closeposition`, Close All on the Positions page and in the dock, Telegram's and WhatsApp's close-all, Flow's Close Positions without a symbol, the Agent's and MCP's close-all | `order_service::close_all`: which positions the monitor manages is asked before the position book is read; those are closed by it, each of the others with an order of its own. They come from `get_held_positions`, so at Samco from both lists; one whose size is not certain is closed by the monitor too, and an exchange that was not read is named. With none managed the broker's own close-all runs, as on the web |
 
 The web's close-all does not ask (#2909, "Not changed").
 
@@ -705,7 +705,10 @@ the stop and a Close do not sell what it is selling.
 position, and a Sell of exactly what is held, carry the name `Scalping exit` and
 are told as one close (`position.closing`) after their last order, so they end
 what every strategy holds of it. A part that was refused, or has no number yet,
-keeps its share. An order without an answer is told once the order reconciler
+keeps its share. An exit after which a part may still be open is a trade of the
+terminal's own and ends no share (`RiskMonitor::closes_all`): the position is
+certain only up to a part (Samco's two lists), a part was held back that no order
+explains, or the book does not show a Buy of the page yet. An order without an answer is told once the order reconciler
 finds it in the order book, with what it filled.
 
 The stop's side of it is safe afterwards: a position that turned the other way
