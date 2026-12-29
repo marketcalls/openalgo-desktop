@@ -46,6 +46,8 @@ pub struct Fake {
     /// The JSON body of every request (`null` without one), in order: one
     /// for each of `calls`.
     pub bodies: Arc<Mutex<Vec<Value>>>,
+    /// Every request's body as it came, one for each of `calls`.
+    texts: Arc<Mutex<Vec<String>>>,
     pub base: String,
     task: tokio::task::JoinHandle<()>,
 }
@@ -85,6 +87,19 @@ impl Fake {
             .map(|(_, b)| b.clone())
             .collect()
     }
+
+    /// The field `name` of the forms sent to a path and query containing
+    /// `key`, in order.
+    pub fn form_field_to(&self, key: &str, name: &str) -> Vec<String> {
+        let calls = self.calls.lock();
+        let texts = self.texts.lock();
+        let forms = calls.iter().zip(texts.iter());
+        let sent = forms.filter(|(c, _)| c.contains(key)).flat_map(|(_, t)| {
+            let fields = url::form_urlencoded::parse(t.as_bytes()).into_owned();
+            fields.collect::<Vec<_>>()
+        });
+        sent.filter(|(k, _)| k == name).map(|(_, v)| v).collect()
+    }
 }
 
 pub async fn fake() -> Fake {
@@ -95,11 +110,13 @@ pub async fn fake() -> Fake {
     let routes: Arc<Mutex<Vec<(&'static str, Answer)>>> = Arc::default();
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let (a, r, c, b) = (
+    let texts: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (a, r, c, b, t) = (
         answer.clone(),
         routes.clone(),
         calls.clone(),
         bodies.clone(),
+        texts.clone(),
     );
     let app = Router::new().fallback(move |uri: Uri, body: Bytes| {
         let target = uri
@@ -111,6 +128,7 @@ pub async fn fake() -> Fake {
             calls.push(target.clone());
             b.lock()
                 .push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+            t.lock().push(String::from_utf8_lossy(&body).into_owned());
         }
         let a = r
             .lock()
@@ -138,6 +156,7 @@ pub async fn fake() -> Fake {
         routes,
         calls,
         bodies,
+        texts,
         base,
         task,
     }

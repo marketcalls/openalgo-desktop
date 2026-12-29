@@ -147,9 +147,9 @@ async fn a_multi_leg_order_with_a_lost_leg_says_it_may_have_been_placed() {
     h.shutdown().await;
 }
 
-/// A multi-leg order whose split leg loses the answer to its middle chunk:
-/// its last chunk is held back, the other leg is still placed, and the
-/// reply says the split leg may have been placed.
+/// A multi-leg order whose split BUY leg loses the answer to its middle
+/// chunk: its last chunk is held back, so is the SELL leg (`options_hedges`),
+/// and the reply says the split leg may have been placed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_multi_leg_order_with_a_lost_chunk_says_it_may_have_been_placed() {
     let h = H::new().await;
@@ -161,18 +161,19 @@ async fn a_multi_leg_order_with_a_lost_chunk_says_it_may_have_been_placed() {
     let r = losing_answer(
         &h,
         2,
-        3,
+        2,
         options::options_multi_order(&h.ctx, &req, Route::API),
     )
     .await;
-    assert_eq!(placed(&h), 3, "two chunks and the other leg: {}", r.body);
+    assert_eq!(placed(&h), 2, "two chunks and no more: {}", r.body);
     let rows = &r.body["results"];
     let chunks = messages(&rows[0]["split_results"]);
     assert_eq!((chunks[0], chunks[2]), ("sent", SPLIT_HELD), "{}", r.body);
-    assert_eq!(rows[1]["status"], "success", "{}", r.body);
+    assert_eq!(rows[1]["status"], "error", "{}", r.body);
     assert!(r.is_uncertain(), "the reply says leg 1 may be placed");
     let why = format!("{:?}", r.placement);
     assert!(why.contains("leg 1"), "{why}");
+    assert!(!why.contains("leg 2"), "leg 2 was not sent: {why}");
     h.shutdown().await;
 }
 

@@ -240,3 +240,74 @@ async fn a_history_failure_is_reported_like_the_web() {
     let _: Value = out;
     m.h.shutdown().await;
 }
+
+/// A price that rises 2 a day to 318 and, with `falls`, then drops by 59 at
+/// once and goes on down: Supertrend is up at the end, or down.
+fn a_trend(falls: bool) -> Vec<Candle> {
+    let up = (0..110).map(|i| 100.0 + 2.0 * f64::from(i));
+    let down = (0..30).map(|i| 259.0 - 2.0 * f64::from(i));
+    let closes = up.chain(down.filter(move |_| falls));
+    let day = |(i, c): (i64, f64)| Candle {
+        timestamp: DAY0 + i * 86_400,
+        open: c,
+        high: c + 1.0,
+        low: c - 1.0,
+        close: c,
+        volume: 1000,
+        oi: 0,
+    };
+    (0..).zip(closes).map(day).collect()
+}
+
+/// Web openalgo#2986: Supertrend's direction is -1 while the trend is up and
+/// +1 while it is down, as on TradingView. The three research tools read it
+/// the other way round: an instrument in a rise was bearish, and one in a
+/// fall was picked by the bullish screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rise_is_bullish_and_a_fall_is_bearish_by_supertrend() {
+    let m = M::new().await;
+    let t = m.token(TokenScope::Read);
+    for (falls, sign, picked_by) in [
+        (false, -1.0, "supertrend_bullish"),
+        (true, 1.0, "supertrend_bearish"),
+    ] {
+        *m.h.mock.history.lock() = Some(Ok(a_trend(falls)));
+        let one = json!({"symbol": "SBIN", "exchange": "NSE"});
+        let trend = m.output(&t, "get_trend_snapshot", one.clone()).await["data"].clone();
+        let last = trend["indicators"]["supertrend"].clone();
+        assert_eq!(last[1], json!(sign), "{trend}");
+        // The line is under the price in a rise and over it in a fall.
+        let line_below = last[0].as_f64() < trend["last_close"].as_f64();
+        assert_eq!(line_below, !falls, "{trend}");
+        assert_eq!(
+            trend["legend"]["supertrend"],
+            "[supertrend_value, direction(-1 up / +1 down)]"
+        );
+
+        let mut flips = one.clone();
+        flips["signal_type"] = json!("supertrend_flip");
+        let flips = m.output(&t, "detect_signals", flips).await["data"].clone();
+        let events = flips["events"].as_array().unwrap().iter();
+        let events: Vec<&str> = events.map(|e| e["signal"].as_str().unwrap()).collect();
+        let want: &[&str] = if falls {
+            &["bullish", "bearish"]
+        } else {
+            &["bullish"]
+        };
+        assert_eq!(events, want, "{flips}");
+        assert_eq!(flips["current"]["direction"], json!(sign), "{flips}");
+
+        for condition in ["supertrend_bullish", "supertrend_bearish"] {
+            let ask = json!({"symbols": [one], "condition": condition});
+            let found = m.output(&t, "screen_instruments", ask).await["data"].clone();
+            let picked = condition == picked_by;
+            assert_eq!(
+                found["results"][0]["passed"], picked,
+                "{condition}: {found}"
+            );
+            assert_eq!(found["matched"], i64::from(picked), "{condition}: {found}");
+            assert_eq!(found["results"][0]["metric"], json!(sign), "{found}");
+        }
+    }
+    m.h.shutdown().await;
+}

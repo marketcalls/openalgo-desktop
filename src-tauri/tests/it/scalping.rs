@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::TimeZone;
+use openalgo_desktop_lib::brokers::common::mapping::position_product;
 use openalgo_desktop_lib::brokers::common::streaming::MarketEvent;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::mock::{MockCall, PlaceGate};
@@ -47,6 +48,7 @@ mod late_answers;
 mod left_out;
 mod leftover;
 mod no_prices;
+mod old_mis;
 mod old_stops;
 mod one_answer;
 mod one_product;
@@ -739,6 +741,10 @@ struct FakeGateway {
     /// for each answer, as after a sign-in whose keys could not be read.
     asked: std::sync::atomic::AtomicU32,
     keys: Mutex<Option<Arc<SqliteDb>>>,
+    /// The account signed in to, blank until a test names one.
+    account: Mutex<&'static str>,
+    /// The broker has NRML alone for F&O, as Motilal Oswal.
+    nrml_only: Mutex<bool>,
     /// Positions in the book beside `OPT`'s.
     also: Mutex<Vec<(&'static str, i64)>>,
     /// The order book's rows, when a test reads it through the gateway.
@@ -836,6 +842,17 @@ impl OrderGateway for FakeGateway {
     }
     fn broker_name(&self, _: RunMode) -> String {
         self.other_broker.lock().unwrap_or("fake").into()
+    }
+    fn broker_account(&self, _: RunMode) -> String {
+        let keys = self.keys.lock().clone();
+        drop(keys.map(|db| db.conn()));
+        (*self.account.lock()).into()
+    }
+    fn book_product(&self, mode: RunMode, exchange: &str, product: &str) -> String {
+        if *self.nrml_only.lock() && mode == RunMode::Live {
+            return "NRML".into();
+        }
+        position_product(exchange, product).into()
     }
     async fn book(&self, mode: RunMode, which: Book) -> Result<Value, Value> {
         if which == Book::Trades {
