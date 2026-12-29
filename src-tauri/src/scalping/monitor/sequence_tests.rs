@@ -1,7 +1,7 @@
 //! Every sequence of up to three orders of the trader on one contract, played
 //! through the functions that decide what is sent, what ends an order nobody
 //! sees, and what the trader is told. The broker of the test knows what is
-//! really held; its position book is up to 20 seconds behind. Four rules are
+//! really held; its position book is up to 20 seconds behind. Five rules are
 //! checked after every step:
 //!
 //! * **never more sent than held**: a stop or a Close sends at most what is
@@ -14,7 +14,10 @@
 //!   and what the stop and a Close would send, not more and not less, for as long
 //!   as an order it is about is open;
 //! * **the row is true**: so is what the row says of an exit that has not got
-//!   through.
+//!   through;
+//! * **what is named is set**: no message and no row speaks of the stop of a
+//!   position that has a target alone, or of the target of one that has none, and
+//!   the one that is said to be reached is the one the price has reached.
 //!
 //! What is played here is the monitor's state without its database, its tasks
 //! and its reads: `Play` does in memory what `RiskMonitor` does around these
@@ -92,7 +95,7 @@ enum Event {
     Buy(Fate),
     Sell(Fate),
     Close(Fate),
-    /// The price is beyond the stop from here on.
+    /// The price is beyond the stop, or the target, from here on.
     Beyond,
 }
 
@@ -107,6 +110,15 @@ impl Event {
         };
         (first != self).then_some(first)
     }
+}
+
+/// What the trader sets on every long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sets {
+    Nothing,
+    Stop,
+    Target,
+    Both,
 }
 
 /// Which books can be read.
@@ -128,8 +140,9 @@ struct World {
     twin: bool,
     /// Seconds between two reads of the position book by the page.
     page_reads: i64,
-    /// The trader sets a stop on every long.
-    stops: bool,
+    sets: Sets,
+    /// The price beyond the stop at 95, or beyond the target at 105.
+    beyond: f64,
     /// No prices come from the first of these seconds until the second.
     no_prices: (i64, i64),
 }
@@ -146,6 +159,9 @@ enum Wrong {
     SaysTooLittle,
     /// The row says something else than is sent for it.
     RowUntrue,
+    /// The stop is named where a target is set or reached, or the other way
+    /// round.
+    NamesAnother,
 }
 
 /// What a message said of the position and of what is sent for it.
@@ -290,8 +306,11 @@ fn owner() -> LiveOwner {
     LiveOwner::new("zerodha", "AB1234")
 }
 
-/// A long's stop, saved for the `n`th time.
-fn stop(n: i64) -> SlState {
+/// What is set on a long, saved for the `n`th time: a target alone is kept with
+/// a stop of zero, which no price reaches, and nothing at all is not saved.
+fn stop(n: i64, sets: Sets) -> SlState {
+    let price = if sets == Sets::Target { 0.0 } else { 95.0 };
+    let has_target = matches!(sets, Sets::Target | Sets::Both);
     SlState {
         symbol: OPT.into(),
         exchange: "NFO".into(),
@@ -300,13 +319,13 @@ fn stop(n: i64) -> SlState {
         side: "BUY".into(),
         entry_price: 100.0,
         quantity: ORDER,
-        initial_sl: Some(95.0),
+        initial_sl: Some(price),
         trailing_enabled: false,
         trailing_step: None,
         highest_price: None,
         lowest_price: None,
-        current_sl: Some(95.0),
-        target: None,
+        current_sl: Some(price),
+        target: has_target.then_some(105.0),
         is_active: true,
         id: 1,
         version: n,
@@ -314,6 +333,28 @@ fn stop(n: i64) -> SlState {
         owner: owner(),
         saved_at: None,
     }
+}
+
+/// The stop `sl` has a stop-loss, and a target.
+fn has(sl: &SlState) -> (bool, bool) {
+    (sl.current_sl > Some(0.0), sl.target.is_some())
+}
+
+/// `text` speaks of the `level` of the position as one that is set.
+fn names(text: &str, level: &str) -> bool {
+    let before = ["the", "The", "this", "its", "Scalping"];
+    before
+        .iter()
+        .any(|word| text.contains(&format!("{word} {level}")))
+}
+
+/// `text` says that the price has reached the `level`.
+fn is_reached(text: &str, level: &str) -> bool {
+    let words = [
+        format!(": the {level} was reached"),
+        format!(": the price is beyond the {level}"),
+    ];
+    words.iter().any(|words| text.contains(words))
 }
 
 /// The leg of the test in the monitor's state, and its broker.
@@ -360,7 +401,7 @@ struct Play {
 impl Play {
     /// `net` held with its stop, set a while ago.
     fn on(world: World, net: i64, tell: bool) -> Self {
-        let leg = ExitLeg::of(&stop(0));
+        let leg = ExitLeg::of(&stop(0, world.sets));
         let mut p = Self {
             world,
             secs: 0,
@@ -394,7 +435,7 @@ impl Play {
             story: tell.then(Vec::new),
         };
         p.inner.subscribed.insert((OPT.into(), "NFO".into()));
-        if net > 0 && world.stops {
+        if net > 0 && world.sets != Sets::Nothing {
             p.saves_a_stop();
         }
         p
@@ -437,7 +478,7 @@ impl Play {
 
     fn saves_a_stop(&mut self) {
         self.stops += 1;
-        let sl = stop(self.stops);
+        let sl = stop(self.stops, self.world.sets);
         let leg = Leg {
             gen: (sl.id, sl.version),
             saved: trail(&sl),
@@ -475,6 +516,7 @@ impl Play {
                 continue;
             }
             self.told.push(self.secs);
+            self.checks_the_names(&alert.text);
             let says = said(&alert.text);
             if !says.is_empty() {
                 let side = match self.broker.shows(self.secs).signum() {
@@ -503,7 +545,7 @@ impl Play {
             self.inner.reads.end(reading, json!({ "data": [row] }));
             self.read_at = Some(self.secs);
         }
-        if net > 0 && self.stop().is_none() && self.world.stops {
+        if net > 0 && self.stop().is_none() && self.world.sets != Sets::Nothing {
             self.saves_a_stop();
             self.note(|| format!("a stop by hand, the book shows {net}"));
         }
@@ -646,13 +688,13 @@ impl Play {
         }
     }
 
-    /// A price beyond the stop (`RiskMonitor::process_tick`).
+    /// A price beyond the stop, or the target (`RiskMonitor::process_tick`).
     fn price(&mut self) {
         let (now, comes) = (self.now(), self.prices_come());
         let Some(leg) = self.inner.states.get_mut(&self.key).filter(|_| comes) else {
             return;
         };
-        leg.priced = Some((now, 94.0));
+        leg.priced = Some((now, self.world.beyond));
         let (gen, sl) = (leg.gen, leg.sl.clone());
         if self.inner.tries_now(&self.key, &sl, now) {
             return self.decides(gen, &sl);
@@ -700,7 +742,7 @@ impl Play {
         }
         let due = due(known, net, now);
         let waiting =
-            known.and_then(|a| waiting_part(&self.key, a, a.waiting(net, due), (pos, now)));
+            known.and_then(|a| waiting_part((&self.key, sl), a, a.waiting(net, due), (pos, now)));
         self.hears(waiting);
         match due {
             Due::Send { quantity, anew } => {
@@ -910,10 +952,13 @@ impl Play {
         };
         // Every stop here is one of a long.
         let acts = side > 0 && self.prices_come();
+        let sent = if acts { sends } else { 0 };
+        let (stop, target) = self.has();
         let truth = Truth {
             side,
             held: self.broker.net.abs().min(shown.abs()),
-            stop: self.stop().map(|_| if acts { sends } else { 0 }),
+            stop: stop.then_some(sent),
+            target: target.then_some(sent),
             close: sends,
         };
         let mut wrong = says.iter().filter_map(|said| said.says_too_much(truth));
@@ -924,6 +969,24 @@ impl Play {
                 Wrong::SaysTooLittle
             }
         })
+    }
+
+    /// The position has a stop-loss, and a target.
+    fn has(&self) -> (bool, bool) {
+        let there = self.inner.states.get(&self.key);
+        there.map_or((false, false), |l| has(&l.sl))
+    }
+
+    /// The fifth rule, of a message or a row that says `text`.
+    fn checks_the_names(&mut self, text: &str) {
+        let (stop, target) = self.has();
+        let goes_up = self.world.beyond > 100.0;
+        let is_wrong = (names(text, "stop") && !stop)
+            || (names(text, "target") && !target)
+            || is_reached(text, if goes_up { "stop" } else { "target" });
+        if is_wrong {
+            self.wrong.push((Wrong::NamesAnother, self.secs));
+        }
     }
 
     /// An order that `word` is about is open still.
@@ -944,8 +1007,9 @@ impl Play {
         let untrue = word.and_then(|w| self.untrue(&w.says));
         self.untrue = untrue.map(|_| self.untrue.unwrap_or(self.secs));
         let row = self.inner.unfinished(&self.key, self.now());
-        let row = row.filter(|_| is_open).map(|row| said(&row.message));
-        let row = row.and_then(|says| self.untrue(&says));
+        let row = row.filter(|_| is_open).map(|row| row.message);
+        row.iter().for_each(|row| self.checks_the_names(row));
+        let row = row.and_then(|row| self.untrue(&said(&row)));
         self.row_untrue = row.map(|_| self.row_untrue.unwrap_or(self.secs));
         let lasts = |since: Option<i64>| since.is_some_and(|at| self.secs - at >= CORRECTED);
         let word = untrue.filter(|_| lasts(self.untrue));
@@ -993,7 +1057,8 @@ impl Play {
             Event::Sell(fate) => self.presses(false, fate),
             Event::Close(fate) => self.closes(fate),
             Event::Beyond => {
-                self.note(|| "the price is beyond the stop".into());
+                let beyond = self.world.beyond;
+                self.note(|| format!("the price is {beyond}"));
                 self.beyond = Some(self.secs);
                 true
             }
@@ -1047,8 +1112,8 @@ impl Play {
     }
 }
 
-/// Every sequence of `n` orders, with the price beyond the stop from after the
-/// first of them, or from after the last.
+/// Every sequence of `n` orders, with the price beyond the stop, or the target,
+/// from after the first of them, or from after the last.
 fn sequences(n: usize) -> Vec<Vec<Event>> {
     let kinds = [Event::Buy, Event::Sell, Event::Close];
     let orders: Vec<Event> = kinds
@@ -1243,6 +1308,62 @@ fn each_rule_notices_what_it_is_for() {
     );
 }
 
+/// They notice a stop that is promised, or named, where only a target is set or
+/// nothing at all, the other way round, and the wrong one of the two when one is
+/// reached.
+#[test]
+fn each_rule_notices_a_stop_that_is_not_set() {
+    const STOP: &str = "The stop still protects the position.";
+    const TARGET: &str = "Only a target is set for this position, no stop-loss. The target still closes the position when it is reached.";
+    let on = |sets, beyond| {
+        let world = World {
+            sets,
+            beyond,
+            ..world(0, true, true)
+        };
+        Play::on(world, ORDER, false)
+    };
+    let hears = |p: &mut Play, says: &str| {
+        p.hears([Alert::new(&p.key.clone(), "said", says)]);
+        p.wrong.clone()
+    };
+    let wrong = [(Wrong::NamesAnother, 0)];
+    for (sets, says, is_wrong) in [
+        (Sets::Stop, STOP, false),
+        (Sets::Both, STOP, false),
+        (Sets::Target, STOP, true),
+        (Sets::Nothing, STOP, true),
+        (Sets::Target, TARGET, false),
+        (Sets::Stop, TARGET, true),
+        (Sets::Nothing, TARGET, true),
+    ] {
+        let mut p = on(sets, 94.0);
+        let named = hears(&mut p, says);
+        let promised = p.untrue(&said(says));
+        let (much, name) = (Some(Wrong::SaysTooMuch), wrong.as_slice());
+        let want = if is_wrong {
+            (much, name)
+        } else {
+            (None, &[][..])
+        };
+        assert_eq!((promised, named.as_slice()), want, "{sets:?}: {says}");
+    }
+    for (beyond, reached, is_wrong) in [
+        (94.0, "stop", false),
+        (106.0, "stop", true),
+        (94.0, "target", true),
+        (106.0, "target", false),
+    ] {
+        for says in [
+            format!("X: the {reached} was reached, but the broker"),
+            format!("X: the price is beyond the {reached} and its exit"),
+        ] {
+            let named = hears(&mut on(Sets::Both, beyond), &says);
+            assert_eq!(!named.is_empty(), is_wrong, "at {beyond}: {says}");
+        }
+    }
+}
+
 const ALWAYS: i64 = i64::MAX;
 
 fn world(dark_for: i64, trade_book: bool, known: bool) -> World {
@@ -1254,7 +1375,8 @@ fn world(dark_for: i64, trade_book: bool, known: bool) -> World {
         first_exit: Fate::FillsLate,
         twin: false,
         page_reads: GAP,
-        stops: true,
+        sets: Sets::Stop,
+        beyond: 94.0,
         no_prices: (ALWAYS, ALWAYS),
     }
 }
@@ -1363,8 +1485,43 @@ fn every_sequence_without_a_stop() {
         no_rule_is_broken(World {
             twin,
             page_reads: STEP,
-            stops: false,
+            sets: Sets::Nothing,
             ..world(dark_for, true, known)
+        });
+    }
+}
+
+/// A target alone: it closes the position when the price goes up to it, and
+/// nothing does when the price falls. The first exit is refused, or no price
+/// comes for a minute.
+#[test]
+fn every_sequence_with_only_a_target() {
+    for (twin, dark_for, first_exit, no_prices) in [
+        (false, ALWAYS, Fate::Refused, (ALWAYS, ALWAYS)),
+        (true, 0, Fate::FillsLate, (30, 90)),
+    ] {
+        no_rule_is_broken(World {
+            twin,
+            page_reads: STEP,
+            sets: Sets::Target,
+            beyond: 106.0,
+            first_exit,
+            no_prices,
+            ..world(dark_for, true, true)
+        });
+    }
+}
+
+/// A stop-loss and a target: the price reaches the one, or the other.
+#[test]
+fn every_sequence_with_a_stop_and_a_target() {
+    for (beyond, first_exit) in [(94.0, Fate::FillsLate), (106.0, Fate::Refused)] {
+        no_rule_is_broken(World {
+            page_reads: STEP,
+            sets: Sets::Both,
+            beyond,
+            first_exit,
+            ..world(ALWAYS, true, true)
         });
     }
 }

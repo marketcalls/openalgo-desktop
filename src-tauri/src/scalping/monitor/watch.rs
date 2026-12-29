@@ -501,7 +501,7 @@ impl RiskMonitor {
             "Your broker's live price feed has not answered yet.".to_string()
         };
         format!(
-            "Scalping stop not watched: {}. {} Without live prices the stop-loss, target and trailing do not work, and no exit is sent. {} Until then watch the position yourself, and close it from the Scalping page or at your broker if you need to. Before you close it at your broker, remove the stop here first.",
+            "Scalping stop or target not watched: {}. {} Without live prices the stop-loss, target and trailing do not work, and no exit is sent. {} Until then watch the position yourself, and close it from the Scalping page or at your broker if you need to. Before you close it at your broker, remove its stop or its target here first.",
             names.join(", "),
             cause,
             then

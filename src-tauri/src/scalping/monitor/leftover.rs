@@ -26,7 +26,7 @@ use super::placing::{not_sent, NewOrder, NotSent};
 use super::{
     leg_position, leg_risk, ExitAttempt, Gen, Inner, LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS,
 };
-use crate::risk::evaluate_position;
+use crate::risk::{evaluate_position, BreachReason};
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::services::live_owner::LiveOwner;
 use chrono::{DateTime, Utc};
@@ -131,13 +131,18 @@ impl RiskMonitor {
             None => self.price_now(leg).await,
         };
         // Without one nothing says that the stop would be hit.
-        if price.is_none() || !evaluate_position(&leg_risk(&key, sl), price).breached {
+        let decision = evaluate_position(&leg_risk(&key, sl), price);
+        if price.is_none() || !decision.breached {
             return Ok(());
         }
+        let level = match decision.reason {
+            Some(BreachReason::Target) => "target",
+            _ => "stop-loss",
+        };
         if old.closing {
             return not_sent(409, format!(
-                "Nothing was sent. The price is beyond the stop-loss of your position in {} {}, and orders that close that position are still under way, so that stop would close the new position at once. Place the order again once the position is closed.",
-                leg.symbol, leg.product
+                "Nothing was sent. The price is beyond the {} of your position in {} {}, and orders that close that position are still under way, so it would close the new position at once. Place the order again once the position is closed.",
+                level, leg.symbol, leg.product
             ));
         }
         let book = self.positions(&leg.mode).await;
@@ -146,26 +151,26 @@ impl RiskMonitor {
         let closed = self.inner.lock().closed_by_exit(&key, *gen);
         match position {
             Ok(LegPosition::Missing) if !closed => not_sent(409, format!(
-                "Nothing was sent. An earlier stop-loss is still active for {} {}, and the price is already beyond it, so it would close the new position at once. Your broker's position book does not show whether the earlier position is closed. If it is, remove that stop first: with this contract and {} selected, press Edit SL (Edit Call SL or Edit Put SL for an option), then Clear SL. Then place the order again.",
-                leg.symbol, leg.product, leg.product
+                "Nothing was sent. An earlier {} is still active for {} {}, and the price is already beyond it, so it would close the new position at once. Your broker's position book does not show whether the earlier position is closed. If it is, remove that {} first: with this contract and {} selected, press Edit SL (Edit Call SL or Edit Put SL for an option), then Clear SL. Then place the order again.",
+                level, leg.symbol, leg.product, level, leg.product
             )),
-            Ok(LegPosition::Net(0) | LegPosition::Missing) => self.remove_old(leg, *gen).await,
+            Ok(LegPosition::Net(0) | LegPosition::Missing) => self.remove_old(leg, *gen, level).await,
             Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) if closed => not_sent(409, format!(
-                "Nothing was sent. The exit of your earlier position in {} {} has just filled, and the position book does not show that yet. The stop-loss of that position is still active and would close the new one at once. Please try again in a few seconds.",
-                leg.symbol, leg.product
+                "Nothing was sent. The exit of your earlier position in {} {} has just filled, and the position book does not show that yet. The {} of that position is still active and would close the new one at once. Please try again in a few seconds.",
+                leg.symbol, leg.product, level
             )),
             Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) => Ok(()),
             Err(_) | Ok(LegPosition::Unreadable) => not_sent(409, format!(
-                "Nothing was sent. An earlier stop-loss is still active for {} {}, and the price is already beyond it. The position book could not be read just now, so OpenAlgo cannot tell whether that stop would close the new position at once. Please try again in a moment.",
-                leg.symbol, leg.product
+                "Nothing was sent. An earlier {} is still active for {} {}, and the price is already beyond it. The position book could not be read just now, so OpenAlgo cannot tell whether that {} would close the new position at once. Please try again in a moment.",
+                level, leg.symbol, leg.product, level
             )),
         }
     }
 
     /// Remove a stop whose position is closed. Only when it is gone from the
     /// database too may an entry go out. One changed meanwhile is the
-    /// trader's new one, and stays.
-    async fn remove_old(&self, leg: &ExitLeg, gen: Gen) -> Result<(), NotSent> {
+    /// trader's new one, and stays. `level`: what of it the price is beyond.
+    async fn remove_old(&self, leg: &ExitLeg, gen: Gen, level: &str) -> Result<(), NotSent> {
         match self.clear(&leg.key(), gen, leg).await {
             Cleared::Yes => {
                 tracing::info!(
@@ -176,8 +181,8 @@ impl RiskMonitor {
             }
             Cleared::No => Ok(()),
             Cleared::Failed => not_sent(503, format!(
-                "Nothing was sent. An earlier stop-loss is still active for {} {} and could not be removed just now, and the price is already beyond it, so it would close the new position at once. Try again. If it keeps happening, check that the disk has free space and restart OpenAlgo.",
-                leg.symbol, leg.product
+                "Nothing was sent. An earlier {} is still active for {} {} and could not be removed just now, and the price is already beyond it, so it would close the new position at once. Try again. If it keeps happening, check that the disk has free space and restart OpenAlgo.",
+                level, leg.symbol, leg.product
             )),
         }
     }

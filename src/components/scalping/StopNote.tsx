@@ -16,24 +16,36 @@ const TITLE: Record<StopIssue, string> = {
   needs_you_retrying: 'Needs you, trying again',
 }
 
+/** What is set on the row, as a sentence names it, and whether it is one thing. */
+function levelsOf({ sl, target }: ScalpingPositionRow): { set: string; isOne: boolean } {
+  if (target === null) return { set: 'stop-loss', isOne: true }
+  if (sl === null) return { set: 'target', isOne: true }
+  return { set: 'stop-loss and target', isOne: false }
+}
+
 const URGENT = new Set<StopIssue>(['wrong_side', 'needs_you', 'needs_you_retrying'])
 
 function reasonFor(issue: StopIssue, row: ScalpingPositionRow): string {
   const { side, stopWaitsFor, stopExitMessage } = row
+  const { set, isOne } = levelsOf(row)
   if (issue === 'on_hold') {
-    return `This stop-loss and target send nothing while ${stopWaitsFor} may still close the position. Check that order, and watch the position yourself until this clears.`
+    return `This ${set} ${isOne ? 'sends' : 'send'} nothing while ${stopWaitsFor} may still close the position. Check that order, and watch the position yourself until this clears.`
   }
   if (issue === 'not_watched') {
-    return 'No prices are reaching OpenAlgo for this contract, so its stop-loss and target cannot act. Watch the position yourself until this clears.'
+    return `No prices are reaching OpenAlgo for this contract, so its ${set} cannot act. Watch the position yourself until this clears.`
   }
   if (issue === 'not_known') {
-    return 'OpenAlgo has not said yet whether prices reach this stop-loss. Watch the position yourself until this clears.'
+    return `OpenAlgo has not said yet whether prices reach this ${set}. Watch the position yourself until this clears.`
   }
   if (issue !== 'wrong_side') {
     return stopExitMessage || 'Its exit has not got through. Check the order book and the position.'
   }
-  const [held, set] = side === 'BUY' ? ['long', 'short'] : ['short', 'long']
-  return `This stop-loss was set for a ${set} position and does not protect this ${held} one. Press Edit and set it again.`
+  const [held, other] = side === 'BUY' ? ['long', 'short'] : ['short', 'long']
+  const was = isOne ? 'was' : 'were'
+  const does = isOne ? 'does' : 'do'
+  // A target closes a position; it does not protect one.
+  const guards = row.sl === null ? 'close' : 'protect'
+  return `This ${set} ${was} set for a ${other} position and ${does} not ${guards} this ${held} one. Press Edit and set it again.`
 }
 
 export function StopNote({ row }: { row: ScalpingPositionRow }) {

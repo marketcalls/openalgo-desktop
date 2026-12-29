@@ -2,10 +2,11 @@
 //! themselves go out through `sending`, as a Close's do.
 
 use super::closing::Claim;
+use super::guard::{subject_of, Guard};
+use super::idle::Session;
 use super::reconcile::may_turn_back;
-use super::rest::TRIED_AGAIN;
 use super::sending::{Halt, Sending};
-use super::telling::{more_may_be_open, subject, taker, waiting_part};
+use super::telling::{more_may_be_open, taker, waiting_part};
 use super::{
     chunks, due, exit_chunk, run_mode, slkey, Due, ExitAttempt, ExitOutcome, Flatness, Gen, Inner,
     LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
@@ -203,10 +204,10 @@ impl RiskMonitor {
             key,
             "unknown_position",
             format!(
-                "Scalping stop for {} {}: the broker's position book does not show this position{}, so OpenAlgo cannot tell whether it is still open. The stop stays and no exit is sent until the book shows it. Check the position at the broker.",
-                sl.symbol,
-                sl.exchange,
-                if unreadable { " with a readable quantity" } else { "" }
+                "{}: the broker's position book does not show this position{}, so OpenAlgo cannot tell whether it is still open. The {} stays and no exit is sent until the book shows it. Check the position at the broker.",
+                subject_of(key, sl),
+                if unreadable { " with a readable quantity" } else { "" },
+                Guard::of(sl).noun()
             ),
         );
         ExitOutcome::Refused("The position book does not show this position yet".into())
@@ -229,9 +230,10 @@ impl RiskMonitor {
             key,
             "persist",
             format!(
-                "Scalping stop for {}: exit orders were sent but could not be saved{}. The stop stays; check the order book at the broker.",
-                sl.symbol,
-                if rest_held { ", so the rest of the exit was not sent" } else { "" }
+                "{}: exit orders were sent but could not be saved{}. The {} stays; check the order book at the broker.",
+                subject_of(key, sl),
+                if rest_held { ", so the rest of the exit was not sent" } else { "" },
+                Guard::of(sl).noun()
             ),
         );
     }
@@ -243,16 +245,23 @@ impl RiskMonitor {
     pub(super) fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, pos: LegPosition) {
         let side = |short: bool| if short { "short" } else { "long" };
         let is_short = pos.shown().is_some_and(|net| net < 0);
+        let guard = Guard::of(sl);
+        let does = match guard {
+            Guard::Target => "close",
+            Guard::Stop | Guard::Both => "protect",
+        };
         self.alert_once(
             key,
             &format!("other_side {}", gen.1),
             format!(
-                "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit is sent for it, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
-                sl.symbol,
-                sl.exchange,
+                "{}: it was set for a {} position, but the position is now {} {}. No exit is sent for it, and this {} does not {} it. Remove the {}, or set it again for the position you hold.",
+                subject_of(key, sl),
                 side(protects_short(sl)),
                 pos.amount(),
-                side(is_short)
+                side(is_short),
+                guard.noun(),
+                does,
+                guard.noun()
             ),
         );
     }
@@ -277,11 +286,11 @@ impl RiskMonitor {
         let opens = || a.taking(-side).next().is_some();
         let what = match net * side {
             0 if !opens() => format!(
-                "your last order has closed the position in {}, so there is nothing for this stop to protect",
+                "your last order has closed the position in {}, so there is nothing for it to close",
                 u.symbol
             ),
             ..=-1 => format!(
-                "your last order has changed the position in {} to {} {}, and this stop is for the other side",
+                "your last order has changed the position in {} to {} {}, and it is for the other side",
                 u.symbol,
                 net.abs(),
                 if net < 0 { "short" } else { "long" }
@@ -289,7 +298,7 @@ impl RiskMonitor {
             _ => return None,
         };
         Some(format!(
-            "The stop-loss was not saved: {}. Refresh the positions and set it on the row you see then.",
+            "The stop-loss or target was not saved: {}. Refresh the positions and set it on the row you see then.",
             what
         ))
     }
@@ -299,6 +308,7 @@ impl RiskMonitor {
     /// (LOG-07), or exit orders sent earlier that could not be read back.
     fn exit_blocked(&self, key: &str, sl: &SlState) -> Option<String> {
         if let Err(e) = self.gateway.authorised(run_mode(&sl.mode)) {
+            self.inner.lock().session = Some(Session::SignedOut);
             let what = format!("its exit was not sent: {}", e);
             self.tell_not_through(key, SentBy::Stop, &e, &what);
             return Some(e);
@@ -306,9 +316,11 @@ impl RiskMonitor {
         if let Some(why) = self.owner_refusal(key, sl) {
             return Some(why);
         }
-        self.inner.lock().broken.contains(key).then(|| {
-            "The exit orders sent earlier for this stop could not be read back".to_string()
-        })
+        self.inner
+            .lock()
+            .broken
+            .contains(key)
+            .then(|| "The exit orders sent earlier for it could not be read back".to_string())
     }
 
     /// LOG-07: a Live stop set on another broker or account than the session
@@ -318,14 +330,12 @@ impl RiskMonitor {
         if sl.mode != MODE_LIVE {
             return None;
         }
-        let why = sl
-            .owner
-            .refusal(LiveOwner::active(self.gateway.as_ref()).as_ref())?;
-        self.alert_once(
-            key,
-            "owner",
-            format!("Scalping stop for {}: {}", sl.symbol, why),
-        );
+        let active = LiveOwner::active(self.gateway.as_ref());
+        let why = sl.owner.refusal(active.as_ref());
+        // What is said beside this exit goes by the same answer.
+        self.inner.lock().session = Some(Session::Of(active));
+        let why = why?;
+        self.alert_once(key, "owner", format!("{}: {}", subject_of(key, sl), why));
         Some(why)
     }
 
@@ -347,8 +357,8 @@ impl RiskMonitor {
                 key,
                 "too_many_orders",
                 format!(
-                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays. Check the position at the broker. Before you close it there, remove the stop here first.",
-                    sl.symbol, sl.exchange, why
+                    "{}: {}. That quantity is what the broker's position book shows. The {} stays. Check the position at the broker. Before you close it there, remove the {} here first.",
+                    subject_of(key, sl), why, Guard::of(sl).noun(), Guard::of(sl).noun()
                 ),
             );
             ExitOutcome::Refused(why)
@@ -390,7 +400,7 @@ impl RiskMonitor {
         }
         let leg = self.leg_of_stop(sl);
         let known = self.record_of(&leg).map_err(|why| {
-            let text = format!("Scalping stop for {}: {}", sl.symbol, why);
+            let text = format!("{}: {}", subject_of(key, sl), why);
             self.alert_once(key, "owner", text);
             ExitOutcome::Refused(why)
         })?;
@@ -406,11 +416,12 @@ impl RiskMonitor {
         if other_side && matches!(due, Due::Send { .. }) {
             // Not while the orders sent say that the book is behind.
             self.tell_other_side(key, gen, sl, held);
-            let why = "The position is on the other side of this stop";
+            let why = "The position is on the other side";
             return Err(ExitOutcome::Refused(why.into()));
         }
         if let Some(a) = known.as_ref().filter(|_| !other_side) {
-            self.raise(waiting_part(key, a, a.waiting(net, due), (held, read_at)));
+            let waiting = a.waiting(net, due);
+            self.raise(waiting_part((key, sl), a, waiting, (held, read_at)));
         }
         let (quantity, anew) = match due {
             Due::Send { quantity, anew } => (quantity, anew),
@@ -450,7 +461,7 @@ impl RiskMonitor {
             return Err(ExitOutcome::Stale);
         }
         let (pos, flat) = read.map_err(|why| {
-            self.tell_book_unread(key, &why);
+            self.tell_book_unread(key, sl, &why);
             ExitOutcome::Refused(format!("the position book could not be read: {}", why))
         })?;
         // This stop's own orders closed it, or zero has to last.
@@ -502,7 +513,7 @@ impl RiskMonitor {
         if matches!(exit.held, LegPosition::AtLeast(_)) && !sent.parts.is_empty() {
             let message = format!(
                 "{}: {} was sent. {}",
-                subject(claim.key(), SentBy::Stop),
+                subject_of(claim.key(), sl),
                 sent.quantity(),
                 more_may_be_open(&exit.leg)
             );
@@ -545,23 +556,24 @@ impl RiskMonitor {
                     key,
                     "removed",
                     format!(
-                        "Scalping stop for {}: it was removed while its exit was being sent. {} of {} went out and the rest was not sent. Check the position, and close what is left if you want to be out.",
-                        sl.symbol,
+                        "{}: it was removed while its exit was being sent. {} of {} went out and the rest was not sent. Check the position, and close what is left if you want to be out.",
+                        subject_of(key, sl),
                         sent.quantity(),
                         sent.wanted
                     ),
                 );
-                ExitOutcome::Refused("The stop was removed while its exit was being sent".into())
+                ExitOutcome::Refused("It was removed while its exit was being sent".into())
             }
             Some(Halt::NotSaved) => {
                 self.alert_once(
                     key,
                     "persist",
                     format!(
-                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is {}. If it does not go through, close the position yourself, a Live one in your broker's app, and remove the stop here first.",
-                        sl.symbol,
+                        "{}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is {}. If it does not go through, close the position yourself, a Live one in your broker's app, and remove the {} here first.",
+                        subject_of(key, sl),
                         if first { "it" } else { "the rest of it" },
-                        TRIED_AGAIN
+                        Guard::of(sl).tried_again(),
+                        Guard::of(sl).noun()
                     ),
                 );
                 ExitOutcome::Refused("The exit could not be saved before sending".into())
@@ -586,12 +598,17 @@ impl RiskMonitor {
         self.inner.lock().note_closed(key, now);
         let cleared = self.clear(key, gen, leg).await;
         if cleared == Cleared::Failed {
+            let (subject, noun) = {
+                let inner = self.inner.lock();
+                let guard = inner.guard(key).unwrap_or(Guard::Stop);
+                (inner.subject(key, SentBy::Stop), guard.noun())
+            };
             self.alert_once(
                 key,
                 "not_removed",
                 format!(
-                    "Scalping stop for {} {}: the position is closed, but its stop could not be removed because OpenAlgo could not write to its data folder. The stop is still active and would also close a new position in this contract. Check that the disk has free space. If the stop is still listed after that, remove it yourself.",
-                    leg.symbol, leg.exchange
+                    "{}: the position is closed, but its {} could not be removed because OpenAlgo could not write to its data folder. The {} is still active and would also close a new position in this contract. Check that the disk has free space. If the {} is still listed after that, remove it yourself.",
+                    subject, noun, noun, noun
                 ),
             );
         }
@@ -663,7 +680,7 @@ impl RiskMonitor {
             let unsubscribe = !needed && inner.subscribed.remove(&symkey);
             (unsubscribe.then_some(symkey), troubled)
         };
-        self.tell_closed(key, true, troubled);
+        self.tell_closed(key, troubled);
         if let (Some(src), Some(k)) = (&self.prices, forgotten) {
             src.unsubscribe(std::slice::from_ref(&k)).await;
         }

@@ -8,7 +8,7 @@ use super::*;
 
 pub(super) const PROTECTS_ALL: &str = "The stop still protects the position.";
 pub(super) const NOTHING_MORE: &str = "othing more is sent for this position";
-const REMOVE_IT_FIRST: &str = "remove the stop here first";
+const REMOVE_IT_FIRST: &str = "remove it here first";
 /// What the trader is asked to do only when nothing protects the position.
 const ON_THEIR_OWN: &str = "manage this position yourself";
 

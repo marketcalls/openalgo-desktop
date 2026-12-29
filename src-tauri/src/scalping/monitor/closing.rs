@@ -398,10 +398,12 @@ impl RiskMonitor {
             None => {}
             Some(h) if h.by == SentBy::Stop && !h.sending => {}
             Some(h) if h.by == SentBy::Stop => {
+                let stop = inner.states.get(&key);
+                let level = stop.map_or("its level", |l| inner.level_reached(&key, &l.sl));
                 return refused(409, format!(
-                    "The stop for {} was hit and its exit is being sent now. Nothing was sent for this Close.",
-                    leg.symbol
-                ))
+                    "{} for {} was hit and its exit is being sent now. Nothing was sent for this Close.",
+                    sentence(level), leg.symbol
+                ));
             }
             Some(_) => return refused(409, CLOSE_UNDER_WAY),
         }
@@ -633,7 +635,7 @@ pub(super) fn held(
 /// cannot be read back.
 pub(super) fn unreadable_orders(leg: &ExitLeg) -> String {
     format!(
-        "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop and set it again.",
+        "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop or its target and set it again.",
         leg.symbol
     )
 }
