@@ -66,14 +66,19 @@ struct Turned {
 impl Turned {
     /// The position on the other side than the stop is for, when that is proven.
     /// `shown`: what the position book says of the leg. One from before some of
-    /// the orders does not speak against them.
-    fn position(&self, shown: Option<LegPosition>) -> Option<i64> {
+    /// the orders does not speak against them. A part that is certain on the
+    /// other side is proof too; one on the stop's own side keeps the stop, as
+    /// nobody can say which of the orders are in it.
+    fn position(&self, shown: Option<LegPosition>) -> Option<LegPosition> {
         let orders = self.by_orders.as_ref();
         let left = orders.and_then(ExitAttempt::expected);
+        let left = left.map(LegPosition::Net);
+        let turned = |n: i64| n * protected_side(&self.sl) < 0;
         match shown {
-            Some(LegPosition::Net(n)) if n * protected_side(&self.sl) < 0 => Some(n),
+            Some(LegPosition::Net(n) | LegPosition::AtLeast(n)) if turned(n) => shown,
             Some(LegPosition::Net(n)) => left.filter(|_| orders.is_some_and(|a| a.passed(n))),
-            _ => left,
+            Some(LegPosition::AtLeast(_)) => None,
+            Some(LegPosition::Missing | LegPosition::Unreadable) | None => left,
         }
     }
 }
@@ -135,8 +140,8 @@ impl Inner {
         }
         let by_orders = sent.filter(|a| a.turned(stop.gen, side, now).is_some());
         let by_book = match self.reads.says(leg, now) {
-            Some(LegPosition::Net(n)) => Some(n),
-            _ => None,
+            Some(LegPosition::Net(n) | LegPosition::AtLeast(n)) => Some(n),
+            Some(LegPosition::Missing | LegPosition::Unreadable) | None => None,
         };
         let by_record = sent.and_then(ExitAttempt::expected);
         let net = if sent.is_some_and(|a| !a.had_time(now)) {
@@ -229,14 +234,18 @@ impl RiskMonitor {
                 level, leg.symbol, leg.product, level, leg.product
             )),
             Ok(LegPosition::Net(0) | LegPosition::Missing) => self.remove_old(leg, *gen, level).await,
-            Ok(LegPosition::Net(net)) if net * protected_side(sl) < 0 => {
-                self.remove_turned(leg, order, (*gen, sl), net).await
-            }
+            // Before the next arm: the book is behind the fill that closed it,
+            // and the side it shows is the one before.
             Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) if closed => not_sent(409, format!(
                 "Nothing was sent. The exit of your earlier position in {} {} has just filled, and the position book does not show that yet. The {} of that position is still active and would close the new one at once. Please try again in a few seconds.",
                 leg.symbol, leg.product, level
             )),
-            Ok(LegPosition::Net(_) | LegPosition::AtLeast(_)) => Ok(()),
+            Ok(held @ (LegPosition::Net(n) | LegPosition::AtLeast(n))) => {
+                if n * protected_side(sl) < 0 {
+                    self.remove_turned(leg, order, (*gen, sl), held).await?;
+                }
+                Ok(())
+            }
             Err(_) | Ok(LegPosition::Unreadable) => not_sent(409, format!(
                 "Nothing was sent. An earlier {} is still active for {} {}, and the price is already beyond it. The position book could not be read just now, so OpenAlgo cannot tell whether that {} would close the new position at once. Please try again in a moment.",
                 level, leg.symbol, leg.product, level
@@ -262,25 +271,27 @@ impl RiskMonitor {
         // counts, if it still says anything.
         let _ = tokio::time::timeout(BEFORE_ORDER, self.positions(&leg.mode)).await;
         let shown = self.inner.lock().reads.says(leg, self.clock.now());
-        let Some(net) = turned.position(shown) else {
+        let Some(held) = turned.position(shown) else {
             return Ok(false);
         };
         let stop = (turned.gen, &turned.sl);
-        self.remove_turned(leg, order, stop, net).await?;
+        self.remove_turned(leg, order, stop, held).await?;
         Ok(true)
     }
 
-    /// Remove the stop `gen`, whose position was turned: `net` is held on the
+    /// Remove the stop `gen`, whose position was turned: `held` is on the
     /// other side. Not when the leg's orders say otherwise since. While it
-    /// cannot be removed, no order goes out that opens a position on its side.
+    /// cannot be removed, no order goes out that opens a position on its side,
+    /// or may: one larger than what is held for certain.
     async fn remove_turned(
         &self,
         leg: &ExitLeg,
         order: &NewOrder,
         (gen, sl): (Gen, &SlState),
-        net: i64,
+        held: LegPosition,
     ) -> Result<(), NotSent> {
         let key = leg.key();
+        let net = held.shown().unwrap_or_default();
         let goes = |inner: &Inner, now| {
             let turned = inner.turned_stop(leg, now).filter(|t| t.gen == gen);
             turned.map(|_| inner.attempts.contains_key(&key))
@@ -295,7 +306,7 @@ impl RiskMonitor {
             // Nobody misses a row with neither level.
             let text = guard.map(|_| format!(
                 "{}: it was set for a {} position, and the position is now {} {}. OpenAlgo removed it before your order, so that it does not close a new {} position.",
-                subject_of(&key, sl), was, net.abs(), is, was
+                subject_of(&key, sl), was, held.amount(), is, was
             ));
             self.tell(notice(&key, text.unwrap_or_default(), false));
         };
