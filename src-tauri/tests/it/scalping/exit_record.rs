@@ -4,9 +4,6 @@
 
 use super::*;
 
-/// TEMPORARY (`three_orders::zz_figures`).
-pub(super) static SPIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 impl M {
     /// The quantity of every order sent so far, sells negative.
     pub(super) fn sent(&self) -> Vec<i64> {
@@ -26,9 +23,6 @@ impl M {
     pub(super) async fn price_after(&self, secs: i64, ltp: f64) {
         self.clock.advance(chrono::Duration::seconds(secs));
         self.mon.process_tick(OPT, "NFO", ltp).await;
-        while SPIN.load(std::sync::atomic::Ordering::SeqCst) && self.mon.task_count() > 0 {
-            tokio::task::yield_now().await;
-        }
         self.mon.wait_idle().await;
     }
 

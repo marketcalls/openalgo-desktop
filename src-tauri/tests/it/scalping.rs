@@ -973,7 +973,7 @@ struct M {
 
 fn monitor() -> M {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(SqliteDb::new(&dir.path().join("t.db")).unwrap());
+    let db = Arc::new(crate::quick_store::new_store(&dir.path().join("t.db")));
     let store = Store::new(db.clone());
     let symbols = SymbolResolver::new();
     symbols.load(crate::api_v1_support::master());

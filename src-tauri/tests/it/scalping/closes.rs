@@ -65,6 +65,7 @@ impl Page {
         wait_for(|| mon.is_running()).await;
         let (cookie, csrf) = session(&h);
         let notices = Notices::of(&h.ctx);
+        crate::quick_store::waits_for_no_disk(&h.ctx.sqlite);
         Self {
             h,
             notices,

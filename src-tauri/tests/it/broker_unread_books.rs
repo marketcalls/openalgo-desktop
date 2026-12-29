@@ -375,6 +375,7 @@ async fn samco_app(carried: (u16, &str)) -> App {
         "/order/placeOrder",
     )
     .await;
+    crate::quick_store::waits_for_no_disk(&app.ctx.sqlite);
     app.ctx.load_symbol_cache(vec![sbin(), option("CE")]);
     let f = &app.fake;
     f.route(DAY, 200, r#"{"status":"Success","positionDetails":[]}"#);

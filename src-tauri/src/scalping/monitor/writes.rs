@@ -73,6 +73,7 @@ impl TrailSave {
 impl Drop for TrailSave {
     fn drop(&mut self) {
         self.0.trail_saves.fetch_sub(1, Ordering::SeqCst);
+        self.0.ended.notify_waiters();
     }
 }
 

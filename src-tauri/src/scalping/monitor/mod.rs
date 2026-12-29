@@ -137,6 +137,8 @@ use record::LegExit;
 pub const PERSIST_THROTTLE_MS: i64 = 1500;
 /// Debounce on browser pushes of a trailing move.
 pub const EMIT_THROTTLE_MS: i64 = 1000;
+/// The longest `RiskMonitor::wait_idle` waits.
+const IDLE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// The pause before an exit is tried again; it grows while the orders are
 /// refused (`retries`).
 pub const EXIT_RETRY_COOLDOWN_MS: i64 = 3000;
@@ -438,6 +440,8 @@ pub struct RiskMonitor {
     stop_reads: Arc<AtomicU64>,
     /// Trailed stops being saved (`writes::TrailSave`).
     trail_saves: AtomicUsize,
+    /// An exit or the save of a trailed stop has ended (`wait_idle`).
+    ended: Notify,
 }
 
 fn elapsed_ms(now: DateTime<Utc>, then: Option<&DateTime<Utc>>) -> i64 {
@@ -496,6 +500,7 @@ impl RiskMonitor {
             book_sink: std::sync::OnceLock::new(),
             stop_reads: Arc::new(AtomicU64::new(0)),
             trail_saves: AtomicUsize::new(0),
+            ended: Notify::new(),
         })
     }
 
@@ -695,15 +700,23 @@ impl RiskMonitor {
     }
 
     /// Wait until no exit is in flight and no trailed stop is being saved
-    /// (tests). One waiting for its turn to be saved is not waited for.
+    /// (tests). One waiting for its turn to be saved is not waited for. By
+    /// what ends, not by looking again and again: a timer of 2 ms takes 13 to
+    /// 16 on Windows, and the generated sequences wait here after each price.
     pub async fn wait_idle(&self) {
-        for _ in 0..2000 {
-            if self.inner.lock().inflight.is_empty() && self.trail_saves.load(Ordering::SeqCst) == 0
-            {
-                return;
+        let is_idle = || {
+            self.inner.lock().inflight.is_empty() && self.trail_saves.load(Ordering::SeqCst) == 0
+        };
+        let idle = async {
+            loop {
+                let ended = self.ended.notified();
+                if is_idle() {
+                    return;
+                }
+                ended.await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
+        };
+        let _ = tokio::time::timeout(IDLE_WAIT, idle).await;
     }
 
     // ------------------------------------------------------------ sync

@@ -168,6 +168,7 @@ mod feed_support;
 mod log_support;
 mod lost_answer;
 mod mcp_support;
+mod quick_store;
 mod sandbox_support;
 mod webui_support;
 

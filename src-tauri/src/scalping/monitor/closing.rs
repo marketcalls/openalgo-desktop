@@ -118,6 +118,8 @@ impl Drop for Claim {
             // What was kept for the leg while it was held.
             inner.prune(self.monitor.clock.now());
         }
+        drop(inner);
+        self.monitor.ended.notify_waiters();
     }
 }
 
