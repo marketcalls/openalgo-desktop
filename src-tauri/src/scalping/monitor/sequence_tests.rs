@@ -161,7 +161,7 @@ enum Wrong {
     RowUntrue,
     /// The stop is named where a target is set or reached, or the other way
     /// round.
-    WrongName,
+    NamesAnother,
 }
 
 /// What a message said of the position and of what is sent for it.
@@ -984,7 +984,7 @@ impl Play {
             || (names(text, "target") && !target)
             || is_reached(text, if goes_up { "stop" } else { "target" });
         if is_wrong {
-            self.wrong.push((Wrong::WrongName, self.secs));
+            self.wrong.push((Wrong::NamesAnother, self.secs));
         }
     }
 
@@ -1326,7 +1326,7 @@ fn each_rule_notices_a_stop_that_is_not_set() {
         p.hears([Alert::new(&p.key.clone(), "said", says)]);
         p.wrong.clone()
     };
-    let wrong = [(Wrong::WrongName, 0)];
+    let wrong = [(Wrong::NamesAnother, 0)];
     for (sets, says, is_wrong) in [
         (Sets::Stop, STOP, false),
         (Sets::Both, STOP, false),
