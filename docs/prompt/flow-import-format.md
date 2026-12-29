@@ -422,7 +422,7 @@ routes a branch and can place a trade.
 | A condition cannot be evaluated | it takes neither branch, and a gate wired to it stays **pending** rather than treating the failure as `False` |
 | A gate has fewer edges wired than its `inputCount` | it errors instead of evaluating on part of the condition |
 | An order field holds an unresolved `{{reference}}` | the node fails before the broker call |
-| Any node returns an error | the branch below it stops, and the run is marked `failed` |
+| Any node returns an error | the branch below it stops, and the run is marked `failed`. **Desktop:** an `optionsMultiOrder` that placed some of its legs marks the run `failed` too, but the nodes below it run |
 
 The failure message is the broker's or the service's own text - "insufficient
 funds", "RMS blocked", "symbol not found" - in the run record and in the webhook
@@ -1094,9 +1094,12 @@ Legs are placed in order and **a multi-leg basket fails leg by leg** - if leg
 three is rejected, legs one and two are already filled. That is why a malformed
 strike or expiry is refused at save time rather than at run time.
 
-**Desktop:** the node fails when a leg, or any order of a leg that was split,
-was not placed. Its branch stops, and its `message` names the legs; the rows of
-all legs stay in `results`. OpenAlgo web goes on as if the strategy was placed.
+**Desktop:** the node fails, and with it the run, when a leg, or any order of a
+leg that was split, was not placed or was not confirmed by the broker. Its
+`status` is `error`, its `message` names the legs, and the rows of all legs stay
+in `results`. If at least one leg was placed, the nodes below still run: they may
+be its stop or its square-off. If none is known to be placed, the branch stops.
+OpenAlgo web goes on every time, as if the whole strategy was placed.
 
 ```json
 {
@@ -3022,7 +3025,8 @@ funds (outputVariable=f)
   evaluated - nothing downstream of it executes, the run is recorded as
   `failed`, and the trigger response carries the error. Do not rely on a later
   node running "anyway"; put independent work on its own branch from the
-  trigger.
+  trigger. **Desktop:** the one exception is an `optionsMultiOrder` that placed
+  some of its legs.
 - **One-shot triggers deactivate the workflow when they fire.** A `priceAlert`
   or `orderUpdateTrigger` with `trigger: "once"` clears `is_active` after its
   run, so a later restart does not watch for it again. Use

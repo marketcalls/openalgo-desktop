@@ -242,7 +242,7 @@ scenarios that name an automated test; the others are tagged
 | FR-FLOW-03 | `src-tauri/src/flow/validator/mod.rs` | [flow](../bdd/flow.feature) | 2 of 2 |
 | FR-FLOW-04 | `src-tauri/src/flow/service/activation.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-05 | `src-tauri/src/flow/executor/mod.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
-| FR-FLOW-06 | `src-tauri/src/flow/executor/walk.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
+| FR-FLOW-06 | `src-tauri/src/flow/executor/walk.rs` | [flow](../bdd/flow.feature) | 2 of 2 |
 | FR-FLOW-07 | `src-tauri/src/flow/executor/walk.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-08 | `src-tauri/src/flow/executor/mod.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-09 | `src-tauri/src/flow/store/executions.rs` | [flow](../bdd/flow.feature) | 2 of 2 |

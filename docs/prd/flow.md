@@ -28,7 +28,7 @@ webhook, or when the trader clicks **Run Now**.
 ### Running
 
 - **FR-FLOW-05** A workflow runs once at a time: a trigger that comes during a run is refused, not queued. (`src-tauri/src/flow/executor/mod.rs`)
-- **FR-FLOW-06** A node that fails stops its own branch; the other branches go on and the reason is in the run's log. (`src-tauri/src/flow/executor/walk.rs`)
+- **FR-FLOW-06** A node that fails stops its own branch; the other branches go on and the reason is in the run's log. A Multi-Leg node of which only some legs were placed fails the run too, but the nodes after it go on: they may be the stop or the square-off of those legs. (`src-tauri/src/flow/executor/walk.rs`)
 - **FR-FLOW-07** A condition that cannot be decided, because a price or a book could not be read, takes neither the true nor the false branch. (`src-tauri/src/flow/executor/walk.rs`)
 - **FR-FLOW-08** A workflow that runs in circles is ended at a fixed number of steps. (`src-tauri/src/flow/executor/mod.rs`)
 - **FR-FLOW-09** Every run is kept with its log; a run cut off because the app closed is marked as not finished when the app opens again. (`src-tauri/src/flow/store/executions.rs`)
