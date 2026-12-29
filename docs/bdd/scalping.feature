@@ -294,7 +294,8 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/unseen_fills.rs "what_two_orders_leave_is_not_the_size_of_the_buy"
   @FR-SCL-70
   Scenario Outline: Close All while an exit of a new position is on its way
-    Given a Buy of <bought> of a call has filled, and a Close of 65 of it <close>
+    Given a Buy of <bought> of a call, and a Close of 65 of it sent before OpenAlgo saw the Buy fill
+    And the Buy has filled since, and the Close <close>
     And the position book shows nothing of the call
     When the trader presses Close All on the Positions page
     Then the message says <message>

@@ -364,9 +364,9 @@ async fn sold_65_and_not_shown(bought: i64, how: &str, sale: &str) -> Page {
 /// A Buy of the scalping page has filled and a Close of 65 is at the broker,
 /// when the position book shows nothing of either. Close All says that the
 /// exit is on its way, and what it leaves open; once that has filled, only
-/// what is left. It never calls the 65 the size of a Buy of 130. When the Buy
-/// was seen to fill before the Close, the position book was too: one that
-/// shows nothing after that has the Close as well.
+/// what is left. It never calls the 65 the size of a Buy of 130. A Close that
+/// went out after the fill was seen went by a position book that had the Buy,
+/// so one that shows nothing now has the Close as well.
 #[tokio::test]
 async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
     let on_its_way = "is already placed and not filled yet";
