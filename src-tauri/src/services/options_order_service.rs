@@ -13,6 +13,12 @@
 //! that outcome (`Reply::placement`) beside the web's wire shape, for the
 //! Action Center and every other in-process caller (PROD-TR-02).
 //!
+//! The BUY legs of a multi-order go first because they hedge the SELL legs.
+//! Once one of them is not confirmed in full (refused, no contract for it, an
+//! answer that was lost, or any of the orders it was split into), no SELL leg
+//! is sent, and its row says so (web openalgo#2973): selling on left the
+//! trader short without the hedge.
+//!
 //! A multi-order leg may name an absolute `strike` instead of an `offset`
 //! (web `resolve_leg_symbol_by_strike`). The public `/api/v1` leg schema
 //! requires `offset`, as the web's does, so only Flow's internal entry
@@ -211,14 +217,25 @@ pub async fn options_multi_order(ctx: &AppState, req: &Value, route: Route) -> R
     };
     let mut results: Vec<(i64, Value)> = Vec::with_capacity(legs.len());
     let mut uncertain = Vec::new();
+    // The BUY legs that are not confirmed in full.
+    let mut missing: Vec<i64> = Vec::new();
     let has_split = legs.iter().any(|l| i(l, "splitsize") > 0);
     for (n, leg) in buy_then_sell(&legs).iter().enumerate() {
+        let head = LegHead::of(leg);
+        let buys = head.action == "BUY";
+        if !buys && !missing.is_empty() {
+            results.push((head.leg_no, head.not_placed(&without_hedge(&missing))));
+            continue;
+        }
         if n > 0 && has_split {
             tokio::time::sleep(SPLIT_PAUSE).await;
         }
-        let (entry, unknown) = order.leg(leg).await;
-        uncertain.extend(unknown);
-        results.push((i(leg, "_leg"), entry));
+        let placed = order.leg(leg, &head).await;
+        if buys && !placed.in_full {
+            missing.push(head.leg_no);
+        }
+        uncertain.extend(placed.uncertain);
+        results.push((head.leg_no, placed.row));
     }
     multi_order_reply(ctx, req, results, &uncertain, shared_ltp, analyze)
 }
@@ -287,9 +304,41 @@ struct MultiOrder<'a> {
     shared_ltp: Option<f64>,
 }
 
-/// A leg's entry in the reply, and those of its orders that have no
-/// definite answer from the broker: they may have been placed (LOG-08).
-type LegOutcome = (Value, Vec<String>);
+/// What became of a leg that was sent, or could not be.
+struct LegOutcome {
+    /// Its entry in the reply.
+    row: Value,
+    /// The broker (or the sandbox) took every order of it.
+    in_full: bool,
+    /// Those of its orders that have no definite answer from the broker:
+    /// they may have been placed (LOG-08).
+    uncertain: Vec<String>,
+}
+
+impl LegOutcome {
+    /// A leg of which nothing was sent.
+    fn not_sent(row: Value) -> Self {
+        Self {
+            row,
+            in_full: false,
+            uncertain: Vec::new(),
+        }
+    }
+}
+
+/// Why a SELL leg is not sent: the BUY legs that are `missing` (at least one)
+/// may not be there to hedge it. A BUY whose answer was lost is among them, so
+/// this does not say that it was refused.
+fn without_hedge(missing: &[i64]) -> String {
+    let named: Vec<String> = missing.iter().map(i64::to_string).collect();
+    let bought = match named.as_slice() {
+        [one] => format!("the BUY in leg {one} was"),
+        many => format!("the BUY orders in legs {} were", many.join(", ")),
+    };
+    format!(
+        "Not sent, because {bought} not confirmed in full, which could leave this SELL without its hedge. Check the order book, then place what is missing yourself."
+    )
+}
 
 /// What a leg's reply entry repeats from the leg: its offset or its
 /// strike (the other is `null`), side and action.
@@ -301,27 +350,40 @@ struct LegHead {
     action: String,
 }
 
-impl MultiOrder<'_> {
-    /// Resolve and place one leg.
-    async fn leg(&self, leg: &Value) -> LegOutcome {
+impl LegHead {
+    fn of(leg: &Value) -> Self {
         let strike = leg.get("strike").filter(|v| !v.is_null()).cloned();
-        let head = LegHead {
+        Self {
             leg_no: i(leg, "_leg"),
             offset: match &strike {
                 Some(_) => leg.get("offset").cloned().unwrap_or(Value::Null),
                 None => json!(s(leg, "offset")),
             },
-            strike: strike.clone().unwrap_or(Value::Null),
+            strike: strike.unwrap_or(Value::Null),
             ot: s(leg, "option_type").to_ascii_uppercase(),
             action: s(leg, "action").to_ascii_uppercase(),
-        };
+        }
+    }
+
+    /// The entry of a leg that no order was sent for, its contract not known.
+    fn not_placed(&self, message: &str) -> Value {
+        json!({
+            "leg": self.leg_no, "offset": self.offset, "strike": self.strike,
+            "option_type": self.ot, "action": self.action, "status": "error",
+            "message": message,
+        })
+    }
+}
+
+impl MultiOrder<'_> {
+    /// Resolve and place one leg.
+    async fn leg(&self, leg: &Value, head: &LegHead) -> LegOutcome {
         let expiry = leg
             .get("expiry_date")
             .and_then(Value::as_str)
             .or_else(|| self.req.get("expiry_date").and_then(Value::as_str));
-        let resolved = match &strike {
-            Some(strike) => self.by_strike(expiry, strike, &s(leg, "option_type")),
-            None => {
+        let resolved = match &head.strike {
+            Value::Null => {
                 let offset = s(leg, "offset");
                 let pick = OptionPick {
                     expiry_date: expiry,
@@ -332,18 +394,12 @@ impl MultiOrder<'_> {
                 };
                 resolve_option(self.ctx, self.h, &pick).await
             }
+            strike => self.by_strike(expiry, strike, &s(leg, "option_type")),
         };
         match resolved {
-            Ok(opt) if i(leg, "splitsize") > 0 => self.place_split_leg(leg, &opt, &head).await,
-            Ok(opt) => self.place_leg(leg, &opt, &head).await,
-            Err(r) => (
-                json!({
-                    "leg": head.leg_no, "offset": head.offset, "strike": head.strike,
-                    "option_type": head.ot, "action": head.action, "status": "error",
-                    "message": r.message(),
-                }),
-                Vec::new(),
-            ),
+            Ok(opt) if i(leg, "splitsize") > 0 => self.place_split_leg(leg, &opt, head).await,
+            Ok(opt) => self.place_leg(leg, &opt, head).await,
+            Err(r) => LegOutcome::not_sent(head.not_placed(&r.message())),
         }
     }
 
@@ -430,10 +486,12 @@ impl MultiOrder<'_> {
                 "strike": strike, "option_type": ot, "action": action, "status": "error",
                 "message": "Split orders would exceed maximum limit of 100 per leg",
             });
-            return (entry, Vec::new());
+            return LegOutcome::not_sent(entry);
         };
         let split = place_split(self.ctx, self.analyze, self.req, leg, opt, &chunks).await;
-        let any_ok = split.results.iter().any(|r| r["status"] == "success");
+        let placed = |r: &Value| r["status"] == "success";
+        let any_ok = split.results.iter().any(placed);
+        let in_full = split.results.iter().all(placed) && split.uncertain.is_empty();
         let uncertain = split
             .uncertain
             .iter()
@@ -447,7 +505,11 @@ impl MultiOrder<'_> {
             "total_quantity": qty, "split_size": size, "split_results": split.results,
             "mode": if self.analyze { "analyze" } else { "live" },
         });
-        (entry, uncertain)
+        LegOutcome {
+            row: entry,
+            in_full,
+            uncertain,
+        }
     }
 
     /// One leg as one order.
@@ -456,7 +518,7 @@ impl MultiOrder<'_> {
         let strike = &head.strike;
         let body = order_body(self.req, leg, opt, i(leg, "quantity"));
         let r = place_admitted(self.ctx, &body, self.analyze, false).await;
-        let uncertain = r
+        let uncertain: Vec<String> = r
             .is_uncertain()
             .then(|| {
                 format!(
@@ -474,7 +536,11 @@ impl MultiOrder<'_> {
                 "orderid": r.body.get("orderid").cloned().unwrap_or(Value::Null),
                 "mode": r.body.get("mode").cloned().unwrap_or(json!("live")),
             });
-            return (entry, uncertain);
+            return LegOutcome {
+                row: entry,
+                in_full: uncertain.is_empty(),
+                uncertain,
+            };
         }
         let msg = r.message();
         let entry = json!({
@@ -482,7 +548,11 @@ impl MultiOrder<'_> {
             "strike": strike, "option_type": ot, "action": action, "status": "error",
             "message": if msg.is_empty() { "Order placement failed".to_string() } else { msg },
         });
-        (entry, uncertain)
+        LegOutcome {
+            row: entry,
+            in_full: false,
+            uncertain,
+        }
     }
 }
 
