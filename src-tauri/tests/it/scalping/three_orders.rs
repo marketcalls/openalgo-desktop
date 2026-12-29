@@ -50,17 +50,21 @@ const LOT: i64 = 65;
 const LOOKS: u32 = 8;
 
 /// Marsaglia's xorshift: the same table in every run.
-struct Dice(u64);
+pub(super) struct Dice(u64);
 
 impl Dice {
-    fn of(&mut self, sides: u64) -> u64 {
+    pub(super) fn seeded(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    pub(super) fn of(&mut self, sides: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 >> 11) % sides
     }
 
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+    pub(super) fn pick<T: Copy>(&mut self, from: &[T]) -> T {
         from[usize::try_from(self.of(from.len() as u64)).unwrap()]
     }
 }
@@ -245,7 +249,7 @@ fn action(buys: bool) -> &'static str {
 impl Broker {
     /// `held` with its stop 5 points away, set a while ago.
     async fn with(m: M, seed: u64, kind: Kind) -> Self {
-        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut dice = Dice::seeded(seed);
         let held = dice.pick(&[0, 0, 65, 65, 130, -65]);
         *m.gw.net.lock() = held;
         m.gw.placed.lock().clear();

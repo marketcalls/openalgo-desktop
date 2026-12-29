@@ -196,7 +196,7 @@ mod tests {
         };
         assert_eq!(
             b.refusal("Zerodha").unwrap(),
-            "Zerodha still has 2 running Live strategies and 1 position under scalping protection. They are not moved to another broker. First stop the strategies and protection, then switch. Nothing was changed."
+            "Zerodha still has 2 running Live strategies and 1 position with a scalping stop or target. They are not moved to another broker. First stop the strategies and remove the scalping stops and targets, then switch. Nothing was changed."
         );
         let b = SwitchBlockers {
             openscript_runs: 1,
@@ -206,7 +206,7 @@ mod tests {
         };
         assert_eq!(
             b.refusal("Fyers").unwrap(),
-            "Fyers still has 1 running Live OpenScript run, 3 orders whose outcome is not known yet and 1 exit still filling. They are not moved to another broker. First stop the strategies and protection, then check the order book until every order is settled, then wait for the exits to finish, then switch. Nothing was changed."
+            "Fyers still has 1 running Live OpenScript run, 3 orders whose outcome is not known yet and 1 exit still filling. They are not moved to another broker. First stop the strategies, then check the order book until every order is settled, then wait for the exits to finish, then switch. Nothing was changed."
         );
     }
 }

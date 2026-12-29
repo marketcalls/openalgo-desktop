@@ -230,7 +230,7 @@ async fn an_entry_beside_a_stop_that_still_protects_goes_as_before() {
 }
 
 /// The database refuses every removal of a stop.
-fn refuse_removals(db: &SqliteDb) {
+pub(super) fn refuse_removals(db: &SqliteDb) {
     db.conn()
         .unwrap()
         .execute_batch(

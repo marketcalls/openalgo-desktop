@@ -752,7 +752,7 @@ mod tests {
             ((8.5, false), Some("8.5 points")),
             ((100.0, true), Some("100%")),
         ] {
-            let why = says.map(|d| format!("a target {d} below the price of 8 is not above 0"));
+            let why = says.map(|d| format!("a target {d} below the price of 8.00 is not above 0"));
             let beside = at_8(Some(5.0), Some(target), -1).unwrap();
             assert_eq!((beside.stop, &beside.no_target), (Some(13.0), &why));
             assert_eq!(beside.target.is_none(), why.is_some(), "{target:?}");
@@ -764,7 +764,7 @@ mod tests {
             assert!(long.target > Some(8.0) && long.no_target.is_none());
         }
         let long = at_8(Some(9.0), Some((1.0, false)), 1).err();
-        let why = "a stop-loss 9 points below the price of 8 is not above 0";
+        let why = "a stop-loss 9 points below the price of 8.00 is not above 0";
         assert_eq!(long.as_deref(), Some(why));
         let short = at_8(Some(9.0), None, -1).unwrap();
         assert_eq!((short.stop, short.target), (Some(17.0), None));

@@ -362,7 +362,7 @@ mod tests {
             vec![
                 "2 running Live strategies. Their stops, targets and exits are not checked until OpenAlgo opens again; then they will resume.",
                 "1 running Live OpenScript run. It is paused when OpenAlgo closes; start it again after the update.",
-                "1 Live position under scalping protection. Stops and targets are not checked until OpenAlgo opens again; then protection resumes.",
+                "1 Live position with a scalping stop or target. They are not checked until OpenAlgo opens again.",
                 "3 open orders at Zerodha. They stay at your broker; OpenAlgo follows them again once it opens.",
                 "Sandbox: 2 open sandbox orders. Nothing there is sent to your broker.",
             ]
@@ -423,7 +423,7 @@ mod tests {
                 "2 running Live OpenScript runs. They are paused when OpenAlgo closes; start them again after you open OpenAlgo again.",
                 "1 open order at Zerodha. It stays at your broker; OpenAlgo follows it again once it opens.",
                 "OpenAlgo could not check everything that is running. Check your strategies and positions before you quit.",
-                "Sandbox: 1 sandbox position under scalping protection. Nothing there is sent to your broker.",
+                "Sandbox: 1 sandbox position with a scalping stop or target. Nothing there is sent to your broker.",
                 "OpenAlgo locks its keys when it closes: orders and data requests from your API clients, AI clients and webhook alerts (TradingView, Chartink and others) are refused until you open OpenAlgo and sign in again.",
             ]
         );

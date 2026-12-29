@@ -58,10 +58,10 @@ impl Page {
 #[tokio::test]
 async fn a_target_that_is_no_price_is_told_and_nothing_is_saved() {
     for (target, says) in [
-        ((10.0, "PTS"), "a target 10 points below the price of 8"),
-        ((8.0, "PTS"), "a target 8 points below the price of 8"),
-        ((100.0, "PCT"), "a target 100% below the price of 8"),
-        ((120.0, "PCT"), "a target 120% below the price of 8"),
+        ((10.0, "PTS"), "a target 10 points below the price of 8.00"),
+        ((8.0, "PTS"), "a target 8 points below the price of 8.00"),
+        ((100.0, "PCT"), "a target 100% below the price of 8.00"),
+        ((120.0, "PCT"), "a target 120% below the price of 8.00"),
     ] {
         let p = Page::open().await;
         p.holds(&[]);
@@ -86,8 +86,8 @@ async fn the_stop_beside_such_a_target_is_set_and_the_target_is_told() {
     let words = [
         OPT,
         NOT_SET,
-        "a target 10 points below the price of 8 is not above 0",
-        "Its stop-loss is set at 13.",
+        "a target 10 points below the price of 8.00 is not above 0",
+        "Its stop-loss is set at 13.00.",
         "If you want a target, set it on the row of the position yourself.",
     ];
     p.is_told_only(&words, "a stop-loss beside it").await;
@@ -117,7 +117,7 @@ async fn such_a_target_leaves_the_one_that_is_there() {
             12.0,
             Some(5.0),
             row(13.0, 4.0),
-            "Its stop-loss is set at 13, and the target that is there stays as it is.",
+            "Its stop-loss is set at 13.00, and the target that is there stays as it is.",
         ),
     ] {
         let p = Page::open().await;
@@ -159,7 +159,7 @@ async fn a_stop_that_is_no_price_is_told_with_its_target() {
     let words = [
         OPT,
         "its predefined stop-loss and target are not set, because",
-        "a stop-loss 8 points below the price of 8 is not above 0",
+        "a stop-loss 8 points below the price of 8.00 is not above 0",
         "If you hold the position, set them on its row yourself.",
     ];
     p.is_told_only(&words, "a long").await;
@@ -199,14 +199,54 @@ async fn what_comes_of_late_levels_is_said_of_each_of_them() {
     *m.gw.net.lock() = -130;
     m.passes_with(5, &[order_row("E1", "SELL", 65, "complete")])
         .await;
-    let words = [OPT, NOT_SET, "Its stop-loss is set at 13."];
+    let words = [OPT, NOT_SET, "Its stop-loss is set at 13.00."];
     let is_told = || m.heard(0, &words) == 1;
     let told = within(Duration::from_secs(5), is_told).await;
     m.mon.stop().await;
     let over = m.over.lock().join("\n");
     assert!(told, "{:?}, over: {over}", m.alerts.lock());
-    assert!(over.contains("stop-loss is set at 13."), "{over}");
+    assert!(over.contains("stop-loss is set at 13.00."), "{over}");
     assert!(!over.contains("target"), "{over}");
+}
+
+/// A level is said as the row of the position shows it, with two decimals, or
+/// four on a currency contract: 10% above 7.95 is 8.745000000000001.
+#[tokio::test]
+async fn a_level_is_said_with_the_decimals_of_its_row() {
+    let points = |value| Distance {
+        value,
+        percent: false,
+    };
+    let percent = |value| Distance {
+        value,
+        percent: true,
+    };
+    let future = ("USDINR28OCT26FUT", "CDS");
+    for ((symbol, exchange), price, sl, says) in [
+        ((OPT, "NFO"), 7.95, percent(10.0), ["7.95", "8.75"]),
+        ((OPT, "NFO"), 8.15, percent(20.0), ["8.15", "9.78"]),
+        (future, 83.0525, points(0.25), ["83.0525", "83.3025"]),
+        (future, 83.1, points(0.2), ["83.1000", "83.3000"]),
+    ] {
+        let m = monitor();
+        *m.gw.net.lock() = 0;
+        let row = m.mon.exit_leg("live", symbol, exchange, "NRML");
+        let levels = Levels::new(Some(sl), Some(percent(100.0)), Some(price));
+        let order = NewOrder {
+            action: "SELL".into(),
+            quantity: 65,
+            levels: Some(levels),
+        };
+        let placing = m.mon.begin_order(&row, order).await.unwrap();
+        placing.answered(Answer::Accepted(Some("E1"))).await;
+        let why = format!(
+            "a target 100% below the price of {} is not above 0",
+            says[0]
+        );
+        let set = format!("Its stop-loss is set at {}. ", says[1]);
+        let told = m.alerts.lock().clone();
+        assert_eq!(m.heard(0, &[symbol, &why, &set]), 1, "{told:?}");
+    }
 }
 
 // ------------------------------------- a row with neither, from before
