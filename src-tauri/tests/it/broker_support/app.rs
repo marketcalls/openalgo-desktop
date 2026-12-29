@@ -42,6 +42,7 @@ impl App {
         place: &'static str,
     ) -> App {
         let dir = tempfile::tempdir().unwrap();
+        crate::quick_store::prepare(dir.path());
         let symbols = SymbolResolver::new();
         let adapter = broker(symbols.clone(), &fake.base);
         let id = adapter.id().to_string();

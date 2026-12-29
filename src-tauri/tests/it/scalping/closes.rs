@@ -59,7 +59,7 @@ pub(super) fn order_book(h: &H, rows: &[(&str, &str, i64, &str)]) {
 
 impl Page {
     pub(super) async fn open() -> Self {
-        let h = H::new().await;
+        let h = H::new_with(crate::quick_store::prepare).await;
         h.ctx.reconciler.stop();
         let mon = h.ctx.scalping.monitor.clone();
         wait_for(|| mon.is_running()).await;

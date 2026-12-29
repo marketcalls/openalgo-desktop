@@ -8,6 +8,7 @@
 
 use openalgo_desktop_lib::db::sqlite::SqliteDb;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// The connections of its pool.
@@ -24,22 +25,42 @@ pub fn waits_for_no_disk(db: &SqliteDb) {
     assert_eq!(open as usize, CONNECTIONS, "one more would sync again");
 }
 
-/// A new database at `path` that waits for no disk. The migrations, some two
-/// hundred commits, run for the first one of a test only: the next ones start
-/// as a copy of it.
+/// A database with every migration and nothing else, once a test has made one:
+/// they are some two hundred commits, and the next stores start as its copy.
+static MIGRATED: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+fn copy_of(db: &SqliteDb) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy.db");
+    let into = [copy.to_str().unwrap()];
+    db.conn().unwrap().execute("VACUUM INTO ?1", into).unwrap();
+    std::fs::read(&copy).unwrap()
+}
+
+/// A new database at `path` that waits for no disk.
 pub fn new_store(path: &Path) -> SqliteDb {
-    static MIGRATED: Mutex<Option<Vec<u8>>> = Mutex::new(None);
     let mut migrated = MIGRATED.lock().unwrap();
     if let Some(copy) = &*migrated {
         std::fs::write(path, copy).unwrap();
     }
     let db = SqliteDb::new(path).unwrap();
     waits_for_no_disk(&db);
-    if migrated.is_none() {
-        let copy = path.with_extension("copy");
-        let into = [copy.to_str().unwrap()];
-        db.conn().unwrap().execute("VACUUM INTO ?1", into).unwrap();
-        *migrated = Some(std::fs::read(&copy).unwrap());
-    }
+    migrated.get_or_insert_with(|| copy_of(&db));
     db
+}
+
+/// For a test that opens the app one time after the other, before each time:
+/// the first app makes its own `openalgo.db` in `folder`, as on a new
+/// computer, and the ones after it find one with the migrations done.
+pub fn prepare(folder: &Path) {
+    static APPS: AtomicUsize = AtomicUsize::new(0);
+    if APPS.fetch_add(1, Ordering::SeqCst) == 0 {
+        return;
+    }
+    let mut migrated = MIGRATED.lock().unwrap();
+    let copy = migrated.get_or_insert_with(|| {
+        let dir = tempfile::tempdir().unwrap();
+        copy_of(&SqliteDb::new(&dir.path().join("first.db")).unwrap())
+    });
+    std::fs::write(folder.join("openalgo.db"), copy).unwrap();
 }
