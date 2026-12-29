@@ -13,7 +13,7 @@ use crate::brokers::setup_guide::display_name;
 use crate::brokers::types::{CloseAllResult, Position};
 use crate::events::{Event, Mode};
 use crate::sandbox::Apart;
-use crate::scalping::service::close_apart;
+use crate::scalping::service::{close_apart, close_apart_or_again};
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE, MODE_LIVE};
 use crate::services::batch_order_service::SPLIT_PAUSE;
 use crate::services::core::{
@@ -25,10 +25,11 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// The longest a Close All waits for the positions before it goes on to the
-/// next one.
+/// The longest a Close All waits for one answer with the positions.
 const READ_WAIT: Duration = Duration::from_secs(5);
-/// When it asks once more: some brokers answer one such request a second.
+/// When it asks once more for a position that the answer did not tell of: some
+/// brokers answer one such request a second. It asks no third time, and goes
+/// on with the next position.
 const READ_AGAIN: Duration = Duration::from_secs(1);
 
 /// `closeposition` on the side the caller decided (`analyze`: the sandbox).
@@ -206,7 +207,8 @@ async fn one_by_one(
             tokio::time::sleep(SPLIT_PAUSE).await;
         }
         if let Some(leg) = leg {
-            closed.by_the_terminal(p, close_apart(ctx, &leg).await);
+            let answer = close_apart_or_again(ctx, &leg, READ_AGAIN).await;
+            closed.by_the_terminal(p, answer);
         } else {
             let key = position_key(h, p);
             if turns.insert(key.clone()) {
@@ -264,34 +266,41 @@ async fn as_it_is_now(
 ) {
     let _guard = stripe(key).lock().await;
     let leg = leg_for(ctx, p);
+    let by_the_terminal = || close_apart_or_again(ctx, &leg, READ_AGAIN);
     if ctx.scalping.monitor.manages(&leg).await {
-        return closed.by_the_terminal(p, close_apart(ctx, &leg).await);
+        return closed.by_the_terminal(p, by_the_terminal().await);
     }
-    let Some(held) = held_now(h).await else {
+    let Some(held) = held_now(h, &leg).await else {
         return closed.not_read(p);
     };
     let mut not_certain = held.at_least.iter().chain(&held.unknown);
     if not_certain.any(|row| is_of(&leg, row)) {
-        return closed.by_the_terminal(p, close_apart(ctx, &leg).await);
+        return closed.by_the_terminal(p, by_the_terminal().await);
     }
-    let rows: Vec<&Position> = held.positions.iter().filter(|r| is_of(&leg, r)).collect();
-    if rows.is_empty() && not_returned(&held, &p.exchange) {
-        return closed.not_read(p);
-    }
-    for row in rows.into_iter().filter(|row| row.quantity != 0) {
+    let rows = held.positions.iter().filter(|row| is_of(&leg, row));
+    for row in rows.filter(|row| row.quantity != 0) {
         let placed = broker_call(&h.id, h.broker.square_off(&h.auth, row)).await;
         closed.result.record(&label(row), placed);
     }
 }
 
+/// Whether `held` says how the position of `leg` stands: it has a row of it,
+/// or the broker returned the positions of its exchange.
+fn tells_of(held: &Held, leg: &ExitLeg) -> bool {
+    let rows = [&held.positions, &held.at_least, &held.unknown];
+    let mut rows = rows.into_iter().flatten();
+    !not_returned(held, &leg.exchange) || rows.any(|row| is_of(leg, row))
+}
+
 /// What the account holds now, in good time or not at all. A read sends no
-/// order, so one that failed is tried once more.
-async fn held_now(h: &BrokerHandle) -> Option<Held> {
+/// order, so one that failed, or does not tell of `leg`, is tried once more.
+async fn held_now(h: &BrokerHandle, leg: &ExitLeg) -> Option<Held> {
     for wait in [Duration::ZERO, READ_AGAIN] {
         tokio::time::sleep(wait).await;
         let read = broker_call(&h.id, h.broker.get_held_positions(&h.auth));
         match tokio::time::timeout(READ_WAIT, read).await {
-            Ok(Ok(held)) => return Some(held),
+            Ok(Ok(held)) if tells_of(&held, leg) => return Some(held),
+            Ok(Ok(_)) => tracing::warn!("Close All: the broker left out positions"),
             Ok(Err(e)) => tracing::warn!("Close All could not read the positions: {}", e.code()),
             Err(_) => tracing::warn!("Close All: the broker did not send the positions in time"),
         }

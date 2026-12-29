@@ -5,7 +5,7 @@
 
 use super::orders::OrderFields;
 use super::{err, is_order_exchange, mode_name, untold};
-use crate::scalping::monitor::{Ask, Halt, NotClosed, Positions, Sent};
+use crate::scalping::monitor::{not_in_the_book, Ask, Halt, NotClosed, Positions, Sent};
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
 use crate::scalping::unconfirmed::NOT_CONFIRMED;
 use crate::services::core::Reply;
@@ -14,6 +14,7 @@ use crate::state::AppState;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 const LIST_UNREAD: &str = "The scalping list could not be read just now. Nothing was closed. Try again in a moment, or close your positions one by one.";
 
@@ -133,7 +134,29 @@ pub(crate) async fn close_managed(
 /// Close one of the positions the terminal manages (`RiskMonitor::managed`)
 /// for a close from elsewhere in the app; `None` when it holds nothing.
 pub(crate) async fn close_apart(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
-    let sent = match ctx.scalping.monitor.close(leg, None, None).await {
+    answer_apart(leg, ctx.scalping.monitor.close(leg, None, None).await)
+}
+
+/// The same when the position was read a moment before: some brokers refuse a
+/// second read that soon. Nothing was sent then, so it is closed once more
+/// after `pause`, by what is known at that time: a stop that is hit meanwhile
+/// finds the leg free, and its exit counts.
+pub(crate) async fn close_apart_or_again(
+    ctx: &AppState,
+    leg: &ExitLeg,
+    pause: Duration,
+) -> Option<Reply> {
+    let monitor = &ctx.scalping.monitor;
+    let mut closed = monitor.close(leg, None, None).await;
+    if matches!(closed, Err(NotClosed::Unread(_))) {
+        tokio::time::sleep(pause).await;
+        closed = monitor.close(leg, None, None).await;
+    }
+    answer_apart(leg, closed)
+}
+
+fn answer_apart(leg: &ExitLeg, closed: Result<Sent, NotClosed>) -> Option<Reply> {
+    let sent = match closed {
         Ok(sent) => sent,
         Err(NotClosed::Flat(_)) => return None,
         Err(why) => return Some(not_closed(why)),
@@ -166,6 +189,7 @@ fn page_answer(leg: &ExitLeg, closed: Result<Sent, NotClosed>) -> Reply {
 fn not_closed(why: NotClosed) -> Reply {
     match why {
         NotClosed::Flat(msg) | NotClosed::Missing(msg) => err(409, msg),
+        NotClosed::Unread(msg) => err(502, msg),
         NotClosed::Refused(status, msg) => err(status, msg),
     }
 }
@@ -211,10 +235,7 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
             )),
         };
     }
-    let unshown = (sent.unshown > 0).then(|| format!(
-        "{} more from your last order is not in the position book yet, so it was not closed. Refresh the positions and close it again in a few seconds.",
-        sent.unshown
-    ));
+    let unshown = (sent.unshown > 0).then(|| not_in_the_book(sent.unshown));
     let still_open: Vec<String> = unshown.into_iter().chain(sent.in_doubt.clone()).collect();
     if !still_open.is_empty() {
         let (went, rest) = (sent.quantity(), still_open.join(" "));

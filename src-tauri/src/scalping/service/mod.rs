@@ -25,7 +25,7 @@ mod orders;
 mod predefined;
 mod shares;
 
-pub(crate) use closes::{close_apart, close_managed};
+pub(crate) use closes::{close_apart, close_apart_or_again, close_managed};
 pub use orders::*;
 pub(crate) use shares::tell_book;
 

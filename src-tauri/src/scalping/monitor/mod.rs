@@ -119,6 +119,7 @@ mod watch;
 mod writes;
 
 pub use attempt::*;
+pub(crate) use closing::not_in_the_book;
 pub use closing::{Ask, NotClosed, Positions, CLOSE_UNDER_WAY};
 pub use consumer::STOPS_UNREAD;
 pub use placing::{Answer, NewOrder, NotSent, Placing};

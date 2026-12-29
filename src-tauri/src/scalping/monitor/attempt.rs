@@ -499,6 +499,15 @@ impl ExitAttempt {
         missing.clamp(0, added.sum()) * side
     }
 
+    /// One order of the page alone, and no other on its side, bought or sold
+    /// `quantity` (sells negative), or still may.
+    pub(super) fn is_one_order(&self, quantity: i64) -> bool {
+        let entries = self.children.iter().filter(|c| c.by == SentBy::Entry);
+        let same = entries.filter(|c| c.signed(quantity) > 0);
+        let each = same.map(|c| if c.terminal() { c.filled } else { c.qty });
+        each.filter(|q| *q != 0).eq([quantity.abs()])
+    }
+
     /// The page's orders may have opened a position that a book which shows
     /// none does not have yet. What was held before them is not known: one that
     /// may still fill may have done so already, and those that filled count
@@ -977,6 +986,25 @@ mod tests {
         assert_eq!(unshown(130, true), 0, "it has both, or neither");
         assert_eq!(unshown(65, true), 65, "it has the exit and not the Buy");
         assert_eq!(unshown(130, false), 65);
+    }
+
+    /// What is left of several orders is not called the size of one of them.
+    #[test]
+    fn only_a_single_order_is_named_by_its_size() {
+        use SentBy::{Close, Entry};
+        let bought = |qty, filled, state| order(Entry, qty, filled, state);
+        let one = record(
+            0,
+            vec![bought(65, 65, Filled), order(Close, -65, 0, Working)],
+        );
+        assert!(one.is_one_order(65));
+        assert!(!one.is_one_order(-65), "nothing was sold by key");
+        let refused = record(0, vec![bought(65, 0, Dead), bought(65, 0, Working)]);
+        assert!(refused.is_one_order(65), "the first bought nothing");
+        let larger = record(0, vec![bought(130, 130, Filled)]);
+        assert!(!larger.is_one_order(65));
+        let two = record(0, vec![bought(65, 65, Filled), bought(65, 65, Filled)]);
+        assert!(!two.is_one_order(130) && !two.is_one_order(65));
     }
 
     /// An order behind a refused cancel closes a position only when one was

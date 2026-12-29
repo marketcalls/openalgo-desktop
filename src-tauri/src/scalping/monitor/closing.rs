@@ -236,6 +236,8 @@ pub enum NotClosed {
     Flat(String),
     /// The position book has no row for it.
     Missing(String),
+    /// What is held could not be read. A read a moment later may do better.
+    Unread(String),
     /// Refused, with the HTTP status it is answered with.
     Refused(u16, String),
 }
@@ -322,20 +324,36 @@ impl RiskMonitor {
     /// `read_at`, shows as closed or not at all: an order of the page may have
     /// opened one that the book does not have yet. It has filled, was sent a
     /// moment ago or has no answer. One that has been at the broker for longer
-    /// is an order, and no position.
+    /// is an order, and no position. With an exit on its way too, the book may
+    /// have both, and nothing is open, or neither: that is said, and what the
+    /// exit leaves.
     pub fn may_be_unseen(&self, leg: &ExitLeg, read_at: DateTime<Utc>) -> Option<String> {
         let known = self.record_of(leg).ok().flatten()?;
-        let counts = |c: &ExitChild| {
+        let is_exit = |c: &ExitChild| c.by != SentBy::Entry;
+        let is_new = |c: &ExitChild| {
             let sent = (read_at - c.placed_at).num_milliseconds();
             sent < BOOK_LAG_GRACE_MS || c.state == ChildState::Unconfirmed
         };
-        let unshown = known.unshown(0, read_at, counts);
-        if unshown != 0 {
-            return Some(not_shown_yet(leg, unshown, known.ended()));
+        let opened = known.unshown(0, read_at, |c| !is_exit(c) && is_new(c));
+        let mut entries = known.children.iter().filter(|c| !is_exit(c));
+        let may_be = known.may_have_opened(read_at) && entries.any(|c| c.filled > 0 || is_new(c));
+        if opened == 0 && !may_be {
+            return None;
         }
-        let mut entries = known.children.iter().filter(|c| c.by == SentBy::Entry);
-        let may_be = known.may_have_opened(read_at) && entries.any(|c| c.filled > 0 || counts(c));
-        may_be.then(|| opened_maybe(leg))
+        if known.working() {
+            let blind = self.inner.lock().is_blind(&leg.mode);
+            let exit = under_way(leg, Some(&known), 0, blind);
+            let left = known.unshown(0, read_at, |c| is_exit(c) || is_new(c));
+            return Some(match left.abs() {
+                0 => exit,
+                left => format!("{exit} {}", not_in_the_book(left)),
+            });
+        }
+        Some(if opened == 0 {
+            opened_maybe(leg)
+        } else {
+            not_shown_yet(leg, &known, opened)
+        })
     }
 
     /// `mode`'s trade book, read in good time or not at all.
@@ -547,10 +565,10 @@ impl RiskMonitor {
         let side = |ask: &Ask| if ask.action == "SELL" { 1 } else { -1 };
         let sold = |ask: &&Ask| known.is_some_and(|a| a.takes(side(ask)));
         let Some(ask) = ask.filter(|ask| !sold(ask)) else {
-            return refused(502, format!(
+            return Err(NotClosed::Unread(format!(
                 "The position book could not be read, so nothing was sent for {}: {}. Try again in a moment.",
                 leg.symbol, why
-            ));
+            )));
         };
         let now = self.clock.now();
         let mut inner = self.inner.lock();
@@ -624,31 +642,33 @@ pub(super) fn held(
     pos: LegPosition,
     (blind, read_at): (bool, DateTime<Utc>),
 ) -> Result<i64, NotClosed> {
-    let unshown = || known.map_or(0, |a| a.unshown(0, read_at, |_| true));
-    match pos {
-        LegPosition::Net(n) | LegPosition::AtLeast(n) if n != 0 => Ok(n),
+    let unshown = known.map(|a| (a, a.unshown(0, read_at, |_| true)));
+    let unshown = unshown.filter(|(_, quantity)| *quantity != 0);
+    match (pos, unshown) {
+        (LegPosition::Net(n) | LegPosition::AtLeast(n), _) if n != 0 => Ok(n),
         _ if known.is_some_and(ExitAttempt::working) => {
             refused(409, under_way(leg, known, 0, blind))
         }
-        LegPosition::Net(_) | LegPosition::Missing if unshown() != 0 => {
-            let filled = known.is_some_and(ExitAttempt::ended);
-            refused(409, not_shown_yet(leg, unshown(), filled))
+        (LegPosition::Net(_) | LegPosition::Missing, Some((a, quantity))) => {
+            refused(409, not_shown_yet(leg, a, quantity))
         }
-        LegPosition::Net(_) if known.is_some_and(|a| a.may_have_opened(read_at)) => {
+        (LegPosition::Net(_), _) if known.is_some_and(|a| a.may_have_opened(read_at)) => {
             refused(409, opened_maybe(leg))
         }
-        LegPosition::Net(_) | LegPosition::AtLeast(_) => Err(NotClosed::Flat(nothing_open(leg))),
-        LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
+        (LegPosition::Net(_) | LegPosition::AtLeast(_), _) => {
             Err(NotClosed::Flat(nothing_open(leg)))
         }
-        LegPosition::Missing => Err(NotClosed::Missing(format!(
+        (LegPosition::Missing, _) if known.is_some_and(ExitAttempt::flattened) => {
+            Err(NotClosed::Flat(nothing_open(leg)))
+        }
+        (LegPosition::Missing, _) => Err(NotClosed::Missing(format!(
             "The position book does not show a position in {}, so nothing was sent. Refresh the positions. If you still hold it, close it at the broker. {}",
             leg.symbol, REMOVE_IT_FIRST
         ))),
-        LegPosition::Unreadable => refused(502, format!(
+        (LegPosition::Unreadable, _) => Err(NotClosed::Unread(format!(
             "The broker did not return a readable position for {}, so nothing was sent. Check it at the broker.",
             leg.symbol
-        )),
+        ))),
     }
 }
 
@@ -670,12 +690,26 @@ fn opened_maybe(leg: &ExitLeg) -> String {
     )
 }
 
-/// What a Close is told when the position book shows nothing, and an order of
-/// the page has just opened a position of `unshown`, or, when it is not known
-/// to have `filled`, still may.
-fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
-    let order = if unshown > 0 { "Buy" } else { "Sell" };
-    let (what, next) = if filled {
+/// What is said of `quantity` of a position that the page's orders have added,
+/// and that the position book does not show yet.
+pub(crate) fn not_in_the_book(quantity: i64) -> String {
+    format!(
+        "{quantity} more from your last order is not in the position book yet, so it was not closed. Refresh the positions and close it again in a few seconds."
+    )
+}
+
+/// What a Close is told when the position book shows nothing, and the page's
+/// orders, of `known`, have just opened a position of `unshown`, or, when not
+/// all are known to have ended, still may.
+fn not_shown_yet(leg: &ExitLeg, known: &ExitAttempt, unshown: i64) -> String {
+    let quantity = unshown.abs();
+    let order = if known.is_one_order(unshown) {
+        let side = if unshown > 0 { "Buy" } else { "Sell" };
+        format!("Your {side} of {quantity}")
+    } else {
+        format!("{quantity} from your last orders")
+    };
+    let (what, next) = if known.ended() {
         (
             "has just filled and the position book does not show it yet",
             "Refresh the positions and close it again in a few seconds.",
@@ -687,12 +721,8 @@ fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
         )
     };
     format!(
-        "Your {} of {} in {} {}, so nothing was sent for it. {}",
-        order,
-        unshown.abs(),
-        leg.symbol,
-        what,
-        next
+        "{order} in {} {what}, so nothing was sent for it. {next}",
+        leg.symbol
     )
 }
 

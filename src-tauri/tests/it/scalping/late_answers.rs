@@ -13,6 +13,7 @@ fn came_to(closed: Result<Sent, NotClosed>) -> String {
     match closed {
         Ok(sent) => format!("sent {}", sent.quantity()),
         Err(NotClosed::Flat(why) | NotClosed::Missing(why)) => why,
+        Err(NotClosed::Unread(why)) => format!("502: {why}"),
         Err(NotClosed::Refused(status, why)) => format!("{status}: {why}"),
     }
 }
