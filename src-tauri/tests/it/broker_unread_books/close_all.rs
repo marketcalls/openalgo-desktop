@@ -101,7 +101,7 @@ const CASES: [Case; 6] = [
         day: [Some(75), Some(SHORT)],
         net: [Some(75), Some(75)],
         sent: &[SOLD_CALL],
-        said: &[PUT, "nothing was sent for it", "Samco's app"],
+        said: &[PUT, "nothing was sent"],
     },
     Case {
         day: [Some(75), Some(75)],

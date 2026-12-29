@@ -174,12 +174,24 @@ impl RiskMonitor {
         }
     }
 
-    /// Whether more of the position may be held than the last read of the
-    /// position book says (Samco's two lists): then no exit is known to close
-    /// all of it.
-    pub(super) fn size_uncertain(&self, leg: &ExitLeg) -> bool {
+    /// Whether an exit of `quantity`, decided on the position `held` beside
+    /// the orders `sent_before`, ends all of it, and with it what the
+    /// strategies hold. Not when more may be held than the position book says
+    /// (Samco's two lists), nor when it holds a part back that no order
+    /// explains: that part may still be open.
+    pub(super) fn closes_all(
+        &self,
+        (leg, held): (&ExitLeg, LegPosition),
+        sent_before: Option<&ExitAttempt>,
+        quantity: i64,
+    ) -> bool {
         let now = self.clock.now();
-        self.inner.lock().reads.says(leg, now) == Some(LegPosition::Unreadable)
+        let read = self.inner.lock().reads.says(leg, now);
+        let uncertain =
+            |at: LegPosition| matches!(at, LegPosition::Unreadable | LegPosition::AtLeast(_));
+        let net = held.shown().unwrap_or_default();
+        let left = sent_before.map_or(0, |a| a.unexplained(net, net.abs() - quantity));
+        left == 0 && !uncertain(held) && !read.is_some_and(uncertain)
     }
 }
 

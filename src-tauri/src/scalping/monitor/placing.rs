@@ -130,9 +130,10 @@ impl RiskMonitor {
         );
         let (leg, stop) = self.recorded_as(leg);
         let held = self.last_seen(&leg);
-        // The last read of the position book has to say so too: more may be
-        // held than the orders placed here have made.
-        let shown = self.inner.lock().reads.shown(&leg);
+        // The last read of the position book has to say so too, and not only
+        // of a part: more may be held than the orders placed here have made.
+        let stands = self.inner.lock().reads.stands(&leg);
+        let shown = stands.and_then(LegPosition::exact);
         let mut child = ExitChild {
             order_id: None,
             client_tag: None,

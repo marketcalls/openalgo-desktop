@@ -470,9 +470,9 @@ impl RiskMonitor {
             Due::Flat => return Err(NotClosed::Flat(nothing_open(leg))),
         };
         let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
-        let whole = wanted >= quantity && !self.size_uncertain(leg);
-        let quantity = quantity.min(wanted);
         let sent_before = known.as_ref().filter(|_| !anew);
+        let whole = wanted >= quantity && self.closes_all((leg, pos), sent_before, quantity);
+        let quantity = quantity.min(wanted);
         let in_doubt = may_be_left(leg, sent_before, pos, wanted - quantity);
         let parts = self.close_parts(leg, quantity)?;
         let stop = self.inner.lock().states.get(&leg.key()).map(|l| l.gen);

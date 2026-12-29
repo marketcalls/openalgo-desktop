@@ -482,6 +482,9 @@ impl RiskMonitor {
         sl: &SlState,
         exit: Decided,
     ) -> ExitOutcome {
+        let sent_before = exit.known.as_ref().filter(|_| !exit.anew);
+        let quantity = exit.parts.iter().sum();
+        let whole = self.closes_all((&exit.leg, exit.held), sent_before, quantity);
         let sending = Sending {
             claim,
             leg: &exit.leg,
@@ -490,7 +493,7 @@ impl RiskMonitor {
             held: exit.held,
             known: exit.known,
             anew: exit.anew,
-            whole: !self.size_uncertain(&exit.leg),
+            whole,
         };
         let sent = self.send_exit(&sending, &exit.parts).await;
         if matches!(sent.halt, None | Some(Halt::Overtaken)) && !sent.parts.is_empty() {
