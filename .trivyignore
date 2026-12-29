@@ -2,7 +2,7 @@
 # Every entry says why it is accepted, what would let it be removed, the date
 # it was accepted (and last re-checked) and a review date. The dispositions
 # are recorded in docs/audit/<date>/ (latest:
-# docs/audit/2026-10-22/scanner-triage.md).
+# docs/audit/2026-12-29/scanner-triage.md).
 
 # rustls-webpki 0.102.8 (GHSA-82j2-j2ch-gfr8 HIGH, GHSA-pwjx-qhcg-rvj4 MEDIUM,
 # GHSA-965h-392x-2mh5 LOW, GHSA-xgp8-3hg3-c2mh LOW, CVE-2026-111943 for
@@ -21,3 +21,10 @@ GHSA-pwjx-qhcg-rvj4
 GHSA-965h-392x-2mh5
 GHSA-xgp8-3hg3-c2mh
 CVE-2026-111943
+
+# zbus 4.4.0 (GHSA-pw6x-mf6v-82h4 MEDIUM, RUSTSEC-2026-0724): in Cargo.lock
+# only. keyring 3 names it behind a feature that is off, so no build compiles
+# it (`cargo tree --target all --all-features -e all -i zbus` prints nothing).
+# Same entry as .github/deny.toml. Remove when keyring goes or no longer names
+# it. Accepted 2026-12-29; review by 2027-01-31.
+GHSA-pw6x-mf6v-82h4
