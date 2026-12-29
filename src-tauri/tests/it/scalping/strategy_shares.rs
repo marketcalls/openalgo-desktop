@@ -317,3 +317,25 @@ async fn an_exit_beside_a_buy_not_shown_yet_leaves_as_much_open() {
         p.h.shutdown().await;
     }
 }
+
+/// 65 of 195 were sold by key and the position book shows it, but OpenAlgo has
+/// not seen that fill in the order book: an exit sends 65, as the order may
+/// still sell its own, and 65 stay open. The workflow keeps its share.
+#[tokio::test]
+async fn an_exit_before_a_fill_was_seen_leaves_the_share_open() {
+    for by in EVERYONE.into_iter().filter(|by| !matches!(by, By::Sell)) {
+        let p = holding(195).await;
+        held_by_a_workflow(&p, 195);
+        p.lists(&[OPT], "live");
+        p.order("SELL", 65).await;
+        p.pass(1, &[("MOCK-1", "SELL", 65, "open")]).await;
+        filled(&p, "MOCK-1", "SELL", 65);
+        p.holds(&[(OPT, 130)]);
+        by.closes(&p, "live", 130).await;
+        assert_eq!(p.sold(OPT), 130, "{by:?}");
+        filled(&p, "MOCK-2", "SELL", 65);
+        let both = [("RSI", 195.0), ("Scalping", -130.0)];
+        shares_become(&p, RunMode::Live, &both).await;
+        p.h.shutdown().await;
+    }
+}

@@ -89,7 +89,7 @@ without a message.
   open.** Right after an order, OpenAlgo cannot always tell whether your
   broker's position book shows that order already. It then sends only what is
   certain, so that nothing is sold twice, and says how much more may be open
-  and to press Close again in half a minute.
+  and when to press Close again.
 - **Delta Exchange: a wallet that could not be read is no longer taken for an
   empty one.** Close on a spot balance says that the position could not be
   read, not that there is none. Close All closes the contracts and tells you

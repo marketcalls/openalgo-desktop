@@ -494,15 +494,14 @@ impl ExitAttempt {
     }
 
     /// The page's orders may have opened a position that a book which shows
-    /// none does not have yet. What was held before them is not known, and they
-    /// did not cancel out: nothing is held if the book shows them already, and
-    /// what they filled if it is behind them.
+    /// none does not have yet. What was held before them is not known: one that
+    /// may still fill may have done so already, and those that filled count
+    /// until the book had its time, unless they cancelled out.
     pub(super) fn may_have_opened(&self, now: DateTime<Utc>) -> bool {
-        let entered = |c: &ExitChild| c.by == SentBy::Entry && c.filled > 0;
-        self.net0_unknown
-            && self.children.iter().any(entered)
-            && self.fills(self.children.len()) != 0
-            && !self.had_time(now)
+        let entries = || self.children.iter().filter(|c| c.by == SentBy::Entry);
+        let left = self.fills(self.children.len()) != 0;
+        let filled = entries().any(|c| c.filled > 0) && left && !self.had_time(now);
+        self.net0_unknown && (filled || entries().any(|c| !c.terminal()))
     }
 
     /// The most of a position on `side` (1 long, -1 short) the position book
@@ -550,14 +549,25 @@ impl ExitAttempt {
         limits.map(on_side).min()
     }
 
-    /// How much of what an exit of the position of `net` does not send
-    /// (`held_back`) nobody knows to be closed, or about to be: no open order
-    /// is for it, and no sale the book is behind explains it. Whether the book
-    /// shows a sale already is not known when the position before it is not.
-    pub(super) fn unexplained(&self, net: i64, held_back: i64) -> i64 {
+    /// How much of a position the book shows at `net` stays open beside `closed`
+    /// of it, once every order on its way has filled: at most `held_back`, the
+    /// part nothing is sent for. An open order explains such a part only as far
+    /// as the book cannot have its fill already, and that is known from the
+    /// position before the orders: without it nothing explains the part. What
+    /// the book shows beyond all known orders was bought by somebody else.
+    pub(super) fn may_stay_open(&self, net: i64, closed: i64, held_back: i64) -> i64 {
         let side = net.signum();
-        let sold = self.expected().map_or(0, |_| self.filled_against(side));
-        (held_back - (self.open(side) + sold).abs()).max(0)
+        let coming: i64 = self.children.iter().map(|c| c.signed(c.open_qty())).sum();
+        let others = (net.abs() - self.most(side)).max(0);
+        self.expected().map_or(held_back, |left| {
+            ((left + coming) * side + others - closed).clamp(0, held_back)
+        })
+    }
+
+    /// The position before the orders is known, and with them it explains all
+    /// that the book shows at `net`: only which of them have filled is open.
+    pub(super) fn explains(&self, net: i64) -> bool {
+        !self.net0_unknown && net.abs() <= self.most(net.signum())
     }
 
     /// Orders that may still fill leave nothing of a position on `side` to
@@ -862,13 +872,15 @@ mod tests {
         assert!(!a.agrees_with(Some(LegPosition::AtLeast(150))));
     }
 
-    /// What a Close did not send of a position the book shows, and nothing
-    /// known here explains.
+    /// What a Close did not send of a position the book shows, and what then
+    /// stays open.
     #[test]
     fn what_a_close_held_back_is_explained_by_known_orders_only() {
         let sold = |state, filled| vec![order(SentBy::Entry, -65, filled, state)];
-        let held_back = |a: &ExitAttempt, net: i64| net - a.free(1, Some(net)).unwrap();
-        let left = |a: &ExitAttempt, net| a.unexplained(net, held_back(a, net));
+        let left = |a: &ExitAttempt, net: i64| {
+            let sent = a.free(1, Some(net)).unwrap();
+            a.may_stay_open(net, sent, net - sent)
+        };
         let filled = record(130, sold(Filled, 65));
         assert_eq!(left(&filled, 130), 0, "the book is behind the sale");
         assert_eq!(left(&filled, 65), 0, "it shows the sale");
@@ -879,7 +891,18 @@ mod tests {
             a
         };
         assert_eq!(left(&unknown(record(0, sold(Filled, 65))), 130), 65);
-        assert_eq!(left(&unknown(record(0, sold(Working, 0))), 130), 0);
+        // Not seen to fill yet: the book may show it, and then 65 stay open.
+        assert_eq!(left(&unknown(record(0, sold(Working, 0))), 130), 65);
+        let on_its_way = record(195, sold(Working, 0));
+        assert_eq!(left(&on_its_way, 195), 0, "it sells the rest");
+        assert_eq!(left(&on_its_way, 130), 65, "the book shows it already");
+        // Sold and bought again: the book can be from before both or after.
+        for state in [Working, Filled] {
+            let filled = if state == Filled { 65 } else { 0 };
+            let bought = order(SentBy::Entry, 65, 0, Working);
+            let both = [sold(state, filled), vec![bought]].concat();
+            assert_eq!(left(&record(130, both), 130), 65, "{state:?}");
+        }
     }
 
     /// No position is shown, and what was held before the page's orders is not
@@ -901,6 +924,10 @@ mod tests {
         let sold = |by| order(by, -65, 65, Filled);
         assert!(!unknown(vec![bought(), sold(SentBy::Entry)]).may_have_opened(at(1)));
         assert!(!unknown(vec![sold(SentBy::Close)]).may_have_opened(at(1)));
+        // One that may still fill counts for as long as it is open.
+        let open = order(SentBy::Entry, 65, 0, Working);
+        assert!(unknown(vec![open.clone()]).may_have_opened(at(300)));
+        assert!(!record(0, vec![open]).may_have_opened(at(1)));
         assert!(!record(0, vec![bought()]).may_have_opened(at(1)));
     }
 

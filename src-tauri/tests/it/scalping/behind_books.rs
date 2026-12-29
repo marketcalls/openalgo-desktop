@@ -378,32 +378,36 @@ async fn a_close_before_the_book_shows_the_entry_says_so() {
 }
 
 /// The same when the position book did not answer in time before the Buy: what
-/// was held before it is not known, and a row of 0 may be from before it. Once
-/// the book had its time the row is believed.
+/// was held before it is not known, and a row of 0 may be from before it,
+/// whether or not the fill of the Buy was seen yet. Once the book had its time
+/// the row is believed.
 #[tokio::test]
 async fn a_row_of_zero_right_after_a_buy_is_not_taken_for_closed() {
-    let p = Page::open().await;
-    quote(&p.h, 100.0);
-    p.holds(&[(OPT, 0)]);
-    let slow = p.hold_positions();
-    p.order("BUY", 65).await;
-    slow.release.notify_one();
-    p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
-    let contract = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
-    let answers = [
-        ("F6", p.close_all().await),
-        ("Close", p.close(OPT, 65).await),
-        ("Positions", p.post("/close_position", contract).await),
-    ];
-    for (from, (_, b)) in answers {
-        assert_eq!(b["status"], "error", "{from}: {b}");
-        let may = "may not show your last order yet";
-        assert!(why(&b).contains(may), "{from}: {b}");
+    for seen in [OPEN, DONE] {
+        let p = Page::open().await;
+        quote(&p.h, 100.0);
+        p.holds(&[(OPT, 0)]);
+        let slow = p.hold_positions();
+        p.order("BUY", 65).await;
+        slow.release.notify_one();
+        p.pass(1, &[("MOCK-1", "BUY", 65, seen)]).await;
+        let contract = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
+        let answers = [
+            ("F6", p.close_all().await),
+            ("Close", p.close(OPT, 65).await),
+            ("Positions", p.post("/close_position", contract).await),
+        ];
+        for (from, (_, b)) in answers {
+            assert_eq!(b["status"], "error", "{from}, {seen}: {b}");
+            let may = "may not show your last order yet";
+            assert!(why(&b).contains(may), "{from}, {seen}: {b}");
+        }
+        p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
+        p.h.clock.advance(chrono::Duration::seconds(31));
+        let (_, b) = p.close_all().await;
+        assert_eq!(b["status"], "success", "{seen}: {b}");
+        assert_eq!(p.sold(OPT), -65, "{seen}: nothing was sold");
     }
-    p.h.clock.advance(chrono::Duration::seconds(31));
-    let (_, b) = p.close_all().await;
-    assert_eq!(b["status"], "success", "{b}");
-    assert_eq!(p.sold(OPT), -65, "nothing was sold");
 }
 
 /// Finding 7, with a part shown: 65 of the 130 held are in the book, F6 sells

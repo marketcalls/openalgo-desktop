@@ -4,8 +4,9 @@
 //! and whose position book is behind. That book goes through every position
 //! there was, fill by fill, and at any of them a price, a Close or a read may
 //! come. However they fall: no stop and no Close sells more than is held and
-//! not already being sold, the stop is on the side that is held at the end,
-//! and it closes exactly that.
+//! not already being sold, a Close that is a success leaves nothing of its row
+//! open, the stop is on the side that is held at the end, and it closes exactly
+//! that.
 //!
 //! The same with trouble on top: answers that are lost, spells without an
 //! order book or without a position book, restarts, and stops saved by hand on
@@ -22,7 +23,7 @@
 
 use super::protected_or_told::Watch;
 use super::*;
-use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
+use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder, Sent};
 use openalgo_desktop_lib::scalping::store::SlState;
 use openalgo_desktop_lib::services::order_reconciler::FirstSeen;
 use std::collections::VecDeque;
@@ -242,6 +243,13 @@ fn action(buys: bool) -> &'static str {
     }
 }
 
+/// Whether the answer to a Close is that all of it was sent
+/// (`service/closes.rs`).
+fn is_whole(sent: &Sent) -> bool {
+    let is_sent = sent.halt.is_none() && sent.accepted() == sent.parts.len();
+    is_sent && sent.unshown == 0 && sent.in_doubt.is_none()
+}
+
 impl Broker {
     /// `held` with its stop 5 points away, set a while ago.
     async fn with(m: M, seed: u64, kind: Kind) -> Self {
@@ -408,9 +416,35 @@ impl Broker {
             quantity: row.abs(),
         };
         let closed = self.m.mon.close(&leg, Some(&ask), None).await;
+        let is_whole = closed.as_ref().is_ok_and(is_whole);
         let sent = closed.map_or(0, |s| s.quantity());
-        self.story.push(format!("Close on {row}: {sent}"));
+        let how = if is_whole { ", closed" } else { "" };
+        self.story.push(format!("Close on {row}: {sent}{how}"));
         self.take_exits();
+        if is_whole {
+            self.check_closed(row);
+        }
+    }
+
+    /// The trader was told that a position of `row` is closed: once the orders
+    /// at the broker have filled, no more of it is left than the row was short
+    /// of what is held. That an order has ended with less counts from when
+    /// OpenAlgo has seen it.
+    fn check_closed(&mut self, row: i64) {
+        let held = (self.net * row.signum()).max(0);
+        let record = self.m.mon.exit_attempt("live", OPT, "NFO", "MIS");
+        let unseen = |o: &Working| {
+            let orders = record.iter().flat_map(|a| &a.children);
+            let mut open = orders.filter(|c| c.state == ChildState::Working);
+            open.any(|c| c.order_id.as_deref() == Some(&o.id))
+        };
+        let closing = self.orders.iter().filter(|o| o.buys == (row < 0));
+        let closing = closing.filter(|o| o.status == "open" || unseen(o));
+        let left = held - closing.map(|o| o.quantity - o.filled).sum::<i64>();
+        if left > (held - row.abs()).max(0) {
+            self.wrong
+                .push(format!("said to be closed on {row}, and {left} stay open"));
+        }
     }
 
     fn stop(&self) -> Option<SlState> {

@@ -178,7 +178,7 @@ impl RiskMonitor {
     /// the orders `sent_before`, ends all of it, and with it what the
     /// strategies hold. Not when more may be held than the position book says
     /// (Samco's two lists, or a Buy of the page it does not show yet), nor when
-    /// it holds a part back that no order explains: that may still be open.
+    /// it holds a part back that no order is sure to close.
     pub(super) fn closes_all(
         &self,
         (leg, held): (&ExitLeg, LegPosition),
@@ -192,7 +192,7 @@ impl RiskMonitor {
         let net = held.shown().unwrap_or_default();
         let left = sent_before.map_or(0, |a| {
             let added = a.unshown(net, now, |_| false).abs();
-            added + a.unexplained(net, net.abs() - quantity)
+            added + a.may_stay_open(net, quantity + added, net.abs() - quantity)
         });
         left == 0 && !uncertain(held) && !read.is_some_and(uncertain)
     }

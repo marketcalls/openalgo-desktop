@@ -708,7 +708,7 @@ what every strategy holds of it. A part that was refused, or has no number yet,
 keeps its share. An exit after which a part may still be open is a trade of the
 terminal's own and ends no share (`RiskMonitor::closes_all`): the position is
 certain only up to a part (Samco's two lists), a part was held back that no order
-explains, or the book does not show a Buy of the page yet. An order without an answer is told once the order reconciler
+is sure to close, or the book does not show a Buy of the page yet. An order without an answer is told once the order reconciler
 finds it in the order book, with what it filled.
 
 The stop's side of it is safe afterwards: a position that turned the other way
