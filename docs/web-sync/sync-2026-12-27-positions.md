@@ -84,6 +84,13 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
   not be read back, sends nothing and cannot be closed there, and the question
   has to say so. The web closes at once. That
   a run itself takes such a close into account is planned for 1.0.17.
+- **A Live leg is kept under the product of the broker's books.** The web keys it
+  by the product of the order. At Nubra, which shows a carried derivative as CNC,
+  and at Motilal Oswal, which shows every F&O position as NRML, that is in no row
+  of the position book: Positions says Manual and a close does not end the leg.
+  A leg that an older version kept under MIS is brought to the right one with the
+  next order or close of its contract on the same day. One of an earlier day
+  reads 0, because nothing says which broker had it.
 - **What filled of an order counts, whatever its status.** The book here takes the
   filled quantity of a cancelled, rejected or open order, at the average price
   the broker names, never at the limit price. The mark per order keeps the same
