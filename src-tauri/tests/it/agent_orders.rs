@@ -1383,6 +1383,51 @@ async fn a_stop_that_fires_during_the_agents_close_sells_nothing_more() {
     h.shutdown().await;
 }
 
+/// The same in the sandbox: the stop's exit has filled or waits for a price,
+/// or the Agent's close waits for one when the stop is hit. The position ends
+/// at nothing and is not turned round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_the_sandbox_the_agents_close_and_a_stop_sell_it_once() {
+    use openalgo_desktop_lib::sandbox::Tick;
+    for (stop_first, waits) in [(true, false), (true, true), (false, true)] {
+        let case = format!("stop first {stop_first}, waits {waits}");
+        let h = H::new().await;
+        trading(&h);
+        h.analyze(true);
+        let mut entry = h.with_key(buy("SBIN"));
+        entry["pricetype"] = json!("MARKET");
+        let (s, v) = h.post("/api/v1/placeorder", entry).await;
+        assert_eq!(s.as_u16(), 200, "{}", v);
+        a_stop_waits(&h, "analyze").await;
+        if waits {
+            h.mock.quotes.lock().remove("NSE:SBIN");
+        }
+        let monitor = &h.ctx.scalping.monitor;
+        let run = run(&h, "close");
+        let out = if stop_first {
+            monitor.process_tick("SBIN", "NSE", 94.0).await;
+            monitor.wait_idle().await;
+            call(&run, "close_position", close_sbin()).await
+        } else {
+            let out = call(&run, "close_position", close_sbin()).await;
+            assert_eq!(out["ok"], true, "{case}: {out}");
+            h.clock.advance(chrono::Duration::seconds(1));
+            monitor.process_tick("SBIN", "NSE", 94.0).await;
+            monitor.wait_idle().await;
+            out
+        };
+        let tick = Tick::new("SBIN", "NSE", "94".parse().unwrap());
+        h.ctx.sandbox.on_tick(tick).await.unwrap();
+        let book = h.ctx.sandbox.positionbook().await.unwrap();
+        let book = serde_json::to_value(book).unwrap();
+        let rows = book["data"].as_array().unwrap().iter();
+        let net: i64 = rows.filter_map(|r| r["quantity"].as_i64()).sum();
+        assert_eq!(net, 0, "{case}: {out}");
+        assert_eq!(placed(&h), 0, "nothing went to the broker");
+        h.shutdown().await;
+    }
+}
+
 /// In Semi-Auto the close waits in the Action Center and is still a close
 /// when the trader approves it there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

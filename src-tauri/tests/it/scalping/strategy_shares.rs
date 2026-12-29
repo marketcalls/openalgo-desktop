@@ -6,9 +6,10 @@
 
 use super::closes::Page;
 use super::every_way_out::{long_in_the_sandbox, sandbox_net, Way};
+use super::server_stop::holding;
 use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
-use openalgo_desktop_lib::strategy::book::{BookFill, BookOrder as Order};
+use openalgo_desktop_lib::strategy::book::{BookFill, BookOrder as Order, StrategyBook};
 
 /// Who closes the position in a test.
 #[derive(Clone, Copy, Debug)]
@@ -32,15 +33,25 @@ const EVERYONE: [By; 7] = [
 ];
 
 impl By {
-    async fn acts(self, p: &Page, shown: &str) {
-        let (s, b) = match self {
-            By::Stop => return p.price(94.0).await,
-            By::Close => p.close(OPT, 65).await,
+    /// Closes it, a Close by the row's `quantity`. What the trader is
+    /// answered; none for the stop, which nobody pressed.
+    async fn closes(self, p: &Page, shown: &str, quantity: i64) -> Option<(StatusCode, Value)> {
+        Some(match self {
+            By::Stop => {
+                p.price(94.0).await;
+                return None;
+            }
+            By::Close => p.close(OPT, quantity).await,
             By::CloseAll => p.close_all().await,
             By::Sell => p.post("/scalping/api/order", order("SELL")).await,
             By::Outside(way) => way.press(p, shown).await,
-        };
-        assert_eq!(s, StatusCode::OK, "{self:?}: {b}");
+        })
+    }
+
+    async fn acts(self, p: &Page, shown: &str) {
+        if let Some((s, b)) = self.closes(p, shown, 65).await {
+            assert_eq!(s, StatusCode::OK, "{self:?}: {b}");
+        }
     }
 }
 
@@ -50,30 +61,35 @@ fn order(action: &str) -> Value {
 }
 
 /// The strategies' shares of the mode's position, by the strategy book.
-fn shares(p: &Page, mode: RunMode) -> Vec<(String, f64)> {
-    let (legs, _) = p.h.ctx.strategy.book.counted_legs(mode, None).unwrap();
+fn shares(book: &StrategyBook, mode: RunMode) -> Vec<(String, f64)> {
+    let (legs, _) = book.counted_legs(mode, None).unwrap();
     let held = legs.into_iter().filter(|leg| leg.quantity != 0.0);
     held.map(|leg| (leg.strategy, leg.quantity)).collect()
 }
 
 /// The shares once the book has heard whose every order is, and its fill.
-async fn shares_become(p: &Page, mode: RunMode, wanted: &[(&str, f64)]) {
+pub(crate) async fn shares_in(book: &StrategyBook, mode: RunMode, wanted: &[(&str, f64)]) {
     let own = |s: &[(&str, f64)]| -> Vec<(String, f64)> {
         s.iter().map(|(n, q)| (n.to_string(), *q)).collect()
     };
     let wanted = own(wanted);
-    let done = || {
-        let unheard = p.h.ctx.strategy.book.pending_fill_count().unwrap();
-        unheard == 0 && shares(p, mode) == wanted
-    };
-    wait_for(done).await;
-    let unheard = p.h.ctx.strategy.book.pending_fill_count().unwrap();
-    assert_eq!(shares(p, mode), wanted);
+    let done = || book.pending_fill_count().unwrap() == 0 && shares(book, mode) == wanted;
+    within(Duration::from_secs(5), done).await;
+    assert_eq!(shares(book, mode), wanted);
+    let unheard = book.pending_fill_count().unwrap();
     assert_eq!(unheard, 0, "a fill nobody claims");
+}
+
+async fn shares_become(p: &Page, mode: RunMode, wanted: &[(&str, f64)]) {
+    shares_in(&p.h.ctx.strategy.book, mode, wanted).await;
 }
 
 /// The broker reports what a Live order has filled.
 fn filled(p: &Page, orderid: &str, action: &str, quantity: i64) {
+    reports(&p.h.ctx.strategy.book, orderid, action, quantity);
+}
+
+pub(crate) fn reports(book: &StrategyBook, orderid: &str, action: &str, quantity: i64) {
     let fill = BookFill {
         orderid,
         mode: RunMode::Live,
@@ -82,23 +98,29 @@ fn filled(p: &Page, orderid: &str, action: &str, quantity: i64) {
         action,
         completes_order: true,
     };
-    p.h.ctx.strategy.book.apply_fill(&fill).unwrap();
+    book.apply_fill(&fill).unwrap();
 }
 
-/// A workflow called RSI holds `quantity`, and so does the account.
-fn held_by_a_workflow(p: &Page, quantity: i64) {
-    p.holds(&[(OPT, quantity)]);
+/// A workflow called RSI bought `quantity` of the option (its symbol and
+/// product), Live.
+pub(crate) fn a_workflow_bought(book: &StrategyBook, option: (&str, &str), quantity: i64) {
     let order = Order {
         orderid: "W1",
         mode: RunMode::Live,
         user_id: "trader",
         strategy: "RSI",
-        symbol: OPT,
+        symbol: option.0,
         exchange: "NFO",
-        product: "MIS",
+        product: option.1,
     };
-    p.h.ctx.strategy.book.record_order(&order).unwrap();
-    filled(p, "W1", "BUY", quantity);
+    book.record_order(&order).unwrap();
+    reports(book, "W1", "BUY", quantity);
+}
+
+/// A workflow called RSI holds `quantity`, and so does the account.
+fn held_by_a_workflow(p: &Page, quantity: i64) {
+    p.holds(&[(OPT, quantity)]);
+    a_workflow_bought(&p.h.ctx.strategy.book, (OPT, "MIS"), quantity);
 }
 
 /// Live: whoever of the terminal, or beside it, closes the position ends the
@@ -233,5 +255,45 @@ async fn an_order_found_later_is_booked_once() {
             shares_become(&p, RunMode::Live, &after).await;
             p.h.shutdown().await;
         }
+    }
+}
+
+/// What was held before the Sell key's order is not known, so an exit right
+/// after it sends less than the position book shows, and no order explains the
+/// rest: 65 may still be open, which the trader is told. The workflow keeps
+/// its share until an exit closes all of it.
+#[tokio::test]
+async fn an_exit_that_holds_a_part_back_leaves_the_share_open() {
+    for by in EVERYONE.into_iter().filter(|by| !matches!(by, By::Sell)) {
+        let p = holding(195).await;
+        held_by_a_workflow(&p, 195);
+        p.lists(&[OPT], "live");
+        let slow = p.hold_positions();
+        p.order("SELL", 65).await;
+        slow.release.notify_one();
+        let sold = |id| (id, "SELL", 65, "complete");
+        filled(&p, "MOCK-1", "SELL", 65);
+        p.holds(&[(OPT, 130)]);
+        p.pass(4, &[sold("MOCK-1")]).await;
+
+        if let Some((s, b)) = by.closes(&p, "live", 130).await {
+            assert!(!s.is_success() || b["status"] == "error", "{by:?}: {b}");
+            let said = b["message"].as_str().unwrap_or_default();
+            assert!(said.contains("65 was sent"), "{by:?}: {b}");
+            assert!(said.contains("65 more may still be open"), "{by:?}: {b}");
+        }
+        assert_eq!(p.sold(OPT), 130, "{by:?}");
+        filled(&p, "MOCK-2", "SELL", 65);
+        let both = [("RSI", 195.0), ("Scalping", -130.0)];
+        shares_become(&p, RunMode::Live, &both).await;
+
+        p.holds(&[(OPT, 65)]);
+        p.pass(1, &[sold("MOCK-1"), sold("MOCK-2")]).await;
+        p.h.clock.advance(chrono::Duration::seconds(31));
+        by.closes(&p, "live", 65).await;
+        assert_eq!(p.sold(OPT), 195, "{by:?}");
+        filled(&p, "MOCK-3", "SELL", 65);
+        shares_become(&p, RunMode::Live, &[]).await;
+        p.h.shutdown().await;
     }
 }

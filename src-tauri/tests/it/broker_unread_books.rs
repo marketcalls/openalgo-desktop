@@ -16,13 +16,14 @@ use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
-use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
+use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::types::AuthToken;
 use openalgo_desktop_lib::brokers::Broker;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod close_all;
 mod samco_record;
 
 const INDIAN: &[&str] = &["NSE", "BSE", "NFO", "BFO", "MCX"];
@@ -342,6 +343,27 @@ fn option_row(product: &str, side: &str, quantity: u32) -> String {
     .to_string()
 }
 
+/// The option (`CE`), or the put beside it, in the contract list.
+fn option(kind: &str) -> SymToken {
+    let mut row = sbin();
+    row.symbol = format!("NIFTY28OCT2624600{kind}");
+    row.brsymbol = format!("NIFTY26OCT24600{kind}");
+    row.name = "NIFTY".into();
+    row.exchange = "NFO".into();
+    row.brexchange = "NFO".into();
+    row.token = if kind == "CE" {
+        "41015_NFO"
+    } else {
+        "41016_NFO"
+    }
+    .into();
+    row.expiry = "28-OCT-26".into();
+    row.strike = 24600.0;
+    row.lot_size = 75;
+    row.instrument_type = kind.into();
+    row
+}
+
 /// The app at Samco with the option on the scalping list since an earlier
 /// day: today's book is empty, no order was placed today, and `carried` is
 /// the answer for the positions carried over.
@@ -353,18 +375,7 @@ async fn samco_app(carried: (u16, &str)) -> App {
         "/order/placeOrder",
     )
     .await;
-    let mut call = sbin();
-    call.symbol = CALL.into();
-    call.brsymbol = "NIFTY26OCT24600CE".into();
-    call.name = "NIFTY".into();
-    call.exchange = "NFO".into();
-    call.brexchange = "NFO".into();
-    call.token = "41015_NFO".into();
-    call.expiry = "28-OCT-26".into();
-    call.strike = 24600.0;
-    call.lot_size = 75;
-    call.instrument_type = "CE".into();
-    app.ctx.load_symbol_cache(vec![sbin(), call]);
+    app.ctx.load_symbol_cache(vec![sbin(), option("CE")]);
     let f = &app.fake;
     f.route(DAY, 200, r#"{"status":"Success","positionDetails":[]}"#);
     f.route(NET, carried.0, carried.1);

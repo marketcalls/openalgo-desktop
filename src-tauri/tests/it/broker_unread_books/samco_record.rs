@@ -6,8 +6,10 @@
 //! before the order and after it.
 
 use super::*;
+use crate::scalping::strategy_shares::{a_workflow_bought, reports, shares_in};
 use openalgo_desktop_lib::events::{Event, Lane, StopNotice, Subscriber, Topic};
 use openalgo_desktop_lib::scalping::store::SlUpsert;
+use openalgo_desktop_lib::strategy::RunMode;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -424,5 +426,47 @@ async fn a_stop_at_samco_says_once_that_more_may_be_open() {
     assert_eq!(app.orders(), sent("SELL", 75));
     let said = [CALL, "75 was sent", "may still be open", "Samco's app"];
     assert_eq!(told.count(&app, &said).await, 1);
+    app.shutdown().await;
+}
+
+/// A workflow holds 150 of which 75 are certain. Whoever sends an exit of the
+/// 75, more may be open: it is a trade of the terminal's own, and the workflow
+/// keeps its share.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_exit_of_what_is_certain_at_samco_leaves_the_share_open() {
+    for way in ["F6", "the row", "the Positions page", "the stop"] {
+        let app = holding(75, 150).await;
+        let book = app.ctx.strategy.book.clone();
+        a_workflow_bought(&book, (CALL, "NRML"), 150);
+        app.protects("BUY", 150, 95.0).await;
+        if way == "the stop" {
+            app.price(90.0).await;
+        } else {
+            app.closes_by(way, 75).await;
+        }
+        assert_eq!(app.orders(), sent("SELL", 75), "{way}");
+        reports(&book, "261003000000201", "SELL", 75);
+        let both = [("RSI", 150.0), ("Scalping", -75.0)];
+        shares_in(&book, RunMode::Live, &both).await;
+        app.shutdown().await;
+    }
+}
+
+/// 150 held, 75 sold with the Sell key, and 75 bought again in Samco's app,
+/// which only one of its lists shows. The Sell key for 75 is not the end of the
+/// position, though the orders placed here left just that much.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sell_at_samco_ends_no_share_while_more_may_be_held() {
+    const FIRST: (&str, &str, u32) = ("261003000000201", "SELL", 75);
+    let app = holding(150, 150).await;
+    let book = app.ctx.strategy.book.clone();
+    a_workflow_bought(&book, (CALL, "NRML"), 150);
+    app.presses("SELL", 75, FIRST.0).await;
+    reports(&book, FIRST.0, "SELL", 75);
+    app.after(1, (150, 75), &[FIRST]).await;
+    app.presses("SELL", 75, "261003000000202").await;
+    reports(&book, "261003000000202", "SELL", 75);
+    let both = [("RSI", 150.0), ("Scalping", -150.0)];
+    shares_in(&book, RunMode::Live, &both).await;
     app.shutdown().await;
 }

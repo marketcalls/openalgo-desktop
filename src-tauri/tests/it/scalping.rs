@@ -56,7 +56,7 @@ mod read_ahead;
 mod same_size;
 mod sequences;
 mod server_stop;
-mod strategy_shares;
+pub(crate) mod strategy_shares;
 mod three_orders;
 mod told;
 mod trade_rows;

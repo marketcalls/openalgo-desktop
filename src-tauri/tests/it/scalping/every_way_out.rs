@@ -121,13 +121,49 @@ async fn close_all_beside_a_stop_says_what_is_still_open() {
         let (s, b) = way.press(&p, "live").await;
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
         let message = b["message"].as_str().unwrap();
-        let named = [
-            OPT,
-            PUT,
-            "No margin",
-            "2 position(s) could not be squared off",
-        ];
+        let named = [OPT, PUT, "No margin", "could not be squared off"];
         assert!(named.iter().all(|n| message.contains(n)), "{b}");
+        p.h.shutdown().await;
+    }
+}
+
+/// The broker did not return some exchanges: Close All closes the rest, names
+/// those exchanges once, and is no success.
+#[tokio::test]
+async fn close_all_beside_a_stop_names_the_exchanges_that_were_not_read() {
+    for way in [Way::All, Way::Api] {
+        let p = Page::open().await;
+        p.holds(&[(OPT, 65), (PUT, 65)]);
+        *p.h.mock.unread_positions.lock() = &["BFO", "MCX"];
+        p.save_stop("live").await;
+        let (s, b) = way.press(&p, "live").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
+        assert_eq!((p.sold(OPT), p.sold(PUT)), (65, 65), "{b}");
+        let message = b["message"].as_str().unwrap();
+        for part in ["BFO", "MCX", "did not return"] {
+            assert_eq!(message.matches(part).count(), 1, "{part}: {b}");
+        }
+        assert!(!message.contains("are still open"), "{b}");
+        p.h.shutdown().await;
+    }
+}
+
+/// The stop's exit has filled and the position book is behind it: Close All
+/// says that, and not that the position is still open.
+#[tokio::test]
+async fn close_all_after_a_filled_stop_does_not_call_the_position_open() {
+    for way in [Way::All, Way::Api] {
+        let p = Page::open().await;
+        p.holds(&[(OPT, 65)]);
+        p.save_stop("live").await;
+        p.price(94.0).await;
+        p.order_book(&[("MOCK-1", "SELL", 65, "complete")]);
+        p.h.ctx.reconciler.pass().await;
+        let (_, b) = way.press(&p, "live").await;
+        assert_eq!(p.sold(OPT), 65, "{b}");
+        let message = b["message"].as_str().unwrap();
+        assert!(message.contains("has filled"), "{b}");
+        assert!(!message.contains("still open"), "{b}");
         p.h.shutdown().await;
     }
 }
