@@ -338,30 +338,35 @@ async fn close_all_names_a_buy_that_the_position_book_does_not_show() {
     }
 }
 
-/// `bought` by key is held, and 65 of it are sold, by `how`; the position book
-/// shows nothing of it, and a put.
-async fn sold_65_and_not_shown(bought: i64, how: &str, seen: &str) -> Page {
+/// `bought` by key and held, and 65 of it sold, by `how`; the position book
+/// shows nothing of it any more, and a put. The Buy has filled, which OpenAlgo
+/// sees before the sale or after it, and with it what became of the sale.
+async fn sold_65_and_not_shown(bought: i64, how: &str, sale: &str) -> Page {
     let p = Page::open().await;
     p.holds(&[]);
     let (s, b) = p.sends("BUY", bought, Value::Null).await;
     assert_eq!(s, StatusCode::OK, "{b}");
     let bought = ("MOCK-1", "BUY", bought, "complete");
-    p.pass(1, &[bought]).await;
+    if how == "a Close after its fill was seen" {
+        p.pass(1, &[bought]).await;
+    }
     p.holds(&[(OPT, bought.2)]);
     let (s, b) = match how {
-        "Close" => p.close(OPT, 65).await,
-        _ => p.sends("SELL", 65, Value::Null).await,
+        "the Sell key" => p.sends("SELL", 65, Value::Null).await,
+        _ => p.close(OPT, 65).await,
     };
     assert_eq!(s, StatusCode::OK, "{b}");
     p.holds(&[(PUT, 65)]);
-    p.pass(1, &[bought, ("MOCK-2", "SELL", 65, seen)]).await;
+    p.pass(1, &[bought, ("MOCK-2", "SELL", 65, sale)]).await;
     p
 }
 
-/// A Buy of the scalping page has filled and an exit of 65 is at the broker,
+/// A Buy of the scalping page has filled and a Close of 65 is at the broker,
 /// when the position book shows nothing of either. Close All says that the
 /// exit is on its way, and what it leaves open; once that has filled, only
-/// what is left. It never calls the 65 the size of a Buy of 130.
+/// what is left. It never calls the 65 the size of a Buy of 130. When the Buy
+/// was seen to fill before the Close, the position book was too: one that
+/// shows nothing after that has the Close as well.
 #[tokio::test]
 async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
     let on_its_way = "is already placed and not filled yet";
@@ -369,15 +374,16 @@ async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
     let filled = "65 from your last orders in NIFTY06OCT2622000CE has just filled";
     let open = "65 from your last orders in NIFTY06OCT2622000CE may not have filled yet";
     let mut wrong = Vec::new();
-    for (bought, how, seen, said) in [
-        (65, "Close", "open", &[on_its_way][..]),
-        (65, "Close", "complete", &[][..]),
-        (130, "Close", "open", &[on_its_way, rest][..]),
-        (130, "Close", "complete", &[filled][..]),
+    for (bought, how, sale, said) in [
+        (65, "a Close", "open", &[on_its_way][..]),
+        (65, "a Close", "complete", &[][..]),
+        (65, "a Close after its fill was seen", "open", &[][..]),
+        (130, "a Close", "open", &[on_its_way, rest][..]),
+        (130, "a Close", "complete", &[filled][..]),
         (130, "the Sell key", "open", &[open][..]),
         (130, "the Sell key", "complete", &[filled][..]),
     ] {
-        let p = sold_65_and_not_shown(bought, how, seen).await;
+        let p = sold_65_and_not_shown(bought, how, sale).await;
         let (_, b) = Way::All.press(&p, "live").await;
         let done = if said.is_empty() { "success" } else { "error" };
         let message = b["message"].as_str().unwrap();
@@ -386,7 +392,7 @@ async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
             && !message.contains("Your Buy of 65")
             && (p.sold(OPT), p.sold(PUT)) == (65 - bought, 65);
         if !right {
-            wrong.push(format!("{how} of 65 of {bought}, {seen}: {b}"));
+            wrong.push(format!("{how} of 65 of {bought}, {sale}: {b}"));
         }
         p.h.shutdown().await;
     }
