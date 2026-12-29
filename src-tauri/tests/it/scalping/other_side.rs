@@ -163,64 +163,65 @@ async fn a_close_is_not_promised_while_nobody_knows_what_is_held() {
     }
 }
 
-/// In the sandbox the first exit was cancelled without a fill, and the answer
-/// to the next one is lost. Asked to wait for the next message, the trader gets
-/// one when that order turns out not to be there: it was none before, as the
-/// first one had a number.
-#[tokio::test]
-async fn an_exit_that_was_not_placed_is_told_after_one_that_was_cancelled() {
+/// An exit in two parts in the sandbox: the first is accepted, the answer to
+/// the second is lost.
+async fn in_two_parts() -> (M, i64) {
+    let f = freeze_chunk();
     let m = monitor();
+    *m.gw.net.lock() = f + 65;
     m.gw.script.lock().extend([None, Some(UNCERTAIN)]);
     m.store.upsert_sl(&leg("analyze")).unwrap();
     m.mon.sync().await;
-    let read = async || {
-        let rows = vec![order_row("X1", "SELL", 65, "cancelled")];
-        let read = book(rows, m.clock.now());
-        m.mon.reconcile_book(RunMode::Sandbox, &read).await;
-    };
-    m.price_after(0, 94.0).await;
-    m.clock.advance(chrono::Duration::seconds(5));
-    read().await;
-    m.price_after(5, 94.0).await;
-    assert_eq!(m.sent(), [-65, -65]);
-    for _ in 0..8 {
-        m.clock.advance(chrono::Duration::seconds(5));
-        read().await;
-    }
-    let waits = m.heard(0, &[OPT, "no answer from the sandbox", "Wait for the next"]);
-    assert_eq!(waits, 1, "{:?}", m.alerts.lock());
-    let over = m.over.lock().clone();
-    let told = over.iter().filter(|t| t.contains("was not placed")).count();
-    assert_eq!(told, 1, "{over:?}");
+    (m, f)
 }
 
-/// The same of a Close: the price reached the stop before the ten seconds were
-/// over, so the trader was told of the Close by the stop.
-#[tokio::test]
-async fn a_close_that_was_not_placed_is_told_after_an_exit_that_was_cancelled() {
-    let m = monitor();
-    m.gw.script.lock().extend([None, Some(UNCERTAIN)]);
-    m.store.upsert_sl(&leg("analyze")).unwrap();
-    m.mon.sync().await;
+/// The first part is cancelled without a fill, and the second is not in the
+/// order book. The trader, asked to wait for the next message, gets one.
+async fn the_second_part_was_not_placed(m: &M, f: i64) {
     let read = async || {
-        let rows = vec![order_row("X1", "SELL", 65, "cancelled")];
+        m.clock.advance(chrono::Duration::seconds(5));
+        let rows = vec![order_row("X1", "SELL", f, "cancelled")];
         let read = book(rows, m.clock.now());
         m.mon.reconcile_book(RunMode::Sandbox, &read).await;
     };
-    m.price_after(0, 94.0).await;
-    m.clock.advance(chrono::Duration::seconds(5));
     read().await;
-    let row = m.mon.exit_leg("analyze", OPT, "NFO", "MIS");
-    let _ = m.mon.close(&row, None, None).await;
-    assert_eq!(m.sent(), [-65, -65]);
-    m.price_after(5, 94.0).await;
-    let waits = m.heard(0, &[OPT, "the stop was reached", "your Close of 65"]);
-    assert_eq!(waits, 1, "{:?}", m.alerts.lock());
-    for _ in 0..8 {
-        m.clock.advance(chrono::Duration::seconds(5));
+    read().await;
+    let record = m.mon.exit_attempt("analyze", OPT, "NFO", "MIS").unwrap();
+    let numbers: Vec<_> = record.children.iter().map(|c| c.order_id.clone()).collect();
+    assert_eq!(numbers, [Some("X1".into()), None], "in one record");
+    assert_eq!(record.filled(), 0);
+    let over = || m.over.lock().clone();
+    assert!(over().is_empty(), "too early: {:?}", over());
+    for _ in 0..6 {
         read().await;
     }
-    let over = m.over.lock().clone();
-    let told = over.iter().filter(|t| t.contains("was not placed")).count();
-    assert_eq!(told, 1, "{over:?}");
+    let told = over();
+    let said = told.iter().filter(|t| t.contains("was not placed")).count();
+    assert_eq!(said, 1, "{told:?}");
+}
+
+/// Told that a part of an exit has no answer, the trader hears that it was not
+/// placed: nothing was said of it, as the other part had a number.
+#[tokio::test]
+async fn a_part_of_an_exit_that_was_not_placed_is_told() {
+    let (m, f) = in_two_parts().await;
+    m.price_after(0, 94.0).await;
+    assert_eq!(m.sent(), [-f, -65]);
+    the_second_part_was_not_placed(&m, f).await;
+    let waits = m.heard(0, &[OPT, "no answer from the sandbox", "Wait for the next"]);
+    assert_eq!(waits, 1, "{:?}", m.alerts.lock());
+}
+
+/// The same of a Close, of which the trader was told when the price reached the
+/// stop.
+#[tokio::test]
+async fn a_part_of_a_close_that_was_not_placed_is_told() {
+    let (m, f) = in_two_parts().await;
+    let row = m.mon.exit_leg("analyze", OPT, "NFO", "MIS");
+    let _ = m.mon.close(&row, None, None).await;
+    m.price_after(2, 94.0).await;
+    assert_eq!(m.sent(), [-f, -65], "the stop sends nothing beside it");
+    let waits = m.heard(0, &[OPT, "the stop was reached", "your Close of 65"]);
+    assert_eq!(waits, 1, "{:?}", m.alerts.lock());
+    the_second_part_was_not_placed(&m, f).await;
 }
