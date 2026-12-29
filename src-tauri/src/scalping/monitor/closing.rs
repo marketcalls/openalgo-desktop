@@ -16,7 +16,6 @@ use super::{
     Due, ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
     POSITION_REREADS, POSITION_REREAD_MS,
 };
-use crate::brokers::common::mapping::position_product;
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{
     mode_word, repeat_refusal, way_out, ORDERS_UNREAD, REMOVE_IT_FIRST,
@@ -276,8 +275,8 @@ impl RiskMonitor {
     }
 
     /// The leg an exit from the page is for, by the one word for its product:
-    /// a page may name it as the broker does. A Live one goes through the
-    /// session signed in now.
+    /// a page may name it as the broker does, or as the order was sent. A Live
+    /// one goes through the session signed in now.
     pub fn exit_leg(&self, mode: &str, symbol: &str, exchange: &str, product: &str) -> ExitLeg {
         let live = mode == MODE_LIVE;
         let owner = live.then(|| LiveOwner::active(self.gateway.as_ref()));
@@ -285,7 +284,7 @@ impl RiskMonitor {
         ExitLeg {
             symbol: symbol.to_string(),
             exchange: exchange.to_string(),
-            product: position_product(exchange, product).to_string(),
+            product: self.leg_product(mode, exchange, product),
             mode: mode.to_string(),
             owner,
         }

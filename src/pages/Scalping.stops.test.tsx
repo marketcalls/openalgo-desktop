@@ -322,6 +322,48 @@ describe('A carried position that the broker shows as CNC', () => {
   })
 })
 
+// Motilal Oswal has one product for F&O: MIS and NRML are both carried, and the
+// position is shown as NRML.
+describe('A broker without MIS on F&O', () => {
+  const nrmlOnly = () =>
+    scalping.getTracked.mockImplementation(async () => ({
+      ...ok([{ symbol: CE, exchange: 'NFO', product: 'NRML' }]),
+      mode: stored,
+      ...(stored === 'live' && { nrml_only: ['NFO', 'BFO', 'MCX', 'CDS'] }),
+    }))
+  const products = async () => {
+    await userEvent.click(screen.getByRole('combobox', { name: 'Product Type' }))
+    const options = await screen.findAllByRole('option')
+    return options.map((option) => option.textContent)
+  }
+
+  it('is offered NRML only', async () => {
+    nrmlOnly()
+    await openPage([held(75)])
+    await screen.findByRole('button', { name: 'Close' })
+    expect(await products()).toEqual(['NRML'])
+  })
+
+  it('gets NRML in Live although MIS was chosen in Analyzer', async () => {
+    nrmlOnly()
+    bothIn('analyzer')
+    await openPage()
+    expect(await products()).toEqual(['MIS', 'NRML'])
+    await userEvent.click(screen.getByRole('option', { name: 'MIS' }))
+    expect(screen.getByRole('combobox', { name: 'Product Type' })).toHaveTextContent('MIS')
+    stored = 'live'
+    nowHeld(held(75))
+    await pageHears('live')
+    await screen.findByRole('button', { name: 'Close' })
+    expect(screen.getByRole('combobox', { name: 'Product Type' })).toHaveTextContent('NRML')
+    // A mode that was switched elsewhere turned it off.
+    await userEvent.click(screen.getByRole('switch', { name: 'One-Click' }))
+    fireEvent.click(screen.getByRole('button', { name: /Buy Call/ }))
+    await waitFor(() => expect(scalping.placeOrder).toHaveBeenCalledTimes(1))
+    expect(scalping.placeOrder.mock.calls[0][0]).toMatchObject({ product: 'NRML', mode: 'live' })
+  })
+})
+
 describe('The mode a request is for', () => {
   const LIVE_NOW =
     'OpenAlgo is in Live mode now, and this page still showed Analyzer. Nothing was sent. Check the page and try again.'

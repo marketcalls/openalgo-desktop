@@ -650,6 +650,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-61 | `src-tauri/src/scalping/monitor/rest.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-62 | `src-tauri/src/scalping/monitor/idle.rs`, `src/lib/scalpingRows.ts` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-63 | `src-tauri/src/brokers/common/mapping.rs`, `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-64 | `src-tauri/src/scalping/monitor/one_product.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-70 | `src-tauri/src/services/order_service/close_all.rs`, `src-tauri/src/services/order_service/smart.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
 | FR-SCL-71 | `src-tauri/src/scalping/monitor/shares.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 

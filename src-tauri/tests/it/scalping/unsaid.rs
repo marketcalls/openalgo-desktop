@@ -25,7 +25,7 @@ const AGAIN: [&str; 3] = [NO_ORDERS_READ, "Nothing was changed", "Try again"];
 /// Every contract gets a number of its own, as at the brokers, and SBIN on
 /// NSE the one that the test contract has on NFO: a number names a contract
 /// only with its exchange.
-fn numbers(d: &Desk) {
+pub(super) fn numbers(d: &Desk) {
     let mut rows = master();
     for (n, row) in rows.iter_mut().enumerate() {
         row.token = (70_001 + n).to_string();

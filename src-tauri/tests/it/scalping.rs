@@ -49,6 +49,7 @@ mod leftover;
 mod no_prices;
 mod old_stops;
 mod one_answer;
+mod one_product;
 mod only_a_target;
 mod other_side;
 mod proof;

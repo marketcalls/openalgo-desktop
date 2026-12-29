@@ -125,7 +125,7 @@ async fn the_positions_of_a_strategy_have_the_webs_fields_only() {
     };
     not_known["quantity"] = Value::Null;
     t.gw.position_rows.lock().push(not_known);
-    *t.gw.unread.lock() = vec!["NFO"];
+    *t.gw.position_notes.lock() = vec![("unread", json!(["NFO"]))];
     let book = t.m.strategy_positions(sid, Some(live)).await.unwrap();
     let fields: Vec<&String> = book.as_object().unwrap().keys().collect();
     assert_eq!(fields, ["data", "status", "total_pnl"], "{book}");
@@ -176,4 +176,20 @@ async fn a_carried_position_is_the_strategys_under_the_brokers_word() {
     );
     assert_eq!(rows[0]["run_id"], json!(live));
     assert_eq!(book["total_pnl"], json!(40.0), "{book}");
+}
+
+/// What the app's own checks read beside the position book, the exchanges of
+/// unknown contracts and of positions that were not returned, is not part of
+/// the strategy's positions.
+#[tokio::test]
+async fn a_strategys_positions_do_not_carry_the_checks_own_notes() {
+    let t = t();
+    let sid = t.default_strategy();
+    open_run(&t, sid, "live");
+    *t.gw.position_notes.lock() = vec![("unlisted", json!(["NFO"])), ("unread", json!(["MCX"]))];
+    let book = t.m.strategy_positions(sid, None).await.unwrap();
+    assert_eq!(book["status"], "success", "{book}");
+    for key in ["unlisted", "unread"] {
+        assert!(book.get(key).is_none(), "{key}: {book}");
+    }
 }

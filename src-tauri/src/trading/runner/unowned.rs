@@ -16,7 +16,7 @@ use super::reconcile::unconfirmed_of;
 use super::{store, Runner};
 use crate::brokers::types::Proof;
 use crate::services::live_owner::LiveOwner;
-use crate::services::order_reconciler::{BookSnapshot, Found, HeldOrder};
+use crate::services::order_reconciler::{BookSnapshot, Found, HeldOrder, Unconfirmed};
 use crate::strategy::dispatch::RunMode;
 
 /// What the row reads once the trader has checked it at their broker.
@@ -114,9 +114,13 @@ impl Runner {
             let book =
                 BookSnapshot::new(rows, self.clock.now()).with_session(Some(session.clone()));
             let book = book.with_unread(unread);
-            if let Found::Order(b) =
-                book.find(&unconfirmed_of(&o), &|oid: &str| owned.contains(oid))
-            {
+            // The book may show it under another product than it was sent as.
+            let shown = services.book_product(RunMode::Live, &o.exchange, &o.product);
+            let order = Unconfirmed {
+                product: Some(shown.as_str()),
+                ..unconfirmed_of(&o)
+            };
+            if let Found::Order(b) = book.find(&order, &|oid: &str| owned.contains(oid)) {
                 self.bind_unconfirmed(Some(&session), &o, b).await;
                 return Ok(true);
             }

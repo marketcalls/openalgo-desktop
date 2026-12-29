@@ -152,8 +152,8 @@ pub struct FakeGateway {
     pub place_gate: Mutex<Option<Arc<Gate>>>,
     /// The rows of the position book, whichever mode is read.
     pub position_rows: Mutex<Vec<Value>>,
-    /// The exchanges the broker did not return with it.
-    pub unread: Mutex<Vec<&'static str>>,
+    /// What the gateway puts beside them for the app's own checks.
+    pub position_notes: Mutex<Vec<(&'static str, Value)>>,
     /// The Live session reported, when a test switches it: `None` is
     /// Zerodha with no account and no sign-in time.
     pub live: Mutex<Option<FakeSession>>,
@@ -314,9 +314,8 @@ impl OrderGateway for FakeGateway {
             Book::Positions => {
                 let rows = self.position_rows.lock().clone();
                 let mut body = json!({"status": "success", "data": rows, "total_pnl": 0});
-                let unread = self.unread.lock().clone();
-                if !unread.is_empty() {
-                    body["unread"] = json!(unread);
+                for (key, note) in self.position_notes.lock().iter() {
+                    body[*key] = note.clone();
                 }
                 body
             }

@@ -506,6 +506,10 @@ impl Broker for MotilalBroker {
         orders::close_all_positions(self, auth).await
     }
 
+    fn book_product(&self, exchange: Exchange, product: Product) -> Product {
+        mapping::book_product(product, exchange)
+    }
+
     async fn get_open_position(
         &self,
         auth: &AuthToken,

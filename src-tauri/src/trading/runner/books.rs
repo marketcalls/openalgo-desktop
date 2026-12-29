@@ -261,7 +261,9 @@ impl Listed {
     /// A crypto broker keeps no product: its adapter reports every
     /// derivative as NRML and every coin as CNC, whatever the order said
     /// (MIS, where a deployment saved none), so a Live crypto position is
-    /// told by its contract alone. Sandbox keeps the product it was sent.
+    /// told by its contract alone. Sandbox keeps the product it was sent. A
+    /// broker with one product for F&O lists an MIS holding as NRML
+    /// (`RunnerServices::book_product`).
     pub fn of(services: &dyn RunnerServices, mode: RunMode, held: &Holding) -> Self {
         let exchange = held.exchange.clone();
         if mode == RunMode::Live && exchange == CRYPTO {
@@ -271,10 +273,11 @@ impl Listed {
                 product: None,
             };
         }
+        let product = services.book_product(mode, &exchange, &held.product);
         Self {
             symbols: vec![held.symbol.clone()],
             exchange,
-            product: Some(held.product.clone()),
+            product: Some(product),
         }
     }
 

@@ -100,6 +100,16 @@ without a message.
   stop that was hit was removed without an order, the Scalping page and its
   Close All left the position out, and a smart order that asks for 65 bought 65
   more each time it was sent. The position book still shows Nubra's word.
+- **Motilal Oswal: the Scalping page offers NRML only for F&O.** The broker has
+  one product for F&O and carries it to the next day, and OpenAlgo shows it as
+  NRML. An order you placed as MIS became an NRML position that the page did not
+  list, and nothing was sold when the price reached its stop. An MIS order is
+  now refused there before it is sent; analyzer mode has MIS as before. A stop
+  you still have on MIS from an earlier version is removed once you are signed
+  in to that account, and a message gives you its prices: set it again if you
+  still hold the position. An MIS order of a strategy whose confirmation was
+  lost is found there now, and stopping an OpenScript run closes the position it
+  opened as MIS.
 - **Samco: Close All and F6 on the scalping page also close a position you
   carried over from an earlier day.** They said that nothing was open.
 - **Samco: when its two position lists show such a position in different sizes,
@@ -161,6 +171,10 @@ without a message.
   you hold, it says so. A stop is not said to protect while no prices reach
   OpenAlgo, you are not signed in to that account, or the position book cannot be
   read: you are told that you have to watch the position yourself.
+- **A position with only a target is not said to be protected by a stop.** The
+  row and the messages say that no stop-loss is set, and that the target closes
+  the position when it is reached. You can change that target without entering a
+  stop-loss.
 - **The predefined stop-loss and target are set by OpenAlgo itself**, also when
   you leave the page or close the browser right after the order, and only for a
   position that is really there. Selling a part of a position, or an order the

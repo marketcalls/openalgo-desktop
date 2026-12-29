@@ -1156,6 +1156,46 @@ Feature: The scalping terminal
     Then the MIS position is not sold
     And the stop stays and the trader is told
 
+  # Source: src-tauri/src/scalping/monitor/one_product.rs
+  # Source: src-tauri/src/scalping/service/orders.rs
+  # Source: src/pages/Scalping.tsx
+  # Test: src-tauri/tests/it/scalping/one_product.rs "an_intraday_order_is_refused_before_anything_is_sent"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "analyzer_mode_still_takes_an_intraday_order"
+  # Test: src/pages/Scalping.stops.test.tsx "is offered NRML only"
+  # Test: src/pages/Scalping.stops.test.tsx "gets NRML in Live although MIS was chosen in Analyzer"
+  @FR-SCL-64
+  Scenario: A broker without MIS on F&O
+    Given the trader is signed in to Motilal Oswal in Live mode
+    Then Product Type offers NRML only for an NFO option
+    When an order with MIS reaches OpenAlgo all the same
+    Then it is refused and nothing is sent
+    And the message says to choose NRML
+
+  # Source: src-tauri/src/scalping/monitor/one_product.rs
+  # Test: src-tauri/tests/it/scalping/one_product.rs "an_old_stop_on_mis_is_removed_and_told_of"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "an_old_stop_on_mis_leaves_the_one_on_nrml"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "a_stop_of_another_session_stays"
+  @FR-SCL-64
+  Scenario: A stop that an earlier version saved on MIS there
+    Given a Live stop on MIS in an NFO option, saved at Motilal Oswal
+    When the trader signs in to Motilal Oswal
+    Then the stop is removed and nothing is sent
+    And the trader is told its prices, and to set one on the NRML position
+
+  # Source: src-tauri/src/brokers/motilal/mapping.rs
+  # Source: src-tauri/src/services/order_reconciler/mod.rs
+  # Test: src-tauri/tests/it/scalping/one_product.rs "a_close_under_either_product_and_the_stop_sell_once"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "close_all_closes_the_one_position_once"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "an_intraday_entry_whose_position_is_shown_is_not_released"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "an_intraday_entry_is_found_in_the_order_book"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "the_stop_of_a_run_finds_its_intraday_position"
+  @FR-SCL-64
+  Scenario: MIS names the one position that is there
+    Given Motilal Oswal shows 65 of an NFO option as NRML
+    When a Close, a strategy's order without an answer or the Stop of a run names MIS
+    Then it finds those 65
+    And no second order is sent for them
+
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"
   # Test: src-tauri/tests/it/scalping.rs "a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader"
