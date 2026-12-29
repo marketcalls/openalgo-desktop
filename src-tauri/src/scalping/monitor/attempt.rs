@@ -440,7 +440,9 @@ impl ExitAttempt {
 
     /// What orders of the page that `count` added to the position, or still
     /// may, that a position book at `net` does not show yet: signed, 0 when it
-    /// shows all of it, or when the position before them is not known.
+    /// shows all of it, or when the position before them is not known. The book
+    /// may show less because it has an exit already whose fill was not seen, so
+    /// what an exit that counts may still take is not missing from it.
     pub(super) fn unshown(
         &self,
         net: i64,
@@ -461,8 +463,12 @@ impl ExitAttempt {
             c if c.terminal() => c.filled,
             c => c.qty,
         });
-        let (added, missing) = (added.sum::<i64>(), (comes_to - net) * side);
-        missing.clamp(0, added) * side
+        let exits = self
+            .taking(side)
+            .filter(|c| c.by != SentBy::Entry && count(c));
+        let taken: i64 = exits.map(ExitChild::open_qty).sum();
+        let missing = (comes_to - net) * side - taken;
+        missing.clamp(0, added.sum()) * side
     }
 
     /// The page's orders may have opened a position that a book which shows

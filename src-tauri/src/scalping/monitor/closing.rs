@@ -437,10 +437,13 @@ impl RiskMonitor {
             ));
         }
         self.none_in_doubt(leg, net).await?;
-        // The trader knows of one that was not confirmed: it says nothing here.
-        let answered = |c: &ExitChild| c.state != ChildState::Unconfirmed;
+        // The trader knows of one that was not confirmed: it says nothing here,
+        // but it may be why the book shows less than the row.
+        let counts = |c: &ExitChild| {
+            c.state != ChildState::Unconfirmed || (ask.is_some() && c.signed(net) < 0)
+        };
         let unshown = known.as_ref();
-        let unshown = unshown.map_or(0, |a| a.unshown(net, read_at, answered));
+        let unshown = unshown.map_or(0, |a| a.unshown(net, read_at, counts));
         let (quantity, anew) = match due(known.as_ref(), net, read_at) {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
@@ -451,8 +454,10 @@ impl RiskMonitor {
         };
         let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
         let quantity = quantity.min(wanted);
-        // Only a Close of all of it says what the book does not show yet.
-        let unshown = if ask.is_none() { unshown.abs() } else { 0 };
+        // A row asks for no more than it shows: of what the book does not show
+        // yet it says the part that the row does.
+        let beyond = |ask: &Ask| (ask.quantity - net.abs()).max(0);
+        let unshown = ask.map_or(unshown.abs(), |ask| unshown.abs().min(beyond(ask)));
         let rest = HeldBack {
             orders: known.as_ref().filter(|_| !anew),
             held: pos,

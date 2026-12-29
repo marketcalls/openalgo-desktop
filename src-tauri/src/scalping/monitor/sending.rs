@@ -62,7 +62,7 @@ pub struct Sent {
     pub halt: Option<Halt>,
     /// What orders of the page have just added to the position, or still may,
     /// that the position book does not show yet: it is not in `wanted`. Only
-    /// for an exit that was to close all of the position.
+    /// for a Close: of all of the position, or of a row, as far as it shows it.
     pub unshown: i64,
     /// A Close: what is said of a part that was held back, or that nobody
     /// knows of, and that may still be open.
