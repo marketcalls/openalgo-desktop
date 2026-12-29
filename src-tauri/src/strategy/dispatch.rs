@@ -17,7 +17,7 @@
 //! * **Broker authorisation is resolved per order**, never cached in run
 //!   state; when it is missing the order is refused and reported.
 
-use crate::brokers::common::mapping::Exchange;
+use crate::brokers::common::mapping::{position_product, Exchange, Product};
 use crate::brokers::types::{Position, Proof, Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
@@ -397,6 +397,13 @@ pub trait OrderGateway: Send + Sync {
     }
     /// A last price for the underlying an ATM strike is measured against.
     async fn ltp(&self, symbol: &str, exchange: &str) -> Result<f64, String>;
+    /// The product under which `mode`'s books show what an order sent as
+    /// `product` did, in the one word for it (`position_product`): Motilal
+    /// Oswal has one product for F&O, so an MIS order is an NRML position
+    /// there. Without a broker session, the order's own.
+    fn book_product(&self, _mode: RunMode, exchange: &str, product: &str) -> String {
+        position_product(exchange, product).to_string()
+    }
     /// Whether `order_book_rows` carries the client tag every order was sent
     /// with (the broker's capability, never inferred from rows).
     fn reports_order_tags(&self, _mode: RunMode) -> bool {
@@ -446,6 +453,11 @@ impl AppGateway {
         Self { ctx }
     }
 }
+
+/// What `AppGateway::book` puts beside a Live position book for the app's own
+/// checks: the exchanges whose positions the broker did not return, and those
+/// with one in an unknown contract. A page's view of the book leaves them out.
+pub const CHECKS_ONLY: &[&str] = &["unread", UNLISTED];
 
 /// The exchanges of the `positions` in contracts that the contract list does
 /// not have; empty for one whose exchange is no exchange of OpenAlgo's.
@@ -704,8 +716,8 @@ impl OrderGateway for AppGateway {
                             let mut body = json!({"status": "success",
                                 "data": p.iter().map(acct::position_row).collect::<Vec<_>>()});
                             if !unread.is_empty() {
-                                // Never on the wire: for the scalping
-                                // monitor's position checks.
+                                // Never on the wire (`CHECKS_ONLY`): for the
+                                // scalping monitor's position checks.
                                 body["unread"] = json!(unread);
                             }
                             let unlisted = unlisted(&ctx, &p);
@@ -755,6 +767,17 @@ impl OrderGateway for AppGateway {
         });
         let rows: Vec<Value> = rows.collect();
         Ok(json!({"status": "success", "data": rows, "unread": read.unread}))
+    }
+
+    fn book_product(&self, mode: RunMode, exchange: &str, product: &str) -> String {
+        let live = self.ctx.upgrade().filter(|_| mode == RunMode::Live);
+        let shown = live.and_then(|ctx| broker_handle(&ctx).ok()).and_then(|h| {
+            let word = |told: &str| told.trim().to_ascii_uppercase();
+            let sent = word(product).parse::<Product>().ok()?;
+            let on = word(exchange).parse::<Exchange>().ok()?;
+            Some(h.broker.book_product(on, sent).as_str())
+        });
+        position_product(exchange, shown.unwrap_or(product)).to_string()
     }
 
     fn reports_order_tags(&self, mode: RunMode) -> bool {

@@ -632,6 +632,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-51 | `src-tauri/src/scalping/monitor/reconcile.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-52 | `src-tauri/src/scalping/monitor/telling.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-63 | `src-tauri/src/brokers/common/mapping.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-64 | `src-tauri/src/scalping/monitor/one_product.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 
 ## [The server build](server-build.md)
 

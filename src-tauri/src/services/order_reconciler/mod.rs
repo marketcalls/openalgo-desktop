@@ -292,6 +292,11 @@ impl BookSnapshot {
 
     /// Find an unconfirmed placement in this read ([`find_placed`]).
     pub fn find<'a>(&'a self, u: &Unconfirmed<'_>, bound: &dyn Fn(&str) -> bool) -> Found<'a> {
+        let product = self.booked(u);
+        let u = &Unconfirmed {
+            product: product.as_deref(),
+            ..*u
+        };
         let found = find_placed(&self.rows, u, bound, self.tags_reported);
         if let Found::Order(r) = &found {
             tracing::info!(
@@ -315,7 +320,22 @@ impl BookSnapshot {
         bound: &dyn Fn(&str) -> bool,
         waiting: usize,
     ) -> Option<&'a BookOrder> {
+        let product = self.booked(u);
+        let u = &Unconfirmed {
+            product: product.as_deref(),
+            ..*u
+        };
         matching::either_one(&self.rows, u, bound, self.tags_reported, waiting)
+    }
+
+    /// The product under which these books show the order `u`: at some
+    /// brokers another one than it was sent as (`OrderGateway::book_product`).
+    pub(super) fn booked(&self, u: &Unconfirmed<'_>) -> Option<String> {
+        let sent = u.product?;
+        Some(match &self.source {
+            Some((gateway, mode)) => gateway.book_product(*mode, u.exchange, sent),
+            None => sent.to_string(),
+        })
     }
 
     /// This book order belongs to an order its owner knows by its number.

@@ -20,7 +20,7 @@
 //! contract also held from elsewhere is shared and cannot be divided. A
 //! strategy's P&L comes from its own fills, never from these rows.
 
-use super::dispatch::{Book, RunMode};
+use super::dispatch::{Book, RunMode, CHECKS_ONLY};
 use super::store::{ModedOrder, OrderRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::brokers::common::mapping::{position_product, same_product};
@@ -516,6 +516,7 @@ impl StrategyModule {
         };
         let positions = overlay(rows(&payload["data"]), owners, &product);
         if let Some(m) = payload.as_object_mut() {
+            m.retain(|key, _| !CHECKS_ONLY.contains(&key.as_str()));
             for (key, field) in POSITION_TOTALS {
                 if m.contains_key(*key) {
                     let total: f64 = positions.iter().map(|r| number(&r[*field])).sum();

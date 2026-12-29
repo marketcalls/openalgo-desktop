@@ -12,6 +12,7 @@ use crate::services::core::Reply;
 use crate::services::order_service::NO_OPEN_POSITION;
 use crate::state::AppState;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const LIST_UNREAD: &str = "The scalping list could not be read just now. Nothing was closed. Try again in a moment, or close your positions one by one.";
@@ -58,8 +59,13 @@ pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
     };
     let (mut results, mut open, mut closed) = (Vec::new(), Vec::new(), 0);
     let mut unannounced = false;
+    let mut seen = HashSet::new();
     for t in tracked {
         let leg = monitor.exit_leg(mode, &t.symbol, &t.exchange, &t.product);
+        // One position can be on the list under two products.
+        if !seen.insert(leg.key()) {
+            continue;
+        }
         let Some(r) = close_one_listed(ctx, &leg, &mut book).await else {
             continue;
         };

@@ -442,11 +442,37 @@ is (`brokers::common::mapping::position_product` and `same_product`; on the page
 word for both, shows its position, orders and trades as CNC. Whatever matches a position
 to an order, a stop, a strategy's leg or a request compares by this word:
 `Broker::position_key` and `get_open_position`, the scalping monitor's `leg_position`,
-`matching::same_order`, `Corroboration::net`, the OpenScript runner's net, `/api/v1/openposition`,
+`matching::same_order`, `Corroboration::net`, the OpenScript runner's net,
 Flow and the strategy pages. What `/api/v1/positionbook` and the Positions page show stays
 the broker's word, as on the web. On NSE and BSE a CNC share is a delivery and NRML does
 not exist, and on CRYPTO a CNC row is an owned coin beside NRML derivatives, so there the
 words stay apart.
+
+`/api/v1/openposition` answers for the row's own word, as the web does, and for NRML also
+the row that its broker shows as CNC. A question for CNC is not answered with an NRML row:
+at every broker but Nubra it stays 0, the web's answer.
+
+### A broker with one product for F&O
+
+Motilal Oswal takes MIS, NRML and CNC on F&O as `NORMAL`, carries all of it and shows it as
+NRML (the web's mapping, kept). `same_product` does not make MIS the carried one because of
+that. The adapter says it: `Broker::book_product` names the product under which the
+broker's books show an order that was sent with another one. It is the same product
+everywhere else. In Live these ask for it, through `OrderGateway::book_product`:
+
+- `Broker::position_key`, so that an MIS and an NRML smart order of one contract wait for
+  each other;
+- `BookSnapshot::find`, `either_one` and the net position in `AbsenceTracker::judge`: a
+  strategy's MIS entry without an answer is found in the order book, and is not released
+  while its position is open;
+- the OpenScript runner's `Listed::of`, so that a Stop finds and closes what an MIS run
+  holds;
+- every leg of the scalping terminal, so that a Close, a stop and the list name the one
+  position, with one claim. An MIS order of the page is refused before it is sent
+  (`scalping/monitor/one_product.rs`), and a stop that an earlier version saved on MIS is
+  removed and told of.
+
+`/api/v1/openposition` and Flow answer 0 for MIS there, as the web does.
 
 ### What "Not placed" is checked against
 

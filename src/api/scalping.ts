@@ -136,6 +136,7 @@ export const scalpingApi = {
     status: string
     data: Array<{ symbol: string; exchange: string; product: string }>
     mode?: ScalpingMode // desktop: the mode the list is for
+    nrml_only?: string[] // desktop: the exchanges on which the broker has no MIS
   }> => {
     const response = await webClient.get('/scalping/api/tracked')
     return response.data

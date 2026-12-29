@@ -419,6 +419,15 @@ pub fn map_holdings(rows: &[Value], symbols: &SymbolResolver) -> Vec<Holding> {
         .collect()
 }
 
+/// The product under which Motilal's books show an order sent as `product`:
+/// F&O has the one product NORMAL, which is carried, so an MIS order reads back
+/// as NRML there. Both words are the web's (its `map_product_type` and
+/// `reverse_map_product_type`).
+pub fn book_product(product: Product, exchange: Exchange) -> Product {
+    let shown = reverse_map_product_type(position_product(product, exchange));
+    shown.parse().unwrap_or(product)
+}
+
 /// Product the web compares positions against in `get_open_position`.
 pub fn position_product(product: Product, exchange: Exchange) -> &'static str {
     map_product_type(product.as_str(), exchange.as_str())

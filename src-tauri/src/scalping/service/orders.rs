@@ -157,6 +157,9 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     };
     let mode = mode_name(analyze);
     let monitor = &ctx.scalping.monitor;
+    if let Some(why) = monitor.no_such_product(mode, &f.exchange, &f.product) {
+        return untold(err(400, why));
+    }
     let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
     if let Some(r) = refuse_repeat(ctx, &leg) {
         return untold(r);

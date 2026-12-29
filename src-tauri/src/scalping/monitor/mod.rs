@@ -98,6 +98,7 @@ mod exits;
 mod held_orders;
 mod idle;
 mod leftover;
+mod one_product;
 mod placing;
 mod predefined;
 mod reads;
@@ -742,20 +743,25 @@ impl RiskMonitor {
     }
 
     /// The saved stops and the legs with exit orders, read on the blocking
-    /// pool, less those on expired contracts, which are removed; `None` when
-    /// they could not be read (the legs held stay as they are).
+    /// pool, less those on expired contracts and the stops on a product that
+    /// the broker does not have (`one_product`), which are removed; `None`
+    /// when they could not be read (the legs held stay as they are).
     async fn read_stops(&self) -> Option<StopsRead> {
         let clears = self.inner.lock().clears;
         let (store, reads) = (self.store.clone(), self.stop_reads.clone());
-        let now = self.clock.now();
+        let (now, nrml_only) = (self.clock.now(), self.without_mis());
         let read = tokio::task::spawn_blocking(move || {
+            let ended = nrml_only.map(|on| on.end_dead_stops(&store));
             let rows = store.legs_less_expired(now);
             reads.fetch_add(1, Ordering::SeqCst);
-            rows
+            (rows, ended.unwrap_or_default())
         })
         .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r.map_err(|e| e.to_string()));
+        .map_err(|e| e.to_string());
+        let read = read.and_then(|(rows, ended)| {
+            ended.into_iter().for_each(|told| self.tell(told));
+            rows.map_err(|e| e.to_string())
+        });
         self.inner.lock().stops_read = Some(read.is_ok());
         match read {
             Ok(rows) => Some(StopsRead { rows, clears }),

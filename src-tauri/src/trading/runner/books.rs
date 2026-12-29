@@ -16,7 +16,7 @@ use super::services::RunnerServices;
 use super::store::{holdings, Holding, OrderRow};
 use crate::brokers::common::mapping::same_product;
 use crate::services::tools_service::CRYPTO;
-use crate::strategy::dispatch::{Book, RunMode};
+use crate::strategy::dispatch::{Book, RunMode, CHECKS_ONLY};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -194,7 +194,7 @@ pub async fn positions(services: &dyn RunnerServices, mode: RunMode, own: &OwnBo
         .sum();
     narrowed(&mut payload, &data, kept, under);
     if let Some(p) = payload.as_object_mut() {
-        for k in ACCOUNT_TOTALS {
+        for k in ACCOUNT_TOTALS.iter().chain(CHECKS_ONLY) {
             p.remove(*k);
         }
         p.insert("total_pnl".into(), json!(round2(realized + unrealized)));
@@ -260,7 +260,9 @@ impl Listed {
     /// A crypto broker keeps no product: its adapter reports every
     /// derivative as NRML and every coin as CNC, whatever the order said
     /// (MIS, where a deployment saved none), so a Live crypto position is
-    /// told by its contract alone. Sandbox keeps the product it was sent.
+    /// told by its contract alone. Sandbox keeps the product it was sent. A
+    /// broker with one product for F&O lists an MIS holding as NRML
+    /// (`RunnerServices::book_product`).
     pub fn of(services: &dyn RunnerServices, mode: RunMode, held: &Holding) -> Self {
         let exchange = held.exchange.clone();
         if mode == RunMode::Live && exchange == CRYPTO {
@@ -270,10 +272,11 @@ impl Listed {
                 product: None,
             };
         }
+        let product = services.book_product(mode, &exchange, &held.product);
         Self {
             symbols: vec![held.symbol.clone()],
             exchange,
-            product: Some(held.product.clone()),
+            product: Some(product),
         }
     }
 }
