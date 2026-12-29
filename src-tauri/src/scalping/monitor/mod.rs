@@ -753,13 +753,16 @@ impl RiskMonitor {
     /// The saved stops and the legs with exit orders, read on the blocking
     /// pool, less those on expired contracts and the stops on a product that
     /// the broker does not have (`one_product`), which are removed; `None`
-    /// when they could not be read (the legs held stay as they are).
+    /// when they could not be read (the legs held stay as they are). Who is
+    /// signed in is asked there too: until the account is known that reads
+    /// the database, and this runs in the loop that judges the prices.
     async fn read_stops(&self) -> Option<StopsRead> {
         let clears = self.inner.lock().clears;
         let (store, reads) = (self.store.clone(), self.stop_reads.clone());
-        let (now, nrml_only) = (self.clock.now(), self.without_mis());
+        let (now, gateway) = (self.clock.now(), self.gateway.clone());
         let read = tokio::task::spawn_blocking(move || {
-            let ended = nrml_only.map(|on| on.end_dead_stops(&store));
+            let nrml_only = one_product::NrmlOnly::now(gateway.as_ref());
+            let ended = nrml_only.map(|on| on.end_dead_stops(&store, now));
             let rows = store.legs_less_expired(now);
             reads.fetch_add(1, Ordering::SeqCst);
             (rows, ended.unwrap_or_default())

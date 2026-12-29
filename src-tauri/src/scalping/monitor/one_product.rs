@@ -8,12 +8,14 @@
 
 use super::guard::{subject_of, NO_STOP_ABOVE};
 use super::telling::notice;
-use super::{run_mode, slkey, RiskMonitor, LEG_EXCHANGES};
+use super::{run_mode, slkey, OrderGateway, RiskMonitor, LEG_EXCHANGES};
 use crate::brokers::common::mapping::Product;
 use crate::brokers::setup_guide::display_name;
 use crate::events::StopNotice;
+use crate::scalping::expiry::expired;
 use crate::scalping::store::{SlState, Store, MODE_LIVE};
 use crate::services::live_owner::LiveOwner;
+use chrono::{DateTime, Utc};
 
 const NRML: &str = Product::Nrml.as_str();
 
@@ -23,7 +25,28 @@ pub(super) struct NrmlOnly {
     exchanges: Vec<&'static str>,
 }
 
+/// The exchanges of the page on which `mode` has no MIS.
+fn without_mis(gateway: &dyn OrderGateway, mode: &str) -> Vec<&'static str> {
+    let mis = Product::Mis.as_str();
+    let carried = |e: &&str| gateway.book_product(run_mode(mode), e, mis) == NRML;
+    LEG_EXCHANGES.iter().copied().filter(carried).collect()
+}
+
 impl NrmlOnly {
+    /// The session signed in now, when a stop on MIS is on no position there.
+    /// `None` too while its account is not known: whose a stop is cannot be
+    /// told then, and another account's is not to be removed. The account is
+    /// read from the database until it is known, so this is asked on the
+    /// blocking pool, never by the loop that judges the prices.
+    pub(super) fn now(gateway: &dyn OrderGateway) -> Option<Self> {
+        let exchanges = without_mis(gateway, MODE_LIVE);
+        if exchanges.is_empty() {
+            return None;
+        }
+        let session = LiveOwner::active(gateway).filter(|s| !s.account.is_empty())?;
+        Some(Self { session, exchanges })
+    }
+
     /// The stop `s` is on a product that its broker does not have. Another
     /// session's stay as they are, and so does one that does not say whose it
     /// is: it may protect a position at another broker.
@@ -36,8 +59,10 @@ impl NrmlOnly {
 
     /// Removes the saved stops that are on no position there. Answers what
     /// the trader is to be told of each. One that cannot be removed now is
-    /// tried again at the next read of the stops.
-    pub(super) fn end_dead_stops(&self, store: &Store) -> Vec<StopNotice> {
+    /// tried again at the next read of the stops. One on a contract that has
+    /// expired by `now` is left to `Store::legs_less_expired`, which removes
+    /// it without a word: there is no position to set it on again.
+    pub(super) fn end_dead_stops(&self, store: &Store, now: DateTime<Utc>) -> Vec<StopNotice> {
         let stops = store.active_sl(Some(MODE_LIVE)).unwrap_or_else(|e| {
             tracing::warn!("The scalping stops could not be read to look for those on MIS: {e}");
             Vec::new()
@@ -49,7 +74,8 @@ impl NrmlOnly {
                 false
             })
         };
-        let dead = stops.iter().filter(|s| self.misplaces(s));
+        let trades = |s: &&SlState| !expired(&s.symbol, &s.exchange, now);
+        let dead = stops.iter().filter(trades).filter(|s| self.misplaces(s));
         dead.filter(ended).map(|s| self.says(s)).collect()
     }
 
@@ -90,8 +116,7 @@ impl RiskMonitor {
 
     /// The exchanges of the page on which `mode` has no MIS.
     pub fn nrml_only(&self, mode: &str) -> Vec<&'static str> {
-        let carried = |e: &&str| self.leg_product(mode, e, Product::Mis.as_str()) == NRML;
-        LEG_EXCHANGES.iter().copied().filter(carried).collect()
+        without_mis(self.gateway.as_ref(), mode)
     }
 
     /// Why an order of the page with `product` is not sent, in the trader's
@@ -108,15 +133,5 @@ impl RiskMonitor {
             product,
             exchange
         ))
-    }
-
-    /// The session signed in now, when a stop on MIS is on no position there.
-    pub(super) fn without_mis(&self) -> Option<NrmlOnly> {
-        let exchanges = self.nrml_only(MODE_LIVE);
-        if exchanges.is_empty() {
-            return None;
-        }
-        let session = LiveOwner::active(self.gateway.as_ref())?;
-        Some(NrmlOnly { session, exchanges })
     }
 }
