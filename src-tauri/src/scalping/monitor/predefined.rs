@@ -635,27 +635,36 @@ impl RiskMonitor {
     /// The predefined levels of the order at `i` are not set, for `why`: said
     /// once per order and kind.
     fn tell_not_set(&self, key: &str, i: usize, missed: Missed<'_>, why: &str) {
+        let now = self.clock.now();
         let (what, next, record, leaves) = {
             let inner = self.inner.lock();
             let sent = inner.attempts.get(key);
-            let holder = |e: &LegExit| {
-                let shown = inner.reads.shown(&e.leg);
-                e.attempt.holds_a_stop_up(i, shown).map(order_words)
-            };
-            let waits_for = sent.and_then(holder);
             let order = sent.and_then(|e| e.attempt.children.get(i));
             let side = order.map_or(0, |c| c.signed(1));
+            let holder = |e: &LegExit| {
+                let shown = inner.reads.shown(&e.leg);
+                let by = e.attempt.holds_a_stop_up(i, shown)?;
+                Some((side, order_words(by)))
+            };
+            // This order itself may close the position of the stop that is
+            // there, and this message takes the place of the one that says so.
+            let there = || {
+                let stop = inner.with_a_level(key)?;
+                Some((protected_side(&stop.sl), inner.waits_for(key, now)?))
+            };
+            let waits_for = sent.and_then(holder).or_else(there);
             let levels = order.and_then(|c| c.levels);
             let (what, them) = match (missed, levels) {
                 (Missed::Target { .. }, _) => ("predefined target is", "it"),
                 (_, Some(l)) => l.words(),
                 (_, None) => ("predefined levels are", "them"),
             };
-            let leaves = waits_for.is_some().then(|| (side, Rest::nothing(side)));
+            let held_up = waits_for.as_ref().map(|(side, _)| *side);
+            let leaves = held_up.map(|side| (side, Rest::nothing(side)));
             let next = match waits_for {
                 // No stop does anything then, neither the one that is there
                 // nor one the trader sets.
-                Some(order) => format!(
+                Some((_, order)) => format!(
                     "{}No stop and no target on this contract sends anything while {} may still close the position. Check the order book and the position book at your broker, and watch the position yourself until then.",
                     missed.set_beside(), order
                 ),
