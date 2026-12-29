@@ -378,7 +378,7 @@ and response are documented with that endpoint.
 | `place_basket_order` | `orders`* (list of `{symbol, exchange, action, quantity, pricetype, product, price, trigger_price}`), `strategy` | `basketorder` |
 | `place_split_order` | as `place_order`, plus `split_size`* | `splitorder` |
 | `place_options_order` | `underlying`*, `exchange`*, `offset`* (ATM, ITM1 to ITM50, OTM1 to OTM50), `option_type`* (CE, PE), `action`*, `quantity`*, `expiry_date`, `strategy`, `price_type`=MARKET, `product`=MIS, `price`, `trigger_price`, `disclosed_quantity` | `optionsorder` |
-| `place_options_multi_order` | `underlying`*, `exchange`*, `legs`* (1 to 20; each `offset`, `option_type`, `action`, `quantity`, optional `expiry_date`, `pricetype`, `product`, `price`, `trigger_price`, `disclosed_quantity`), `expiry_date`, `strategy`. BUY legs go first, then SELL legs; no SELL leg is sent once a BUY leg was not placed in full. | `optionsmultiorder` |
+| `place_options_multi_order` | `underlying`*, `exchange`*, `legs`* (1 to 20; each `offset`, `option_type`, `action`, `quantity`, optional `expiry_date`, `pricetype`, `product`, `price`, `trigger_price`, `disclosed_quantity`), `expiry_date`, `strategy`. BUY legs go first, then SELL legs. | `optionsmultiorder` |
 | `modify_order` | `order_id`*, `symbol`*, `action`*, `exchange`*, `product`*, `quantity`*, `price`* (send the current price if unchanged), `strategy`, `price_type`=LIMIT, `trigger_price`=0, `disclosed_quantity`=0 | `modifyorder` |
 | `cancel_order` | `order_id`*, `strategy` | `cancelorder` |
 | `cancel_all_orders` | `strategy` | `cancelallorder` |

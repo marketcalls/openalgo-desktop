@@ -42,8 +42,8 @@ Carried on its own, for 1.0.16: positions by strategy (openalgo#2972, merged on
 [sync-2026-12-27-positions.md](sync-2026-12-27-positions.md). Pass over that
 commit when the line above reaches it.
 
-Fixed ahead of the web, for 1.0.16: pull requests #2973, #2975, #2982 and
-#2986, which were open on 29 December, see
+Fixed ahead of the web, for 1.0.16: pull requests #2975, #2982 and #2986, which
+were open on 29 December, see
 [sync-2026-12-29-open-pull-requests.md](sync-2026-12-29-open-pull-requests.md).
 Compare their merged form when the line above reaches it.
 

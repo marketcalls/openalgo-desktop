@@ -248,7 +248,6 @@ Everything after validation is reported per leg, inside a 200 answer:
 | `Expiry date required. Provide via expiry_date parameter or embed in underlying (e.g., NIFTY28OCT25FUT).` | Neither the leg nor the request gives an expiry |
 | `Split orders would exceed maximum limit of 100 per leg` | The leg's `quantity / splitsize` needs more than 100 orders |
 | `Quantity must be in multiples of lot size 65` | Analyzer mode: the leg's quantity is not a lot multiple (any sandbox refusal of [PlaceOrder](./placeorder.md#errors) can appear here) |
-| `Not sent, because the BUY in leg 2 was not confirmed in full, which could leave this SELL without its hedge. Check the order book, then place what is missing yourself.` | A SELL leg after a BUY leg that was not placed in full |
 | The broker's own reason, or the pacing message | The broker refused the leg, or it would have waited more than 10 seconds for its turn |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
@@ -268,7 +267,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## Notes
 
 - BUY legs are placed first, then SELL legs, each group in the order you sent them. `results` lists the legs in request order.
-- No SELL leg is sent once a BUY leg was not confirmed in full: refused, without a contract, without an answer from the broker, or with any order of its `splitsize` not placed. The row of each SELL leg then has `status: "error"` and says so. A BUY leg or a SELL leg that fails holds back nothing else.
+- A leg that fails does not stop the others.
 - The underlying price is read once and used for every leg, so all offsets are counted from the same price.
 - When any leg has `splitsize`, consecutive orders are sent 100 ms apart.
 - When the API key's order mode is Semi-Auto, nothing is placed: the whole request waits in the Action Center and the answer is `{"status": "success", "message": "Order queued for approval in Action Center", "mode": "semi_auto", "pending_order_id": 12}`.
@@ -277,7 +276,6 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - In the desktop, a leg sent with no definite answer from the broker is never sent again: OpenAlgo looks for it in the broker's order book. See [Order placement outcomes](../../port/order-outcomes.md).
-- In the desktop, the SELL legs are held back after a BUY leg that was not placed in full. The web sends them (its pull request openalgo#2973, open on 29 December 2026, holds them back too, with the status `skipped` and other HTTP codes).
 - If OpenAlgo cannot read whether the order mode is Semi-Auto, the request is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 
 ---

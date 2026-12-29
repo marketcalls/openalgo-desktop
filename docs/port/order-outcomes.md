@@ -128,14 +128,13 @@ with it, as each order is in the position's record
 (`scalping::monitor::sending`). The event of a `splitorder` marks such a
 chunk (`batch_order_service::UNCLEAR`, as on the web; the reply does not have
 the mark), and its alert says that the order may have been placed instead of
-"All orders rejected". Of a
-multi-leg options order the BUY legs go first, and no SELL leg is sent once one
-of them is not confirmed in full (refused, without a contract, lost, or any of
-the orders it was split into): it could be left without its hedge. Its row
-says so, the reply names the leg whose answer was lost (PROD-TR-02), and a
-leg that fails holds back nothing else. The web sends them all the same (its
-openalgo#2973 was open on 2026-12-29), and so did the desktop until 1.0.15, by
-the maintainer's decision of 2026-10-23, which this replaces. An Action Center
+"All orders rejected". The legs of a
+multi-leg options order are independent orders, like a basket's: a lost leg
+holds back nothing, and the reply names it (PROD-TR-02). This is the web's
+behaviour and the maintainer's decision (2026-10-23): the desktop keeps
+sending the remaining legs after a refused or uncertain one, even when that
+leaves a short leg without its hedge, and says so in the reply instead of
+holding them back. An Action Center
 approval whose answer was lost, in full or for one leg or chunk, stays
 `submitting` (unconfirmed): never marked rejected or partial, never sent
 again, across a restart too.
