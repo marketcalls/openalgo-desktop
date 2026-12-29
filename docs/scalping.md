@@ -720,7 +720,7 @@ analyzer mode, those at your broker in Live mode.
 | Positions after a mode change | Those read up to a minute ago, with Close | Read again before one can be closed from its row |
 | When the positions are read | After an order | Also every 20 seconds, so that an order does not wait for the broker |
 | An accepted exit while the order book cannot be read | Not followed | Holds the position until the position book has settled it for 30 seconds or, with orders on both sides, the trade book shows its fill; the row says On hold, and you are told |
-| F6 or Close when an order has just filled that the position book does not show yet | Closes what the book shows, and reports success | The same is closed, and the message says what was not; Close says it of what its row shows |
+| F6 or Close when an order has just filled that the position book does not show yet | F6 closes what the book shows, Close what its row shows; both report success | Only what the book shows is closed, and the message says what was not; Close says it of what its row shows |
 | A stop saved for a side your last order has just left | Saved | Refused, with what you hold now |
 | Positions that could not be read | Shown as none, until something else reads them again | Said to be not read, and asked for again every 5 seconds |
 | The day's trades while they are not read | Counted as none, so the MTM leaves out what is booked | Not known: `--`, and Close stays |
