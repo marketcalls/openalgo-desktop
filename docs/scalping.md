@@ -352,10 +352,11 @@ position back, OpenAlgo removes it before that order goes out, wherever the pric
 and says so: "it was set for a short position, and the position is now 65 long."
 So the new position has only what that order brings. OpenAlgo does this when the
 position book, or its own orders while the book is behind them, show the position on
-the other side. At Samco the part of a position that is certain is enough for that;
-on the stop's own side it keeps the stop. When neither does, the old stop stays, as it may be right. When it
-cannot be removed, an order that would open a position on its side is not sent, and
-the message says why; one that only closes what you hold goes out.
+the other side. When neither does, the old stop stays, as it may be right. At Samco,
+where only a part of a position may be certain, that part is enough: on the other
+side the stop goes, on the stop's own side it stays. When it cannot be removed, an
+order that would open a position on its side is not sent, and the message says why;
+one that only closes what you hold goes out.
 
 While an entry is on its way, no stop on that contract is removed. If a stop cannot
 be removed because OpenAlgo cannot write to its data folder, it stays in force and
