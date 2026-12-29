@@ -11,9 +11,9 @@
 
 use super::state::{LegState, RunState};
 use crate::risk::{
-    aggregate_pnl, evaluate_aggregate, evaluate_position, stop_from_points, target_from_points,
-    trail_stops_to_entry, AggregateDecision, AggregateRisk, PositionDecision, PositionPnL,
-    PositionRisk, Side, TrailMode,
+    aggregate_pnl, evaluate_aggregate, evaluate_position, is_price, stop_from_points,
+    target_from_points, trail_stops_to_entry, AggregateDecision, AggregateRisk, PositionDecision,
+    PositionPnL, PositionRisk, Side, TrailMode,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -107,10 +107,13 @@ pub fn evaluate_leg(leg: &mut LegState, last_price: f64) -> Result<PositionDecis
 /// A run's `(realized, unrealized)`, marked from each leg's own entry,
 /// quantity and last price, never from a per-leg `mtm` written earlier.
 /// Anything not open contributes its realized figure (a signal leg returns
-/// to `configured` after an exit and must keep its round trip's result).
+/// to `configured` after an exit and must keep its round trip's result). The
+/// old side of a flip counts until its exit fills, like any leg with an exit
+/// under way: without it a loss still held was missing from every limit, and
+/// a profit still held read as lost.
 pub fn run_pnl(state: &RunState) -> Result<(f64, f64), String> {
     let mut positions = Vec::new();
-    for leg in state.legs.values() {
+    for leg in state.legs.values().flat_map(LegState::sides) {
         if leg.status != "open" && leg.realized_pnl == 0.0 {
             continue;
         }
@@ -177,28 +180,104 @@ pub fn evaluate_run(state: &mut RunState, strategy: &Value) -> Result<AggregateD
     Ok(d)
 }
 
-/// Move every other open leg's stop to its own entry, and say which moved.
-/// Only a stop-driven exit calls this; a manual close is an override.
+/// Move every other open leg's stop to its own entry, a flip's old side
+/// included, and say which legs moved. One that is leaving is not moved: that
+/// would protect nothing and would still switch off the run's combined stop
+/// for what stays. Its move is due ([`trail_due_to_entry`]). Only a
+/// stop-driven exit calls this; a manual close is an override.
 pub fn trail_open_legs_to_entry(state: &mut RunState, triggering_leg_id: i64) -> Vec<String> {
-    let open: Vec<LegState> = state.open_legs().into_iter().cloned().collect();
-    let risks: Vec<PositionRisk> = open
-        .iter()
-        .filter_map(|l| leg_to_position_risk(l).ok())
-        .collect();
-    let prices: HashMap<String, Option<f64>> =
-        open.iter().map(|l| (l.leg_id.to_string(), l.ltp)).collect();
-    let d = trail_stops_to_entry(&risks, &[triggering_leg_id.to_string()], &prices);
     let mut moved = Vec::new();
-    for m in d.moves {
-        if let Ok(id) = m.identifier.parse::<i64>() {
-            if let Some(leg) = state.leg_mut(id) {
-                leg.effective_sl = Some(m.new_stop);
-                moved.push(m.identifier.clone());
-            }
+    for leg in state.legs.values_mut() {
+        if leg.leg_id == triggering_leg_id {
+            continue;
+        }
+        let old = leg.superseded.as_deref_mut();
+        let old_side = old.is_some_and(|old| trail_to_entry(old, triggering_leg_id));
+        if trail_to_entry(leg, triggering_leg_id) || old_side {
+            moved.push(leg.leg_id.to_string());
         }
     }
     if !moved.is_empty() {
         state.trail_to_entry_active = true;
     }
     moved
+}
+
+/// Make the moves to entry that are due for positions that are not leaving
+/// (any more: their exit was refused, or ended short), and say which leg's
+/// stop asked for each and which leg moved. Called with a new price of an
+/// instrument before the positions on it are judged, so that they are judged
+/// with the stop at their entry, as if it had moved when it was asked for.
+pub fn trail_due_to_entry(
+    state: &mut RunState,
+    (symbol, exchange, ltp): (&str, &str, f64),
+) -> Vec<(i64, i64)> {
+    let usable = is_price(Some(ltp));
+    let make = |leg: &mut LegState| {
+        let priced = usable && leg.symbol == symbol && leg.exchange == exchange;
+        take_due_move(leg, if priced { Some(ltp) } else { leg.ltp })
+    };
+    let mut moved = Vec::new();
+    for leg in state.legs.values_mut() {
+        let old_side = leg.superseded.as_deref_mut().and_then(make);
+        if let Some(asked_by) = make(leg).or(old_side) {
+            moved.push((asked_by, leg.leg_id));
+        }
+    }
+    if !moved.is_empty() {
+        state.trail_to_entry_active = true;
+    }
+    moved
+}
+
+/// Move one position's stop to its own entry; true when it moved. While the
+/// position is leaving, the move is due instead.
+fn trail_to_entry(leg: &mut LegState, asked_by: i64) -> bool {
+    if leg.status != "open" {
+        return false;
+    }
+    let Some(entry) = stop_at_entry(leg, leg.ltp) else {
+        return false;
+    };
+    if leaving(leg, leg.ltp) {
+        leg.entry_stop_due.get_or_insert(asked_by);
+        return false;
+    }
+    leg.effective_sl = Some(entry);
+    true
+}
+
+/// Makes one position's due move unless it is leaving; the leg that asked for
+/// it when the stop did move. The market may have passed the entry since the
+/// move was asked for: the stop moves all the same, and closes the position,
+/// as it would have if it had moved then.
+fn take_due_move(leg: &mut LegState, price: Option<f64>) -> Option<i64> {
+    if leg.status != "open" || leaving(leg, price) {
+        return None;
+    }
+    let asked_by = leg.entry_stop_due.take()?;
+    leg.effective_sl = Some(stop_at_entry(leg, None)?);
+    Some(asked_by)
+}
+
+/// Whether a position is on its way out at this price: its exit is decided or
+/// under way, or the price is at its stop or target, so that its exit goes
+/// out next.
+fn leaving(leg: &LegState, price: Option<f64>) -> bool {
+    let at_a_level = || {
+        let mut risk = leg_to_position_risk(leg).ok()?;
+        // The trail has moved the stop already.
+        risk.trailing_enabled = false;
+        Some(evaluate_position(&risk, price).breached)
+    };
+    leg.exit_in_flight() || leg.exit_decided || at_a_level().unwrap_or(false)
+}
+
+/// Where one position's stop moves to: its own entry. `None` when the core
+/// leaves the stop (it would not tighten, or `price` is through the entry).
+fn stop_at_entry(leg: &LegState, price: Option<f64>) -> Option<f64> {
+    let risk = leg_to_position_risk(leg).ok()?;
+    let prices = HashMap::from([(risk.identifier.clone(), price)]);
+    let decided = trail_stops_to_entry(&[risk], &[], &prices);
+    decided.moves.first().map(|to| to.new_stop)
 }

@@ -80,7 +80,7 @@ export function render(rows) {
     'GENERATED FILE. Do not edit by hand.',
     'Run `node scripts/generate-chart-indicators.mjs` to regenerate.',
     '',
-    'These are the indicators the `/trading` chart can DRAW, from `openalgo-charts`.',
+    'These are the indicators the `/charts` chart can DRAW, from `openalgo-charts`.',
     'They are not the same set as the Python `openalgo.ta` indicators, which compute',
     'VALUES and answer questions like "what is the RSI now". A name in one list is',
     'not necessarily in the other.',

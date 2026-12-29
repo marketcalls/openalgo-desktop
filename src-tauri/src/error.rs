@@ -139,6 +139,15 @@ pub struct UncertainOrder {
     /// error in the same placement (review P2-4): the order service
     /// answers it as the session error it reads as (403, `message`).
     pub session: bool,
+    /// The broker did answer that the order failed, and only its words
+    /// ("Something went wrong") or a status like 408 leave open that the
+    /// order is placed (`outcome::answer`). A split through `/api/v1` goes
+    /// on after any answer in which the broker states an error, as on the
+    /// web, except one that comes with a server error (5xx): that counts as
+    /// lost. 1.0.15 still held the rest back after IIFL Capital's EC codes
+    /// without an order number and after Angel One's rate limit (429, 403),
+    /// which is a refusal now.
+    pub stated_error: bool,
 }
 
 impl AppError {
@@ -158,6 +167,7 @@ impl AppError {
             internal: false,
             unanswered: false,
             session: false,
+            stated_error: false,
         }))
     }
 }

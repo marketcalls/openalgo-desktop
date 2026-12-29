@@ -135,7 +135,7 @@ pub fn table() -> Vec<RouteSpec> {
         alert_channels::table(),
         historify::table(),
         broker_config::table(),
-        // The /trading terminal (web custom_indicators.py, openscript*.py).
+        // The /charts terminal (web custom_indicators.py, openscript*.py).
         custom_indicators::table(),
         openscript::table(),
         openscript_runner::table(),
@@ -546,6 +546,19 @@ fn search_and_orders() -> Vec<RouteSpec> {
             "/close_all_positions",
             User,
             orders::close_all_positions
+        ),
+        r!(
+            GET,
+            "/positions/strategies",
+            User,
+            orders::position_strategies
+        ),
+        r!(GET, "/positions/running", User, orders::running_positions),
+        r!(
+            POST,
+            "/positions/strategies/undecided",
+            User,
+            orders::settle_undecided_positions
         ),
         r!(POST, "/cancel_all_orders", User, orders::cancel_all_orders),
         r!(POST, "/cancel_order", User, orders::cancel_order),

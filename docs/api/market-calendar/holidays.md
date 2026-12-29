@@ -17,7 +17,7 @@ POST http://127.0.0.1:5000/api/v1/market/holidays
 ```json
 {
   "apikey": "<APIKEY>",
-  "year": 2026
+  "year": 2027
 }
 ```
 
@@ -28,68 +28,52 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/holidays \
   -H 'Content-Type: application/json' \
   -d '{
   "apikey": "<APIKEY>",
-  "year": 2026
+  "year": 2027
 }'
 ```
 
 ## Sample API Response
 
-Trimmed to four of the seventeen holidays of 2026.
+Trimmed to three of the fifteen holidays of 2027. On 1 January MCX closes at
+17:00 and nothing else closes, on 19 February only currency closes, and on
+22 March MCX opens at 17:00.
 
 ```json
 {
   "status": "success",
-  "year": 2026,
+  "year": 2027,
   "timezone": "Asia/Kolkata",
   "data": [
     {
-      "date": "2026-01-15",
-      "description": "Municipal Corporation Election - Maharashtra",
+      "date": "2027-01-01",
+      "description": "New Year Day",
+      "holiday_type": "TRADING_HOLIDAY",
+      "closed_exchanges": [],
+      "open_exchanges": [
+        {"exchange": "MCX", "start_time": 1798774200000, "end_time": 1798803000000},
+        {"exchange": "NCO", "start_time": 1798774200000, "end_time": 1798803000000}
+      ]
+    },
+    {
+      "date": "2027-02-19",
+      "description": "Chhatrapati Shivaji Maharaj Jayanti",
+      "holiday_type": "TRADING_HOLIDAY",
+      "closed_exchanges": ["CDS", "BCD"],
+      "open_exchanges": []
+    },
+    {
+      "date": "2027-03-22",
+      "description": "Holi",
       "holiday_type": "TRADING_HOLIDAY",
       "closed_exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD"],
       "open_exchanges": [
-        {
-          "exchange": "MCX",
-          "start_time": 1768476600000,
-          "end_time": 1768501500000
-        }
+        {"exchange": "MCX", "start_time": 1805715000000, "end_time": 1805739900000},
+        {"exchange": "NCO", "start_time": 1805715000000, "end_time": 1805739900000}
       ]
-    },
-    {
-      "date": "2026-01-26",
-      "description": "Republic Day",
-      "holiday_type": "TRADING_HOLIDAY",
-      "closed_exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"],
-      "open_exchanges": []
-    },
-    {
-      "date": "2026-11-08",
-      "description": "Diwali Laxmi Pujan (Muhurat Trading)",
-      "holiday_type": "SPECIAL_SESSION",
-      "closed_exchanges": [],
-      "open_exchanges": [
-        {"exchange": "NSE", "start_time": 1794141000000, "end_time": 1794145500000},
-        {"exchange": "BSE", "start_time": 1794141000000, "end_time": 1794145500000},
-        {"exchange": "NFO", "start_time": 1794141000000, "end_time": 1794145500000},
-        {"exchange": "BFO", "start_time": 1794141000000, "end_time": 1794145500000},
-        {"exchange": "CDS", "start_time": 1794141000000, "end_time": 1794145500000},
-        {"exchange": "BCD", "start_time": 1794141000000, "end_time": 1794145500000},
-        {"exchange": "MCX", "start_time": 1794141000000, "end_time": 1794163500000}
-      ]
-    },
-    {
-      "date": "2026-12-25",
-      "description": "Christmas",
-      "holiday_type": "TRADING_HOLIDAY",
-      "closed_exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"],
-      "open_exchanges": []
     }
   ]
 }
 ```
-
-On 2026-01-15, `1768476600000` is 17:00 IST and `1768501500000` is 23:55 IST:
-MCX trades its evening session only.
 
 ## Request Body
 
@@ -129,7 +113,7 @@ MCX trades its evening session only.
 
 | Type | Description |
 |------|-------------|
-| TRADING_HOLIDAY | The listed exchanges do not trade |
+| TRADING_HOLIDAY | The exchanges in `closed_exchanges` are closed. When NSE is not one of them, an exchange named in neither list keeps its usual hours |
 | SETTLEMENT_HOLIDAY | No settlement; trading may still run |
 | SPECIAL_SESSION | A special session on a non-trading day, such as Muhurat trading |
 
@@ -145,10 +129,16 @@ MCX trades its evening session only.
 
 ## Notes
 
-- The desktop ships the 2025 and 2026 holiday lists of OpenAlgo web. A year
-  with nothing listed answers a success with an empty `data`. You can add and
-  remove holidays on **Admin > Market Holidays**; this endpoint answers from
-  that list.
+- The desktop ships the 2025, 2026 and 2027 holiday lists of OpenAlgo web. A
+  year with nothing listed answers a success with an empty `data`. You can add
+  and remove holidays on **Admin > Market Holidays**; this endpoint answers
+  from that list.
+- The holidays of 2027 are added once, when a version of the app that has them
+  first starts. A holiday you had entered for one of those dates stays as it
+  is, and one you delete later stays deleted.
+- Diwali, 29 October 2027, is listed as closed until the exchanges announce the
+  Muhurat session, which they do shortly before it.
+- A holiday on a Saturday or Sunday is not listed, because nothing trades then.
 - In the desktop the API key is checked: a wrong key gets 403. OpenAlgo web
   answers this endpoint without checking the key, so a client that works there
   with its real key works here unchanged.

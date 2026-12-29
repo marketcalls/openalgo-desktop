@@ -7,6 +7,8 @@
 // arguments; the server's risk guard still checks the order after the
 // approval and can still refuse it.
 
+import type { Closing } from '@/lib/trading/runningStrategies'
+
 /** One paused call, as the confirm frame carries it. */
 export interface ApprovalRequest {
   tool_name: string
@@ -58,28 +60,6 @@ const LABELS: Record<string, string> = {
   price_type: 'Price type',
   price: 'Limit price',
   trigger_price: 'Trigger price',
-  workflow_json: 'Workflow',
-}
-
-/**
- * A Flow workflow as the approval card lists it: its size, not the JSON
- * itself, which can run to hundreds of thousands of characters (parity A-25).
- */
-function workflowSize(value: unknown): string {
-  let graph: unknown = value
-  if (typeof value === 'string') {
-    try {
-      graph = JSON.parse(value)
-    } catch {
-      return 'not readable as a workflow'
-    }
-  }
-  const { nodes, edges } = (graph ?? {}) as { nodes?: unknown; edges?: unknown }
-  const count = (list: unknown, one: string) => {
-    const n = Array.isArray(list) ? list.length : 0
-    return `${n} ${one}${n === 1 ? '' : 's'}`
-  }
-  return `${count(nodes, 'node')}, ${count(edges, 'connection')}`
 }
 
 function text(value: unknown): string {
@@ -112,9 +92,13 @@ function side(value: unknown): string {
   return a ? `${a} (not a side)` : ''
 }
 
-function product(value: unknown): string {
+function productCode(value: unknown): string {
   const p = upper(value)
-  const code = PRODUCT_ALIASES[p] ?? p
+  return PRODUCT_ALIASES[p] ?? p
+}
+
+function product(value: unknown): string {
+  const code = productCode(value)
   return PRODUCTS[code] ?? (code ? `product ${code}` : '')
 }
 
@@ -197,13 +181,6 @@ function sentence(tool: string, args: Record<string, unknown>): string | null {
       return `Close ${position(args)}, ${product(args.product)}, at market.`
     case 'close_all_positions':
       return 'Close every open position on the account at market, including positions opened by hand and by other strategies.'
-    case 'save_flow': {
-      // The tool stores the name with " (imported)", as the /flow import does.
-      const name = text(args.name)
-      return name
-        ? `Save the workflow "${name} (imported)" to Flow. It is saved inactive and does not run until you activate it.`
-        : null
-    }
     default:
       return null
   }
@@ -215,12 +192,7 @@ function details(args: Record<string, unknown>): ApprovalWords['details'] {
     .map(([k, v]) => ({
       name: k,
       label: LABELS[k] ?? k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()),
-      value:
-        k === 'workflow_json'
-          ? workflowSize(v)
-          : typeof v === 'object'
-            ? JSON.stringify(v)
-            : String(v),
+      value: typeof v === 'object' ? JSON.stringify(v) : String(v),
     }))
 }
 
@@ -236,6 +208,17 @@ export function describeApproval(request: ApprovalRequest): ApprovalWords {
   const words = incomplete ? null : sentence(request.tool_name, args)
   const fallback = request.tool_name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
   return { sentence: words ?? `${fallback}.`, details: details(args) }
+}
+
+/**
+ * What a paused close would end: one contract, or null for every open position. Undefined for a
+ * call that is no close, and for one that misses a detail, which the card refuses.
+ */
+export function closedBy({ tool_name, args, missing }: ApprovalRequest): Closing | undefined {
+  if ((missing ?? []).length > 0) return undefined
+  if (tool_name === 'close_all_positions') return null
+  if (tool_name !== 'close_position') return undefined
+  return { ...venue(args ?? {}), product: productCode(args?.product) }
 }
 
 /** What the server says a paused smart order will send (the preview route). */

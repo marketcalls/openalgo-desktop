@@ -180,6 +180,7 @@ async fn send_write(
                 internal: false,
                 unanswered: true,
                 session: false,
+                stated_error: false,
             })))
         }
         Err(AppError::Http(_)) => Err(outcome::refusal(

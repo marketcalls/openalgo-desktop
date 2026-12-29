@@ -186,6 +186,11 @@ async fn orders_of(b: &HdfcSkyBroker, auth: &AuthToken, kind: &str) -> Result<Ve
 /// (`test_order_book_keeps_the_half_that_was_read`), so the sign-in prompt
 /// is never hidden behind half a book.
 pub(crate) async fn raw_orders(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<Value>> {
+    Ok(both_books(b, auth).await?.0)
+}
+
+/// The rows of [`raw_orders`], and whether both books were read.
+async fn both_books(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<(Vec<Value>, bool)> {
     let mut rows = Vec::new();
     let mut first_err = None;
     let mut ok = 0;
@@ -207,7 +212,7 @@ pub(crate) async fn raw_orders(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Ve
     }
     match (ok, first_err) {
         (0, Some(e)) => Err(e),
-        _ => Ok(rows),
+        (_, missing) => Ok((rows, missing.is_none())),
     }
 }
 
@@ -320,6 +325,38 @@ pub async fn get_order_book(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<O
         &raw_orders(b, auth).await?,
         b.resolver(),
     ))
+}
+
+/// The order book for whoever follows an order: HDFC Sky shows a refused
+/// cancel or change as the order's status (`TaggedOrder::still_working`).
+pub(crate) async fn get_order_book_tagged(
+    b: &HdfcSkyBroker,
+    auth: &AuthToken,
+) -> Result<Vec<TaggedOrder>> {
+    Ok(tagged(b, &raw_orders(b, auth).await?))
+}
+
+/// The same book as proof ([`Proof`]). An order is in one of the two books,
+/// whatever its exchange: without either, none of them was read.
+pub(crate) async fn orders_as_proof(
+    b: &HdfcSkyBroker,
+    auth: &AuthToken,
+) -> Result<Proof<TaggedOrder>> {
+    let (rows, whole) = both_books(b, auth).await?;
+    let exchanges = &["NSE", "BSE", "NFO", "BFO", "CDS", "MCX"];
+    Ok(Proof::read(tagged(b, &rows), whole, exchanges))
+}
+
+fn tagged(b: &HdfcSkyBroker, rows: &[Value]) -> Vec<TaggedOrder> {
+    let shown = rows
+        .iter()
+        .filter(|r| r.is_object())
+        .map(|r| s(r, "order_status"));
+    mapping::map_orders(rows, b.resolver())
+        .into_iter()
+        .zip(shown)
+        .map(|(order, shown)| TaggedOrder::shown_as(order, &shown))
+        .collect()
 }
 
 pub async fn get_trade_book(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<Trade>> {

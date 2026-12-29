@@ -5,7 +5,7 @@
 //! other test crates through the `test-support` feature.
 
 use super::common::history::SessionReader;
-use super::common::mapping::{Exchange, Product};
+use super::common::mapping::{same_product, Exchange, Product};
 use super::common::outcome;
 use super::common::session_refusal;
 use super::common::streaming::{
@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A scripted outcome: a value, or a broker error carrying this message.
 pub type Scripted<T> = std::result::Result<T, String>;
@@ -118,6 +119,36 @@ pub struct PlaceGate {
     pub release: tokio::sync::Notify,
 }
 
+/// A broker that answers one read of the positions a second.
+pub struct PositionsPace {
+    /// A read that comes sooner is answered without the positions of these
+    /// exchanges, or fails when there are none.
+    leaves_out: &'static [&'static str],
+    answered: Option<Instant>,
+}
+
+impl PositionsPace {
+    pub fn leaving_out(exchanges: &'static [&'static str]) -> Self {
+        Self {
+            leaves_out: exchanges,
+            answered: None,
+        }
+    }
+
+    /// What a read that comes too soon gets; none when it is its turn.
+    fn refusal(&mut self) -> Option<Result<Vec<&'static str>>> {
+        let too_soon = |at: Instant| at.elapsed() < Duration::from_secs(1);
+        if !self.answered.is_some_and(too_soon) {
+            self.answered = Some(Instant::now());
+            return None;
+        }
+        Some(match self.leaves_out {
+            [] => Err(AppError::Broker("Too many requests".into())),
+            left_out => Ok(left_out.to_vec()),
+        })
+    }
+}
+
 /// Every call the mock received, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MockCall {
@@ -179,6 +210,13 @@ pub struct MockBroker {
     pub order_book: Mutex<Option<Scripted<Vec<Order>>>>,
     pub trade_book: Mutex<Option<Scripted<Vec<Trade>>>>,
     pub positions: Mutex<Option<Scripted<Vec<Position>>>>,
+    /// When set, the next read of the positions waits in it. Taken on first
+    /// use: later reads are not held.
+    pub positions_gate: Mutex<Option<Arc<PlaceGate>>>,
+    /// Exchanges whose positions the broker leaves out of the book.
+    pub unread_positions: Mutex<&'static [&'static str]>,
+    /// Reads of the position book that come too soon are refused, when set.
+    pub positions_pace: Mutex<Option<PositionsPace>>,
     pub holdings: Mutex<Option<Scripted<Vec<Holding>>>>,
     /// Portfolio totals the broker reports with its holdings (Angel).
     pub holdings_totals: Mutex<Option<PortfolioStats>>,
@@ -300,6 +338,8 @@ impl MockBroker {
             order_book: Mutex::new(None),
             trade_book: Mutex::new(None),
             positions: Mutex::new(None),
+            unread_positions: Mutex::new(&[]),
+            positions_pace: Mutex::new(None),
             holdings: Mutex::new(None),
             holdings_totals: Mutex::new(None),
             funds: Mutex::new(None),
@@ -339,6 +379,7 @@ impl MockBroker {
             place_gate: Mutex::new(None),
             master_gate: Mutex::new(None),
             quote_gate: Mutex::new(None),
+            positions_gate: Mutex::new(None),
             strategies: Mutex::new(Vec::new()),
         }
     }
@@ -641,7 +682,7 @@ impl Broker for MockBroker {
             .find(|p| {
                 p.symbol == symbol
                     && p.exchange == exchange.as_str()
-                    && p.product == product.as_str()
+                    && same_product(exchange.as_str(), &p.product, product.as_str())
             })
             .map(|p| i64::from(p.quantity))
             .unwrap_or(0))
@@ -684,7 +725,26 @@ impl Broker for MockBroker {
     }
     async fn get_positions(&self, _: &AuthToken) -> Result<Vec<Position>> {
         self.record(MockCall::Positions);
+        let gate = self.positions_gate.lock().take();
+        if let Some(g) = gate {
+            g.entered.notify_one();
+            g.release.notified().await;
+        }
         out(&self.positions, Vec::new)
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        let pace = &self.positions_pace;
+        let refusal = pace.lock().as_mut().and_then(PositionsPace::refusal);
+        if let Some(refusal) = refusal {
+            self.record(MockCall::Positions);
+            return refusal.map(|left_out| (Vec::new(), left_out));
+        }
+        let rows = self.get_positions(auth).await?;
+        Ok((rows, self.unread_positions.lock().to_vec()))
     }
     async fn get_holdings(&self, _: &AuthToken) -> Result<Vec<Holding>> {
         self.record(MockCall::Holdings);
@@ -969,6 +1029,7 @@ impl BrokerFeed for MockFeed {
                     pending_quantity: i("pending_quantity"),
                     average_price: f("average_price"),
                     rejection_reason: s("rejection_reason"),
+                    ..OrderUpdate::default()
                 })]
             }
             _ if v.get("auth") == Some(&serde_json::json!("denied")) => {

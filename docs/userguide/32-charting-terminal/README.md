@@ -2,14 +2,16 @@
 
 ## Introduction
 
-The charting terminal at `/trading` is where you read a chart and trade from
+The charting terminal at `/charts` is where you read a chart and trade from
 it. It uses `openalgo-charts` 2.7.5, the same charting engine as OpenAlgo web:
 19 chart types, 113 built-in indicators plus your own, and 90 drawing tools,
 on the same broker session and market data feed as the rest of the app. It
 also runs OpenScript studies, backtests and live strategies.
 
-Open it with **Terminals**, **Trading** in the side menu, or
-`http://127.0.0.1:5000/trading`. It is a full-screen terminal: instead of the
+Open it with **Terminals**, **Charts** in the side menu, or
+`http://127.0.0.1:5000/charts`. Before 1.0.16 the page was called Trading, at
+`/trading`; old links and bookmarks still open it, with the symbol they name.
+It is a full-screen terminal: instead of the
 side menu and the top bar it has its own toolbar, with your broker, the badge
 **Live** or **Analyze**, the mode switch, light or dark, and your initial at the
 right. **Dashboard** at the left end leads back to the rest of the app.
@@ -120,6 +122,25 @@ as they are and tells you which are still open on the symbol
 ([chapter 14](../14-positions-holdings/README.md#closing-a-position)). Rows update from your broker's
 order stream and are checked against the order book shortly after.
 
+**A close acts only in the mode the terminal shows.** This holds for **Close**
+and **Close all** in the dock, and for **Close position** and **Reverse
+position** in a chart's right-click menu. If OpenAlgo was switched between Live
+and Sandbox somewhere else, such as on your phone, nothing is closed, a message
+says so, and the terminal changes to the mode OpenAlgo is in. A question that is
+open during the switch goes away, and so does an open right-click menu.
+**Close names a running strategy that holds the position.** A strategy on the
+Strategies page and an OpenScript strategy do not know of your close, and their
+next exit can sell the same quantity again. The question says so and says where
+to close the position instead; see
+[Closing a position](../14-positions-holdings/README.md#closing-a-position). The
+close button on the chart's own position line does not ask.
+
+**Close half** and the close button on the chart's own position line send an
+ordinary order. When the chart shows Sandbox, it asks OpenAlgo for its mode
+first and sends nothing if that is Live; an answer up to five seconds old
+counts. When the chart shows Live and OpenAlgo is in Sandbox, the order goes to
+the sandbox.
+
 The dock's cancel, modify and close are the app acting for you, so Semi-Auto
 does not hold them.
 
@@ -229,7 +250,7 @@ A message may carry placeholders such as `{{ticker}}`, `{{price}}`,
 The **Alerts** panel on the right rail lists your alerts, with a **Log** tab of
 what fired. The log is kept in OpenAlgo's database for 90 days, so it survives
 a restart. Alerts are checked by the open terminal: they fire only while
-`/trading` is open in OpenAlgo Desktop (or a browser tab), and they never place
+`/charts` is open in OpenAlgo Desktop (or a browser tab), and they never place
 orders.
 
 ## Market replay

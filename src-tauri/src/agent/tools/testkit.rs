@@ -151,6 +151,7 @@ impl Kit {
             conversation_id: Some(1),
             run_id: "run-1".into(),
             session_id: "session-1".into(),
+            approved_at: self.app().now(),
             user_id: "trader".into(),
             api_key: Secret::new(self.key.clone()),
             caps: Capabilities::default(),

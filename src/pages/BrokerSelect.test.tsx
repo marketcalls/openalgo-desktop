@@ -414,7 +414,7 @@ describe('Switching truthfully', () => {
 describe('A switch the server refuses', () => {
   it('names what still runs and offers no confirm', async () => {
     const why =
-      'Zerodha still has 2 running Live strategies. They are not moved to another broker. First stop the strategies and protection, then switch. Nothing was changed.'
+      'Zerodha still has 2 running Live strategies. They are not moved to another broker. First stop the strategies, then switch. Nothing was changed.'
     list = {
       ...brokerList([
         { ...saved(brokerEntry('zerodha', 'Zerodha', 'redirect'), {}), active: true },

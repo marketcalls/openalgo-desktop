@@ -19,6 +19,7 @@ import {
 } from 'react'
 import { tradingApi } from '@/api/trading'
 import { useLivePrice } from '@/hooks/useLivePrice'
+import { shownMode } from '@/lib/trading/bookMode'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -220,6 +221,7 @@ export function TradingDock({
       counts={counts}
       header={
         <PnlStrip
+          mode={shownMode(appMode)}
           openPnl={openPnl.pnl}
           openCount={openPnl.open}
           realised={realised}
@@ -255,6 +257,7 @@ export function TradingDock({
       )}
       {tab === 'positions' && (
         <PositionsTable
+          mode={shownMode(appMode)}
           positions={livePositions}
           activeSymbol={activeSymbol}
           onPick={onPick}

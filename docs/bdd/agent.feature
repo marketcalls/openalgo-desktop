@@ -181,6 +181,17 @@ Feature: The Agent and the chart Assistant
       | the Agent page                |
       | the Assistant beside a chart  |
 
+  # Source: src/components/agent/OrderApproval.tsx
+  # Test: src/components/agent/OrderApproval.test.tsx "names the running strategy that holds it (%s)"
+  # Test: src/components/agent/OrderApproval.test.tsx "names them for a close of every position"
+  # Test: src/components/agent/OrderApproval.test.tsx "says when that could not be read"
+  @FR-AI-11
+  Scenario: The Agent wants to close what a running strategy holds
+    Given the strategy "EMA Cross" runs and holds 100 SBIN
+    When the Agent wants to close SBIN
+    Then the card says that "EMA Cross" can still sell the same quantity again
+    And it says where to close the position instead
+
   # Source: src-tauri/src/agent/chat/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "a_rejection_tells_the_model_and_runs_nothing"
   @FR-AI-11
@@ -347,13 +358,13 @@ Feature: The Agent and the chart Assistant
     And no key, token or password is in it
 
   # Source: src-tauri/src/agent/tools/flow_gen.rs
-  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "saving_pauses_for_approval_with_a_card_that_counts_the_workflow"
+  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "saving_pauses_for_approval_with_a_card_that_shows_the_whole_workflow"
   # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice"
   @FR-AI-23
   Scenario: The Agent writes a workflow
     Given the trader asked on the Agent page for a workflow
     When the Agent wants to save it
-    Then a card shows its nodes and connections, and nothing is saved yet
+    Then a card shows the whole workflow, line by line, and nothing is saved yet
     And after the approval the workflow is in Flow, switched off
     And the Assistant and voice cannot save a workflow at all
 

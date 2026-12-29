@@ -204,6 +204,8 @@ fn trade_book() {
     assert_eq!(trades[1].symbol, "NIFTY06OCT2624500CE");
     assert_eq!(trades[1].product, "MIS");
     assert_eq!(trades[1].trade_value, 75.0 * 101.2);
+    // "The total quantity traded from this particular order" (Upstox).
+    assert_eq!(trades[1].traded, Traded::SoFar(75));
     assert_eq!(trades[1].timestamp, "2026-09-21 14:00:01");
 }
 

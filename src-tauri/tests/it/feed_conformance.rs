@@ -17,6 +17,7 @@
 //! edited by hand to that shape (`tests/fixtures/web/INDEX.md`), so there
 //! is no tolerance.
 
+use crate::broker_session_e2e::free_ports;
 use crate::feed_support;
 
 use feed_support::*;
@@ -495,14 +496,8 @@ async fn transcripts_against_the_running_app() {
         eventually(Duration::from_secs(10), || h.ctx.websocket.is_connected()).await,
         "the session's market data feed connects"
     );
-    let free = || {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    };
-    h.ctx.pin_listener_ports(free(), free());
+    let (http, ws) = free_ports();
+    h.ctx.pin_listener_ports(http, ws);
     let feed = FeedService::new(h.ctx.clone());
     assert!(matches!(feed.start().await, ServerStatus::Running { .. }));
     let url = format!("ws://{}", feed.local_addr().await.unwrap());

@@ -470,10 +470,11 @@ impl Runner {
             let last_try = Instant::now() >= deadline;
             match read {
                 Ok((positions, holdings)) => {
-                    let sizes: Vec<Option<i64>> = listed
-                        .iter()
-                        .map(|c| books::destination_net(&positions, holdings.as_ref(), c))
-                        .collect();
+                    let size = |(c, h): (&books::Listed, &store::Holding)| {
+                        books::destination_net(&positions, holdings.as_ref(), c)
+                            .filter(|net| books::settles(&positions, c, *net, h.quantity))
+                    };
+                    let sizes: Vec<Option<i64>> = listed.iter().zip(held).map(size).collect();
                     match sizes.iter().position(Option::is_none) {
                         None => return Ok(sizes.into_iter().flatten().collect()),
                         Some(n) if last_try => {

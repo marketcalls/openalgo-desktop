@@ -18,7 +18,7 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 
 ```
 +------------+-----------------------------------------------------------+
-| OpenAlgo   | Page title        [broker] [LIVE] (mode) (light/dark) (O) |
+| OpenAlgo < | Page title        [broker] [LIVE] (mode) (light/dark) (O) |
 |            +-----------------------------------------------------------+
 | HOME       |                                                           |
 |  Dashboard |                                                           |
@@ -27,10 +27,10 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 |  Orderbook |                                                           |
 |  ...       |                                                           |
 | TERMINALS  |                                                           |
-|  Trading   |                                                           |
+|  Charts    |                                                           |
 |  ...       |                                                           |
 |            +-----------------------------------------------------------+
-| Collapse   | broker | 1 session      www.openalgo.in  ...    v1.0.15  |
+|            | broker | 1 session      www.openalgo.in  ...    v1.0.15  |
 +------------+-----------------------------------------------------------+
 ```
 
@@ -38,7 +38,7 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 | --- | --- | --- |
 | Side menu | At the left | Every page, in groups |
 | Top bar | Over the page | The page's title, the mode badge and switch, light or dark, and your initial |
-| Account menu | Your initial, at the top right | Your account and settings pages, **Check for Updates** and **Logout** |
+| Account menu | Your initial, at the top right | **Profile**, **API Key**, **Connected devices**, **Check for Updates** and **Logout** |
 | Status strip | Along the bottom | The broker, the number of signed-in sessions, links and the app's version |
 
 On a phone there is no side menu and no status strip. See
@@ -59,7 +59,7 @@ app draws the group headings in capitals.
 | | **Holdings** | Your delivery holdings (not shown for a crypto broker) |
 | | **PnL Tracker** | The day's profit and loss as a curve ([chapter 24](../24-pnl-tracker/README.md)) |
 | | **Action Center** | Orders waiting for your approval in Semi-Auto mode ([chapter 22](../22-action-center/README.md)) |
-| **Terminals** | **Trading** | The charting terminal ([chapter 32](../32-charting-terminal/README.md)) |
+| **Terminals** | **Charts** | The charting terminal ([chapter 32](../32-charting-terminal/README.md)) |
 | | **Scalping** | The keyboard-driven scalping terminal ([guide](../../scalping.md)) |
 | | **Agent** | Ask about your account and the market in a chat, on a model you set up under **Admin**, **Agent Config** |
 | **Tools** | **Tools** | Options and analysis tools: option chain, Greeks, OI tracker, max pain, straddles, strategy builder and more ([chapter 31](../31-tools/README.md)). The number beside it is how many there are |
@@ -90,16 +90,23 @@ version.
 
 In a window at least 1280 pixels wide the side menu is open, with names. In a
 narrower window it shows only icons; rest the pointer on an icon to read its
-name. **Collapse** at the bottom of the menu narrows it, and the button in the
-same place opens it again. OpenAlgo remembers your choice.
+name. The button beside the OpenAlgo name at the top of the menu narrows it.
+To open it again, choose the logo in the same place; a touch screen shows an
+icon there instead. OpenAlgo remembers your choice.
+
+### Scroll bars
+
+A scroll bar shows while you scroll and hides again after a moment. Moving the
+mouse to its place at the edge shows it too, so you can drag it.
 
 ### If you prefer the old bar
 
 Open **System**, **Profile**, the **Theme** tab. Under **Navigation**, choose
 **Top bar** instead of **Side rail**. The pages Dashboard, Orderbook,
-Tradebook, Positions, Trading, Platforms, Strategies, Logs and Tools are then
+Tradebook, Positions, Charts, Platforms, Strategies, Logs and Tools are then
 tabs along the top; in a narrower window the last ones move under **More**.
-Everything else is in the account menu. The guides describe the side menu.
+Everything else is in the account menu, under the side menu's headings. The
+guides describe the side menu.
 
 ## The top bar
 
@@ -121,9 +128,9 @@ Rest the pointer on a button to read what it does: the mode switch says
 ### How to tell the mode at a glance
 
 In Live mode the badge is a solid plate. In analyzer mode the whole window
-changes: it turns to a dark petrol blue with cyan, a striped tape runs along
-the top edge, the lines between the parts are dashed, and the badge reads
-**Analyze**. Look for the tape before you place an order.
+changes: it turns to a dark petrol blue with cyan, the lines between the parts
+are dashed, and the badge reads **Analyze**. Read the badge before you place
+an order.
 
 Switching shows "Switched to Analyze mode" or "Switched to Live mode", and on
 the way into analyzer mode a reminder that it is for testing. See
@@ -131,19 +138,27 @@ the way into analyzer mode a reminder that it is for testing. See
 
 ## The account menu
 
-Choose your initial at the top right. The menu lists the account and settings
-pages again (Profile, API Key, Action Center, Connected devices, Agent, Master
-Contract, Alerts, Holdings, Flow Editor, Scalping, PnL Tracker, Historify,
-Search, Sandbox, Leverage, Server Settings and Admin), so they are one step
-away on the pages that have no side menu. Two entries are only here:
+Choose your initial at the top right. Beside the side menu, and on a phone, the
+menu holds what belongs to your account: **Profile**, **API Key**, **Connected
+devices** and the two entries below. The side menu, and **Menu** on a phone,
+list every other page.
+
+With the **Top bar**, in the charting terminal and in the Flow editor nothing
+else on the screen leads to those pages, so the menu lists them too, under the
+side menu's headings: **PnL Tracker**, **Holdings** and **Action Center** under
+**Books**, **Scalping** and **Agent** under **Terminals**, **Flow Editor** and
+**Alerts** under **Automate**, **Historify**, **Search** and **Master
+Contract** under **Data**, and **Sandbox**, **Leverage**, **Server Settings**,
+**Admin** and **Docs** under **System**. Where a guide says "Open **Books**,
+**Holdings**", look there. Historify and the Playground list the same pages in
+one column.
+
+Two entries are only in this menu:
 
 | Entry | What it does |
 | --- | --- |
 | **Check for Updates** | Asks for a newer version ([guide](../../user/updating.md)) |
 | **Logout** | Signs you out, after a confirmation |
-
-The account menus on Historify and in the Playground have **Logout** but no
-**Check for Updates**: open any other page for it.
 
 ### Logging out
 
@@ -154,7 +169,7 @@ and the broker session ends.
 
 ## Pages that fill the window
 
-The charting terminal (**Trading**), the Playground, **Historify** and the
+The charting terminal (**Charts**), the Playground, **Historify** and the
 Flow editor use the whole window. They have no side menu and no status strip.
 Their own bar holds the mode badge, the switches and your initial, and a
 **Dashboard** button that leads back.
@@ -169,7 +184,7 @@ to leave more room.
 
 A phone shows the same pages in another arrangement:
 
-- **Along the bottom**: Dashboard, Orderbook, Positions, Trading and **Menu**.
+- **Along the bottom**: Dashboard, Orderbook, Positions, Charts and **Menu**.
 - **Menu** (or the menu button at the top left) lists every page in the same
   groups as the side menu. Where a guide says **Books**, **Tradebook**, tap
   **Menu**, then **Tradebook** under **Books**.
@@ -191,14 +206,18 @@ app's own window never gets that narrow.
 | Before 1.0.15 | From 1.0.15 |
 | --- | --- |
 | Dashboard, Orderbook, Tradebook, Positions, Trading, Platforms, Strategies, Logs and Tools in the bar at the top | The side menu (or choose **Top bar** in **Profile**, **Theme**) |
-| Holdings, Action Center, PnL Tracker in the profile menu | Side menu, **Books**; still in the account menu |
-| Scalping, Agent in the profile menu | Side menu, **Terminals**; still in the account menu |
-| Flow Editor, Alerts in the profile menu | Side menu, **Automate**; still in the account menu |
-| Historify, Search, Master Contract in the profile menu | Side menu, **Data**; still in the account menu |
-| API Key, Sandbox, Server Settings, Admin, Profile in the profile menu | Side menu, **System**; still in the account menu |
+| Holdings, Action Center, PnL Tracker in the profile menu | Side menu, **Books** |
+| Scalping, Agent in the profile menu | Side menu, **Terminals** |
+| Flow Editor, Alerts in the profile menu | Side menu, **Automate** |
+| Historify, Search, Master Contract in the profile menu | Side menu, **Data** |
+| Sandbox, Server Settings, Admin, Leverage in the profile menu | Side menu, **System** |
+| Profile, API Key, Connected devices in the profile menu | Side menu, **System**, and the account menu |
 | **Check for Updates**, **Logout** in the profile menu | The account menu (your initial, at the top right) |
 | Version and sessions in the footer | The status strip at the bottom |
-| Violet in analyzer mode | Dark petrol and cyan, dashed lines, and a striped tape along the top |
+| Violet in analyzer mode | Dark petrol and cyan, with dashed lines |
+
+In 1.0.16 the charting page changed its name from **Trading** to **Charts**,
+and the account menu stopped repeating the pages of the side menu.
 
 ## What each page is for
 

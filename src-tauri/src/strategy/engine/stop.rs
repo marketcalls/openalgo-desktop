@@ -2,7 +2,11 @@
 //! `close_leg`): request the exits, then finalise once fills confirm the
 //! run is flat.
 
-use super::{ev, StopOutcome, StrategyModule, STATE_UNAVAILABLE};
+use super::{
+    close_answer, ev, StopOutcome, StrategyModule, EXIT_NOT_FILLING, EXIT_UNDER_WAY,
+    STATE_UNAVAILABLE,
+};
+use crate::strategy::dispatch::RunMode;
 use crate::strategy::state::ExitScope;
 use crate::strategy::store::{RunRow, StopRequest, StrategyRow, ORDER_KINDS};
 use futures_util::future::BoxFuture;
@@ -389,38 +393,20 @@ impl StrategyModule {
                 run_id,
                 &strategy,
                 (&[leg_id], ExitScope::Held),
-                "exit_leg_manual",
+                close_answer::CLOSE_LEG,
                 mode,
                 user_id,
             )
             .await;
         if exits.is_empty() {
-            return StopOutcome::err("That leg is not open");
-        }
-        if exits.iter().any(|e| e["unconfirmed"] == json!(true)) {
-            return StopOutcome {
-                ok: false,
-                stop_pending: false,
-                error: Some(
-                    "The exit was sent, but the broker did not confirm it. It may have been placed, so it is not sent again; check the order book. The leg stays managed until the broker's order book settles it."
-                        .into(),
-                ),
-                exits,
-                ..Default::default()
-            };
+            return self.nothing_to_close(run_id, leg_id, mode);
         }
         // Non-empty is not success: a refused exit is still a held position.
         if exits.iter().any(|e| e["ok"] != json!(true)) {
-            let errors = exits
-                .iter()
-                .filter(|e| e["ok"] != json!(true))
-                .map(|e| e["error"].as_str().unwrap_or("refused").to_string())
-                .collect::<Vec<_>>()
-                .join("; ");
+            let orders = self.store.list_orders(run_id).unwrap_or_default();
             return StopOutcome {
-                ok: false,
-                stop_pending: false,
-                error: Some(format!("Exit refused: {}", errors)),
+                error: Some(close_answer::error(&exits)),
+                page_error: close_answer::page_error(leg_id, &exits, &orders),
                 exits,
                 ..Default::default()
             };
@@ -455,6 +441,25 @@ impl StrategyModule {
             exits,
             run_stopped: Some(stopped || run_closed),
             ..Default::default()
+        }
+    }
+
+    /// A close that found nothing to send. "Not open" is untrue of a leg
+    /// that an exit already holds, so the page says what holds it.
+    fn nothing_to_close(&self, run_id: i64, leg_id: i64, mode: RunMode) -> StopOutcome {
+        let exiting = self.state.with_run(run_id, |run| {
+            let leg = run.leg(leg_id);
+            leg.is_some_and(|l| l.exit_in_flight() || l.superseded.is_some())
+        });
+        let what_next = match mode {
+            RunMode::Live => EXIT_NOT_FILLING,
+            RunMode::Sandbox => "",
+        };
+        StopOutcome {
+            page_error: exiting
+                .unwrap_or(false)
+                .then(|| format!("{}{}", EXIT_UNDER_WAY, what_next)),
+            ..StopOutcome::err("That leg is not open")
         }
     }
 

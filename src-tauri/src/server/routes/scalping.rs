@@ -138,12 +138,12 @@ pub async fn close_leg(State(ctx): Ctx, JsonBody(b): JsonBody) -> Response {
     send(svc::close_leg(&ctx, &b).await)
 }
 
-pub async fn close_all(State(ctx): Ctx) -> Response {
-    send(svc::close_all(&ctx).await)
+pub async fn close_all(State(ctx): Ctx, JsonBody(b): JsonBody) -> Response {
+    send(svc::close_all(&ctx, &b).await)
 }
 
-pub async fn cancel_all(State(ctx): Ctx) -> Response {
-    send(svc::cancel_all(&ctx).await)
+pub async fn cancel_all(State(ctx): Ctx, JsonBody(b): JsonBody) -> Response {
+    send(svc::cancel_all(&ctx, &b).await)
 }
 
 pub async fn tracked(State(ctx): Ctx) -> Response {

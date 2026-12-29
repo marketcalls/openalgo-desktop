@@ -459,7 +459,7 @@ function ListBlock({
 function ProductDownloads({ product }: { product: Product }) {
   const [selectedPlatform, setSelectedPlatform] = useState<Platform>(detectPlatform)
 
-  // The jump links land each card clear of the sticky header (56, 60 with the Analyzer tape).
+  // The jump links land each card clear of the sticky header.
   return (
     <Card id={product.id} className="scroll-mt-24">
       <div

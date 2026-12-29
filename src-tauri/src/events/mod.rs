@@ -28,6 +28,9 @@ pub enum Topic {
     OrderUpdate,
     AllOrdersCancelled,
     PositionClosed,
+    /// Orders that close the whole position in a contract were sent (desktop
+    /// topic; the web reads it from the order's name and its fields).
+    PositionClosing,
     BasketCompleted,
     SplitCompleted,
     OptionsCompleted,
@@ -39,6 +42,8 @@ pub enum Topic {
     SandboxOrderFilled,
     SandboxAutoSquareoff,
     SandboxT1Settlement,
+    /// The sandbox's positions were cleared by a reset (desktop topic).
+    SandboxCleared,
     /// Analyzer (sandbox) mode was changed, by any path: the app, the API,
     /// MCP or Telegram (desktop topic, UI-01; the web has no such event).
     AnalyzerModeChanged,
@@ -62,6 +67,9 @@ pub enum Topic {
     /// WhatsApp logged out the linked device OpenAlgo sends from (web
     /// `events/channel_events.py`).
     WhatsAppLoggedOut,
+    /// What the trader has to know about a scalping stop's exit (web
+    /// `events/scalping_events.py`).
+    ScalpingStopExit,
 }
 
 impl Topic {
@@ -78,6 +86,7 @@ impl Topic {
             Topic::OrderUpdate => "order.update",
             Topic::AllOrdersCancelled => "orders.all_cancelled",
             Topic::PositionClosed => "position.closed",
+            Topic::PositionClosing => "position.closing",
             Topic::BasketCompleted => "basket.completed",
             Topic::SplitCompleted => "split.completed",
             Topic::OptionsCompleted => "options.completed",
@@ -87,6 +96,7 @@ impl Topic {
             Topic::SandboxOrderFilled => "sandbox.order_filled",
             Topic::SandboxAutoSquareoff => "sandbox.auto_squareoff",
             Topic::SandboxT1Settlement => "sandbox.t1_settlement",
+            Topic::SandboxCleared => "sandbox.cleared",
             Topic::AnalyzerModeChanged => "analyzer.mode_changed",
             Topic::GttPlaced => "gtt.placed",
             Topic::GttFailed => "gtt.failed",
@@ -105,6 +115,7 @@ impl Topic {
             Topic::PendingOrderUpdated => "action_center.pending_order_updated",
             Topic::Historify => "historify.update",
             Topic::WhatsAppLoggedOut => "whatsapp.logged_out",
+            Topic::ScalpingStopExit => "scalping.stop_exit",
         }
     }
 }
@@ -152,10 +163,36 @@ pub struct OrderUpdate {
     pub pending_quantity: i64,
     pub average_price: f64,
     pub rejection_reason: String,
+    /// The broker refused a cancel or a change of this order, shows that as
+    /// its status, and the order works on (`TaggedOrder::still_working`).
+    pub still_working: bool,
+    /// The broker's message describes one fill, sized as that fill, and not
+    /// the order: its "complete" does not say the order is.
+    pub fill_only: bool,
     /// The broker session this update came from (EV-02); 0 for updates not
     /// tied to a session (the sandbox). The bus does not deliver one from an
     /// earlier session.
     pub session_generation: u64,
+}
+
+/// The order a sandbox GTT placed when it triggered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriggeredOrder {
+    pub orderid: String,
+    /// Whose it is: who placed the GTT, or "GTT" where that has no name.
+    pub strategy: String,
+    pub product: String,
+}
+
+/// One order of a close.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosingOrder {
+    /// Empty for one that was refused, or whose answer was lost: its share of
+    /// the position stays open.
+    pub orderid: String,
+    /// What it was sent for. Only read when a close went out in several
+    /// orders, to tell what of the position each of them ends.
+    pub quantity: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,6 +294,18 @@ pub enum Event {
         meta: OrderMeta,
         message: Option<String>,
     },
+    /// Orders that close the whole position in a contract, published before
+    /// their `order.placed`, or after it when they carry the name
+    /// `strategy::book::SCALPING_EXIT`. They are nobody's trade: the strategy
+    /// book ends with them what every strategy held in the position, whoever
+    /// pressed Close and whatever name the orders carry.
+    PositionClosing {
+        mode: Mode,
+        symbol: String,
+        exchange: String,
+        product: String,
+        orders: Vec<ClosingOrder>,
+    },
     BasketCompleted {
         meta: OrderMeta,
         strategy: Option<String>,
@@ -306,6 +355,11 @@ pub enum Event {
     SandboxAutoSquareoff {
         meta: OrderMeta,
     },
+    /// The sandbox's positions and holdings were cleared by a reset, which
+    /// also deleted its orders or kept them as history.
+    SandboxCleared {
+        orders_deleted: bool,
+    },
     SandboxT1Settlement {
         meta: OrderMeta,
     },
@@ -321,7 +375,9 @@ pub enum Event {
         symbol: String,
         exchange: String,
         trigger_id: String,
-        triggered_order_id: String,
+        /// The order a sandbox GTT placed when it triggered. Of the order a
+        /// broker places for its own GTT, OpenAlgo is not told.
+        triggered: Option<TriggeredOrder>,
     },
     BrokerConnected {
         broker: String,
@@ -365,6 +421,41 @@ pub enum Event {
     WhatsAppLoggedOut {
         link: String,
     },
+    /// Something about a scalping stop, or a Close, that the trader has to
+    /// know with or without a page open. Told once per cause, never per
+    /// price.
+    ScalpingStop(StopNotice),
+}
+
+/// What the trader is told about one leg's stop, or about every stop (then
+/// it names no contract).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StopNotice {
+    /// `live` or `analyze`.
+    pub mode: String,
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+    /// The whole message: it names the contract itself. Empty when there is
+    /// nothing to say (`is_quiet`).
+    pub text: String,
+    /// False for the word that it is over.
+    pub needs_trader: bool,
+}
+
+impl StopNotice {
+    /// The position is closed and nobody was told of a problem since the
+    /// start: it only ends an alert the Health page still lists from before.
+    pub fn is_quiet(&self) -> bool {
+        self.text.is_empty() && !self.needs_trader
+    }
+
+    /// The leg the notice is about; none when it is about every stop.
+    pub fn leg(&self) -> Option<String> {
+        (!self.symbol.is_empty()).then(|| {
+            crate::scalping::monitor::slkey(&self.mode, &self.symbol, &self.exchange, &self.product)
+        })
+    }
 }
 
 impl Event {
@@ -381,6 +472,7 @@ impl Event {
             Event::OrderUpdate(_) => Topic::OrderUpdate,
             Event::AllOrdersCancelled { .. } => Topic::AllOrdersCancelled,
             Event::PositionClosed { .. } => Topic::PositionClosed,
+            Event::PositionClosing { .. } => Topic::PositionClosing,
             Event::BasketCompleted { .. } => Topic::BasketCompleted,
             Event::SplitCompleted { .. } => Topic::SplitCompleted,
             Event::OptionsCompleted { .. } => Topic::OptionsCompleted,
@@ -390,6 +482,7 @@ impl Event {
             Event::SandboxOrderFilled { .. } => Topic::SandboxOrderFilled,
             Event::SandboxAutoSquareoff { .. } => Topic::SandboxAutoSquareoff,
             Event::SandboxT1Settlement { .. } => Topic::SandboxT1Settlement,
+            Event::SandboxCleared { .. } => Topic::SandboxCleared,
             Event::AnalyzerModeChanged { .. } => Topic::AnalyzerModeChanged,
             Event::Gtt { kind, .. } => match kind {
                 GttKind::Placed => Topic::GttPlaced,
@@ -410,6 +503,7 @@ impl Event {
             Event::PendingOrderUpdated { .. } => Topic::PendingOrderUpdated,
             Event::Historify { .. } => Topic::Historify,
             Event::WhatsAppLoggedOut { .. } => Topic::WhatsAppLoggedOut,
+            Event::ScalpingStop(_) => Topic::ScalpingStopExit,
         }
     }
 

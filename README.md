@@ -67,10 +67,10 @@ Moving over from OpenAlgo web? See
 | --- | --- | --- |
 | **Unified Broker API** | `/api/v1/` | External platforms and your own code: TradingView, Amibroker, Chartink, GoCharting, Excel, the Python SDK and the other official SDKs, and AI clients over MCP. One contract across 40 brokers, answering exactly as OpenAlgo web does. |
 | **Strategy Module and RMS** | `/strategy` | Traders who run multi-leg options strategies, or trade TradingView and GoCharting alerts one signal at a time, with stop, target and trailing rules decided by one risk engine. |
-| **Charting Terminal and OpenScript** | `/trading` | Traders who trade from the chart: a full-screen terminal with an order dock, custom indicators, and OpenScript studies and strategies that are backtested and run live on the same engine. |
+| **Charting Terminal and OpenScript** | `/charts` | Traders who trade from the chart: a full-screen terminal with an order dock, custom indicators, and OpenScript studies and strategies that are backtested and run live on the same engine. |
 | **Scalping Terminal** | `/scalping` | Fast intraday trades in options, futures and equity from the keyboard, with stop-loss, target and trailing protection that OpenAlgo watches for you. |
 | **Options Trading Suite** | `/tools` | Options traders: seventeen tools (Strategy Builder with payoff diagrams and live Greeks, Strategy Portfolio, Sector Rotation, Option Chain, Option Greeks, OI Tracker, OI Range, Max Pain, Straddle Chart, Straddle PnL, Vol Surface, GEX Dashboard, Strike Profile, Gamma Density, IV Smile, OI Profile, Arbitrage). Each one uses your connected broker's data. |
-| **AI Agent** | `/agent` | Traders who would rather ask: a chat, also a panel beside the `/trading` chart, that reads your own account and market data through OpenAlgo, draws charts, computes 128 indicators and marks up your chart. It places an order only after you approve that order. Bring a model from OpenAI, Anthropic, Gemini and others, a ChatGPT Plus or Pro plan, or a local model through Ollama. |
+| **AI Agent** | `/agent` | Traders who would rather ask: a chat, also a panel beside the `/charts` chart, that reads your own account and market data through OpenAlgo, draws charts, computes 128 indicators and marks up your chart. It places an order only after you approve that order. Bring a model from OpenAI, Anthropic, Gemini and others, a ChatGPT Plus or Pro plan, or a local model through Ollama. |
 
 Every one of them can run in sandbox mode (analyzer mode) first: while it is
 on, every order from the app, the API, webhooks and MCP clients goes to the
@@ -370,7 +370,7 @@ coverage still apply:
 
 [Strategy module and risk engine](docs/prompt/strategy_rms_documentation.md)
 
-### Charting Terminal and OpenScript (`/trading`)
+### Charting Terminal and OpenScript (`/charts`)
 
 - A full-screen charting terminal on `openalgo-charts`, with an order dock and
   keyboard shortcuts
@@ -440,7 +440,7 @@ scheduler, exports and charts.
 ### AI Agent (`/agent`)
 
 A built-in agent, on its own page and as the Assistant panel beside the
-`/trading` chart:
+`/charts` chart:
 
 - Reads quotes, depth, history, option chains, Greeks and your books through
   OpenAlgo's own services, and in analyzer mode your sandbox account
@@ -528,7 +528,7 @@ and send commands.
 - A side menu with every page, a top bar with your broker and the mode, and a
   menu of its own on a phone
 - Light and dark themes with accent colors, and a look of its own in analyzer
-  mode: dark petrol blue with cyan and a striped tape along the top
+  mode: dark petrol blue with cyan and dashed lines
 - Opens in the app's own window, and in any browser on the same computer
 
 ## Supported Platforms
@@ -579,7 +579,7 @@ Receive your strategy alerts on **Telegram** and **WhatsApp**.
 
 ### Data Visualization & Editors
 
-- **openalgo-charts**: every chart: the `/trading` terminal, scalping, P&L, health and the options charts
+- **openalgo-charts**: every chart: the `/charts` terminal, scalping, P&L, health and the options charts
 - **openalgo-script**: OpenScript, compiled and run in the app
 - **Plotly**: options analytics charts
 - **CodeMirror**: script and JSON editing
@@ -702,8 +702,8 @@ per broker or go back to the automatic one.
 While a broker is logged in, OpenAlgo asks first: "Signing in to Y ends your
 X session. Open positions and orders stay with X." X's session ends only
 when the sign-in to Y completes; if it fails, X stays connected. A switch is
-refused while Live strategies, OpenScript runs or scalping protection still
-run on X, or orders there are not yet settled. The keys of the broker you
+refused while Live strategies or OpenScript runs still run on X, Live positions
+there have a scalping stop or target, or orders there are not yet settled. The keys of the broker you
 leave stay saved, so switching back needs only a login. No restart is needed.
 
 **Forgetting a broker.** **Forget this broker** on Broker Configuration
@@ -892,7 +892,7 @@ says so and changes nothing. Details:
 ## What is included, and what is not
 
 Included: everything you use in OpenAlgo web for trading. The dashboard, order
-book, trade book, positions and holdings; the `/trading` charting terminal and
+book, trade book, positions and holdings; the `/charts` charting terminal and
 scalping; the strategy module with risk management; TradingView, GoCharting
 and Chartink webhooks; Flow (`/flow`), the visual workflow builder, from
 1.0.5; Action Center for semi-automatic orders; options tools
@@ -901,7 +901,7 @@ builder, Sector Rotation); Historify; OpenScript; the Playground; API key
 management; logs, latency and traffic monitoring; Telegram and WhatsApp
 alerts and bots; sandbox mode; an MCP server for AI clients; and the
 **Agent** (`/agent`, its settings under **System**, **Admin**, and the Assistant panel in the
-`/trading` terminal), which answers from your own account and market data on
+`/charts` terminal), which answers from your own account and market data on
 a model you choose and asks for your approval before every order.
 
 Not included in this version:
@@ -1163,7 +1163,7 @@ below. We are grateful to all of them.
 
 ### Data Visualization
 
-- **[openalgo-charts](https://www.npmjs.com/package/openalgo-charts)** - Apache-2.0 - every chart in the app, including the `/trading` charting terminal
+- **[openalgo-charts](https://www.npmjs.com/package/openalgo-charts)** - Apache-2.0 - every chart in the app, including the `/charts` charting terminal
 - **[Plotly](https://plotly.com/javascript/)** - MIT License - interactive charts for options analytics
 
 ### Code Editors and OpenScript

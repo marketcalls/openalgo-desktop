@@ -874,6 +874,7 @@ impl DhanOrderFeed {
             } else {
                 String::new()
             },
+            ..OrderUpdate::default()
         })
     }
 }

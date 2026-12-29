@@ -566,11 +566,11 @@ fn gtt_single_and_two_leg_bodies() {
 #[test]
 fn gtt_market_becomes_protected_limit() {
     let row = master().by_symbol("NSE", "SBIN").unwrap();
-    let r = apply_mpp(&gtt(GttTriggerType::Single, PriceType::Market), &row, 954.1).unwrap();
+    let r = apply_mpp(&gtt(GttTriggerType::Single, PriceType::Market), &row).unwrap();
     assert_eq!(r.pricetype, PriceType::Limit);
-    // 954.1 * 1.005 = 958.8705 -> tick 0.05 -> 958.85
-    assert_eq!(r.price, 958.85);
-    let r = apply_mpp(&gtt(GttTriggerType::Oco, PriceType::Market), &row, 954.1).unwrap();
+    // The trigger, 900.5 * 1.005 = 905.0025 -> tick 0.05 -> 905.0
+    assert_eq!(r.price, 905.0);
+    let r = apply_mpp(&gtt(GttTriggerType::Oco, PriceType::Market), &row).unwrap();
     assert_eq!(r.stoploss, 884.4);
     assert_eq!(r.target, 994.95);
 }

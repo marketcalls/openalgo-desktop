@@ -62,7 +62,13 @@ const SAFE_KEY_NAMES: &[&str] = &[
 
 /// Value shapes that are secrets whatever they are called: a provider key,
 /// a bearer token, a JWT (a broker's access token is often one), a long
-/// pure-hex string (every generated key here).
+/// pure-hex string (every generated key here), and the published prefixes of
+/// the common services' keys, as the web lists them: AWS (`AKIA`, `ASIA`),
+/// Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`), GitHub (`ghp_` and
+/// kin, `github_pat_`), with a Telegram bot's token, which its address
+/// carries. A share is spared: `ASIANPAINT28MAR26FUT` has the
+/// length and the letters of an `ASIA` key, so one starting `ASIANP` is not
+/// read as a key (the web hides that symbol).
 static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"\bsk-[A-Za-z0-9_\-]{16,}",
@@ -70,11 +76,22 @@ static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
         r"\b[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",
         r"(?i)\b[0-9a-f]{32,}\b",
+        r"\bAKIA[0-9A-Z]{16}\b",
+        r"\bASIA(?:[0-9A-MO-Z][0-9A-Z]|N[0-9A-OQ-Z])[0-9A-Z]{14}\b",
+        r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
+        r"\bAIza[0-9A-Za-z_\-]{35}",
+        r"\bglpat-[A-Za-z0-9_\-]{20,}",
+        r"\bgh[pousr]_[A-Za-z0-9]{20,}",
+        r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+        r"[0-9]{8,10}:[A-Za-z0-9_\-]{34,}",
     ]
     .iter()
     .filter_map(|p| Regex::new(p).ok())
     .collect()
 });
+
+/// The fewest characters a run needs to be read as a key.
+const LONG_RUN_CHARS: usize = 40;
 
 /// A run of base64 or base64url characters long enough to be a key.
 static LONG_RUN: LazyLock<Option<Regex>> =
@@ -121,6 +138,63 @@ fn redact_token(value: &Value) -> Value {
         Value::Null => Value::Null,
         _ => Value::String(REDACTED.into()),
     }
+}
+
+/// The fewest separate numbers in a name that make it a random key: of
+/// random keys of 43 letters and digits nine in ten have as many, and a name
+/// as long, `BankNiftyStraddlePremiumAt0920Hours`, seldom more than two.
+const NUMBERS_IN_A_RANDOM_NAME: usize = 4;
+
+/// The fewest characters of a key between two of its `-` and `_`.
+const UNBROKEN_CHARS: usize = 16;
+
+/// Whether `text` holds a key of a shape that is known, such as a service's
+/// own prefix. Narrower than [`redact_secrets`], as [`holds_random_run`] is,
+/// because a workflow that holds one is not saved: dotted names are not keys.
+pub fn holds_known_key(text: &str) -> bool {
+    let has_digit = |t: &str| t.contains(|c: char| c.is_ascii_digit());
+    SECRET_VALUES.iter().any(|p| {
+        p.find_iter(text)
+            .any(|key| !key.as_str().contains('.') || has_digit(key.as_str()))
+    })
+}
+
+/// Whether `text` holds a long run of random characters. Words joined into a
+/// long name (`ORB_Nifty_Breakout_15min_v2_2026`) and an address's path are
+/// none.
+pub fn holds_random_run(text: &str) -> bool {
+    holds_random_run_of(text, 1)
+}
+
+/// [`holds_random_run`] for what stands where a name should, as between the
+/// braces of a placeholder: a long name in mixed letters holds a number too.
+pub fn is_random_name(name: &str) -> bool {
+    holds_random_run_of(name, NUMBERS_IN_A_RANDOM_NAME)
+}
+
+/// Whether `text` holds a long random run of at least `numbers` numbers.
+fn holds_random_run_of(text: &str, numbers: usize) -> bool {
+    let separate_numbers = |run: &str| {
+        run.split(|c: char| !c.is_ascii_digit())
+            .filter(|digits| !digits.is_empty())
+            .count()
+    };
+    let random = |run: &str| {
+        run.len() >= LONG_RUN_CHARS
+            && separate_numbers(run) >= numbers
+            && run.chars().filter(char::is_ascii_digit).count() >= 3
+            && run
+                .split(['-', '_'])
+                .any(|part| part.len() >= UNBROKEN_CHARS && looks_random(part))
+    };
+    text.split_whitespace().any(|word| {
+        // A slash is base64's too, but parts an address's path.
+        let slash = !word.contains("://");
+        word.split(|c: char| {
+            !(c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-') || (slash && c == '/'))
+        })
+        .any(random)
+    })
 }
 
 /// Remove secret-shaped substrings and cap the length.
@@ -280,6 +354,68 @@ mod tests {
         assert_eq!(r["hex"], "id [redacted] end");
         assert_eq!(r["symbol"], "NIFTY28MAR2420800CE");
         assert_eq!(r["path"], "/agent/api/conversations/12/messages/40");
+    }
+
+    /// The published prefixes the web hides (openalgo#2743), one by one.
+    #[test]
+    fn a_services_key_is_removed_by_its_published_prefix() {
+        // Assembled here so the secret scan does not read the source as a key.
+        for (prefix, rest) in [
+            ("AKIA", "IOSFODNN7EXAMPLE"),
+            ("ASIA", "IOSFODNN7EXAMPLE"),
+            ("xoxb", "-1234567890-abcdefghij"),
+            ("AIza", "SyA1234567890abcdefghijklmnopqrstuv"),
+            ("glpat", "-abcdefghij1234567890"),
+            ("ghp", "_abcdefghij1234567890"),
+            ("github", "_pat_abcdefghij1234567890"),
+            ("123456789", ":AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+        ] {
+            let key = [prefix, rest].concat();
+            assert!(holds_known_key(&key), "{}", prefix);
+            assert_eq!(
+                redact_text(&format!("use {} now", key)),
+                "use [redacted] now",
+                "{}",
+                prefix
+            );
+        }
+        for text in [
+            // In two parts, or Trivy's secret scan takes it for an AWS key.
+            concat!("ASIAN", "PAINT28MAR26FUT"),
+            "ASIAN PAINTS",
+            "AKIA",
+            "xox-y",
+            "github_path_of_the_file",
+        ] {
+            assert!(!holds_known_key(text), "{}", text);
+            assert_eq!(redact_text(text), text);
+        }
+    }
+
+    /// Names a trader or a model gives a node run long and hold digits.
+    #[test]
+    fn a_long_name_has_no_key_shape() {
+        for name in [
+            "ORB_Nifty_Opening_Range_Breakout_15min_v2_2026",
+            "Strategy-BankNifty-Straddle-0920-Exit-1515-SL-30pct",
+            "https://example.com/NiftyBreakoutAlert-2026-15min-strategy-v2-live",
+            "https://example.com/Nifty50/weekly/report/2026/12/expiry/list",
+            "Run-550e8400-e29b-41d4-a716-446655440000",
+            "services_flow_executor.execute_place_order.validate_quantity",
+        ] {
+            assert!(
+                !holds_known_key(name) && !holds_random_run(name),
+                "{}",
+                name
+            );
+        }
+        // Assembled here so the secret scan does not read the source as a key.
+        for key in [
+            ["aB3dE5gH7jK9mN1pQ3r-", "S5tU7vW9xY1zA2bC_4dE6fG8h"].concat(),
+            ["aB3dE5gH/7jK9mN1pQ3r", "S5tU7v+W9xY1zA2/bC4dE6"].concat(),
+        ] {
+            assert!(holds_random_run(&key), "{}", key);
+        }
     }
 
     #[test]

@@ -43,27 +43,178 @@ the bottom.
   the top right of the window says which mode you are in.
 - **Summary cards**: **Open Positions**, **Long**, **Short** and **Total
   P&L**.
-- **Table**: **Symbol**, **Exchange**, **Product**, **Qty**, **Avg Price**,
-  **LTP**, **P&L**, **P&L %**, and a close button on each open row. Click a
-  column header to sort.
-- **Settings**: group rows by **Underlying** or **Underlying & Expiry** (with
-  a subtotal per group), and filter by product (CNC, MIS, NRML), direction
-  (Long, Short) and exchange. Active filters show as chips above the table.
+- **Table**: **Symbol**, **Exchange**, **Product**, **Strategy**, **Qty**,
+  **Avg Price**, **LTP**, **P&L**, **P&L %**, and a close button on each open
+  row. Click a column header to sort.
+- **Settings**: group rows by **Strategy**, **Underlying** or **Underlying &
+  Expiry** (with a subtotal per group), and filter by strategy, product (CNC,
+  MIS, NRML), direction (Long, Short) and exchange. Active filters show as
+  chips above the table.
 
 Prices and P&L update from the live feed; the rows themselves refresh when an
 order is placed, filled or cancelled, and when a position is closed. If a
 refresh fails, the rows you had stay, with a note such as "As read at 10:15:02;
 the refresh at 10:16:40 failed." Choose **Refresh** before you act on them.
 
+### Positions by strategy
+
+Your broker keeps one position per contract. OpenAlgo splits it between your
+strategies, and its own pages you place orders from, by the orders each one
+sent, in Live and in Sandbox (analyzer mode) separately. The **Strategy** column
+shows:
+
+| Tag | Meaning |
+| --- | --- |
+| A strategy's name | That strategy holds the whole position |
+| Charts, Scalping, Option Chain, Holdings, GTT, Calendar Arbitrage or Positions | You placed it from that page of OpenAlgo |
+| OpenAlgo | The order came through OpenAlgo without a strategy's name, for example from an API call that left it blank |
+| Manual | No order of OpenAlgo explains it: you traded in the broker's own app, or a GTT triggered at the broker |
+| EMA Cross + Charts | Two holders share it |
+| 3 holders | More than two share it |
+| Not confirmed | OpenAlgo cannot say whose this part is: an order it sent has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
+| "Charts" (strategy) | A strategy that is itself called Charts, or like another page, or Manual |
+| `--` | The strategies could not be read. The positions themselves are correct; press **Refresh** to try again |
+
+A strategy's name is the one the order carries: a workflow's name, the strategy
+name of an API order or a webhook, or an OpenScript run's script and interval.
+Two strategies of the same name on one contract show their ids too. The order
+that a GTT sends in Sandbox when it triggers belongs to whoever placed the GTT.
+
+Your broker can show another product than the one the order had. Nubra shows an
+NRML position in F&O, MCX or currency as CNC. Motilal Oswal shows every F&O
+position as NRML, also one bought as MIS, and carries it to the next day. In Live
+OpenAlgo knows that these are the same position, here and in **Strategy P&L** of
+a workflow.
+
+Point at a tag with a dotted line, move to it with the keyboard or tap it to
+see each share or the reason. Shares can point in opposite directions: 100
+bought by one strategy and 150 sold by another is a position of -50. If you
+sell part of a strategy's quantity in the broker's own app, Manual shows a
+negative quantity. Two strategies can also cancel each other out: the broker
+then shows 0 and has nothing to close, while each strategy still shows its own
+share.
+
+The pages of OpenAlgo and Manual count as one holder: you. When you buy 100
+from Charts and sell 40 from Scalping, you hold 60, shown under Charts. When you
+sell all 100 from Scalping, the position is closed and reads Charts + Scalping,
+with the profit you made. Later orders count first: buy 100 from Scalping the
+next day, and the position reads Scalping. When you group by strategy and a
+strategy has or had a part too, your part shows the average price and P&L of
+your own orders. If you traded it from more than one page and held it overnight,
+it shows them only when the recorded orders add up to the broker's P&L, and
+`--` otherwise.
+
+In **Settings**, choose **Strategy** under Grouping to see the shares under
+each strategy, or pick names under Strategy to see only theirs. Each row is
+then one share.
+
+- A share's average price and P&L come from its own orders. When they do not
+  explain the whole share, the figure is `--`, and so is any total that needs
+  it. This is usual for Manual when you traded in the broker's own app.
+- Without a strategy filter, **Total P&L** is the broker's. With one, it is the
+  total of the rows shown, and a line above the table says how many positions
+  the filter hides because they are not confirmed.
+- The shares are OpenAlgo's own count. The broker's average can differ, so the
+  P&L of the shares need not add up to the broker's P&L for the position.
+- **Export** writes the rows shown, with a Strategy column.
+
+**One question after an update.** A notice such as "EMA Cross held SBIN before
+OpenAlgo kept Live and Sandbox apart. Which was it?" is about trades of an
+older version that OpenAlgo could not sort by itself. Choose **Live** or
+**Sandbox** once and it goes away. Until you do, those trades count in both, as
+they did before.
+
 ### Closing a position
 
-**One position**: choose the close button at the end of its row. OpenAlgo
-sends a MARKET order for the open quantity, in that symbol, exchange and
-product, at once: there is no confirmation step for a single row. A message
+**One position**: choose the close button at the end of its row. It always
+closes the whole position at the broker: OpenAlgo sends a MARKET order for the
+open quantity, in that symbol, exchange and product. When more than one
+strategy holds it, or a strategy and you, OpenAlgo asks first and names the
+mode (Live or Sandbox), the whole quantity and each holder. It also asks when a
+running strategy holds the position, even if nobody else does (see below), and
+when OpenAlgo could not read what your running strategies hold. In every other
+case it closes at once, also when you placed it from several pages. A message
 then says the position was closed, or why not.
 
-**All positions**: choose **Close All**, then confirm: "This will close all N
-open positions at market price. This action cannot be undone."
+**All positions**: choose **Close All**, then confirm. It closes every open
+position of the account, whatever your filters show. The question names the
+mode, each position and every running strategy that holds one, and says how many
+your filters hide. In Live, while a position has a stop from the **Scalping**
+page, OpenAlgo closes one position after the other and reads each again first, so
+one that your broker shows as closed by then is not sold a second time. If a
+position cannot be read, OpenAlgo asks once more after a second; then nothing is
+sent for it and the message names it.
+
+**Close All goes by what your broker shows at that moment.** For some seconds
+after a position was closed, your broker can still show it, and Close All then
+sells it again, which leaves you with a position the other way. Wait until a
+position that you or a strategy has just closed is gone from the list, and do not
+press **Close All** twice in a row.
+
+**While a question is open** its quantities and holders follow each refresh,
+and your answer closes whatever is open by then. If the last refresh failed, it
+says since when, and you can still close. Another **Close** you pressed just
+before does not replace it: OpenAlgo says afterwards that this one was not
+closed, so press **Close** on it again. The question goes away by itself only
+when OpenAlgo changes between Live and Sandbox, or when the one position it is
+about is already closed. Nothing is sent then, and a message says why.
+
+**Close acts only in the mode you see.** If OpenAlgo was switched between Live
+and Sandbox somewhere else, such as on your phone, since the page last
+refreshed, **Close** and **Close All** close nothing, say so, and change the
+page to the mode OpenAlgo is in.
+
+**Running strategies do not know of your Close.** A strategy that runs on the
+**Strategies** page, and an OpenScript strategy that runs in **Charts**, keep
+their own count of what they hold. After you close their position here, their
+next stop-loss, target, square-off or exit can sell the same quantity again,
+which opens a new position the other way. So OpenAlgo asks first, for example:
+
+> EMA Cross is running and still holds this position. It does not know of this
+> close: its stop-loss, target or square-off can sell the same quantity again,
+> which would open a new position the other way. To avoid that, use Close leg or
+> Stop on the page of EMA Cross instead.
+
+| What holds the position | Where to close it |
+| --- | --- |
+| A strategy on the Strategies page | **Close leg** or **Stop** on the strategy's page |
+| An OpenScript strategy in Charts | **Stop** in the **Strategies** panel. It reads your position first and sends nothing when there is none |
+
+**When an order of the strategy is not settled yet**, the question says so, and
+what you can do is different:
+
+| What the question says | What is sent on its own, and what to do |
+| --- | --- |
+| Its entry has not filled completely yet | **Close leg** does not work yet. Press **Stop**: it cancels the rest of the entry and closes what has filled |
+| It has already sent an exit | If you close as well, both orders can fill. Look at that exit in the **Order Book** first. If it is cancelled or refused, the strategy still counts the position as its own and can send another exit |
+| An order had no answer yet | No stop-loss, target or square-off is sent for it, and **Close leg** and **Stop** cannot close it. See **Unconfirmed Orders** on the **Health** page. If OpenAlgo finds the order after you closed here, the strategy counts the position as its own again |
+| OpenAlgo does not watch it | The run could not be read back when OpenAlgo started. Nothing is sent for it, and **Close leg** and **Stop** cannot close it, so close it here or at your broker. OpenAlgo tries again at its next start. If it can read the run back then, the strategy counts the position as its own again and can send the same quantity again, so look at its page |
+
+An OpenScript strategy whose order had no answer sends nothing either until that
+is settled. While an order of it only **waits for your approval** in the **Action
+Center**, it goes on: it can send more orders, and an exit you approve there after
+you closed here sends the same quantity again. Its **Stop** closes nothing in both
+cases, so approve or reject what waits first, and press **Stop** then.
+
+You can still go on and close it here. A strategy on the Strategies page then
+still sends its own exit later, also when you press its **Stop**: look at
+Positions after that, and close what it opened. The question
+is the same in Live and in Sandbox, and in Charts for **Close** and **Close all**
+in the dock and for **Close position**, **Close half** and **Reverse position**
+in a chart's menu. The Agent's card for a close says it as well. **These do not
+ask**: the scalping terminal, the close button on the chart's own position line,
+a workflow, a message bot and an API client.
+
+**What a close means for a workflow.** A workflow reads what it holds from
+**Strategy P&L**. A **Close** ends the share of every strategy there, at the
+price it filled at, so the P&L a workflow reads for itself is right afterwards.
+A close by the Agent does the same. **Close All** does so in Sandbox; in Live
+the broker does not say which orders it sent, so a strategy's intraday share
+ends with the day and any other stays until the strategy sells it.
+
+**After Close All in Live, stop or check workflows that sell what they hold.** A
+delivery or NRML position still counts as held there, and their exit could sell
+it again.
 
 **Stop orders stay.** Closing a position does not cancel the SL and SL-M
 orders you have on that symbol. One left behind can trigger later, when you
@@ -79,7 +230,7 @@ for example:
   says so. Keep it if it protects shares you still own.
 - **After Close All** one message names the stops on the symbols you had open
   (the first five, then a count). A stop on any other symbol is not named, and
-  neither is the stop of a position that could not be closed.
+  neither is the stop of a position that the close named as not closed.
 - **After Close half** on the chart the message names a stop that is larger
   than what you have left. When it triggers, the rest of it opens a position
   the other way.

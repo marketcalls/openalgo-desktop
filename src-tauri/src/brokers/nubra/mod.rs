@@ -256,6 +256,7 @@ impl Api {
             return Err(by_broker(session_expired()));
         }
         let bytes = resp.bytes().await?;
+        crate::brokers::common::outcome::note_answer(status, &bytes);
         let v = if bytes.is_empty() {
             Value::Null
         } else {
@@ -419,6 +420,14 @@ impl Broker for NubraBroker {
 
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await.map_err(redact)
+    }
+
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await.map_err(redact)
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(self, auth).await.map_err(redact)
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {

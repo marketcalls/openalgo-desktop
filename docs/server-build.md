@@ -10,7 +10,7 @@ Written 17 December 2026 against 1.0.13 and revised 18 December 2026 with the
 maintainer's decisions of that day.
 
 **Decided (maintainer, 17 December 2026):** the server build is 1.0.14, and
-the Agent work planned for 1.0.14 moves to a later release, now 1.0.16 (`docs/roadmap.md`). The
+the Agent work planned for 1.0.14 moves to a later release, now 1.0.17 and after it (`docs/roadmap.md`). The
 architecture is the maintainer's diagram, "OpenAlgo Desktop as a web app on
 Ubuntu: one repo, two builds": one headless instance per trader behind nginx
 and Let's Encrypt, the shared `openalgo_desktop_lib` unchanged, a `desktop`
@@ -655,7 +655,7 @@ format (`openscript/spec/compiled-program.md`, the strategy runtime of
 proven by the same conformance cases, as the web's Python engine is, would
 remove the interpreter. It is a separate project.
 
-**Done when.** A sandbox run of a sample strategy started from `/trading` on
+**Done when.** A sandbox run of a sample strategy started from `/charts` on
 the server places the same orders, at the same bars, as the same run in the
 desktop app, and a backtest of that script in the browser agrees with both.
 The conformance suite passes through the embedded host. `lsof -p <server

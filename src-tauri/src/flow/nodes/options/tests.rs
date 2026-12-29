@@ -812,3 +812,5 @@ async fn the_generated_legs_defences_say_the_web_words() {
     assert_eq!(got.map(|l| l.len()), Ok(2));
     assert!(run.calls().is_empty());
 }
+
+mod leg_answers;

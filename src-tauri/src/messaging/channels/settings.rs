@@ -46,10 +46,13 @@ pub struct ChannelSettings {
 
 impl ChannelSettings {
     /// Whether an alert in `category` goes to this channel: one of its
-    /// groups, or an alert every channel that is on receives.
+    /// groups, an alert every channel that is on receives, or a stop's exit
+    /// on a channel with any group.
     pub fn receives(&self, category: &str) -> bool {
         self.enabled
-            && (self.categories.contains(category) || categories::ALWAYS_SENT.contains(&category))
+            && (self.categories.contains(category)
+                || categories::ALWAYS_SENT.contains(&category)
+                || (category == categories::STOP_EXIT && !self.categories.is_empty()))
     }
 }
 

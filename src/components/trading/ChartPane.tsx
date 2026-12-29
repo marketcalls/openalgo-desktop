@@ -92,6 +92,7 @@ function IndicatorIcon({ className }: { className?: string }) {
   )
 }
 
+import { shownMode } from '@/lib/trading/bookMode'
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { lotInfoText } from '@/lib/trading/legend'
 import { isProfileKind } from '@/lib/trading/profileSettings'
@@ -117,7 +118,7 @@ import {
 import type { WorkspaceReplaySnapshot } from '@/lib/trading/workspaceReplay'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
+import { onModeChange, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 import { ChartStateOverlay } from './ChartStateOverlay'
 import { ChartToolbar } from './ChartToolbar'
@@ -134,8 +135,10 @@ import {
   stillHeld,
 } from './dock/chartOrderRows'
 import { cancelDockOrder, closeDockPosition } from './dock/orderActions'
+import { useWithdrawOnSwitch } from './dock/useWithdrawOnSwitch'
 import { PriceScaleMenu } from './PriceScaleMenu'
 import { QuickIntervalBox, useQuickEntry, useSeedBuffer } from './QuickEntry'
+import { RunningStrategies } from './RunningStrategies'
 import { Tip } from './Tip'
 import {
   MenuChevron,
@@ -527,6 +530,7 @@ export function ChartPane({
   const [removeAll, setRemoveAll] = useState<{ count: number; symbol: string } | null>(null)
   /** An order action from the right-click menu, waiting for the trader to confirm it. */
   const [pendingOrder, setPendingOrder] = useState<ChartOrderAction | null>(null)
+  useWithdrawOnSwitch(pendingOrder !== null, () => setPendingOrder(null))
   /** The dock's books and order actions; null where there is no dock. */
   const orderBridge = useContext(ChartOrderBridgeContext)
 
@@ -805,10 +809,13 @@ export function ChartPane({
       const chart = chartRef.current
       if (!(target instanceof Node) || !chart || target.contains(chart)) close()
     }
+    // Its rows are the positions and orders of the mode it was opened in.
+    const stopListening = onModeChange(close)
     window.addEventListener('click', close)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      stopListening()
       window.removeEventListener('click', close)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('keydown', onKeyDown)
@@ -1841,6 +1848,14 @@ export function ChartPane({
                   {line}
                 </p>
               ))}
+              {/* Desktop. */}
+              {pendingOrder.kind !== 'cancel' && (
+                <RunningStrategies
+                  mode={shownMode(orderBridge?.current?.actions.appMode ?? appMode)}
+                  closing={pendingOrder.row.position}
+                  className="text-xs leading-4"
+                />
+              )}
               <div className={CONFIRM_ACTIONS}>
                 <button
                   type="button"

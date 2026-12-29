@@ -10,12 +10,14 @@
 
 use super::core::{broker_handle, meta, publish, Reply};
 use super::order_service::{
-    self as orders, place_live, smart_decision, stripe, Route, SmartDecision,
+    self as orders, announce_close, order_size, place_live, smart_decision, stripe, Route,
+    SmartDecision,
 };
 use crate::brokers::common::mapping::{Exchange, Product};
-use crate::brokers::types::{ExactRow, Position};
 use crate::events::{Event, Mode};
+use crate::scalping::service::close_managed;
 use crate::state::AppState;
+use crate::strategy::RunMode;
 use rust_decimal::Decimal;
 use serde_json::{json, Map, Value};
 
@@ -53,8 +55,50 @@ fn text(v: Option<&Value>) -> Value {
     }
 }
 
-/// `/close_position`: exit one position with a smart order to zero.
-pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, product: &str) -> Reply {
+/// What the page says of itself when OpenAlgo changed its mode under an open
+/// Positions page.
+fn other_mode(now: RunMode) -> Reply {
+    let label = match now {
+        RunMode::Live => "Live",
+        RunMode::Sandbox => "Sandbox",
+    };
+    Reply::new(
+        409,
+        json!({
+            "status": "error",
+            "code": "mode_changed",
+            "mode": now.as_str(),
+            "message": format!("OpenAlgo is now in {label} mode. Nothing was closed."),
+        }),
+    )
+}
+
+/// Whether a close goes to the sandbox. `shown` is the mode of the positions
+/// the trader was looking at, when the page says it: a close pressed in the
+/// other one is refused. The mode is read once, here, and passed down.
+fn close_in_sandbox(ctx: &AppState, shown: Option<RunMode>) -> Result<bool, Reply> {
+    let analyze = super::core::analyze_mode(ctx)?;
+    let now = if analyze {
+        RunMode::Sandbox
+    } else {
+        RunMode::Live
+    };
+    match shown {
+        Some(shown) if shown != now => Err(other_mode(now)),
+        _ => Ok(analyze),
+    }
+}
+
+/// `/close_position`: exit one position with a smart order to zero. One the
+/// scalping terminal has a stop or exit orders on is closed there, so a stop
+/// and this Close never sell it twice.
+pub async fn close_position(
+    ctx: &AppState,
+    symbol: &str,
+    exchange: &str,
+    product: &str,
+    shown: Option<RunMode>,
+) -> Reply {
     let order = json!({
         "strategy": "UI Exit Position",
         "exchange": exchange,
@@ -68,16 +112,19 @@ pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, produc
         "disclosed_quantity": 0,
         "position_size": 0,
     });
-    let analyze = match super::core::analyze_mode(ctx) {
+    let analyze = match close_in_sandbox(ctx, shown) {
         Ok(a) => a,
         Err(r) => return r,
     };
     if analyze {
         // Web: the sandbox smart order with quantity 0 and position size 0.
-        return orders::place_smart_order(ctx, &order, Route::INTERNAL).await;
+        return orders::close_one_decided(ctx, &order, true).await;
     }
     if let Some(r) = require_broker(ctx) {
         return r;
+    }
+    if let Some(placed) = close_managed(ctx, false, (symbol, exchange, product)).await {
+        return close_reply(ctx, &order, placed);
     }
     let h = match broker_handle(ctx) {
         Ok(h) => h,
@@ -92,32 +139,24 @@ pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, produc
     // Decide once, under the position's lock (shared with smart orders).
     let key = h.broker.position_key(symbol, ex, pr);
     let _guard = stripe(&key).lock().await;
-    let decision = if ex == Exchange::Crypto && h.broker.broker_type() == "crypto" {
-        // A crypto position can be fractional (a spot balance): close its
-        // exact size, carried as decimal text.
-        match h.broker.get_positions_exact(&h.auth).await {
-            Ok(rows) => crypto_close_decision(&rows, symbol, exchange, product),
-            Err(e) => return orders::broker_error_reply(&e, "Failed to close position."),
-        }
-    } else {
-        let current = match h.broker.get_open_position(&h.auth, symbol, ex, pr).await {
-            Ok(q) => q,
-            Err(e) => return orders::broker_error_reply(&e, "Failed to close position."),
-        };
-        match smart_decision(current, 0, 0, "BUY") {
-            SmartDecision::NoAction(msg) => Err(msg),
-            SmartDecision::Place { action, quantity } => Ok((action, json!(quantity))),
-        }
+    // Read as a smart order reads it: a book the broker did not return is an
+    // error, not a closed position, and a crypto size (a spot balance) can be
+    // a fraction.
+    let read = h.broker.get_open_position_exact(&h.auth, symbol, ex, pr);
+    let current = match read.await {
+        Ok(q) => q,
+        Err(e) => return orders::broker_error_reply(&e, "Failed to close position."),
     };
-    match decision {
-        Err(msg) => Reply::error(400, msg),
-        Ok((action, quantity)) => {
+    match smart_decision(current, Decimal::ZERO, Decimal::ZERO, "BUY") {
+        SmartDecision::NoAction(msg) => Reply::error(400, msg),
+        SmartDecision::Place { action, quantity } => {
             let mut req = order.clone();
             if let Some(m) = req.as_object_mut() {
                 m.insert("action".into(), json!(action));
-                m.insert("quantity".into(), quantity);
+                m.insert("quantity".into(), order_size(quantity));
             }
             let placed = place_live(&h, ctx, &req).await;
+            announce_close(ctx, Mode::Live, &order, &placed);
             close_reply(ctx, &order, placed)
         }
     }
@@ -168,34 +207,16 @@ fn close_reply(ctx: &AppState, order: &Value, placed: Reply) -> Reply {
     }
 }
 
-/// The exit for one crypto position: the opposite side for its exact size,
-/// or the smart order's "no open position" answer.
-pub fn crypto_close_decision(
-    rows: &[ExactRow<Position>],
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Result<(String, Value), &'static str> {
-    let size = rows
-        .iter()
-        .find(|e| e.row.symbol == symbol && e.row.exchange == exchange && e.row.product == product)
-        .map(|e| e.quantity)
-        .unwrap_or(Decimal::ZERO);
-    let sign = i64::from(size > Decimal::ZERO) - i64::from(size < Decimal::ZERO);
-    match smart_decision(sign, 0, 0, "BUY") {
-        SmartDecision::NoAction(msg) => Err(msg),
-        SmartDecision::Place { action, .. } => {
-            Ok((action, json!(size.abs().normalize().to_string())))
-        }
-    }
-}
-
 /// `/close_all_positions`.
-pub async fn close_all_positions(ctx: &AppState) -> Reply {
+pub async fn close_all_positions(ctx: &AppState, shown: Option<RunMode>) -> Reply {
     if let Some(r) = require_broker(ctx) {
         return r;
     }
-    let r = orders::close_position(ctx, &json!({}), Route::INTERNAL).await;
+    let analyze = match close_in_sandbox(ctx, shown) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let r = orders::close_all_decided(ctx, &json!({}), Route::INTERNAL, analyze).await;
     if r.status == 200 && r.body.get("status").and_then(Value::as_str) != Some("error") {
         let msg = r
             .body

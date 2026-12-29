@@ -14,6 +14,8 @@
 
 use super::services::RunnerServices;
 use super::store::{holdings, Holding, OrderRow};
+use crate::brokers::common::mapping::same_product;
+use crate::services::held_book::{at_least, for_a_page};
 use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{Book, RunMode};
 use serde_json::{json, Value};
@@ -168,7 +170,7 @@ fn round2(x: f64) -> f64 {
 pub async fn positions(services: &dyn RunnerServices, mode: RunMode, own: &OwnBook) -> Value {
     let traded = &own.traded;
     let mut payload = match services.book(mode, Book::Positions).await {
-        Ok(p) => p,
+        Ok(p) => for_a_page(p),
         Err(e) => return as_error(e, "Could not read the positions"),
     };
     let data = payload["data"].clone();
@@ -259,7 +261,9 @@ impl Listed {
     /// A crypto broker keeps no product: its adapter reports every
     /// derivative as NRML and every coin as CNC, whatever the order said
     /// (MIS, where a deployment saved none), so a Live crypto position is
-    /// told by its contract alone. Sandbox keeps the product it was sent.
+    /// told by its contract alone. Sandbox keeps the product it was sent. A
+    /// broker with one product for F&O lists an MIS holding as NRML
+    /// (`RunnerServices::book_product`).
     pub fn of(services: &dyn RunnerServices, mode: RunMode, held: &Holding) -> Self {
         let exchange = held.exchange.clone();
         if mode == RunMode::Live && exchange == CRYPTO {
@@ -269,11 +273,20 @@ impl Listed {
                 product: None,
             };
         }
+        let product = services.book_product(mode, &exchange, &held.product);
         Self {
             symbols: vec![held.symbol.clone()],
             exchange,
-            product: Some(held.product.clone()),
+            product: Some(product),
         }
+    }
+
+    /// Whether `row` of a position book is this contract's.
+    fn is(&self, row: &Value) -> bool {
+        let product = self.product.as_ref();
+        self.symbols.contains(&text(&row["symbol"]))
+            && text(&row["exchange"]) == self.exchange
+            && product.is_none_or(|p| same_product(&self.exchange, &text(&row["product"]), p))
     }
 }
 
@@ -300,14 +313,7 @@ pub fn destination_net(
     let mut seen = add_rows(
         &positions["data"],
         "positions",
-        |r| {
-            listed(r)
-                && text(&r["exchange"]) == exchange
-                && contract
-                    .product
-                    .as_ref()
-                    .is_none_or(|p| text(&r["product"]).eq_ignore_ascii_case(p))
-        },
+        |r| contract.is(r),
         &mut net,
     )?;
     if contract
@@ -328,6 +334,16 @@ pub fn destination_net(
     // there errs on the side of closing less.
     let whole = net.trunc() as i64;
     (seen && (net == 0.0 || whole != 0)).then_some(whole)
+}
+
+/// Whether `net`, what the position book says of the contract, settles an
+/// exit of `own`. A broker with two position lists that differ says how much
+/// is held at least (`held_book`): enough up to that size. A Stop that sent
+/// only that part of a larger position would call the rest closed.
+pub fn settles(positions: &Value, contract: &Listed, net: i64, own: i64) -> bool {
+    let rows = row_list(&positions["data"], "positions").unwrap_or_default();
+    let more = rows.iter().any(|r| at_least(r) && contract.is(r));
+    !more || net.unsigned_abs() >= own.unsigned_abs()
 }
 
 #[cfg(test)]
@@ -407,6 +423,21 @@ mod tests {
             destination_net(&positions, Some(&holdings), &told("INFY", "BSE", "CNC")),
             Some(4)
         );
+    }
+
+    /// Nubra shows a position that was bought as NRML as CNC. An intraday one
+    /// is another position, and delivered shares are another one than a
+    /// carried derivative.
+    #[test]
+    fn a_carried_derivative_is_found_under_the_brokers_word() {
+        let positions = json!({"status": "success", "data": [
+            {"symbol": "NIFTY27OCT26FUT", "exchange": "NFO", "product": "CNC", "quantity": 65},
+            {"symbol": "SBIN", "exchange": "NSE", "product": "CNC", "quantity": 5}
+        ]});
+        let net = |contract: &Listed| destination_net(&positions, None, contract);
+        assert_eq!(net(&told("NIFTY27OCT26FUT", "NFO", "NRML")), Some(65));
+        assert_eq!(net(&told("NIFTY27OCT26FUT", "NFO", "MIS")), None);
+        assert_eq!(net(&told("SBIN", "NSE", "NRML")), None);
     }
 
     /// LOG-04b: a book that does not mention the contract, answers no rows,

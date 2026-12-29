@@ -183,6 +183,33 @@ chains and orders by symbol do not work.
 - Normally OpenAlgo downloads once a day. If a download is skipped, the page
   says why.
 
+## Fyers: "Quantity 1 is not a whole number of lots"
+
+OpenAlgo counts every quantity in units, with every broker: one lot of GOLD is
+100, one of NATURALGAS 1250, one of USDINR 1000. Fyers counts commodity (MCX)
+and currency (CDS) orders in lots, and OpenAlgo converts for you, in orders,
+GTTs, margins and all the books. A quantity that is not a whole number of lots
+is not sent. The message says what one lot is: send that number, or a multiple
+of it. A script can read it as `lotsize` from the
+[Symbol API](../api/symbol-services/symbol.md).
+
+**1.0.15 and earlier sent the units to Fyers as if they were lots**: an order for
+100 GOLD was 100 lots. If you trade commodities or currency at Fyers, update in
+this order:
+
+1. **Stop every strategy, Flow and script that trades them.**
+2. **Close your commodity and currency positions, and cancel GTTs that wait**, in
+   the Fyers app. A strategy or a script that opened one with an earlier version
+   still has the old number and cannot close all of it.
+3. **Update OpenAlgo.**
+4. **Change every script that counted in lots to send units**: 100 for one lot of
+   GOLD, not 1. Do not do this before you update: the earlier version would send
+   100 lots.
+5. Start them again.
+
+**Not every old quantity is refused.** A script that still sends 10 for ten lots
+of CRUDEOILM, where one lot is 10, now trades one lot, without a message.
+
 ## Historify says some changes could not be recovered
 
 If OpenAlgo Desktop was closed suddenly (a crash, a forced quit, a power cut)

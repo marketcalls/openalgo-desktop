@@ -401,12 +401,35 @@ impl Broker for FivepaisaBroker {
         orders::get_order_book(self, auth).await.map_err(redact)
     }
 
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        orders::get_order_book_tagged(self, auth)
+            .await
+            .map_err(redact)
+    }
+
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await.map_err(redact)
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await.map_err(redact)
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(self, auth).await.map_err(redact)
+    }
+
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
         orders::get_positions(self, auth).await.map_err(redact)
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth)
+            .await
+            .map_err(redact)
     }
 
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {
@@ -493,7 +516,7 @@ impl FivepaisaBroker {
             interval,
             move || {
                 let (core, auth) = (core.clone(), auth.clone());
-                async move { orders::get_order_book(&core, &auth).await }
+                async move { orders::get_order_book_tagged(&core, &auth).await }
             },
             order_poll::session_ends_on_auth,
         )?;

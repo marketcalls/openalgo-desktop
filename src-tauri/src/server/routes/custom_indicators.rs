@@ -1,6 +1,6 @@
 //! Web `blueprints/custom_indicators.py`: the trader's own chart indicator
 //! modules, served from the `indicators/` folder of the app data directory to
-//! the /trading chart, which `import()`s each one at runtime.
+//! the /charts chart, which `import()`s each one at runtime.
 //!
 //! **Never bundled.** The interface is built from the repository, so a
 //! bundled indicator would have to be committed and an upgrade would erase

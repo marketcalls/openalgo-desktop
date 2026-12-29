@@ -344,6 +344,51 @@ async fn analyzer_mode_never_reaches_the_broker_and_publishes_analyze_events() {
     h.shutdown().await;
 }
 
+/// An options order sent in parts says of each part that was placed the mode
+/// it was sent in, in Live too, and a refused part says none (web
+/// openalgo#2972). `splitorder` has no such field.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_part_of_an_options_order_says_the_mode_it_was_sent_in() {
+    let option = json!({"strategy": "t", "underlying": "NIFTY", "exchange": "NSE_INDEX",
+        "expiry_date": "06OCT26", "offset": "ATM", "option_type": "CE", "action": "BUY",
+        "quantity": 195, "splitsize": 65, "product": "NRML"});
+    let multi = json!({"strategy": "t", "underlying": "NIFTY", "exchange": "NSE_INDEX",
+        "expiry_date": "06OCT26", "legs": [{"offset": "ATM", "option_type": "CE",
+        "action": "BUY", "quantity": 195, "splitsize": 65, "product": "NRML"}]});
+    let mut split = order_body();
+    split["quantity"] = json!(3);
+    split["splitsize"] = json!(1);
+    let modes = |rows: &Value| -> Vec<Option<String>> {
+        let rows = rows.as_array().unwrap().iter();
+        rows.map(|r| r.get("mode").map(|mode| mode.as_str().unwrap().to_string()))
+            .collect()
+    };
+    for (analyze, mode) in [(false, "live"), (true, "analyze")] {
+        let h = H::new().await;
+        h.analyze(analyze);
+        let said = Some(mode.to_string());
+        let (s, v) = call(&h, "/api/v1/optionsorder", option.clone()).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(modes(&v["results"]), vec![said.clone(); 3], "{v}");
+        assert_eq!(v.get("mode").is_some(), analyze, "{v}");
+        let (s, v) = call(&h, "/api/v1/optionsmultiorder", multi.clone()).await;
+        assert_eq!(s, 200, "{v}");
+        let leg = &v["results"][0];
+        assert_eq!(modes(&leg["split_results"]), vec![said.clone(); 3], "{v}");
+        assert_eq!(leg["mode"], mode, "{v}");
+        let (s, v) = call(&h, "/api/v1/splitorder", split.clone()).await;
+        assert_eq!((s, modes(&v["results"])), (200, vec![None; 3]), "{v}");
+
+        if !analyze {
+            let answers = [Ok("1".to_string()), Err("RMS: margin exceeds".to_string())];
+            h.mock.order_ids.lock().extend(answers);
+            let (_, v) = call(&h, "/api/v1/optionsorder", option.clone()).await;
+            assert_eq!(modes(&v["results"]), [said.clone(), None, said], "{v}");
+        }
+        h.shutdown().await;
+    }
+}
+
 /// The analyzer log rows of `api_type` (request, response), oldest first.
 fn analyzer_log(h: &H, api_type: &str) -> Vec<(Value, Value)> {
     let conn = h.ctx.logs.conn().unwrap();

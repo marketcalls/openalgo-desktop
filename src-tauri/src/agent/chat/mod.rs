@@ -56,6 +56,7 @@ pub async fn start(
     caller: &Caller,
     body: Map<String, Value>,
 ) -> Result<Streaming, Refusal> {
+    let asked_at = app.now();
     let slot = busy(app)?;
     let api_key = build::preconditions(app).await?;
     let message = request::message_of(&body)?;
@@ -85,6 +86,7 @@ pub async fn start(
         effort: effort.clone(),
         require_vision: attachments::has_image(&files),
         resuming: false,
+        asked_at,
     };
     let parts = match build::run_parts(app, key).await {
         Ok(p) => p,
@@ -182,6 +184,7 @@ pub async fn resume(
     caller: &Caller,
     body: Map<String, Value>,
 ) -> Result<Streaming, Refusal> {
+    let asked_at = app.now();
     let slot = busy(app)?;
     let api_key = build::preconditions(app).await?;
     let run_id = request::text_of(&body, "run_id").trim().to_string();
@@ -236,6 +239,7 @@ pub async fn resume(
         effort: effort.or(stored_effort),
         require_vision: false,
         resuming: true,
+        asked_at,
     };
     let mut parts = build::run_parts(app, key).await?;
     let (paused, messages) = build::claim(app, &run_id, &caller.user, conversation_id).await?;

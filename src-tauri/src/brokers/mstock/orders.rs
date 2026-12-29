@@ -5,7 +5,7 @@ use super::{is_success, message, refusal, MstockBroker};
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::outcome;
-use crate::brokers::common::position_read::{says_no_positions, unread};
+use crate::brokers::common::position_read::{says_no_positions, unread, unread_unless};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use reqwest::Method;
@@ -114,7 +114,11 @@ pub async fn cancel_order(
 
 /// A book call: a refusal that only says the book is empty reads as empty.
 async fn book(b: &MstockBroker, auth: &AuthToken, path: &str) -> Result<Value> {
-    let v = b.call(Method::GET, path, auth, None).await?;
+    shown(b.call(Method::GET, path, auth, None).await?)
+}
+
+/// The answer `book` shows, or its refusal.
+fn shown(v: Value) -> Result<Value> {
     if is_success(&v) || v.get("data").is_some_and(Value::is_array) {
         return Ok(v);
     }
@@ -172,11 +176,6 @@ pub async fn cancel_all_orders(b: &MstockBroker, auth: &AuthToken) -> Result<Can
     })
 }
 
-pub(crate) async fn raw_positions(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Value>> {
-    let unread = || book_read::unreadable("mstock", Book::Positions);
-    position_rows(&book(b, auth, POSITIONS_PATH).await?, unread)
-}
-
 /// The rows of a position answer; every row must carry `netqty` (BR-03).
 fn position_rows(v: &Value, unread: impl Fn() -> AppError) -> Result<Vec<Value>> {
     let rows = mapping::rows(v).ok_or_else(&unread)?;
@@ -194,6 +193,11 @@ pub fn positions_ok(v: &Value) -> bool {
     }
 }
 
+/// mStock's own words for a book with no positions in it.
+fn says_empty(v: &Value) -> bool {
+    says_no_positions(v, &["message"])
+}
+
 /// The rows for a smart order (web `read_position_book`, #2116): a book
 /// mStock did not confirm refuses the order instead of reading as flat,
 /// unless its `message` says the book is empty. An empty or unreadable
@@ -203,7 +207,7 @@ async fn positions_strict(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Valu
     if positions_ok(&v) {
         return position_rows(&v, || unread("mStock by Mirae Asset"));
     }
-    if says_no_positions(&v, &["message"]) {
+    if says_empty(&v) {
         return Ok(Vec::new());
     }
     tracing::error!("mStock position book not confirmed: {}", message(&v));
@@ -301,9 +305,35 @@ pub async fn get_trade_book(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Tr
     Ok(mapping::map_trades(&rows, b.resolver()))
 }
 
+pub async fn orders_as_proof(b: &MstockBroker, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let rows = book_rows(b, auth, ORDER_BOOK_PATH, Book::Orders).await?;
+    let rows = rows.iter().map(|o| mapping::order_told(o, b.resolver()));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
+pub async fn trades_as_proof(b: &MstockBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let rows = book_rows(b, auth, TRADE_BOOK_PATH, Book::Trades).await?;
+    let rows = rows.iter().map(|t| mapping::trade_told(t, b.resolver()));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
 pub async fn get_positions(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Position>> {
-    let rows = raw_positions(b, auth).await?;
-    Ok(mapping::map_positions(&rows, b.resolver()))
+    Ok(get_positions_and_unread(b, auth).await?.0)
+}
+
+/// The position book, and every exchange when mStock's answer does not say
+/// that the read worked, or that there are no positions: the page shows the
+/// rows such an answer carries, or none.
+pub async fn get_positions_and_unread(
+    b: &MstockBroker,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
+    let v = b.call(Method::GET, POSITIONS_PATH, auth, None).await?;
+    let confirmed = positions_ok(&v) || says_empty(&v);
+    let unread = || book_read::unreadable("mstock", Book::Positions);
+    let rows = position_rows(&shown(v)?, unread)?;
+    let rows = mapping::map_positions(&rows, b.resolver());
+    Ok((rows, unread_unless(confirmed)))
 }
 
 pub async fn get_holdings(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Holding>> {

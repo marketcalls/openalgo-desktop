@@ -35,12 +35,14 @@
       "option_type": "CE",
       "results": [
         {
+          "mode": "analyze",
           "order_num": 1,
           "orderid": "26100341149649",
           "quantity": 65,
           "status": "success"
         },
         {
+          "mode": "analyze",
           "order_num": 2,
           "orderid": "26100359455808",
           "quantity": 65,

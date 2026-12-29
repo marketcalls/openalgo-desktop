@@ -7,7 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import type { SymbolView, TerminalContextMenu, TerminalOptions } from '@/lib/trading/terminal'
 import { useAuthStore } from '@/stores/authStore'
-import { act, cleanup, fireEvent, render, waitFor } from '@/test/test-utils'
+import { useThemeStore } from '@/stores/themeStore'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@/test/test-utils'
 import { ChartPane } from './ChartPane'
 import type { DockOrder, DockPosition } from './dock/blotter'
 import { type ChartOrderBridge, ChartOrderBridgeContext } from './dock/chartOrderBridge'
@@ -29,11 +30,13 @@ const fake = vi.hoisted(() => ({
   api: {
     cancelOrder: vi.fn(),
     closePosition: vi.fn(),
+    getRunningPositions: vi.fn(),
     getOrders: vi.fn(),
   },
 }))
 vi.mock('@/utils/toast', () => ({
   showToast: { success: fake.toast, error: fake.toast, info: fake.toast, warning: fake.warning },
+  toast: { warning: fake.warning },
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: fake.api }))
 // The ticket itself is tested on its own; here only what it was opened with.
@@ -170,11 +173,17 @@ beforeEach(() => {
   fake.warning.mockClear()
   fake.api.cancelOrder.mockReset().mockResolvedValue({ status: 'success' })
   fake.api.closePosition.mockReset().mockResolvedValue({ status: 'success' })
+  fake.api.getRunningPositions
+    .mockReset()
+    .mockImplementation((mode) =>
+      Promise.resolve({ status: 'success', mode, held: [], unread: [] })
+    )
   fake.api.getOrders.mockReset().mockRejectedValue(new Error('no order book'))
 })
 afterEach(() => {
   cleanup()
   useAuthStore.setState({ apiKey: null })
+  useThemeStore.setState({ appMode: 'live' })
 })
 
 describe('order rows in the chart menu', () => {
@@ -217,9 +226,9 @@ describe('order rows in the chart menu', () => {
     act(() => owner.options.callbacks.onContextMenu?.(menu()))
     fireEvent.click(view.getByRole('button', { name: 'Close position' }))
     fireEvent.click(view.getByRole('button', { name: 'Close position' }))
-    await waitFor(() =>
-      expect(fake.api.closePosition).toHaveBeenCalledWith(NIFTY_FUT.symbol, 'NFO', 'NRML')
-    )
+    // Desktop: with the mode the question named, so the other one closes nothing.
+    const inThisMode = [NIFTY_FUT.symbol, 'NFO', 'NRML', 'live']
+    await waitFor(() => expect(fake.api.closePosition).toHaveBeenCalledWith(...inThisMode))
     expect(fake.api.closePosition).toHaveBeenCalledTimes(1)
     expect(bridge.actions.refresh).toHaveBeenCalled()
     // Desktop (#253): the open stops are looked up, here with no order book to read.
@@ -227,7 +236,7 @@ describe('order rows in the chart menu', () => {
     expect(fake.warning.mock.calls[0][0]).toBe('Open stop orders could not be checked.')
   })
 
-  it('says sandbox in analyzer mode and leaves the destination to the server', async () => {
+  it('says sandbox in analyzer mode, and the server is told so', async () => {
     const bridge = bridgeWith({ orders: [], positions: [position()] })
     const { view, owner } = await mount(bridge, 'analyzer')
     act(() => owner.options.callbacks.onContextMenu?.(menu()))
@@ -236,10 +245,95 @@ describe('order rows in the chart menu', () => {
       'Analyzer mode is on: this goes to the sandbox, not to your broker.'
     )
     fireEvent.click(view.getByRole('button', { name: 'Close position' }))
-    // The same session route as live: analyzer mode is decided on the server.
+    // The same session route as live, and never the broker: the server closes nothing if it is in
+    // Live by now.
     await waitFor(() => expect(fake.api.closePosition).toHaveBeenCalledTimes(1))
+    expect(fake.api.closePosition.mock.calls[0].at(-1)).toBe('sandbox')
     expect(owner.placeTicket).not.toHaveBeenCalled()
   })
+
+  // Desktop. A strategy that runs does not hear of a close from the chart.
+  it.each([
+    ['Close position', 'live'],
+    ['Close position', 'sandbox'],
+    [/^Close half/, 'live'],
+    [/^Reverse/, 'live'],
+  ] as const)('%s names a running strategy that holds the position in %s', async (name, mode) => {
+    const { symbol, exchange, product, quantity } = position()
+    const holding = { kind: 'strategy', name: 'EMA Cross', strategy_id: 7, stage: 'holds' }
+    fake.api.getRunningPositions.mockResolvedValue({
+      status: 'success',
+      mode,
+      held: [{ ...holding, symbol, exchange, product, quantity }],
+      unread: [],
+    })
+    const bridge = bridgeWith({ orders: [], positions: [position()] })
+    const { view, owner } = await mount(bridge, mode === 'live' ? 'live' : 'analyzer')
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    fireEvent.click(view.getByRole('button', { name }))
+    const words = await within(view.getByRole('alertdialog')).findByText(/^EMA Cross is running/)
+    expect(words).toHaveTextContent('can sell the same quantity again')
+    expect(fake.api.getRunningPositions.mock.calls).toEqual([[mode]])
+    expect(fake.api.closePosition).not.toHaveBeenCalled()
+  })
+
+  // Nubra has one word for all that is carried: the strategy's NRML position is a CNC row there.
+  it('names the running strategy of a carried position that the broker shows as CNC', async () => {
+    const { symbol, exchange, quantity } = position()
+    const holding = { kind: 'strategy', name: 'EMA Cross', strategy_id: 7, stage: 'holds' }
+    fake.api.getRunningPositions.mockResolvedValue({
+      status: 'success',
+      mode: 'live',
+      held: [{ ...holding, symbol, exchange, product: 'NRML', quantity }],
+      unread: [],
+    })
+    const bridge = bridgeWith({ orders: [], positions: [{ ...position(), product: 'CNC' }] })
+    const { view, owner } = await mount(bridge)
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    fireEvent.click(view.getByRole('button', { name: 'Close position' }))
+    expect(
+      await within(view.getByRole('alertdialog')).findByText(/^EMA Cross is running/)
+    ).toBeInTheDocument()
+  })
+
+  // Desktop. Its rows are the positions of the mode it was opened in.
+  it('closes an open menu when OpenAlgo changes to Live', async () => {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    const { view, owner } = await mount(
+      bridgeWith({ orders: [], positions: [position()] }),
+      'analyzer'
+    )
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    expect(view.getByRole('button', { name: 'Close position' })).toBeInTheDocument()
+
+    act(() => useThemeStore.getState().setAppMode('live'))
+    expect(view.queryByRole('button', { name: 'Close position' })).toBeNull()
+    // Nothing was asked yet, so there is nothing to say.
+    expect(fake.warning).not.toHaveBeenCalled()
+  })
+
+  // Desktop. The question said "goes to the sandbox, not to your broker".
+  it.each(['Close position', 'Close half', 'Reverse position', /^Cancel orders/])(
+    'takes back the question of %s when OpenAlgo changes to Live',
+    async (item) => {
+      useThemeStore.setState({ appMode: 'analyzer' })
+      const bridge = bridgeWith({ orders: [order()], positions: [position()] })
+      const { view, owner } = await mount(bridge, 'analyzer')
+      act(() => owner.options.callbacks.onContextMenu?.(menu()))
+      fireEvent.click(view.getByRole('button', { name: item }))
+      expect(view.getByRole('alertdialog')).toHaveTextContent('this goes to the sandbox')
+
+      act(() => useThemeStore.getState().setAppMode('live'))
+      // The dock hands its new context over after the chart was drawn again.
+      bridge.actions.appMode = 'live'
+      expect(view.queryByRole('alertdialog')).toBeNull()
+      expect(fake.warning.mock.calls).toEqual([
+        ['OpenAlgo changed to Live while you were asked about Sandbox. Nothing was sent.'],
+      ])
+      expect(fake.api.closePosition).not.toHaveBeenCalled()
+      expect(owner.placeTicket).not.toHaveBeenCalled()
+    }
+  )
 
   it('refuses while trading is locked, as the dock does', async () => {
     const bridge = bridgeWith({ orders: [order()], positions: [position()] })

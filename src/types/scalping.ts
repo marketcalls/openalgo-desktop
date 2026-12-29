@@ -1,10 +1,13 @@
 // Types for the /scalping keyboard-driven options scalping terminal.
 // Order constants mirror OpenAlgo (docs/prompt/order-constants.md).
+import type { Position } from './trading'
 
 export type OptionType = 'CE' | 'PE'
 export type ScalpingProduct = 'MIS' | 'NRML' | 'CNC'
 export type ScalpingAction = 'BUY' | 'SELL'
 export type Segment = 'OPTIONS' | 'FUTURES' | 'EQUITY'
+/** Desktop: the mode a request is for, in the server's words. */
+export type ScalpingMode = 'live' | 'analyze'
 
 // A single tradable instrument (equity share or futures contract) from search.
 export interface SearchInstrument {
@@ -80,6 +83,23 @@ export interface ScalpingOrderRequest {
   product: ScalpingProduct
   lots?: number // sent on manual entry so the lot cap is enforced server-side
   ltp?: number // live WS LTP; used as a prefetched quote so sandbox skips its quote fetch
+  mode?: ScalpingMode // desktop: the mode the page shows; nothing is sent in the other one
+  predefined?: PredefinedLevels // desktop, order only: OpenAlgo sets the stop, not the page
+}
+
+export type PredefinedUnit = 'PTS' | 'PCT'
+
+/** A distance from the price, as the trader entered it. */
+export interface PredefinedLevel {
+  value: number
+  unit: PredefinedUnit
+}
+
+/** Desktop: the predefined stop-loss and target of an order. */
+export interface PredefinedLevels {
+  sl?: PredefinedLevel
+  target?: PredefinedLevel
+  price?: number // what they are measured from; OpenAlgo asks for it when missing
 }
 
 export interface ScalpingOrderResponse {
@@ -88,6 +108,8 @@ export interface ScalpingOrderResponse {
   message?: string
   // close_all only: what happened to each position of the scalping list.
   results?: { symbol: string; status: 'success' | 'error' }[]
+  // Desktop: no order event tells of this answer, so the page has to.
+  unannounced?: boolean
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.
@@ -107,11 +129,39 @@ export interface ScalpingSLState {
   current_sl: number | null
   target: number | null
   is_active: boolean
+  // Desktop: whether prices reach this stop. Null or missing is not known.
+  watched?: boolean | null
+  // Desktop: the order that may still close the position, so that this stop
+  // sends nothing meanwhile. Null or missing while there is none.
+  waits_for?: string | null
+  // An exit of this stop that has not got through, and what to do about it.
+  // Null or missing while there is none.
+  exit_state?: StopExitState | null
+  exit_message?: string | null
 }
+
+type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
+
+/** Desktop: a position whose figures are numbers. One that is not known is undefined. */
+export type ScalpingPosition = Omit<Position, PositionFigure> &
+  Partial<Pick<Position, PositionFigure>>
+
+/** What a stop that was hit could not finish. */
+export type StopExitState = 'retrying' | 'needs_you' | 'needs_you_retrying'
+
+/** Desktop: why the stop on a row does not protect its position, or not yet. */
+export type StopIssue =
+  | 'nothing_set'
+  | 'not_known'
+  | 'not_watched'
+  | 'on_hold'
+  | 'wrong_side'
+  | StopExitState
 
 export interface SLStatesResponse {
   status: string
   data: ScalpingSLState[]
+  mode?: ScalpingMode // desktop: the mode the stops are for
 }
 
 // Derived per-(symbol, exchange, product) row for the position book.
@@ -124,16 +174,20 @@ export interface ScalpingPositionRow {
   product: ScalpingProduct
   side: 'BUY' | 'SELL' | '-'
   netQty: number
-  ltp: number
+  ltp: number | null // null = no price known
   sl: number | null
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
-  realizedPnl: number
-  unrealizedPnl: number
-  totalPnl: number
-  avgPrice: number
-  buyQty: number
-  buyAvg: number
-  sellQty: number
-  sellAvg: number
+  stopIssue: StopIssue | null
+  stopAlso: StopIssue | null // that nothing is set or no price reaches it, beside another issue
+  stopWaitsFor?: string // the order a stop that is on hold waits for
+  stopExitMessage?: string // what an exit that has not got through says
+  realizedPnl: number | null // null = today's trades are not read, as for buy and sell below
+  unrealizedPnl: number | null // null = the LTP or the average is not known
+  totalPnl: number | null
+  avgPrice: number | null
+  buyQty: number | null
+  buyAvg: number | null
+  sellQty: number | null
+  sellAvg: number | null
 }

@@ -18,6 +18,7 @@ mod data;
 mod funds;
 mod gtt;
 mod history_window;
+mod lots;
 pub mod mapping;
 pub mod master_contract;
 mod orders;
@@ -234,6 +235,7 @@ impl FyersBroker {
             let (status, v) = if resp.status() == StatusCode::TOO_MANY_REQUESTS {
                 // A throttle notice need not be JSON; its status says it.
                 let bytes = resp.bytes().await.unwrap_or_default();
+                crate::brokers::common::outcome::note_answer(429, &bytes);
                 (
                     StatusCode::TOO_MANY_REQUESTS,
                     serde_json::from_slice(&bytes).unwrap_or(Value::Null),

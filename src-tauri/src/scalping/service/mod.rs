@@ -6,10 +6,10 @@
 //! Orders go through the `/api/v1` services with `Route::INTERNAL`: the
 //! trader is acting in the app, so Semi-Auto never queues them, and the
 //! analyzer toggle routes them to the sandbox exactly as it does every other
-//! page action. The order routes are `orders`.
+//! page action. The order routes are `orders`, a Close is `closes`.
 
-use super::monitor::LEG_EXCHANGES;
-use super::store::{SlUpsert, MODE_ANALYZE, MODE_LIVE};
+use super::monitor::{slkey, LEG_EXCHANGES};
+use super::store::{SlState, SlUpsert, Tracked, MODE_ANALYZE, MODE_LIVE};
 use crate::brokers::common::symbols::SymToken;
 use crate::services::core::{analyze_mode, broker_handle, Reply};
 use crate::services::live_owner::LiveOwner;
@@ -19,9 +19,15 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+mod closes;
+mod mode;
 mod orders;
+mod predefined;
+mod shares;
 
+pub(crate) use closes::{close_apart, close_apart_or_again, close_managed};
 pub use orders::*;
+pub(crate) use shares::tell_book;
 
 pub const VALID_ACTIONS: &[&str] = &["BUY", "SELL"];
 pub const EQUITY_EXCHANGES: &[&str] = &["NSE", "BSE"];
@@ -69,6 +75,14 @@ fn allowed_products(e: &str) -> &'static [&'static str] {
 
 fn err(status: u16, msg: impl Into<String>) -> Reply {
     Reply::error(status, msg)
+}
+
+/// An answer to an order request that no order event tells of: nothing
+/// reached the order services. The page leaves an order's message to that
+/// event in analyzer mode, so this one says that it has to show it itself.
+fn untold(mut r: Reply) -> Reply {
+    r.body["unannounced"] = json!(true);
+    r
 }
 
 /// `analyze` or `live` for a side already decided (`analyze`: the sandbox).
@@ -581,21 +595,36 @@ pub fn futures(ctx: &AppState, underlying: &str, exchange: &str) -> Reply {
 
 // ------------------------------------------------------------------ list and stops
 
+/// `GET /scalping/api/tracked`. The answer names its mode, also when the list
+/// is empty: the page keeps the list under the mode it shows, which can be
+/// the other one for a moment after a switch. A contract is on it under the
+/// product that the position book shows it under, once. `nrml_only` names the
+/// exchanges on which the broker has no MIS, when there are any.
 pub fn tracked(ctx: &AppState) -> Reply {
     let mode = match current_mode(ctx) {
         Ok(m) => m,
         Err(r) => return r,
     };
-    match ctx.scalping.store.tracked(Some(mode)) {
-        Ok(rows) => Reply::ok(json!({
-            "status": "success",
-            "data": rows.iter().map(|t| t.to_dict()).collect::<Vec<_>>(),
-        })),
-        Err(e) => {
-            tracing::error!("Scalping list could not be read: {}", e);
-            Reply::ok(json!({"status": "success", "data": []}))
+    let monitor = &ctx.scalping.monitor;
+    let rows = ctx.scalping.store.tracked(Some(mode)).unwrap_or_else(|e| {
+        tracing::error!("Scalping list could not be read: {}", e);
+        Vec::new()
+    });
+    let mut listed: Vec<Tracked> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let product = monitor.leg_product(mode, &row.exchange, &row.product);
+        let row = Tracked { product, ..row };
+        if !listed.contains(&row) {
+            listed.push(row);
         }
     }
+    let data: Vec<Value> = listed.iter().map(Tracked::to_dict).collect();
+    let mut body = json!({"status": "success", "data": data, "mode": mode});
+    let nrml_only = monitor.nrml_only(mode);
+    if !nrml_only.is_empty() {
+        body["nrml_only"] = json!(nrml_only);
+    }
+    Reply::ok(body)
 }
 
 pub fn reset_tracked(ctx: &AppState) -> Reply {
@@ -614,12 +643,33 @@ pub fn reset_tracked(ctx: &AppState) -> Reply {
 }
 
 /// What the page reads when the saved stops cannot be read.
-pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. OpenAlgo keeps enforcing the stops it already holds. Try again; if it keeps happening, restart OpenAlgo.";
+pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. The stops OpenAlgo already holds go on as before. Try again; if it keeps happening, restart OpenAlgo.";
 
-/// `GET /scalping/api/sl`. A read that fails is an error, never an empty
-/// list: the web answers success with no stops, which reads as "nothing is
-/// protected" while the monitor keeps the stops it holds (re-audit
-/// NEW-TR-07). The page keeps what it last showed and says it is stale.
+/// A stop as the page shows it, in the list and in the answer to a save: the
+/// web's fields, whether its prices are followed now (`watched`, null while
+/// that is not known yet), when the last one came (`last_price_at`, epoch
+/// milliseconds or null), and the order that may still close its position, so
+/// that it sends nothing meanwhile (`waits_for`, null while it acts). An exit
+/// that has not got through is told of as on the web: `exit_state`
+/// (`retrying`, `needs_you`, `needs_you_retrying`) and `exit_message`, null
+/// while there is none.
+fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
+    let key = slkey(&s.mode, &s.symbol, &s.exchange, &s.product);
+    let (watched, last_price_at) = ctx.scalping.monitor.watching(&key);
+    let mut row = s.to_dict();
+    row["watched"] = json!(watched);
+    row["last_price_at"] = json!(last_price_at);
+    row["waits_for"] = json!(ctx.scalping.monitor.waits_for(&key));
+    let exit = ctx.scalping.monitor.unfinished(&key);
+    row["exit_state"] = json!(exit.as_ref().map(|e| e.state));
+    row["exit_message"] = json!(exit.map(|e| e.message));
+    row
+}
+
+/// `GET /scalping/api/sl`. A read that fails is an error, as on the web,
+/// never an empty list: that reads as "nothing is protected" while the
+/// monitor keeps the stops it holds (re-audit NEW-TR-07). The page keeps what it last showed and says it is stale. The
+/// answer names its mode, as `tracked` does.
 pub fn get_sl(ctx: &AppState) -> Reply {
     let mode = match current_mode(ctx) {
         Ok(m) => m,
@@ -628,7 +678,8 @@ pub fn get_sl(ctx: &AppState) -> Reply {
     match ctx.scalping.store.active_sl(Some(mode)) {
         Ok(rows) => Reply::ok(json!({
             "status": "success",
-            "data": rows.iter().map(|s| s.to_dict()).collect::<Vec<_>>(),
+            "data": rows.iter().map(|s| listed_stop(ctx, s)).collect::<Vec<_>>(),
+            "mode": mode,
         })),
         Err(e) => {
             tracing::error!("Scalping stops could not be read: {}", e);
@@ -676,14 +727,16 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     if !(0..=MAX_ORDER_QUANTITY).contains(&quantity) {
         return err(400, "quantity out of range");
     }
-    let mode = match current_mode(ctx) {
-        Ok(m) => m,
+    let mode = match mode::requested_side(ctx, body) {
+        Ok(analyze) => mode_name(analyze),
         Err(r) => return r,
     };
+    let monitor = &ctx.scalping.monitor;
     let mut u = SlUpsert {
         symbol,
+        // The product of the position it protects.
+        product: monitor.leg_product(mode, &exchange, &product),
         exchange,
-        product,
         mode: mode.to_string(),
         side: Some(side),
         quantity: Some(quantity),
@@ -720,10 +773,16 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     if let Some(v) = body.get("is_active") {
         u.is_active = Some(truthy(v));
     }
-    match ctx.scalping.store.upsert_sl(&u) {
+    if u.is_active != Some(false) {
+        if let Some(why) = monitor.stop_for_old_side(&u) {
+            return err(409, why);
+        }
+    }
+    let trailed = || monitor.trailed(&u.mode, &u.symbol, &u.exchange, &u.product);
+    match ctx.scalping.store.upsert_trailed_sl(&u, trailed) {
         Ok(row) => {
-            ctx.scalping.monitor.request_sync();
-            Reply::ok(json!({"status": "success", "data": row.to_dict()}))
+            monitor.request_sync();
+            Reply::ok(json!({"status": "success", "data": listed_stop(ctx, &row)}))
         }
         Err(e) => {
             tracing::error!("Scalping stop for {} could not be saved: {}", u.symbol, e);
@@ -732,7 +791,11 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     }
 }
 
-/// `DELETE /scalping/api/sl`.
+/// What the page reads when a stop could not be removed.
+pub const STOP_NOT_REMOVED: &str = "The stop-loss or target was not removed: OpenAlgo could not write to its data folder. It is still active. Check that the disk has free space and try again.";
+
+/// `DELETE /scalping/api/sl`. A removal the database refused is an error, as
+/// on the web, or the page would drop a stop that is still enforced.
 pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let symbol = text(body, "symbol");
     let exchange = text(body, "exchange").to_uppercase();
@@ -743,10 +806,12 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     {
         return err(400, "Invalid symbol/exchange/product");
     }
-    let mode = match current_mode(ctx) {
-        Ok(m) => m,
+    let mode = match mode::requested_side(ctx, body) {
+        Ok(analyze) => mode_name(analyze),
         Err(r) => return r,
     };
+    let monitor = &ctx.scalping.monitor;
+    let product = monitor.leg_product(mode, &exchange, &product);
     let deleted = match ctx
         .scalping
         .store
@@ -755,9 +820,9 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(d) => d,
         Err(e) => {
             tracing::error!("Scalping stop for {} could not be removed: {}", symbol, e);
-            false
+            return err(500, STOP_NOT_REMOVED);
         }
     };
-    ctx.scalping.monitor.request_sync();
+    monitor.request_sync();
     Reply::ok(json!({"status": "success", "deleted": deleted}))
 }

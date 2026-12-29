@@ -370,6 +370,7 @@ pub fn map_trade(t: &GrowwTrade, order_id: &str, segment: &str, symbols: &Symbol
         product: reverse_product(&t.product),
         side: t.transaction_type.clone(),
         quantity: clamp_i32(t.quantity),
+        traded: Traded::fill(t.quantity),
         average_price: t.price,
         trade_value: t.price * t.quantity as f64,
         timestamp: t.trade_date_time.clone(),

@@ -12,10 +12,10 @@
 //! A placement has three outcomes, never two (CLAUDE.md, "An order path
 //! decides once, under the lock"): answered (placed, or refused, with the
 //! claim given back), not sent (nothing reached the handlers, claim given
-//! back), or unknown (it may have reached the broker: the claim is kept so
-//! the duplicate window refuses an immediate identical resend, and the
-//! model is told not to send it again and to have the trader check the
-//! order book).
+//! back), or unknown (it may have reached the broker: the claim is kept and
+//! the duplicate window runs from then, however long the answer was waited
+//! for, so an immediate identical resend is refused; the model is told not
+//! to send it again and to have the trader check the order book).
 
 use super::plans::{Plan, Unplanned};
 use crate::agent::contract::json::dumps_capped_ordered;
@@ -24,6 +24,7 @@ use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::redact::redact;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::safety::guard;
+use crate::agent::safety::risk::book::DISPATCH_SECONDS;
 use crate::agent::safety::risk::Verdict;
 use crate::agent::tools::service::{extract_detail, unwrap, ServiceReply};
 use crate::mcp::dispatch::Transport;
@@ -79,7 +80,7 @@ pub const PREPARE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a tool waits for its service call (the web's
 /// `AGENT_DISPATCH_TIMEOUT_SECONDS`). A call still running then may yet
 /// reach the broker, so its outcome is unknown.
-pub const DISPATCH_TIMEOUT: Duration = Duration::from_secs(120);
+pub const DISPATCH_TIMEOUT: Duration = Duration::from_secs(DISPATCH_SECONDS);
 
 /// Nothing reached the handlers (the web's `_HUB_BUSY_MESSAGE`).
 pub const NOT_SENT_MESSAGE: &str = "The web server is too busy to take this call right now, so nothing was sent to the broker. Try again in a few seconds.";
@@ -201,6 +202,17 @@ impl Call<'_> {
             );
         }
     }
+
+    /// Keep the claim of an order that went out, with its outcome.
+    async fn keep(&self, verdict: &Verdict, answered: bool) {
+        if let Err(e) = guard::settle(&self.ctx.app, &self.session(), verdict, answered).await {
+            tracing::error!(
+                "The risk guard's claim for {} could not be settled: {}",
+                self.tool,
+                e
+            );
+        }
+    }
 }
 
 /// Run one order tool through the five steps.
@@ -298,7 +310,7 @@ async fn blocked(call: &Call<'_>, verdict: &Verdict) -> ToolOutcome {
 }
 
 /// Steps 4 and 5 after the dispatch: give the claim back when nothing was
-/// placed, keep it when the outcome is unknown, commit it when placed.
+/// placed, keep it when the order was or when no answer came.
 async fn settle(call: &Call<'_>, plan: &Plan, sent: Sent) -> ToolOutcome {
     let verdict = &plan.verdict;
     let risk = verdict.as_dict();
@@ -354,6 +366,7 @@ async fn unsent(
             )
         }
         Sent::Unknown(exception) => {
+            call.keep(verdict, false).await;
             tracing::error!(
                 "Agent tool {}: the outcome at the broker is unknown: {}",
                 call.tool,
@@ -428,13 +441,7 @@ async fn unsent(
 
 async fn placed(call: &Call<'_>, plan: &Plan, payload: Value) -> ToolOutcome {
     let verdict = &plan.verdict;
-    if let Err(e) = guard::commit(&call.ctx.app, &call.session(), verdict).await {
-        tracing::error!(
-            "The risk guard's claim for {} could not be committed: {}",
-            call.tool,
-            e
-        );
-    }
+    call.keep(verdict, true).await;
     let order_ids = audit::extract_order_ids(&payload);
     call.result_row(true, payload.clone(), Some(verdict), order_ids.clone())
         .await;

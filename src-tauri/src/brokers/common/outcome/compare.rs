@@ -3,15 +3,21 @@
 //! (P1-4). Read by the order reconciler, and by an adapter that judges its
 //! own rows.
 
-use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Utc};
 
 /// How far the broker's clock and this computer's may be apart: a row from
 /// more than this before the placement cannot be it (P1-4 tightened it from
 /// 120 s).
 pub const CLOCK_SLACK_SECS: i64 = 60;
 
-/// A book row's own time, read as IST (the brokers' local time).
+/// A book row's own time, read as IST (the brokers' local time) unless it says
+/// its offset. A date from before there were such books stands for none
+/// (`0001-01-01`, 1970 or 1980): it does not say that the row is an old one.
 pub fn row_time(text: &str) -> Option<DateTime<Utc>> {
+    parsed(text).filter(|t| t.year() >= 2000)
+}
+
+fn parsed(text: &str) -> Option<DateTime<Utc>> {
     let text = text.trim();
     if text.is_empty() {
         return None;

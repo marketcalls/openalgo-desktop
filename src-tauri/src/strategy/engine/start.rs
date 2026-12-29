@@ -727,13 +727,17 @@ impl StrategyModule {
             .as_ref()
             .map(|r| format!("{} {} {}", r.action, r.qty, r.symbol))
             .unwrap_or_else(|| format!("order row {}", row_id));
+        let meanwhile = row
+            .as_ref()
+            .map(|r| format!(" {}", super::meanwhile(&r.kind)))
+            .unwrap_or_default();
         self.emit(
             strategy_id,
             user_id,
             ORDER_UNCONFIRMED,
             &format!(
-                "{} for leg {} was sent, but the broker did not confirm it. It may have been placed, so it is not sent again; OpenAlgo is checking the order book and keeps the position managed meanwhile.",
-                what, leg_id
+                "{} for leg {} was sent, but the broker did not confirm it. It may have been placed, so it is not sent again; OpenAlgo is checking the order book.{} If it takes long, look for the order in your broker's order book and on the Health page.",
+                what, leg_id, meanwhile
             ),
             EventFields {
                 run_id: Some(run_id),

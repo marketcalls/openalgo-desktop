@@ -14,7 +14,7 @@ version 1
 // through 7 for Sunday: `"0925-1500:12345"` is weekdays only. NOTHING CHECKS
 // THE SPELLING. A malformed spec ("925-1500", "2500-1500", "0925-1500:8")
 // compiles clean and is absent on every bar, so the strategy never enters and
-// nothing reports it. Check the spec by eye, then backtest it on /trading and
+// nothing reports it. Check the spec by eye, then backtest it on /charts and
 // look for entries in the trade list. A window whose end is before its start
 // crosses midnight, which is what an overnight commodity session needs.
 //

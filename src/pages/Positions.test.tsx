@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
-import type { Position } from '@/types/trading'
+import type { Position, PositionStrategies, StrategyLeg } from '@/types/trading'
 
 const mocks = vi.hoisted(() => ({
   getPositions: vi.fn(),
@@ -25,6 +25,11 @@ const mocks = vi.hoisted(() => ({
   closeAllPositions: vi.fn(),
   getOrders: vi.fn(),
   warning: vi.fn(),
+  getPositionStrategies: vi.fn(),
+  getRunningPositions: vi.fn(),
+  settleUndecidedStrategy: vi.fn(),
+  toastError: vi.fn(),
+  refresh: { onOrderEvent: () => {} },
 }))
 
 vi.mock('@/api/trading', () => ({
@@ -33,6 +38,9 @@ vi.mock('@/api/trading', () => ({
     closePosition: mocks.closePosition,
     closeAllPositions: mocks.closeAllPositions,
     getOrders: mocks.getOrders,
+    getPositionStrategies: mocks.getPositionStrategies,
+    getRunningPositions: mocks.getRunningPositions,
+    settleUndecidedStrategy: mocks.settleUndecidedStrategy,
   },
 }))
 
@@ -47,7 +55,7 @@ vi.mock('@/stores/themeStore', () => ({
 }))
 
 vi.mock('@/utils/toast', () => ({
-  showToast: { success: vi.fn(), error: vi.fn(), warning: mocks.warning },
+  showToast: { success: vi.fn(), error: mocks.toastError, warning: mocks.warning },
 }))
 
 // The live-price hook owns the WebSocket. Pass the positions straight through
@@ -57,12 +65,16 @@ vi.mock('@/hooks/useLivePrice', () => ({
     data: positions,
     isLive: false,
     isPaused: false,
+    multiQuotes: new Map(),
   }),
 }))
 
 const eventRefresh = vi.hoisted(() => vi.fn())
 vi.mock('@/hooks/useOrderEventRefresh', () => ({
-  useOrderEventRefresh: (...args: unknown[]) => eventRefresh(...args),
+  useOrderEventRefresh: (refresh: () => void, options: unknown) => {
+    mocks.refresh.onOrderEvent = refresh
+    eventRefresh(refresh, options)
+  },
 }))
 vi.mock('@/hooks/usePageVisibility', () => ({
   usePageVisibility: () => ({ isVisible: true, wasHidden: false, timeSinceHidden: 0 }),
@@ -93,11 +105,27 @@ const CLOSED_POSITION: Position = {
   pnl: -740.0,
 } as Position
 
-async function renderPositions(positions: Position[]) {
+const strategiesAnswer = (more: Partial<PositionStrategies> = {}): PositionStrategies => ({
+  status: 'success',
+  mode: 'live',
+  legs: [],
+  undecided: [],
+  ...more,
+})
+
+async function renderPositions(positions: Position[], legs: StrategyLeg[] = []) {
   mocks.getPositions.mockResolvedValue({ status: 'success', data: positions })
+  mocks.getPositionStrategies.mockResolvedValue(strategiesAnswer({ legs }))
+  mocks.getRunningPositions.mockResolvedValue({
+    status: 'success',
+    mode: 'live',
+    held: [],
+    unread: [],
+  })
   render(<Positions />)
   // The first row to arrive tells us the fetch has resolved and painted.
   await screen.findByText(positions[0].symbol)
+  await vi.waitFor(() => expect(screen.queryByText('Reading the strategy')).not.toBeInTheDocument())
 }
 
 describe('Positions close button', () => {
@@ -190,10 +218,10 @@ describe('Positions close button', () => {
   it('does not colour a zero quantity as a short', async () => {
     await renderPositions([CLOSED_POSITION])
 
-    // Symbol, exchange, product, quantity - the fourth cell of the row.
+    // Symbol, exchange, product, strategy, quantity - the fifth cell of the row.
     const row = screen.getByText(CLOSED_POSITION.symbol).closest('tr')
     expect(row).not.toBeNull()
-    const quantityCell = within(row as HTMLElement).getAllByRole('cell')[3]
+    const quantityCell = within(row as HTMLElement).getAllByRole('cell')[4]
 
     expect(quantityCell).toHaveTextContent('0')
     expect(quantityCell.className).toContain('text-muted-foreground')
@@ -224,6 +252,66 @@ describe('Positions close button', () => {
     await renderPositions([CLOSED_POSITION])
 
     expect(screen.getByRole('button', { name: /Close All/ })).toBeDisabled()
+  })
+})
+
+describe('what a failed close says', () => {
+  const advice = 'The order may have been placed. Check the order book before sending it again.'
+  const answered = (message: unknown) => ({
+    response: { status: 500, data: { status: 'error', message } },
+  })
+  const refused = answered(advice)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mocks.getOrders.mockResolvedValue({ status: 'success', data: { orders: [] } })
+  })
+
+  async function closeAll(error: unknown) {
+    mocks.closeAllPositions.mockRejectedValue(error)
+    await renderPositions([OPEN_POSITION])
+    await userEvent.click(screen.getByRole('button', { name: /Close All/ }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close All' })
+    )
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(1))
+    return mocks.toastError.mock.calls[0]
+  }
+
+  it.each([
+    [refused, advice],
+    [new Error('Network Error'), 'Failed to close all positions'],
+    [answered('<!DOCTYPE html><h1>502</h1>'), 'Failed to close all positions'],
+    [answered({ quantity: ['Not a number.'] }), 'Failed to close all positions'],
+    [answered(''), 'Failed to close all positions'],
+  ])(
+    'Close All shows the words of the server, and its own only without them',
+    async (error, said) => {
+      expect(await closeAll(error)).toEqual([said, 'positions'])
+    }
+  )
+
+  // Desktop: the server names every position it could not close, so its
+  // message can be long. The start says how many and what to do.
+  it('Close All shortens a long message and keeps its start', async () => {
+    const each = `NIFTY06OCT2622000CE (NFO): ${advice}`
+    const all = `9 position(s) could not be squared off and are still open: ${Array(9).fill(each).join('; ')}`
+    const [said] = await closeAll(answered(all))
+    expect(said.length).toBeLessThanOrEqual(400)
+    expect(said).toMatch(/^9 position\(s\) could not be squared off/)
+    expect(said).toContain(advice)
+  })
+
+  it('Close on a row shows the words of the server', async () => {
+    mocks.closePosition.mockRejectedValue(refused)
+    await renderPositions([OPEN_POSITION])
+
+    await userEvent.click(
+      screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` })
+    )
+
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(advice, 'positions'))
   })
 })
 
@@ -296,7 +384,8 @@ describe('Positions close button on the phone list', () => {
     expect(mocks.closePosition).toHaveBeenCalledWith(
       OPEN_POSITION.symbol,
       OPEN_POSITION.exchange,
-      OPEN_POSITION.product
+      OPEN_POSITION.product,
+      'live'
     )
   })
 })

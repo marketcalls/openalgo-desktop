@@ -2,7 +2,7 @@
  * SetSLDialog — configure a leg's stop-loss and optional auto-trailing.
  * Configure a leg's stop-loss: initial stop-loss + trailing step + enable toggle + target.
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -15,8 +15,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { KeyValueList } from '@/components/ui/key-value-list'
 import { Label } from '@/components/ui/label'
-import type { SLState } from '@/hooks/useTrailingSL'
+import type { SLState, StopToSave } from '@/hooks/useTrailingSL'
 import { priceDecimals } from '@/lib/scalpingPrice'
+import { isStopPrice } from '@/lib/scalpingRows'
 import { cn } from '@/lib/utils'
 import type { ScalpingAction, ScalpingProduct, SelectedLeg } from '@/types/scalping'
 
@@ -33,14 +34,31 @@ interface SetSLDialogProps {
   leg: SelectedLeg | null
   product: ScalpingProduct
   side: ScalpingAction
-  entryPrice: number
+  /** Undefined when the broker gave no average price. */
+  entryPrice: number | undefined
   quantity: number
   ltp?: number
   existing?: SLState
   // Desktop change (UI-02): the dialog stays open until the save or the
   // removal is acknowledged; `false` means it failed and the trader was told.
-  onSave: (sl: SLState) => Promise<boolean>
+  onSave: (sl: StopToSave) => Promise<boolean>
   onClear?: () => Promise<boolean>
+}
+
+type StopSettings = Pick<SLState, 'side' | 'initialSl' | 'trailingEnabled' | 'trailingStep'>
+
+/** Desktop: what makes the stop itself, without the target and the level it has trailed to. */
+function stopOf(sl: StopSettings): string {
+  return [sl.side, sl.initialSl, sl.trailingEnabled, sl.trailingStep].join()
+}
+
+/**
+ * Desktop: what the trader set, without what moves by itself. Each trail and
+ * each read of the stops makes a new object, and the fields must not lose what
+ * is being changed because of it.
+ */
+function settingsOf(sl: SLState | undefined): string {
+  return sl ? `${stopOf(sl)},${sl.target}` : ''
 }
 
 export function SetSLDialog({
@@ -61,19 +79,23 @@ export function SetSLDialog({
   const [trailingStep, setTrailingStep] = useState('')
   const [targetPrice, setTargetPrice] = useState('')
   const [saving, setSaving] = useState(false)
+  const stopField = useRef<HTMLInputElement>(null)
+  const [stopUnreadable, setStopUnreadable] = useState(false)
 
   // Seed fields when the dialog opens, and again if the stop it was opened
   // for changes while it is open. Done during render, against the inputs the
   // fields were last seeded from, so the dialog never paints one frame of the
   // previous leg's values the way an effect would.
-  const [seededFrom, setSeededFrom] = useState<{ open: boolean; existing?: SLState }>({
-    open: false,
-    existing,
-  })
-  if (open !== seededFrom.open || existing !== seededFrom.existing) {
-    setSeededFrom({ open, existing })
+  const settings = settingsOf(existing)
+  // Desktop: with only a target OpenAlgo keeps a stop no price reaches. That is
+  // no stop-loss to show: the field stays empty.
+  const hasStop = existing !== undefined && isStopPrice(existing.initialSl)
+  const [seededFrom, setSeededFrom] = useState({ open: false, settings })
+  if (open !== seededFrom.open || settings !== seededFrom.settings) {
+    setSeededFrom({ open, settings })
     if (open) {
-      setStoploss(existing ? String(existing.initialSl) : '')
+      setStopUnreadable(false)
+      setStoploss(hasStop ? String(existing.initialSl) : '')
       setTrailingEnabled(existing ? existing.trailingEnabled : false)
       setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
       setTargetPrice(existing?.target ? String(existing.target) : '')
@@ -85,7 +107,7 @@ export function SetSLDialog({
 
   // Reference price for validating stop direction: prefer live LTP, else entry.
   const slNum = Number(stoploss)
-  const refPrice = ltp != null && ltp > 0 ? ltp : entryPrice
+  const refPrice = ltp != null && ltp > 0 ? ltp : (entryPrice ?? 0)
   let directionError = ''
   if (Number.isFinite(slNum) && slNum > 0 && refPrice > 0) {
     if (side === 'BUY' && slNum >= refPrice) {
@@ -113,16 +135,45 @@ export function SetSLDialog({
       ? 'Trailing step must be greater than 0'
       : ''
 
+  // Desktop: with the stop itself unchanged OpenAlgo keeps the level it has
+  // trailed to (the one shown here can be a moment old). A changed one starts
+  // from the price in the field, which is the one a stop was first set at. The
+  // stop that no price reaches is for the side held now, whatever the row was.
+  const isTargetAlone = stoploss === '' && !trailingEnabled && Number.isFinite(tgtNum) && tgtNum > 0
+  const noStop = side === 'BUY' ? 0 : Number.MAX_SAFE_INTEGER
+  const step = Number(trailingStep)
+  const stop: StopSettings = {
+    side,
+    initialSl: stoploss === '' ? noStop : slNum,
+    trailingEnabled,
+    trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
+  }
+  const isSameStop = existing !== undefined && stopOf(stop) === stopOf(existing)
+  const isOwnRow = existing?.side === side
+  const trailedTo =
+    isOwnRow && existing.currentSl !== existing.initialSl
+      ? existing.currentSl.toFixed(decimals)
+      : null
+  const hasOnlyTarget = isOwnRow && !hasStop && trailedTo === null && existing.target > 0
+  const goesBack = trailedTo !== null && !isSameStop && hasStop && slNum === existing?.initialSl
+
+  // Desktop: an entry of 0 would start trailing a long at once.
+  const entry = [entryPrice, ltp, existing?.entry].find((price) => price != null && price > 0)
+
   const handleSave = async () => {
-    if (!leg) return
-    const sl = Number(stoploss)
-    if (!Number.isFinite(sl) || sl <= 0) return
+    if (!leg || entry === undefined) return
+    // What is no number is read as an empty field, and would be no stop-loss.
+    const isUnreadable = stopField.current?.validity.badInput === true
+    setStopUnreadable(isUnreadable)
+    if (isUnreadable) return
+    if (!isTargetAlone && (!Number.isFinite(slNum) || slNum <= 0)) return
     if (quantity <= 0) return
     // Block wrong-side stop/target (immediate exit) and an inert trailing config.
     if (directionError || targetError || trailingError) return
-    const step = Number(trailingStep)
     const tgt = Number(targetPrice)
-    const entry = entryPrice > 0 ? entryPrice : (ltp ?? 0)
+    const trail = isSameStop
+      ? {}
+      : { highestPrice: entry, lowestPrice: entry, currentSl: stop.initialSl }
     setSaving(true)
     // Reset in finally: a save that throws must not leave Save disabled.
     let saved = false
@@ -131,15 +182,10 @@ export function SetSLDialog({
         symbol: leg.symbol,
         exchange: leg.exchange,
         product,
-        side,
         entry,
         quantity,
-        initialSl: sl,
-        trailingEnabled,
-        trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
-        highestPrice: entry,
-        lowestPrice: entry,
-        currentSl: sl,
+        ...stop,
+        ...trail,
         target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
         active: true,
       })
@@ -149,7 +195,7 @@ export function SetSLDialog({
     if (saved) onOpenChange(false)
   }
 
-  const fieldError = (error: string | null | undefined) =>
+  const fieldError = (error: string | boolean) =>
     error ? 'border-loss focus-visible:border-loss focus-visible:ring-loss/30' : undefined
 
   return (
@@ -172,7 +218,7 @@ export function SetSLDialog({
           <KeyValueList
             columns={2}
             items={[
-              { label: 'Entry', value: entryPrice > 0 ? entryPrice.toFixed(decimals) : undefined },
+              { label: 'Entry', value: entryPrice?.toFixed(decimals) },
               { label: 'LTP', value: ltp != null ? ltp.toFixed(decimals) : undefined },
               { label: 'Side', value: side, tone: side === 'BUY' ? 'buy' : 'sell' },
               { label: 'Qty', value: quantity },
@@ -186,18 +232,51 @@ export function SetSLDialog({
             </p>
           )}
 
+          {quantity > 0 && entry === undefined && (
+            <p className="text-xs leading-4 text-loss">
+              No price is known for this leg yet. Wait for one before setting a stop-loss.
+            </p>
+          )}
+
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="sl-price">Stop-loss price</Label>
             <Input
+              ref={stopField}
               id="sl-price"
               type="number"
               inputMode="decimal"
               value={stoploss}
               onChange={(e) => setStoploss(e.target.value)}
               placeholder="e.g. 270"
-              className={cn(FIGURE_INPUT, fieldError(directionError))}
+              className={cn(FIGURE_INPUT, fieldError(stopUnreadable || directionError))}
             />
             {directionError && <p className="text-xs leading-4 text-loss">{directionError}</p>}
+            {stopUnreadable && (
+              <p role="alert" className="text-xs leading-4 text-loss">
+                Enter the stop-loss as a number, or empty the field.
+              </p>
+            )}
+            {hasOnlyTarget && stoploss === '' && (
+              <p className="text-xs leading-4 text-text-2">Only a target is set, no stop-loss.</p>
+            )}
+            {isTargetAlone && isOwnRow && hasStop && (
+              <p role="alert" className="text-xs leading-4 text-foreground">
+                Saving removes the stop-loss. A target alone does not protect the position.
+              </p>
+            )}
+            {trailedTo !== null && isSameStop && (
+              <p className="text-xs leading-4 text-text-2">
+                It has trailed to {trailedTo} and stays there when you change only the target.
+              </p>
+            )}
+            {goesBack && (
+              <p role="alert" className="text-xs leading-4 text-foreground">
+                Saving puts the stop-loss back from {trailedTo} to {slNum.toFixed(decimals)}, the
+                price it was first set at
+                {trailingEnabled && ', and it trails again from the next price'}. To keep it at{' '}
+                {trailedTo}, enter {trailedTo} as the stop-loss price.
+              </p>
+            )}
           </div>
 
           <label className="flex min-h-11 items-center gap-2 md:min-h-0">
@@ -272,7 +351,8 @@ export function SetSLDialog({
             disabled={
               saving ||
               quantity <= 0 ||
-              !stoploss ||
+              entry === undefined ||
+              (!stoploss && !isTargetAlone) ||
               !!directionError ||
               !!targetError ||
               !!trailingError

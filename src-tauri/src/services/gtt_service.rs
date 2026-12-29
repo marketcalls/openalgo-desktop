@@ -142,7 +142,7 @@ fn gtt_event(
         symbol: s(req, "symbol"),
         exchange: s(req, "exchange"),
         trigger_id: trigger_id.to_string(),
-        triggered_order_id: String::new(),
+        triggered: None,
     }
 }
 
@@ -203,6 +203,7 @@ fn live_place_reply(result: Result<GttResponse, AppError>, broker: &str) -> Repl
             reply.with_placement(PlaceOutcome::Uncertain {
                 client_tag: u.client_tag,
                 reason: u.message,
+                stated_error: u.stated_error,
             })
         }
         _ => reply,
@@ -596,6 +597,7 @@ Check the GTT list before placing it again.";
             internal: true,
             unanswered: false,
             session: false,
+            stated_error: false,
         }));
         let reply = live_error(&internal, "internal", "pocketful");
         assert_eq!(

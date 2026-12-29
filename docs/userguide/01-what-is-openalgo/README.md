@@ -61,7 +61,7 @@ With OpenAlgo Desktop:
 | Strategies with risk management | Multi-leg strategies with stops, targets and trailing rules, started by webhook or by you |
 | Flow | Build automations on a drag-and-drop canvas: a schedule, webhook or price alert, conditions and indicators, then orders and alerts ([chapter 21](../21-flow-visual-builder/README.md)) |
 | Action Center | Semi-Auto mode: orders wait for your approval |
-| Charting terminal and scalping | Trade from the chart (`/trading`) and from the keyboard (`/scalping`) |
+| Charting terminal and scalping | Trade from the chart (`/charts`) and from the keyboard (`/scalping`) |
 
 ### Testing and analysis
 

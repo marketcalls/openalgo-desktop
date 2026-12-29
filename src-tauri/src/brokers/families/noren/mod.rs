@@ -351,12 +351,6 @@ pub struct NorenConfig {
     /// Today's synthetic daily bar at UTC midnight of the IST date (true)
     /// or at IST midnight (zebu).
     pub today_bar_utc: bool,
-    /// Today's synthetic daily bar only when the quote carries an open,
-    /// high, low and last price, all positive and finite (tradesmart, web
-    /// #2570): the quote reads an absent price as 0, which the chart drew
-    /// as a drop to zero. Off, the bar is built from whatever the quote
-    /// gives, as the other members' web code does.
-    pub today_bar_full_quote: bool,
     /// Re-ask a `GetQuotes` answered for another instrument (shoonya).
     pub quote_identity_retries: u8,
     pub multiquote_batch: usize,

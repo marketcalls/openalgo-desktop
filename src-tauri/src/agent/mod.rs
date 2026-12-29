@@ -1,4 +1,4 @@
-//! The Agent (`/agent`, the `/trading` Assistant panel): an LLM that
+//! The Agent (`/agent`, the `/charts` Assistant panel): an LLM that
 //! answers from OpenAlgo's own services, at parity with OpenAlgo web's
 //! `services/agent` (its build contract is the web's
 //! `docs/design/55-agent/README.md`; where the two disagree the web code is
@@ -18,14 +18,16 @@
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
 //! - `attachments`: files on a turn, the vision check's input.
-//! - `chart_catalogue`: the indicators the `/trading` chart can draw, from
+//! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
-//! - `chart_contract`: the `/trading` chart wire contract both ways, the
+//! - `chart_contract`: the `/charts` chart wire contract both ways, the
 //!   context the panel sends and the commands the chart tools send back;
 //!   `chart_geometry`: levels, rails, zones and patterns from real bars.
 //! - `tool_guard`: a call's arguments read, checked and coerced before the
 //!   tool runs, and the correction the model reads when they do not fit.
 //! - `redact`: secrets out of anything shown, stored or logged.
+//! - `reordering`: the invisible characters that make text read differently
+//!   from what is saved.
 //! - `words`: what a word of a message is to the two taint boundaries
 //!   (web search and external data).
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
@@ -69,6 +71,7 @@ pub mod plan;
 pub mod prompts;
 pub mod providers;
 pub mod redact;
+pub mod reordering;
 pub mod reply;
 pub mod resolver;
 pub mod run;

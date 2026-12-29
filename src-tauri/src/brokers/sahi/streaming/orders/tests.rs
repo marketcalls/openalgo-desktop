@@ -92,6 +92,7 @@ fn the_doc_sample_maps_to_openalgo_fields() {
             pending_quantity: 0,
             average_price: 2499.75,
             rejection_reason: String::new(),
+            ..OrderUpdate::default()
         }
     );
 }

@@ -3,6 +3,495 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.16
+
+**If you trade commodities or currency at Fyers, read this before you
+update.** Fyers counts these orders in lots, and until now OpenAlgo sent it
+your units: an order for 100 GOLD, one lot, went out as 100 lots. This version
+sends the size you asked for. Update in this order:
+
+1. Stop every strategy, Flow and script that trades MCX or currency at Fyers.
+2. Close those positions and cancel waiting GTTs in the Fyers app.
+3. Update OpenAlgo.
+4. Change every script that counted in lots to send units: 100 for one lot of
+   GOLD, not 1.
+5. Start them again.
+
+Do not change a script before you update: the old version would send 100 lots.
+A quantity that is not a whole number of lots is refused, and the message
+names the lot size. **Not every old quantity is refused**: a script that still
+sends 10 for ten lots of CRUDEOILM, where one lot is 10, now trades one lot,
+without a message.
+
+### Brokers
+
+- **Fyers: commodity and currency orders are the size you asked for**
+  (openalgo#2929), in orders, modifications, GTTs and margins. The order
+  book, trade book, positions and live order updates show units. Prices and
+  P&L are as before, and so are NSE, BSE, NFO and BFO.
+- **Fyers: symbols subscribed together with an index get their prices**
+  (openalgo#2932). When an index and other symbols were subscribed at the
+  same moment, such as NIFTY with its options, some of the others could stay
+  without any live price. Index prices are unchanged.
+- **Flattrade, Shoonya and Zebu: today's bar on a daily chart no longer drops
+  to zero.** Before the market opens, the quote has no open, high or low yet,
+  and OpenAlgo drew them as 0. Today's bar now waits for a full quote, as it
+  already did for TradeSmart (#243, thanks to Kalaiviswa).
+- **Fyers: the stop and target of an OCO GTT show their own prices**
+  (openalgo#2940). The two limit prices were exchanged on the GTT page, and
+  Modify sent them to Fyers that way. **If you modified an OCO GTT at Fyers
+  from OpenAlgo, check its prices in the Fyers app.**
+- **Zerodha, Angel One and Fyers (BFO): a single GTT at MARKET now has its
+  limit around its trigger**, not around the price of the day you set it. A
+  buy above the price, or a sell below it, could trigger and never fill
+  (openalgo#2975). **Look at the single GTTs you already have there: they keep
+  their old limit, also when you press Save on the GTT tab, which shows them
+  as LIMIT.** If the limit of a buy is below its trigger, or the limit of a
+  sell is above it, type a new limit there, above the trigger for a buy and
+  below it for a sell. Or cancel the GTT and place it again.
+- **Fyers: a symbol opened with market depth shows its last price**, on
+  Charts, the Option Chain and wherever depth is shown (openalgo#2982).
+
+### Orders
+
+- **A stop-loss exit is no longer sent twice after an unclear broker error.**
+  Brokers sometimes answer an error for an order that they did take, for
+  example Angel One's "Something Went Wrong, Please Try After Sometime".
+  OpenAlgo took that for a refusal and sent the scalping exit again three
+  seconds later. Such an order, from any part of the app and at any broker,
+  now counts as not confirmed, and OpenAlgo does not send it again by itself.
+  - For an order of the scalping terminal, a strategy or an OpenScript run,
+    OpenAlgo also looks in the order book. If the order is not there, the
+    Health page asks you to check.
+  - For any other order, placed by hand, over the API or by Flow, check the
+    order book yourself before you send it again.
+  - Clear refusals, like not enough margin, a price outside the band or too
+    many requests, are still refusals.
+- **HDFC Sky, HDFC Securities, 5paisa and Nuvama: a refused change or cancel
+  no longer leads to a second exit.** These brokers then show the order as
+  rejected although it still works. OpenAlgo now keeps following it, for
+  scalping stops, strategies and OpenScript runs. The order may also have
+  ended without the broker saying so. For a strategy or an OpenScript run
+  nothing more is sent for its position until then; a scalping stop and Close
+  still send what that order leaves of the position. OpenAlgo tells you once
+  for each such order what to check. A scalping order you can mark as not
+  placed on the Health page once it has ended, and the stop covers the whole
+  position again. The Close leg button of a strategy says that an exit is
+  under way, not that the leg is not open.
+- **A split order over the API goes on after every error your broker states**,
+  as on OpenAlgo web. This is new for two answers, after which 1.0.15 did not
+  send the remaining parts: an IIFL Capital error code without an order number,
+  and Angel One's rate limit. When the broker's answer is lost, or its server
+  fails, the remaining parts are still not sent. No part is sent twice.
+- **Firstock: an order goes out once** when the broker answers "rate limit"
+  together with a server error. It could go out twice.
+- **The message after an unclear answer says what to do.** When Paytm Money or
+  IIFL Capital does not confirm an order, a change or a cancel, OpenAlgo tells
+  you to check the order book before you send it again. It said "try again
+  shortly", or showed the text of a web page.
+- **The Positions page shows the broker's own words when Close or Close all
+  fails**, not only "Failed to close all positions", so that you do not press
+  it a second time and turn the position around.
+- **Close All and F6 no longer say that everything is closed when your
+  positions could not be read.** At INDmoney, AliceBlue, mStock, 5paisa and
+  Samco, a failed read of the position book looked like an empty one. The
+  scalping page now says which position was not read and that nothing was sent
+  for it.
+- **Close, Close All and F6 on the scalping page say when a part is not
+  closed.** Right after an order, your broker's position book may not show it
+  yet, or OpenAlgo cannot tell whether it does. It then sends only what is
+  certain, so that nothing is sold twice, says how much was not closed or may
+  still be open, and asks you to press Close again in a few seconds or in half
+  a minute. Close on a row is for the quantity that the row shows.
+- **Delta Exchange: a wallet that could not be read is no longer taken for an
+  empty one.** Close on a spot balance says that the position could not be
+  read, not that there is none. Close All closes the contracts and tells you
+  that no spot balance was sold; `/api/v1/closeposition` then answers with an
+  error (500), where OpenAlgo web answers with success.
+- **Nubra: a position you carry in F&O, MCX or currency is found again.** Nubra
+  calls an NRML position CNC, and OpenAlgo took it for another one. A scalping
+  stop that was hit was removed without an order, the Scalping page and its
+  Close All left the position out, and a smart order that asks for 65 bought 65
+  more each time it was sent. The position book still shows Nubra's word.
+- **Motilal Oswal: the Scalping page offers NRML only for F&O.** The broker
+  has one product for F&O and carries it to the next day, and OpenAlgo shows
+  it as NRML. An order you placed as MIS became an NRML position that the page
+  did not list, and nothing was sold when the price reached its stop. An MIS
+  order is now refused there before it is sent; analyzer mode has MIS as
+  before. A stop you still have on MIS from an earlier version is removed once
+  you are signed in to that account, and a message gives you its prices: set
+  it again if you still hold the position. One whose contract has expired goes
+  without a message. An MIS order of a strategy whose confirmation was lost is
+  found there now, and stopping an OpenScript run closes the position it
+  opened as MIS.
+- **Samco: Close All and F6 on the scalping page also close a position you
+  carried over from an earlier day.** They said that nothing was open.
+- **Samco: when its two position lists show such a position in different sizes,
+  the scalping page sends only what you hold for certain.** With both lists on
+  the same side, a stop, Close, Close All and F6 there send the smaller size
+  and tell you that more may still be open: look in Samco's app and close there
+  what is still open. Otherwise the size is not known, also when both lists
+  show 0 for a position you carried over, sold and bought again: they send
+  nothing for it, which can last all day. Close All and F6 name the position,
+  and the stop tells you when its price is reached. Close such a position in
+  Samco's app. If neither list shows it at all, F6 cannot name it, so look in
+  Samco's app. Stop of an OpenScript strategy also sends nothing while it cannot
+  be sure of the size, and the strategy keeps running.
+- **Samco: the Positions page still goes by Samco's list of today.** Look at a
+  position you carried over in Samco's app before you press Close or Close All
+  there, or use `/api/v1/closeposition`. While you have a scalping stop on any
+  position, Close All and `/api/v1/closeposition` go by both lists, as F6 does.
+- **The alert of a split order no longer says "All orders rejected" when the
+  broker gave no clear answer.** It says that the orders may have been placed
+  and asks you to check the order book, on Telegram, WhatsApp, Slack and
+  Discord.
+- **The message about a split order says how many of its orders were placed**,
+  such as "2 of 3 BUY orders placed for SBIN", and is an error when not all
+  were.
+- **A WhatsApp message about a scalping stop is no longer lost just after
+  OpenAlgo starts.** It waits up to two minutes until WhatsApp can send it.
+
+### Scalping
+
+- **A stop-loss, a Close and your Buy and Sell keys no longer sell the same
+  position twice.** OpenAlgo counts every order of the Scalping page, also
+  after you leave the page, change the stop or restart. A stop does not sell
+  what your Sell key is selling already, and neither does Close. A second
+  press of Close before the first is answered sends nothing.
+- **You are told when a stop needs you**, on every page, on your alert
+  channels and on the Health page: when the broker refuses its exit, gives no
+  answer, or an exit does not fill. The row says **Trying again** or **Needs
+  you** with the reason, also on a page you open later. For an order without
+  an answer that may have closed your position, you are told again after 5 and
+  15 minutes.
+- **An order without an answer holds back only its own quantity**, for as long
+  as the position book shows the whole position: the stop protects the rest
+  and Close sells the rest. Once the position book shows the position without
+  that part, nothing is sent for the rest either, because that order may still
+  take it. The part in doubt is not sent again until the order book shows what
+  became of it, or you mark the order as not placed on the Health page. A Buy
+  without an answer holds back neither the stop nor Close.
+- **What a message says of your stop is what the stop does.** Beside an order
+  that is not settled it says that the stop still protects the position, or
+  how much of it, or that nothing more is sent. It says so too when the stop
+  cannot send anything: no prices reach OpenAlgo, you are not signed in to
+  that account, or the position book cannot be read. When that changes for 10
+  seconds, as long as the position is open, another message says so, and the
+  Health page shows it when you look. You are asked to manage the position
+  yourself only when nothing more is sent for it. When you may have to close
+  it in your broker's app, the message says to remove the stop or the target
+  in OpenAlgo first, because it could sell it once more.
+- **A position with only a target is not said to be protected.** The messages,
+  the row and the Health page say that no stop-loss is set, and that the
+  target still closes the position, or what is left of it, when it is reached.
+  Nothing closes it when the price goes the other way. With both set, you are
+  told which of the two was reached. The window that Edit opens for such a
+  position no longer shows a stop-loss of 0 or a very large number. You can
+  set or change a target there without a stop-loss, on any position, and you
+  are told before you save when that takes a stop-loss away.
+- **What a message says of your position is what the position book shows.**
+  When an order without an answer has turned it, you are told how much you
+  hold on the other side now, that no stop protects it, and what Close does.
+  When nobody knows what you hold, it says that.
+- **The predefined stop-loss and target are set by OpenAlgo itself**, also
+  when you leave the page or close the browser right after the order, and only
+  for a position that is really there. Selling a part of a position, or an
+  order the broker rejects, no longer changes the stop you had.
+- **A predefined target that is no price no longer keeps the stop-loss beside
+  it from being set.** On an option you sell at 8, a target of 10 points, or
+  of 100% and more, is not above 0. The stop-loss is set, and you are told
+  that the target is not, and why. An order that adds to a position leaves
+  what you had set and it does not bring: with only a predefined stop-loss it
+  no longer removes the position's target, and with only a target no longer
+  the stop-loss.
+- **A stop or target left from an earlier position no longer closes your new
+  one.** When the earlier position is closed and the price is already beyond
+  its stop or target, that is removed first, or the new order is not sent and
+  you are told why. When your orders turned the position round, what was set
+  for it is removed before an order that may turn it back, and you are told.
+  When you sell 130 to turn 65 long into 65 short, the short has only what
+  that order brings. With neither SL nor Target ticked, a stop or target that
+  is still on the row of a closed position stays while the price has not
+  reached it, and counts for the new position.
+- **Close and F6 work while the broker is slow.** OpenAlgo waits at most 5
+  seconds for the position book, then says so. They also say what they could
+  not close.
+- **Every stop you see is watched, or the row says that it is not**: Not
+  watched, Not known, On hold, or Wrong side. Not watched is shown beside
+  Needs you as well. A row on which neither a stop-loss nor a target is set
+  says Nothing set. Prices are asked for again when the broker's feed refused
+  the contract.
+- A stop you change or remove while its exit is being sent tells you that it
+  had already fired, and how much was sent. A stop that cannot be removed
+  stays in force and says so.
+- When saving or removing a stop gets no answer, the page no longer says that
+  the position is not protected, or that the stop is still active: it says
+  that this is not confirmed, and to go by what the row shows.
+- A trailing stop keeps its last level when you change only the target.
+- An exit whose cancel or change the broker refused no longer blocks the stop
+  for the rest of the day.
+- The questions before you quit or update, and the refusal of a broker switch,
+  speak of positions with a scalping stop or target, and no longer promise
+  that they are protected.
+- **A stop no longer sells a position that an earlier order is still selling.**
+  Several rare cases are closed. When your broker's order list could not be
+  read and you were out of a position and in again, OpenAlgo took both orders
+  for filled because the position looked the same. It now waits until the
+  broker's trade list shows each order filled in full; until then the row says
+  "On hold", and a message names the order to check in your broker's app. If
+  that order is still open there, cancel it before you close the position
+  yourself. At some brokers the trade list cannot show that an order has
+  filled; the scalping guide names them.
+- **An order without an answer is not given up while your broker's lists may
+  still show it.** You cannot mark it as not placed while an order or a trade
+  there may be that order. That includes one that does not say its contract or
+  whether it bought or sold, as at IndMoney and Rupeezy, and one in a contract
+  that OpenAlgo does not know. The message says what to look at in your
+  broker's app. OpenAlgo does not give a Live order up by itself either while
+  one of your positions may come from it. When the broker does not return all
+  of its order list or trade list, as can happen at HDFC Sky, Groww and
+  IndMoney, nothing changes and you are asked to try again.
+- **Orders whose confirmation was lost are found in more cases.** At Nubra
+  their times were read as Indian time, though they are in UTC. At Delta
+  Exchange and CoinDCX an order that filled just before midnight was missing
+  just after it.
+- **Set and Edit open the stop-loss window again on a Live position.** Until
+  now this replaced the whole app with an error screen, F6 and Close All
+  included.
+- **The page acts only in the mode it shows.** If OpenAlgo is switched between
+  Live and Analyzer from Telegram, the API or an AI client while the page
+  still shows the old mode, your next order, Close, Close All, Cancel All or
+  change to a stop is refused. Nothing is sent, the page says which mode
+  OpenAlgo is in and shows it, and One-Click goes off until you turn it on
+  again.
+- **A sandbox position never shows as a Live one just after a switch.** The
+  page reads your positions again after every switch, and each time you open
+  it, before you can close one from its row. While it has not read them it
+  says so, instead of showing that you hold nothing.
+- **A price, average or P&L your broker has not given shows as `--`**, not as
+  0, which could read as a large loss. A stop on such a position is measured
+  from the last price its row shows. The day's P&L and MTM show `--` until
+  your trades have been read.
+- **The stop-loss window says when saving moves a trailed stop back** to the
+  price it was set at, with both prices.
+- **Every way to close a position asks its scalping stop first**: Close and
+  Close All on the Positions page and in Charts, `closeposition` over the API,
+  Telegram, WhatsApp, a workflow and the Agent. A stop that fires at the same
+  moment and one of these no longer sell the position twice, in Live and in
+  Sandbox. Close All then also says when a part may still be open, when a
+  position from a Scalping order that has just filled is not in your broker's
+  position book yet, or when your broker did not return the positions of an
+  exchange. It closes one position after the other and reads each again first, so
+  one that your broker shows as closed by then is not sold a second time. If it
+  cannot be read, OpenAlgo asks once more after a second; then nothing is sent for
+  it and the message names it. **Your broker can show a position for some seconds
+  after it was closed, and Close All goes by what it shows.** Without a scalping
+  stop, such a position can be sold twice: wait until one that you or a strategy
+  has just closed is gone, and do not press Close All twice in a row. An order
+  with a quantity of its own does not ask the stop, such as one from a chart:
+  right after a stop has fired or after a Close, wait for the position to go
+  before you send one.
+- **What a workflow holds ends when a scalping stop, a Close, F6 or a Sell of all
+  of it closes the position.** Its Strategy P&L went on holding what was sold,
+  and its own exit could sell it again. While a part of the position may still
+  be open, the workflow keeps what it holds until an exit has closed all of it.
+
+### The look, as in OpenAlgo web (openalgo#2958)
+
+- **The side menu folds from its top.** The button is beside the OpenAlgo
+  name. Folded, the logo is the button that opens it again, so it no longer
+  leads to the Dashboard: that is the first icon under it.
+- **Scroll bars show only while they are in use**: while you scroll, and while
+  the mouse is on their place at the edge, so you can still drag them.
+- **The striped line along the top edge in analyzer mode is gone.** The dark
+  petrol blue, the dashed lines and the **Analyze** badge still tell it from
+  Live. If you looked for the line before an order, look at the badge.
+- **Trading is now called Charts**, at `/charts` (openalgo#2962). Old links and
+  bookmarks to `/trading` still open it, with the symbol they name.
+- **The account menu no longer repeats the side menu** (openalgo#2963). It
+  lists only pages you cannot already see, and Check for Updates.
+
+### Positions by strategy (openalgo#2972)
+
+- **Positions shows who holds each position**, in Live and in Sandbox: a
+  strategy, or the page of OpenAlgo you placed the order from, such as Charts,
+  Scalping or Option Chain. An order that came without a strategy's name reads
+  OpenAlgo. Manual is only what no order of OpenAlgo explains, such as a trade in
+  your broker's own app. Group and filter by strategy, see each share of a
+  position that several hold, and export it with the name.
+- **Your own pages count as one holder.** What you bought from Charts and sold
+  from Scalping is closed. Close asks first when a strategy and somebody else
+  share the position, and names each share.
+- **A share shows an average price and P&L only when OpenAlgo knows them**,
+  otherwise `--`.
+- **A strategy tried in Sandbox no longer counts those trades in Live.** Strategy
+  P&L in a workflow added both together, so an exit could fire on shares you did
+  not have.
+- **Close is a close for a workflow's Strategy P&L too.** It went on showing the
+  position as open, and an exit built on it could sell a second time. An intraday
+  position now also ends with its day. A position the Agent closes counts the
+  same way.
+- **Nubra and Motilal Oswal: a strategy's F&O position is found although the
+  broker shows another product for it.** Nubra shows NRML as CNC, and Motilal
+  Oswal shows every F&O position as NRML, also one bought as MIS. Positions names
+  the strategy, Close asks first and ends what a workflow holds, and Strategy P&L
+  has the price of the position. At Motilal Oswal, Strategy P&L now says NRML for
+  what a workflow buys as MIS, and still counts it the next day, as the broker
+  carries it. **Before you update there, close F&O positions that a workflow
+  bought as MIS on an earlier day.** Strategy P&L shows them as closed after the
+  update, so an exit that reads what is held does not sell them.
+- **Close asks first while a running strategy holds the position.** A strategy
+  that runs on the Strategies page, and an OpenScript strategy that runs in
+  Charts, do not know of your Close: their next stop-loss, target, square-off or
+  exit can sell the same quantity again, which opens a new position the other
+  way. The question names the strategy, says that, and says where to close the
+  position instead: Close leg or Stop on the strategy's page, or Stop in the
+  Strategies panel in Charts. You can still go on; the strategy then still sends
+  its own exit later. Close All names every such strategy. This is so on the
+  Positions page and in Charts, in Live and in Sandbox. If OpenAlgo cannot read
+  what your strategies hold, it asks too. The scalping terminal does not ask.
+- **That question says what is true at that moment.** It also comes while the
+  strategy's entry has not filled yet, or has had no answer, and while its exit
+  is on its way or waits for your approval. If Close leg or Stop cannot close the
+  position then, or OpenAlgo does not watch it, the question says so instead of
+  sending you there.
+- **A Close never replaces a question that is open.** If you press Close on two
+  positions quickly and both need a question, OpenAlgo asks about the first and
+  then says that the other was not closed.
+- **What filled of a cancelled or rejected order counts.** If 40 of 100 shares had
+  filled before an order ended, Strategy P&L and Positions counted none of them.
+  An order of a strategy on the Strategies page or of an OpenScript strategy
+  that had no answer at first counts too, once it is found in the broker's order
+  book. A workflow's order without an answer is still not counted.
+- **After Close All in Live, stop or check workflows that sell what they hold.** A
+  delivery or NRML position still counts as held there, because the broker does
+  not say which orders it sent, and their exit could sell it again.
+- **Close and Close All act only in the mode you see**, on the Positions page and
+  in the charting terminal: in its dock, and with Close position and Reverse
+  position in a chart's right-click menu. If OpenAlgo was switched between Live
+  and Sandbox somewhere else, nothing is closed and a message says so. A question
+  that is open during the switch goes away, and so does an open right-click menu.
+- **A Sandbox GTT belongs to who placed it**: the order it sends when it triggers
+  counts for that strategy or page.
+- **API: the answer to a split options order says the mode of each part**
+  (`mode` in each row of `results` that was placed), as OpenAlgo web does.
+- After the update Positions may ask once whether an older position was Live or
+  Sandbox. Until you answer it counts in both, as before.
+
+### Calendar
+
+- **The 2027 market holidays are in** (openalgo#2968). On 1 January 2027 MCX
+  closes at 17:00; shares, F&O and currency trade as usual. Days you added or
+  changed yourself are kept. Diwali, 29 October 2027, shows as closed until
+  the exchanges publish the Muhurat times.
+- On a day MCX closes early, sandbox mode still squares off intraday MCX
+  positions at the usual time. Close them yourself before 17:00 on 1 January.
+- **A scheduled script on a crypto symbol now starts on NSE holidays too.**
+
+### Strategies
+
+- **A strategy keeps its stop when the broker refuses to turn a position.**
+  When an opposite alert turned a long into a short and the broker refused
+  the closing order, OpenAlgo no longer watched the old position: no
+  stop-loss, target or trailing stop, and its loss was missing from the
+  overall stop-loss, the overall target, the profit lock and the daily loss
+  limit. Now it keeps all of them until it is closed, also after a restart.
+  The event says what is still open, at which price its stop-loss is, and how
+  to close it: Close leg closes the new position too, if that has filled; a
+  `long_exit` or `short_exit` alert closes only the old one. If both orders
+  were refused, the same alert can turn the position again.
+- **A partly filled entry is not closed twice.** If OpenAlgo was restarted
+  while an entry had filled only in part, and that part was then closed, a
+  later report from the broker could open the strategy's leg again with a
+  quantity you no longer held, and its stop-loss or Stop sent a second closing
+  order. Now only what is newly filled is added. The strategy waits for the
+  rest of the entry, watches what fills with its stop-loss, and tells you.
+  Close leg on the strategy's page can then be used again; it stayed off after
+  the first exit.
+- **When the broker refuses to change or cancel an entry, the message says what
+  the leg still holds**, and that its stop-loss, target and square-off still
+  watch that part. It said that the leg sends no exit, and to close the position
+  at the broker, which could close it twice.
+- **"Trail SL to entry" no longer switches off the overall stop-loss for a leg
+  that is already being closed.** This could happen when one leg hit its stop
+  while the closing order of another was at the broker. If that order is
+  refused, the leg's stop moves to its entry then.
+- **A restart just after a closing order had filled no longer leaves a strategy
+  unwatched.** If the broker had reported the order as filled but not yet as
+  complete, OpenAlgo could not read the strategy back, and its other legs had no
+  stop-loss.
+- **Close leg says what it closed.** When it closed one side of a turned
+  position and could not close the other, it answered "Exit refused", as if
+  nothing had been sent.
+- **An order without an answer no longer reads as protected.** Until an
+  order of a strategy that the broker did not confirm is settled, OpenAlgo
+  sends no stop-loss, target or square-off for its position. The strategy's
+  events, Close leg and the Health page now say so.
+- **An alert repeated after a restart sends no second entry** while the first
+  one is still working or has no answer from the broker.
+- **Close leg works again after a cancelled exit**, and after the strategy has
+  entered the same leg a second time. The button stayed off with "Leg is not
+  open" although the position was open. It is also offered when a change of
+  side was refused by the broker and the old position is still held.
+
+### Flow, Arbitrage and AI clients
+
+- **Flow: a run says when a leg of a Multi-Leg node is missing.** The run is
+  marked as failed and its log names the leg, or says that it may be placed
+  when the broker did not confirm it. Until now it read as a success, or as
+  "node failed" alone. If at least one leg is confirmed as placed, the next
+  nodes still run, so your stop or square-off goes out; one you drew for the
+  missing leg goes out too. If none is confirmed they do not run, also when a
+  leg may be at the broker: look in the order book, and place your stop
+  yourself if the leg is there.
+- **Calendar Arbitrage** says that both legs are sent together, not the BUY
+  first.
+- **AI clients over MCP: Supertrend is read the right way round.** The bullish
+  screen found falling stocks and the bearish one rising stocks, and a turn
+  was named by the wrong side (openalgo#2986).
+
+### The AI Agent
+
+- **The Agent shows you all of what it is about to save.** Before you approve
+  a script or a workflow, the card now has the whole text, line by line. It
+  used to cut a script short and gave only the number of nodes for a workflow.
+  If something cannot be shown, the card says what and why, and Approve stays
+  off.
+- **The Agent does not save a password, key or token in a workflow.** It says
+  where it found one and asks for a placeholder there instead; you enter the
+  real value in Flow. The list of steps in the chat does not show the value
+  either. A workflow or script with invisible characters that make it read
+  differently from what it does is not saved.
+- **The Agent sends the same order once, also when prices or the broker are
+  slow.** If you approved the same order twice, in two chats or side by side,
+  a slow price or a slow answer from the broker could let it out a second
+  time. Now the second one is refused, for 10 seconds or for the time set in
+  the Agent's limits, counted from when the first was placed to when you
+  approve the second. While the first is still waiting for the broker, the
+  second is held back for up to two minutes. The Agent says why nothing was
+  sent and to look in the Order Book first; if you do want the order twice,
+  ask for it again. An order the broker refused holds back nothing, and a
+  sandbox order does not hold back a live one from another chat.
+- **The card for a close names a running strategy that holds the position.** Its
+  stop-loss, target or square-off can sell the same quantity again, so the card
+  says where to close it instead.
+- **Live combinations of MCX and currency options use the right future.** The
+  Agent measured a straddle or strangle against the nearest month's future,
+  even for options of a later month, so the price of the underlying and the
+  at-the-money strike could be wrong. It now uses the future of the options'
+  own month.
+
+**The AI Agent's own new layout**, announced for this version, comes later, in
+1.0.17 or after it.
+
+### Dependencies
+
+- domutils 4.1.2, for three Dependabot alerts (GHSA-42h4-gpjh-8xhf,
+  GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w): before 4.1.0 a deeply nested
+  document could keep it busy for a very long time. It belongs to the SVG
+  optimiser, a development tool, and does not ship in the app. OpenAlgo web
+  has the same override (web #2901).
+
 ## 1.0.15
 
 **On a Mac, this version needs macOS 13.3 or later. Do not install it on an

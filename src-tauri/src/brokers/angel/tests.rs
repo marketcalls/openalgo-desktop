@@ -374,6 +374,11 @@ fn trade_book_uses_fill_fields() {
         (t[1].symbol.as_str(), t[1].product.as_str()),
         ("SBIN", "CNC")
     );
+    assert_eq!(t[0].traded, Traded::Fill(100));
+    // The order's quantity stands in for a missing fill, and proves nothing.
+    let bare: AngelTrade = serde_json::from_value(serde_json::json!({"quantity": 75})).unwrap();
+    let bare = &map_trades(vec![bare], &master())[0];
+    assert_eq!((bare.quantity, bare.traded), (75, Traded::NotTold));
 }
 
 #[test]
@@ -632,11 +637,11 @@ fn gtt_bodies_single_and_oco_legs() {
 #[test]
 fn gtt_market_becomes_protected_limit() {
     let row = master().by_symbol("NSE", "SBIN").unwrap();
-    let r = apply_mpp(&gtt(GttTriggerType::Single, PriceType::Market), &row, 954.1).unwrap();
+    let r = apply_mpp(&gtt(GttTriggerType::Single, PriceType::Market), &row).unwrap();
     assert_eq!(r.pricetype, PriceType::Limit);
-    // 954.1 * 1.005 = 958.8705 -> tick 0.05 -> 958.85
-    assert_eq!(r.price, 958.85);
-    let r = apply_mpp(&gtt(GttTriggerType::Oco, PriceType::Market), &row, 0.0).unwrap();
+    // The trigger, 900.5 * 1.005 = 905.0025 -> tick 0.05 -> 905.0
+    assert_eq!(r.price, 905.0);
+    let r = apply_mpp(&gtt(GttTriggerType::Oco, PriceType::Market), &row).unwrap();
     assert_eq!((r.stoploss, r.target), (884.4, 994.95));
 }
 

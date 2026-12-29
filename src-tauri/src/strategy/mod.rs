@@ -45,6 +45,7 @@ pub mod broadcast;
 pub mod checkpoint;
 pub mod dispatch;
 pub mod engine;
+mod held;
 pub mod order_events;
 pub mod reconcile;
 pub mod recovery;
@@ -78,6 +79,10 @@ use tokio_util::task::TaskTracker;
 pub use dispatch::{OrderGateway, RunMode};
 pub use engine::StartResult;
 pub use store::Store;
+
+/// Where the module's alerts about one order go: the order's number at the
+/// broker and the trader's text.
+pub type OrderAlert = Arc<dyn Fn(&str, String) + Send + Sync>;
 
 /// Everything the module needs from the app, injectable for tests.
 pub struct Deps {
@@ -125,6 +130,9 @@ pub struct StrategyModule {
     /// Runs whose risk fired while no broker session existed (one critical
     /// event per episode). Bounded by the number of open runs.
     unactionable: Mutex<HashSet<i64>>,
+    /// Open runs that could not be read back from their orders, so that
+    /// nothing watches them (`recovery`). Bounded by the number of open runs.
+    unwatched: Mutex<HashSet<i64>>,
     /// One async lock per strategy while its signal day-run is found or
     /// opened; entries removed when unheld.
     day_run_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -139,8 +147,10 @@ pub struct StrategyModule {
     cut_off_starts: Mutex<Vec<(i64, String)>>,
     /// Reads that missed each unconfirmed order row (pruned every pass).
     pub(crate) reconcile_absence: crate::services::order_reconciler::AbsenceTracker,
-    /// Unconfirmed rows already reported as ambiguous (pruned every pass).
-    pub(crate) reconcile_ambiguous: Mutex<HashSet<String>>,
+    /// What was said once of an open order: that several orders in the book
+    /// match it, or that its cancel or change was refused (pruned every pass).
+    pub(crate) reconcile_told: Mutex<HashSet<String>>,
+    order_alert: std::sync::OnceLock<OrderAlert>,
     /// What decides whether new entries may be placed now (the order
     /// reconciler while a gap in order facts is open).
     entry_gate: std::sync::OnceLock<Arc<dyn crate::services::order_reconciler::EntryGate>>,
@@ -153,11 +163,9 @@ pub struct StrategyModule {
 impl StrategyModule {
     pub fn new(deps: Deps) -> Arc<Self> {
         let store = Store::new(deps.db.clone(), deps.clock.clone());
-        let book = Arc::new(book::StrategyBook::new(
-            deps.db,
-            deps.clock.clone(),
-            (deps.session_hour, deps.session_minute),
-        ));
+        let session = (deps.session_hour, deps.session_minute);
+        let book = book::StrategyBook::new(deps.db, deps.clock.clone(), session)
+            .with_gateway(deps.gateway.clone());
         let cut_off_starts = store.claims_without_a_run().unwrap_or_else(|e| {
             tracing::warn!("Could not look for starts that were cut off: {}", e);
             Vec::new()
@@ -175,21 +183,28 @@ impl StrategyModule {
             feed: tick_feed::TickFeed::new(deps.prices),
             tick_contexts: tick_context::TickContexts::default(),
             scheduler: scheduler::Scheduler::new(),
-            book,
+            book: Arc::new(book),
             histories: crate::services::report_flight::KeyedFlight::new(
                 "a strategy's order history",
             ),
-            session: (deps.session_hour, deps.session_minute),
+            session,
             unactionable: Mutex::new(HashSet::new()),
+            unwatched: Mutex::new(HashSet::new()),
             day_run_locks: Mutex::new(HashMap::new()),
             tasks: Mutex::new(JoinSet::new()),
             shutdown: CancellationToken::new(),
             exiting: TaskTracker::new(),
             reconcile_absence: crate::services::order_reconciler::AbsenceTracker::new(),
-            reconcile_ambiguous: Mutex::new(HashSet::new()),
+            reconcile_told: Mutex::new(HashSet::new()),
+            order_alert: std::sync::OnceLock::new(),
             entry_gate: std::sync::OnceLock::new(),
             fold_gate: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Send the alerts about one order here (set once, by the app).
+    pub fn set_order_alert_sink(&self, sink: OrderAlert) {
+        let _ = self.order_alert.set(sink);
     }
 
     /// Gate new entries on `gate` (set once, by the app).
@@ -245,6 +260,16 @@ impl StrategyModule {
 
     pub(crate) fn release_unactionable(&self, run_id: i64) -> bool {
         self.unactionable.lock().remove(&run_id)
+    }
+
+    pub(crate) fn note_unwatched(&self, run_id: i64) {
+        self.unwatched.lock().insert(run_id);
+    }
+
+    /// Whether this open run could not be read back. Asked only while it has
+    /// no live state: one that is read back later has one.
+    pub(crate) fn is_unwatched(&self, run_id: i64) -> bool {
+        self.unwatched.lock().contains(&run_id)
     }
 
     pub(crate) fn day_run_lock(&self, strategy_id: i64) -> Arc<tokio::sync::Mutex<()>> {

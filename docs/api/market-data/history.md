@@ -95,7 +95,7 @@ ones it offers; with `source: "api"` an interval it does not offer is refused
 by the broker. A value outside the list, such as `7m`, is refused with 400
 before anything is asked of the broker.
 
-The custom chart intervals of the `/trading` terminal and Historify (for
+The custom chart intervals of the `/charts` terminal and Historify (for
 example `7m` or `2D`) are built inside the app from your broker's standard
 intervals. They are not accepted here.
 

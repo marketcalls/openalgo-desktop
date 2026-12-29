@@ -348,11 +348,11 @@ fn bar_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64> {
         .and_then(|(_, intrv)| intrv.parse().ok())
 }
 
-/// Today's daily bar at `ts` from a `GetQuotes` answer. `None` where the
-/// member needs a full quote (`NorenConfig::today_bar_full_quote`, web
-/// tradesmart `_today_candle`, #2570) and the open, high, low or last price
-/// is absent, not positive or not finite: an absent price reads as 0,
-/// which passes the repair and is charted as a drop to zero.
+/// Today's daily bar at `ts` from a `GetQuotes` answer (web tradesmart
+/// `_today_candle`, #2570). `None` where the open, high, low or last price
+/// is absent, not positive or not finite, as before the market opens: an
+/// absent price reads as 0, which passes the repair and is charted as a
+/// drop to zero. The web still charts it for Flattrade, Shoonya and Zebu.
 pub(crate) fn today_candle(cfg: &NorenConfig, q: &Value, ts: i64) -> Option<Candle> {
     let c = Candle {
         timestamp: ts,
@@ -366,7 +366,7 @@ pub(crate) fn today_candle(cfg: &NorenConfig, q: &Value, ts: i64) -> Option<Cand
     let priced = [c.open, c.high, c.low, c.close]
         .iter()
         .all(|p| p.is_finite() && *p > 0.0);
-    if cfg.today_bar_full_quote && !priced {
+    if !priced {
         tracing::info!(
             broker = cfg.id,
             "Today's daily bar is left out: the quote has no full price"

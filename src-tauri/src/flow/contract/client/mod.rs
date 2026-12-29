@@ -25,6 +25,7 @@ pub mod fake;
 #[cfg(test)]
 mod reply_tests;
 
+use crate::brokers::common::mapping::same_product;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
@@ -478,7 +479,7 @@ pub trait FlowClient: Send + Sync {
                 .or_else(|| pos.get("product_type"))
                 .and_then(Value::as_str);
             if let Some(want) = product_type.filter(|p| !p.is_empty()) {
-                if pos_product != Some(want) {
+                if !pos_product.is_some_and(|told| same_product(exchange, told, want)) {
                     continue;
                 }
             }

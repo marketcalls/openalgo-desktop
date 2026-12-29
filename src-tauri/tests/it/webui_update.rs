@@ -227,13 +227,13 @@ async fn update_asks_first_while_live_trading_runs() {
     assert_eq!(v["warning"]["title"], "Live trading is running");
     let items: Vec<String> = serde_json::from_value(v["warning"]["items"].clone()).unwrap();
     assert!(
-        items[0].starts_with("1 Live position under scalping protection."),
+        items[0].starts_with("1 Live position with a scalping stop or target."),
         "{:?}",
         items
     );
     assert!(items
         .iter()
-        .any(|i| i.contains("Sandbox: 1 sandbox position under scalping protection")));
+        .any(|i| i.contains("Sandbox: 1 sandbox position with a scalping stop or target")));
     assert_eq!(v["activity"]["live_scalping_stops"], 1);
     assert_eq!(
         backend.downloads.load(Ordering::SeqCst),
@@ -299,11 +299,11 @@ async fn quitting_names_the_protection_that_stops() {
         w.intro
     );
     assert!(
-        w.items[0].starts_with("1 Live position under scalping protection."),
+        w.items[0].starts_with("1 Live position with a scalping stop or target."),
         "{:?}",
         w.items
     );
-    assert!(w.items[1].starts_with("Sandbox: 1 sandbox position under scalping protection"));
+    assert!(w.items[1].starts_with("Sandbox: 1 sandbox position with a scalping stop or target"));
     assert!(w.items[2].starts_with("OpenAlgo locks its keys when it closes"));
 }
 
@@ -324,7 +324,7 @@ async fn sandbox_only_activity_gets_the_lighter_warning() {
     assert_eq!(v["warning"]["title"], "Sandbox activity is running");
     assert_eq!(
         v["warning"]["items"],
-        json!(["1 sandbox position under scalping protection."])
+        json!(["1 sandbox position with a scalping stop or target."])
     );
 }
 

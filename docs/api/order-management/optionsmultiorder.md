@@ -211,7 +211,7 @@ Any other field, at the top level or in a leg, is refused as `Unknown field.`
 | status | string | `success` or `error` for this leg |
 | message | string | Why this leg failed |
 | mode | string | `analyze` or `live` (on a placed leg) |
-| total_quantity, split_size, split_results | number, number, array | On a leg with `splitsize`: the chunks, each `{order_num, quantity, status, orderid}` or `{order_num, quantity, status, message}`; the leg is `success` if any chunk was placed |
+| total_quantity, split_size, split_results | number, number, array | On a leg with `splitsize`: the chunks, each `{order_num, quantity, status, orderid, mode}` or `{order_num, quantity, status, message}`; the leg is `success` if any chunk was placed |
 
 ## Analyzer Mode
 

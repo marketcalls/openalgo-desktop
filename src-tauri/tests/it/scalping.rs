@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::TimeZone;
+use openalgo_desktop_lib::brokers::common::mapping::position_product;
 use openalgo_desktop_lib::brokers::common::streaming::MarketEvent;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::mock::{MockCall, PlaceGate};
@@ -15,8 +16,10 @@ use openalgo_desktop_lib::clock::Clock;
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::{checkouts, SqliteDb};
 use openalgo_desktop_lib::events::subscribers::socketio::UiEmitter;
+use openalgo_desktop_lib::events::StopNotice;
 use openalgo_desktop_lib::scalping::monitor::{
-    chunks, ChildState, ExitAttempt, MonitorDeps, RiskMonitor, ScalpingOrders, BOOK_LAG_GRACE_MS,
+    chunks, ChildState, ExitAttempt, ExitChild, MonitorDeps, NewOrder, RiskMonitor, ScalpingOrders,
+    BOOK_LAG_GRACE_MS,
 };
 use openalgo_desktop_lib::scalping::store::{SlUpsert, Store};
 use openalgo_desktop_lib::services::order_reconciler::{
@@ -25,13 +28,52 @@ use openalgo_desktop_lib::services::order_reconciler::{
 use openalgo_desktop_lib::strategy::dispatch::{
     Book, BookOrder, DispatchResult, OrderGateway, OrderPayload, OrderStatusResult, RunMode,
 };
-use openalgo_desktop_lib::strategy::tick_feed::{Key, PriceSource};
+use openalgo_desktop_lib::strategy::tick_feed::{Key, PriceSource, Streaming};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
+
+mod answers;
+mod behind_books;
+mod carried;
+mod closes;
+mod dark_books;
+mod every_way_out;
+mod exit_record;
+mod last_word;
+mod late_answers;
+mod left_out;
+mod leftover;
+mod no_prices;
+mod no_such_price;
+mod old_mis;
+mod old_stops;
+mod one_answer;
+mod one_product;
+mod only_a_target;
+mod other_side;
+mod proof;
+mod protected_or_told;
+mod read_ahead;
+mod same_size;
+mod sequences;
+mod server_stop;
+mod signed_in;
+pub(crate) mod strategy_shares;
+mod three_orders;
+mod told;
+mod trade_rows;
+mod trails;
+mod true_words;
+mod turned_twice;
+mod unannounced;
+mod unfinished;
+mod unsaid;
+mod unseen_fills;
+mod watched;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 
@@ -362,7 +404,9 @@ async fn order_validation_matches_the_web() {
         )
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{}", body);
-        assert_eq!(b, json!({"status": "error", "message": msg}));
+        // `unannounced` is the page's own: no order event tells of these.
+        let want = json!({"status": "error", "message": msg, "unannounced": true});
+        assert_eq!(b, want);
     }
     assert!(placed(&h).is_empty());
 }
@@ -400,7 +444,7 @@ async fn an_entry_is_placed_and_tracked_in_its_mode() {
     .await;
     assert_eq!(
         b,
-        json!({"status": "success", "data": [{"symbol": OPT, "exchange": "NFO", "product": "NRML", "mode": "live"}]})
+        json!({"status": "success", "mode": "live", "data": [{"symbol": OPT, "exchange": "NFO", "product": "NRML", "mode": "live"}]})
     );
     // The sandbox list is separate.
     h.analyze(true);
@@ -493,6 +537,7 @@ async fn close_all_flattens_only_the_scalping_list_freeze_safe() {
 #[tokio::test]
 async fn close_leg_validates_and_refuses_part_lots() {
     let h = H::new().await;
+    *h.mock.positions.lock() = Some(Ok(vec![pos(OPT, "NFO", "NRML", 65)]));
     let (cookie, csrf) = session(&h);
     let (s, b) = call(
         &h,
@@ -592,13 +637,31 @@ async fn stop_loss_states_round_trip_with_validation() {
     let want = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "mode": "live", "side": "BUY",
         "entry_price": 100.5, "quantity": 65, "initial_sl": 95.0, "trailing_enabled": true, "trailing_step": 2.0,
         "highest_price": null, "lowest_price": null, "current_sl": null, "target": 120.0, "is_active": true});
-    assert_eq!(b, json!({"status": "success", "data": want}));
+    // The row as the web lists it, with what this page alone shows
+    // (`scalping::watched`).
+    let page_only = |row: &mut Value| {
+        let fields = row.as_object_mut().unwrap();
+        assert!(fields.remove("watched").is_some());
+        assert_eq!(fields.remove("last_price_at"), Some(Value::Null));
+        assert_eq!(fields.remove("waits_for"), Some(Value::Null));
+        // The web's too, with nothing in them yet.
+        assert_eq!(fields.remove("exit_state"), Some(Value::Null));
+        assert_eq!(fields.remove("exit_message"), Some(Value::Null));
+    };
+    let mut saved = b.clone();
+    page_only(&mut saved["data"]);
+    assert_eq!(saved, json!({"status": "success", "data": want}));
     let (_, b) = call(
         &h,
         req(Method::GET, "/scalping/api/sl", None, Some(&cookie), None),
     )
     .await;
-    assert_eq!(b, json!({"status": "success", "data": [want]}));
+    let mut listed = b.clone();
+    page_only(&mut listed["data"][0]);
+    assert_eq!(
+        listed,
+        json!({"status": "success", "mode": "live", "data": [want]})
+    );
     // Another mode does not see it.
     h.analyze(true);
     let (_, b) = call(
@@ -658,6 +721,8 @@ struct FakeGateway {
     net: Mutex<i64>,
     /// The position book has no row for the leg (empty or lagging).
     empty: Mutex<bool>,
+    /// What the row of `OPT` says is certain, and more may be held (Samco).
+    at_least: Mutex<bool>,
     placed: Mutex<Vec<(RunMode, OrderPayload)>>,
     books: Mutex<Vec<RunMode>>,
     /// While set, every position-book read waits on it (barrier).
@@ -668,6 +733,29 @@ struct FakeGateway {
     placing: tokio::sync::Notify,
     /// While set, every placement waits on it before it is answered.
     answer: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// While set, the second placement waits on it before it is answered.
+    second: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Why the position book cannot be read.
+    unread: Mutex<Option<&'static str>>,
+    /// Why nothing can be sent at all.
+    signed_out: Mutex<Option<&'static str>>,
+    /// The broker signed in to instead of the usual one.
+    other_broker: Mutex<Option<&'static str>>,
+    /// How often it was asked who is signed in, and the database that is read
+    /// for each answer, as after a sign-in whose keys could not be read.
+    asked: std::sync::atomic::AtomicU32,
+    keys: Mutex<Option<Arc<SqliteDb>>>,
+    /// The account signed in to, blank until a test names one.
+    account: Mutex<&'static str>,
+    /// The broker has NRML alone for F&O, as Motilal Oswal.
+    nrml_only: Mutex<bool>,
+    /// Positions in the book beside `OPT`'s.
+    also: Mutex<Vec<(&'static str, i64)>>,
+    /// The order book's rows, when a test reads it through the gateway.
+    orders: Mutex<Vec<Value>>,
+    /// The trade book's rows, and whether it cannot be read.
+    trades: Mutex<Vec<Value>>,
+    trades_unread: Mutex<bool>,
 }
 
 impl FakeGateway {
@@ -699,6 +787,10 @@ impl OrderGateway for FakeGateway {
         self.placing.notify_one();
         let answer = self.answer.lock().clone();
         if let Some(a) = answer {
+            a.notified().await;
+        }
+        let second = self.second.lock().clone();
+        if let Some(a) = second.filter(|_| self.placed.lock().len() == 1) {
             a.notified().await;
         }
         let d = *self.delay_ms.lock();
@@ -747,10 +839,24 @@ impl OrderGateway for FakeGateway {
         OrderStatusResult::default()
     }
     fn authorised(&self, _: RunMode) -> Result<(), String> {
-        Ok(())
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let keys = self.keys.lock().clone();
+        drop(keys.map(|db| db.conn()));
+        self.signed_out.lock().map_or(Ok(()), |why| Err(why.into()))
     }
     fn broker_name(&self, _: RunMode) -> String {
-        "fake".into()
+        self.other_broker.lock().unwrap_or("fake").into()
+    }
+    fn broker_account(&self, _: RunMode) -> String {
+        let keys = self.keys.lock().clone();
+        drop(keys.map(|db| db.conn()));
+        (*self.account.lock()).into()
+    }
+    fn book_product(&self, mode: RunMode, exchange: &str, product: &str) -> String {
+        if *self.nrml_only.lock() && mode == RunMode::Live {
+            return "NRML".into();
+        }
+        position_product(exchange, product).into()
     }
     async fn book(&self, mode: RunMode, which: Book) -> Result<Value, Value> {
         if which == Book::Trades {
@@ -759,7 +865,10 @@ impl OrderGateway for FakeGateway {
                 self.entered.notify_one();
                 g.notified().await;
             }
-            return Ok(json!({"status": "success", "data": []}));
+            if *self.trades_unread.lock() {
+                return Err(json!({"status": "error", "message": "Too many requests"}));
+            }
+            return Ok(json!({"status": "success", "data": *self.trades.lock()}));
         }
         self.books.lock().push(mode);
         let gate = self.gate.lock().clone();
@@ -767,12 +876,24 @@ impl OrderGateway for FakeGateway {
             self.entered.notify_one();
             g.notified().await;
         }
+        if let Some(why) = *self.unread.lock() {
+            return Err(json!({"status": "error", "message": why}));
+        }
+        if which == Book::Orders {
+            let orders = self.orders.lock().clone();
+            return Ok(json!({"status": "success", "data": {"orders": orders}}));
+        }
         if *self.empty.lock() {
             return Ok(json!({"status": "success", "data": []}));
         }
-        Ok(json!({"status": "success", "data": [
-            {"symbol": OPT, "exchange": "NFO", "product": "MIS", "quantity": *self.net.lock()}
-        ]}))
+        let mut held = vec![(OPT, *self.net.lock())];
+        held.extend(self.also.lock().iter().copied());
+        let row = |(symbol, quantity): (&str, i64)| json!({"symbol": symbol, "exchange": "NFO", "product": "MIS", "quantity": quantity});
+        let mut rows: Vec<Value> = held.into_iter().map(row).collect();
+        if *self.at_least.lock() {
+            rows[0]["at_least"] = true.into();
+        }
+        Ok(json!({"status": "success", "data": rows}))
     }
     async fn ltp(&self, _: &str, _: &str) -> Result<f64, String> {
         Err("unused".into())
@@ -782,6 +903,8 @@ impl OrderGateway for FakeGateway {
 struct FakePrices {
     tx: broadcast::Sender<MarketEvent>,
     held: Mutex<Vec<Key>>,
+    /// How each contract streams.
+    streams: Mutex<Streaming>,
     /// Ticks the monitor said it skipped (NEW-REL-05).
     skipped: std::sync::atomic::AtomicU64,
 }
@@ -791,6 +914,7 @@ impl FakePrices {
         Arc::new(Self {
             tx: broadcast::channel(64).0,
             held: Mutex::new(vec![]),
+            streams: Mutex::new(Streaming::Live),
             skipped: std::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -815,6 +939,9 @@ impl PriceSource for FakePrices {
         self.skipped
             .fetch_add(n, std::sync::atomic::Ordering::SeqCst);
     }
+    fn streaming(&self, _: &Key) -> Streaming {
+        self.streams.lock().clone()
+    }
 }
 
 #[derive(Default)]
@@ -835,6 +962,8 @@ struct M {
     db: Arc<SqliteDb>,
     /// Trader alerts the monitor raised.
     alerts: Arc<Mutex<Vec<String>>>,
+    /// What it said once they were over.
+    over: Arc<Mutex<Vec<String>>>,
     gw: Arc<FakeGateway>,
     prices: Arc<FakePrices>,
     ui: Arc<Ui>,
@@ -844,7 +973,7 @@ struct M {
 
 fn monitor() -> M {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(SqliteDb::new(&dir.path().join("t.db")).unwrap());
+    let db = Arc::new(crate::quick_store::new_store(&dir.path().join("t.db")));
     let store = Store::new(db.clone());
     let symbols = SymbolResolver::new();
     symbols.load(crate::api_v1_support::master());
@@ -863,13 +992,21 @@ fn monitor() -> M {
         freeze: Default::default(),
     });
     let alerts = Arc::new(Mutex::new(Vec::new()));
-    let sink = alerts.clone();
-    mon.set_alert_sink(Arc::new(move |m: String| sink.lock().push(m)));
+    let over = Arc::new(Mutex::new(Vec::new()));
+    let (sink, ended) = (alerts.clone(), over.clone());
+    mon.set_alert_sink(Arc::new(move |n: StopNotice| {
+        if n.is_quiet() {
+            return;
+        }
+        let said = if n.needs_trader { &sink } else { &ended };
+        said.lock().push(n.text);
+    }));
     M {
         mon,
         store,
         db,
         alerts,
+        over,
         gw,
         prices,
         ui,
@@ -943,7 +1080,7 @@ async fn stop_loss_exit_keeps_protection_until_it_fills_and_the_leg_is_flat() {
         (placed[0].1.action.as_str(), placed[0].1.quantity),
         ("SELL", 65)
     );
-    assert_eq!(placed[0].1.strategy, "Scalping");
+    assert_eq!(placed[0].1.strategy, "Scalping exit");
     // Accepted, not filled: still protected.
     assert_eq!(m.mon.leg_count(), 1);
     assert_eq!(m.store.active_sl(None).unwrap().len(), 1);
@@ -2038,10 +2175,12 @@ async fn an_ambiguous_unconfirmed_exit_alerts_the_trader_once() {
     assert_eq!(m.gw.placed.lock().len(), 1, "never sent again");
 }
 
-/// LOG-08 review: a stop the trader removes takes its held exits with it,
-/// so the Health page does not keep offering them.
+/// A:A6. An exit order the broker did not confirm may still fill after the
+/// trader removed its stop, so it stays on the Health page until it is
+/// settled. (It left with the stop, and a new stop or a Close then sold the
+/// position again.)
 #[tokio::test]
-async fn a_removed_stop_takes_its_held_exits_with_it() {
+async fn a_removed_stop_leaves_its_held_exit_to_be_settled() {
     use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
     let m = monitor();
     m.store.upsert_sl(&leg("live")).unwrap();
@@ -2058,7 +2197,13 @@ async fn a_removed_stop_takes_its_held_exits_with_it() {
     assert_eq!(m.mon.held_orders().len(), 1);
     m.store.delete_sl(OPT, "NFO", "MIS", Some("live")).unwrap();
     m.mon.sync().await;
+    assert_eq!(m.mon.leg_count(), 0);
+    let held = m.mon.held_orders();
+    assert_eq!(held.len(), 1);
+    assert_eq!(m.mon.confirm_not_placed(&held[0].id).await, Ok(true));
     assert!(m.mon.held_orders().is_empty());
+    assert!(m.mon.exit_attempt("live", OPT, "NFO", "MIS").is_none());
+    assert_eq!(m.mon.tracked_entries(), 0);
 }
 
 /// NEW-REL-05: ticks the monitor's reader skipped because it fell behind
@@ -2104,7 +2249,7 @@ async fn ticks_flow_through_the_owned_task_and_stop_releases_everything() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(m.prices.held.lock().len(), 1);
-    // The consumer, and the renewer of what an ended broker session held.
+    // The consumer, and the watcher of the stops' prices.
     assert_eq!(m.mon.task_count(), 2);
     // A tick on the source drives the exit.
     let tick = openalgo_desktop_lib::brokers::common::streaming::NormalizedTick {
@@ -2268,6 +2413,8 @@ async fn the_monitor_follows_the_broker_session() {
     h.ctx.scalping.store.upsert_sl(&leg("live")).unwrap();
     h.ctx.scalping.monitor.request_sync();
     wait_for(|| h.ctx.scalping.monitor.leg_count() == 1).await;
+    // Its price is asked for beside the sync.
+    wait_for(|| h.ctx.scalping.monitor.subscribed().len() == 1).await;
     assert_eq!(h.ctx.scalping.monitor.subscribed().len(), 1);
     openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService::revoke(
         &h.ctx,
@@ -2444,31 +2591,33 @@ async fn an_unconfirmed_entry_is_not_sent_again_until_the_book_settles_it() {
     assert_eq!(placed(&h).len(), 2);
 }
 
-/// LOG-08 across a restart: an order from the scalping page that the broker
-/// did not confirm is kept in the database. After the app reopens, a repeat
+/// An unconfirmed entry of the page, 65 NRML, as versions before 1.0.16
+/// recorded it.
+pub(crate) fn an_earlier_versions_order(
+    db: &SqliteDb,
+    mode: &str,
+    symbol: &str,
+    sent_at: chrono::DateTime<chrono::Utc>,
+) {
+    let row = "INSERT INTO scalping_unconfirmed
+        (mode, kind, symbol, exchange, product, action, quantity, placed_at)
+        VALUES (?1, 'entry', ?2, 'NFO', 'NRML', 'BUY', 65, ?3)";
+    let conn = db.conn().unwrap();
+    conn.execute(row, [mode, symbol, &sent_at.to_rfc3339()])
+        .unwrap();
+}
+
+/// LOG-08 across an update: an order from the scalping page that the broker
+/// did not confirm, recorded by an earlier version. After the start a repeat
 /// for that contract is still refused, and once the broker's order book shows
 /// the order it joins the scalping list and the page trades again.
 #[tokio::test]
-async fn an_unconfirmed_scalping_order_survives_a_restart() {
-    use openalgo_desktop_lib::scalping::unconfirmed::{record, NewPending};
+async fn an_unconfirmed_order_of_an_earlier_version_is_settled() {
     // The app stopped with an unconfirmed live entry on record.
     let h = H::new_with(|dir| {
         let db = SqliteDb::new(&dir.join("openalgo.db")).unwrap();
-        record(
-            &db,
-            &NewPending {
-                mode: "live",
-                kind: "entry",
-                symbol: OPT,
-                exchange: "NFO",
-                product: "NRML",
-                action: "BUY",
-                quantity: 65,
-                client_tag: None,
-            },
-            crate::api_v1_support::session_time(),
-        )
-        .unwrap();
+        let sent_at = crate::api_v1_support::session_time();
+        an_earlier_versions_order(&db, "live", OPT, sent_at);
     })
     .await;
     h.ctx.reconciler.stop();
@@ -2569,13 +2718,13 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     let (_, body) = call(&h, get("/health/api/held-orders")).await;
     let rows = body["data"].as_array().cloned().unwrap_or_default();
     assert_eq!(rows.len(), 1, "{}", body);
-    assert_eq!(rows[0]["owner"], "scalping-page");
+    assert_eq!(rows[0]["owner"], "scalping");
     assert_eq!(rows[0]["action"], "BUY");
     assert_eq!(rows[0]["quantity"], 65);
     assert!(rows[0]["message"]
         .as_str()
         .unwrap()
-        .starts_with("Scalping page"));
+        .starts_with("Your scalping order for"));
     let (_, alerts) = call(&h, get("/health/api/alerts")).await;
     assert!(
         alerts.to_string().contains("order_unconfirmed_held"),
@@ -2591,7 +2740,7 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     assert_eq!(placed(&h).len(), 1);
 
     // The trader checked the books and marks it not placed.
-    let confirm = json!({"owner": "scalping-page", "id": rows[0]["id"]});
+    let confirm = json!({"owner": "scalping", "id": rows[0]["id"]});
     let (s, b) = call(
         &h,
         req(
@@ -2611,15 +2760,14 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     assert_eq!(placed(&h).len(), 2);
 }
 
-/// The app stopped before it kept the tag of an order it had sent, at a
-/// broker that shows the tags: the book's row carries ours, but nothing says
-/// that it is this order's. It is not taken for it (an API program's order
-/// looks the same), and "Not placed" is refused while the row works.
+/// The task of an order ended before its answer came, at a broker that shows
+/// the tags, so the order's tag was never recorded: the book's row carries it,
+/// but nothing says that it is this order's. It is not taken for it (an API program's
+/// order looks the same), and "Not placed" is refused while the row works.
 #[tokio::test]
 async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits() {
-    use openalgo_desktop_lib::brokers::mock::AfterSend;
-    use openalgo_desktop_lib::brokers::types::Trade;
-    use openalgo_desktop_lib::scalping::unconfirmed::pending;
+    use openalgo_desktop_lib::brokers::common::outcome::new_client_tag;
+    use openalgo_desktop_lib::brokers::types::{Trade, Traded};
     use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
     let h = H::new().await;
     *h.mock.tags_orders.lock() = true;
@@ -2629,19 +2777,21 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
         let (cookie, csrf) = (Some(cookie.as_str()), Some(csrf.as_str()));
         call(&h, req(Method::POST, path, Some(body), cookie, csrf))
     };
-    let lost = (AfterSend::Dropped, "open");
-    h.mock.after_send.lock().push_back(lost);
-    *h.mock.after_send_time.lock() = "2026-10-03 09:42:05".into();
-    let (s, b) = post("/scalping/api/order", page_entry()).await;
-    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
-    let sent = pending(&h.ctx.sqlite, "live").unwrap();
-    let shown = h.mock.order_book.lock().clone().unwrap().unwrap();
-    assert!(sent[0].client_tag.is_some());
-    assert_eq!(sent[0].client_tag, shown[0].order_tag);
-    let forget = "UPDATE scalping_unconfirmed SET client_tag = NULL";
-    let conn = h.ctx.sqlite.conn().unwrap();
-    assert_eq!(conn.execute(forget, []).unwrap(), 1);
-    drop(conn);
+    let monitor = &h.ctx.scalping.monitor;
+    let leg = monitor.exit_leg("live", OPT, "NFO", "NRML");
+    let order = NewOrder {
+        action: "BUY".into(),
+        quantity: 65,
+        levels: None,
+    };
+    drop(monitor.begin_order(&leg, order).await.unwrap());
+    let sent = monitor.exit_attempt("live", OPT, "NFO", "NRML").unwrap();
+    assert_eq!(sent.children[0].client_tag, None);
+    closes::order_book(&h, &[("MOCK-1", "BUY", 65, "open")]);
+    let mut shown = h.mock.order_book.lock().clone().unwrap().unwrap();
+    shown[0].product = "NRML".into();
+    shown[0].order_tag = Some(new_client_tag());
+    *h.mock.order_book.lock() = Some(Ok(shown.clone()));
 
     for _ in 0..=ABSENT_READS {
         h.clock.advance(chrono::Duration::seconds(ABSENT_SPAN_SECS));
@@ -2650,7 +2800,7 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
     let held = h.ctx.reconciler.held_orders();
     assert_eq!(held.len(), 1, "not taken by its details: {held:?}");
     let not_placed = || {
-        let confirm = json!({"owner": "scalping-page", "id": held[0].id});
+        let confirm = json!({"owner": "scalping", "id": held[0].id});
         post("/health/api/held-orders/not-placed", confirm)
     };
     let (s, b) = not_placed().await;
@@ -2658,7 +2808,7 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
     assert!(b["message"].as_str().unwrap().contains("order book"), "{b}");
     let (s, _) = post("/scalping/api/order", page_entry()).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(placed(&h).len(), 1, "nothing is sent again");
+    assert!(placed(&h).is_empty(), "nothing is sent again");
 
     // It is cancelled. The order book shows no fill of it, the trade book
     // does.
@@ -2673,6 +2823,7 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
         product: "NRML".into(),
         side: "BUY".into(),
         quantity: 65,
+        traded: Traded::Fill(65),
         average_price: 100.0,
         trade_value: 6500.0,
         timestamp: "2026-10-03 09:42:06".into(),
@@ -2689,10 +2840,10 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
 }
 
 /// LOG-08 with a freeze-split exit from the scalping page: the first
-/// chunk's answer is lost. The split sends nothing after it, the
-/// chunk is recorded as unconfirmed with its own quantity, and the order
-/// book settles it. A broker that shows the tag of each order finds it by
-/// that alone.
+/// chunk's answer is lost. The split sends nothing after it, and the chunk is
+/// recorded as unconfirmed with its own quantity. The next Close sends the
+/// rest, which was never sent, and the order book settles the chunk. A broker
+/// that shows the tag of each order finds it by that alone.
 #[tokio::test]
 async fn a_split_exit_records_the_chunk_the_broker_did_not_confirm() {
     for shows_tags in [false, true] {
@@ -2703,6 +2854,7 @@ async fn a_split_exit_records_the_chunk_the_broker_did_not_confirm() {
 async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
     let h = H::new().await;
     *h.mock.tags_orders.lock() = shows_tags;
+    *h.mock.positions.lock() = Some(Ok(vec![pos(OPT, "NFO", "NRML", 65 * 60)]));
     h.ctx.reconciler.stop();
     let (cookie, csrf) = session(&h);
     h.mock.after_send.lock().push_back((
@@ -2725,9 +2877,10 @@ async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
     };
     let (s, b) = call(&h, close()).await;
     assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}", b);
-    assert_eq!(
-        b["message"],
-        openalgo_desktop_lib::scalping::unconfirmed::NOT_CONFIRMED
+    let said = b["message"].as_str().unwrap();
+    assert!(
+        said.starts_with(openalgo_desktop_lib::scalping::unconfirmed::NOT_CONFIRMED),
+        "{said}"
     );
     let sent = placed(&h);
     assert_eq!(sent.len(), 1, "nothing after the first chunk: {:?}", sent);
@@ -2738,26 +2891,30 @@ async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
         "a freeze-sized chunk: {}",
         first
     );
-    let pending =
-        openalgo_desktop_lib::scalping::unconfirmed::pending(&h.ctx.sqlite, "live").unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(
-        (pending[0].kind.as_str(), pending[0].quantity),
-        ("exit", first)
-    );
-    let (s, _) = call(&h, close()).await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(placed(&h).len(), 1, "nothing more reached the broker");
-
-    // The book shows the chunk: settled, and the page can exit again.
-    h.ctx.reconciler.pass().await;
+    let rest = 65 * 60 - first;
     assert!(
-        openalgo_desktop_lib::scalping::unconfirmed::pending(&h.ctx.sqlite, "live")
-            .unwrap()
-            .is_empty()
+        said.contains(&rest.to_string()),
+        "what was not sent: {said}"
     );
+    let chunks = || {
+        let mon = &h.ctx.scalping.monitor;
+        let record = mon.exit_attempt("live", OPT, "NFO", "NRML").unwrap();
+        let state = |c: &ExitChild| (c.qty, c.state == ChildState::Unconfirmed);
+        record.children.iter().map(state).collect::<Vec<_>>()
+    };
+    assert_eq!(chunks(), [(first, true)]);
+    let sold = || placed(&h).iter().map(|(_, q)| q).sum::<i64>();
     let (s, b) = call(&h, close()).await;
-    assert_eq!(s, StatusCode::OK, "{}", b);
+    assert_eq!(s, StatusCode::CONFLICT, "the chunk is still in doubt: {b}");
+    assert_eq!(sold(), 65 * 60, "each lot once: {b}");
+    assert_eq!(chunks()[0], (first, true));
+
+    // The book shows the chunk: settled, and nothing is left to send.
+    h.ctx.reconciler.pass().await;
+    assert_eq!(chunks()[0], (first, false));
+    let (s, b) = call(&h, close()).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert_eq!(sold(), 65 * 60, "each lot once: {b}");
 }
 
 /// DB-01: a tick that moves a trailing stop saves it off the async

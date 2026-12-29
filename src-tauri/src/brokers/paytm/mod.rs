@@ -20,6 +20,7 @@ mod tests;
 
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::outcome;
 use crate::brokers::common::ratelimit::Pacer;
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
@@ -28,7 +29,7 @@ use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
 use mapping::PaytmEnvelope;
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use std::time::Duration;
 
 pub const BASE_URL: &str = "https://developer.paytmmoney.com";
@@ -50,6 +51,19 @@ pub const TIMEFRAME_MAP: &[(&str, &str)] = &[];
 /// web `get_api_response(max_retries=3, retry_delay=2)`.
 pub const READ_ATTEMPTS: u32 = 3;
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// web `order_api` (openalgo#2910): an order, a change or a cancel whose
+/// answer does not say what became of it.
+const UNCONFIRMED_WRITE: &str = "Paytm Money did not confirm this request, so the order may have been placed, changed or cancelled already. Check the order book before sending it again.";
+
+/// Whether an answer to an order write is not Paytm Money's own word on it:
+/// a status that is no answer, or a body that cannot be read, like a web
+/// page. An expired session (401) and "too many requests" (429) say enough
+/// by themselves.
+fn says_nothing(status: StatusCode, env: Option<&PaytmEnvelope>) -> bool {
+    outcome::answer::is_no_answer(status.as_u16())
+        || (env.is_none() && !matches!(status.as_u16(), 401 | 429))
+}
 
 /// Hosts the adapter talks to (tests point them at a local fake).
 #[derive(Debug, Clone)]
@@ -151,6 +165,7 @@ impl PaytmBroker {
         let resp = req.send().await.map_err(|e| redact(e.into()))?;
         let status = resp.status();
         let bytes = resp.bytes().await.map_err(|e| redact(e.into()))?;
+        outcome::note_answer(status.as_u16(), &bytes);
         // `None`: the answer could not be read.
         let env = serde_json::from_slice::<PaytmEnvelope>(&bytes).ok();
         Ok((status, env))
@@ -178,6 +193,18 @@ impl PaytmBroker {
                 self.order_pacer.acquire().await?;
             }
             match self.send_once(&method, path, auth, body).await {
+                Ok((status, env)) if !is_read && says_nothing(status, env.as_ref()) => {
+                    tracing::warn!(
+                        status = status.as_u16(),
+                        "Paytm Money did not confirm {}; not sending it again",
+                        leaf
+                    );
+                    return Err(if status.is_success() {
+                        AppError::Broker(UNCONFIRMED_WRITE.into())
+                    } else {
+                        outcome::in_doubt(UNCONFIRMED_WRITE)
+                    });
+                }
                 Ok((status, _)) if status.is_server_error() => {
                     tracing::warn!(
                         status = status.as_u16(),
@@ -222,7 +249,7 @@ impl PaytmBroker {
                         env.status.trim().to_ascii_lowercase().as_str(),
                         "error" | "failure" | "failed"
                     ) || env.errors.as_array().is_some_and(|a| !a.is_empty());
-                    return Err(crate::brokers::common::outcome::not_accepted_err(
+                    return Err(outcome::not_accepted_err(
                         status.as_u16(),
                         failed,
                         paytm_error(status.as_u16(), &msg),
@@ -353,6 +380,14 @@ impl Broker for PaytmBroker {
 
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await
+    }
+
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(self, auth).await
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {

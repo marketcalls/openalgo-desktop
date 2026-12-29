@@ -208,7 +208,7 @@ Feature: Health, diagnostics and logs
   # Source: src/config/navigation.ts
   # Test: src/config/navigation.test.ts "holds the seven groups in the order the rail shows them"
   # Test: src/config/navigation.test.ts "lists every navbar and profile menu entry, and Docs, exactly once"
-  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Trading"
+  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Charts"
   # Test: src/components/layout/AppChrome.test.tsx "opens the grouped menu sheet from the bottom bar Menu button"
   @FR-APP-34
   Scenario: The menu on a computer and on a phone
@@ -216,8 +216,19 @@ Feature: Health, diagnostics and logs
     When they open OpenAlgo on a computer
     Then the side menu lists every page once, in seven groups
     When they open it on a phone
-    Then Dashboard, Orderbook, Positions and Trading are at the bottom
+    Then Dashboard, Orderbook, Positions and Charts are at the bottom
     And the Menu button beside them opens the same groups
+
+  # Source: src/hooks/useAccountMenu.ts
+  # Test: src/components/layout/AppChrome.test.tsx "holds only the account pages beside the rail, which lists every page"
+  # Test: src/components/layout/AppChrome.test.tsx "changes with the navigation style, and hides what the broker does not have"
+  @FR-APP-34
+  Scenario: The account menu does not repeat the side menu
+    Given a signed-in trader with the side menu on the screen
+    When they open the menu under their initial
+    Then it holds Profile, API Key, Connected devices, Check for Updates and Logout
+    When they choose the Top bar style
+    Then it also lists every page the bar has no tab for
 
   # Source: src/components/layout/SideRail.tsx
   # Test: src/components/layout/AppChrome.test.tsx "hides Holdings for a crypto broker, as the profile menu does"
@@ -239,6 +250,19 @@ Feature: Health, diagnostics and logs
     Then the side menu shows its icons only
     When they open it and go to another page
     Then it is still open
+
+  # Source: src/lib/scrollbars.ts
+  # Test: e2e/scrollbars.spec.ts "the page's scrollbar shows while it scrolls and hides again"
+  # Test: src/lib/scrollbars.test.ts "shows the page's own bar while the mouse is at the edge of the window"
+  # Test: e2e/scrollbars.spec.ts "a mouse at the edge finds a hidden scrollbar and keeps it"
+  @FR-APP-39
+  Scenario: A scroll bar shows only while it is in use
+    Given a page longer than the window
+    When the trader scrolls it
+    Then its scroll bar shows
+    And it is hidden again a moment later, without moving the page
+    When they rest the mouse on its place at the edge
+    Then it shows for as long as the mouse is there
 
   # Source: src/components/layout/AppChrome.tsx
   # Test: src/components/layout/AppChrome.test.tsx "draws the classic navbar row and no rail in the top bar style"

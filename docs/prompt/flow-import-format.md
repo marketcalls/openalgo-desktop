@@ -422,7 +422,7 @@ routes a branch and can place a trade.
 | A condition cannot be evaluated | it takes neither branch, and a gate wired to it stays **pending** rather than treating the failure as `False` |
 | A gate has fewer edges wired than its `inputCount` | it errors instead of evaluating on part of the condition |
 | An order field holds an unresolved `{{reference}}` | the node fails before the broker call |
-| Any node returns an error | the branch below it stops, and the run is marked `failed` |
+| Any node returns an error | the branch below it stops, and the run is marked `failed`. **Desktop:** an `optionsMultiOrder` that placed some of its legs marks the run `failed` too, but the nodes below it run |
 
 The failure message is the broker's or the service's own text - "insufficient
 funds", "RMS blocked", "symbol not found" - in the run record and in the webhook
@@ -454,7 +454,7 @@ sandbox mode, your SDK clients or another workflow hold, and a named symbol is
 dropped from the feed only when no other workflow still holds it.
 
 **Subscriptions are released with the workflow.** A subscribe node opens a
-subscription on the app's market data feed, the one `/trading` and sandbox
+subscription on the app's market data feed, the one `/charts` and sandbox
 mode use too, so one left behind counts against the broker's symbol limit for
 as long as it is held. Deactivating or deleting a workflow gives back
 everything it opened. You still do not need an `unsubscribe` node for cleanup;
@@ -1094,6 +1094,13 @@ Legs are placed in order and **a multi-leg basket fails leg by leg** - if leg
 three is rejected, legs one and two are already filled. That is why a malformed
 strike or expiry is refused at save time rather than at run time.
 
+**Desktop:** the node fails, and with it the run, when a leg, or any order of a
+leg that was split, was not placed or was not confirmed by the broker. Its
+`status` is `error`, its `message` names the legs, and the rows of all legs stay
+in `results`. If at least one leg was placed, the nodes below still run: they may
+be its stop or its square-off. If none is known to be placed, the branch stops.
+OpenAlgo web goes on every time, as if the whole strategy was placed.
+
 ```json
 {
   "id": "node_2",
@@ -1650,7 +1657,8 @@ of this month", which the exchange calendar answers on its own.
 | `outputVariable` | string | - | |
 
 Not exchange-aware: a date is a trading holiday if the exchange calendar lists
-one. MCX differs from NSE on a few days a year.
+one that closes NSE. MCX differs from NSE on a few days a year, and a day on
+which only currency closes is a trading day.
 
 Use `{{cal.is_new_month}}` rather than `{{month}}`-based arithmetic or
 `{{day}} == 1`. The 1st can fall on a Sunday, and a week's Monday can be a
@@ -1679,7 +1687,20 @@ performance while another strategy holds the same contract.
 
 Exposes `{{name.realized}}`, `{{name.today_realized}}`, `{{name.unrealized}}`,
 `{{name.total}}`, `{{name.today_total}}`, `{{name.open_quantity}}`,
-`{{name.unpriced_legs}}` and a per-leg `{{name.legs[0].*}}` breakdown.
+`{{name.unpriced_legs}}`, `{{name.mode}}`, `{{name.undecided_legs}}` and a
+per-leg `{{name.legs[0].*}}` breakdown.
+
+**Live and Sandbox are counted apart.** The node reports the mode OpenAlgo is
+in when it runs, which is also where the workflow's orders go, and `mode` says
+which (`live` or `sandbox`). Switch the mode while a position is open and the
+node reports the other side, until you switch back. Resetting the sandbox clears
+the strategy's Sandbox figures.
+
+`undecided_legs` counts legs recorded before the two were kept apart that could
+be either. They are included in the figures of both modes, as they were then, so
+an exit on such a position works as before. The run log says so. **Desktop:** it
+points to the Positions page, which asks once which mode they were; the web
+names a command.
 
 `legs` lists **open legs first**, so whenever `open_quantity` is non-zero,
 `{{name.legs[0]}}` is an open leg. The book keeps a strategy's flat legs
@@ -1688,8 +1709,34 @@ that ordering a positional read would eventually land on a stale closed leg and
 a percentage calculation would divide by zero. Guard on `open_quantity` before
 reading a leg.
 
+**A leg ends with its position.** An intraday (MIS) leg is flat from the next
+trading day (03:00 IST) on, except on a crypto venue. Closing the whole position
+with **Close** on the Positions page, or the sandbox closing it with **Close
+All** or its own square-off, ends every strategy's leg in that contract at the
+price the closing order filled at. If it fills only in part, that part is booked
+when one strategy held the position, and nothing when several did. **Close All**
+in Live ends no leg, because the broker names no order for it: an MIS leg then
+ends with the day, any other stays open here until the strategy sells it. The
+same holds for a **Close Positions** node without a symbol. After Close All in
+Live, stop or check workflows that sell what they hold: a delivery or NRML
+position still counts as held there, and their exit could sell it again.
+**Desktop:** a **Close Positions** node that names a symbol, whichever workflow
+runs it, ends the legs like **Close** does, and so does a close by the Agent.
+
+**Desktop:** what filled of an order counts, also when the rest of it was
+cancelled or rejected or is still open.
+
 The book is fed from orders placed **through OpenAlgo carrying a strategy
 tag**; a position opened by hand in the broker terminal is invisible to it.
+
+**In Live it counts a trade only once the broker has told OpenAlgo that it
+filled.** 5 Paisa (XTS), CoinDCX, CompositEdge, Delta Exchange, Dhan (Sandbox),
+Firstock, HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL Capital), JainamXts,
+mStock, Paytm Money, Rupeezy and Wisdom Capital send no order updates. With them
+the node reads nothing held and no P&L in Live, and an exit built on it does not
+fire. Use **Open Position** or **Position Book** there, which show the account's
+whole position. Sandbox counts every trade, with any broker.
+
 `unpriced_legs` counts open legs with no live price, which are excluded from
 `unrealized` - a non-zero value means `total` is understated. If the position
 book or the strategy book cannot be read, the node returns `status: "error"`
@@ -2226,7 +2273,7 @@ resolve. Shapes below were captured from live responses, not inferred.
 | `priorPeriodOhlc` | `{status, symbol, exchange, period, date, open, high, low, close, volume, pdh, pdl, pdc}` | `{{pd.pdh}}`, `{{pd.pdl}}`, `{{pd.close}}` |
 | `barOffset` | `{status, symbol, exchange, offsetBars, timestamp, open, high, low, close, volume}` | `{{b.close}}`, `{{b.high}}` |
 | `calendar` | `{status, date, is_trading_day, is_trading_holiday, is_weekend, weekday, weekday_num, day, month, quarter, year, week_of_year, day_of_year, is_new_day, is_new_week, is_new_month, is_new_quarter, is_new_year, is_last_day_of_week, is_last_day_of_month, is_last_day_of_quarter, is_last_day_of_year, prev_trading_day, next_trading_day, first_trading_day_of_week, first_trading_day_of_month, first_trading_day_of_quarter, last_trading_day_of_week, last_trading_day_of_month, last_trading_day_of_quarter}` | `{{cal.is_new_month}}`, `{{cal.is_trading_day}}`, `{{cal.prev_trading_day}}` |
-| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
+| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, mode, undecided_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
 
 `strategyPnl` reports **only this strategy's** legs, not the account's. It
 defaults to the workflow's own name, which is the same tag its order nodes
@@ -2978,7 +3025,8 @@ funds (outputVariable=f)
   evaluated - nothing downstream of it executes, the run is recorded as
   `failed`, and the trigger response carries the error. Do not rely on a later
   node running "anyway"; put independent work on its own branch from the
-  trigger.
+  trigger. **Desktop:** the one exception is an `optionsMultiOrder` that placed
+  some of its legs.
 - **One-shot triggers deactivate the workflow when they fire.** A `priceAlert`
   or `orderUpdateTrigger` with `trigger: "once"` clears `is_active` after its
   run, so a later restart does not watch for it again. Use

@@ -1,6 +1,6 @@
 # Charting terminal
 
-The full-screen page at `/trading` where a trader reads charts and trades from
+The full-screen page at `/charts` where a trader reads charts and trades from
 them: one to eight charts, a watchlist, an order dock, drawings, indicators,
 price alerts, market replay and OpenScript. It draws with the same charting
 engine as OpenAlgo web (`openalgo-charts` 2.7.5). It is for the trader at the
@@ -33,9 +33,9 @@ sent ([orders.md](orders.md)), device sign-in itself
 - **FR-CHT-04** With One-Click on, a second click within 120 ms is taken as the same click and sends no second order. (`src/lib/trading/terminal.ts`)
 - **FR-CHT-05** No order, change or cancellation leaves the terminal while market replay is choosing, loading or playing, or while a workspace is loading. (`src/lib/trading/terminal.ts`)
 - **FR-CHT-06** In Semi-Auto the chart says that the order waits in Action Center, and does not report it as failed. (`src/lib/trading/semiAutoQueue.ts`)
-- **FR-CHT-07** Closing, halving and reversing a position from the chart menu ask first, naming side, quantity, product and whether it goes to the broker or the sandbox; reversing closes the position and opens a ticket for the new side without sending it. (`src/components/trading/ChartPane.tsx`)
+- **FR-CHT-07** Closing, halving and reversing a position from the chart menu ask first, naming side, quantity, product and whether it goes to the broker or the sandbox; a question that is open when OpenAlgo changes between Live and Sandbox is taken back, and the trader is told; reversing closes the position and opens a ticket for the new side without sending it. (`src/components/trading/ChartPane.tsx`)
 - **FR-CHT-08** Half of a position is not sold when the position changed after the menu was opened. (`src/components/trading/ChartPane.tsx`)
-- **FR-CHT-09** The dock lists the orders, positions, trades and GTT orders of every symbol, and cancels one order or closes one position from its row. (`src/components/trading/dock/orderActions.ts`)
+- **FR-CHT-09** The dock lists the orders, positions, trades and GTT orders of every symbol, and cancels one order or closes one position from its row. A close from the dock, and Close position and Reverse position on the chart, act only in the mode the terminal shows; when OpenAlgo is in the other one nothing is closed, the trader is told, and the terminal shows that mode. (`src/components/trading/dock/orderActions.ts`)
 
 ### Charts, layouts and watchlists
 

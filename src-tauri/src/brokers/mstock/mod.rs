@@ -233,10 +233,8 @@ pub(crate) async fn read_payload(resp: reqwest::Response) -> Result<Value> {
         tracing::warn!(status = status.as_u16(), "mStock refused the session");
         return Err(session_expired());
     }
-    if status.is_server_error() {
-        crate::brokers::common::outcome::note_server_error();
-    }
     let bytes = resp.bytes().await.map_err(redact::http)?;
+    crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
         if status.is_server_error() {
             return Err(unavailable());
@@ -420,8 +418,23 @@ impl Broker for MstockBroker {
         orders::get_trade_book(self, auth).await
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(self, auth).await
+    }
+
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
         orders::get_positions(self, auth).await
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth).await
     }
 
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {

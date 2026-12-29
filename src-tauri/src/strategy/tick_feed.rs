@@ -20,8 +20,9 @@
 //!   the order they decided, and polls stale symbols every 2 s (stale after
 //!   10 s without a streamed tick);
 //! * the **renewer** takes again, every 2 s, what the price source holds
-//!   from a broker session that ended (`keep_renewed`; the scalping monitor
-//!   runs one over its own source).
+//!   from a broker session that ended (`keep_renewed`; the scalping
+//!   monitor's watcher asks for its own contracts again,
+//!   `scalping::monitor`).
 
 pub(crate) mod pending;
 
@@ -29,6 +30,7 @@ use super::StrategyModule;
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription, MarketEvent};
 use crate::brokers::types::QuoteKey;
 use crate::state::AppState;
+use crate::websocket::FeedStatus;
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -42,6 +44,20 @@ pub const POLL_EVERY: Duration = Duration::from_secs(2);
 pub const POLL_BATCH_MAX: usize = 50;
 
 pub type Key = (String, String);
+
+/// How an instrument a price source took streams now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Streaming {
+    /// Its prices come.
+    Live,
+    /// The connection that carries it is down and being opened again.
+    Down,
+    /// The broker ended that connection until the next sign-in, with what
+    /// to do.
+    Ended(String),
+    /// The source does not hold it any more: ask for it again.
+    Gone,
+}
 
 /// Where prices come from. Production is the market-data feed plus broker
 /// multiquotes; tests inject ticks directly.
@@ -64,6 +80,10 @@ pub trait PriceSource: Send + Sync {
     /// client the web's strategies and scalping stops read restores its
     /// subscriptions once it has authenticated again.
     async fn renew(&self) {}
+    /// How an instrument this source took streams now.
+    fn streaming(&self, _key: &Key) -> Streaming {
+        Streaming::Live
+    }
 }
 
 #[derive(Default)]
@@ -447,11 +467,13 @@ impl PriceSource for FeedPrices {
         for (key, answer) in self.admit(session, keys).await {
             match answer {
                 Ok(()) => taken.push(key),
-                // The REST fallback keeps the run priced.
+                // A strategy's REST fallback keeps its run priced; the
+                // scalping watcher asks again and tells the trader.
                 Err(why) => tracing::warn!(
-                    "{} on {} could not be streamed for a strategy: {}",
+                    "{} on {} could not be streamed for the {:?} reader: {}",
                     key.0,
                     key.1,
+                    self.reader,
                     why
                 ),
             }
@@ -527,6 +549,29 @@ impl PriceSource for FeedPrices {
                 renewed,
                 self.reader
             );
+        }
+    }
+
+    /// The feed forgets what an ended session took, and what the broker
+    /// refused when it connected again: that is gone, and nothing of it is
+    /// given back later.
+    fn streaming(&self, key: &Key) -> Streaming {
+        let Some(session) = self.live_session() else {
+            return Streaming::Down;
+        };
+        if self.held.lock().get(key) != Some(&session) {
+            return Streaming::Gone;
+        }
+        let Some(status) = self.feed.carrier(&key.0, &key.1) else {
+            self.held.lock().remove(key);
+            return Streaming::Gone;
+        };
+        if let Some(why) = status.refusal() {
+            return Streaming::Ended(why.to_string());
+        }
+        match status {
+            FeedStatus::Connected { .. } => Streaming::Live,
+            _ => Streaming::Down,
         }
     }
 

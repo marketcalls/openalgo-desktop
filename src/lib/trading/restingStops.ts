@@ -20,10 +20,12 @@ import {
   positionKey,
   statusTone,
 } from '@/components/trading/dock/blotter'
+import { positionProduct } from '@/lib/positionProduct'
 import { readServerMode } from '@/lib/serverMode'
+import { bookOf } from '@/lib/trading/bookMode'
 import { useAuthStore } from '@/stores/authStore'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
-import type { ApiResponse } from '@/types/trading'
+import type { ApiResponse, BookMode } from '@/types/trading'
 import { showToast } from '@/utils/toast'
 
 /** Whether the position an order would act on was closed. */
@@ -63,7 +65,8 @@ function isRestingStop(order: DockOrder): boolean {
 }
 
 /** A delivery sale opens no position the other way: it sells what the trader owns. */
-const sellsHoldings = (order: DockOrder) => order.product === 'CNC' && order.action === 'SELL'
+const sellsHoldings = (order: DockOrder) =>
+  positionProduct(order.exchange, order.product) === 'CNC' && order.action === 'SELL'
 
 const nameOf = (on: Instrument) => `${on.symbol} (${on.exchange})`
 
@@ -96,10 +99,9 @@ function whatTheyDo(stops: DockOrder[]): string {
 /** A book's rows, refused when it could not be read or is the other mode's. */
 function rowsOf<T>(answer: ApiResponse<unknown>, rows: T[] | undefined, mode: AppMode): T[] {
   if (answer.status !== 'success' || !Array.isArray(rows)) throw new Error('no book')
-  // Sandbox answers carry mode "analyze", Live ones none. After a switch
-  // between the close and this read, the book says nothing about the close.
-  const sandbox = (answer as { mode?: string }).mode === 'analyze'
-  if (sandbox !== (mode === 'analyzer')) throw new Error('book of the other mode')
+  // After a switch between the close and this read, the book says nothing
+  // about the close.
+  bookOf(answer, mode)
   return rows
 }
 
@@ -153,7 +155,9 @@ function warnUnchecked(): void {
  * close is sent. Another program can switch the mode while the page is open,
  * so the server is asked, and the page's copy stands only without an answer.
  */
-export async function closeMode(): Promise<AppMode> {
+async function closeMode(meant?: BookMode): Promise<AppMode> {
+  // A close that names its mode is refused in the other one.
+  if (meant) return meant === 'live' ? 'live' : 'analyzer'
   const shown = useThemeStore.getState().appMode
   return (await readServerMode()) ?? shown
 }
@@ -241,39 +245,57 @@ export async function tellOversizedStops(
   )
 }
 
-/** Square off one position, then tell of the stops left on its symbol. */
+/**
+ * Square off one position, then tell of the stops left on its symbol. `meant`
+ * is the mode of the position on screen: in the other one nothing is closed.
+ */
 export async function closePositionAndTell(
-  position: Instrument & { product: string }
+  position: Instrument & { product: string },
+  meant?: BookMode
 ): Promise<ApiResponse<void>> {
-  const mode = closeMode()
+  const mode = closeMode(meant)
   const { symbol, exchange, product } = position
-  const answer = await tradingApi.closePosition(symbol, exchange, product)
+  const answer = await tradingApi.closePosition(symbol, exchange, product, meant)
   if (answer.status === 'success') void tellRestingStops(onInstrument(position), mode)
   return answer
+}
+
+/** The words of a Close All's error with the exchange behind each, if one is given: "SBIN (NSE)". */
+const WORDS = /([^\s:,()]*[^\s:,().])(?: \((\w+)\))?/g
+
+/** Whether the error of a Close All names the position on `symbol`. */
+function isNamed(error: string, { symbol, exchange }: Instrument): boolean {
+  return [...error.matchAll(WORDS)].some(
+    ([, word, on]) => word === symbol && (on === undefined || on === exchange)
+  )
 }
 
 /**
  * Square off every position, then tell once of the stops left on what was
  * open: `rows` is the position book as the page has it. A stop on any other
  * symbol was there without a position, so the close did not change what it
- * does. When only some could be closed, Live's error names each one still open
- * as "SYMBOL (EXCHANGE): reason", and their stops are left out; the sandbox
- * says so in its position book.
+ * does. When only some could be closed, Live's error names each one that may
+ * still be open, and their stops are left out. An error that names none, and
+ * no exchange that was not read, is of a close that sent nothing. The sandbox
+ * says so in its position book. `meant` as in `closePositionAndTell`.
  */
 export async function closeAllPositionsAndTell(
-  rows: readonly HeldPosition[]
+  rows: readonly HeldPosition[],
+  meant?: BookMode
 ): Promise<ApiResponse<void>> {
-  const mode = closeMode()
+  const mode = closeMode(meant)
   const open = rows.filter((p) => num(p.quantity) !== 0).map(onInstrument)
   const onClosed: OnClosed = (order) => open.some((isOn) => isOn(order))
   try {
-    const answer = await tradingApi.closeAllPositions()
+    const answer = await tradingApi.closeAllPositions(meant)
     if (answer.status === 'success') void tellRestingStops(onClosed, mode)
     return answer
   } catch (e) {
     const failed = (e as { response?: { data?: { message?: unknown } } }).response?.data?.message
-    if (typeof failed === 'string' && failed.includes('could not be squared off')) {
-      void tellRestingStops((o) => onClosed(o) && !failed.includes(` ${nameOf(o)}:`), mode)
+    if (typeof failed === 'string') {
+      const said = ['could not be squared off', 'did not return all positions']
+      const isInPart = rows.some((p) => isNamed(failed, p)) || said.some((s) => failed.includes(s))
+      if (isInPart) void tellRestingStops((o) => onClosed(o) && !isNamed(failed, o), mode)
     }
     throw e
   }

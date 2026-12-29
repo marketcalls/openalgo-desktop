@@ -4,8 +4,8 @@
 //!   stop-loss leg then the target leg, returned as one composite trigger id
 //!   `"<sl_rule_id>-<tg_rule_id>"`. A failed second leg rolls the first back.
 //! * A rule always fires a LIMIT child order, so a MARKET request becomes a
-//!   Market-Price-Protected LIMIT (SINGLE around LTP, OCO around each leg's
-//!   trigger).
+//!   Market-Price-Protected LIMIT around the trigger, each leg of an OCO
+//!   around its own.
 //! * `cancelRule` needs the token and exchange, so each rule is read back
 //!   through `ruleDetails` first.
 //! * The book asks only for statuses that can still fire.
@@ -63,8 +63,10 @@ pub fn decode_trigger_id(trigger_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// web `_apply_mpp_if_market`.
-pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: f64) -> Result<GttRequest> {
+/// web `_apply_mpp_if_market`: every limit goes around its own trigger, which
+/// is where the price is when Angel One sends the order (web openalgo#2975).
+/// The last price is not, and is not asked for.
+pub fn apply_mpp(req: &GttRequest, row: &SymToken) -> Result<GttRequest> {
     let mut r = req.clone();
     if r.pricetype != PriceType::Market {
         return Ok(r);
@@ -85,8 +87,9 @@ pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: f64) -> Result<Gt
             }
         }
         GttTriggerType::Single => {
-            if last_price > 0.0 {
-                r.price = protected_price(last_price, r.action, &it, tick)?;
+            let trigger = r.single_trigger();
+            if trigger > 0.0 {
+                r.price = protected_price(trigger, r.action, &it, tick)?;
             }
         }
     }
@@ -101,16 +104,7 @@ pub fn legs(req: &GttRequest) -> Vec<(&'static str, f64, f64)> {
             ("SL", req.triggerprice_sl, req.stoploss),
             ("TG", req.triggerprice_tg, req.target),
         ],
-        GttTriggerType::Single => {
-            let trigger = if req.trigger_price != 0.0 {
-                req.trigger_price
-            } else if req.triggerprice_sl > 0.0 {
-                req.triggerprice_sl
-            } else {
-                req.triggerprice_tg
-            };
-            vec![("SINGLE", trigger, req.price)]
-        }
+        GttTriggerType::Single => vec![("SINGLE", req.single_trigger(), req.price)],
     }
 }
 
@@ -287,29 +281,17 @@ async fn cancel_rule(
         .unwrap_or_else(|| id.to_string()))
 }
 
-/// web `_prepare_market`: LTP for a MARKET SINGLE, then MPP.
-async fn prepare(b: &AngelBroker, auth: &AuthToken, req: &GttRequest) -> Result<GttRequest> {
+/// web `_prepare_market`: a MARKET request as the protected LIMIT it is sent
+/// as; any other one as it came.
+fn prepared(b: &AngelBroker, req: &GttRequest) -> Result<GttRequest> {
     if req.pricetype != PriceType::Market {
         return Ok(req.clone());
     }
-    let row = b.lookup(&req.key)?;
-    let mut lp = req.last_price.unwrap_or(0.0);
-    if req.trigger_type == GttTriggerType::Single && lp <= 0.0 {
-        lp = super::data::get_quote(b, auth, &req.key)
-            .await
-            .map(|q| q.ltp)
-            .unwrap_or(0.0);
-        if lp <= 0.0 {
-            return Err(AppError::Broker(
-                "Could not fetch the last price from Angel One to place the GTT. Try again.".into(),
-            ));
-        }
-    }
-    apply_mpp(req, &row, lp)
+    apply_mpp(req, &b.lookup(&req.key)?)
 }
 
 pub async fn place_gtt(b: &AngelBroker, auth: &AuthToken, req: &GttRequest) -> Result<GttResponse> {
-    let req = prepare(b, auth, req).await?;
+    let req = prepared(b, req)?;
     let row = b.lookup(&req.key)?;
     let mut created: Vec<String> = Vec::new();
     for (label, body) in create_bodies(&req, &row) {
@@ -372,7 +354,7 @@ pub async fn modify_gtt(
             expected
         )));
     }
-    let req = prepare(b, auth, req).await?;
+    let req = prepared(b, req)?;
     let token = match b.resolver().token(&req.key.symbol, &req.key.exchange) {
         Some(t) if !t.is_empty() => t,
         _ => rule_details(b, auth, &ids[0]).await?.symboltoken,

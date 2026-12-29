@@ -23,6 +23,8 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import type { BookMode } from '@/types/trading'
+import { RunningStrategies } from '../RunningStrategies'
 import { type DockPosition, positionKey } from './blotter'
 import {
   ACTION_TOUCH,
@@ -43,8 +45,11 @@ import {
   toneClass,
 } from './cells'
 import { fmt2, signed, signedQty } from './format'
+import { useWithdrawOnSwitch } from './useWithdrawOnSwitch'
 
 interface Props {
+  /** Desktop: the mode of the positions, for the strategies that hold them. */
+  mode: BookMode
   positions: DockPosition[]
   activeSymbol?: string | null
   onPick(row: SearchRow): void
@@ -53,8 +58,16 @@ interface Props {
   isLoading?: boolean
 }
 
-export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoading }: Props) {
+export function PositionsTable({
+  mode,
+  positions,
+  activeSymbol,
+  onPick,
+  onClose,
+  isLoading,
+}: Props) {
   const [pending, setPending] = useState<DockPosition | null>(null)
+  useWithdrawOnSwitch(pending !== null, () => setPending(null))
 
   return (
     <>
@@ -158,6 +171,7 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
               Only this position is squared off.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {pending && <RunningStrategies mode={mode} closing={pending} />}
           <AlertDialogFooter>
             <AlertDialogCancel>Keep</AlertDialogCancel>
             <AlertDialogAction

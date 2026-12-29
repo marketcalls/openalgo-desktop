@@ -10,6 +10,7 @@ use crate::lost_answer::serve_or_drop;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::compositedge;
 use openalgo_desktop_lib::brokers::families::xts::XtsBroker;
+use openalgo_desktop_lib::scalping::monitor::ChildState;
 use openalgo_desktop_lib::scalping::unconfirmed;
 use std::collections::VecDeque;
 
@@ -19,7 +20,11 @@ struct Member {
     /// Whether the answer to each of the next orders is lost.
     loses: Mutex<VecDeque<bool>>,
     book: Mutex<Vec<Value>>,
+    /// The net position in `OPTION`.
+    net: Mutex<i64>,
 }
+
+const OPTION: &str = "NIFTY06OCT2622000CE";
 
 impl Member {
     /// Takes the order with this body; answers its number.
@@ -30,6 +35,11 @@ impl Member {
         } else {
             json!("")
         };
+        if sent["exchangeSegment"] == "NSEFO" {
+            let quantity = sent["orderQuantity"].as_i64().unwrap();
+            let sells = sent["orderSide"] == "SELL";
+            *self.net.lock() += if sells { -quantity } else { quantity };
+        }
         let ist = chrono::Utc::now().with_timezone(&chrono_tz::Asia::Kolkata);
         let now = ist.format("%d-%m-%Y %H:%M:%S").to_string();
         let mut book = self.book.lock();
@@ -65,7 +75,9 @@ impl Member {
             return success(json!(*self.book.lock()));
         }
         if line.starts_with("GET /interactive/portfolio/positions") {
-            return success(json!({"positionList": []}));
+            let row = json!({"TradingSymbol": OPTION, "ExchangeSegment": "NSEFO",
+                "ProductType": "NRML", "Quantity": self.net.lock().to_string()});
+            return success(json!({"positionList": [row]}));
         }
         Some((404, json!({"type": "error"}).to_string()))
     }
@@ -84,6 +96,7 @@ async fn app_at(shows_tags: bool, semi_auto: bool) -> (T, Arc<Member>) {
         shows_tags,
         loses: Mutex::default(),
         book: Mutex::default(),
+        net: Mutex::default(),
     });
     let fake = member.clone();
     let base = serve_or_drop(move |line, body| fake.answer(line, body)).await;
@@ -104,31 +117,38 @@ impl T {
         self.h.ctx.reconciler.pass().await;
     }
 
-    /// Exit 60 lots from the scalping page: above the freeze quantity, so
-    /// they go out in chunks. The answer to the second chunk is lost.
+    /// Exit a position of 60 lots from the scalping page: above the freeze
+    /// quantity, so they go out in chunks. The answer to the second chunk is
+    /// lost.
     async fn lose_an_exit_chunk(&self, member: &Member) {
+        *member.net.lock() = 65 * 60;
         *member.loses.lock() = [false, true].into();
         let before = member.quantities().len();
         let (s, v) = self.exit_60_lots().await;
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{v}");
-        assert_eq!(v["message"], unconfirmed::NOT_CONFIRMED);
+        let said = v["message"].as_str().unwrap();
+        assert!(said.starts_with(unconfirmed::NOT_CONFIRMED), "{said}");
         let sent = member.quantities()[before..].to_vec();
         assert_eq!(sent.len(), 2, "nothing after the lost chunk: {sent:?}");
-        let waiting = unconfirmed::pending(&self.h.ctx.sqlite, "live").unwrap();
-        assert_eq!(waiting.len(), 1);
-        assert_eq!(waiting[0].quantity, sent[1]);
+        assert_eq!(self.waiting(), [sent[1]]);
     }
 
     async fn exit_60_lots(&self) -> (StatusCode, Value) {
-        let exit = json!({"symbol": "NIFTY06OCT2622000CE", "exchange": "NFO", "action": "SELL",
+        let exit = json!({"symbol": OPTION, "exchange": "NFO", "action": "SELL",
                           "product": "NRML", "quantity": 65 * 60});
         self.call(Method::POST, "/scalping/api/close_leg", Some(exit))
             .await
     }
 
-    fn assert_the_page_waits_for_nothing(&self) {
-        let waiting = unconfirmed::pending(&self.h.ctx.sqlite, "live").unwrap();
-        assert!(waiting.is_empty(), "{waiting:?}");
+    /// The quantities of the exit orders without a definite answer.
+    fn waiting(&self) -> Vec<i64> {
+        let monitor = &self.h.ctx.scalping.monitor;
+        let record = monitor.exit_attempt("live", OPTION, "NFO", "NRML");
+        let orders = record.map(|r| r.children).unwrap_or_default();
+        let lost = orders
+            .into_iter()
+            .filter(|c| c.state == ChildState::Unconfirmed);
+        lost.map(|c| c.qty).collect()
     }
 }
 
@@ -143,9 +163,10 @@ async fn a_lost_chunk_of_a_split_exit_is_found() {
         assert_eq!(t.exit_60_lots().await.0, StatusCode::CONFLICT);
         assert_eq!(member.quantities().len(), 2, "nothing more was sent");
         t.read_the_book().await;
-        t.assert_the_page_waits_for_nothing();
+        assert!(t.waiting().is_empty());
         let (s, v) = t.exit_60_lots().await;
         assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(member.quantities().iter().sum::<i64>(), 65 * 60);
     }
 }
 
@@ -158,7 +179,7 @@ async fn a_second_lost_chunk_within_the_minute_is_found_too() {
     for _ in 0..2 {
         t.lose_an_exit_chunk(&member).await;
         t.read_the_book().await;
-        t.assert_the_page_waits_for_nothing();
+        assert!(t.waiting().is_empty());
     }
     assert_eq!(member.quantities().len(), 4);
 }

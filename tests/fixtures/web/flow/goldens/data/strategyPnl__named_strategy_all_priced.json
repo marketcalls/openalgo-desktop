@@ -1,6 +1,6 @@
 {
  "format": 1,
- "web_commit": "96e5927e5",
+ "web_commit": "7ac002ca3",
  "kind": "node",
  "family": "data",
  "type": "strategyPnl",
@@ -139,6 +139,7 @@
   ],
   "outputs": {
    "status": "success",
+   "mode": "live",
    "strategy": "other",
    "realized": 1.0,
    "today_realized": 1.0,
@@ -159,12 +160,14 @@
      "unrealized": 811.5
     }
    ],
-   "today_total": 812.5
+   "today_total": 812.5,
+   "undecided_legs": 0
   },
   "outputs_by": "node",
   "vars_out": {
    "pnl": {
     "status": "success",
+    "mode": "live",
     "strategy": "other",
     "realized": 1.0,
     "today_realized": 1.0,
@@ -185,14 +188,15 @@
       "unrealized": 811.5
      }
     ],
-    "today_total": 812.5
+    "today_total": 812.5,
+    "undecided_legs": 0
    }
   },
   "conditions_out": {},
   "logs": [
    [
     "info",
-    "Strategy P&L [other]: realized=1.0 unrealized=811.5 total=812.5 openQty=1.0"
+    "Strategy P&L [other, Live]: realized=1.0 unrealized=811.5 total=812.5 openQty=1.0"
    ],
    [
     "info",

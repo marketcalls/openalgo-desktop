@@ -1,4 +1,4 @@
-//! Chart sync routes (web `blueprints/chart_sync.py`): /trading saves its
+//! Chart sync routes (web `blueprints/chart_sync.py`): /charts saves its
 //! chart setup, and the browser or a signed-in device reads it back.
 //!
 //! `PUT /chart-sync/api/state` is the page's save and `GET

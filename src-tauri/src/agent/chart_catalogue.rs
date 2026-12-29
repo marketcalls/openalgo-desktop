@@ -1,4 +1,4 @@
-//! The indicators the `/trading` chart can draw (the web's
+//! The indicators the `/charts` chart can draw (the web's
 //! `services/agent/tools/chart.py` `_chart_indicator_catalogue`).
 //!
 //! The chart draws with `openalgo-charts`, a JavaScript library; the

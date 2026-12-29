@@ -1,5 +1,5 @@
 //! The chart toolkit (the web's `services/agent/tools/chart.py`): read the
-//! chart the trader has open on `/trading`, analyse it, and draw on it.
+//! chart the trader has open on `/charts`, analyse it, and draw on it.
 //!
 //! What makes the panel different from the chat page is the context: the
 //! panel reports its symbol, exchange, interval, viewport, indicators and

@@ -6,14 +6,23 @@
 //!
 //! One book per Agent session (the web's
 //! `get_guard(session_id or conversation_id or "default")`), so the cap
-//! and the duplicate window span a whole conversation, not one message.
+//! spans a whole conversation, not one message. The duplicate window spans
+//! the trader's other conversations as well, and is counted from an order's
+//! outcome to the next one's approval, so what a check waits for in between
+//! does not use it up.
 
+use super::counters::{self, Reach};
+use super::risk::book::{Book, Moment, LONGEST_WAIT_SECONDS};
 use super::risk::{self, Gate, Verdict};
-use super::{counters, kill_switch, limits};
+use super::{kill_switch, limits};
 use crate::error::Result;
 use crate::state::AppState;
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::sync::Arc;
+
+// A turn that ran longer than an order is remembered could send it twice.
+const _: () = assert!(LONGEST_WAIT_SECONDS > crate::agent::run::MAX_TURN.as_secs());
 
 /// The book a run's checks share.
 pub fn session_key(session_id: &str, conversation_id: Option<i64>) -> String {
@@ -45,23 +54,35 @@ fn log_warnings(verdict: &Verdict) {
     }
 }
 
-/// Check one order and, when it passes, claim it for the session.
+/// Check one order the trader approved at `approved` and, when it passes,
+/// claim it for the session.
 pub async fn check_order(
     app: &Arc<AppState>,
     session: &str,
     args: Map<String, Value>,
     analyzer_mode: Option<bool>,
+    approved: DateTime<Utc>,
 ) -> Result<Verdict> {
     let session = session.to_string();
     let verdict = app
         .blocking(move |ctx| {
             let (limits, gate) = gate(ctx, analyzer_mode);
-            let now = ctx.now();
             let token = uuid::Uuid::new_v4().simple().to_string();
             let conn = ctx.sqlite.conn()?;
-            counters::with_book(&conn, &session, now, |book| {
-                risk::check_order(&limits, &gate, book, &args, now, Some(&token))
-            })
+            let reach = Reach {
+                approved,
+                window: limits.duplicate_order_window_seconds,
+            };
+            counters::with_other_chats(
+                &conn,
+                &session,
+                || ctx.now(),
+                Some(reach),
+                |book, now| {
+                    let at = Moment { approved, now };
+                    risk::check_order(&limits, &gate, book, &args, at, Some(&token))
+                },
+            )
         })
         .await?;
     log_warnings(&verdict);
@@ -107,19 +128,31 @@ pub async fn check_modify(
 
 /// Give back the claim of an order that was never sent.
 pub async fn release(app: &Arc<AppState>, session: &str, verdict: &Verdict) -> Result<bool> {
-    settle(app, session, verdict, risk::release).await
+    on_claim(app, session, verdict, |book, verdict, _| {
+        risk::release(book, verdict)
+    })
+    .await
 }
 
-/// The claimed order was dispatched.
-pub async fn commit(app: &Arc<AppState>, session: &str, verdict: &Verdict) -> Result<bool> {
-    settle(app, session, verdict, risk::commit).await
-}
-
-async fn settle(
+/// The claimed order went out: it was placed, or (`answered` false) no
+/// answer came, so it may have been.
+pub async fn settle(
     app: &Arc<AppState>,
     session: &str,
     verdict: &Verdict,
-    step: fn(&mut risk::book::Book, &Verdict) -> bool,
+    answered: bool,
+) -> Result<bool> {
+    on_claim(app, session, verdict, move |book, verdict, now| {
+        risk::settle(book, verdict, now, answered)
+    })
+    .await
+}
+
+async fn on_claim(
+    app: &Arc<AppState>,
+    session: &str,
+    verdict: &Verdict,
+    step: impl FnOnce(&mut Book, &Verdict, DateTime<Utc>) -> bool + Send + 'static,
 ) -> Result<bool> {
     if verdict.claim_token().is_none() {
         return Ok(false);
@@ -127,7 +160,12 @@ async fn settle(
     let (session, verdict) = (session.to_string(), verdict.clone());
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
-        counters::with_book(&conn, &session, ctx.now(), |book| step(book, &verdict))
+        counters::with_book(
+            &conn,
+            &session,
+            || ctx.now(),
+            |book, now| step(book, &verdict, now),
+        )
     })
     .await
 }

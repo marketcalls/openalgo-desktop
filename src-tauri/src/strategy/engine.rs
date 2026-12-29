@@ -11,7 +11,8 @@
 //! ```
 //!
 //! Each stage lives in its own child module: `start`, `fills`, `exits`,
-//! `stop`, `kill_switch` and `ticks`.
+//! `stop` (its answers to a refused close in `close_answer`), `kill_switch`
+//! and `ticks`.
 //!
 //! Load-bearing orderings, kept from the web:
 //!
@@ -39,7 +40,9 @@ use super::StrategyModule;
 use crate::risk::BreachReason;
 use serde_json::{json, Value};
 
+mod close_answer;
 mod exits;
+pub(crate) use exits::{beside_refused_entry, left_open, open_again};
 mod fills;
 pub(crate) use fills::FillOutcome;
 mod kill_switch;
@@ -79,6 +82,9 @@ pub struct StopOutcome {
     /// (SM-04): an error to answer as such, never "not active" or "not
     /// found".
     pub read_failed: bool,
+    /// What the app's own page says instead of `error`, whose words
+    /// `/api/v1` keeps as the web's.
+    pub page_error: Option<String>,
 }
 
 /// What a trader reads when a stop or a close could not read its own run.
@@ -145,6 +151,7 @@ pub struct FillOpts {
     pub filled_qty: Option<i64>,
     pub order_row_id: Option<i64>,
     pub position_ref: Option<String>,
+    /// All its order has filled so far (an entry's; never what is held).
     pub cumulative_filled_qty: Option<i64>,
     pub order_terminal: bool,
     pub allow_prior_order_correction: bool,
@@ -163,11 +170,36 @@ impl Default for FillOpts {
     }
 }
 
+/// What a Close of a leg that an exit already holds answers on the page.
+const EXIT_UNDER_WAY: &str =
+    "An exit for this leg is already under way. Nothing was sent for this one.";
+/// Its end for a Live run: the exit may have ended at the broker, which
+/// cannot always be told from here.
+const EXIT_NOT_FILLING: &str = " If it does not fill, check the order at your broker: if it has ended and the position is still open, close the position yourself.";
+
 const UNFILLED_EXIT: &str = "The entry for this leg has been accepted but not filled, so there is no confirmed quantity to exit. Retry once it fills.";
 /// Status of an order row whose placement had no definite answer (LOG-08).
 pub const UNCONFIRMED: &str = "unconfirmed";
 /// The witness event of an unconfirmed placement (carries the client tag).
 pub const ORDER_UNCONFIRMED: &str = "order_unconfirmed";
+/// What an exit without a definite answer means for its position: its claim
+/// stops every other exit until it is settled.
+const NO_STOP_MEANWHILE: &str =
+    "Until that is settled, no stop-loss, target or square-off is sent for this position.";
+/// The same for an entry: its fill cannot be told from here, so nothing
+/// watches the position it may have opened.
+const NOT_WATCHED_MEANWHILE: &str =
+    "If it was filled, no stop-loss, target or square-off is sent for it until that is settled.";
+
+/// What an order of this kind without a definite answer means for its
+/// position, as a sentence.
+pub(crate) fn meanwhile(kind: &str) -> &'static str {
+    match kind {
+        "entry" => NOT_WATCHED_MEANWHILE,
+        _ => NO_STOP_MEANWHILE,
+    }
+}
+
 const STATE_UNAVAILABLE: &str = "The run remains open because its live state is unavailable";
 
 /// Which order kind a risk breach records.

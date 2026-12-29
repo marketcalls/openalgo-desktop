@@ -11,11 +11,14 @@
 //! it). Otherwise a live order takes the `/api/v1/placeorder` path exactly as
 //! an API client's does, Semi-Auto order mode included.
 
+use crate::brokers::types::Proof;
+use crate::db::sqlite::market_calendar::CRYPTO_EXCHANGES;
 use crate::events::{Event, Mode};
 use crate::services::core::{meta, safe_request, Reply};
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_service::{place_order, sandbox_order, Route};
 use crate::state::AppState;
+use crate::strategy::book as strategy_book;
 use crate::strategy::dispatch::{
     AppGateway, Book, BookOrder, DispatchResult, OrderGateway, OrderStatusResult, RunMode,
     NO_BROKER_SESSION,
@@ -76,8 +79,8 @@ pub trait RunnerServices: Send + Sync {
     /// One account book from the run's side, in the service's own envelope.
     async fn book(&self, mode: RunMode, book: Book) -> Result<Value, Value>;
     /// The whole order book of the run's side, one read, as the order
-    /// reconciler reads it.
-    async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String>;
+    /// reconciler reads it, with the exchanges whose orders are not in it.
+    async fn order_book_read(&self, mode: RunMode) -> Result<Proof<BookOrder>, String>;
     /// The holdings on the run's side, in the `/api/v1/holdings` envelope
     /// (`data.holdings`). A Stop reads it for a delivery position, which
     /// settles into holdings the next day.
@@ -90,6 +93,11 @@ pub trait RunnerServices: Send + Sync {
     /// and the book names it once: a BTCUSDT run's coins are the BTCINR row.
     fn coin_markets(&self, symbol: &str, _exchange: &str) -> Vec<String> {
         vec![symbol.to_string()]
+    }
+    /// The product the position book of `mode` shows a holding under that was
+    /// bought as `product` (`OrderGateway::book_product`).
+    fn book_product(&self, _mode: RunMode, _exchange: &str, product: &str) -> String {
+        product.to_string()
     }
     /// Whether the exchange trades on this date (the market calendar).
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool;
@@ -105,11 +113,17 @@ pub trait RunnerServices: Send + Sync {
     fn alert(&self, message: String);
     /// That alert is over: no run is held back any more.
     fn alert_cleared(&self);
+    /// Tell the trader on the Health page that the order `orderid` may work
+    /// on behind a refused cancel or change.
+    fn change_refused(&self, orderid: &str, message: String);
     /// Tell the trader on the Health page that a deployment's scheduled
     /// start did not happen, and why.
     fn start_missed(&self, run_id: &str, message: String);
     /// The deployment has started: its missed start is over.
     fn started(&self, run_id: &str);
+    /// Tell the strategy book whose this order is and what it has filled, as
+    /// a run just read it. Called on the blocking pool.
+    fn tell_book(&self, _order: &strategy_book::BookOrder, _filled: &strategy_book::BookFill) {}
     /// Ask the order reconciler to read the order book now (an uncertain
     /// placement was just recorded).
     fn request_reconcile(&self) {}
@@ -264,8 +278,8 @@ impl RunnerServices for AppServices {
         self.gateway.book(mode, book).await
     }
 
-    async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String> {
-        self.gateway.order_book_rows(mode).await
+    async fn order_book_read(&self, mode: RunMode) -> Result<Proof<BookOrder>, String> {
+        self.gateway.order_book_read(mode).await
     }
 
     async fn holdings(&self, mode: RunMode) -> Result<Value, Value> {
@@ -318,11 +332,19 @@ impl RunnerServices for AppServices {
         crate::trading::instrument::coin_markets(&master, symbol, exchange)
     }
 
+    fn book_product(&self, mode: RunMode, exchange: &str, product: &str) -> String {
+        self.gateway.book_product(mode, exchange, product)
+    }
+
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool {
         let Some(ctx) = self.ctx.upgrade() else {
             return false;
         };
         let cal_ex = crate::trading::instrument::calendar_exchange(exchange);
+        // The timings of a day NSE is closed leave CRYPTO out, as the web's do.
+        if CRYPTO_EXCHANGES.contains(&cal_ex) {
+            return true;
+        }
         match crate::services::market_calendar_service::timings_for(&ctx, date) {
             Ok(list) => list.iter().any(|w| w.exchange == cal_ex),
             Err(e) => {
@@ -363,6 +385,12 @@ impl RunnerServices for AppServices {
         }
     }
 
+    fn change_refused(&self, orderid: &str, message: String) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::services::health_service::refused_change_alert(&ctx, orderid, message);
+        }
+    }
+
     fn start_missed(&self, run_id: &str, message: String) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::services::health_service::openscript_start_missed(&ctx, run_id, message);
@@ -372,6 +400,16 @@ impl RunnerServices for AppServices {
     fn started(&self, run_id: &str) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::services::health_service::openscript_started(&ctx, run_id);
+        }
+    }
+
+    fn tell_book(&self, order: &strategy_book::BookOrder, filled: &strategy_book::BookFill) {
+        let Some(ctx) = self.ctx.upgrade() else {
+            return;
+        };
+        if let Err(e) = ctx.strategy.book.catch_up(order, filled) {
+            let id = order.orderid;
+            tracing::error!("Strategy book: OpenScript order {id} could not be booked: {e}");
         }
     }
 

@@ -2,7 +2,7 @@
   "generated_by": "scripts/feed_corpus/web_expected.py",
   "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "fyers",
-  "inputs_sha256": "3bea5d8a1693d6050ef9eb7064c85dc8fcbcb966c59e937d0a25552fae3165fb",
+  "inputs_sha256": "8095fc98524b0e277979915ebb83aea51025623738370e680e77e5f7a8ffd878",
   "instruments": [
     {
       "symbol": "SBIN",

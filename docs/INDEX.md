@@ -36,9 +36,9 @@ says so.
 | Contract lot sizes | [prompt/LotSize.md](prompt/LotSize.md) |
 | WebSocket subscription and message format | [prompt/websockets-format.md](prompt/websockets-format.md) · [prompt/websockets-verbose-control.md](prompt/websockets-verbose-control.md) · [api/websocket-streaming/](api/websocket-streaming/) |
 | Strategy module and risk engine (multi-leg options, signal mode, RMS) | [prompt/strategy_rms_documentation.md](prompt/strategy_rms_documentation.md) · [api/strategy-services/](api/strategy-services/) |
-| The charting terminal at `/trading`, its order dock and its shortcuts | [userguide/32-charting-terminal](userguide/32-charting-terminal/README.md) |
-| Writing your own chart indicators for `/trading` | [custom-indicators.md](custom-indicators.md) |
-| Writing studies and strategies in OpenScript for `/trading` | [openscript.md](openscript.md) |
+| The charting terminal at `/charts`, its order dock and its shortcuts | [userguide/32-charting-terminal](userguide/32-charting-terminal/README.md) |
+| Writing your own chart indicators for `/charts` | [custom-indicators.md](custom-indicators.md) |
+| Writing studies and strategies in OpenScript for `/charts` | [openscript.md](openscript.md) |
 | Connecting Claude Desktop or Claude Code (MCP), tokens and Remote MCP | [user/mcp.md](user/mcp.md) |
 | Every MCP tool, its inputs and what it returns | [mcp-tool-reference.md](mcp-tool-reference.md) |
 | Something does not work: ports, broker sign-in, master contract, tunnels, a forgotten password | [user/troubleshooting.md](user/troubleshooting.md) |
@@ -100,7 +100,7 @@ instance per trader. On a Raspberry Pi, use
 | Settings that lived in the web's `.env` | [user/moving-from-openalgo-web.md](user/moving-from-openalgo-web.md#settings-that-used-to-be-in-env) |
 | Broker integration (40 brokers, built by sign-in family) | [broker-integration-guide.md](broker-integration-guide.md) |
 | Release notes and changelog | [releases/README.md](releases/README.md) · [CHANGELOG.md](../CHANGELOG.md) |
-| What the next releases will carry (1.0.15, 1.0.16) | [roadmap.md](roadmap.md) |
+| What the next releases will carry (1.0.16 onward) | [roadmap.md](roadmap.md) |
 
 ---
 
@@ -110,12 +110,12 @@ instance per trader. On a Raspberry Pi, use
 | --- | --- |
 | Scalping terminal (`/scalping`), its stops and its protection rules | [scalping.md](scalping.md) |
 | The Health page (`/health`), unconfirmed orders, alerts, Run checks on the Diagnostics page, feed freshness and skips, database growth | [health-monitoring.md](health-monitoring.md) |
-| Custom chart indicators in `/trading` | [custom-indicators.md](custom-indicators.md) |
-| OpenScript in `/trading`: backtests and live runs | [openscript.md](openscript.md) |
+| Custom chart indicators in `/charts` | [custom-indicators.md](custom-indicators.md) |
+| OpenScript in `/charts`: backtests and live runs | [openscript.md](openscript.md) |
 | Sandbox mode (analyzer mode) | [user/sandbox.md](user/sandbox.md) |
 | MCP server for AI clients (stdio through `openalgo-desktop mcp`, and HTTP at `/mcp`) | [user/mcp.md](user/mcp.md) · [mcp-tool-reference.md](mcp-tool-reference.md) |
 | Flow (`/flow`): the visual workflow builder, its webhooks and triggers, import and export with OpenAlgo web | [User guide chapter 21](userguide/21-flow-visual-builder/README.md) · [the workflow JSON format](prompt/flow-import-format.md) |
-| The Agent: `/agent`, Agent Config under Admin, and the Assistant panel in `/trading` | [The Chart Assistant](userguide/32-charting-terminal/README.md#the-chart-assistant) · [what 1.0.4 brings](../CHANGELOG.md#104) |
+| The Agent: `/agent`, Agent Config under Admin, and the Assistant panel in `/charts` | [The Chart Assistant](userguide/32-charting-terminal/README.md#the-chart-assistant) · [what 1.0.4 brings](../CHANGELOG.md#104) |
 | Telegram and WhatsApp (native in the desktop, no Python) | [api/telegram-services/](api/telegram-services/) · [api/whatsapp-services/](api/whatsapp-services/) · [port/messaging-manual-test.md](port/messaging-manual-test.md) |
 | The market data feed: how broker ticks reach the app, your scripts and the sandbox | [websocket-architecture.md](websocket-architecture.md) |
 | OpenAlgo Mobile: what the desktop must build (device sign-in, `product` in app-info) before the phone app can sign in to it | [mobile.md](mobile.md) |
@@ -146,11 +146,11 @@ desktop counterpart.
 | What a `market_data` frame carries per broker and mode, and what a client holding several modes receives | [port/market-data-frames.md](port/market-data-frames.md) |
 | The key vault in `openalgo.db`, lock and unlock, caches (KEY-01) | [port/no-keychain.md](port/no-keychain.md) |
 | Data-folder upgrades: backup, restore, downgrade refusal (REL-02) | [port/data-upgrades.md](port/data-upgrades.md) |
-| Chart sync: the chart setup `/trading` saves and reads back, and where the desktop differs from the web | [port/chart-sync.md](port/chart-sync.md) |
+| Chart sync: the chart setup `/charts` saves and reads back, and where the desktop differs from the web | [port/chart-sync.md](port/chart-sync.md) |
 | Golden fixtures recorded from OpenAlgo web, and the web defects not reproduced | `tests/fixtures/web/INDEX.md` |
 | Security residuals: what is reduced but not closed | [security/known-residuals.md](security/known-residuals.md) |
 | Audits: the baseline audit of 2026-10-03, performance, soak and fault drills | [audit/2026-10-03/README.md](audit/2026-10-03/README.md) · [audit/perf.md](audit/perf.md) · [audit/soak.md](audit/soak.md) · [audit/fault-drill.md](audit/fault-drill.md) |
-| Scanner triage: every open CodeQL alert's disposition, the accepted Rust and Trivy advisories with their dates, the npm full report | [audit/2026-10-22/scanner-triage.md](audit/2026-10-22/scanner-triage.md) |
+| Scanner triage: every open CodeQL alert's disposition, the accepted Rust and Trivy advisories with their dates, the npm full report | [audit/2026-10-22/scanner-triage.md](audit/2026-10-22/scanner-triage.md) · [audit/2026-12-29/scanner-triage.md](audit/2026-12-29/scanner-triage.md) |
 | CI, the release gate and repository rules | [release/branch-protection.md](release/branch-protection.md) |
 | Release checklists: platforms and brokers | [release/platform-qualification.md](release/platform-qualification.md) · [release/broker-certification.md](release/broker-certification.md) |
 | How a release reaches installed copies (the updater and its signing key) | [release/updates.md](release/updates.md) |

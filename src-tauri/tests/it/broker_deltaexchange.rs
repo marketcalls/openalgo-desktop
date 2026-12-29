@@ -7,6 +7,7 @@
 //! Payloads are the recorded shapes in `tests/fixtures/brokers/deltaexchange/`
 //! (no account data).
 
+use crate::broker_support::held::marks_a_lost_buy;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
@@ -409,6 +410,47 @@ async fn fractional_spot_sizes_reach_delta_exactly() {
     assert_eq!(m.all().len(), before);
 }
 
+/// An error that may belong to a placed order leaves it unconfirmed; a
+/// stated reason is a refusal (scalping review A:A1).
+#[tokio::test]
+async fn an_error_that_only_says_something_broke_is_never_a_refusal() {
+    use openalgo_desktop_lib::brokers::common::outcome::{classify, placing};
+    for (status, error, unknown) in [
+        (
+            400,
+            json!({"code": "server_error", "message": "Something went wrong"}),
+            true,
+        ),
+        (
+            200,
+            json!({"code": "", "message": "Order status not known"}),
+            true,
+        ),
+        (408, json!({"code": "insufficient_margin"}), true),
+        (400, json!({"code": "insufficient_margin"}), false),
+        (
+            400,
+            json!({"code": "out_of_bankruptcy", "message": "Price is out of the band"}),
+            false,
+        ),
+        (
+            400,
+            json!({"code": "too_many_requests", "message": "Too many requests"}),
+            false,
+        ),
+    ] {
+        let m = Mock::default();
+        let body = json!({"success": false, "error": error});
+        m.on("POST", "/v2/orders", status, body.to_string());
+        let s = serve(&m).await;
+        let b = broker(&s);
+        let o = resolved(b.symbols().unwrap(), "BTCUSDFUT", "SELL", "MARKET", 0.0);
+        let done = classify(&placing(b.place_order(&auth(), &o)).await);
+        assert_eq!(done.is_uncertain(), unknown, "{status} {body}: {done:?}");
+        assert_eq!(m.calls("POST", "/v2/orders").len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn order_errors_carry_deltas_reason() {
     let m = Mock::default();
@@ -632,6 +674,103 @@ async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
     assert_eq!(ids, ["27:1", "27:2"]);
 }
 
+/// The books show the first page of what Delta has. While that does not reach
+/// back to the start of the day it may leave today's orders and trades out, and
+/// then it does not say that an order was not placed.
+#[tokio::test]
+async fn a_first_page_that_leaves_today_out_does_not_say_not_placed() {
+    let row = |at: &str| {
+        json!({"id": 1, "order_id": "1", "product_id": 27, "product_symbol": "BTCUSD",
+            "side": "buy", "order_type": "limit_order", "state": "closed", "size": 1,
+            "unfilled_size": 0, "price": "1", "created_at": at, "updated_at": at})
+    };
+    let page = |after: Value, rows: Value| {
+        json!({"success": true, "meta": {"after": after}, "result": rows}).to_string()
+    };
+    let (today, before) = (row("2026-10-03T05:00:00Z"), row("2026-10-01T05:00:00Z"));
+    let whole = page(Value::Null, json!([today]));
+    let cut = page(json!("next"), json!([today]));
+    let reaches_back = page(json!("next"), json!([today, before]));
+    let no_time = page(json!("next"), json!([today, row("soon")]));
+    const UNREAD: Option<&str> = Some("could not read the broker's");
+    let cases = [
+        ("all of it", &whole, &whole, &whole, None),
+        ("more open orders", &cut, &whole, &whole, UNREAD),
+        ("more of today's orders", &whole, &cut, &whole, UNREAD),
+        ("more of today's trades", &whole, &whole, &cut, UNREAD),
+        (
+            "more orders, one without a time",
+            &whole,
+            &no_time,
+            &whole,
+            UNREAD,
+        ),
+        (
+            "more of earlier days",
+            &whole,
+            &reaches_back,
+            &reaches_back,
+            None,
+        ),
+    ];
+    for (case, open, ended, fills, refused) in cases {
+        let m = Mock::default();
+        m.on("GET", "/v2/orders", 200, open.clone());
+        m.on("GET", "/v2/orders/history", 200, ended.clone());
+        m.on("GET", "/v2/fills", 200, fills.clone());
+        let s = serve(&m).await;
+        let app = app::App::new(&s).await;
+        let marked = marks_a_lost_buy(&app.ctx, "BTCINR").await;
+        match refused {
+            None => assert_eq!(marked, Ok(()), "{case}"),
+            Some(words) => {
+                let why = marked.expect_err(case);
+                assert!(why.contains(words), "{case}: {why}");
+            }
+        }
+        app.ctx.shutdown().await;
+    }
+}
+
+/// The pages show what is of today in IST, as on the web. As proof the books go
+/// back 24 hours: an order that filled just before midnight is not missing just
+/// after it. A row whose time cannot be read may be the order too.
+#[tokio::test]
+async fn as_proof_the_books_go_back_a_day() {
+    // From 11:30 IST on the 3rd: today, yesterday evening, 25 hours ago.
+    let times = [
+        "2026-10-03T05:00:00Z",
+        "2026-10-02T18:29:50Z",
+        "2026-10-02T05:00:00Z",
+        "soon",
+    ];
+    let rows = times.iter().enumerate().map(|(n, at)| {
+        json!({"id": n, "order_id": n, "product_id": 27, "product_symbol": "BTCUSD",
+            "side": "buy", "order_type": "limit_order", "state": "closed", "size": 1,
+            "unfilled_size": 0, "price": "1", "created_at": at, "updated_at": at})
+    });
+    let rows = json!({"success": true, "result": rows.collect::<Vec<_>>()}).to_string();
+    let m = Mock::default();
+    let none = json!({"success": true, "result": []}).to_string();
+    m.on("GET", "/v2/orders", 200, none);
+    m.on("GET", "/v2/orders/history", 200, rows.clone());
+    m.on("GET", "/v2/fills", 200, rows);
+    let s = serve(&m).await;
+    let (b, auth) = (broker(&s), auth());
+    let shown = b.get_order_book(&auth).await.unwrap();
+    let shown: Vec<_> = shown.into_iter().map(|o| o.order_id).collect();
+    assert_eq!(shown, ["27:0"]);
+    let traded = b.get_trade_book(&auth).await.unwrap();
+    let traded: Vec<_> = traded.into_iter().map(|t| t.order_id).collect();
+    assert_eq!(traded, ["27:0"]);
+    let proof = b.orders_as_proof(&auth).await.unwrap().rows;
+    let proof: Vec<_> = proof.into_iter().map(|o| o.order.order_id).collect();
+    assert_eq!(proof, ["27:0", "27:1", "27:3"]);
+    let proof = b.trades_as_proof(&auth).await.unwrap().rows;
+    let proof: Vec<_> = proof.into_iter().map(|t| t.order_id).collect();
+    assert_eq!(proof, ["27:0", "27:1", "27:3"]);
+}
+
 #[tokio::test]
 async fn order_and_trade_books_show_today_in_ist_with_openalgo_symbols() {
     let m = books_mock();
@@ -777,6 +916,112 @@ async fn strict_position_read_fails_a_smart_order_instead_of_reading_flat() {
         .get_open_position(&auth(), "BTCUSDFUT", Exchange::Crypto, Product::Nrml)
         .await
         .is_err());
+}
+
+/// The spot balances could not be read: close all closes the contracts it
+/// read and says the rest was not, instead of a complete square-off, and
+/// the book's reader is told. The position page shows the half it has, as
+/// the web's does.
+#[tokio::test]
+async fn unread_spot_balances_are_told_apart_from_none() {
+    let m = Mock::default();
+    let none = r#"{"success":true,"result":[]}"#;
+    m.on("GET", "/v2/positions/margined", 200, none);
+    m.on("GET", "/v2/wallet/balances", 500, "oops");
+    let s = serve(&m).await;
+    let b = broker(&s);
+    let (rows, unread) = b.get_positions_and_unread(&auth()).await.unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(unread.first(), Some(&"CRYPTO"));
+    let r = b.close_all_positions(&auth()).await.unwrap();
+    assert!(r.placed.is_empty() && r.uncertain.is_empty());
+    assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+    assert!(r.failed[0].contains("spot balances"), "{:?}", r.failed);
+}
+
+/// Close on the Positions page sells or buys back the exact size Delta has,
+/// a fractional spot balance included.
+#[tokio::test]
+async fn close_on_the_positions_page_sends_the_exact_size() {
+    use openalgo_desktop_lib::services::order_service::NO_OPEN_POSITION;
+    use openalgo_desktop_lib::services::ui_order_service::close_position;
+    let m = books_mock();
+    let placed = r#"{"success":true,"result":{"id":7300,"product_id":1600}}"#;
+    m.on("POST", "/v2/orders", 200, placed);
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    for (symbol, product) in [("BTCINR", "CNC"), ("ETHUSDFUT", "NRML")] {
+        let r = close_position(&app.ctx, symbol, "CRYPTO", product, None).await;
+        assert!(r.is_success(), "{symbol}: {}", r.body);
+    }
+    let r = close_position(&app.ctx, "BTC27NOV26FUT", "CRYPTO", "NRML", None).await;
+    assert_eq!((r.status, r.message()), (400, NO_OPEN_POSITION.into()));
+    let orders = m.calls("POST", "/v2/orders");
+    let orders: Vec<Value> = orders.iter().map(Seen::json).collect();
+    let sent: Vec<_> = orders.iter().map(|o| (&o["side"], &o["size"])).collect();
+    assert_eq!(
+        sent,
+        [(&json!("sell"), &json!(0.01)), (&json!("buy"), &json!(3))]
+    );
+    app.shutdown().await;
+}
+
+/// A scalping stop left from the broker used before does not change how
+/// Close All closes a Delta account: in exact sizes, the fraction of a coin
+/// included.
+#[tokio::test]
+async fn a_stop_from_another_broker_does_not_round_close_all() {
+    use openalgo_desktop_lib::scalping::store::SlUpsert;
+    use openalgo_desktop_lib::services::ui_order_service::close_all_positions;
+    let m = books_mock();
+    let placed = r#"{"success":true,"result":{"id":7300,"product_id":1600}}"#;
+    m.on("POST", "/v2/orders", 200, placed);
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    let stop = SlUpsert {
+        symbol: "NIFTY06OCT2622000CE".into(),
+        exchange: "NFO".into(),
+        product: "MIS".into(),
+        mode: "live".into(),
+        side: Some("BUY".into()),
+        entry_price: Some(100.0),
+        quantity: Some(65),
+        initial_sl: Some(95.0),
+        is_active: Some(true),
+        ..Default::default()
+    };
+    app.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    app.ctx.scalping.monitor.sync().await;
+    let r = close_all_positions(&app.ctx, None).await;
+    assert!(r.is_success(), "{}", r.body);
+    let orders = m.calls("POST", "/v2/orders");
+    let orders: Vec<Value> = orders.iter().map(Seen::json).collect();
+    let sizes: Vec<_> = orders.iter().map(|o| &o["size"]).collect();
+    assert_eq!(orders.len(), 4, "{sizes:?}");
+    assert!(sizes.contains(&&json!(0.01)), "{sizes:?}");
+    app.shutdown().await;
+}
+
+/// The wallet could not be read, so nobody knows whether the balance the
+/// trader closes is still there: Close says so and sends nothing, as on the
+/// web. It never says that there is no such position.
+#[tokio::test]
+async fn close_does_not_take_an_unread_wallet_for_an_empty_one() {
+    use openalgo_desktop_lib::services::ui_order_service::close_position;
+    let m = Mock::default();
+    let held = fixture("positions_margined.json");
+    m.on("GET", "/v2/positions/margined", 200, held);
+    m.on("GET", "/v2/wallet/balances", 500, "oops");
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    let r = close_position(&app.ctx, "BTCINR", "CRYPTO", "CNC", None).await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert_eq!(
+        r.message(),
+        "OpenAlgo could not read your open position from Delta Exchange, so no order was sent. Check your positions and try again."
+    );
+    assert!(m.calls("POST", "/v2/orders").is_empty());
+    app.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,47 +1669,6 @@ async fn api_books_report_exact_crypto_sizes_like_the_web() {
     let fut = orders.iter().find(|o| o["orderid"] == "27:7001").unwrap();
     assert!(fut["quantity"].is_i64(), "{}", fut);
     app.shutdown().await;
-}
-
-#[test]
-fn closing_a_fractional_crypto_position_sells_its_exact_size() {
-    use openalgo_desktop_lib::services::ui_order_service::crypto_close_decision;
-    use rust_decimal::Decimal;
-    use std::str::FromStr;
-    let pos = |sym: &str, product: &str, q: &str| ExactRow {
-        row: Position {
-            symbol: sym.into(),
-            exchange: "CRYPTO".into(),
-            product: product.into(),
-            quantity: 0,
-            average_price_basis: None,
-            overnight_quantity: 0,
-            average_price: 0.0,
-            ltp: 0.0,
-            pnl: 0.0,
-            realized_pnl: 0.0,
-            unrealized_pnl: 0.0,
-            buy_quantity: 0,
-            buy_value: 0.0,
-            sell_quantity: 0,
-            sell_value: 0.0,
-        },
-        quantity: Decimal::from_str(q).unwrap(),
-        filled: None,
-    };
-    let rows = [
-        pos("BTCINR", "CNC", "0.0105"),
-        pos("ETHUSDFUT", "NRML", "-3"),
-    ];
-    assert_eq!(
-        crypto_close_decision(&rows, "BTCINR", "CRYPTO", "CNC").unwrap(),
-        ("SELL".to_string(), json!("0.0105"))
-    );
-    assert_eq!(
-        crypto_close_decision(&rows, "ETHUSDFUT", "CRYPTO", "NRML").unwrap(),
-        ("BUY".to_string(), json!("3"))
-    );
-    assert!(crypto_close_decision(&rows, "BTCINR", "CRYPTO", "NRML").is_err());
 }
 
 #[tokio::test]

@@ -374,7 +374,7 @@ async fn switch_row1_a_live_strategy_run_refuses_the_switch_until_it_is_stopped(
         switch_to_angel(&a).await,
         &[
             "Zerodha still has 1 running Live strategy.",
-            "stop the strategies and protection",
+            "First stop the strategies, then switch.",
         ],
     );
     let out = a.ctx.strategy.stop_run(run, USER, "manual").await;
@@ -417,7 +417,7 @@ async fn switch_row1_live_scalping_protection_refuses_the_switch_until_it_is_rem
     refused(
         &a,
         switch_to_angel(&a).await,
-        &["Zerodha still has 1 position under scalping protection"],
+        &["Zerodha still has 1 position with a scalping stop or target"],
     );
     assert!(a
         .ctx
@@ -425,6 +425,40 @@ async fn switch_row1_live_scalping_protection_refuses_the_switch_until_it_is_rem
         .store
         .delete_sl(ATM_CE, "NFO", "NRML", Some("live"))
         .unwrap());
+    switched(&a, switch_to_angel(&a).await);
+}
+
+/// Row 1: a Live stop on a contract that has expired protects nothing and
+/// cannot be removed on the page, which no longer lists the contract: it
+/// does not hold the switch. One that expires today does.
+#[tokio::test]
+async fn switch_row1_a_stop_on_an_expired_contract_does_not_refuse_the_switch() {
+    use openalgo_desktop_lib::scalping::store::SlUpsert;
+    let a = app();
+    let stop = |symbol: &str| SlUpsert {
+        symbol: symbol.into(),
+        exchange: "NFO".into(),
+        product: "NRML".into(),
+        mode: "live".into(),
+        side: Some("BUY".into()),
+        entry_price: Some(100.0),
+        quantity: Some(65),
+        initial_sl: Some(5.0),
+        is_active: Some(true),
+        ..Default::default()
+    };
+    // The app's day is 7 October 2026.
+    let store = &a.ctx.scalping.store;
+    store.upsert_sl(&stop("NIFTY06OCT2624500CE")).unwrap();
+    store.upsert_sl(&stop("NIFTY07OCT2624500CE")).unwrap();
+    refused(
+        &a,
+        switch_to_angel(&a).await,
+        &["Zerodha still has 1 position with a scalping stop or target"],
+    );
+    store
+        .delete_sl("NIFTY07OCT2624500CE", "NFO", "NRML", Some("live"))
+        .unwrap();
     switched(&a, switch_to_angel(&a).await);
 }
 
@@ -466,22 +500,22 @@ async fn switch_row2_an_order_with_an_unknown_outcome_refuses_the_switch_until_r
 /// the switch until it is settled; a Sandbox one never counts (LOG-08).
 #[tokio::test]
 async fn switch_row2_a_scalping_page_order_with_an_unknown_outcome_refuses_the_switch() {
-    use openalgo_desktop_lib::scalping::unconfirmed::{record, NewPending};
+    use openalgo_desktop_lib::scalping::monitor::{Answer, NewOrder};
     let a = app();
     a.ctx.reconciler.stop();
-    let order = |mode| NewPending {
-        mode,
-        kind: "entry",
-        symbol: ATM_CE,
-        exchange: "NFO",
-        product: "NRML",
-        action: "BUY",
-        quantity: 65,
-        client_tag: None,
-    };
-    record(&a.ctx.sqlite, &order("analyze"), a.ctx.now()).unwrap();
-    assert!(open_live_obligations(&a.ctx, "zerodha").unwrap().is_empty());
-    let id = record(&a.ctx.sqlite, &order("live"), a.ctx.now()).unwrap();
+    let monitor = a.ctx.scalping.monitor.clone();
+    for (mode, uncertain) in [("analyze", 0), ("live", 1)] {
+        let leg = monitor.exit_leg(mode, ATM_CE, "NFO", "NRML");
+        let order = NewOrder {
+            action: "BUY".into(),
+            quantity: 65,
+            levels: None,
+        };
+        let placing = monitor.begin_order(&leg, order).await.unwrap();
+        placing.answered(Answer::Unconfirmed(None)).await;
+        let o = open_live_obligations(&a.ctx, "zerodha").unwrap();
+        assert_eq!(o.uncertain_placements, uncertain, "{mode}");
+    }
     refused(
         &a,
         switch_to_angel(&a).await,
@@ -490,17 +524,27 @@ async fn switch_row2_a_scalping_page_order_with_an_unknown_outcome_refuses_the_s
             "check the order book until every order is settled",
         ],
     );
-    // Settled (here: found in the book and bound to its order).
-    a.ctx
-        .sqlite
-        .conn()
-        .unwrap()
-        .execute(
-            "UPDATE scalping_unconfirmed SET status = 'placed', orderid = 'OID1' WHERE id = ?1",
-            [id],
-        )
-        .unwrap();
+    // The order book shows it.
+    let mut row = order_facts::broker_order("OID1", "BUY", 65, "complete", 100.0);
+    row.order_timestamp = "2026-10-07 10:00:05".into();
+    *a.mock.order_book.lock() = Some(Ok(vec![row]));
+    a.ctx.reconciler.pass().await;
     switched(&a, switch_to_angel(&a).await);
+}
+
+/// The same for one an earlier version recorded, in a table of its own.
+#[tokio::test]
+async fn switch_row2_an_earlier_versions_scalping_order_refuses_the_switch() {
+    let a = app();
+    a.ctx.reconciler.stop();
+    crate::scalping::an_earlier_versions_order(&a.ctx.sqlite, "analyze", ATM_CE, a.ctx.now());
+    assert!(open_live_obligations(&a.ctx, "zerodha").unwrap().is_empty());
+    crate::scalping::an_earlier_versions_order(&a.ctx.sqlite, "live", ATM_CE, a.ctx.now());
+    refused(
+        &a,
+        switch_to_angel(&a).await,
+        &["Zerodha still has 1 order whose outcome is not known yet."],
+    );
 }
 
 /// Row 3: an exit partly filled refuses the switch until it ends.

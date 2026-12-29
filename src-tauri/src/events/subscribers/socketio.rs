@@ -234,6 +234,12 @@ fn batch_event(event: &Event) -> Option<(&'static str, Value)> {
                 "symbol": symbol.clone().unwrap_or_else(|| "Split".into()),
                 "action": action.clone().unwrap_or_else(|| "SPLIT".into()),
                 "orderid": format!("{}/{} orders", successful, total),
+                "successful": successful,
+                "total": total,
+                // The web's scalping exits split through this path and tell
+                // the trader themselves; here they do not, so nobody else
+                // tells of this split.
+                "caller_tells": false,
                 "exchange": exchange.clone().unwrap_or_else(|| "Unknown".into()),
                 "price_type": pricetype.clone().unwrap_or_else(|| "MARKET".into()),
                 "product_type": product.clone().unwrap_or_else(|| "MIS".into()),
@@ -284,6 +290,31 @@ fn batch_event(event: &Event) -> Option<(&'static str, Value)> {
     }
 }
 
+/// A scalping stop or Close that needs the trader, or no longer does: one
+/// message per leg on every page, which stays until the trader closes it
+/// (web openalgo#2909). The text names the contract itself.
+fn stop_event(event: &Event) -> Option<(&'static str, Value)> {
+    let Event::ScalpingStop(notice) = event else {
+        return None;
+    };
+    if notice.is_quiet() {
+        return None;
+    }
+    let id = match notice.leg() {
+        Some(leg) => format!("stop-exit:{}", leg),
+        None => "stop-exit".to_string(),
+    };
+    let status = if notice.needs_trader {
+        "error"
+    } else {
+        "success"
+    };
+    Some((
+        "order_notification",
+        json!({"status": status, "message": notice.text, "id": id, "stays": true}),
+    ))
+}
+
 /// GTT, order updates, the master contract, caches, sessions, pending
 /// orders and Historify.
 fn other_event(event: &Event) -> Option<(&'static str, Value)> {
@@ -293,13 +324,14 @@ fn other_event(event: &Event) -> Option<(&'static str, Value)> {
             symbol,
             exchange,
             trigger_id,
-            triggered_order_id,
+            triggered,
             ..
         } => Some((
             "gtt_event",
             json!({
                 "event": kind.name(), "symbol": symbol, "exchange": exchange,
-                "trigger_id": trigger_id, "triggered_order_id": triggered_order_id, "mode": "live",
+                "trigger_id": trigger_id, "mode": "live",
+                "triggered_order_id": triggered.as_ref().map_or("", |order| order.orderid.as_str()),
             }),
         )),
         Event::OrderUpdate(u) => Some((
@@ -369,6 +401,7 @@ pub fn translate(event: &Event) -> Option<(&'static str, Value)> {
     }
     order_event(event)
         .or_else(|| batch_event(event))
+        .or_else(|| stop_event(event))
         .or_else(|| other_event(event))
 }
 
@@ -417,6 +450,7 @@ impl Subscriber for SocketIoSubscriber {
             Topic::PendingOrderCreated,
             Topic::PendingOrderUpdated,
             Topic::Historify,
+            Topic::ScalpingStopExit,
         ]
     }
 
@@ -489,6 +523,36 @@ mod tests {
         assert!(translate(&e).is_none());
     }
 
+    /// Web `on_split_completed`, key for key: the page counts the orders
+    /// from `successful` and `total` (`src/lib/orderNotice.ts`).
+    #[test]
+    fn a_split_says_how_many_of_its_orders_were_placed() {
+        let split = |mode| Event::SplitCompleted {
+            meta: meta(mode),
+            symbol: Some("NIFTY06OCT2622000CE".into()),
+            action: Some("SELL".into()),
+            exchange: Some("NFO".into()),
+            pricetype: Some("MARKET".into()),
+            product: Some("MIS".into()),
+            successful: 2,
+            total: 3,
+        };
+        let (name, p) = translate(&split(Mode::Live)).unwrap();
+        assert_eq!(name, "order_event");
+        assert_eq!(
+            p,
+            json!({"symbol": "NIFTY06OCT2622000CE", "action": "SELL",
+                   "orderid": "2/3 orders", "successful": 2, "total": 3,
+                   "caller_tells": false, "exchange": "NFO", "price_type": "MARKET",
+                   "product_type": "MIS", "mode": "live", "batch_order": true,
+                   "is_last_order": true})
+        );
+        assert_eq!(
+            translate(&split(Mode::Analyze)).unwrap().0,
+            "analyzer_update"
+        );
+    }
+
     #[test]
     fn all_cancelled_and_gtt() {
         let e = Event::AllOrdersCancelled {
@@ -506,11 +570,16 @@ mod tests {
             symbol: "S".into(),
             exchange: "NSE".into(),
             trigger_id: "t".into(),
-            triggered_order_id: "o".into(),
+            triggered: Some(crate::events::TriggeredOrder {
+                orderid: "o".into(),
+                strategy: "Dip buyer".into(),
+                product: "CNC".into(),
+            }),
         };
         let (n, p) = translate(&g).unwrap();
         assert_eq!(n, "gtt_event");
         assert_eq!(p["event"], "triggered");
+        assert_eq!(p["triggered_order_id"], "o");
     }
 
     #[test]
@@ -532,6 +601,42 @@ mod tests {
             meta: meta(Mode::Live),
         };
         assert_eq!(translate(&e).unwrap().0, "analyzer_update");
+    }
+
+    #[test]
+    fn a_stop_that_needs_the_trader_stays_on_every_page_until_it_is_closed() {
+        let sub = SocketIoSubscriber::new(Arc::new(SocketEmitter::default()));
+        assert!(sub.topics().contains(&Topic::ScalpingStopExit));
+        let mut notice = crate::events::StopNotice {
+            mode: "analyze".into(),
+            symbol: "SBIN".into(),
+            exchange: "NSE".into(),
+            product: "MIS".into(),
+            text: "The sandbox refused its exit.".into(),
+            needs_trader: true,
+        };
+        let (name, p) = translate(&Event::ScalpingStop(notice.clone())).unwrap();
+        assert_eq!(name, "order_notification");
+        let id = "stop-exit:analyze:NSE:SBIN:MIS";
+        assert_eq!(
+            p,
+            json!({"status": "error", "message": "The sandbox refused its exit.",
+                   "id": id, "stays": true})
+        );
+        // The word that it is over takes its place.
+        notice.needs_trader = false;
+        let (_, p) = translate(&Event::ScalpingStop(notice)).unwrap();
+        assert_eq!((&p["status"], &p["id"]), (&json!("success"), &json!(id)));
+        let every = |text: &str| {
+            let text = text.to_string();
+            Event::ScalpingStop(crate::events::StopNotice {
+                text,
+                ..Default::default()
+            })
+        };
+        let (_, p) = translate(&every("Every stop is read.")).unwrap();
+        assert_eq!(p["id"], "stop-exit");
+        assert!(translate(&every("")).is_none(), "nothing to say");
     }
 
     #[test]

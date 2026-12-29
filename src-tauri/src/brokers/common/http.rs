@@ -182,20 +182,19 @@ pub fn server_error(broker: &'static str, status: reqwest::StatusCode) -> AppErr
 /// error; the status and a short, secret-free prefix go to the log.
 ///
 /// Inside an order placement (`outcome::placing`) the answers are the same
-/// and keep the wire unchanged; their meaning follows the placement rules:
-/// a server error is noted (no later refusal in the placement reads as "not
-/// placed"), an unreadable body on anything but a 4xx stays an ordinary
-/// broker error (uncertain), and only a 4xx or a rate-limit notice is a
-/// refusal.
+/// and keep the wire unchanged; what they prove about the order is decided by
+/// `outcome`: 5xx, 408, 499 and 3xx are no answer (no later refusal in the
+/// placement reads as "not placed"), and a 4xx is a refusal only when its body
+/// can be read and does not leave the order open (`outcome::answer`). A body
+/// that cannot be read leaves it open on any status, except that a 429 is a
+/// refusal unless its text says that the order may exist.
 pub async fn read_json<T: DeserializeOwned>(
     broker: &'static str,
     resp: reqwest::Response,
 ) -> Result<(reqwest::StatusCode, T)> {
     let status = resp.status();
     let bytes = resp.bytes().await?;
-    if status.is_server_error() {
-        super::outcome::note_server_error();
-    }
+    super::outcome::note_answer(status.as_u16(), &bytes);
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         super::session_refusal::note_undecided();
     }

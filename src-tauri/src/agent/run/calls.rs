@@ -13,7 +13,7 @@ use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
 use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
-use crate::agent::redact::{redact, redact_map};
+use crate::agent::redact::redact;
 use crate::agent::tool_guard::{self, read_arguments};
 use futures_util::FutureExt;
 use genai::chat::{ToolCall, ToolResponse};
@@ -114,7 +114,7 @@ impl Calls<'_> {
         out.send(Frame::ToolStart {
             id: call_id.into(),
             name: spec.name.into(),
-            args: redact_map(&args),
+            args: tool.listed_args(&args),
         })
         .await;
         let started = Instant::now();
@@ -211,13 +211,22 @@ impl Calls<'_> {
 
 fn pending(call: &ToolCall, tool: &Arc<dyn AgentTool>, args: Map<String, Value>) -> PendingCall {
     let spec = tool.spec();
+    let card = tool.card(&args);
+    // Approve stays off for what did not arrive and for what the card could
+    // not show as it is.
+    let mut missing = tool_guard::missing_arguments(&spec.parameters, &args);
+    for field in card.unshown {
+        if !missing.contains(&field) {
+            missing.push(field);
+        }
+    }
     PendingCall {
         requirement: Requirement {
             id: format!("req-{}", uuid::Uuid::new_v4()),
             tool_call_id: call.call_id.clone(),
             tool_name: spec.name.into(),
-            args: tool.card_args(&args),
-            missing: tool_guard::missing_arguments(&spec.parameters, &args),
+            args: card.args,
+            missing,
             kind: "confirmation".into(),
         },
         call: call.clone(),

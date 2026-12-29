@@ -48,7 +48,7 @@ certified for is in
 
 - **FR-BRK-15** One broker is logged in at a time: a completed sign-in ends any other broker's session first, and two that complete together leave one session; a session another broker left stored ends with it. (`src-tauri/src/services/broker_auth_service.rs`)
 - **FR-BRK-16** A sign-in to another broker that fails, or is never finished, leaves the logged-in broker connected. (`src-tauri/src/services/broker_auth_service.rs`)
-- **FR-BRK-17** A switch is refused, naming what is in the way, while the logged-in broker still has a running Live strategy, OpenScript run or scalping protection, an order with an unknown outcome, or an exit still filling. (`src-tauri/src/services/broker_switch.rs`)
+- **FR-BRK-17** A switch is refused, naming what is in the way, while the logged-in broker still has a running Live strategy or OpenScript run, a Live position with a scalping stop or target, an order with an unknown outcome, or an exit still filling. (`src-tauri/src/services/broker_switch.rs`)
 - **FR-BRK-18** Orders and positions placed by hand, and sandbox runs, do not stop a switch; the orders and positions stay with the old broker. (`src-tauri/src/services/broker_switch.rs`)
 - **FR-BRK-19** When the app cannot tell what still depends on the logged-in broker, the switch is refused. (`src-tauri/src/services/broker_switch.rs`)
 - **FR-BRK-20** After a sign-out, a sign-in to another broker is refused while Live automation is still recorded on the first one. (`src-tauri/src/services/broker_switch.rs`)

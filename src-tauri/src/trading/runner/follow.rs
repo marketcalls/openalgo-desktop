@@ -4,6 +4,7 @@
 //! became of it.
 
 use super::{identity, orders, store, RunEntry, Runner, Unsaved};
+use crate::services::order_reconciler::refused_change_message;
 use crate::strategy::dispatch::{OrderStatusResult, RunMode};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -11,6 +12,12 @@ use std::time::{Duration, Instant};
 /// How many times a placement's answer is written before it is kept on the
 /// run to be written later.
 const ACK_ATTEMPTS: u32 = 3;
+
+/// Whether the destination now says more of an order than its row does.
+fn says_more(o: &store::OrderRow, now: &orders::Progress) -> bool {
+    let priced = now.average_price.is_some() && now.average_price != o.average_price;
+    now.status != o.status || now.filled != o.filled_quantity || priced
+}
 
 impl Runner {
     fn try_save(&self, ack: &Unsaved) -> crate::error::Result<()> {
@@ -164,9 +171,37 @@ impl Runner {
                 continue;
             }
             if let Some(now) = orders::progress(&read.order, o.quantity) {
-                self.fold_progress(entry, &o, &oid, &now);
+                if says_more(&o, &now) {
+                    self.tell_book(&o, &oid, Some(&now)).await;
+                    self.fold_progress(entry, &o, &oid, &now);
+                }
+                if read.change_refused && now.status != "filled" {
+                    self.tell_change_refused(entry, &o, &oid);
+                }
             }
         }
+    }
+
+    /// The order works on behind a refused cancel or change, or has ended
+    /// and the broker left that word on its row. It is followed as working,
+    /// so a Stop does not go ahead: said once per order, in the run's log and
+    /// on the Health page.
+    fn tell_change_refused(&self, entry: &RunEntry, o: &store::OrderRow, oid: &str) {
+        if !entry.change_refused_told.lock().insert(o.id) {
+            return;
+        }
+        let info = &entry.info;
+        let message = format!(
+            "{} Then Pause this strategy.",
+            refused_change_message(
+                &format!("OpenScript {} on {}", info.script, info.symbol),
+                &format!("order {} ({} {} {})", oid, o.action, o.quantity, o.symbol),
+                "This strategy follows it as a working order, and Stop closes nothing until it ends.",
+            )
+        );
+        tracing::error!("{}", message);
+        self.write_log(info, std::slice::from_ref(&message));
+        self.services().change_refused(oid, message);
     }
 
     /// Record what the destination now says about one open order, and tell
@@ -178,12 +213,6 @@ impl Runner {
         oid: &str,
         now: &orders::Progress,
     ) {
-        if now.status == o.status
-            && now.filled == o.filled_quantity
-            && (now.average_price.is_none() || now.average_price == o.average_price)
-        {
-            return;
-        }
         if let Ok(conn) = self.db.conn() {
             let _ = store::progressed(
                 &conn,

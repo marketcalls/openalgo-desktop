@@ -120,7 +120,7 @@ three   = req.timeframe("3", close)    // the last 3 minute bar closed by each c
 ```
 
 From openalgo-script 0.9.0 an intraday read is not limited to whole multiples
-of the chart's interval. On `/trading` charts and in backtests, fifteen and
+of the chart's interval. On `/charts` charts and in backtests, fifteen and
 twenty five minutes on a ten minute chart, and three, are built from finer bars
 the terminal fetches. A strategy **started from the Strategies panel to run
 live** (in the app's hidden runner window, on the bars the app reads every ten
@@ -180,7 +180,7 @@ nothing is fetched, and the read is absent while `req.error` names the
 interval. A bare count of minutes is spelled differently and is fetched. A
 timeframe setting (`kind = "interval"`) stores the spelled form, so a trader who
 picks such an interval in the settings dialog meets this too. Backtests on
-`/trading` fetch these reads. A strategy run live refuses them when it starts,
+`/charts` fetch these reads. A strategy run live refuses them when it starts,
 however they are spelled, like every read finer than its interval (above). The
 chart fix is in the openscript repository for its next release; delete this
 entry when the pin moves past 0.9.0.
@@ -467,7 +467,7 @@ print("entered long")   // writes to the script's log
 The logging call is `print(value)`, which writes a value to the script's log
 with the bar's time. `alert(message, id, title, frequency)` is for telling
 somebody something: it goes to the platform's alert delivery, not to a log.
-On the desktop nothing shows that log yet: a `/trading` backtest does not
+On the desktop nothing shows that log yet: a `/charts` backtest does not
 collect it, and a live run's log holds the app's own lines, not what a script
 prints. To watch a value there, plot it.
 

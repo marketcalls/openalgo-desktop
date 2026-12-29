@@ -13,8 +13,7 @@
 
 Each time OpenAlgo Desktop starts, it asks GitHub whether a newer version has
 been published. You can also ask at any time: choose your initial at the top
-right, then **Check for Updates**. (The Playground and Historify pages have a
-shorter menu without it; go to any other page first.)
+right, then **Check for Updates**.
 
 When there is a newer version, a button with an upward arrow appears at the top
 right of every page, beside your initial; on a wide window it names the
@@ -74,9 +73,9 @@ what would be interrupted and asks you to confirm:
 - **Live trading** (shown as a red warning): running Live strategies (their
   stops, targets and exits are not checked until OpenAlgo opens; then they
   resume), Live OpenScript runs (paused; start them again after the update),
-  Live positions under scalping protection, open orders at your broker (they
-  stay at your broker; OpenAlgo follows them again once it opens) and orders
-  whose outcome is not known yet. Choose **Update and restart anyway** only if
+  Live positions with a scalping stop or target (not checked until OpenAlgo
+  opens), open orders at your broker (they stay at your broker; OpenAlgo follows
+  them again once it opens) and orders whose outcome is not known yet. Choose **Update and restart anyway** only if
   that is acceptable; otherwise choose **Not now** and update after the market
   closes.
 - **Sandbox activity only** (a lighter warning): sandbox strategies, runs,

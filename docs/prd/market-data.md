@@ -56,8 +56,8 @@ candles ([historify.md](historify.md)).
 
 ### Market calendar
 
-- **FR-MKT-18** Holidays and timings are answered without a broker session for any date from 2020-01-01 to 2050-12-31, special sessions such as Muhurat trading included. (`src-tauri/src/db/sqlite/market_calendar.rs`)
-- **FR-MKT-19** A holiday or timing the trader changes takes effect at once in the API and in every session clock, and an edited timing survives an update of the app. (`src-tauri/src/services/market_calendar_service.rs`)
+- **FR-MKT-18** Holidays and timings are answered without a broker session for any date from 2020-01-01 to 2050-12-31, special sessions such as Muhurat trading included. A holiday that leaves NSE open closes only the exchanges it names. (`src-tauri/src/db/sqlite/market_calendar.rs`)
+- **FR-MKT-19** A holiday or timing the trader changes takes effect at once in the API and in every session clock, and what the trader edited, entered or deleted survives an update of the app. (`src-tauri/src/services/market_calendar_service.rs`)
 - **FR-MKT-20** Market days are India's days whatever the computer's time zone. (`src-tauri/src/services/market_calendar_service.rs`)
 
 ### Signing in to the feed

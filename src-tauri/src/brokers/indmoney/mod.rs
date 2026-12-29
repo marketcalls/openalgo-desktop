@@ -380,6 +380,7 @@ impl IndmoneyBroker {
                 );
             }
             let bytes = resp.bytes().await?;
+            crate::brokers::common::outcome::note_answer(status, &bytes);
             let json = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
             let text: String = String::from_utf8_lossy(&bytes[..bytes.len().min(2000)]).into();
             return Ok(Reply { status, json, text });
@@ -571,8 +572,25 @@ impl Broker for IndmoneyBroker {
         orders::get_trade_book(self, auth).await.map_err(redact)
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await.map_err(redact)
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(self, auth).await.map_err(redact)
+    }
+
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
-        orders::get_positions(self, auth).await.map_err(redact)
+        Ok(self.get_positions_and_unread(auth).await?.0)
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth)
+            .await
+            .map_err(redact)
     }
 
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {

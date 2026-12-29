@@ -221,6 +221,16 @@ Feature: Symbols, prices and the market calendar
     When an API client asks for the market timings of Sunday 8 November 2026
     Then NSE is listed with its special session
 
+  # Source: src-tauri/src/db/sqlite/market_calendar.rs
+  # Test: src-tauri/src/services/market_calendar_service/web_answers_tests.rs "every_day_of_2027_on_every_exchange"
+  # Test: src-tauri/src/services/market_calendar_service/web_answers_tests.rs "every_answer_for_2025_and_2026_is_the_webs"
+  @FR-MKT-18
+  Scenario: A holiday that closes only some exchanges
+    Given no broker is connected
+    When an API client asks for the market timings of Friday 1 January 2027
+    Then MCX ends at 17:00
+    And the other exchanges are listed with their usual hours
+
   # Source: src-tauri/src/services/market_calendar_service.rs
   # Test: src-tauri/tests/it/webui_market.rs "admin_holiday_changes_reach_the_api"
   # Test: src-tauri/src/services/market_calendar_service/session_tests.rs "a_holiday_added_shuts_the_day_and_the_regular_close_stands_in"
@@ -240,6 +250,17 @@ Feature: Symbols, prices and the market calendar
     When a new version of the app starts
     Then NSE still opens at 09:20
     And timings the trader never changed move to the new defaults
+
+  # Source: src-tauri/src/db/sqlite/market_calendar.rs
+  # Test: src-tauri/src/db/sqlite/market_calendar/year_2027_tests.rs "what_the_trader_entered_for_2027_is_kept"
+  # Test: src-tauri/src/db/sqlite/market_calendar/year_2027_tests.rs "a_holiday_the_trader_deletes_stays_deleted"
+  @FR-MKT-19
+  Scenario: A new year's holidays leave the trader's own alone
+    Given the trader entered a holiday for 26 January 2027
+    When a version of the app that has the 2027 holidays starts for the first time
+    Then the other holidays of 2027 are on the Market Holidays page
+    And the holiday of 26 January 2027 is still the trader's
+    And a holiday the trader deletes afterwards does not come back
 
   # Source: src-tauri/src/services/market_calendar_service.rs
   # Test: src-tauri/src/services/market_calendar_service/ist_clock_tests.rs "a_regular_day_opens_and_closes_on_india_s_clock"

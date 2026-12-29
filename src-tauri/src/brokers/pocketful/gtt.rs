@@ -151,6 +151,7 @@ fn uncertain(message: String, unanswered: bool) -> AppError {
         internal: false,
         unanswered,
         session: false,
+        stated_error: false,
     }))
 }
 

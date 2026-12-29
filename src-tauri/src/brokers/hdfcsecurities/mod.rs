@@ -354,8 +354,20 @@ impl Broker for HdfcSecuritiesBroker {
         orders::get_order_book(self, auth).await
     }
 
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        orders::get_order_book_tagged(self, auth).await
+    }
+
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await
+    }
+
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(self, auth).await
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {

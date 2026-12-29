@@ -57,6 +57,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/chartink/:strategyId",
     "/chartink/:strategyId/configure",
     "/chartink/new",
+    "/charts",
     "/dashboard",
     "/device",
     "/devices",
@@ -127,6 +128,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/tools/strategy",
     "/tools/strategy/portfolio",
     "/tradebook",
+    // The charting page's former address: the app forwards it to /charts.
     "/trading",
     "/tradingview",
     "/volsurface",
@@ -278,6 +280,17 @@ mod tests {
         assert!(!is_spa_route("/sandbox/commissions/api/settings"));
         assert!(!is_spa_route("/sandbox/commissions/export"));
         assert!(!is_spa_route("/sandbox/calculator/api/estimate"));
+    }
+
+    /// The charting page is Charts, at /charts (web openalgo#2962). Its
+    /// former address stays a page, so a bookmark or a link in an old alert
+    /// or chat opens the app, which forwards it with the symbol it names.
+    #[test]
+    fn the_charts_page_and_its_former_address_are_served() {
+        assert!(is_spa_route("/charts"));
+        assert!(is_spa_route("/charts/"));
+        assert!(is_spa_route("/trading"));
+        assert!(!is_spa_route("/charts/api/x"));
     }
 
     /// The device sign-in pages are pages, as on the web (2d9f2fc1a,

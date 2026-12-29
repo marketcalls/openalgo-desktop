@@ -209,6 +209,7 @@ impl GrowwCore {
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
                 let bytes = resp.bytes().await?;
+                crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
                 let body = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
                 Ok(Attempt {
                     status: status.as_u16(),
@@ -452,8 +453,23 @@ impl Broker for GrowwBroker {
         orders::get_trade_book(&self.core, auth).await
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(&self.core, auth).await
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        orders::trades_as_proof(&self.core, auth).await
+    }
+
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
         orders::get_positions(&self.core, auth).await
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(&self.core, auth).await
     }
 
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {

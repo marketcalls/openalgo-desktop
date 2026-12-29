@@ -87,6 +87,7 @@ pub mod catch_up;
 pub mod charge_manager;
 pub mod charges;
 pub mod clock;
+mod close_all;
 pub mod config;
 mod core;
 pub mod db;
@@ -112,6 +113,7 @@ pub mod types;
 pub use self::core::{EngineCmd, SandboxOptions, SessionWindowFn, TradingDayFn};
 pub use catch_up::CatchUpReport;
 pub use clock::Clock;
+pub use close_all::Apart;
 pub use db::SandboxDb;
 pub use engine::EngineHandle;
 pub use execution::PollStats;
@@ -362,54 +364,6 @@ impl Sandbox {
         .await
     }
 
-    /// `closeposition` without a symbol: close everything open. Only a
-    /// position whose close filled counts as closed; a close still waiting
-    /// for a price is named in the message, and asking again does not place
-    /// a second one. (The web counted every placed close as closed.)
-    pub async fn close_all_positions(&self) -> SbResult<CloseAllReply> {
-        let (rows, _) = positions::open_positions(self.core(), true).await?;
-        if rows.is_empty() {
-            return Ok(CloseAllReply::Nothing(Message::new(
-                "No open positions to close",
-            )));
-        }
-        let mut closed = 0i64;
-        let mut pending = 0i64;
-        let mut failed = 0i64;
-        for p in rows.iter().filter(|p| p.quantity != 0) {
-            match positions::close_position_outcome(
-                self.core(),
-                &p.symbol,
-                &p.exchange,
-                p.product.as_str(),
-            )
-            .await
-            {
-                Ok(r) => match r.outcome {
-                    positions::CloseOutcome::Filled => closed += 1,
-                    positions::CloseOutcome::Pending => pending += 1,
-                    positions::CloseOutcome::Failed => failed += 1,
-                },
-                Err(_) => failed += 1,
-            }
-        }
-        let mut message = format!("Closed {closed} positions");
-        if pending > 0 {
-            let orders = if pending == 1 { "order" } else { "orders" };
-            message.push_str(&format!(" ({pending} close {orders} waiting for a price)"));
-        }
-        if failed > 0 {
-            message.push_str(&format!(" (Failed to close {failed} positions)"));
-        }
-        Ok(CloseAllReply::Closed {
-            status: SUCCESS,
-            message,
-            closed_positions: closed,
-            failed_closures: failed,
-            mode: ANALYZE,
-        })
-    }
-
     // -- books -------------------------------------------------------------
 
     /// `orderbook`: the current session's orders, newest first, with the
@@ -449,7 +403,8 @@ impl Sandbox {
     /// `funds` (runs the weekly auto-reset check first, as the web does).
     pub async fn funds(&self) -> SbResult<FundsReply> {
         blocking(self.core(), |c| {
-            c.db.with_tx(|tx| {
+            let mut cleared = false;
+            let reply = c.db.with_tx(|tx| {
                 let cfg = SandboxConfig::load(tx)?;
                 let now = c.now();
                 let now_s = ts(now);
@@ -460,6 +415,7 @@ impl Sandbox {
                     let last = clock::parse_ts(&f.last_reset_date).unwrap_or(now);
                     if now.weekday() == day && now >= reset_at && last < reset_at {
                         squareoff::reset_account(tx, c.user(), cfg.starting_capital, &now_s)?;
+                        cleared = true;
                     }
                 }
                 let f = funds::ensure(tx, c.user(), cfg.starting_capital, &now_s)?;
@@ -482,7 +438,11 @@ impl Sandbox {
                     },
                     mode: ANALYZE,
                 })
-            })
+            });
+            if cleared && reply.is_ok() {
+                c.announce_cleared(false);
+            }
+            reply
         })
         .await
     }
@@ -694,7 +654,9 @@ impl Sandbox {
                 let capital = types::dec_from_db(config::default_of("starting_capital").unwrap_or("10000000"));
                 funds::reset_row(tx, user, capital, &now)?;
                 Ok::<_, SandboxError>(())
-            })
+            })?;
+            c.announce_cleared(true);
+            Ok(())
         })
         .await;
         self.inner.invalidate_schedule();

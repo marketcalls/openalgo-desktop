@@ -6,6 +6,7 @@ use super::{
     Absence, BookSnapshot, HeldOrder, ABSENT_READS, ABSENT_SPAN_SECS, LIVE_RELEASE_SECS,
     TIMESTAMP_SLACK_SECS,
 };
+use crate::brokers::common::mapping::same_product;
 use crate::brokers::common::outcome::compare::{row_time, same_shape, Shape};
 use crate::brokers::types::{Standing, TiedBy};
 use crate::services::tools_service::CRYPTO;
@@ -23,8 +24,8 @@ pub struct Unconfirmed<'a> {
     /// `BUY` / `SELL`.
     pub action: &'a str,
     pub quantity: i64,
-    /// Compared only when both sides name one, and not on CRYPTO
-    /// ([`product_told`]).
+    /// Compared to find the order, when both sides name one and not on
+    /// CRYPTO ([`product_told`]). It never says that a row is another order.
     pub product: Option<&'a str>,
     pub client_tag: Option<&'a str>,
     pub placed_at: Option<DateTime<Utc>>,
@@ -41,9 +42,21 @@ pub struct Unconfirmed<'a> {
     pub price: Option<f64>,
     /// The trigger price, compared for SL and SL-M orders.
     pub trigger_price: Option<f64>,
+    /// The broker's number of an order it has accepted, whose owner judges
+    /// it because the order book does not show it any more. Its own row and
+    /// its own trades are proof, whoever knows the number.
+    pub order_id: Option<&'a str>,
+    /// What its owner has counted of its fills.
+    pub filled: i64,
 }
 
 impl Unconfirmed<'_> {
+    /// Whether the broker's number `order_id` is this order's own.
+    pub(super) fn is_order(&self, order_id: &str) -> bool {
+        let own = self.order_id.map(str::trim).filter(|own| !own.is_empty());
+        own == Some(order_id.trim())
+    }
+
     fn shape(&self) -> Shape<'_> {
         Shape {
             pricetype: self.pricetype.unwrap_or_default(),
@@ -84,21 +97,65 @@ pub(super) fn product_told(exchange: &str) -> bool {
     !exchange.trim().eq_ignore_ascii_case(CRYPTO)
 }
 
+pub(super) fn same(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+/// The side that a row names, when it names one that is known.
+fn side_told(side: &str) -> Option<&'static str> {
+    ["BUY", "SELL"]
+        .into_iter()
+        .find(|s| same(side, s) || same(side, &s[..1]))
+}
+
+/// Whether a row, of the order book or of the trade book, names another
+/// contract or the other side than the order's. What it leaves out says
+/// neither, and a symbol without its exchange is the broker's own word for the
+/// contract, which cannot be compared. The gateway leaves the exchange out of
+/// every row whose contract its contract list does not have
+/// (`AppGateway::order_book_read`).
+pub(super) fn names_another(
+    u: &Unconfirmed<'_>,
+    (symbol, exchange, side): (&str, &str, &str),
+) -> bool {
+    let another = |told: &str, own: &str| !told.trim().is_empty() && !same(told, own);
+    another(exchange, u.exchange)
+        || !exchange.trim().is_empty() && another(symbol, u.symbol)
+        || side_told(side).is_some_and(|told| !same(told, u.action))
+}
+
+/// Whether every broker counts the quantities of `exchange` in units.
+/// Elsewhere some count lots or contracts (Zerodha, Fyers and Rupeezy on MCX,
+/// Fyers on currencies, Delta Exchange), and OpenAlgo makes units of them by
+/// the contract: a row that does not name its contract may show either.
+pub(super) fn in_units_everywhere(exchange: &str) -> bool {
+    let units = ["NSE", "BSE", "NFO", "BFO"];
+    units.iter().any(|e| same(exchange, e))
+}
+
 /// Whether a row has the order's symbol, exchange, side, quantity, product
-/// and shape.
+/// and shape: it names all of them that tell one order from another. A
+/// product that either leaves out is not compared.
 fn same_order(u: &Unconfirmed<'_>, r: &BookOrder) -> bool {
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-    same(&r.symbol, u.symbol)
-        && same(&r.exchange, u.exchange)
-        && same(&r.action, u.action)
-        && r.quantity == u.quantity
-        && match (u.product, r.product.trim()) {
-            (Some(p), rp) if !p.trim().is_empty() && !rp.is_empty() && product_told(u.exchange) => {
-                same(p, rp)
-            }
-            _ => true,
-        }
-        && same_shape(&u.shape(), &shape_of(r))
+    let named = [&r.order_id, &r.symbol, &r.exchange];
+    let named = named.iter().all(|told| !told.trim().is_empty())
+        && side_told(&r.action).is_some()
+        && r.quantity == u.quantity;
+    let sent_as = u.product.unwrap_or_default();
+    let product = !product_told(u.exchange)
+        || [sent_as, &r.product].iter().any(|p| p.trim().is_empty())
+        || same_product(u.exchange, sent_as, &r.product);
+    named && product && may_be(u, r) && same_shape(&u.shape(), &shape_of(r))
+}
+
+/// Whether nothing in a row says that it is not the order: it names no other
+/// contract, side or quantity. What the row leaves out is no reason to say
+/// so, and neither is its product or its price type: an adapter that finds
+/// none, or a word that it does not know, may show the web's default.
+fn may_be(u: &Unconfirmed<'_>, r: &BookOrder) -> bool {
+    let units = !r.exchange.trim().is_empty() || in_units_everywhere(u.exchange);
+    !names_another(u, (&r.symbol, &r.exchange, &r.action))
+        && (r.quantity <= 0 || r.quantity == u.quantity || !units)
 }
 
 /// The row's own timestamp against the placement: `None` when it cannot be
@@ -133,41 +190,71 @@ pub fn find_placed<'a>(
     bound: &dyn Fn(&str) -> bool,
     tags_reported: bool,
 ) -> Found<'a> {
-    let tag = tag_of(u.client_tag);
-    let count = |hits: Vec<&'a BookOrder>| match hits.len() {
-        0 => Found::Absent,
-        1 => Found::Order(hits[0]),
-        n => Found::Ambiguous(n),
-    };
-    if let (Some(tag), true) = (tag, tags_reported) {
-        return count(
-            book.iter()
-                .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag))
-                .filter(|r| match r.standing {
-                    Standing::Tied(TiedBy::Tag) => true,
-                    Standing::Tied(TiedBy::Details) => !bound(&r.order_id),
-                    _ => same_order(u, r),
-                })
-                .collect(),
-        );
+    match candidates(book, u, bound, tags_reported).as_slice() {
+        [] => Found::Absent,
+        [one] => Found::Order(one),
+        several => Found::Ambiguous(several.len()),
     }
-    count(
-        book.iter()
-            .filter(|r| r.standing == Standing::Unjudged && same_order(u, r))
-            .filter(|r| !bound(&r.order_id))
-            // Another order's tag is never this one's.
-            .filter(|r| tag_of(r.client_tag.as_deref()).is_none_or(|t| Some(t) == tag))
-            .filter(|r| late_enough(u, r) == Some(true))
-            .collect(),
-    )
+}
+
+/// Every row that could be the placement, by the rules of [`find_placed`].
+fn candidates<'a>(
+    book: &'a [BookOrder],
+    u: &Unconfirmed<'_>,
+    bound: &dyn Fn(&str) -> bool,
+    tags_reported: bool,
+) -> Vec<&'a BookOrder> {
+    let tag = tag_of(u.client_tag);
+    if let (Some(tag), true) = (tag, tags_reported) {
+        return book
+            .iter()
+            .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag) && !r.order_id.is_empty())
+            .filter(|r| match r.standing {
+                Standing::Tied(TiedBy::Tag) => true,
+                Standing::Tied(TiedBy::Details) => !bound(&r.order_id),
+                _ => same_order(u, r),
+            })
+            .collect();
+    }
+    book.iter()
+        .filter(|r| r.standing == Standing::Unjudged && same_order(u, r))
+        .filter(|r| !bound(&r.order_id))
+        // Another order's tag is never this one's.
+        .filter(|r| tag_of(r.client_tag.as_deref()).is_none_or(|t| Some(t) == tag))
+        .filter(|r| late_enough(u, r) == Some(true))
+        .collect()
+}
+
+/// When several rows could be the placement and which one it is makes no
+/// difference, the earliest of them. They are the same order in every detail,
+/// so it makes none when each of them has filled completely and nothing of
+/// any can still fill, or when they are just as many as the `waiting` orders
+/// of the same position that look for theirs: each of those has one of them,
+/// and what they come to together is the same. Rows found by a tag belong to
+/// this order alone, so they are not counted against the others.
+pub(super) fn either_one<'a>(
+    book: &'a [BookOrder],
+    u: &Unconfirmed<'_>,
+    bound: &dyn Fn(&str) -> bool,
+    tags_reported: bool,
+    waiting: usize,
+) -> Option<&'a BookOrder> {
+    let rows = candidates(book, u, bound, tags_reported);
+    let filled = |r: &&BookOrder| {
+        matches!(r.status.trim(), "complete" | "completed" | "filled")
+            && r.filled_quantity >= r.quantity
+    };
+    let by_tag = tags_reported && tag_of(u.client_tag).is_some();
+    let same = (!by_tag && rows.len() == waiting) || rows.iter().all(filled);
+    // The earliest, so that a later order is left a row it can be.
+    let earliest = || rows.iter().min_by_key(|r| book_time(&r.row)).copied();
+    same.then(earliest)?
 }
 
 /// Whether a row reads as refused or taken back. That is no proof that the
-/// order has ended: at HDFC Sky, HDFC Securities, 5paisa and Nuvama a refused
-/// cancel or change reads as rejected while the order works on
-/// (`hdfcsky/mapping.rs` `known_status`, `hdfcsecurities/mapping.rs`
-/// `STATUS_MAP`, `fivepaisa/mapping.rs` and `nuvama/mapping.rs`
-/// `normalize_status`).
+/// order has ended: a broker may show a refused cancel or change as the
+/// order's own status. HDFC Sky, HDFC Securities, 5paisa and Nuvama do, and
+/// such a row of theirs reads as open here (`TaggedOrder::still_working`).
 fn withdrawn(r: &BookOrder) -> bool {
     matches!(
         r.status.trim(),
@@ -187,14 +274,14 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 }
 
 /// Whether the order may be in the book, for the trader who says that it was
-/// not placed. A row nobody owns counts when it has the order's details,
-/// unless it is known to be another order: its adapter says so, or its tag
-/// is another than the order's own. When the order's own tag is not known
-/// (the app stopped before it was kept, or a stop's exit was accepted and
-/// then left the book: an accepted answer keeps no tag), a row's tag proves
-/// nothing. A row whose time cannot be read may be from any time, so it
-/// counts. A row with the order's own tag counts whatever its details say
-/// now.
+/// not placed. A row nobody owns counts when it names no other contract, side
+/// or quantity ([`may_be`]: what it leaves out says nothing), unless it is
+/// known to be another order: its adapter says so, or its tag is another than
+/// the order's own. When the order's own tag is not known (the app stopped before
+/// it was kept, or a stop's exit was accepted and then left the book: an
+/// accepted answer keeps no tag), a row's tag proves nothing. A row whose time
+/// cannot be read may be from any time, so it counts. A row with the order's
+/// own tag counts whatever its details say now.
 ///
 /// By its details, a row with a tag that was rejected, cancelled or expired
 /// before any of it filled does not count: nothing of it works, whichever
@@ -207,21 +294,29 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// name executed, rejected and cancelled as the final states). A fill that
 /// the order book leaves out reads as 0 too; the trade book, which the caller
 /// reads next, still shows it (`Corroboration::trade_seen`).
+///
+/// The row with the order's own number is there whoever knows that number
+/// (`bound`). Only that it was rejected or cancelled, or that a change of it
+/// was refused, is what the trader is asked about: their word stands then,
+/// unless more of it has filled than its owner knew.
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
 ) -> bool {
     let tag = tag_of(u.client_tag);
+    let up_to_the_trader =
+        |r: &BookOrder| (withdrawn(r) || r.change_refused) && r.filled_quantity <= u.filled;
     let looks_like_it = |r: &BookOrder| {
         !bound(&r.order_id)
-            && same_order(u, r)
+            && may_be(u, r)
             && late_enough(u, r) != Some(false)
             && !(withdrawn(r)
                 && r.filled_quantity == 0
                 && tag_of(r.client_tag.as_deref()).is_some())
     };
     book.iter().any(|r| match r.standing {
+        _ if u.is_order(&r.order_id) => !up_to_the_trader(r),
         Standing::Another => false,
         Standing::Unclear => looks_like_it(r),
         Standing::Unjudged | Standing::Tied(_) => match (tag, tag_of(r.client_tag.as_deref())) {
@@ -231,12 +326,66 @@ pub fn may_be_placed(
     })
 }
 
+/// Whether an order of the book that was not matched to `u` could be it, for
+/// a release without the trader: one of the same contract and side that still
+/// works (a changed price or quantity), or one that the trader's word would
+/// not stand against either ([`may_be_placed`]). A row that is known to be
+/// another order is accounted for.
+fn lookalike(book: &BookSnapshot, u: &Unconfirmed<'_>) -> bool {
+    let known = |id: &str| book.known_owned(id);
+    let done = |r: &BookOrder| matches!(r.status.trim(), "complete" | "completed" | "filled");
+    let works = |r: &BookOrder| {
+        !names_another(u, (&r.symbol, &r.exchange, &r.action))
+            && !done(r)
+            && (u.is_order(&r.order_id) || !known(&r.order_id))
+    };
+    let mut rows = book.rows.iter().filter(|r| !withdrawn(r));
+    rows.any(|r| works(r) || may_be_placed(std::slice::from_ref(r), u, &known))
+}
+
 /// One unconfirmed placement the book has not shown.
 struct Miss {
     since: DateTime<Utc>,
     reads: u32,
     /// Live: held for the trader, with its description.
     held: Option<HeldOrder>,
+    /// It was held while the order book, or its part with the order, could not
+    /// be read: the first book that shows it missing is still to be told of.
+    unread: bool,
+}
+
+impl Miss {
+    /// Hold the order for the trader. True the first time a book says so.
+    fn hold(&mut self, id: &str, u: &Unconfirmed<'_>) -> bool {
+        let first = std::mem::take(&mut self.unread);
+        let tag = tag_of(u.client_tag).map(str::to_string);
+        if let Some(held) = &mut self.held {
+            // Held before its request was answered: the tag came with the
+            // answer.
+            if tag.is_some() {
+                held.client_tag = tag;
+            }
+            held.order_id = u.order_id.map(str::to_string);
+            held.filled = u.filled;
+            return first;
+        }
+        self.held = Some(HeldOrder {
+            owner: String::new(),
+            id: id.to_string(),
+            symbol: u.symbol.to_string(),
+            exchange: u.exchange.to_string(),
+            action: u.action.to_string(),
+            quantity: u.quantity,
+            since: self.since,
+            message: String::new(),
+            product: u.product.map(str::to_string),
+            client_tag: tag,
+            placed_at: u.placed_at,
+            order_id: u.order_id.map(str::to_string),
+            filled: u.filled,
+        });
+        true
+    }
 }
 
 /// Counts reads that missed an unconfirmed placement and holds Live ones
@@ -261,7 +410,12 @@ impl AbsenceTracker {
             since: now,
             reads: 0,
             held: None,
+            unread: false,
         });
+        if e.unread && e.reads == 0 {
+            // No book said anything before this one.
+            e.since = now;
+        }
         e.reads += 1;
         e.reads >= ABSENT_READS && (now - e.since).num_seconds() >= ABSENT_SPAN_SECS
     }
@@ -275,7 +429,13 @@ impl AbsenceTracker {
     ///   working look-alike in the order book, no matching trade in the
     ///   trade book, and the net position still exactly what the owner had
     ///   before sending (`u.net_before`). The trade book and positions are
-    ///   read only then, not on every pass.
+    ///   read only then, not on every pass. An order that filled in part is
+    ///   the trader's: its fill moved the position already.
+    ///
+    /// Whose the book's orders are may not be known (`BookSnapshot::owned`).
+    /// None of them was matched then, so one of them may be this order, and
+    /// such a read releases nothing. Nor does one for which the broker did not
+    /// return the orders, or the trades, of the order's exchange.
     ///
     /// The owner forgets the key once it settles the order.
     pub async fn judge(
@@ -287,34 +447,37 @@ impl AbsenceTracker {
         u: &Unconfirmed<'_>,
     ) -> Absence {
         let now = book.read_at;
+        let unread = book.leaves_out(u.exchange);
+        // One with a number of its own is looked for by that.
+        let unsearched = !book.owners_known() && u.order_id.is_none() || unread;
+        if unsearched && mode == RunMode::Sandbox {
+            return Absence::Wait;
+        }
         if !self.absent(key, now) {
             return Absence::Wait;
         }
         if mode == RunMode::Sandbox {
             return Absence::NotPlaced;
         }
+        if unsearched {
+            // The trader is told all the same.
+            let alert = self.hold_until_read(key, id, u, (now, unread));
+            return Absence::Hold { alert };
+        }
         let Some(since) = self.misses.lock().get(key).map(|e| e.since) else {
             return Absence::Wait;
         };
         let long = (now - since).num_seconds() >= LIVE_RELEASE_SECS;
-        // A working order of the same instrument and side that was not
-        // matched (an unreadable time, a changed price) could be this one.
-        // A row another order already owns is accounted for.
-        let lookalike = book.rows.iter().any(|r| {
-            r.symbol.trim().eq_ignore_ascii_case(u.symbol.trim())
-                && r.exchange.trim().eq_ignore_ascii_case(u.exchange.trim())
-                && r.action.trim().eq_ignore_ascii_case(u.action.trim())
-                && !matches!(r.status.trim(), "complete" | "completed" | "filled")
-                && !withdrawn(r)
-                && !book.owned(&r.order_id)
-        });
-        if long && !lookalike && u.net_before.is_some() {
+        if long && !lookalike(book, u) && u.net_before.is_some() && u.filled == 0 {
             // Read without holding the lock (a network read), and only now.
             let corr = book.corroboration().await;
+            let product = book.booked(u);
             let net_now = corr
                 .as_ref()
-                .and_then(|c| c.net(u.symbol, u.exchange, u.product));
-            let traded = corr.as_ref().map(|c| c.trade_seen(u));
+                .and_then(|c| c.net(u.symbol, u.exchange, product.as_deref()));
+            let traded = corr.as_ref().map(|c| {
+                c.trades_left_out(u.exchange) || c.trade_seen(u, &|oid: &str| book.known_owned(oid))
+            });
             if traded == Some(false) && net_now.is_some() && net_now == u.net_before {
                 tracing::warn!(
                     "Unconfirmed {} {} {} on {}: absent for {} s, no matching trade, position as before sending; released as not placed",
@@ -327,33 +490,67 @@ impl AbsenceTracker {
                 return Absence::NotPlaced;
             }
         }
-        let mut m = self.misses.lock();
-        let Some(e) = m.get_mut(key) else {
-            return Absence::Wait;
-        };
-        let tag = tag_of(u.client_tag).map(str::to_string);
-        if let Some(held) = &mut e.held {
-            // Held before its request was answered: the tag came with the
-            // answer.
-            if tag.is_some() {
-                held.client_tag = tag;
-            }
-            return Absence::Hold { alert: false };
+        match self.misses.lock().get_mut(key) {
+            Some(e) => Absence::Hold {
+                alert: e.hold(id, u),
+            },
+            None => Absence::Wait,
         }
-        e.held = Some(HeldOrder {
-            owner: String::new(),
-            id: id.to_string(),
-            symbol: u.symbol.to_string(),
-            exchange: u.exchange.to_string(),
-            action: u.action.to_string(),
-            quantity: u.quantity,
-            since: e.since,
-            message: String::new(),
-            product: u.product.map(str::to_string),
-            client_tag: tag,
-            placed_at: u.placed_at,
+    }
+
+    /// Hold a Live order for the trader: a read at `now` shows several that
+    /// could be it. True the first time. Such a read did not miss the order,
+    /// so an absence begins anew after it.
+    pub fn hold(&self, key: &str, id: &str, u: &Unconfirmed<'_>, now: DateTime<Utc>) -> bool {
+        self.hold_until_read(key, id, u, (now, false))
+    }
+
+    /// The same for a read that could not show the order. `unread`: because
+    /// its part of the book was not returned, which is what the trader is
+    /// told; they are told again once a whole book does not show it.
+    fn hold_until_read(
+        &self,
+        key: &str,
+        id: &str,
+        u: &Unconfirmed<'_>,
+        (now, unread): (DateTime<Utc>, bool),
+    ) -> bool {
+        let mut m = self.misses.lock();
+        let e = m.entry(key.to_string()).or_insert(Miss {
+            since: now,
+            reads: 0,
+            held: None,
+            unread: false,
         });
-        Absence::Hold { alert: true }
+        let first = e.held.is_none();
+        let again = e.unread;
+        (e.since, e.reads) = (now, 0);
+        let alert = e.hold(id, u);
+        if !unread {
+            return alert;
+        }
+        e.unread = first || again;
+        first
+    }
+
+    /// Hold a Live order, whose key is its trader-facing id too, for the
+    /// trader while the order book cannot be read. True the first time. No
+    /// read missed it yet, so its absence begins with the first that does,
+    /// and the trader is told again when that is confirmed.
+    pub fn hold_unread(&self, key: &str, u: &Unconfirmed<'_>, now: DateTime<Utc>) -> bool {
+        let mut m = self.misses.lock();
+        let e = m.entry(key.to_string()).or_insert(Miss {
+            since: now,
+            reads: 0,
+            held: None,
+            unread: false,
+        });
+        if e.held.is_some() {
+            return false;
+        }
+        e.hold(key, u);
+        e.unread = true;
+        true
     }
 
     /// Describe a held order (after the owner raised its alert).

@@ -103,10 +103,11 @@ pub struct Requirement {
     pub id: String,
     pub tool_call_id: String,
     pub tool_name: String,
-    /// The arguments the trader is asked to approve, redacted.
+    /// What the trader is asked to approve ([`super::tool::Card`]): the
+    /// arguments redacted, or a save's text whole.
     pub args: Map<String, Value>,
-    /// Required arguments the call does not carry; the card refuses to
-    /// approve while this is not empty.
+    /// Required arguments the call does not carry, and what the card could
+    /// not show; the card refuses to approve while this is not empty.
     pub missing: Vec<String>,
     /// `confirmation` (the only kind the desktop's tools pause for).
     pub kind: String,
@@ -178,7 +179,7 @@ pub enum Frame {
         #[serde(default)]
         source: String,
     },
-    /// Commands for the `/trading` chart, each with an `op`.
+    /// Commands for the `/charts` chart, each with an `op`.
     ChartCommand {
         #[serde(default)]
         commands: Vec<Value>,

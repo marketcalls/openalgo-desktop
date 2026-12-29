@@ -129,8 +129,13 @@ desktop) a run opened on another broker account. The run
 stays open and managed for a retry.
 
 `flip_outgoing_exit_rejected` is critical. The old side of a signal flip is
-still held under its own `position_ref`, stays managed, and can be targeted by
-another exit even though the new side is also live.
+still held under its own `position_ref` and can be targeted by another exit
+even though the new side is also live. In the desktop it keeps its own stop,
+target and trail and counts in the run's limits until it is closed, and it is
+the leg again when the new side holds nothing; the message names the quantity
+still open, its stop-loss and how to close it: with Close leg when it is all
+the leg holds, else with a `long_exit` or `short_exit` alert, because Close leg
+closes the new side too.
 
 In the desktop, `webhook_locked` is also written, as critical, when the webhook
 locks itself after 10 alerts from addresses outside its allowlist within 10
@@ -139,6 +144,13 @@ minutes. See the [webhook page](./webhook.md).
 Entry and exit: `leg_entry_placed`, `leg_entry_filled`, `leg_entry_rejected`,
 `leg_exit_placed`, `leg_exit_filled`, `leg_exit_rejected`, `leg_close_manual`,
 `leg_expiry_fallback`, `order_ack_unrecorded`
+
+In the desktop, `leg_entry_filled` is also written, at `warn`, when an entry did
+something the trader does not expect: more of it filled after its position was
+closed, or while that position was being closed, so that something is open
+again; or the broker never reported the end of an entry sent on an earlier day,
+and a stop no longer waits for it. The message says what is held, its stop-loss
+and how to close it, or what to check at the broker.
 
 Manual close events describe a request only. `close_all_manual` reads `Operator
 requested closure of all held legs`, and `leg_close_manual` reads `Operator
@@ -185,11 +197,12 @@ open and reserved for you to reconcile by hand.
 
 | Kind | Severity | Meaning |
 |---|---|---|
-| `order_unconfirmed` | critical | An order was sent but the broker gave no definite answer. It may have been placed, so it is not sent again; OpenAlgo checks the broker's order book and keeps the position managed meanwhile. `payload` carries `version`, `order_id`, `run_id`, `leg_id`, `client_tag`, `detail` and `status_recorded` |
+| `order_unconfirmed` | critical | An order was sent but the broker gave no definite answer. It may have been placed, so it is not sent again; OpenAlgo checks the broker's order book. Until it is settled, no stop-loss, target or square-off is sent for its position, and the message says so. `payload` carries `version`, `order_id`, `run_id`, `leg_id`, `client_tag`, `detail` and `status_recorded` |
 | `order_unconfirmed_resolved` | info | The unconfirmed order was found in the broker's order book and is managed from there |
 | `order_unconfirmed_absent` | warn | The unconfirmed order was not placed; the leg is managed again |
 | `order_unconfirmed_held` | critical | A Live unconfirmed order was not found in the order book, but it may still be at the broker, so nothing is sent again. Check the broker's order book and trade book; if the order is not there, mark it as not placed on the Health page to resume; if it is there, manage it and its position at the broker |
 | `order_unconfirmed_ambiguous` | critical | Several orders in the broker's order book match the unconfirmed order and nothing tells them apart. Check the order book; the leg is not sent again automatically |
+| `order_change_refused` | critical | The broker refused a cancel or a change of the leg's order and shows the order as rejected, but it may still be working (HDFC Sky, HDFC Securities, 5paisa, Nuvama). OpenAlgo waits for it. For an exit it sends no other exit for that position: check the order at the broker, and if it has ended and the position is still open, close the position there. For an entry the message says what the leg already holds, whether its stop-loss watches that, and how to close it. Said once per order. `payload` carries `order_id` and `broker_order_id` |
 | `schedule_missed` | warn | A scheduled start or square-off was missed because OpenAlgo was not running then (the computer was asleep). `payload` carries `trigger_source: "scheduler"` and the job id |
 
 The `kind` filter accepts these too; OpenAlgo web does not have them.

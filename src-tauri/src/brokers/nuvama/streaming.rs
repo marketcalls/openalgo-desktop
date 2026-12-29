@@ -23,7 +23,7 @@ use crate::brokers::common::streaming::{
     NormalizedTick, OrderUpdate, QuoteField, WsRequest,
 };
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::DepthLevel;
+use crate::brokers::types::{is_refused_change, DepthLevel};
 use crate::error::{AppError, Result};
 use crate::security::Secret;
 use chrono::NaiveDateTime;
@@ -439,7 +439,8 @@ pub fn order_update(d: &Value, symbols: &SymbolResolver) -> Option<OrderUpdate> 
         return None;
     }
     let exchange = text(d.get("exc")).to_ascii_uppercase();
-    let status = mapping::normalize_status(&text(d.get("sts")));
+    let shown = text(d.get("sts"));
+    let status = mapping::normalize_status(&shown);
     let total = mapping::int(d.get("tQty"));
     let filled = mapping::int(d.get("fQty"));
     let finished = matches!(status.as_str(), "complete" | "cancelled" | "rejected");
@@ -472,6 +473,8 @@ pub fn order_update(d: &Value, symbols: &SymbolResolver) -> Option<OrderUpdate> 
         } else {
             status
         },
+        still_working: is_refused_change(&shown),
+        fill_only: false,
     })
 }
 

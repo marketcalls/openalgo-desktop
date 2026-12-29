@@ -13,6 +13,7 @@ pub mod catalog;
 pub mod coindcx;
 pub mod common;
 pub mod compositedge;
+mod credentials;
 pub mod definedge;
 pub mod deltaexchange;
 pub mod dhan;
@@ -57,9 +58,12 @@ pub mod wisdom;
 pub mod zebu;
 pub mod zerodha;
 
+pub use credentials::{AuthResponse, BrokerCredentials, RatePlan};
+
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
-use common::mapping::{Exchange, OrderStatus, PriceType, Product};
+use common::mapping::{position_product, same_product, Exchange, OrderStatus, PriceType, Product};
+use common::position_read::Held;
 use common::streaming::{BrokerFeed, OrderFeed};
 use common::symbols::SymbolResolver;
 use std::collections::HashMap;
@@ -302,45 +306,55 @@ pub trait Broker: Send + Sync {
     }
 
     /// Square off every open position with a MARKET order (web
-    /// `close_all_positions`). Default: position book, one exit order each,
-    /// resolved through `symbols()`.
+    /// `close_all_positions`). Default: position book, one exit order each.
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {
-        let symbols = self
-            .symbols()
-            .ok_or(AppError::Unsupported("close_all"))?
-            .clone();
+        self.symbols().ok_or(AppError::Unsupported("close_all"))?;
         let positions = self.get_positions(auth).await?;
         let mut result = CloseAllResult::default();
-        for p in positions.into_iter().filter(|p| p.quantity != 0) {
-            let label = format!("{} ({})", p.symbol, p.exchange);
-            let req = OrderRequest {
-                symbol: p.symbol.clone(),
-                exchange: p.exchange.clone(),
-                side: if p.quantity > 0 { "SELL" } else { "BUY" }.to_string(),
-                quantity: p.quantity.abs(),
-                price: 0.0,
-                order_type: PriceType::Market.as_str().to_string(),
-                product: p.product.clone(),
-                validity: "DAY".to_string(),
-                trigger_price: None,
-                disclosed_quantity: None,
-                amo: false,
-            };
-            let placed = match ResolvedOrder::resolve(&req, &symbols) {
-                Ok(order) => common::outcome::placing(self.place_order(auth, &order)).await,
-                Err(e) => Err(e),
-            };
+        for p in positions.iter().filter(|p| p.quantity != 0) {
             // An exit with no definite answer is reported with the advice to
             // check the order book, never as refused (LOG-08).
-            result.record(&label, placed);
+            let placed = self.square_off(auth, p).await;
+            result.record(&format!("{} ({})", p.symbol, p.exchange), placed);
         }
         Ok(result)
+    }
+
+    /// Square off the position `p` of the position book with a MARKET order,
+    /// resolved through `symbols()`.
+    async fn square_off(&self, auth: &AuthToken, p: &Position) -> Result<OrderResponse> {
+        let symbols = self.symbols().ok_or(AppError::Unsupported("close_all"))?;
+        let req = OrderRequest {
+            symbol: p.symbol.clone(),
+            exchange: p.exchange.clone(),
+            side: if p.quantity > 0 { "SELL" } else { "BUY" }.to_string(),
+            quantity: p.quantity.abs(),
+            price: 0.0,
+            order_type: PriceType::Market.as_str().to_string(),
+            product: p.product.clone(),
+            validity: "DAY".to_string(),
+            trigger_price: None,
+            disclosed_quantity: None,
+            amo: false,
+        };
+        let order = ResolvedOrder::resolve(&req, symbols)?;
+        common::outcome::placing(self.place_order(auth, &order)).await
+    }
+
+    /// The product under which this broker's books show an order that was
+    /// sent as `product`. Another one where the broker has one product for
+    /// several of OpenAlgo's: what reads the books for an order or a position
+    /// has to look under that one.
+    fn book_product(&self, _exchange: Exchange, product: Product) -> Product {
+        product
     }
 
     /// The position `get_open_position` answers for, as a lock key: a smart
     /// order or a close holds it from reading the position until its order
     /// is placed, so two that name one position differently must share it.
     fn position_key(&self, symbol: &str, exchange: Exchange, product: Product) -> String {
+        let shown = self.book_product(exchange, product);
+        let product = position_product(exchange.as_str(), shown.as_str());
         format!("{}:{}:{}", exchange, symbol, product)
     }
 
@@ -359,7 +373,7 @@ pub trait Broker: Send + Sync {
             .find(|p| {
                 p.symbol == symbol
                     && p.exchange == exchange.as_str()
-                    && p.product == product.as_str()
+                    && same_product(exchange.as_str(), &p.product, product.as_str())
             })
             .map(|p| i64::from(p.quantity))
             .unwrap_or(0))
@@ -388,6 +402,38 @@ pub trait Broker: Send + Sync {
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>>;
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>>;
 
+    /// The position book as `get_positions` shows it, and the exchanges
+    /// whose positions the broker did not return this time: a position
+    /// missing there may still be open. Most brokers answer the whole book
+    /// or an error. An adapter whose `get_positions` shows a read that
+    /// failed, all of it or one segment, as a book without those rows says
+    /// so here.
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        Ok((self.get_positions(auth).await?, Vec::new()))
+    }
+
+    /// What the account holds, for the checks before an order or an exit: the
+    /// position book, unless that leaves open positions out
+    /// (`shows_every_position`).
+    async fn get_held_positions(&self, auth: &AuthToken) -> Result<Held> {
+        let (positions, unread) = self.get_positions_and_unread(auth).await?;
+        Ok(Held {
+            positions,
+            unread,
+            ..Held::default()
+        })
+    }
+
+    /// Whether the position book, when it was read, has every open position.
+    /// Samco's has not those carried over from an earlier day: the page shows
+    /// it as the web's does, and no check goes by it.
+    fn shows_every_position(&self) -> bool {
+        true
+    }
+
     /// Whether this adapter tags every order with its own client tag and
     /// says in `get_order_book_tagged` which row has it. Only then is a tag
     /// the way to find an unconfirmed order (LOG-08 P1-4); the reader never
@@ -407,6 +453,14 @@ pub trait Broker: Send + Sync {
             .into_iter()
             .map(|order| TaggedOrder::unjudged(order, None))
             .collect())
+    }
+
+    /// The order book and the trade book as proof ([`Proof`]).
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        Ok(self.get_order_book_tagged(auth).await?.into())
+    }
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        Ok(self.get_trade_book(auth).await?.into())
     }
 
     /// The order sent with `client_tag`, whose answer was lost, was found in
@@ -776,62 +830,6 @@ pub trait Broker: Send + Sync {
         update: common::streaming::OrderUpdate,
     ) -> common::streaming::OrderUpdate {
         update
-    }
-}
-
-/// One API plan of a broker (`Broker::rate_plans`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RatePlan {
-    pub id: &'static str,
-    pub label: &'static str,
-    /// The limits it allows, for the trader.
-    pub hint: &'static str,
-}
-
-/// Broker credentials for authentication. `Debug` is redacted.
-#[derive(Clone, Default, serde::Deserialize)]
-pub struct BrokerCredentials {
-    pub api_key: String,
-    pub api_secret: Option<String>,
-    pub client_id: Option<String>,
-    pub password: Option<String>,
-    pub totp: Option<String>,
-    pub request_token: Option<String>,
-    pub auth_code: Option<String>,
-    /// Second key pair of the XTS family (market-data session).
-    #[serde(default)]
-    pub api_key_market: Option<String>,
-    #[serde(default)]
-    pub api_secret_market: Option<String>,
-    /// The callback address the authorize URL was built with; brokers that
-    /// check it on the code exchange (Upstox) repeat it byte for byte.
-    #[serde(default)]
-    pub redirect_uri: Option<String>,
-}
-
-impl std::fmt::Debug for BrokerCredentials {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BrokerCredentials")
-            .field("api_key", &"[REDACTED]")
-            .field("client_id", &self.client_id.as_ref().map(|_| "[set]"))
-            .finish_non_exhaustive()
-    }
-}
-
-/// Authentication response from broker
-#[derive(Clone)]
-pub struct AuthResponse {
-    pub auth_token: String,
-    pub feed_token: Option<String>,
-    pub user_id: String,
-    pub user_name: Option<String>,
-}
-
-impl std::fmt::Debug for AuthResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthResponse")
-            .field("user_id", &self.user_id)
-            .finish_non_exhaustive()
     }
 }
 

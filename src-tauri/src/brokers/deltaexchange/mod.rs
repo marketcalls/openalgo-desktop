@@ -23,6 +23,7 @@ pub mod streaming;
 #[cfg(test)]
 mod tests;
 
+use crate::brokers::common::book_span::Span;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::outcome;
@@ -373,6 +374,7 @@ pub struct Envelope {
 async fn read_envelope(resp: reqwest::Response, path: &str) -> Result<Envelope> {
     let status = resp.status();
     let bytes = resp.bytes().await?;
+    outcome::note_answer(status.as_u16(), &bytes);
     let parsed = serde_json::from_slice::<Envelope>(&bytes);
     match (status, parsed) {
         (StatusCode::UNAUTHORIZED, parsed) => {
@@ -642,8 +644,26 @@ impl Broker for DeltaBroker {
         orders::get_trade_book(self, auth).await
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        let book = orders::order_book(self, auth, Span::LastDay).await?;
+        Ok(book.map(|e| TaggedOrder::unjudged(e.row, None)))
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        Ok(orders::trade_book(self, auth, Span::LastDay)
+            .await?
+            .map(|e| e.row))
+    }
+
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
         orders::get_positions(self, auth).await
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth).await
     }
 
     async fn get_order_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {

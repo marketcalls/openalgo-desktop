@@ -12,7 +12,7 @@ use super::{ev, exit_kind_for, stop_reason_for, StrategyModule};
 use crate::risk::BreachReason;
 use crate::strategy::dispatch::RunMode;
 use crate::strategy::risk_adapter;
-use crate::strategy::state::{ExitScope, RunState};
+use crate::strategy::state::{ExitScope, LegState, RunState};
 use crate::strategy::store::{EventFields, StrategyRow};
 use crate::strategy::tick_feed::pending::{Decision, Event, LegExit, RunWork};
 use serde_json::{json, Value};
@@ -28,9 +28,74 @@ const REPEATING_BREACH_EVENTS: &[&str] = &[
     "lock_profit_triggered",
 ];
 
-/// Each open leg on this instrument against the price (in the run's
-/// lock): the legs to exit and the events to send. A stop-driven exit
-/// trails the other open legs to entry when the strategy asks.
+/// One position against the price: its levels and extremes move on, and what
+/// it asks for joins `exits` and `events`. `old_side`: the side a flip is
+/// leaving, which asks for nothing while an exit of it is under way.
+fn judge_position(
+    leg: &mut LegState,
+    old_side: bool,
+    (run_id, ltp): (i64, f64),
+    (exits, events): (&mut Vec<LegExit>, &mut Vec<Event>),
+) {
+    let id = leg.leg_id;
+    let d = match risk_adapter::evaluate_leg(leg, ltp) {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::error!("Run {} leg {} not evaluated: {}", run_id, id, e);
+            return;
+        }
+    };
+    if old_side && leg.exit_in_flight() {
+        return;
+    }
+    if d.trail_armed && d.stop_moved {
+        events.push(Event::about(
+            "leg_trail_advanced",
+            format!(
+                "Trailing stop on {}leg {} moved to {}",
+                if old_side { "the old side of " } else { "" },
+                id,
+                d.stop_price
+                    .map(crate::risk::format_price)
+                    .unwrap_or_default()
+            ),
+            ev(Some(run_id), Some(id), "info"),
+            leg.position_ref.clone(),
+        ));
+    }
+    let Some((reason, kind)) = d.reason.and_then(|r| Some((r, exit_kind_for(r)?))) else {
+        return;
+    };
+    exits.push(LegExit {
+        leg_id: id,
+        kind,
+        position_ref: leg.position_ref.clone(),
+    });
+    leg.exit_decided = true;
+    events.push(Event::about(
+        if reason == BreachReason::Stop {
+            "leg_sl_hit"
+        } else {
+            "leg_target_hit"
+        },
+        if old_side {
+            format!("Old side of leg {}: {}", id, d.detail)
+        } else {
+            d.detail
+        },
+        ev(Some(run_id), Some(id), "warn"),
+        leg.position_ref.clone(),
+    ));
+}
+
+/// Each open position on this instrument against the price (in the run's
+/// lock): the legs to exit and the events to send. A flip's old side is
+/// judged by its own levels until it is closed, and before the leg's new
+/// position, whose exit takes the old side along: both then exit for their
+/// own reason. A stop-driven exit trails the other open legs to entry when
+/// the strategy asks. A leg that was leaving then and is still held follows
+/// before this price is judged, so that it is judged with its stop at its
+/// entry.
 fn evaluate_legs(
     run: &mut RunState,
     run_id: i64,
@@ -39,53 +104,28 @@ fn evaluate_legs(
 ) -> (Vec<LegExit>, Vec<Event>) {
     let mut leg_exits: Vec<LegExit> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
-    let ids: Vec<i64> = run
-        .legs
-        .values()
-        .filter(|l| l.status == "open" && l.symbol == symbol && l.exchange == exchange)
-        .map(|l| l.leg_id)
-        .collect();
-    for id in ids {
-        let Some(leg) = run.leg_mut(id) else { continue };
-        let d = match risk_adapter::evaluate_leg(leg, ltp) {
-            Ok(d) => d,
-            Err(e) => {
-                tracing::error!("Run {} leg {} not evaluated: {}", run_id, id, e);
-                continue;
-            }
-        };
-        if d.trail_armed && d.stop_moved {
+    if trail_sl_to_entry {
+        for (asked_by, moved) in risk_adapter::trail_due_to_entry(run, (symbol, exchange, ltp)) {
             events.push(Event::about(
-                "leg_trail_advanced",
+                "trail_to_entry_activated",
                 format!(
-                    "Trailing stop on leg {} moved to {}",
-                    id,
-                    d.stop_price
-                        .map(crate::risk::format_price)
-                        .unwrap_or_default()
+                    "Stop on leg {asked_by} moved leg {moved} to entry: the exit of leg {moved} did not close it"
                 ),
-                ev(Some(run_id), Some(id), "info"),
-                leg.position_ref.clone(),
+                ev(Some(run_id), Some(moved), "warn"),
+                run.leg(moved).and_then(|l| l.position_ref.clone()),
             ));
         }
-        if let Some(reason) = d.reason {
-            if let Some(kind) = exit_kind_for(reason) {
-                leg_exits.push(LegExit {
-                    leg_id: id,
-                    kind,
-                    position_ref: leg.position_ref.clone(),
-                });
-                events.push(Event::about(
-                    if reason == BreachReason::Stop {
-                        "leg_sl_hit"
-                    } else {
-                        "leg_target_hit"
-                    },
-                    d.detail.clone(),
-                    ev(Some(run_id), Some(id), "warn"),
-                    leg.position_ref.clone(),
-                ));
-            }
+    }
+    for leg in run
+        .legs
+        .values_mut()
+        .filter(|l| l.symbol == symbol && l.exchange == exchange)
+    {
+        if let Some(old) = leg.superseded.as_deref_mut() {
+            judge_position(old, true, (run_id, ltp), (&mut leg_exits, &mut events));
+        }
+        if leg.status == "open" {
+            judge_position(leg, false, (run_id, ltp), (&mut leg_exits, &mut events));
         }
     }
     if trail_sl_to_entry {
@@ -106,6 +146,22 @@ fn evaluate_legs(
         }
     }
     (leg_exits, events)
+}
+
+/// The positions behind a breach, a flip's old side included, for its event.
+fn breach_legs(run: &RunState) -> Vec<Value> {
+    run.legs
+        .values()
+        .flat_map(LegState::sides)
+        .filter(|l| l.status == "open" || l.realized_pnl != 0.0)
+        .map(|l| {
+            json!({
+                "symbol": l.symbol, "exchange": l.exchange, "ltp": l.ltp,
+                "mtm": (l.mtm * 100.0).round() / 100.0,
+                "tick_source": l.tick_source, "qty": l.qty, "position": l.position,
+            })
+        })
+        .collect()
 }
 
 /// The strategy-level breach this mark makes, if any (in the run's lock):
@@ -175,18 +231,6 @@ fn run_breach(
                 "overall_target" => strategy.overall_target_mtm.unwrap_or(0.0),
                 _ => aggregate.lock_floor.unwrap_or(0.0),
             };
-            let legs: Vec<Value> = run
-                .legs
-                .values()
-                .filter(|l| l.status == "open" || l.realized_pnl != 0.0)
-                .map(|l| {
-                    json!({
-                        "symbol": l.symbol, "exchange": l.exchange, "ltp": l.ltp,
-                        "mtm": (l.mtm * 100.0).round() / 100.0,
-                        "tick_source": l.tick_source, "qty": l.qty, "position": l.position,
-                    })
-                })
-                .collect();
             let kind = match sr {
                 "overall_sl" => "overall_sl_hit",
                 "overall_target" => "overall_target_hit",
@@ -204,7 +248,7 @@ fn run_breach(
                         "reason": sr,
                         "threshold": (threshold * 100.0).round() / 100.0,
                         "triggering_tick": {"symbol": symbol, "exchange": exchange, "ltp": ltp},
-                        "legs": legs,
+                        "legs": breach_legs(run),
                     })),
                 },
             ));
@@ -235,11 +279,13 @@ impl StrategyModule {
         }
     }
 
-    /// The running runs with an open leg on the instrument.
+    /// The running runs with an open position on the instrument, a flip's
+    /// old side included.
     fn runs_holding(&self, symbol: &str, exchange: &str) -> Vec<i64> {
         let holds = |r: &mut RunState| {
             r.legs
                 .values()
+                .flat_map(LegState::sides)
                 .any(|l| l.status == "open" && l.symbol == symbol && l.exchange == exchange)
         };
         self.state
@@ -325,6 +371,8 @@ impl StrategyModule {
             self.emit(strategy.id, &strategy.user_id, e.kind, &e.message, e.fields)
                 .await;
         }
+        let exits = decided.leg_exits.iter().chain(&decided.after_stop);
+        let exits: Vec<_> = exits.map(|x| (x.leg_id, x.position_ref.clone())).collect();
         if !decided.leg_exits.is_empty() {
             self.act_on_risk(run_id, (strategy, mode), None, decided.leg_exits)
                 .await;
@@ -337,6 +385,7 @@ impl StrategyModule {
             self.act_on_risk(run_id, (strategy, mode), None, decided.after_stop)
                 .await;
         }
+        self.state.exits_had_their_turn(run_id, &exits);
     }
 
     /// What risk decided, once the lock is released: a strategy-level

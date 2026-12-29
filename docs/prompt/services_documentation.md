@@ -53,6 +53,8 @@ socket, so they are validated and rate-limited like an SDK client
 | Order book, trade book, positions, holdings, funds, order status, open position | `services/account_service.rs` |
 | Quotes, multi-quotes, depth, history, intervals, ticker, margin | `services/market_data_service.rs` |
 | Symbol, search, expiry, instruments, freeze quantities | `services/symbol_service.rs`, `services/freeze_qty_service.rs` |
+| Which strategy holds which position (`position_strategies_service.py`, for the Positions page) | `services/position_strategies_service.rs`, over the strategy book in `strategy/book/` |
+| P&L of one strategy (`strategy_pnl_service.py`, for Flow) | `flow/nodes/books.rs`, over the same book |
 | GTT | `services/gtt_service.rs` |
 | Analyzer status and toggle | `services/analyzer_service.rs` |
 | Order router and Action Center (Semi-Auto) | `services/order_router.rs`, `services/action_center_service.rs` |

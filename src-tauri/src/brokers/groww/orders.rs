@@ -392,7 +392,15 @@ fn quantities_read(rows: &[Value]) -> bool {
 /// fails is an error, not an empty book; an FNO read that fails is skipped,
 /// since it fails on accounts without F&O.
 pub(crate) async fn raw_orders(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<GrowwOrder>> {
-    let mut all = Vec::new();
+    Ok(orders_and_unread(core, auth).await?.rows)
+}
+
+/// The exchanges of the FNO segment.
+const FNO_EXCHANGES: &[&str] = &["NFO", "BFO"];
+
+/// The orders of `raw_orders`, and the exchanges of a skipped segment.
+async fn orders_and_unread(core: &GrowwCore, auth: &AuthToken) -> Result<Proof<GrowwOrder>> {
+    let mut all = Proof::from(Vec::new());
     for segment in [SEGMENT_CASH, SEGMENT_FNO] {
         match paged::<GrowwOrder>(
             core,
@@ -404,7 +412,7 @@ pub(crate) async fn raw_orders(core: &GrowwCore, auth: &AuthToken) -> Result<Vec
         )
         .await?
         {
-            Ok(list) => all.extend(list),
+            Ok(list) => all.rows.extend(list),
             Err(why) if mapping::says_no_positions(&why) => {}
             Err(why) if segment == SEGMENT_CASH => {
                 tracing::error!("Groww order list (CASH) could not be read: {}", why);
@@ -415,7 +423,8 @@ pub(crate) async fn raw_orders(core: &GrowwCore, auth: &AuthToken) -> Result<Vec
                 }));
             }
             Err(why) => {
-                tracing::warn!("Groww order list (FNO) could not be read, skipped: {}", why)
+                tracing::warn!("Groww order list (FNO) could not be read, skipped: {}", why);
+                all.unread = FNO_EXCHANGES;
             }
         }
     }
@@ -427,6 +436,12 @@ pub async fn get_order_book(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Or
         &raw_orders(core, auth).await?,
         &core.symbols,
     ))
+}
+
+/// The order book as proof: with the exchanges that it leaves out.
+pub async fn orders_as_proof(core: &GrowwCore, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let read = orders_and_unread(core, auth).await?;
+    Ok(read.map(|o| TaggedOrder::unjudged(mapping::map_order(&o, &core.symbols), None)))
 }
 
 /// Cancel every open order (web `cancel_all_orders_api`). An unreadable
@@ -492,10 +507,17 @@ async fn order_trades(
 /// synthesised: if Groww cannot return an order's trades, the trade book is
 /// an error rather than an invented fill.
 pub async fn get_trade_book(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Trade>> {
-    let orders = raw_orders(core, auth).await?;
+    Ok(trades_as_proof(core, auth).await?.rows)
+}
+
+/// The trade book as proof: with the exchanges whose orders, by which the
+/// trades are read, the order book leaves out.
+pub async fn trades_as_proof(core: &GrowwCore, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let orders = orders_and_unread(core, auth).await?;
     let mut out = Vec::new();
     let mut failed = 0usize;
     for o in orders
+        .rows
         .iter()
         .filter(|o| o.filled_quantity > 0 && !o.groww_order_id.is_empty())
     {
@@ -517,7 +539,10 @@ pub async fn get_trade_book(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Tr
             failed
         )));
     }
-    Ok(out)
+    Ok(Proof {
+        rows: out,
+        unread: orders.unread,
+    })
 }
 
 /// Last traded prices from `/v1/live-data/ltp` (web `_live_prices`), 50
@@ -581,8 +606,8 @@ pub(crate) async fn live_prices(
 /// The position book (web `get_positions`).
 pub(crate) struct PositionRead {
     pub rows: Vec<Position>,
-    /// Segments a strict read could not read (FNO only; a CASH failure in a
-    /// strict read is an error).
+    /// Segments that could not be read (FNO only; a CASH failure is an
+    /// error).
     pub failed: Vec<&'static str>,
 }
 
@@ -624,9 +649,8 @@ async fn segment_positions(
 }
 
 /// Both segments' positions (web `get_positions(strict, include_ltp)`).
-/// `strict` (the smart-order read) reports an unreadable CASH segment as an
-/// error and an unreadable FNO segment in `failed`; otherwise a refused
-/// segment is logged and left out. `include_ltp` adds live prices and P&L.
+/// An unreadable CASH segment is an error, in the smart-order read's words
+/// when `strict`; a refused FNO segment is in `failed`. `include_ltp` adds live prices and P&L.
 pub(crate) async fn read_positions(
     core: &GrowwCore,
     auth: &AuthToken,
@@ -654,9 +678,7 @@ pub(crate) async fn read_positions(
         Ok(rows) => raw.extend(rows.into_iter().map(|p| (p, SEGMENT_FNO))),
         Err(why) => {
             tracing::warn!("Groww FNO positions could not be read: {}", why);
-            if strict {
-                failed.push(SEGMENT_FNO);
-            }
+            failed.push(SEGMENT_FNO);
         }
     }
     let mut rows: Vec<Position> = raw
@@ -711,6 +733,20 @@ fn position_unread(strict: bool) -> AppError {
 
 pub async fn get_positions(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Position>> {
     Ok(read_positions(core, auth, false, true).await?.rows)
+}
+
+/// The position book, and the exchanges of a segment Groww refused.
+pub async fn get_positions_and_unread(
+    core: &GrowwCore,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, Vec<&'static str>)> {
+    let read = read_positions(core, auth, false, true).await?;
+    let unread = if read.failed.is_empty() {
+        Vec::new()
+    } else {
+        FNO_EXCHANGES.to_vec()
+    };
+    Ok((read.rows, unread))
 }
 
 /// Square off every open position at MARKET (web `close_all_positions`):

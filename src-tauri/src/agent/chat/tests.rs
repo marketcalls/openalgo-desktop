@@ -64,6 +64,23 @@ pub(crate) fn frames(body: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The requirement the page is sent when the model asks for a save: what
+/// the trader's approval card is drawn from.
+pub(crate) async fn requirement(
+    tools: &'static [ToolGroup],
+    tool: &'static str,
+    args: Value,
+) -> Value {
+    let h = harness(vec![Reply::Calls(vec![("c1", tool, args.to_string())])]).await;
+    h.ctx().agent.set_toolkits(tools);
+    let (_, f, raw) = h
+        .chat("/agent/api/chat/stream", json!({"message": "save it"}))
+        .await;
+    let confirm = f.last().unwrap_or_else(|| panic!("{}", raw));
+    assert_eq!(confirm["type"], "confirm", "{}", raw);
+    confirm["requirements"][0].clone()
+}
+
 pub(crate) fn types(frames: &[Value]) -> Vec<String> {
     frames
         .iter()
@@ -130,6 +147,9 @@ impl AgentTool for Echo {
         if self.0.name == "draw" {
             ctx.viz
                 .emit("draw", "candles", Map::new(), "INFY", "history_service");
+        }
+        if self.0.name == "approval_time" {
+            return ToolOutcome::json(&json!({"approved_at": ctx.approved_at}));
         }
         ToolOutcome::json(&json!({"tool": self.0.name, "args": args}))
     }
@@ -399,6 +419,31 @@ async fn an_approval_pauses_the_turn_and_resumes_it_once() {
     let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(body)).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(v["message"], crate::agent::chat::build::ALREADY_ANSWERED);
+}
+
+/// The duplicate-order check counts to the trader's approval, which is when
+/// the decision came in, not when the card's turn began.
+#[tokio::test]
+async fn an_approved_call_knows_when_it_was_approved() {
+    const APPROVAL_TIME: &[ToolGroup] = &[ToolGroup {
+        build: |_| vec![echo("approval_time", true)],
+        ..TEST_TOOLKITS[0]
+    }];
+    let h = harness(vec![
+        Reply::Calls(vec![("c9", "approval_time", r#"{"symbol":"SBIN"}"#.into())]),
+        Reply::Text(vec!["Done."]),
+    ])
+    .await;
+    h.ctx().agent.set_toolkits(APPROVAL_TIME);
+    let (confirm, conv) = paused(&h).await;
+    h.t.clock.advance(chrono::Duration::minutes(4));
+    let approved = json!(h.ctx().now());
+    let body =
+        json!({"run_id": confirm["run_id"], "conversation_id": conv, "decisions": {"c9": true}});
+    let (_, f, raw) = h.chat("/agent/api/chat/confirm", body).await;
+    assert_eq!(f[2]["type"], "tool_end", "{}", raw);
+    let result = f[2]["result"].as_str().unwrap();
+    assert!(result.contains(approved.as_str().unwrap()), "{}", raw);
 }
 
 #[tokio::test]

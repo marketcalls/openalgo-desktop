@@ -106,7 +106,7 @@ Feature: The charting terminal
 
   # Source: src/components/trading/ChartPane.tsx
   # Test: src/components/trading/ChartPane.actions.test.tsx "closes through the dock route only after a confirmation naming side, quantity and product"
-  # Test: src/components/trading/ChartPane.actions.test.tsx "says sandbox in analyzer mode and leaves the destination to the server"
+  # Test: src/components/trading/ChartPane.actions.test.tsx "says sandbox in analyzer mode, and the server is told so"
   @FR-CHT-07
   Scenario Outline: Closing a position from the chart asks first
     Given the app is in <mode> mode
@@ -132,6 +132,17 @@ Feature: The charting terminal
     And a ticket to sell 260 opens and is not sent
     But no ticket opens when the close was refused
 
+  # Source: src/components/trading/dock/useWithdrawOnSwitch.ts
+  # Test: src/components/trading/ChartPane.actions.test.tsx "takes back the question of %s when OpenAlgo changes to Live"
+  # Test: src/components/trading/dock/TradingDock.test.tsx "takes its question back when OpenAlgo changes the mode, and says so"
+  # Test: src/components/trading/dock/TradingDock.test.tsx "takes back the question of Cancel all too: those are the orders of the other mode"
+  @FR-CHT-07
+  Scenario: A question about a sandbox position is not answered in Live
+    Given the terminal asks whether to close a sandbox position
+    When OpenAlgo changes to Live before the trader answers
+    Then the question goes away
+    And the trader is told that nothing was sent
+
   # Source: src/components/trading/ChartPane.tsx
   # Test: src/components/trading/ChartPane.actions.test.tsx "sends nothing for half when the position moved since the menu opened"
   # Test: src/components/trading/ChartPane.actions.test.tsx "closes half in whole lots on the closing side, through the ticket path"
@@ -152,6 +163,25 @@ Feature: The charting terminal
     When the trader cancels the order and closes the position from their rows
     Then only that order is cancelled
     And only SBIN with that product is squared off
+
+  # Source: src/components/trading/dock/orderActions.ts
+  # Test: src/components/trading/dock/TradingDock.test.tsx "names the mode the dock shows (%s)"
+  # Test: src/components/trading/dock/TradingDock.test.tsx "refused in %s, says so and shows the mode OpenAlgo is in"
+  # Test: src/components/trading/ChartPane.actions.test.tsx "says sandbox in analyzer mode, and the server is told so"
+  # Test: src-tauri/src/server/tests/position_strategies.rs "a_close_pressed_in_the_other_mode_closes_nothing"
+  @FR-CHT-09
+  Scenario Outline: A close from the terminal never reaches the other mode
+    Given the terminal shows <shown>
+    And OpenAlgo was switched to <now> somewhere else, which the terminal has not heard of
+    When the trader confirms Close or Close all in the dock, or Close position on the chart
+    Then nothing is closed
+    And the trader is told that OpenAlgo is in <now> mode
+    And the terminal shows <now>
+
+    Examples:
+      | shown   | now     |
+      | Sandbox | Live    |
+      | Live    | Sandbox |
 
   # Source: src/lib/trading/workspaceGrid.ts
   # Test: src/lib/trading/workspaceGrid.test.ts "round trips all cells in the $id preset"

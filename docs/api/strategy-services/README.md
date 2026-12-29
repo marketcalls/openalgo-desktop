@@ -325,10 +325,14 @@ The full list, with the desktop's additions, is on the
 - **`order_unconfirmed`** and **`order_unconfirmed_held`** (`critical`, desktop
   only): an order may be at the broker without a definite answer. See
   [`/events`](./events.md).
+- **`order_change_refused`** (`critical`, desktop only): the broker refused a
+  cancel or a change and shows the order as rejected, but it may still be
+  working. Nothing more is sent for that position until it ends.
 - **`leg_expiry_fallback`** (`warn`): the chain did not list the expiry the leg
   asked for, so a nearer one was used.
 - **`flip_outgoing_exit_rejected`** (`critical`): the outgoing side of a signal
-  flip is still held and still managed.
+  flip is still held. In the desktop its stop, target and trail are still
+  watched.
 
 ### Webhook results
 
@@ -358,7 +362,7 @@ Money fields are JSON numbers, never strings.
 | A strategy edited while it was starting | Not checked | 409 `The strategy was changed while it was starting, so it did not start. Start it again.` |
 | New entries after a gap in order updates | Not paused | Paused for a few seconds while the order book is re-read; exits keep running |
 | Live run, broker account changed | Not checked per run | No order sent; the run waits for its own account |
-| Extra event kinds | None | `order_unconfirmed*`, `schedule_missed` |
+| Extra event kinds | None | `order_unconfirmed*`, `order_change_refused`, `schedule_missed` |
 | Webhook IP allowlist | Matches the real client address through a proxy | Matches devices on your network only; a caller through a tunnel never matches a non-empty allowlist |
 | Webhook auto-lock | None | Locked after 10 refused-address alerts in 10 minutes |
 | Webhook while OpenAlgo is locked | Not applicable | 503, nothing placed |

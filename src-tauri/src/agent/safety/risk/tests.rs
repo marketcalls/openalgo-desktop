@@ -6,7 +6,7 @@
 //! verdict field the model and the audit trail read. The desktop's pure
 //! guard must give the same answer at every step.
 
-use super::book::Book;
+use super::book::{Book, Moment};
 use super::*;
 use crate::agent::safety::limits::RiskLimits;
 use chrono::{DateTime, Duration, Utc};
@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::str::FromStr;
+
+mod repeats;
 
 const VECTORS: &str = include_str!("../../../../tests/fixtures/agent/risk_vectors.json");
 
@@ -74,6 +76,11 @@ fn obj(v: &Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
+/// An order approved and checked at the same moment.
+fn at_once(now: DateTime<Utc>) -> Moment {
+    Moment { approved: now, now }
+}
+
 /// One step of a recorded session, run on the desktop's guard.
 fn run_step(
     limits: &RiskLimits,
@@ -93,7 +100,14 @@ fn run_step(
         .unwrap_or(true)
         .then_some(token.as_str());
     let v = match step["call"].as_str().unwrap_or("") {
-        "check_order" => check_order(limits, &gate, book, &obj(&step["args"]), now, token),
+        "check_order" => check_order(
+            limits,
+            &gate,
+            book,
+            &obj(&step["args"]),
+            at_once(now),
+            token,
+        ),
         "check_basket" => {
             let legs = step["legs"].as_array().cloned().unwrap_or_default();
             check_basket(
@@ -102,7 +116,7 @@ fn run_step(
                 book,
                 &legs,
                 &step["available_funds"],
-                now,
+                at_once(now),
                 token,
             )
         }
@@ -115,7 +129,7 @@ fn run_step(
             let done = if call == "release" {
                 release(book, &target)
             } else {
-                commit(book, &target)
+                settle(book, &target, now, true)
             };
             verdicts.push(None);
             return json!(done);
@@ -124,6 +138,18 @@ fn run_step(
     let out = answer(&v);
     verdicts.push(Some(v));
     out
+}
+
+/// The web's recordings leave most orders without an outcome, which its guard
+/// does not look at. Here an order without one is still on its way, so what a
+/// recording never settles was answered at once.
+fn answered_at_once(book: &mut Book, steps: &[Value], i: usize, v: &Verdict, now: DateTime<Utc>) {
+    let settled = steps[i..]
+        .iter()
+        .any(|s| s["of"].as_u64() == Some(i as u64));
+    if !settled {
+        settle(book, v, now, true);
+    }
 }
 
 #[test]
@@ -139,15 +165,13 @@ fn every_verdict_matches_the_webs() {
             .unwrap();
         let mut book = Book::default();
         let mut verdicts = Vec::new();
-        for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-            let got = run_step(
-                &limits,
-                file,
-                &mut book,
-                &mut verdicts,
-                step,
-                at(start, step),
-            );
+        let steps = case["steps"].as_array().unwrap();
+        for (i, step) in steps.iter().enumerate() {
+            let now = at(start, step);
+            let got = run_step(&limits, file, &mut book, &mut verdicts, step, now);
+            if let Some(Some(v)) = verdicts.last() {
+                answered_at_once(&mut book, steps, i, v, now);
+            }
             assert_eq!(got, step["expect"], "case '{}' step {}", name, i);
             assert_eq!(
                 json!(book.orders_claimed),
@@ -267,7 +291,7 @@ fn the_eleven_rules_run_in_order() {
             &gate(file, Some(false)),
             &mut Book::default(),
             &order,
-            now,
+            at_once(now),
             Some("t"),
         );
         seen.push(v.code.as_str());
@@ -296,7 +320,7 @@ fn the_eleven_rules_run_in_order() {
             &gate(false, None),
             &mut Book::default(),
             &order,
-            now,
+            at_once(now),
             None
         )
         .code,
@@ -505,9 +529,23 @@ fn a_restated_order_is_still_a_duplicate() {
     ];
     for (first, second) in pairs {
         let mut book = Book::default();
-        let a = check_order(&l, &open, &mut book, &order(first.clone()), now, Some("a"));
+        let a = check_order(
+            &l,
+            &open,
+            &mut book,
+            &order(first.clone()),
+            at_once(now),
+            Some("a"),
+        );
         assert!(a.allowed, "{:?}", a);
-        let b = check_order(&l, &open, &mut book, &order(second.clone()), now, Some("b"));
+        let b = check_order(
+            &l,
+            &open,
+            &mut book,
+            &order(second.clone()),
+            at_once(now),
+            Some("b"),
+        );
         assert_eq!(
             b.code,
             RiskCode::DuplicateOrder,
@@ -519,6 +557,104 @@ fn a_restated_order_is_still_a_duplicate() {
     // A price the type does use still tells two orders apart.
     let mut book = Book::default();
     let limit = |p: f64| order(json!({"price_type": "LIMIT", "price": p}));
-    assert!(check_order(&l, &open, &mut book, &limit(100.0), now, Some("a")).allowed);
-    assert!(check_order(&l, &open, &mut book, &limit(100.5), now, Some("b")).allowed);
+    assert!(check_order(&l, &open, &mut book, &limit(100.0), at_once(now), Some("a")).allowed);
+    assert!(check_order(&l, &open, &mut book, &limit(100.5), at_once(now), Some("b")).allowed);
+}
+
+/// openalgo#2621: an order another chat was just allowed is refused here
+/// when both go the same way, or when where either went is not known; the
+/// smallest age is the one told.
+#[test]
+fn another_chats_order_counts_unless_it_went_the_other_way() {
+    let mut l = RiskLimits::defaults(std::path::Path::new("/data"));
+    l.trading_enabled = true;
+    l.require_analyzer_mode = false;
+    let now = Utc::now();
+    let args = obj(
+        &json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS"}),
+    );
+    let gate = |analyzer_mode| Gate {
+        kill_switch_file_present: false,
+        analyzer_mode,
+    };
+    for (theirs, mine, refused) in [
+        (Some(false), Some(false), true),
+        (Some(true), Some(true), true),
+        (Some(true), Some(false), false),
+        (Some(false), Some(true), false),
+        (None, Some(false), true),
+        (Some(true), None, true),
+    ] {
+        let mut other = Book::default();
+        let sent = now - Duration::seconds(4);
+        let v = check_order(
+            &l,
+            &gate(theirs),
+            &mut other,
+            &args,
+            at_once(sent),
+            Some("a"),
+        );
+        assert!(v.allowed, "{:?}", v);
+        let mut book = Book {
+            other_chats: vec![other],
+            ..Book::default()
+        };
+        let v = check_order(&l, &gate(mine), &mut book, &args, at_once(now), Some("b"));
+        assert_eq!(!v.allowed, refused, "{:?} then {:?}: {:?}", theirs, mine, v);
+        if refused {
+            assert_eq!(v.code, RiskCode::DuplicateOrder);
+            assert_eq!(v.details["seconds_ago"], 4.0);
+            assert_eq!(v.details["other_chat"], true);
+        }
+    }
+}
+
+/// A check reads the time, then waits for the database. The order that went
+/// ahead of it meanwhile carries the later time, and is the same order.
+#[test]
+fn an_order_allowed_while_the_check_waited_is_a_duplicate() {
+    let mut l = RiskLimits::defaults(std::path::Path::new("/data"));
+    l.trading_enabled = true;
+    l.require_analyzer_mode = false;
+    let window = l.duplicate_order_window_seconds;
+    let now = Utc::now();
+    let args = obj(
+        &json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS"}),
+    );
+    let live = Gate {
+        kill_switch_file_present: false,
+        analyzer_mode: Some(false),
+    };
+    for (later, refused) in [
+        (Duration::milliseconds(40), true),
+        (Duration::seconds(window) - Duration::milliseconds(1), true),
+        // The clock was set back: not this order's wait.
+        (Duration::seconds(window), false),
+    ] {
+        let mut theirs = Book::default();
+        let v = check_order(
+            &l,
+            &live,
+            &mut theirs,
+            &args,
+            at_once(now + later),
+            Some("a"),
+        );
+        assert!(v.allowed, "{:?}", v);
+        assert!(settle(&mut theirs, &v, now + later, true));
+        let own = theirs.clone();
+        let in_another_chat = Book {
+            other_chats: vec![theirs],
+            ..Book::default()
+        };
+        for mut book in [own, in_another_chat] {
+            let v = check_order(&l, &live, &mut book, &args, at_once(now), Some("b"));
+            assert_eq!(!v.allowed, refused, "{:?}: {:?}", later, v);
+            if refused {
+                assert_eq!(v.code, RiskCode::DuplicateOrder);
+                assert_eq!(v.details["seconds_ago"], 0.0);
+            }
+        }
+    }
 }

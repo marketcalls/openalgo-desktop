@@ -9,6 +9,7 @@ use super::mapping::{self, OrderFields};
 use super::IiflCapitalBroker;
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
@@ -110,31 +111,37 @@ pub(super) async fn send_order(
     if accepted && !order_id.is_empty() {
         return Ok(order_id);
     }
-    if accepted || data.get(super::UNREADABLE).is_some() {
-        // A success without an order id, or an answer that could not be
-        // read: the order may exist (LOG-08).
+    if accepted {
+        // A success without an order id: the order may exist (LOG-08).
         tracing::warn!(
             status = status.as_u16(),
-            "IIFL Capital did not confirm an order (no order id or unreadable answer)"
+            "IIFL Capital did not confirm an order (no order id)"
         );
         return Err(AppError::uncertain(
             "IIFL Capital did not confirm the order. Check the order book before placing it again.",
             None,
         ));
     }
-    // Only IIFL Capital's explicit failure (a failure status at the top or
-    // on the order's row) is a refusal (LOG-08).
-    let failure = |v: Option<&Value>| {
-        v.and_then(Value::as_str).is_some_and(|s| {
-            matches!(
-                s.trim().to_ascii_lowercase().as_str(),
-                "error" | "failure" | "failed" | "fail" | "not ok" | "not_ok" | "rejected"
-            )
-        })
+    // Only IIFL Capital's explicit failure (a failure status or its error
+    // code at the top or on the order's row) is a refusal (LOG-08), and not
+    // for a code it has answered for a placed order (`outcome::answer`).
+    let either = |said: fn(&str) -> bool| {
+        [data.get("status"), first.get("status")]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(said)
     };
-    let failed = failure(data.get("status")) || failure(first.get("status"));
-    if !failed && status.is_success() && !order_id.is_empty() {
-        // An order id and no failure: IIFL Capital took the order.
+    let failed = either(|s| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "error" | "failure" | "failed" | "fail" | "not ok" | "not_ok" | "rejected"
+        )
+    });
+    let coded = either(outcome::answer::is_error_code);
+    if !order_id.is_empty() && (coded || (!failed && status.is_success())) {
+        // An order id and no failure, or only an error code beside it: IIFL
+        // Capital took the order. A code is no proof that it did not.
         tracing::warn!("IIFL Capital order answer carried an id without a success status");
         return Ok(order_id);
     }
@@ -144,11 +151,7 @@ pub(super) async fn send_order(
         "IIFL Capital refused an order: {}",
         why
     );
-    Err(crate::brokers::common::outcome::not_accepted(
-        status.as_u16(),
-        failed,
-        why,
-    ))
+    Err(outcome::not_accepted(status.as_u16(), failed || coded, why))
 }
 
 pub async fn place_order(
@@ -306,7 +309,7 @@ pub async fn close_all_positions(
             mapping::resolve_symbol(&row, &exchange, b.resolver()),
             exchange
         );
-        let placed = crate::brokers::common::outcome::placing(send_order(b, auth, payload))
+        let placed = outcome::placing(send_order(b, auth, payload))
             .await
             .map(|order_id| OrderResponse {
                 order_id,

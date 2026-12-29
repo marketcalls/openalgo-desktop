@@ -299,6 +299,7 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
                     .to_string(),
                 side: vs(r, "buyorsell").unwrap_or_default().to_ascii_uppercase(),
                 quantity: vi(r, "tradeqty") as i32,
+                traded: Traded::fill(vi(r, "tradeqty")),
                 average_price: py_round(scale(vf(r, "tradeprice"), Some(p)), 2),
                 trade_value: py_round(scale(vf(r, "tradevalue"), Some(p)), 2),
                 timestamp: vs(r, "tradetime").unwrap_or_default(),
@@ -416,6 +417,15 @@ pub fn map_holdings(rows: &[Value], symbols: &SymbolResolver) -> Vec<Holding> {
             }
         })
         .collect()
+}
+
+/// The product under which Motilal's books show an order sent as `product`:
+/// F&O has the one product NORMAL, which is carried, so an MIS order reads back
+/// as NRML there. Both words are the web's (its `map_product_type` and
+/// `reverse_map_product_type`).
+pub fn book_product(product: Product, exchange: Exchange) -> Product {
+    let shown = reverse_map_product_type(position_product(product, exchange));
+    shown.parse().unwrap_or(product)
 }
 
 /// Product the web compares positions against in `get_open_position`.

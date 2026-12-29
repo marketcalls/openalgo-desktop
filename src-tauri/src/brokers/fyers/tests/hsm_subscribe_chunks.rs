@@ -182,3 +182,84 @@ fn a_large_mode_upgrade_goes_out_in_capped_frames() {
         .collect();
     assert_eq!(topics, want);
 }
+
+/// The topics of each of `frames`.
+fn by_frame(frames: &[Message]) -> Vec<Vec<String>> {
+    let topics = frames.iter().map(|f| decode(binary(f)).0);
+    topics.collect()
+}
+
+/// `n` topics of one kind, as `equities` numbers them.
+fn topics_of(kind: &str, n: std::ops::Range<usize>) -> Vec<String> {
+    n.map(|i| format!("{kind}|nse_cm|{}", 1000 + i)).collect()
+}
+
+fn in_depth(subs: &[FeedSubscription]) -> Vec<FeedSubscription> {
+    let depth = subs.iter().map(|s| s.with_mode(FeedMode::Depth));
+    depth.collect()
+}
+
+/// Web openalgo#2982: a Depth subscribe holds a quote and a depth topic per
+/// symbol, and Fyers streamed the depth alone when both came in one frame.
+/// Each kind goes in frames of its own, the quotes first, and so does the
+/// whole set again after a reconnect.
+#[test]
+fn quotes_and_depth_go_out_in_frames_of_their_own() {
+    let subs = in_depth(&equities(120));
+    let want = [
+        topics_of("sf", 0..100),
+        topics_of("sf", 100..120),
+        topics_of("dp", 0..100),
+        topics_of("dp", 100..120),
+    ];
+    let mut f = feed();
+    let frames = f.subscribe_frames(&subs);
+    assert_eq!(decode_all(&frames).len(), 240, "every topic once");
+    assert_eq!(by_frame(&frames), want);
+
+    f.on_connected();
+    let (replay, _) = f.resync_frames(&subs);
+    assert_eq!(by_frame(&replay), want, "after a reconnect");
+}
+
+/// The same when some symbols are wanted as quotes and some with depth, with
+/// an index among them, which has a value and no depth.
+#[test]
+fn an_index_goes_with_the_quotes() {
+    let all = equities(2);
+    let index = FeedSubscription {
+        symbol: "NIFTY".into(),
+        exchange: "NSE_INDEX".into(),
+        token: "101000000026000".into(),
+        brsymbol: "NSE:NIFTY50-INDEX".into(),
+        brexchange: "NSE".into(),
+        mode: FeedMode::Depth,
+        depth: 5,
+    };
+    let subs = [all[0].with_mode(FeedMode::Depth), index, all[1].clone()];
+    let frames = by_frame(&feed().subscribe_frames(&subs));
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    assert_eq!(frames[0].len(), 3, "{frames:?}");
+    assert_eq!(frames[0][0], "sf|nse_cm|1000");
+    assert!(frames[0][1].starts_with("if|nse_cm|"), "{frames:?}");
+    assert_eq!(frames[0][2], "sf|nse_cm|1001");
+    assert_eq!(frames[1], ["dp|nse_cm|1000"]);
+}
+
+/// A change to Depth asks for the depth alone, its quote is there already.
+/// Both are asked for after the next reconnect, apart again.
+#[test]
+fn a_change_to_depth_keeps_the_kinds_apart() {
+    let quotes = equities(2);
+    let depth = in_depth(&quotes);
+    let mut f = feed();
+    f.subscribe_frames(&quotes);
+    for (i, (old, new)) in quotes.iter().zip(&depth).enumerate() {
+        let frames = by_frame(&f.mode_change_frames(old, new));
+        assert_eq!(frames, [topics_of("dp", i..i + 1)]);
+    }
+    f.on_connected();
+    let (replay, _) = f.resync_frames(&depth);
+    let want = [topics_of("sf", 0..2), topics_of("dp", 0..2)];
+    assert_eq!(by_frame(&replay), want);
+}

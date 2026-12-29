@@ -705,6 +705,22 @@ async fn a_held_live_exit_is_listed_on_the_health_page_and_released_by_the_trade
         "{}",
         alerts
     );
+    // No stop goes out for the position meanwhile (the prices above), and
+    // neither the alert nor the order's own line says that it is looked
+    // after.
+    for (said, part) in [
+        (
+            alerts.to_string(),
+            "a stop-loss, target or square-off may not be sent for its position",
+        ),
+        (
+            rows[0]["message"].to_string(),
+            "no stop-loss, target or square-off is sent for this position",
+        ),
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+        assert!(!said.contains("stays managed"), "{said}");
+    }
     // A pass whose book read fails settles nothing: the alert stays
     // (review P2-1).
     *a.mock.order_book.lock() = Some(Err("The broker is busy".into()));
@@ -751,7 +767,7 @@ async fn a_held_live_exit_is_listed_on_the_health_page_and_released_by_the_trade
 #[tokio::test]
 async fn not_placed_is_refused_while_the_books_show_the_order() {
     use axum::http::StatusCode;
-    use openalgo_desktop_lib::brokers::types::{Order, Trade};
+    use openalgo_desktop_lib::brokers::types::{Order, Trade, Traded};
     let a = app();
     a.ctx.reconciler.stop();
     let cfg = config("Live", json!([short_call_leg()]), json!({}));
@@ -849,6 +865,7 @@ async fn not_placed_is_refused_while_the_books_show_the_order() {
         product: "NRML".into(),
         side: "BUY".into(),
         quantity: 65,
+        traded: Traded::Fill(65),
         average_price: 121.0,
         trade_value: 7865.0,
         timestamp: String::new(),

@@ -14,7 +14,7 @@ use chrono::{Datelike, NaiveDate, TimeZone, Weekday};
 use chrono_tz::Asia::Kolkata;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Web `SUPPORTED_EXCHANGES`, in the web's order (timings are listed in it).
 pub const SUPPORTED_EXCHANGES: &[&str] = &[
@@ -22,6 +22,9 @@ pub const SUPPORTED_EXCHANGES: &[&str] = &[
 ];
 pub const HOLIDAY_TYPES: &[&str] = &["TRADING_HOLIDAY", "SETTLEMENT_HOLIDAY", "SPECIAL_SESSION"];
 pub const CRYPTO_EXCHANGES: &[&str] = &["CRYPTO"];
+/// The exchange whose closing makes a day a holiday for the market as a whole
+/// (web openalgo#2968).
+pub(crate) const CASH_EXCHANGE: &str = "NSE";
 
 /// Web `FO_CLOSE`: the NFO and BFO close, ms from IST midnight. Equity
 /// derivatives trade past the cash close: from 7 December 2026 (SEBI circular
@@ -181,42 +184,64 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The holidays the app ships, by year.
+fn shipped_holidays() -> Result<BTreeMap<i32, Vec<SeedHoliday>>> {
+    Ok(serde_json::from_str(SEED_JSON)?)
+}
+
 /// Insert every web holiday whose date is not in the table yet.
-pub fn seed_holidays(conn: &Connection) -> Result<usize> {
-    let seed: std::collections::BTreeMap<String, Vec<SeedHoliday>> =
-        serde_json::from_str(SEED_JSON)?;
+fn seed_holidays(conn: &Connection) -> Result<usize> {
+    shipped_holidays()?
+        .iter()
+        .map(|(year, list)| seed_year(conn, *year, list))
+        .sum()
+}
+
+/// Insert the holidays of `year` whose date is not in the table yet.
+fn seed_year(conn: &Connection, year: i32, list: &[SeedHoliday]) -> Result<usize> {
     let mut added = 0;
-    for (year, list) in seed {
-        let year: i32 = year
-            .parse()
-            .map_err(|_| AppError::Internal("bad holiday seed".into()))?;
-        for h in list {
-            let exists: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM market_holidays WHERE holiday_date = ?1 OR date = ?1)",
-                [&h.date],
-                |r| r.get(0),
-            )?;
-            if exists {
-                continue;
-            }
-            let id = insert_holiday_row(conn, &h.date, &h.description, &h.holiday_type, year)?;
-            for ex in &h.closed {
-                insert_exchange_row(conn, id, ex, false, None, None)?;
-            }
-            for o in &h.open {
-                insert_exchange_row(
-                    conn,
-                    id,
-                    &o.exchange,
-                    true,
-                    Some(o.start_time),
-                    Some(o.end_time),
-                )?;
-            }
-            added += 1;
+    for h in list {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM market_holidays WHERE holiday_date = ?1 OR date = ?1)",
+            [&h.date],
+            |r| r.get(0),
+        )?;
+        if exists {
+            continue;
         }
+        let id = insert_holiday_row(conn, &h.date, &h.description, &h.holiday_type, year)?;
+        for ex in &h.closed {
+            insert_exchange_row(conn, id, ex, false, None, None)?;
+        }
+        for o in &h.open {
+            insert_exchange_row(
+                conn,
+                id,
+                &o.exchange,
+                true,
+                Some(o.start_time),
+                Some(o.end_time),
+            )?;
+        }
+        added += 1;
     }
     Ok(added)
+}
+
+/// Web `add_2027_calendar` (openalgo#2968): the holidays of 2027 for an
+/// install seeded before they were known. A migration runs once, so one the
+/// trader deletes later stays deleted, and a date that already has a holiday
+/// keeps the trader's own. Diwali, 29 October 2027, is closed for every
+/// exchange until the exchanges publish the Muhurat session.
+pub(crate) fn add_holidays_2027(conn: &Connection) -> Result<()> {
+    let mut added = 0;
+    if let Some(list) = shipped_holidays()?.get(&2027) {
+        added = seed_year(conn, 2027, list)?;
+    }
+    if added > 0 {
+        tracing::info!("Market Calendar DB: added {} holiday(s) for 2027", added);
+    }
+    Ok(())
 }
 
 /// Web `migrate_fo_close_dec_2026`: move an NFO or BFO close still at one
@@ -502,11 +527,21 @@ pub fn holidays_by_year(conn: &Connection, year: i32) -> Result<Vec<Holiday>> {
         .collect()
 }
 
-/// Whether `date` is a market holiday for the market as a whole (web
-/// `is_market_holiday(date)` with no exchange). A special session such as
-/// Muhurat trading is not one, even at a weekend; otherwise a weekend is,
-/// and so is any listed holiday, whichever exchanges it leaves open.
-pub fn is_market_holiday(conn: &Connection, date: NaiveDate) -> Result<bool> {
+/// Whether `date` is a holiday for `exchange` (web `is_market_holiday`).
+/// Without one the answer is NSE's, so a day on which only currency or
+/// commodities close is not a holiday. CRYPTO has none. A special session
+/// such as Muhurat trading is not a holiday, even at a weekend; otherwise a
+/// weekend is, and so is a holiday that closes the exchange: one it does not
+/// name keeps trading.
+pub fn is_market_holiday(
+    conn: &Connection,
+    date: NaiveDate,
+    exchange: Option<&str>,
+) -> Result<bool> {
+    let exchange = exchange.unwrap_or(CASH_EXCHANGE).to_ascii_uppercase();
+    if CRYPTO_EXCHANGES.contains(&exchange.as_str()) {
+        return Ok(false);
+    }
     let holiday = holiday_on(conn, date)?;
     if holiday
         .as_ref()
@@ -514,7 +549,16 @@ pub fn is_market_holiday(conn: &Connection, date: NaiveDate) -> Result<bool> {
     {
         return Ok(false);
     }
-    Ok(holiday.is_some() || matches!(date.weekday(), Weekday::Sat | Weekday::Sun))
+    if is_weekend(date) {
+        return Ok(true);
+    }
+    Ok(holiday.is_some_and(|h| {
+        h.closed.contains(&exchange) && !h.open.iter().any(|w| w.exchange == exchange)
+    }))
+}
+
+fn is_weekend(date: NaiveDate) -> bool {
+    matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
 }
 
 fn holiday_on(conn: &Connection, date: NaiveDate) -> Result<Option<Holiday>> {
@@ -725,8 +769,10 @@ pub fn ist_midnight_ms(date: NaiveDate) -> i64 {
 }
 
 /// Trading windows for `date` (web `get_market_timings_for_date`): special
-/// sessions, settlement holidays, trading holidays with open exchanges,
-/// weekends (crypto only), then the configured hours.
+/// sessions, settlement holidays, trading holidays, weekends (crypto only),
+/// then the configured hours. On a trading holiday that closes NSE only what
+/// the holiday opens is listed; on one that leaves NSE open the exchanges it
+/// does not name are listed too, with their usual hours.
 pub fn timings_for_date(conn: &Connection, date: NaiveDate) -> Result<Vec<OpenWindow>> {
     let midnight = ist_midnight_ms(date);
     let offs = offsets(conn)?;
@@ -741,26 +787,31 @@ pub fn timings_for_date(conn: &Connection, date: NaiveDate) -> Result<Vec<OpenWi
             })
             .collect()
     };
-    if let Some(h) = holiday_on(conn, date)? {
-        return Ok(match h.holiday_type.as_str() {
-            "SPECIAL_SESSION" => h.open,
-            "SETTLEMENT_HOLIDAY" => normal(SUPPORTED_EXCHANGES),
-            _ => {
-                let all_closed = SUPPORTED_EXCHANGES
-                    .iter()
-                    .all(|e| h.closed.iter().any(|c| c == e));
-                if all_closed && h.open.is_empty() {
-                    Vec::new()
-                } else {
-                    h.open
-                }
-            }
-        });
-    }
-    if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
-        return Ok(normal(CRYPTO_EXCHANGES));
-    }
-    Ok(normal(SUPPORTED_EXCHANGES))
+    let Some(h) = holiday_on(conn, date)? else {
+        return Ok(normal(if is_weekend(date) {
+            CRYPTO_EXCHANGES
+        } else {
+            SUPPORTED_EXCHANGES
+        }));
+    };
+    Ok(match h.holiday_type.as_str() {
+        "SPECIAL_SESSION" => h.open,
+        "SETTLEMENT_HOLIDAY" => normal(SUPPORTED_EXCHANGES),
+        _ if is_weekend(date) || h.closed.iter().any(|c| c == CASH_EXCHANGE) => h.open,
+        _ => {
+            let named = |ex: &str| {
+                h.closed.iter().any(|c| c == ex) || h.open.iter().any(|w| w.exchange == ex)
+            };
+            let unnamed: Vec<&str> = SUPPORTED_EXCHANGES
+                .iter()
+                .copied()
+                .filter(|ex| !named(ex))
+                .collect();
+            let mut windows = h.open;
+            windows.extend(normal(&unnamed));
+            windows
+        }
+    })
 }
 
 /// One exchange's trading window on a date, epoch ms (web
@@ -833,7 +884,7 @@ fn calendar_day(conn: &Connection, date: NaiveDate, exchange: &str) -> Result<Ca
             _ => {}
         }
     }
-    if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+    if is_weekend(date) {
         return Ok(CalendarDay::Closed);
     }
     Ok(CalendarDay::Usual)
@@ -845,7 +896,8 @@ fn calendar_day(conn: &Connection, date: NaiveDate, exchange: &str) -> Result<Ca
 /// exchange; a trading holiday that closes it, or keeps it open with its
 /// own times; a weekend; else the configured hours. A trading holiday that
 /// does not list the exchange leaves it open with its usual hours (unlike
-/// [`timings_for_date`]); any read failure counts as shut.
+/// [`timings_for_date`] when the holiday closes NSE); any read failure counts
+/// as shut.
 pub fn effective_session_window(
     conn: &Connection,
     date: NaiveDate,
@@ -889,9 +941,7 @@ pub(crate) fn read_session_window(
 /// a weekend except CRYPTO: what stands in for a calendar that cannot be read.
 pub(crate) fn default_session_window(date: NaiveDate, exchange: &str) -> Option<SessionWindow> {
     let ex = exchange.to_uppercase();
-    if !CRYPTO_EXCHANGES.contains(&ex.as_str())
-        && matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
-    {
+    if !CRYPTO_EXCHANGES.contains(&ex.as_str()) && is_weekend(date) {
         return None;
     }
     usual_window(&[], date, &ex)
@@ -908,6 +958,9 @@ fn usual_window(offs: &[(String, i64, i64)], date: NaiveDate, ex: &str) -> Optio
 }
 
 #[cfg(test)]
+mod year_2027_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -921,7 +974,7 @@ mod tests {
     fn seed_matches_the_web_and_is_idempotent() {
         let c = legacy_db();
         migrate(&c).unwrap();
-        assert_eq!(holiday_count(&c).unwrap(), 31);
+        assert_eq!(holiday_count(&c).unwrap(), 46);
         assert_eq!(seed_holidays(&c).unwrap(), 0);
         let h = holidays_by_year(&c, 2026).unwrap();
         assert_eq!(h.len(), 17);
@@ -1000,14 +1053,14 @@ mod tests {
         let day = |m, d| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
         // The dates reported in web issue #876: Friday trades, the weekend
         // does not.
-        assert!(!is_market_holiday(&c, day(2, 6)).unwrap());
-        assert!(is_market_holiday(&c, day(2, 7)).unwrap());
-        assert!(is_market_holiday(&c, day(2, 8)).unwrap());
+        assert!(!is_market_holiday(&c, day(2, 6), None).unwrap());
+        assert!(is_market_holiday(&c, day(2, 7), None).unwrap());
+        assert!(is_market_holiday(&c, day(2, 8), None).unwrap());
         // Weekday holidays, including one that keeps MCX's evening session.
-        assert!(is_market_holiday(&c, day(1, 26)).unwrap());
-        assert!(is_market_holiday(&c, day(10, 20)).unwrap());
+        assert!(is_market_holiday(&c, day(1, 26), None).unwrap());
+        assert!(is_market_holiday(&c, day(10, 20), None).unwrap());
         // Muhurat trading on a Sunday is a special session, not a holiday.
-        assert!(!is_market_holiday(&c, day(11, 8)).unwrap());
+        assert!(!is_market_holiday(&c, day(11, 8), None).unwrap());
     }
 
     #[test]

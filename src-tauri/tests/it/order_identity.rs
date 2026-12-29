@@ -1423,6 +1423,29 @@ async fn an_unconfirmed_row_from_before_accounts_is_adopted_by_the_book_that_fin
     assert_eq!((broker.as_str(), account.as_str()), ("zerodha", "AB1234"));
 }
 
+/// The one look of a session at such a row does not count while OpenAlgo cannot
+/// tell whose the orders in the book are: nothing is matched then. The next pass
+/// that can tell finds it.
+#[tokio::test]
+async fn an_unconfirmed_row_from_before_accounts_is_looked_for_until_a_look_counts() {
+    let t = two_accounts(false).await;
+    let id = t.deploy().await;
+    t.sql(&format!(
+        "INSERT INTO openscript_orders (deployment, mode, intent_id, symbol, exchange, action,
+            quantity, pricetype, product, status, filled_quantity, placed_at, updated_at)
+         VALUES ('{}', 'live', 1, 'SBIN', 'NSE', 'BUY', 3, 'MARKET', 'MIS', 'unconfirmed', 0,
+            '2026-10-05T04:30:00+00:00', '2026-10-05T04:30:00+00:00')",
+        id
+    ));
+    *t.zerodha.order_book.lock() = Some(Ok(vec![order("MOCK-9", "BUY", 3, 3, "complete")]));
+    t.sql("ALTER TABLE scalping_unconfirmed RENAME TO scalping_unreadable");
+    t.h.ctx.reconciler.pass().await;
+    assert_eq!(t.rows()[0], ("unconfirmed".into(), None, 0));
+    t.sql("ALTER TABLE scalping_unreadable RENAME TO scalping_unconfirmed");
+    t.h.ctx.reconciler.pass().await;
+    assert_eq!(t.rows()[0], ("filled".into(), Some("MOCK-9".into()), 3));
+}
+
 /// Re-review 3: a Live order still unconfirmed from before accounts were
 /// recorded, absent from the connected session's book, is never released or
 /// held as absent: that book may not be its broker's. It stays unconfirmed

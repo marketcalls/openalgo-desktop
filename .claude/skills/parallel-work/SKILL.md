@@ -156,7 +156,7 @@ collide again. When merging, the branch merged later renumbers:
    migration, the `mNNN_` function name);
 3. update the doc comment of the module that owns it, which names the
    migration (`/// Migration \`075_scalping\`` in `scalping/store.rs`; also
-   `strategy/store.rs`, `strategy/book.rs`, `chartink/store.rs`,
+   `strategy/store.rs`, `strategy/book/schema.rs`, `chartink/store.rs`,
    `mcp/store.rs`, `trading/runner/store.rs` and several files in
    `db/sqlite/`): `grep -rn '<old number>_' src-tauri/src` finds them all;
 4. never rename a migration that has shipped in a release (it is recorded

@@ -8,7 +8,7 @@
 
 use super::samco::{book_with, samco_routes};
 use super::support::*;
-use crate::broker_session_e2e::{free_port, pin_ports, OrderEvents, SocketPushes};
+use crate::broker_session_e2e::{free_ports, pin_ports, OrderEvents, SocketPushes};
 use crate::feed_support::{eventually, Client};
 use openalgo_desktop_lib::brokers::samco::SamcoBroker;
 use openalgo_desktop_lib::brokers::BrokerRegistry;
@@ -46,12 +46,12 @@ impl OrderOwner for HoldsTheOrder {
     fn has_open_orders(&self, mode: RunMode) -> bool {
         mode == RunMode::Live
     }
-    fn owned_among(&self, order_ids: &[String]) -> std::collections::HashSet<String> {
-        order_ids
-            .iter()
-            .filter(|id| *id == ORDER)
-            .cloned()
-            .collect()
+    fn owned_among(
+        &self,
+        order_ids: &[String],
+    ) -> openalgo_desktop_lib::error::Result<std::collections::HashSet<String>> {
+        let own = order_ids.iter().filter(|id| *id == ORDER);
+        Ok(own.cloned().collect())
     }
     async fn reconcile(
         &self,
@@ -112,7 +112,8 @@ async fn order_stream(ctx: &Arc<AppState>) -> (Arc<FeedService>, Client) {
         .unwrap();
     }
     let key = ApiKeyService::regenerate(ctx, "alice").unwrap();
-    pin_ports(ctx, free_port().await, free_port().await);
+    let (http, ws) = free_ports();
+    pin_ports(ctx, http, ws);
     let feed = FeedService::new(ctx.clone());
     assert!(matches!(feed.start().await, ServerStatus::Running { .. }));
     let mut client = Client::connect(&format!("ws://{}", feed.local_addr().await.unwrap())).await;

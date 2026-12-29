@@ -10,9 +10,11 @@
 use super::core::{
     analyze_mode, analyzer_logged, broker_handle, float, round2, s, BrokerHandle, Reply, UNEXPECTED,
 };
+use crate::brokers::common::mapping::position_product;
 use crate::brokers::common::order_poll;
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade};
+use crate::brokers::types::{ExactRow, Funds, Holding, Order, Position, Trade, Traded};
+use crate::scalping::store::{MODE_ANALYZE, MODE_LIVE};
 use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
@@ -112,6 +114,19 @@ pub fn trade_row(t: &Trade) -> Value {
         "timestamp": t.timestamp,
     });
     with_order_tag(&mut row, t.order_tag.as_deref());
+    row
+}
+
+/// A trade for whoever needs proof of a fill, never on the wire: the public
+/// row's quantity is the whole order's at some brokers, so what the row says
+/// has traded is beside it, as `fill` or as `filled_so_far`.
+pub fn trade_proof(t: &Trade) -> Value {
+    let mut row = trade_row(t);
+    match t.traded {
+        Traded::Fill(quantity) => row["fill"] = json!(quantity),
+        Traded::SoFar(quantity) => row["filled_so_far"] = json!(quantity),
+        Traded::NotTold => {}
+    }
     row
 }
 
@@ -325,9 +340,20 @@ pub async fn positionbook(ctx: &AppState) -> Reply {
 
 /// `positionbook` from a side the caller decided once (`analyze`: the
 /// sandbox), so a caller sizing orders from it sends them to the same side.
+///
+/// The scalping monitor notes what was read, so that the next order of the
+/// page does not have to wait for the broker to know what is held. A crypto
+/// venue's rows are not in the shape it reads, and a book that leaves open
+/// positions out does not say what is held.
 pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
+    let monitor = &ctx.scalping.monitor;
     if analyze {
-        return sandbox(ctx.sandbox.positionbook().await);
+        let reading = monitor.reading_positions(MODE_ANALYZE);
+        let reply = sandbox(ctx.sandbox.positionbook().await);
+        if reply.is_success() {
+            monitor.positions_read(reading, &reply.body, &[]);
+        }
+        return reply;
     }
     let h = match handle(ctx) {
         Ok(h) => h,
@@ -340,9 +366,16 @@ pub async fn positionbook_on(ctx: &AppState, analyze: bool) -> Reply {
             Err(e) => broker_fail(&e),
         };
     }
-    match h.broker.get_positions(&h.auth).await {
-        Ok(p) => Reply::ok(json!({"status": "success",
-            "data": p.iter().map(position_row).collect::<Vec<_>>()})),
+    let reading = monitor.reading_positions(MODE_LIVE);
+    match h.broker.get_positions_and_unread(&h.auth).await {
+        Ok((p, unread)) => {
+            let body = json!({"status": "success",
+                "data": p.iter().map(position_row).collect::<Vec<_>>()});
+            if h.broker.shows_every_position() {
+                monitor.positions_read(reading, &body, &unread);
+            }
+            Reply::ok(body)
+        }
         Err(e) => broker_fail(&e),
     }
 }
@@ -504,6 +537,14 @@ fn prices_reply(price: Value, trigger_price: Value) -> Reply {
     }}))
 }
 
+/// Whether a row that shows `shown` is the position of `product`: that is its
+/// word, as OpenAlgo web compares it, or its broker's word for that product
+/// (Nubra shows an NRML position as CNC). A question for CNC is never answered
+/// with the size of an NRML row.
+fn answers_for(exchange: &str, shown: &str, product: &str) -> bool {
+    shown == product || position_product(exchange, shown) == product
+}
+
 /// `openposition`.
 pub async fn open_position(ctx: &AppState, req: &Value) -> Reply {
     let (symbol, exchange, product) = (s(req, "symbol"), s(req, "exchange"), s(req, "product"));
@@ -549,7 +590,11 @@ pub async fn open_position(ctx: &AppState, req: &Value) -> Reply {
         Ok(rows) => {
             let q = rows
                 .iter()
-                .find(|p| p.symbol == symbol && p.exchange == exchange && p.product == product)
+                .find(|p| {
+                    p.symbol == symbol
+                        && p.exchange == exchange
+                        && answers_for(&exchange, &p.product, &product)
+                })
                 .map(|p| p.quantity)
                 .unwrap_or(0);
             Reply::ok(json!({"quantity": q, "status": "success"}))
@@ -645,10 +690,34 @@ mod tests {
             product: "MIS".into(),
             side: "SELL".into(),
             quantity,
+            traded: Traded::NotTold,
             average_price,
             trade_value: f64::from(quantity) * average_price,
             timestamp: "10:00:00".into(),
         }
+    }
+
+    /// What a row says has traded is for the app alone: neither the public
+    /// row nor the trade itself names it.
+    #[test]
+    fn what_a_trade_proves_is_never_on_the_wire() {
+        let shown = trade_row(&trade("1", 130, 100.0));
+        for (traded, key) in [
+            (Traded::Fill(65), "fill"),
+            (Traded::SoFar(65), "filled_so_far"),
+        ] {
+            let t = Trade {
+                traded,
+                ..trade("1", 130, 100.0)
+            };
+            assert_eq!(trade_row(&t), shown);
+            let wire = serde_json::to_value(&t).unwrap();
+            assert!(wire.get("traded").is_none(), "{wire}");
+            let mut proof = shown.clone();
+            proof[key] = json!(65);
+            assert_eq!(trade_proof(&t), proof);
+        }
+        assert_eq!(trade_proof(&trade("1", 130, 100.0)), shown);
     }
 
     /// The web's first trade book row, unless the order's rows are its fills

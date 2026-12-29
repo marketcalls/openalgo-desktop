@@ -182,7 +182,13 @@ mod tests {
             carried.push((name, hunk.web_commit.as_str()));
         }
         carried.dedup();
-        assert_eq!(carried, [("list_chart_indicators", "501198289")]);
+        assert_eq!(
+            carried,
+            [
+                ("list_chart_indicators", "501198289"),
+                ("save_openscript", "08a402652")
+            ]
+        );
     }
 
     /// A hunk applies to its own tool where its `from` stands once; one the

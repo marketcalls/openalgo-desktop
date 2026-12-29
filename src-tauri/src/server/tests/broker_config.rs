@@ -903,8 +903,8 @@ async fn switch_row1_running_live_automation_refuses_the_switch_and_names_it() {
         &[
             "Zerodha still has 2 running Live strategies",
             "1 running Live OpenScript run",
-            "1 position under scalping protection",
-            "stop the strategies and protection",
+            "1 position with a scalping stop or target",
+            "First stop the strategies and remove the scalping stops and targets, then switch.",
         ],
     )
     .await;

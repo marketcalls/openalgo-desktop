@@ -635,6 +635,7 @@ pub fn map_trade(cfg: &NorenConfig, t: &Value, symbols: &SymbolResolver) -> Trad
         product: book_product(&exch, &text(t, "prd")),
         side: side(&text(t, "trantype")),
         quantity: clamp_i32(qty),
+        traded: Traded::fill(i(t, "flqty")),
         average_price: avg,
         trade_value: value,
         timestamp,
@@ -786,5 +787,6 @@ pub fn order_update(o: &Value, symbols: &SymbolResolver) -> OrderUpdate {
         filled_quantity: filled,
         pending_quantity: (qty - filled).max(0),
         average_price: f(o, "avgprc"),
+        ..OrderUpdate::default()
     }
 }

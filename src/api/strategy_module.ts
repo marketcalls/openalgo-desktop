@@ -1184,7 +1184,7 @@ export interface RoundTrip {
   pnl: number
 }
 
-function filledQuantity(order: Order): number {
+export function filledQuantity(order: Order): number {
   const status = canonicalStatus(order.status)
   // A positive executed quantity is evidence regardless of the order's final
   // state: a working order may already be partially filled and a rejection can

@@ -10,7 +10,7 @@
 
 use crate::brokers::common::mapping::{Exchange, PriceType, Product, Validity};
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{Funds, Holding, Order, Position, Trade};
+use crate::brokers::types::{Funds, Holding, Order, Position, Trade, Traded};
 use serde_json::{Map, Value};
 
 // ---------------------------------------------------------------------------
@@ -297,9 +297,30 @@ pub fn trade_row(t: &Value, symbols: &SymbolResolver) -> Trade {
             "SELL".into()
         },
         quantity: i(t, "fillQty") as i32,
+        traded: Traded::fill(i(t, "fillQty")),
         average_price: f(t, "fillPrice"),
         trade_value: f(t, "fillValue"),
         timestamp: s(t, "time"),
+    }
+}
+
+/// An order-book row as proof of which orders are at the broker: a side or a
+/// product that it does not name stays empty. In the books that are shown it
+/// is SELL and MIS, as on the web.
+pub(super) fn order_told(o: &Value, symbols: &SymbolResolver) -> Order {
+    let product = reverse_product(&s(o, "product"));
+    Order {
+        side: s(o, "side").to_ascii_uppercase(),
+        product: product.unwrap_or_default().into(),
+        ..order_row(o, symbols)
+    }
+}
+
+/// The same of a trade-book row.
+pub(super) fn trade_told(t: &Value, symbols: &SymbolResolver) -> Trade {
+    Trade {
+        side: s(t, "side").to_ascii_uppercase(),
+        ..trade_row(t, symbols)
     }
 }
 

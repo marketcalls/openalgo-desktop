@@ -310,6 +310,8 @@ mod nested_raw_value;
 mod device_feed;
 // The API Key page's POSTs act on the signed-in account only (web #2699).
 mod apikey_page;
+// Who holds which position, and the closes of the page (web openalgo#2972).
+mod position_strategies;
 
 // ------------------------------------------------------------------ fixtures
 
@@ -784,6 +786,7 @@ fn api_namespaces_are_told_apart_from_pages() {
         "/agent",
         "/agent/config",
         "/python",
+        "/charts",
         "/trading",
         "//api",
         "/a/b/api",
@@ -918,7 +921,7 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "POST /openscript/runner/host/{run}/log",
             "POST /openscript/runner/host/{run}/ended",
             // device token (read:charts), or the signed-in session for the
-            // two reads /trading takes too (Access::SessionOrDevice).
+            // two reads /charts takes too (Access::SessionOrDevice).
             "GET /chart-sync/api/state",
             "GET /chart-sync/api/modules/{sha256}",
             "GET /chart-sync/api/instrument",

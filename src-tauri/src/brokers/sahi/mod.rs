@@ -266,9 +266,7 @@ impl SahiBroker {
 /// that is not JSON becomes a trader-facing error the way
 /// `http::read_json` words it.
 fn decode(status: StatusCode, bytes: &[u8]) -> Result<Value> {
-    if status.is_server_error() {
-        outcome::note_server_error();
-    }
+    outcome::note_answer(status.as_u16(), bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Value::Null);
     }

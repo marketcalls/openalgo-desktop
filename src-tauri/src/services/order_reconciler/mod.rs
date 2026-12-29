@@ -43,6 +43,7 @@
 //! never applies one session's facts after another began. Owners are held
 //! weakly. Every per-order map is pruned to the orders still unconfirmed.
 
+use crate::brokers::common::mapping::same_product;
 use crate::clock::Clock;
 use crate::events::{Event, EventBus, Lane, Subscriber, Topic};
 use crate::strategy::dispatch::{BookOrder, OrderGateway, RunMode};
@@ -60,10 +61,17 @@ use tokio_util::sync::CancellationToken;
 mod held;
 mod matching;
 mod owners;
+mod seen;
 mod session;
+mod trades;
 
-pub use held::{held_message, HeldOrder, STILL_ON_ITS_WAY};
+pub(crate) use held::refused_change_saying;
+pub use held::{
+    held_message, held_message_saying, part_unread, refused_change_message, HeldOrder,
+    STILL_ON_ITS_WAY,
+};
 pub use matching::*;
+pub use seen::FirstSeen;
 
 /// How often open orders are checked against the broker's order book.
 pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
@@ -122,6 +130,11 @@ fn slot(mode: RunMode) -> usize {
 
 const MODES: [RunMode; 2] = [RunMode::Live, RunMode::Sandbox];
 
+/// Where a Live position book, inside the app, lists the exchanges of its rows
+/// in contracts that the contract list does not have; empty for a row whose
+/// exchange is not known either.
+pub const UNLISTED: &str = "unlisted";
+
 /// The trade book and positions of one destination, read at most once per
 /// pass and only when a Live absence needs corroborating (P0-3).
 #[derive(Debug, Clone, Default)]
@@ -131,6 +144,26 @@ pub struct Corroboration {
     pub trades: Vec<Value>,
     /// Position book rows (`symbol`, `exchange`, `product`, `quantity`).
     pub positions: Vec<Value>,
+    /// Exchanges whose positions the broker did not return, or with one in a
+    /// contract that the contract list does not have, which may be any of
+    /// that exchange. An empty one is every exchange.
+    unread: Vec<String>,
+    /// Exchanges whose trades it did not return.
+    trades_unread: Vec<String>,
+}
+
+/// The exchanges that `book` lists under `key`.
+fn exchanges_of(book: &Value, key: &str) -> Vec<String> {
+    let unread = book.get(key).and_then(Value::as_array);
+    let unread = unread.into_iter().flatten().filter_map(Value::as_str);
+    unread.map(str::to_string).collect()
+}
+
+/// Whether `exchange` is one of the `unread`.
+fn leaves_out<S: AsRef<str>>(unread: &[S], exchange: &str) -> bool {
+    let wanted = exchange.trim();
+    let mut unread = unread.iter().map(|e| e.as_ref().trim());
+    unread.any(|e| e.eq_ignore_ascii_case(wanted))
 }
 
 fn envelope_rows(body: &Value, key: &str) -> Vec<Value> {
@@ -164,33 +197,23 @@ impl Corroboration {
         Self {
             trades: envelope_rows(trades, "trades"),
             positions: envelope_rows(positions, "positions"),
+            unread: ["unread", UNLISTED]
+                .iter()
+                .flat_map(|key| exchanges_of(positions, key))
+                .collect(),
+            trades_unread: exchanges_of(trades, "unread"),
         }
-    }
-
-    /// Whether the trade book shows a fill that could be this order: same
-    /// symbol, exchange and side, not timestamped before the placement. A
-    /// row whose time cannot be read counts (never released on a guess).
-    pub fn trade_seen(&self, u: &Unconfirmed<'_>) -> bool {
-        let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-        let earliest = u
-            .placed_at
-            .map(|t| t - chrono::Duration::seconds(TIMESTAMP_SLACK_SECS));
-        self.trades.iter().any(|t| {
-            same(&text_of(t, "symbol"), u.symbol)
-                && same(&text_of(t, "exchange"), u.exchange)
-                && same(&text_of(t, "action"), u.action)
-                && match (earliest, book_time(t)) {
-                    (Some(e), Some(at)) => at >= e,
-                    _ => true,
-                }
-        })
     }
 
     /// The net position on this instrument (product when given, and when the
     /// venue's books tell it), or `None` when a matching row's quantity
-    /// cannot be read.
+    /// cannot be read or may be larger than it says, its exchange's positions
+    /// were not returned, or one of them is in a contract that nobody knows.
     pub fn net(&self, symbol: &str, exchange: &str, product: Option<&str>) -> Option<i64> {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+        if leaves_out(&self.unread, exchange) || leaves_out(&self.unread, "") {
+            return None;
+        }
         let mut net = 0i64;
         for p in &self.positions {
             if !(same(&text_of(p, "symbol"), symbol) && same(&text_of(p, "exchange"), exchange)) {
@@ -201,9 +224,12 @@ impl Corroboration {
                 .filter(|_| matching::product_told(exchange));
             if let Some(want) = told {
                 let have = text_of(p, "product");
-                if !have.is_empty() && !same(&have, want) {
+                if !have.is_empty() && !same_product(exchange, &have, want) {
                     continue;
                 }
+            }
+            if super::held_book::at_least(p) {
+                return None;
             }
             net = net.checked_add(qty_of(p, "quantity")?)?;
         }
@@ -219,10 +245,16 @@ pub type HeldAlert = Arc<dyn Fn(String) + Send + Sync>;
 pub struct BookSnapshot {
     pub rows: Vec<BookOrder>,
     pub read_at: DateTime<Utc>,
-    /// The book's orders that already belong to an owner: asked of every
-    /// owner once per read (`owned_by`), plus those bound in this pass
+    /// The book's orders that are known to belong to an owner: asked of
+    /// every owner once per read (`owned_by`), plus those bound in this pass
     /// (`claim`).
     owned: Arc<Mutex<HashSet<String>>>,
+    /// Every owner could say which of them are its own.
+    owners_known: bool,
+    /// Exchanges whose orders the broker did not return.
+    unread: &'static [&'static str],
+    /// Since when each order of the read is known (`seen`).
+    seen: seen::SeenAt,
     /// The broker reports every order's client tag (its capability).
     pub tags_reported: bool,
     /// Where the corroborating books are read from, on demand.
@@ -241,12 +273,20 @@ impl BookSnapshot {
             rows,
             read_at,
             owned: Arc::default(),
+            owners_known: true,
+            unread: &[],
+            seen: Arc::default(),
             tags_reported: false,
             source: None,
             corroboration: Arc::new(tokio::sync::OnceCell::new()),
             held_alert: None,
             session: None,
         }
+    }
+
+    /// A read that leaves out the orders of these exchanges.
+    pub fn with_unread(self, unread: &'static [&'static str]) -> Self {
+        Self { unread, ..self }
     }
 
     /// A read from a broker that reports every order's client tag.
@@ -259,6 +299,11 @@ impl BookSnapshot {
 
     /// Find an unconfirmed placement in this read ([`find_placed`]).
     pub fn find<'a>(&'a self, u: &Unconfirmed<'_>, bound: &dyn Fn(&str) -> bool) -> Found<'a> {
+        let product = self.booked(u);
+        let u = &Unconfirmed {
+            product: product.as_deref(),
+            ..*u
+        };
         let found = find_placed(&self.rows, u, bound, self.tags_reported);
         if let Found::Order(r) = &found {
             tracing::info!(
@@ -271,6 +316,38 @@ impl BookSnapshot {
             );
         }
         found
+    }
+
+    /// When several orders of this read could be the placement, one of
+    /// `waiting` alike of the same position, and it makes no difference which
+    /// of them it is: one of them (`either_one`).
+    pub fn either_one<'a>(
+        &'a self,
+        u: &Unconfirmed<'_>,
+        bound: &dyn Fn(&str) -> bool,
+        waiting: usize,
+    ) -> Option<&'a BookOrder> {
+        let product = self.booked(u);
+        let u = &Unconfirmed {
+            product: product.as_deref(),
+            ..*u
+        };
+        matching::either_one(&self.rows, u, bound, self.tags_reported, waiting)
+    }
+
+    /// The product under which these books show the order `u`: at some
+    /// brokers another one than it was sent as (`OrderGateway::book_product`).
+    pub(super) fn booked(&self, u: &Unconfirmed<'_>) -> Option<String> {
+        let sent = u.product?;
+        Some(match &self.source {
+            Some((gateway, mode)) => gateway.book_product(*mode, u.exchange, sent),
+            None => sent.to_string(),
+        })
+    }
+
+    /// This book order belongs to an order its owner knows by its number.
+    pub(crate) fn keep(&self, order_id: &str) {
+        self.owned.lock().insert(order_id.to_string());
     }
 
     /// A read whose trade book and positions are already known (tests).
@@ -305,7 +382,7 @@ impl BookSnapshot {
         self.corroboration
             .get_or_init(|| async {
                 let (gw, mode) = self.source.as_ref()?;
-                let trades = gw.book(*mode, crate::strategy::dispatch::Book::Trades).await;
+                let trades = gw.trades(*mode).await;
                 let positions = gw
                     .book(*mode, crate::strategy::dispatch::Book::Positions)
                     .await;
@@ -332,12 +409,31 @@ impl BookSnapshot {
     }
 
     pub fn by_id(&self, order_id: &str) -> Option<&BookOrder> {
-        self.rows.iter().find(|r| r.order_id == order_id)
+        let mut numbered = self.rows.iter().filter(|r| !r.order_id.is_empty());
+        numbered.find(|r| r.order_id == order_id)
     }
 
-    /// Whether a book order already belongs to some owner (never a match
-    /// for an unconfirmed placement).
+    /// Whether a book order already belongs to some owner, or may (never a
+    /// match for an unconfirmed placement).
     pub fn owned(&self, order_id: &str) -> bool {
+        !self.owners_known || self.known_owned(order_id)
+    }
+
+    /// Whether every owner could say which of the book's orders are its own.
+    /// Otherwise no placement was looked for among them.
+    pub(crate) fn owners_known(&self) -> bool {
+        self.owners_known
+    }
+
+    /// Whether this read leaves out the orders of `exchange`.
+    pub(crate) fn leaves_out(&self, exchange: &str) -> bool {
+        leaves_out(self.unread, exchange)
+    }
+
+    /// Whether a book order is known to belong to some owner. What only may
+    /// is no reason to leave a row or a trade out where it would prove that
+    /// an order was placed.
+    fn known_owned(&self, order_id: &str) -> bool {
         self.owned.lock().contains(order_id)
     }
 }
@@ -350,15 +446,19 @@ pub trait OrderOwner: Send + Sync {
     /// (a pass reads a destination's book only when someone does). Asked
     /// on the blocking pool; unknown counts as yes.
     fn has_open_orders(&self, mode: RunMode) -> bool;
-    /// Which of these broker order ids are already this owner's orders.
-    /// Asked on the blocking pool, once per book read; unknown counts as
-    /// all of them, so no other owner binds an order that may be this one's.
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String>;
+    /// Which of these broker order ids are already this owner's orders, or
+    /// why that cannot be told. Asked on the blocking pool, once per book
+    /// read. Not told, none of them is matched to another owner's placement,
+    /// and none counts as another order's either (`owners::owned`).
+    fn owned_among(&self, order_ids: &[String]) -> crate::error::Result<HashSet<String>>;
     /// Fold one book read. Returns how many unconfirmed placements are
     /// still unresolved, or why this owner's own orders could not be read
     /// (then nothing of them was settled, and the destination's gap stays
     /// open).
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> crate::error::Result<usize>;
+    /// The order book of `mode` could not be read in this pass. For an owner
+    /// that can tell by other means what became of its orders.
+    async fn book_unread(&self, _mode: RunMode) {}
     /// Live unconfirmed orders held for the trader's decision (P0-3).
     fn held_orders(&self) -> Vec<HeldOrder> {
         Vec::new()
@@ -445,6 +545,7 @@ pub struct OrderReconciler {
     closing: CancellationToken,
     /// One pass at a time.
     pass_lock: tokio::sync::Mutex<()>,
+    first_seen: Mutex<seen::FirstSeen>,
     pub stats: ReconcileStats,
     /// Order-feed status streams a reconnect is detected on.
     feeds: Mutex<Vec<tokio::sync::watch::Receiver<crate::websocket::FeedStatus>>>,
@@ -477,6 +578,7 @@ impl OrderReconciler {
             stopped: std::sync::atomic::AtomicBool::new(false),
             closing: CancellationToken::new(),
             pass_lock: tokio::sync::Mutex::new(()),
+            first_seen: Mutex::default(),
             stats: ReconcileStats::default(),
             feeds: Mutex::new(Vec::new()),
             alert_sink: std::sync::OnceLock::new(),
@@ -618,20 +720,21 @@ impl OrderReconciler {
                 let read = tokio::select! {
                     biased;
                     _ = self.closing.cancelled() => Err("OpenAlgo is closing".into()),
-                    rows = self.gateway.order_book_rows(mode) => rows,
+                    read = self.gateway.order_book_read(mode) => read,
                 };
                 match read {
                     // The session changed during the read: whose book it is
                     // is not known, so nothing is settled from it.
                     Ok(_) if self.session_changed(mode, &session) => false,
-                    Ok(rows) => {
-                        let book = BookSnapshot::new(rows, self.clock.now())
+                    Ok(read) => {
+                        let book = BookSnapshot::new(read.rows, self.clock.now())
+                            .with_unread(read.unread)
                             .with_tags(tags)
                             .with_source(self.gateway.clone(), mode)
                             .with_held_alert(self.held_alert())
                             .with_session(session)
-                            .owned_by(&owners)
-                            .await;
+                            .noted_in(&mut self.first_seen.lock(), mode);
+                        let book = book.owned_by(&owners).await;
                         let (unresolved, folded) = owners::fold(holders, mode, &book).await;
                         unresolved_total += unresolved;
                         folded
@@ -645,6 +748,9 @@ impl OrderReconciler {
                             mode.as_str(),
                             e
                         );
+                        if !self.closing.is_cancelled() {
+                            owners::book_unread(holders, mode).await;
+                        }
                         false
                     }
                 }
@@ -1086,14 +1192,13 @@ mod tests {
         }
     }
 
-    /// HDFC Sky's word for a cancel it refused reads as rejected, as on the
-    /// web, but the order works on: it may be the one, so it stays held.
-    #[test]
-    fn an_order_whose_cancel_was_refused_keeps_an_order_held() {
+    /// A 75 BUY that HDFC Sky shows with this status, as the reconciler
+    /// reads it.
+    fn at_hdfcsky(status: &str) -> BookOrder {
         use crate::brokers::common::symbols::SymbolResolver;
         use crate::brokers::types::TaggedOrder;
         let shown = json!({
-            "oms_order_id": "1", "order_status": "CANCEL_REJECTED", "exchange": "NFO",
+            "oms_order_id": "1", "order_status": status, "exchange": "NFO",
             "trading_symbol": "NIFTY24500CE", "order_side": "BUY", "order_type": "MARKET",
             "product": "NRML", "quantity": 75, "filled_quantity": 0, "pending_quantity": 75,
         });
@@ -1102,7 +1207,14 @@ mod tests {
             (order.status.as_str(), order.filled_quantity),
             ("rejected", 0)
         );
-        let book = [BookOrder::from_tagged(TaggedOrder::unjudged(order, None), &[]).unwrap()];
+        BookOrder::from_tagged(TaggedOrder::shown_as(order, status), &[]).unwrap()
+    }
+
+    /// HDFC Sky's word for a cancel it refused reads as rejected, as on the
+    /// web, but the order works on: it may be the one, so it stays held.
+    #[test]
+    fn an_order_whose_cancel_was_refused_keeps_an_order_held() {
+        let book = [at_hdfcsky("CANCEL_REJECTED")];
         assert!(may_be_placed(&book, &u(None), &|_| false));
     }
 
@@ -1290,6 +1402,8 @@ mod tests {
         holds: AtomicBool,
         /// Also holds Sandbox orders.
         sandbox: AtomicBool,
+        /// Cannot say which orders are its own.
+        unread: AtomicBool,
         folds: AtomicU64,
     }
 
@@ -1304,8 +1418,11 @@ mod tests {
                 RunMode::Sandbox => self.sandbox.load(Ordering::SeqCst),
             }
         }
-        fn owned_among(&self, _: &[String]) -> HashSet<String> {
-            HashSet::new()
+        fn owned_among(&self, _: &[String]) -> crate::error::Result<HashSet<String>> {
+            match self.unread.load(Ordering::SeqCst) {
+                true => Err(crate::error::AppError::Internal("not read".into())),
+                false => Ok(HashSet::new()),
+            }
         }
         async fn reconcile(&self, _: RunMode, _: &BookSnapshot) -> crate::error::Result<usize> {
             self.folds.fetch_add(1, Ordering::SeqCst);
@@ -1580,6 +1697,9 @@ mod tests {
         };
         let mut working = row("9", "NIFTY24500CE", "BUY", 75, None, "");
         working.status = "open".into();
+        // Shown as rejected: a cancel or a change was, the order works on
+        // (scalping review A:X5).
+        let refused = ["CANCEL_REJECTED", "MODIFY_REJECTED"].map(at_hdfcsky);
         let live = AbsenceTracker::new();
         // Flat before the order was sent, flat now.
         let order = Unconfirmed {
@@ -1591,16 +1711,47 @@ mod tests {
             live.judge("l", "7", RunMode::Live, &b, &order).await;
         }
         let late = LIVE_RELEASE_SECS + 60;
+        for shown in [working].into_iter().chain(refused) {
+            let b = at(late, vec![shown]);
+            assert_eq!(
+                live.judge("l", "7", RunMode::Live, &b, &order).await,
+                Absence::Hold { alert: false }
+            );
+        }
+        // The order's own rejection holds nothing.
+        let ended = vec![at_hdfcsky("REJECTED")];
         assert_eq!(
-            live.judge("l", "7", RunMode::Live, &at(late, vec![working]), &order)
-                .await,
-            Absence::Hold { alert: false }
-        );
-        assert_eq!(
-            live.judge("l", "7", RunMode::Live, &at(late + 30, vec![]), &order)
+            live.judge("l", "7", RunMode::Live, &at(late + 30, ended), &order)
                 .await,
             Absence::NotPlaced
         );
+    }
+
+    /// An order several rows could be is held, and those reads did not miss
+    /// it: a book read empty for a moment long after does not release it.
+    #[tokio::test]
+    async fn an_unclear_order_is_not_released_by_a_short_absence_later() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let flat = Corroboration::from_books(
+            &json!({"data": []}),
+            &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "product": "NRML", "quantity": 0}]}),
+        );
+        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        let live = AbsenceTracker::new();
+        let order = Unconfirmed {
+            net_before: Some(0),
+            ..u(None)
+        };
+        assert!(live.hold("l", "7", &order, at(0)));
+        let late = LIVE_RELEASE_SECS + 60;
+        assert!(!live.hold("l", "7", &order, at(late)), "told once");
+        for i in 1..=ABSENT_READS {
+            let read = at(late + i64::from(i) * ABSENT_SPAN_SECS);
+            let b = BookSnapshot::new(vec![], read).with_corroboration(flat.clone());
+            let verdict = live.judge("l", "7", RunMode::Live, &b, &order).await;
+            assert_ne!(verdict, Absence::NotPlaced);
+        }
+        assert_eq!(live.held()[0].since, at(0));
     }
 
     /// Review P1-2: a Live release needs the broker's position to be what
@@ -1692,19 +1843,253 @@ mod tests {
                 {"symbol": "NIFTY24500CE", "exchange": "NFO", "product": "MIS", "quantity": 10}
             ]}),
         );
+        let nobody = |_: &str| false;
         // A trade from before the placement is not this order's.
-        assert!(!c.trade_seen(&u(None)));
+        assert!(!c.trade_seen(&u(None), &nobody));
         assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), Some(75));
         assert_eq!(c.net("NIFTY24500CE", "NFO", None), Some(85));
         assert_eq!(c.net("BANKNIFTY", "NFO", None), Some(0));
         // A trade whose time cannot be read counts.
         let c = Corroboration::from_books(
             &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "action": "BUY",
-                              "timestamp": "10:00:03"}]}),
+                              "timestamp": "10:00:03", "orderid": "A1"}]}),
             &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "quantity": "x"}]}),
         );
-        assert!(c.trade_seen(&u(None)));
+        assert!(c.trade_seen(&u(None), &nobody));
+        // Not when it is known whose it is.
+        assert!(!c.trade_seen(&u(None), &|id: &str| id == "A1"));
         assert_eq!(c.net("NIFTY24500CE", "NFO", None), None, "unreadable");
+        // One of two sizes the broker states: a fill can leave it as it was.
+        let least = json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO",
+            "product": "NRML", "quantity": 75, "at_least": true}]});
+        let c = Corroboration::from_books(&json!({}), &least);
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), None);
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("MIS")), Some(0));
+        // The broker did not return that exchange's positions: not flat.
+        let c = Corroboration::from_books(&json!({}), &json!({"data": [], "unread": ["NFO"]}));
+        assert_eq!(c.net("NIFTY24500CE", "NFO", None), None);
+        assert_eq!(c.net("SENSEX80000CE", "BFO", None), Some(0));
+    }
+
+    /// The net counts a carried derivative position under either word (Nubra
+    /// takes NRML and shows CNC), and neither the intraday one nor delivered
+    /// shares under another product.
+    #[test]
+    fn a_net_counts_a_carried_position_under_either_word() {
+        let row = |symbol: &str, exchange: &str, product: &str, quantity: i64| {
+            json!({"symbol": symbol, "exchange": exchange, "product": product,
+                "quantity": quantity})
+        };
+        let positions = json!({"data": [
+            row("NIFTY24500CE", "NFO", "CNC", 75),
+            row("NIFTY24500CE", "NFO", "MIS", 10),
+            row("SBIN", "NSE", "CNC", 5),
+        ]});
+        let c = Corroboration::from_books(&json!({}), &positions);
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("NRML")), Some(75));
+        assert_eq!(c.net("NIFTY24500CE", "NFO", Some("MIS")), Some(10));
+        assert_eq!(c.net("SBIN", "NSE", Some("NRML")), Some(0));
+    }
+
+    /// A position in a contract that nobody knows may be this one, so the net
+    /// of its exchange is not known; without an exchange, that of none is.
+    #[test]
+    fn an_unlisted_position_leaves_the_net_unknown() {
+        let net = |unlisted: Value, exchange: &str| {
+            let positions = json!({"data": [], "unlisted": unlisted});
+            let c = Corroboration::from_books(&json!({}), &positions);
+            c.net("NIFTY24500CE", exchange, Some("NRML"))
+        };
+        assert_eq!(net(json!(["NFO"]), "NFO"), None);
+        assert_eq!(net(json!(["NFO"]), "MCX"), Some(0));
+        assert_eq!(net(json!([""]), "MCX"), None);
+        assert_eq!(net(json!([]), "NFO"), Some(0));
+    }
+
+    /// An accepted order the order book no longer shows, long enough and with
+    /// the position as before: what the trade book shows under its own number
+    /// holds it, though it is known to be somebody's; the trade and the row of
+    /// another order that is known do not.
+    #[tokio::test]
+    async fn an_accepted_order_is_held_by_what_has_its_own_number() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let accepted = Unconfirmed {
+            net_before: Some(0),
+            order_id: Some("A1"),
+            ..u(None)
+        };
+        let working = |id: &str| BookOrder {
+            status: "open".into(),
+            ..row(id, "NIFTY24500CE", "BUY", 75, None, "")
+        };
+        let held = Absence::Hold { alert: false };
+        for (traded, rows, want) in [
+            ("A1", vec![], held),
+            ("B2", vec![], Absence::NotPlaced),
+            ("B2", vec![working("B2")], Absence::NotPlaced),
+            ("B2", vec![working("A1")], held),
+        ] {
+            let corr = Corroboration::from_books(
+                &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "action": "BUY",
+                    "quantity": 75, "orderid": traded, "timestamp": "2026-10-07 10:00:05"}]}),
+                &json!({"data": []}),
+            );
+            let live = AbsenceTracker::new();
+            for i in 0..=ABSENT_READS {
+                let read = t0 + chrono::Duration::seconds(i64::from(i) * ABSENT_SPAN_SECS);
+                let book = BookSnapshot::new(vec![], read);
+                live.judge("l", "7", RunMode::Live, &book, &accepted).await;
+            }
+            let late = t0 + chrono::Duration::seconds(LIVE_RELEASE_SECS + 60);
+            let case = format!("{traded} traded, {rows:?}");
+            let book = BookSnapshot::new(rows, late).with_corroboration(corr);
+            ["A1", "B2"].iter().for_each(|id| book.keep(id));
+            let verdict = live.judge("l", "7", RunMode::Live, &book, &accepted);
+            assert_eq!(verdict.await, want, "{case}");
+        }
+    }
+
+    /// A row that leaves out what tells one order from another may be the
+    /// order: it is never taken for it, and neither the trader's word nor
+    /// OpenAlgo alone releases the order beside it. One that names something
+    /// else holds nothing.
+    #[tokio::test]
+    async fn a_row_that_leaves_something_out_may_be_the_order() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let flat = Corroboration::from_books(&json!({"data": []}), &json!({"data": []}));
+        let sent = Unconfirmed {
+            net_before: Some(0),
+            ..u(None)
+        };
+        let with = |change: fn(&mut BookOrder)| {
+            let at = "2026-10-07 10:00:02";
+            let mut r = row("1", "NIFTY24500CE", "BUY", 75, None, at);
+            change(&mut r);
+            r
+        };
+        let mut wrong = Vec::new();
+        for (shown, may_be) in [
+            (with(|r| r.symbol.clear()), true),
+            (with(|r| r.exchange.clear()), true),
+            (with(|r| r.action.clear()), true),
+            (with(|r| r.action = "UNKNOWN".into()), true),
+            (with(|r| r.quantity = 0), true),
+            (with(|r| r.order_id.clear()), true),
+            // Its time cannot be read, or is a date that stands for none.
+            (with(|r| r.row = json!({"timestamp": ""})), true),
+            (with(|r| r.row = json!({"timestamp": "10:00:02"})), true),
+            (
+                with(|r| r.row = json!({"timestamp": "0001-01-01 00:00:00"})),
+                true,
+            ),
+            // The broker's own word for a product, or its adapter's guess.
+            (with(|r| r.product = "MIS".into()), true),
+            (with(|r| r.symbol = "NIFTY24500PE".into()), false),
+            (with(|r| r.exchange = "BFO".into()), false),
+            (with(|r| r.action = "SELL".into()), false),
+            (with(|r| r.quantity = 150), false),
+        ] {
+            let case = format!("{shown:?}");
+            let rows = [shown];
+            let free = |_: &str| false;
+            assert_eq!(find_placed(&rows, &sent, &free, false), Found::Absent);
+            if may_be_placed(&rows, &sent, &free) != may_be {
+                wrong.push(format!("by the trader: {case}"));
+            }
+            let live = AbsenceTracker::new();
+            let late = std::iter::once(LIVE_RELEASE_SECS + 60);
+            let reads = (0..=i64::from(ABSENT_READS)).map(|i| i * ABSENT_SPAN_SECS);
+            let mut verdict = Absence::Wait;
+            for secs in reads.chain(late) {
+                let read = t0 + chrono::Duration::seconds(secs);
+                let book = BookSnapshot::new(rows.to_vec(), read).with_corroboration(flat.clone());
+                verdict = live.judge("l", "7", RunMode::Live, &book, &sent).await;
+            }
+            if (verdict != Absence::NotPlaced) != may_be {
+                wrong.push(format!("alone: {case}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Where brokers count in lots, a row counts so when its contract is not
+    /// known: 1 of it may be the order for 100. On the other exchanges it is
+    /// another quantity.
+    #[test]
+    fn a_quantity_in_lots_is_not_another_quantity() {
+        for (exchange, may_be) in [("MCX", true), ("CDS", true), ("NFO", false)] {
+            let sent = Unconfirmed {
+                exchange,
+                quantity: 100,
+                ..u(None)
+            };
+            let mut shown = row("1", "?", "BUY", 1, None, "2026-10-07 10:00:02");
+            shown.exchange.clear();
+            assert_eq!(
+                may_be_placed(&[shown], &sent, &|_| false),
+                may_be,
+                "{exchange}"
+            );
+        }
+    }
+
+    /// Whose the book's orders are cannot be told: none of them is matched to
+    /// a placement, and none releases one either. In Live the trader is asked;
+    /// in Sandbox the reads begin to count once it can be told.
+    #[tokio::test]
+    async fn a_book_nobody_can_be_asked_about_releases_nothing() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let owner = Arc::new(Holder::default());
+        let owners: Vec<Arc<dyn OrderOwner>> = vec![owner.clone()];
+        let flat = Corroboration::from_books(&json!({"data": []}), &json!({"data": []}));
+        let order = Unconfirmed {
+            net_before: Some(0),
+            ..u(None)
+        };
+        let book = |i: u32| {
+            let read = t0 + chrono::Duration::seconds(i64::from(i) * LIVE_RELEASE_SECS);
+            let rows = vec![row("1", "BANKNIFTY", "BUY", 15, None, "")];
+            let book = BookSnapshot::new(rows, read).with_corroboration(flat.clone());
+            book.owned_by(&owners)
+        };
+        for mode in MODES {
+            let tracker = AbsenceTracker::new();
+            owner.unread.store(true, Ordering::SeqCst);
+            for i in 0..2 * ABSENT_READS {
+                let book = book(i).await;
+                assert!(book.owned("1"), "{mode:?}: it may be anybody's");
+                let verdict = tracker.judge("o", "7", mode, &book, &order).await;
+                assert_ne!(verdict, Absence::NotPlaced, "{mode:?}, read {i}");
+            }
+            assert_eq!(tracker.held().len(), usize::from(mode == RunMode::Live));
+            owner.unread.store(false, Ordering::SeqCst);
+            let mut verdict = Absence::Wait;
+            for i in 2 * ABSENT_READS..4 * ABSENT_READS {
+                let book = book(i).await;
+                assert!(!book.owned("1"), "{mode:?}");
+                verdict = tracker.judge("o", "7", mode, &book, &order).await;
+            }
+            assert_eq!(verdict, Absence::NotPlaced, "{mode:?}");
+        }
+    }
+
+    /// Held while no book could be read, and told of again once a book has
+    /// missed it for as long as any other.
+    #[test]
+    fn an_order_held_without_a_book_is_told_of_again() {
+        let t = AbsenceTracker::new();
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        assert!(t.hold_unread("a", &u(None), at(0)));
+        assert!(!t.hold_unread("a", &u(None), at(5)));
+        assert_eq!(t.held().len(), 1);
+        for s in [600, 605, 610, 615] {
+            assert!(!t.absent("a", at(s)), "after {s} s");
+        }
+        assert!(t.absent("a", at(620)));
+        assert!(t.hold("a", "a", &u(None), at(620)), "said once more");
+        assert!(!t.hold("a", "a", &u(None), at(625)));
+        assert_eq!(t.held().len(), 1);
     }
 
     #[test]

@@ -399,6 +399,17 @@ the Telegram bot is stopped), nothing below it runs and the run is recorded as
 failed with the broker's or the service's own words. Put independent work on
 its own branch from the trigger.
 
+A **Multi-Leg** node fails too when a leg was not placed in full, or the broker
+did not confirm it. The run log names that leg. It may be placed all the same,
+so look in your order book before you place it again. What happens next depends
+on the other legs:
+
+- **At least one leg was placed**: the nodes below it still run, so the stop or
+  the square-off you drew for it goes out. One you drew for the missing leg goes
+  out as well. Cancel it if it still waits. If it was a MARKET order it has
+  filled and is a position of its own: close it.
+- **No leg is known to be placed**: nothing below it runs.
+
 ### When a workflow does not run
 
 | Situation | What happens |
@@ -423,6 +434,16 @@ The run history keeps the newest 500 runs of each workflow, up to 30 days.
   (a `strategyTag` on the node, set in the JSON, overrides it), which is what
   **Strategy P&L** reads. An imported workflow's name ends in `(imported)`:
   rename it if the tag matters to you.
+- **Strategy P&L in Live** counts a trade once your broker has told OpenAlgo
+  that it filled. 5 Paisa (XTS), CoinDCX, CompositEdge, Delta Exchange, Dhan
+  (Sandbox), Firstock, HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL
+  Capital), JainamXts, mStock, Paytm Money, Rupeezy and Wisdom Capital do not
+  tell it: there the node reads nothing held in Live, and an exit built on it
+  does not fire. Use **Open Position** or **Position Book** instead, which show
+  the account's whole position. In Sandbox it counts every trade.
+- **After Close All in Live, or a Close Positions node without a symbol, stop or
+  check workflows that sell what they hold.** A delivery or NRML position still
+  counts as held in Strategy P&L, and their exit could sell it again.
 - The order alerts (Telegram, WhatsApp, toasts) fire for Flow orders like any
   other.
 
@@ -477,7 +498,13 @@ on NIFTY crosses above 30, and send me a Telegram alert". The Agent:
 2. checks it with **validate_flow**, the same check Import runs, and corrects
    it until it passes;
 3. saves it with **save_flow**, which waits for your approval on a card that
-   shows the workflow's name, nodes and connections.
+   shows the workflow's name and the whole workflow, line by line, as it will
+   be saved.
+
+A workflow with a password, key or token written in it is not saved, whether
+the Agent wrote it or you pasted it in the chat. The Agent puts a placeholder
+such as `{{api_token}}` there instead, and you enter the real value on the Flow
+page.
 
 The workflow is saved **inactive**, under its name, with a new webhook
 address. The Agent never activates, runs or changes a workflow's webhook: open

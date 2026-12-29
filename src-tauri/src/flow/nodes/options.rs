@@ -13,13 +13,13 @@ use super::legs::{
     OPTION_TYPES,
 };
 use super::orders::{
-    finish, invalid_price_reason, runtime_order_error, VALID_ACTIONS, VALID_PRICE_TYPES,
+    finish, invalid_price_reason, runtime_order_error, succeeded, VALID_ACTIONS, VALID_PRICE_TYPES,
     VALID_PRODUCT_TYPES,
 };
 use super::NodeFamily;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::common::underlying::extract_underlying;
-use crate::flow::contract::client::{OptionsMultiOrder, OptionsOrder};
+use crate::flow::contract::client::{OptionsMultiOrder, OptionsOrder, UNKNOWN_OUTCOME};
 use crate::flow::contract::env::SymbolQuery;
 use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome, WARNING};
 use crate::flow::contract::pyfmt;
@@ -641,8 +641,59 @@ impl FlowNode for OptionsMultiOrderNode {
             strategy: ctx.strategy_tag(data),
             strike_int: None,
         };
-        let result = ctx.client.options_multi_order(&order).await;
-        finish(ctx, data, "Options multi-order result", result)
+        let (result, placed) = by_its_legs(ctx.client.options_multi_order(&order).await);
+        finish(ctx, data, "Options multi-order result", result).in_the_market(placed)
+    }
+}
+
+/// The reply of `optionsmultiorder` with the status its legs give it, and
+/// whether any of them was placed. The API answers `success` for an order it
+/// carried out, whatever became of the legs: each leg's row says that, and
+/// each order's of a leg that was split. The web goes by the first word alone,
+/// so a run logged a spread as placed whose hedge was refused.
+fn by_its_legs(mut reply: Value) -> (Value, bool) {
+    let rows = |of: &Value, key: &str| -> Vec<Value> {
+        let rows = of.get(key).and_then(Value::as_array);
+        rows.cloned().unwrap_or_default()
+    };
+    let in_full = |leg: &Value| succeeded(leg) && rows(leg, "split_results").iter().all(succeeded);
+    let legs = rows(&reply, "results");
+    let missing: Vec<String> = legs
+        .iter()
+        .filter(|leg| !in_full(leg))
+        .map(|leg| pyfmt::str(&leg["leg"]))
+        .collect();
+    // A reply without rows says why itself.
+    if let Some((last, others)) = missing.split_last() {
+        // The client marks a reply with an order the broker did not confirm;
+        // it does not say which.
+        let unconfirmed = reply["error_type"] == UNKNOWN_OUTCOME;
+        reply["status"] = json!("error");
+        reply["message"] = json!(missing_legs(others, last, unconfirmed));
+    }
+    (reply, legs.iter().any(succeeded))
+}
+
+/// What a trader reads of the legs that were not placed in full. With an
+/// `unconfirmed` order among them they may be there, and a leg that is placed
+/// a second time is held twice.
+fn missing_legs(others: &[String], last: &str, unconfirmed: bool) -> String {
+    let (named, were, them, they) = if others.is_empty() {
+        (format!("Leg {last}"), "was", "it", "It")
+    } else {
+        let named = format!("Leg {} and leg {last}", others.join(", leg "));
+        (named, "were", "them", "They")
+    };
+    if unconfirmed {
+        format!(
+            "{named} {were} not placed in full, or the broker did not confirm {them}. {they} may \
+             be placed: check the order book before you place {them} again."
+        )
+    } else {
+        format!(
+            "{named} {were} not placed in full. Check the order book, then place what is missing \
+             yourself."
+        )
     }
 }
 

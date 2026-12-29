@@ -6,8 +6,13 @@ use crate::server::api_v1::send;
 use crate::server::envelope::{json_response, not_found};
 use crate::server::middleware::User;
 use crate::server::routes::webui::{int_id, JsonBody};
-use crate::services::{action_center_service as ac, ui_order_service as ui};
+use crate::services::core::Reply;
+use crate::services::{
+    action_center_service as ac, position_strategies_service as held, running_positions as running,
+    ui_order_service as ui,
+};
 use crate::state::AppState;
+use crate::strategy::RunMode;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -23,24 +28,86 @@ fn field(body: &JsonBody, k: &str) -> Option<String> {
     body.non_empty(k)
 }
 
-/// POST /close_position (json: symbol, exchange, product)
+/// The mode a request names, Live or Sandbox.
+fn mode_named(name: Option<&Value>) -> Result<RunMode, Reply> {
+    name.and_then(Value::as_str)
+        .and_then(RunMode::parse)
+        .ok_or_else(|| Reply::error(400, "Choose Live or Sandbox."))
+}
+
+/// The mode of the positions a close was pressed on, when the page names it.
+fn mode_shown(body: &JsonBody) -> Result<Option<RunMode>, Reply> {
+    match body.0.get("mode") {
+        None => Ok(None),
+        named => mode_named(named).map(Some),
+    }
+}
+
+/// POST /close_position (json: symbol, exchange, product, and optionally the
+/// mode of the position shown: 409 when OpenAlgo is in the other one)
 pub async fn close_position(State(ctx): Ctx, body: JsonBody) -> Response {
     let (Some(symbol), Some(exchange), Some(product)) = (
         field(&body, "symbol"),
         field(&body, "exchange"),
         field(&body, "product"),
     ) else {
-        return send(crate::services::core::Reply::error(
+        return send(Reply::error(
             400,
             "Missing required parameters (symbol, exchange, product)",
         ));
     };
-    send(ui::close_position(&ctx, &symbol, &exchange, &product).await)
+    match mode_shown(&body) {
+        Ok(shown) => send(ui::close_position(&ctx, &symbol, &exchange, &product, shown).await),
+        Err(refused) => send(refused),
+    }
 }
 
-/// POST /close_all_positions
-pub async fn close_all_positions(State(ctx): Ctx) -> Response {
-    send(ui::close_all_positions(&ctx).await)
+/// POST /close_all_positions (json, optional: the mode of the positions
+/// shown, as for `/close_position`)
+pub async fn close_all_positions(State(ctx): Ctx, body: JsonBody) -> Response {
+    match mode_shown(&body) {
+        Ok(shown) => send(ui::close_all_positions(&ctx, shown).await),
+        Err(refused) => send(refused),
+    }
+}
+
+/// GET /positions/strategies?mode=live|sandbox: which strategy holds each
+/// position in one mode.
+pub async fn position_strategies(
+    State(ctx): Ctx,
+    Query(asked): Query<HashMap<String, String>>,
+) -> Response {
+    let mode = asked.get("mode").map(|name| json!(name));
+    match mode_named(mode.as_ref()) {
+        Ok(mode) => send(held::position_strategies(&ctx, mode).await),
+        Err(refused) => send(refused),
+    }
+}
+
+/// GET /positions/running?mode=live|sandbox: which running strategies and
+/// scripts hold a position in one mode, for the question before a close.
+pub async fn running_positions(
+    State(ctx): Ctx,
+    Query(asked): Query<HashMap<String, String>>,
+) -> Response {
+    let mode = asked.get("mode").map(|name| json!(name));
+    match mode_named(mode.as_ref()) {
+        Ok(mode) => send(running::running_positions(&ctx, mode).await),
+        Err(refused) => send(refused),
+    }
+}
+
+/// POST /positions/strategies/undecided (json: strategy, mode): whether a
+/// strategy's positions from before the modes were kept apart were Live.
+pub async fn settle_undecided_positions(State(ctx): Ctx, body: JsonBody) -> Response {
+    let strategy = body.0.get("strategy").and_then(Value::as_str);
+    let Some(strategy) = strategy.filter(|name| !name.is_empty()) else {
+        return send(Reply::error(400, "Choose a strategy."));
+    };
+    match mode_named(body.0.get("mode")) {
+        Ok(mode) => send(held::settle_undecided(&ctx, strategy, mode).await),
+        Err(refused) => send(refused),
+    }
 }
 
 /// POST /cancel_all_orders
@@ -57,10 +124,7 @@ pub async fn cancel_order(State(ctx): Ctx, body: JsonBody) -> Response {
 /// starts from.
 pub async fn order_prices(State(ctx): Ctx, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(orderid) = q.get("orderid").filter(|o| !o.is_empty()) else {
-        return send(crate::services::core::Reply::error(
-            400,
-            "Order ID is required",
-        ));
+        return send(Reply::error(400, "Order ID is required"));
     };
     send(crate::services::account_service::order_prices(&ctx, orderid).await)
 }

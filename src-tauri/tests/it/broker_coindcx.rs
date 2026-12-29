@@ -6,6 +6,7 @@
 //! depth, candles, funds, and the 429 handling. Payloads are hand-written
 //! in the shapes CoinDCX documents (no account data).
 
+use crate::broker_support::held::marks_a_lost_buy;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
@@ -40,7 +41,7 @@ use std::time::Duration;
 
 const KEY: &str = "test-key-abcdef";
 const SECRET: &str = "test-secret-0123456789";
-/// 2026-12-18 10:00 IST.
+/// 2026-12-18 09:30 IST.
 const NOW_MS: i64 = 1_797_566_400_000;
 const OPTION: &str = "BTC-17DEC26-44250-C-USDT";
 const UUID: &str = "714d2080-1fe3-4c6e-ba81-9d2ac9a46003";
@@ -480,6 +481,50 @@ async fn only_an_explicit_failure_over_http_200_is_a_refusal() {
     }
 }
 
+/// An error that may belong to a placed order leaves it unconfirmed, and it
+/// is sent once; a stated reason is a refusal (scalping review A:A1).
+#[tokio::test]
+async fn an_error_that_only_says_something_broke_is_never_a_refusal() {
+    for (status, reply, unknown) in [
+        (
+            400,
+            json!({"message": "Something went wrong", "code": 400}),
+            true,
+        ),
+        (
+            200,
+            json!({"message": "Please try again later", "status": "error"}),
+            true,
+        ),
+        (
+            408,
+            json!({"message": "Insufficient funds", "code": 408}),
+            true,
+        ),
+        (
+            400,
+            json!({"message": "Insufficient funds", "code": 400}),
+            false,
+        ),
+        (
+            422,
+            json!({"message": "Price is out of range", "code": 422}),
+            false,
+        ),
+        (
+            400,
+            json!({"message": "Too many requests", "code": 400}),
+            false,
+        ),
+    ] {
+        let m = Mock::default();
+        m.json("POST", CREATE, status, reply.clone());
+        let done = placed(&m).await;
+        assert_eq!(done.is_uncertain(), unknown, "{status} {reply}: {done:?}");
+        assert_eq!(m.calls(CREATE).len(), 1, "{status} {reply}");
+    }
+}
+
 /// A cancel, a price change or an exit that met a server error or a web
 /// page is sent once and says it may have been made.
 #[tokio::test]
@@ -801,6 +846,8 @@ async fn cancel_all_fails_when_the_open_orders_cannot_be_read() {
 
 const FUTURES_ORDERS: &str = "/exchange/v1/derivatives/futures/orders";
 const DAY_MS: i64 = 86_400_000;
+const TRADE_HISTORY: &str = "/exchange/v1/orders/trade_history";
+const FUTURES_TRADES: &str = "/exchange/v1/derivatives/futures/trades";
 
 fn futures_order(id: &str, status: &str, created_at: i64, updated_at: i64) -> Value {
     json!({
@@ -847,6 +894,73 @@ async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
         .collect();
     rows.sort_unstable();
     assert_eq!(rows, [("filling", "complete"), ("stop", "open")]);
+}
+
+/// The pages show what is of today in IST, as on the web. As proof the books go
+/// back 24 hours: an order that filled just before midnight is not missing just
+/// after it. A row whose time cannot be read may be the order too.
+#[tokio::test]
+async fn as_proof_the_books_go_back_a_day() {
+    // From 10:00 IST: today, yesterday evening, 25 hours ago, no time.
+    const HOUR_MS: i64 = 3_600_000;
+    let mut orders: Vec<Value> = [("0", 1), ("1", 11), ("2", 25), ("3", 0)]
+        .iter()
+        .map(|(id, hours)| {
+            let at = NOW_MS - hours * HOUR_MS;
+            futures_order(id, "filled", at, at)
+        })
+        .collect();
+    for key in ["created_at", "updated_at"] {
+        orders[3].as_object_mut().unwrap().remove(key);
+    }
+    for as_proof in [false, true] {
+        let m = Mock::default();
+        // Open buys and sells, then finished buys and sells.
+        for list in [json!([]), json!([]), json!([]), json!(orders)] {
+            m.json("POST", FUTURES_ORDERS, 200, list);
+        }
+        m.json("POST", BALANCES, 200, json!([]));
+        m.json("POST", TRADE_HISTORY, 200, json!([]));
+        let s = serve(&m).await;
+        let b = broker(&s);
+        let rows = if as_proof {
+            let proof = b.orders_as_proof(&auth()).await.unwrap().rows;
+            proof.into_iter().map(|o| o.order).collect()
+        } else {
+            b.get_order_book(&auth()).await.unwrap()
+        };
+        let ids: Vec<_> = rows.into_iter().map(|o| o.order_id).collect();
+        let want: &[&str] = if as_proof { &["0", "1", "3"] } else { &["0"] };
+        assert_eq!(ids, want, "as proof: {as_proof}");
+        let since = m.calls(TRADE_HISTORY)[0].json()["from_timestamp"].clone();
+        // It is 09:30 in IST: today began nine and a half hours ago.
+        let half_hours = if as_proof { 48 } else { 19 };
+        let start = NOW_MS - half_hours * HOUR_MS / 2;
+        assert_eq!(since, json!(start), "as proof: {as_proof}");
+    }
+}
+
+/// Which days of futures trades are asked for.
+#[tokio::test]
+async fn as_proof_the_trades_of_yesterday_are_asked_for_too() {
+    let filled = futures_order("a", "filled", NOW_MS, NOW_MS);
+    for (as_proof, from) in [(false, "2026-12-18"), (true, "2026-12-17")] {
+        let m = Mock::default();
+        m.json("POST", FUTURES_ORDERS, 200, json!([filled]));
+        m.json("POST", FUTURES_ORDERS, 200, json!([]));
+        m.json("POST", FUTURES_TRADES, 200, json!([]));
+        m.json("POST", TRADE_HISTORY, 200, json!([]));
+        let s = serve(&m).await;
+        let b = broker(&s);
+        if as_proof {
+            b.trades_as_proof(&auth()).await.unwrap();
+        } else {
+            b.get_trade_book(&auth()).await.unwrap();
+        }
+        let asked = m.calls(FUTURES_TRADES)[0].json();
+        let days = (asked["from_date"].clone(), asked["to_date"].clone());
+        assert_eq!(days, (json!(from), json!("2026-12-18")));
+    }
 }
 
 /// Today's fills of an order placed yesterday are in the trade book.
@@ -1252,6 +1366,47 @@ fn app(s: &Server) -> (Arc<AppState>, tempfile::TempDir) {
     };
     BrokerAuthService::persist(&ctx, &session).unwrap();
     (ctx, dir)
+}
+
+/// CoinDCX's spot orders are read market by market and by their numbers, and
+/// its spot trades 500 at most. Where an answer has no list, or there may be
+/// more trades than one read shows, the books do not say that an order was
+/// not placed.
+#[tokio::test]
+async fn spot_books_that_leave_something_out_do_not_say_not_placed() {
+    let trade = json!({"id": 1, "order_id": 1, "symbol": "BTCUSDT", "side": "buy",
+        "quantity": 1, "price": 1, "timestamp": NOW_MS});
+    let done = json!({"orders": [{"id": 1, "market": "BTCUSDT", "side": "buy",
+        "status": "filled", "order_type": "limit_order", "total_quantity": 1,
+        "remaining_quantity": 0, "price_per_unit": 1, "created_at": NOW_MS}]});
+    let none = json!({"orders": []});
+    let no_list = json!({});
+    let cases = [
+        ("whole", 1, &none, &done, true),
+        ("no list of open orders", 1, &no_list, &done, false),
+        ("no list of the orders asked for", 1, &none, &no_list, false),
+        ("as many trades as one read shows", 500, &none, &done, false),
+    ];
+    for (case, trades, active, by_ids, whole) in cases {
+        let m = Mock::default();
+        m.json("POST", FUTURES_ORDERS, 200, json!([]));
+        m.json("POST", BALANCES, 200, json!([]));
+        let trades = Value::Array(vec![trade.clone(); trades]);
+        m.json("POST", "/exchange/v1/orders/trade_history", 200, trades);
+        m.json("POST", ACTIVE, 200, active.clone());
+        let status = "/exchange/v1/orders/status_multiple";
+        m.json("POST", status, 200, by_ids.clone());
+        let s = serve(&m).await;
+        let (ctx, _dir) = app(&s);
+        let marked = marks_a_lost_buy(&ctx, "BTCINR").await;
+        if whole {
+            assert_eq!(marked, Ok(()), "{case}");
+        } else {
+            let why = marked.expect_err(case);
+            assert!(why.contains("could not read the broker's"), "{case}: {why}");
+        }
+        ctx.shutdown().await;
+    }
 }
 
 /// A size below one coin was 0 in every answer (0.33 BTC on the ask, 0.4 BTC

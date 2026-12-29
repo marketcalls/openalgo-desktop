@@ -18,6 +18,7 @@
 pub mod auth;
 mod data;
 mod funds;
+mod held;
 pub mod mapping;
 pub mod master_contract;
 mod orders;
@@ -29,6 +30,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::order_poll::{self, PollError};
+use crate::brokers::common::position_read::Held;
 use crate::brokers::common::ratelimit::{Pacer, ORDERS_PER_SECOND};
 use crate::brokers::common::redact;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed, OrderUpdate, Presubscribe};
@@ -233,6 +235,7 @@ impl SamcoBroker {
         let resp = req.send().await.map_err(redact::http)?;
         let status = resp.status();
         let bytes = resp.bytes().await.map_err(redact::http)?;
+        crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
         if status == StatusCode::UNAUTHORIZED {
             return Err(session_expired());
         }
@@ -478,6 +481,21 @@ impl Broker for SamcoBroker {
         orders::get_positions(self, auth).await
     }
 
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        orders::get_positions_and_unread(self, auth).await
+    }
+
+    async fn get_held_positions(&self, auth: &AuthToken) -> Result<Held> {
+        held::positions(self, auth).await
+    }
+
+    fn shows_every_position(&self) -> bool {
+        false
+    }
+
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {
         orders::get_holdings(self, auth).await
     }
@@ -577,7 +595,11 @@ impl SamcoBroker {
             interval,
             move || {
                 let (core, auth) = (core.clone(), auth.clone());
-                async move { orders::get_order_book(&core, &auth).await }
+                async move {
+                    let row = |o| TaggedOrder::unjudged(o, None);
+                    let book = orders::get_order_book(&core, &auth).await;
+                    book.map(|rows| rows.into_iter().map(row).collect())
+                }
             },
             poll_error,
         )?;

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { StrategyLiveState } from '@/api/strategy_module'
+import { filledQuantity, type StrategyLiveState } from '@/api/strategy_module'
 import { RowFigure, StratPanel } from '@/components/strategy-module/StrategyParts'
 import {
   legStatePill,
@@ -117,16 +117,17 @@ interface LegRowView {
 
 /**
  * A leg as a phone row: number, symbol, side and MTM; then the fills and
- * stops; then the trail; then its state, why Close leg is unavailable when it
- * is (a phone cannot hover for the title), and Close leg.
+ * stops; then the trail; then its state, what is to be said of Close leg (why
+ * it is unavailable, or that it closes two positions: a phone cannot hover for
+ * the title), and Close leg.
  */
 function LegPhoneRow({
   row,
-  reason,
+  note,
   action,
 }: {
   row: LegRowView
-  reason: string | undefined
+  note: string | undefined
   action: ReactNode
 }) {
   return (
@@ -185,12 +186,71 @@ function LegPhoneRow({
       <div className="flex items-center justify-between gap-3 pt-1">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Badge variant={legStatePill(row.state)}>{row.state}</Badge>
-          {reason && <span className="text-text-2 text-xs leading-4">{reason}</span>}
+          {note && <span className="text-text-2 text-xs leading-4">{note}</span>}
         </span>
         {action}
       </div>
     </PhoneRow>
   )
+}
+
+const ENDED = ['complete', 'cancelled', 'rejected']
+
+/**
+ * Where a run's orders leave one leg. A run can enter a leg again, and a flip
+ * opens the new side while the old one is still being closed, so each entry
+ * is read with the exits placed for its own position. The leg is open while
+ * any of those positions is held: an exit closed only what it filled, a
+ * refused new entry leaves the old side as it was, and an entry can fill on
+ * after its first part was closed. `entryStatus` is the engine's word on the
+ * leg's newest entry.
+ */
+function legFromOrders(orders: Order[], entryStatus: string | undefined) {
+  // By id, the order they were placed in: one the socket brings is put first.
+  const placed = [...orders].sort((a, b) => a.id - b.id)
+  const entries = placed.filter((order) => order.kind === 'entry')
+  const opened = entries.filter(
+    (order) => !['cancelled', 'rejected'].includes(order.status) || !!order.filled_qty
+  )
+  const closedQty = new Map<Order, number>()
+  const exiting = new Set<Order>()
+  for (const exit of placed.filter((order) => order.kind !== 'entry')) {
+    // The position it was placed for: the one it names, else the last one
+    // opened before it.
+    const position = opened
+      .filter((entry) =>
+        exit.position_ref && entry.position_ref
+          ? exit.position_ref === entry.position_ref
+          : exit.id > entry.id
+      )
+      .at(-1)
+    if (!position) continue
+    closedQty.set(position, (closedQty.get(position) ?? 0) + filledQuantity(exit))
+    if (!ENDED.includes(exit.status)) exiting.add(position)
+  }
+
+  // An entry that has filled nothing yet, and so has nothing closed, may still
+  // open the leg.
+  const held = opened.filter((entry) => {
+    const closed = closedQty.get(entry) ?? 0
+    return closed === 0 || closed < filledQuantity(entry)
+  })
+  // Close leg closes every position without an exit, so one is enough.
+  const closable = held.filter((entry) => !exiting.has(entry))
+  const newest = entries.at(-1)
+  const ended = newest && opened.includes(newest) ? 'closed' : 'rejected'
+  return {
+    entry: held.at(-1) ?? newest,
+    status: !newest ? 'configured' : held.length > 0 ? 'open' : ended,
+    isExiting: held.length > 0 && closable.length === 0,
+    // Both sides of a flip whose old side was not closed. An entry still
+    // working cannot be closed yet, but for the part it had filled before a
+    // restart (`partial`).
+    closesBoth:
+      closable.filter(
+        (entry) => ENDED.includes(entry.status) || (entry === newest && entryStatus === 'partial')
+      ).length > 1,
+  }
 }
 
 export function LiveTab({
@@ -223,15 +283,6 @@ export function LiveTab({
           (order.kind === 'entry' || order.kind.startsWith('exit'))
       )
     : []
-  const entryByLeg = new Map<number, Order>()
-  const exitByLeg = new Map<number, Order>()
-  for (const order of currentRunOrders) {
-    if (order.kind === 'entry') {
-      if (!entryByLeg.has(order.leg_id)) entryByLeg.set(order.leg_id, order)
-    } else if (order.status !== 'rejected') {
-      exitByLeg.set(order.leg_id, order)
-    }
-  }
 
   const liveByLegId = new Map<number, LegState>()
   for (const leg of live.legs) liveByLegId.set(Number(leg.leg_id), leg)
@@ -255,12 +306,12 @@ export function LiveTab({
 
   const legRows = strategy.legs.map((leg) => {
     const legLive = isRunning ? liveByLegId.get(leg.id) : undefined
-    const entry = entryByLeg.get(leg.id)
-    const exit = exitByLeg.get(leg.id)
-    const isOpen = !!entry && entry.status !== 'rejected' && !exit
-    const state =
-      legLive?.status ??
-      (!entry ? 'configured' : entry.status === 'rejected' ? 'rejected' : exit ? 'closed' : 'open')
+    const { entry, status, isExiting, closesBoth } = legFromOrders(
+      currentRunOrders.filter((order) => order.leg_id === leg.id),
+      legLive?.entry_status
+    )
+    const isOpen = status === 'open'
+    const state = legLive?.status ?? status
     const symbol = legLive?.symbol ?? entry?.symbol ?? leg.symbol ?? '--'
     // A resolved quantity is already the number of shares or contracts sent.
     // Only the configured fallback still needs saying: leg.lots is a share
@@ -271,21 +322,40 @@ export function LiveTab({
     const qtyUnit =
       resolvedQty != null || leg.lots == null ? null : leg.segment === 'cash' ? 'shares' : 'lots'
     const position = legLive?.position ?? leg.position ?? leg.side ?? '--'
-    return { leg, legLive, isOpen, state, symbol, qty, qtyUnit, position, mtm: legLive?.mtm }
+    return {
+      leg,
+      legLive,
+      isOpen,
+      isExiting,
+      closesBoth,
+      state,
+      symbol,
+      qty,
+      qtyUnit,
+      position,
+      mtm: legLive?.mtm,
+    }
   })
 
-  // Why Close leg is unavailable: a tooltip on desktop, a visible line on a
-  // phone, where nothing can hover.
-  const closeLegReason = (row: (typeof legRows)[number]) =>
-    !row.isOpen ? 'Leg is not open' : !isRunning ? 'Strategy not running' : undefined
+  // Why Close leg is unavailable, or what it closes beside the position the row
+  // shows: a tooltip on desktop, a visible line on a phone, where nothing can
+  // hover.
+  const closeLegNote = (row: (typeof legRows)[number]) => {
+    if (row.isExiting) return 'An exit for this leg is already under way'
+    if (!row.isOpen) return 'Leg is not open'
+    if (!isRunning) return 'Strategy not running'
+    return row.closesBoth
+      ? 'Closes both sides of this leg: the old one is still open too'
+      : undefined
+  }
 
   const closeLegButton = (row: (typeof legRows)[number]) => (
     <Button
       size={phone ? 'touch' : 'xs'}
       variant="danger-outline"
-      disabled={!row.isOpen || closingLegId === row.leg.id || !isRunning}
+      disabled={!row.isOpen || row.isExiting || closingLegId === row.leg.id || !isRunning}
       onClick={() => onCloseLeg(row.leg.id)}
-      title={closeLegReason(row)}
+      title={closeLegNote(row)}
     >
       {closingLegId === row.leg.id ? 'Closing…' : 'Close leg'}
     </Button>
@@ -377,7 +447,7 @@ export function LiveTab({
               <LegPhoneRow
                 key={row.leg.id}
                 row={row}
-                reason={closeLegReason(row)}
+                note={closeLegNote(row)}
                 action={closeLegButton(row)}
               />
             ))}

@@ -318,6 +318,37 @@ impl JsonFix {
     }
 }
 
+/// Exit all is one request for every position. An answer that may belong
+/// to exits already on their way leaves each of them unknown; a stated
+/// reason refuses them (scalping review A:A1).
+#[tokio::test]
+async fn an_unclear_answer_to_exit_all_leaves_every_exit_unknown() {
+    let fake = Fake::default();
+    fake.on("GET", "/api/v3/positions", fx!("positions.json"));
+    let b = broker(&fake.serve().await);
+    for (said, unknown) in [
+        (
+            json!({"s": "error", "code": -99, "message": "Something went wrong"}),
+            true,
+        ),
+        (json!({"s": "error", "code": -99, "message": " "}), true),
+        (
+            json!({"s": "error", "code": -50, "message": "The market is closed"}),
+            false,
+        ),
+    ] {
+        fake.on("DELETE", "/api/v3/positions", &said.to_string());
+        let r = b.close_all_positions(&auth()).await.unwrap();
+        assert!(r.placed.is_empty(), "{said}: {r:?}");
+        assert_eq!(r.failed.len(), 2, "{said}: {r:?}");
+        assert_eq!(
+            r.uncertain.len(),
+            if unknown { 2 } else { 0 },
+            "{said}: {r:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn books_cancel_all_close_all_and_open_position() {
     let fake = Fake::default();
@@ -780,12 +811,20 @@ async fn days_older_than_the_plan_holds_do_not_fail_the_history() {
     // refusal does not.
     assert_eq!(e.code(), "NOT_FOUND");
 
-    // Older days that are held (Prime) are all read, and joined in order.
+    // Older days that are held (Prime) are all read, back to the first day
+    // asked for. How many requests that takes depends on today's date.
     let fake = Fake::default();
     fake.on("GET", "/data/history", &candle(1_700_000_000).to_string());
     let b = broker(&fake.serve().await);
     b.get_history(&auth(), &ten_years).await.unwrap();
-    assert!(fake.requests("GET", "/data/history").len() >= 11);
+    let calls = fake.requests("GET", "/data/history");
+    let oldest = format!("range_from={}&", ten_years.start.format("%Y-%m-%d"));
+    assert!(
+        calls.last().is_some_and(|c| c.query.contains(&oldest)),
+        "{} requests, the last: {:?}",
+        calls.len(),
+        calls.last()
+    );
 
     // Only a refusal ends it: an expired session or a throttle still fails.
     for (body, code) in [

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { SLState } from '@/hooks/useTrailingSL'
+import type { StopExitState } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
-import { BOOK_EVENTS, buildPositionRows } from './scalpingRows'
+import { BOOK_EVENTS, buildPositionRows, readPositions } from './scalpingRows'
 
 const SYM = 'NIFTY16JUN2623600CE'
 
@@ -113,7 +115,7 @@ describe('buildPositionRows', () => {
       orderid: 'o1',
       timestamp: '2026-06-14 10:00:00',
     } as unknown as Trade
-    const r = buildPositionRows([livePos], [liveTrade], {})[0]
+    const r = buildPositionRows(readPositions([livePos]), [liveTrade], {})[0]
     expect(typeof r.avgPrice).toBe('number')
     expect(typeof r.netQty).toBe('number')
     expect(typeof r.ltp).toBe('number')
@@ -121,8 +123,135 @@ describe('buildPositionRows', () => {
     expect(r.netQty).toBe(65)
     expect(r.avgPrice).toBe(90.5)
     expect(r.unrealizedPnl).toBe((110.25 - 90.5) * 65)
-    expect(() => r.avgPrice.toFixed(2)).not.toThrow()
-    expect(r.avgPrice.toFixed(2)).toBe('90.50')
+    expect(r.avgPrice?.toFixed(2)).toBe('90.50')
+  })
+
+  // Text or nothing where a price should be, as `Position` cannot say.
+  it.each([
+    ['no last price', { average_price: '90.50', ltp: 'NA' }, 90.5, null],
+    ['an empty last price', { average_price: '90.50', ltp: '' }, 90.5, null],
+    ['a last price of 0', { average_price: '90.50', ltp: 0 }, 90.5, null],
+    ['no average price', { average_price: null, ltp: '110.25' }, null, 110.25],
+    ['an average price of 0', { average_price: '0.00', ltp: '110.25' }, null, 110.25],
+  ])('shows no P&L with %s, never a loss against 0', (_name, prices, avgPrice, ltp) => {
+    const book = readPositions([{ ...pos({ quantity: 65 }), ...prices } as unknown as Position])
+    const r = buildPositionRows(book, [], {})[0]
+    expect(r).toMatchObject({ netQty: 65, avgPrice, ltp, unrealizedPnl: null, totalPnl: null })
+  })
+
+  it('knows only the open position while the trades of the day are not read', () => {
+    const r = buildPositionRows([pos({ quantity: 75, average_price: 83.74, ltp: 85.1 })], null, {})
+    expect(r).toHaveLength(1)
+    expect(r[0].unrealizedPnl).toBeCloseTo(102)
+    expect(r[0]).toMatchObject({
+      netQty: 75,
+      avgPrice: 83.74,
+      realizedPnl: null,
+      totalPnl: null,
+      buyQty: null,
+      buyAvg: null,
+      sellQty: null,
+      sellAvg: null,
+    })
+  })
+
+  describe('a stop that does not protect its row', () => {
+    const stop = (over: Partial<SLState>): Record<string, SLState> => ({
+      [`NFO:${SYM}:NRML`]: {
+        symbol: SYM,
+        exchange: 'NFO',
+        product: 'NRML',
+        side: 'BUY',
+        entry: 100,
+        quantity: 65,
+        initialSl: 95,
+        trailingEnabled: false,
+        trailingStep: 0,
+        highestPrice: 100,
+        lowestPrice: 100,
+        currentSl: 95,
+        target: 0,
+        active: true,
+        ...over,
+      },
+    })
+    const exit = (state: StopExitState) => ({ state, message: 'No margin' })
+    const issue = (quantity: number, over: Partial<SLState>) =>
+      buildPositionRows([pos({ quantity })], [], stop(over))[0].stopIssue
+
+    // OpenAlgo keeps a target alone with a stop no price reaches.
+    it.each([
+      ['a long', 65, { currentSl: 0 }],
+      ['a short', -65, { side: 'SELL' as const, currentSl: Number.MAX_SAFE_INTEGER }],
+    ])('shows no stop on %s with only a target', (_name, quantity, over) => {
+      const rows = buildPositionRows([pos({ quantity })], [], stop({ target: 110, ...over }))
+      expect(rows[0]).toMatchObject({ sl: null, target: 110 })
+    })
+
+    it.each([
+      ['a watched stop of its side', 65, { watched: true }, null],
+      ['a stop nobody has said it of', 65, {}, 'not_known'],
+      ['a stop without prices', 65, { watched: false }, 'not_watched'],
+      ['a stop for a short', 65, { side: 'SELL' as const }, 'wrong_side'],
+      ['a stop for a long on a short', -65, { watched: false }, 'wrong_side'],
+      ['a stop behind an order', 65, { watched: false, waitsFor: 'order 7' }, 'on_hold'],
+      ['a closed position', 0, { side: 'SELL' as const, watched: false }, null],
+      ['an exit that is refused', 65, { watched: true, exit: exit('retrying') }, 'retrying'],
+      ['one that is refused, without prices', 65, { exit: exit('retrying') }, 'not_known'],
+      [
+        'one that is refused, behind an order',
+        65,
+        { watched: true, waitsFor: 'order 7', exit: exit('retrying') },
+        'on_hold',
+      ],
+      [
+        'an order nobody has confirmed',
+        65,
+        { watched: false, waitsFor: 'your Close of 65', exit: exit('needs_you') },
+        'needs_you',
+      ],
+      [
+        'an order nobody has confirmed on a short',
+        -65,
+        { exit: exit('needs_you_retrying') },
+        'wrong_side',
+      ],
+    ])('%s', (_name, quantity, over, want) => {
+      expect(issue(quantity, over)).toBe(want)
+    })
+
+    // Neither a stop-loss nor a target is on it: nothing waits for a price or an
+    // order, and nothing is for the other side.
+    it.each([
+      ['a long', 65, { side: 'BUY' as const, currentSl: 0 }],
+      ['a short', -65, { side: 'SELL' as const, currentSl: Number.MAX_SAFE_INTEGER }],
+      ['a short, from a long', -65, { side: 'BUY' as const, currentSl: 0 }],
+    ])('says that nothing is set on %s', (_name, quantity, none) => {
+      const neither = (over: Partial<SLState>) =>
+        buildPositionRows([pos({ quantity })], [], stop({ ...none, target: 0, ...over }))[0]
+      for (const over of [{}, { watched: true }, { watched: false }, { waitsFor: 'order 7' }]) {
+        const row = neither(over)
+        expect([row.sl, row.target]).toEqual([null, null])
+        expect([row.stopIssue, row.stopAlso]).toEqual(['nothing_set', null])
+      }
+      const row = neither({ watched: false, exit: exit('needs_you') })
+      expect([row.stopIssue, row.stopAlso]).toEqual(['needs_you', 'nothing_set'])
+    })
+
+    // A stop that needs the trader, or waits for an order, protected the rest
+    // of the position by its note, while no price reached it at all.
+    it.each([
+      ['an order nobody has confirmed', false, { exit: exit('needs_you') }, 'not_watched'],
+      ['the same with a refusal', false, { exit: exit('needs_you_retrying') }, 'not_watched'],
+      ['a stop behind an order', false, { waitsFor: 'order 7' }, 'not_watched'],
+      ['one nobody has said it of', undefined, { exit: exit('needs_you') }, 'not_known'],
+      ['one with its prices', true, { exit: exit('needs_you') }, null],
+      ['nothing else to say', false, {}, null],
+      ['a stop for a short', false, { side: 'SELL' as const }, null],
+    ])('says beside it that no prices come: %s', (_name, watched, over, want) => {
+      const rows = buildPositionRows([pos({ quantity: 65 })], [], stop({ watched, ...over }))
+      expect(rows[0].stopAlso).toBe(want)
+    })
   })
 
   describe('MTM across partial exits and re-entries (#2434)', () => {
@@ -216,7 +345,7 @@ describe('buildPositionRows', () => {
           const ltp = 50 + tick * 0.05
           const r = buildPositionRows([pos({ ...leg.position, ltp })], leg.trades, {})[0]
           expect(r.realizedPnl).toBe(0)
-          expect(r.realizedPnl.toFixed(2)).toBe('0.00')
+          expect(r.realizedPnl?.toFixed(2)).toBe('0.00')
         }
       }
     })
@@ -234,7 +363,7 @@ describe('buildPositionRows', () => {
         {}
       )[0]
       expect(flat.realizedPnl).toBe(0)
-      expect(flat.totalPnl.toFixed(2)).toBe('0.00')
+      expect(flat.totalPnl?.toFixed(2)).toBe('0.00')
       const paisa = buildPositionRows(
         [],
         [
@@ -267,6 +396,33 @@ describe('buildPositionRows', () => {
       expect(r.unrealizedPnl).toBeCloseTo(15) // (115 - 110) x 3
       expect(r.totalPnl).toBeCloseTo(45)
     })
+  })
+})
+
+// Nubra has one word for a carried position: it takes NRML and shows CNC.
+describe('a carried position under the word of the broker', () => {
+  const stop = { currentSl: 95, side: 'BUY', watched: true } as SLState
+  const rowsOf = (exchange: string, product: Position['product'], listed: string) =>
+    buildPositionRows(
+      [pos({ exchange, product, quantity: 65, average_price: 100, ltp: 101 })],
+      [trade({ exchange, product, action: 'BUY', quantity: 65, average_price: 100 })],
+      { [`${exchange}:${SYM}:${listed}`]: stop },
+      undefined,
+      new Set([`${exchange}:${SYM}:${listed}`])
+    )
+
+  it.each(['NFO', 'BFO', 'MCX'])('is the NRML position on %s, with its stop', (exchange) => {
+    const rows = rowsOf(exchange, 'CNC', 'NRML')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ product: 'NRML', netQty: 65, side: 'BUY', sl: 95 })
+  })
+
+  it.each([
+    ['an intraday position', 'NFO', 'MIS', 'NRML'],
+    ['the other way round', 'NFO', 'CNC', 'MIS'],
+    ['delivered shares', 'NSE', 'CNC', 'NRML'],
+  ] as const)('is not %s', (_, exchange, product, listed) => {
+    expect(rowsOf(exchange, product, listed)).toEqual([])
   })
 })
 

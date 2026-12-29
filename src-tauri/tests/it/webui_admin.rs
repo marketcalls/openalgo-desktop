@@ -188,7 +188,7 @@ async fn freeze_quantity_crud_and_upload() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         v,
-        json!({"status": "success", "freeze_count": 2, "holiday_count": 31})
+        json!({"status": "success", "freeze_count": 2, "holiday_count": 46})
     );
 
     let id = h.json(with(get("/admin/api/freeze"), &c, None)).await.1["data"][0]["id"]

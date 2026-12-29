@@ -9,7 +9,8 @@
 //! and routed that group to it. Telegram and WhatsApp then send through
 //! their own services; Slack and Discord queue the post on their lane.
 //! WhatsApp logging OpenAlgo out travels the same way, as an alert every
-//! channel that is on receives (`notice`).
+//! channel that is on receives (`notice`), and so does a scalping stop that
+//! did not close its position (`stop_exit`).
 
 use super::{categories, settings, ChannelName};
 use crate::events::{Event, Subscriber, Topic};
@@ -48,9 +49,15 @@ impl Subscriber for ChannelAlerts {
         if !settings::receives(&ctx, self.channel, category) {
             return;
         }
-        if let Event::WhatsAppLoggedOut { link } = &*event {
-            super::notice::deliver(&ctx, self.channel, link).await;
-            return;
+        match &*event {
+            Event::WhatsAppLoggedOut { link } => {
+                return super::notice::deliver(&ctx, self.channel, link).await;
+            }
+            Event::ScalpingStop(notice) if notice.is_quiet() => return,
+            Event::ScalpingStop(notice) => {
+                return super::stop_exit::deliver(&ctx, self.channel, notice).await;
+            }
+            _ => {}
         }
         let Some(meta) = event.meta() else {
             return;

@@ -18,6 +18,9 @@
 //!   when corroboration does, which it cannot for an entry of an earlier
 //!   session (`net_before`). Several matching orders are never guessed
 //!   between: the trader is told and the claim stays.
+//! * **An order behind a refused cancel or change** (`BookOrder::change_refused`)
+//!   is folded as working, and it may have ended all the same. Its claim
+//!   stays, so that nothing goes out twice, and the trader is told once.
 //! * **A Live run of another account** than the one the book was read
 //!   through is left alone: that book says nothing about its orders, which
 //!   stay unresolved until its own session is back.
@@ -28,14 +31,16 @@
 //! [`ABSENT_SPAN_SECS`]: crate::services::order_reconciler::ABSENT_SPAN_SECS
 
 use super::dispatch::RunMode;
-use super::engine::{ORDER_UNCONFIRMED, UNCONFIRMED};
+use super::engine::{beside_refused_entry, meanwhile, ORDER_UNCONFIRMED, UNCONFIRMED};
 use super::session::session_started_at;
+use super::state::ClaimId;
 use super::store::{EventFields, OrderRow, RunRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{
-    held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    held_message_saying, refused_change_message, refused_change_saying, Absence, BookSnapshot,
+    Found, HeldOrder, OrderOwner, Unconfirmed,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
@@ -45,7 +50,7 @@ use std::sync::Weak;
 /// Never placed: what an unconfirmed row reads once the book has settled it.
 pub const NOT_PLACED: &str = "The broker has no record of this order: it was not placed";
 
-/// Said of a held entry of an earlier session: the books [`held_message`]
+/// Said of a held entry of an earlier session: the books [`held_message_saying`]
 /// sends the trader to are empty then, whether or not it filled.
 const LOOK_AT_THE_POSITION: &str = "It was sent before today's session, so today's order book and trade book do not show it even if it was filled. Look for it in your positions and holdings at the broker before you mark it as not placed.";
 
@@ -59,7 +64,7 @@ fn has_broker_id(o: &OrderRow) -> bool {
         .is_some_and(|b| !b.trim().is_empty())
 }
 
-fn unconfirmed(o: &OrderRow) -> bool {
+pub(super) fn unconfirmed(o: &OrderRow) -> bool {
     !has_broker_id(o) && o.status.eq_ignore_ascii_case(UNCONFIRMED)
 }
 
@@ -81,6 +86,12 @@ fn net_before(o: &OrderRow, session_start: DateTime<Utc>) -> Option<i64> {
     } else {
         Some(o.qty)
     }
+}
+
+/// Whether an order was sent before today's session. A day order has ended by
+/// then, also when its end was never reported.
+pub(super) fn of_earlier_session(o: &OrderRow, session_start: DateTime<Utc>) -> bool {
+    placed_at(o).is_some_and(|t| t < session_start)
 }
 
 fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
@@ -111,6 +122,9 @@ fn sought<'a>(
         pricetype: Some(&o.pricetype),
         price: Some(o.price),
         trigger_price: Some(o.trigger_price),
+        // Only a row without a number is looked for.
+        order_id: None,
+        filled: 0,
     }
 }
 
@@ -211,8 +225,8 @@ impl StrategyModule {
                 user_id,
                 ORDER_UNCONFIRMED,
                 &format!(
-                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book. If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
-                    o.action, o.qty, o.symbol, o.leg_id
+                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book. {} If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
+                    o.action, o.qty, o.symbol, o.leg_id, meanwhile(&o.kind)
                 ),
                 EventFields {
                     run_id: Some(run.id),
@@ -290,12 +304,8 @@ impl StrategyModule {
     }
 
     /// Which of these broker order ids already belong to a strategy order.
-    /// Unknown counts as all of them, so no other owner binds one.
-    pub fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        self.store.owned_broker_ids(order_ids).unwrap_or_else(|e| {
-            tracing::warn!("Strategy orders could not be read to tell their own: {}", e);
-            order_ids.iter().cloned().collect()
-        })
+    pub fn owned_among(&self, order_ids: &[String]) -> Result<HashSet<String>> {
+        self.store.owned_broker_ids(order_ids)
     }
 
     /// An unconfirmed order the book does not show: settled as never placed
@@ -323,7 +333,7 @@ impl StrategyModule {
                 // Live: never released on absence alone (P0-3). The claim
                 // stays; the trader decides, or corroboration releases it.
                 let what = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
-                let mut msg = held_message(&what, u);
+                let mut msg = held_message_saying(&what, u, book, meanwhile(&o.kind));
                 if u.net_before.is_none() {
                     msg = format!("{} {}", msg, LOOK_AT_THE_POSITION);
                 }
@@ -354,7 +364,7 @@ impl StrategyModule {
     /// them apart: reported once per order, and never sent again
     /// automatically.
     async fn report_ambiguous(&self, key: &str, o: &OrderRow, strategy: &StrategyRow, n: usize) {
-        if self.reconcile_ambiguous.lock().insert(key.to_string()) {
+        if self.reconcile_told.lock().insert(key.to_string()) {
             self.emit(
                 strategy.id,
                 &strategy.user_id,
@@ -372,6 +382,90 @@ impl StrategyModule {
             )
             .await;
         }
+    }
+
+    /// A run's working orders: the book's fact of each is folded
+    /// (idempotent), from the rows this pass read, never one read per order.
+    /// Without the run's own `book` nothing is, and what was said of an order
+    /// is kept in `live_keys` while it works.
+    async fn fold_working(
+        &self,
+        orders: &[OrderRow],
+        (mode, book): (RunMode, Option<&BookSnapshot>),
+        live_keys: &mut HashSet<String>,
+    ) {
+        for o in orders
+            .iter()
+            .filter(|o| has_broker_id(o) && working(&o.status))
+        {
+            let key = format!("{}:{}:change", mode.as_str(), o.id);
+            live_keys.insert(key.clone());
+            let bid = o.broker_order_id.clone().unwrap_or_default();
+            let Some(b) = book.and_then(|book| book.by_id(&bid)) else {
+                continue;
+            };
+            self.fold_book_fact(o, &bid, &b.row).await;
+            if b.change_refused && b.status != "complete" {
+                self.report_refused_change(&key, o, &bid).await;
+            }
+        }
+    }
+
+    /// The order works on behind a refused cancel or change, or has ended
+    /// and the broker left that word on its row. Its claim stays, so the
+    /// trader is told, once per order, what waits for it and what to do.
+    async fn report_refused_change(&self, key: &str, o: &OrderRow, broker_order_id: &str) {
+        if self.reconcile_told.lock().contains(key) {
+            return;
+        }
+        // Not read now: said at a later pass.
+        let Some((_, strategy)) = self.run_and_strategy(o.run_id).await else {
+            return;
+        };
+        self.reconcile_told.lock().insert(key.to_string());
+        let whose = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
+        let order = |kind: &str| {
+            format!(
+                "{kind} order {broker_order_id} ({} {} {})",
+                o.action, o.qty, o.symbol
+            )
+        };
+        let beside = self.state.with_run(o.run_id, |run| {
+            let leg = run.leg(o.leg_id).filter(|_| o.kind == "entry")?;
+            beside_refused_entry(leg, o.position_ref.as_deref())
+        });
+        let message = match (o.kind.as_str(), beside.flatten()) {
+            ("entry", Some((meanwhile, then))) => {
+                refused_change_saying(&whose, &order("entry"), &meanwhile, &then)
+            }
+            ("entry", None) => refused_change_message(
+                &whose,
+                &order("entry"),
+                "Until it ends, this leg sends no exit, not by its stop-loss or target either.",
+            ),
+            _ => refused_change_message(
+                &whose,
+                &order("exit"),
+                "The exit is not sent again, so that the position is not closed twice, and until it ends no stop-loss, target or time exit goes out for this position.",
+            ),
+        };
+        tracing::error!("{}", message);
+        if let Some(alert) = self.order_alert.get() {
+            alert(broker_order_id, message.clone());
+        }
+        self.emit(
+            strategy.id,
+            &strategy.user_id,
+            "order_change_refused",
+            &message,
+            EventFields {
+                run_id: Some(o.run_id),
+                leg_id: Some(o.leg_id),
+                severity: Some("critical"),
+                payload: Some(json!({"order_id": o.id, "broker_order_id": broker_order_id})),
+            },
+        )
+        .await;
     }
 
     /// Fold one book read for every open run of `mode`. Returns how many
@@ -394,18 +488,9 @@ impl StrategyModule {
             // never placed, and one like it there is somebody else's.
             let elsewhere =
                 mode == RunMode::Live && run.owner.refusal(book.session.as_ref()).is_some();
-            // Working orders: fold the book's fact (idempotent), from the
-            // rows this pass read, never one read per order.
-            for o in run
-                .orders
-                .iter()
-                .filter(|o| !elsewhere && has_broker_id(o) && working(&o.status))
-            {
-                let bid = o.broker_order_id.clone().unwrap_or_default();
-                if let Some(b) = book.by_id(&bid) {
-                    self.fold_book_fact(o, &bid, &b.row).await;
-                }
-            }
+            let book_of = (!elsewhere).then_some(book);
+            self.fold_working(&run.orders, (mode, book_of), &mut live_keys)
+                .await;
             // Its unconfirmed orders; a run whose strategy is gone has no
             // one to settle them for.
             let Some(strategy) = &run.strategy else {
@@ -443,11 +528,11 @@ impl StrategyModule {
         if let Some(e) = unread {
             return Err(e);
         }
-        // Bounded by the rows still unconfirmed (this destination's only:
-        // the other's pass keeps its own).
+        // Bounded by the rows still open (this destination's only: the
+        // other's pass keeps its own).
         let scope = format!("{}:", mode.as_str());
         self.reconcile_absence.retain_scope(&scope, &live_keys);
-        self.reconcile_ambiguous
+        self.reconcile_told
             .lock()
             .retain(|k| !k.starts_with(&scope) || live_keys.contains(k));
         Ok(unresolved)
@@ -581,7 +666,7 @@ impl StrategyModule {
                 .settle_unconfirmed_entry(o.run_id, o.leg_id, o.id, false);
         } else {
             self.state
-                .release_order_exit(o.run_id, o.leg_id, o.id, o.position_ref.as_deref());
+                .release_exit(o.run_id, o.leg_id, &ClaimId::Row(o.id));
         }
         let why = if by_trader {
             "You marked it as not placed"
@@ -627,11 +712,11 @@ impl OrderOwner for StrategyOrders {
         self.0.upgrade().is_some_and(|m| m.has_open_orders(mode))
     }
 
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
-        self.0
-            .upgrade()
-            .map(|m| m.owned_among(order_ids))
-            .unwrap_or_default()
+    fn owned_among(&self, order_ids: &[String]) -> Result<HashSet<String>> {
+        match self.0.upgrade() {
+            Some(m) => m.owned_among(order_ids),
+            None => Ok(HashSet::new()),
+        }
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> Result<usize> {

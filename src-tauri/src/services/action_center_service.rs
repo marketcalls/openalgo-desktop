@@ -18,7 +18,7 @@
 
 use super::core::{publish, s, Reply};
 use super::live_owner::LiveOwner;
-use super::order_service::Route;
+use super::order_service::{Route, CLOSES_POSITION};
 use crate::db::sqlite::action_center::{self as store, PendingOrderRow, NO_ACTION, SUBMITTING};
 use crate::events::Event;
 use crate::state::AppState;
@@ -222,6 +222,10 @@ fn basket_fields(data: &Value) -> Value {
     })
 }
 
+/// The fields of a stored order that are no detail of it for the trader: the
+/// API key, and OpenAlgo's own mark on a queued close.
+const NOT_SHOWN: &[&str] = &["apikey", "api_key", CLOSES_POSITION];
+
 /// Web `parse_pending_order`: one row for display.
 pub fn parse_pending_order(row: &PendingOrderRow, now: DateTime<Utc>) -> Value {
     let data: Value = match serde_json::from_str::<Value>(&row.order_data) {
@@ -240,7 +244,7 @@ pub fn parse_pending_order(row: &PendingOrderRow, now: DateTime<Utc>) -> Value {
         .as_object()
         .map(|m| {
             m.iter()
-                .filter(|(k, _)| k.as_str() != "apikey" && k.as_str() != "api_key")
+                .filter(|(k, _)| !NOT_SHOWN.contains(&k.as_str()))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect()
         })
@@ -991,6 +995,13 @@ mod tests {
         assert_eq!(p["strategy"], "N/A");
         assert!(p["raw_order_data"].get("apikey").is_none());
         assert_eq!(p["approved_age_seconds"], Value::Null);
+        // The mark that OpenAlgo puts on a queued close is no detail of it.
+        let close = json!({"symbol": "SBIN", "position_size": 0, "closes_position": true});
+        let c = parse_pending_order(&row("smartorder", close), now);
+        assert_eq!(
+            c["raw_order_data"],
+            json!({"symbol": "SBIN", "position_size": 0})
+        );
         let b = parse_pending_order(
             &row(
                 "basketorder",

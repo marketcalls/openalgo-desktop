@@ -1,6 +1,7 @@
 import type {
   ExpiryResponse,
   OptionChainResponse,
+  ScalpingMode,
   ScalpingOrderRequest,
   ScalpingOrderResponse,
   ScalpingSLState,
@@ -117,19 +118,25 @@ export const scalpingApi = {
     return response.data
   },
 
-  closeAll: async (): Promise<ScalpingOrderResponse> => {
-    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/close_all', {})
+  closeAll: async (mode: ScalpingMode): Promise<ScalpingOrderResponse> => {
+    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/close_all', {
+      mode,
+    })
     return response.data
   },
 
-  cancelAll: async (): Promise<ScalpingOrderResponse> => {
-    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/cancel_all', {})
+  cancelAll: async (mode: ScalpingMode): Promise<ScalpingOrderResponse> => {
+    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/cancel_all', {
+      mode,
+    })
     return response.data
   },
 
   getTracked: async (): Promise<{
     status: string
     data: Array<{ symbol: string; exchange: string; product: string }>
+    mode?: ScalpingMode // desktop: the mode the list is for
+    nrml_only?: string[] // desktop: the exchanges on which the broker has no MIS
   }> => {
     const response = await webClient.get('/scalping/api/tracked')
     return response.data
@@ -155,10 +162,11 @@ export const scalpingApi = {
   deleteSL: async (
     symbol: string,
     exchange: string,
-    product: string
+    product: string,
+    mode?: ScalpingMode
   ): Promise<{ status: string; deleted?: boolean }> => {
     const response = await webClient.delete('/scalping/api/sl', {
-      data: { symbol, exchange, product },
+      data: { symbol, exchange, product, mode },
     })
     return response.data
   },

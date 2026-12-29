@@ -107,6 +107,7 @@ pub fn order_update(orderid: &str) -> OrderUpdate {
         average_price: 24077.8,
         rejection_reason: String::new(),
         session_generation: 0,
+        ..OrderUpdate::default()
     }
 }
 

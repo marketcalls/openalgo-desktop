@@ -85,7 +85,7 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
 const AGENT_SURFACES = ['chat', 'voice'] as const
 
 export default function AgentChat() {
-  // Remembered in this browser and shared with the /trading panel.
+  // Remembered in this browser and shared with the /charts panel.
   const [modelId, setModelId] = useModelChoice()
   // Per turn, not persisted: effort belongs to the question being asked.
   const [effort, setEffort] = useState<ReasoningEffort>('off')

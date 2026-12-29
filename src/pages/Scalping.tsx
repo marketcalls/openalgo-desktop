@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
-import { signTone } from '@/components/books-a/bookStyles'
 import { LegQuote } from '@/components/scalping/LegQuote'
 import { ScalpBooks } from '@/components/scalping/ScalpBooks'
 import { ScalpCharts } from '@/components/scalping/ScalpCharts'
@@ -21,7 +21,14 @@ import {
 } from '@/components/scalping/ScalpParts'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { StopsUnavailable } from '@/components/scalping/StopsUnavailable'
-import { CONTROL_H, DIVIDER, MICRO, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
+import {
+  CONTROL_H,
+  DIVIDER,
+  figureTone,
+  MICRO,
+  RULE,
+  TRIGGER_H,
+} from '@/components/scalping/scalpLook'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -34,23 +41,32 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { useModePeriod } from '@/hooks/useModePeriod'
+import { useModeSwitchedElsewhere } from '@/hooks/useModeSwitchedElsewhere'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
-import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
+import { useStopCleared } from '@/hooks/useStopCleared'
+import { findLegSL, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { MISSING } from '@/lib/classes'
 import {
-  currentEntryPrice,
-  PREDEFINED_STOP_NOT_SET,
-  predefinedConfigProblem,
-  predefinedLevels,
-} from '@/lib/scalpingPredefinedStop'
+  type FollowMode,
+  followStoredMode,
+  modeRefusal,
+  requestMode,
+  switchedElsewhere,
+} from '@/lib/scalpingMode'
+import { predefinedConfigProblem, predefinedLevels } from '@/lib/scalpingPredefinedStop'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import { BOOK_EVENTS, buildPositionRows } from '@/lib/scalpingRows'
+import { notRead, readUntilKnown } from '@/lib/scalpingReads'
+import { BOOK_EVENTS, buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
+import { bookOf } from '@/lib/trading/bookMode'
 import { arrowMayTrade } from '@/lib/trading/orderKeys'
-import { closeMode, onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
+import { onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
+import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import type {
   OptionChainRow,
   OptionType,
@@ -87,6 +103,21 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
   MCX: 'CRUDEOIL',
   CDS: 'USDINR',
 }
+
+// Desktop: a row's Close by name. Live and Analyzer can hold the same contract,
+// and a Close under way in one does not hold up the other's.
+const closeName = (mode: AppMode, row: ScalpingPositionRow) =>
+  `${mode}:${slKey(row.symbol, row.exchange, row.product)}`
+// Desktop: what the trader can do about a list that could not be read.
+// OpenAlgo takes what is held before an order from the last read of the positions,
+// up to 30 seconds old. While the page is open there is always one, so no order
+// waits for the broker to be asked first.
+const POSITIONS_EVERY_MS = 20_000
+const OPEN_AGAIN = 'Open this page again to try once more.'
+const TRIED_AGAIN = 'OpenAlgo tries again every few seconds.'
+const CLOSE_AT_BROKER = " If a position cannot wait, close it in your broker's own app."
+const STAY = { duration: Number.POSITIVE_INFINITY }
+const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
 
@@ -188,6 +219,22 @@ function apiErrorMessage(e: unknown): string {
   return err.response?.data?.message || err.message || 'Order failed'
 }
 
+/**
+ * Desktop: shows why a request was not carried out, unless it has been said. In
+ * Analyzer the event of an order tells of it (SocketProvider); an answer that no
+ * order announced says so itself (`unannounced`), a refusal of the mode included.
+ */
+function tellFailure(e: unknown, shown: AppMode, follow: FollowMode): void {
+  const refused = modeRefusal(e, requestMode(shown))
+  if (refused) {
+    showToast.error(refused.message + follow(refused.mode))
+    return
+  }
+  const answer = (e as { response?: { data?: { unannounced?: boolean } } }).response
+  if (shown === 'analyzer' && answer && !answer.data?.unannounced) return
+  showToast.error(apiErrorMessage(e), 'orders')
+}
+
 function buildLeg(
   row: OptionChainRow | undefined,
   type: 'ce' | 'pe',
@@ -235,7 +282,7 @@ export default function Scalping() {
   // Order-entry controls. The One-Click arm state is captured/persisted across reloads.
   const [armed, setArmed] = useState<boolean>(loadArmed)
   const [lots, setLots] = useState(1)
-  const [product, setProduct] = useState<ScalpingProduct>('NRML')
+  const [chosenProduct, setProduct] = useState<ScalpingProduct>('NRML')
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
 
   // Live charts are opt-in (default off) and heavy — when off, the ScalpChart
@@ -431,55 +478,84 @@ export default function Scalping() {
   // monitor's auto-exits, which emit order events. refetchOnWindowFocus is an
   // event (tab focus), not an interval. The query key includes appMode so toggling
   // Analyze/Live re-fetches the corresponding (sandbox vs live) positions/books.
-  const { data: posResp } = useQuery({
-    queryKey: ['scalping', 'positions', appMode],
-    queryFn: () => tradingApi.getPositions(apiKey ?? ''),
+  // Desktop: a Close is sent from these rows, so they are only ever this mode's
+  // (bookOf) and read since the page has shown it (useModePeriod). The positions
+  // are read again every POSITIONS_EVERY_MS too.
+  const period = useModePeriod(appMode)
+  const listKey = (list: string) => ['scalping', list, appMode, period]
+  const positionsRead = useQuery({
+    ...readUntilKnown(
+      queryClient,
+      listKey('positions'),
+      async () => bookOf(await tradingApi.getPositions(apiKey ?? ''), appMode),
+      [listKey('orders'), listKey('trades')],
+      POSITIONS_EVERY_MS
+    ),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: ordResp } = useQuery({
-    queryKey: ['scalping', 'orders', appMode],
-    queryFn: () => tradingApi.getOrders(apiKey ?? ''),
+  const ordersRead = useQuery({
+    queryKey: listKey('orders'),
+    queryFn: async () => bookOf(await tradingApi.getOrders(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: trdResp } = useQuery({
-    queryKey: ['scalping', 'trades', appMode],
-    queryFn: () => tradingApi.getTrades(apiKey ?? ''),
+  const tradesRead = useQuery({
+    queryKey: listKey('trades'),
+    queryFn: async () => bookOf(await tradingApi.getTrades(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
   // The scalping list: instruments this terminal has traded (scopes the book to
   // the scalping strategy, since broker positions carry no strategy tag).
-  const { data: trackedResp } = useQuery({
-    queryKey: ['scalping', 'tracked', appMode],
-    queryFn: () => scalpingApi.getTracked(),
-  })
+  const trackedRead = useQuery(
+    readUntilKnown(
+      queryClient,
+      listKey('tracked'),
+      async () => bookOf(await scalpingApi.getTracked(), appMode),
+      [listKey('positions'), listKey('orders'), listKey('trades')]
+    )
+  )
+  const { data: posResp } = positionsRead
+  const { data: ordResp } = ordersRead
+  const { data: trdResp } = tradesRead
+  const { data: trackedResp } = trackedRead
+  // Desktop: a broker may have no MIS on F&O (Motilal Oswal). NRML is the
+  // product there, whatever was chosen for the sandbox.
+  const nrmlOnly = trackedResp?.nrml_only?.includes(exchange) ?? false
+  const product = nrmlOnly ? 'NRML' : chosenProduct
+  // Desktop: what has not been read is not known, never "none". Each list is
+  // scoped to the scalping list, so without that one none of them is known.
+  const positionsUnread = notRead(
+    'positions',
+    [positionsRead, trackedRead],
+    TRIED_AGAIN + (appMode === 'live' ? CLOSE_AT_BROKER : '')
+  )
+  const ordersUnread = notRead('orders', [ordersRead, trackedRead], OPEN_AGAIN)
+  const tradesUnread = notRead('trades', [tradesRead, trackedRead], OPEN_AGAIN)
+  const positionsKnown = positionsUnread === null
+  const tradesKnown = tradesUnread === null
   // Memoised so an empty book is the same array from one render to the next,
   // and the memos built on it only recompute when a reply changes it.
-  const positions = useMemo(() => posResp?.data ?? [], [posResp])
+  const positions = useMemo(() => readPositions(posResp?.data ?? []), [posResp])
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
-    () => new Set((trackedResp?.data ?? []).map((t) => `${t.exchange}:${t.symbol}:${t.product}`)),
+    () => new Set((trackedResp?.data ?? []).map((t) => slKey(t.symbol, t.exchange, t.product))),
     [trackedResp]
   )
   // Order Book / Trade Book scoped to the scalping list AND to today only.
   const scopedOrders = useMemo(
     () =>
       orders.filter(
-        (o) =>
-          isTodayTs(o.timestamp) &&
-          trackedKeys.has(`${o.exchange}:${o.symbol}:${(o.product || '').toUpperCase()}`)
+        (o) => isTodayTs(o.timestamp) && trackedKeys.has(slKey(o.symbol, o.exchange, o.product))
       ),
     [orders, trackedKeys]
   )
   const scopedTrades = useMemo(
     () =>
       trades.filter(
-        (t) =>
-          isTodayTs(t.timestamp) &&
-          trackedKeys.has(`${t.exchange}:${t.symbol}:${(t.product || '').toUpperCase()}`)
+        (t) => isTodayTs(t.timestamp) && trackedKeys.has(slKey(t.symbol, t.exchange, t.product))
       ),
     [trades, trackedKeys]
   )
@@ -518,6 +594,7 @@ export default function Scalping() {
   // Refresh the books on order/position events instead of polling. The short delay lets
   // the server finish persisting before we refetch (was 500ms; 150ms keeps the UI snappy).
   useOrderEventRefresh(refreshBooks, { events: [...BOOK_EVENTS], delay: 150 })
+  useStopCleared(refreshBooks)
 
   // Subscribe the live feed for underlying (Quote, for %chg), CE/PE legs, AND
   // every symbol in the position book — so book LTP and P&L update in realtime.
@@ -639,17 +716,46 @@ export default function Scalping() {
   // fires exits runs SERVER-SIDE (services/scalping_risk_monitor_service.py) so
   // stops keep working after you leave /scalping or close the browser. This hook
   // only persists the config and reflects the server's live updates/auto-clears.
-  const { slMap, slUnavailable, setSL, clearSL } = useTrailingSL(appMode)
+  // Desktop: a refused request makes the page show the mode OpenAlgo is in. The
+  // next key press was meant for the other one, so One-Click goes off first.
+  // flushSync draws that before the mode changes: without it both could wait
+  // for the next render, and a key press in between would find the new mode
+  // with One-Click still on.
+  const followMode = useCallback<FollowMode>((now) => {
+    const wasOn = stateRef.current.armed
+    flushSync(() => setArmed(false))
+    followStoredMode(now)
+    return wasOn ? ONE_CLICK_OFF : ''
+  }, [])
+  // Desktop: the same when the page only hears of the switch. The mode is
+  // stored by now and not drawn yet, so flushSync draws both at once.
+  const onSwitchedElsewhere = useCallback((now: AppMode) => {
+    if (!stateRef.current.armed) return
+    flushSync(() => setArmed(false))
+    showToast.error(switchedElsewhere(now) + ONE_CLICK_OFF, undefined, STAY)
+  }, [])
+  useModeSwitchedElsewhere(onSwitchedElsewhere)
+  const { slMap, slUnavailable, setSL, clearSL } = useTrailingSL(appMode, followMode)
 
   // Position book: derived rows from positions + today's trades + SL,
   // with realtime LTP from the live feed (recomputes on each tick).
   const positionRows = useMemo(
-    () => buildPositionRows(positions, trades, slMap, liveLtp, trackedKeys),
-    [positions, trades, slMap, liveLtp, trackedKeys]
+    () =>
+      // Desktop: trades alone would show an open position as flat. Positions
+      // alone have a row and its Close, and no realized P&L.
+      positionsKnown
+        ? buildPositionRows(positions, tradesKnown ? trades : null, slMap, liveLtp, trackedKeys)
+        : [],
+    [positionsKnown, tradesKnown, positions, trades, slMap, liveLtp, trackedKeys]
   )
   // Summary reflects the displayed rows (scalping book), not raw account totals.
   const netQty = positionRows.reduce((a, r) => a + r.netQty, 0)
-  const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0)
+  // Desktop: a sum without one of its rows is not the MTM, so it shows as --.
+  // While the trades are not read, the rows that are flat by now are missing.
+  const mtm = positionRows.reduce<number | null>(
+    (a, r) => (a === null || r.totalPnl === null ? null : a + r.totalPnl),
+    positionsKnown && tradesKnown ? 0 : null
+  )
 
   // Set-SL dialog targets one (symbol, exchange, product) leg at a time. The
   // product is carried on the target so a per-row SL edits the correct MIS/NRML SL.
@@ -661,19 +767,18 @@ export default function Scalping() {
   const slDialogPos = slDialogTarget
     ? positions.find(
         (p) =>
-          p.symbol === slDialogTarget.symbol &&
-          p.exchange === slDialogTarget.exchange &&
-          p.product === slDialogTarget.product
+          slKey(p.symbol, p.exchange, p.product) ===
+          slKey(slDialogTarget.symbol, slDialogTarget.exchange, slDialogTarget.product)
       )
     : undefined
-  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? 0
   // A stop-loss is only meaningful for an actual open position — qty is 0 when
   // flat, which blocks the dialog's Save (prevents an SL that would open a fresh
   // naked position on "exit").
-  const slDialogQty = slDialogPos ? Math.abs(slDialogPos.quantity) : 0
+  const slDialogNet = slDialogPos?.quantity ?? 0
+  const slDialogQty = Math.abs(slDialogNet)
   // Side is derived from the actual open position: a short (qty < 0) stops out
   // when price RISES, a long when price FALLS — the SL engine needs this right.
-  const slDialogSide: ScalpingAction = slDialogPos && slDialogPos.quantity < 0 ? 'SELL' : 'BUY'
+  const slDialogSide: ScalpingAction = slDialogNet < 0 ? 'SELL' : 'BUY'
   const slDialogLeg: SelectedLeg | null = slDialogTarget
     ? {
         symbol: slDialogTarget.symbol,
@@ -718,50 +823,6 @@ export default function Scalping() {
   // scalping. Held-key auto-repeat is additionally filtered via e.repeat below.
   const lastFireRef = useRef(0)
 
-  // After an entry, auto-attach the global predefined SL / Target (points or %
-  // of the fill LTP) so the websocket SL engine manages the exit.
-  // Desktop change (UI-03): measured from a fresh price, never skipped silently
-  // (lib/scalpingPredefinedStop).
-  const attachPredefinedSL = useCallback(
-    async (leg: SelectedLeg, action: ScalpingAction, quantity: number, prod: ScalpingProduct) => {
-      const cfg = predefRef.current
-      if (!cfg.slOn && !cfg.tgtOn) return
-      const ltp = await currentEntryPrice(
-        marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`),
-        Date.now(),
-        TICK_STALE_MS,
-        async () =>
-          apiKey
-            ? (await tradingApi.getQuotes(apiKey, leg.symbol, leg.exchange)).data?.ltp
-            : undefined
-      )
-      const levels = ltp === null ? null : predefinedLevels(cfg, ltp, action)
-      if (ltp === null || !levels?.ok) {
-        const reason = levels && !levels.ok ? levels.reason : PREDEFINED_STOP_NOT_SET
-        showToast.error(reason, undefined, { duration: Number.POSITIVE_INFINITY })
-        return
-      }
-      const { initialSl, target } = levels
-      await setSL({
-        symbol: leg.symbol,
-        exchange: leg.exchange,
-        product: prod,
-        side: action,
-        entry: ltp,
-        quantity,
-        initialSl,
-        trailingEnabled: false,
-        trailingStep: 0,
-        highestPrice: ltp,
-        lowestPrice: ltp,
-        currentSl: initialSl,
-        target,
-        active: true,
-      })
-    },
-    [setSL, apiKey]
-  )
-
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction) => {
       const s = stateRef.current
@@ -804,7 +865,10 @@ export default function Scalping() {
       // emits no socket event on failure, or on a transport error (no response).
       // The live LTP from the WS feed — sent so the sandbox engine can price the fill
       // without its own (slow, retry-prone) per-order quote fetch. Ignored in live mode.
-      const legLtp = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
+      const tick = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)
+      const legLtp = tick?.data?.ltp
+      const ltp = legLtp != null && legLtp > 0 ? legLtp : undefined
+      const isFresh = tick?.lastUpdate != null && now - tick.lastUpdate < TICK_STALE_MS
       try {
         const res = await scalpingApi.placeOrder({
           symbol: leg.symbol,
@@ -813,23 +877,24 @@ export default function Scalping() {
           quantity,
           product: s.product,
           lots: sentLots,
-          ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
+          ltp,
+          mode: requestMode(s.appMode),
+          // Desktop change (UI-03): OpenAlgo sets the predefined SL / Target,
+          // for an order that opened a position (lib/scalpingPredefinedStop).
+          predefined: predefinedLevels(predefRef.current, isFresh ? ltp : undefined),
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
-        if (res.status === 'success') {
-          attachPredefinedSL(leg, action, quantity, s.product)
-          // Books refresh from this order's SocketIO event (order_event / analyzer_update)
-          // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
-        } else if (s.appMode === 'live') {
+        // Books refresh from this order's SocketIO event (order_event / analyzer_update)
+        // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
+        if (res.status !== 'success' && s.appMode === 'live') {
           showToast.error(res.message ?? 'Order failed', 'orders')
         }
       } catch (e) {
         setLastLatencyMs(Math.round(performance.now() - t0))
-        const handledGlobally = s.appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        tellFailure(e, s.appMode, followMode)
       }
     },
-    [attachPredefinedSL]
+    [followMode]
   )
 
   // Note: close-all / cancel-all (F6/F7) and the trailing-SL auto-exit are
@@ -841,46 +906,40 @@ export default function Scalping() {
   // We only surface an error here when the global handler won't (live mode or a
   // transport error), to avoid duplicate notifications.
   const doCloseAll = useCallback(async () => {
-    // Desktop (#253): what the terminal holds and the mode it is closed in, as it is sent.
+    // Desktop (#253): what the terminal holds as the close is sent.
     const held = positions.filter(
-      (p) =>
-        Number(p.quantity) !== 0 &&
-        trackedKeys.has(`${p.exchange}:${p.symbol}:${(p.product || '').toUpperCase()}`)
+      (p) => p.quantity && trackedKeys.has(slKey(p.symbol, p.exchange, p.product))
     )
-    const mode = closeMode()
     try {
-      const res = await scalpingApi.closeAll()
+      const res = await scalpingApi.closeAll(requestMode(appMode))
       const closed = (res.results ?? []).filter((r) => r.status === 'success').map((r) => r.symbol)
-      if (closed.length > 0) void tellRestingStops(onSymbols(closed, held), mode)
-      if (res.status !== 'success' && appMode === 'live') {
+      if (closed.length > 0) void tellRestingStops(onSymbols(closed, held), appMode)
+      if (res.status !== 'success' && (appMode === 'live' || res.unannounced)) {
         showToast.error(res.message ?? 'Close all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      tellFailure(e, appMode, followMode)
     }
     refreshBooks()
-  }, [refreshBooks, appMode, positions, trackedKeys])
+  }, [refreshBooks, appMode, positions, trackedKeys, followMode])
 
   const doCancelAll = useCallback(async () => {
     try {
-      const res = await scalpingApi.cancelAll()
+      const res = await scalpingApi.cancelAll(requestMode(appMode))
       if (res.status !== 'success' && appMode === 'live') {
         showToast.error(res.message ?? 'Cancel all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      tellFailure(e, appMode, followMode)
     }
     refreshBooks()
-  }, [refreshBooks, appMode])
+  }, [refreshBooks, appMode, followMode])
 
   // Close a single position-book row (risk-reducing, opposite side, live net qty).
-  const doCloseRow = useCallback(
+  const closeRow = useCallback(
     async (row: ScalpingPositionRow) => {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
-      const mode = closeMode()
       try {
         const res = await scalpingApi.closeLeg({
           symbol: row.symbol,
@@ -888,18 +947,25 @@ export default function Scalping() {
           action,
           quantity: Math.abs(row.netQty),
           product: row.product,
+          mode: requestMode(appMode),
         })
-        if (res.status === 'success') void tellRestingStops(onInstrument(row), mode)
+        if (res.status === 'success') void tellRestingStops(onInstrument(row), appMode)
         else if (appMode === 'live') {
           showToast.error(res.message ?? 'Close failed', 'orders')
         }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        tellFailure(e, appMode, followMode)
       }
       refreshBooks()
     },
-    [refreshBooks, appMode]
+    [refreshBooks, appMode, followMode]
+  )
+  // Desktop: a row's Close is off until it is answered, so a second press does
+  // not sell the position again. Close All (F6) is never held up.
+  const { underWay: closing, track: trackClose } = useUnderWay()
+  const doCloseRow = useCallback(
+    (row: ScalpingPositionRow) => trackClose(closeName(appMode, row), () => closeRow(row)),
+    [trackClose, closeRow, appMode]
   )
 
   // Global keyboard handler: arrows fire orders, F6 close-all, F7 cancel-all.
@@ -1427,7 +1493,7 @@ export default function Scalping() {
         <SelectContent>
           {/* Raw OpenAlgo product codes (docs/prompt/order-constants.md):
               MIS / NRML / CNC — not Intraday/Margin/Delivery. */}
-          <SelectItem value="MIS">MIS</SelectItem>
+          {!nrmlOnly && <SelectItem value="MIS">MIS</SelectItem>}
           {segment !== 'EQUITY' && <SelectItem value="NRML">NRML</SelectItem>}
           {segment === 'EQUITY' && <SelectItem value="CNC">CNC</SelectItem>}
         </SelectContent>
@@ -1484,13 +1550,13 @@ export default function Scalping() {
       <span className="text-xs whitespace-nowrap text-text-2">
         Net Qty:{' '}
         <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
-          {netQty}
+          {positionsKnown ? netQty : MISSING}
         </span>
       </span>
       <span className="text-xs whitespace-nowrap text-text-2">
         MTM:{' '}
-        <span className={cn('font-mono text-lg font-semibold tabular-nums', signTone(mtm))}>
-          {mtm.toFixed(2)}
+        <span className={cn('font-mono text-lg font-semibold tabular-nums', figureTone(mtm))}>
+          {mtm?.toFixed(2) ?? MISSING}
         </span>
       </span>
     </div>
@@ -1762,8 +1828,14 @@ export default function Scalping() {
       <ScalpBooks
         phone={phone}
         positionRows={positionRows}
+        noPositions={
+          positionsUnread ??
+          (tradesUnread ? `No open positions. ${tradesUnread}` : 'No positions or trades today')
+        }
         orders={scopedOrders}
+        noOrders={ordersUnread ?? 'No orders'}
         trades={scopedTrades}
+        noTrades={tradesUnread ?? 'No trades'}
         totals={totals}
         onRisk={(r) =>
           setSlDialogTarget({
@@ -1774,6 +1846,7 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
+        isClosing={(r) => closing.has(closeName(appMode, r))}
       />
 
       {phone && (
@@ -1810,11 +1883,11 @@ export default function Scalping() {
         leg={slDialogLeg}
         product={slDialogTarget?.product ?? product}
         side={slDialogSide}
-        entryPrice={slDialogEntry}
+        entryPrice={slDialogPos?.average_price}
         quantity={slDialogQty}
-        ltp={slDialogTick?.ltp}
+        ltp={slDialogTick?.ltp || slDialogPos?.ltp}
         existing={slDialogExisting}
-        onSave={(sl: SLState) => setSL(sl)}
+        onSave={setSL}
         onClear={
           slDialogExisting && slDialogTarget
             ? () =>

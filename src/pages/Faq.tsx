@@ -127,7 +127,7 @@ const faqData = [
       {
         question: 'Can I use OpenAlgo with AI agents?',
         answer:
-          'Yes. The built-in Agent runs on the coding agents you already use: Claude Code, Codex, Antigravity, OpenCode and Grok Build, or on an API model of your choice. The OpenAlgo MCP server connects Claude, Cursor, Windsurf and ChatGPT to your account, and the REST API works from any assistant, chatbot or automated system.',
+          'Yes. The built-in Agent runs on a model of your choice, with your own API key or your ChatGPT plan. The OpenAlgo MCP server connects Claude, Cursor, Windsurf and ChatGPT to your account, and the REST API works from any assistant, chatbot or automated system.',
       },
     ],
   },

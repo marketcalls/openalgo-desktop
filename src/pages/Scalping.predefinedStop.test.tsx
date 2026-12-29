@@ -1,12 +1,13 @@
 /**
  * UI-03 and N-05 on the scalping terminal.
  *
- * The predefined stop-loss promised for every entry is measured from a fresh
- * price: a live tick younger than the page's freshness window, otherwise a
- * quote read when the entry is accepted. With no price at all the trader is
- * told the position has no stop, and an enabled value that cannot be used
- * keeps the entry from being sent. The web read whatever the WebSocket cache
- * held, measured from an old tick, and skipped the stop without a word.
+ * The predefined stop-loss and target go to OpenAlgo with the order, as they
+ * were entered, with a live tick younger than the page's freshness window to
+ * measure them from; without one OpenAlgo asks for the price. OpenAlgo sets
+ * the stop once it knows that the order opened a position, so the page never
+ * does. An enabled value that cannot be used keeps the entry from being sent.
+ * The web set the stop from the page after every order, a Sell that only took
+ * from the position included.
  *
  * The same page harness also pins how many strikes the Call and Put lists
  * ask for (web 3024f59b63, openalgo#2654), in a describe of its own.
@@ -70,6 +71,7 @@ vi.mock('@/stores/authStore', () => ({
   useAuthStore: (select: (s: { apiKey: string }) => unknown) => select({ apiKey: 'test-key' }),
 }))
 vi.mock('@/stores/themeStore', () => ({
+  onModeChange: () => () => {},
   useThemeStore: (select: (s: { appMode: string }) => unknown) => select({ appMode: 'live' }),
 }))
 
@@ -167,50 +169,54 @@ describe('Scalping predefined stop-loss', () => {
     localStorage.clear()
   })
 
-  it('uses a live tick that is fresh, without reading a quote', async () => {
-    feed.data = new Map([[`NFO:${CE}`, { data: { ltp: 150 }, lastUpdate: Date.now() }]])
+  const tick = (ltp: number, ageMs = 0) =>
+    new Map([[`NFO:${CE}`, { data: { ltp }, lastUpdate: Date.now() - ageMs }]])
+  const sentLevels = async () => {
+    await waitFor(() => expect(scalping.placeOrder).toHaveBeenCalledTimes(1))
+    return scalping.placeOrder.mock.calls[0][0].predefined
+  }
+
+  it('goes with the order, measured from a live tick, and is left to OpenAlgo', async () => {
+    feed.data = tick(150)
     mountPage()
     await predefinedStop('10')
     await buyCall()
-    await waitFor(() => expect(scalping.saveSL).toHaveBeenCalledTimes(1))
-    expect(scalping.saveSL.mock.calls[0][0]).toMatchObject({ entry_price: 150, initial_sl: 140 })
+    expect(await sentLevels()).toEqual({ sl: { value: 10, unit: 'PTS' }, price: 150 })
+    // Whether the order opened a position is for OpenAlgo to say, also once
+    // this page is closed: the page sets no stop and asks for no price.
+    await waitFor(() => expect(screen.getByText(/^order \d+ms$/)).toBeInTheDocument())
+    expect(scalping.saveSL).not.toHaveBeenCalled()
     expect(trading.getQuotes).not.toHaveBeenCalled()
   })
 
-  it('measures from a quote when the feed has no price for the leg', async () => {
-    trading.getQuotes.mockResolvedValue({ status: 'success', data: { ltp: 200 } })
+  it.each([
+    ['no price for the leg', new Map()],
+    ['only an old price', tick(150, 60_000)],
+    ['a price of 0', tick(0)],
+  ])('names no price to measure from when the feed has %s', async (_name, data) => {
+    feed.data = data
     mountPage()
     await predefinedStop('10')
     await buyCall()
-    await waitFor(() => expect(scalping.saveSL).toHaveBeenCalledTimes(1))
-    expect(trading.getQuotes).toHaveBeenCalledWith('test-key', CE, 'NFO')
-    expect(scalping.saveSL.mock.calls[0][0]).toMatchObject({ entry_price: 200, initial_sl: 190 })
+    expect(await sentLevels()).toEqual({ sl: { value: 10, unit: 'PTS' } })
   })
 
-  it('measures from a quote, not from a tick older than the freshness window', async () => {
-    feed.data = new Map([[`NFO:${CE}`, { data: { ltp: 150 }, lastUpdate: Date.now() - 60_000 }]])
-    trading.getQuotes.mockResolvedValue({ status: 'success', data: { ltp: 200 } })
+  it('sends a target alone in the unit it was entered in, and nothing when neither is on', async () => {
+    feed.data = tick(150)
     mountPage()
-    await predefinedStop('10')
+    const box = screen.getByTitle('Auto target on every entry')
+    await userEvent.click(within(box).getByRole('checkbox'))
+    await userEvent.type(within(box).getByRole('spinbutton'), '20')
+    await userEvent.click(within(box).getByRole('combobox'))
+    await userEvent.click(await screen.findByRole('option', { name: '%' }))
     await buyCall()
-    await waitFor(() => expect(scalping.saveSL).toHaveBeenCalledTimes(1))
-    expect(scalping.saveSL.mock.calls[0][0]).toMatchObject({ entry_price: 200, initial_sl: 190 })
-  })
-
-  it('says the position has no stop when no price can be had', async () => {
-    trading.getQuotes.mockRejectedValue(new Error('no quote'))
-    mountPage()
-    await predefinedStop('10')
+    expect(await sentLevels()).toEqual({ target: { value: 20, unit: 'PCT' }, price: 150 })
+    await userEvent.click(within(box).getByRole('checkbox'))
+    // Longer than the gap within which two orders count as one press.
+    await new Promise((resolve) => setTimeout(resolve, 150))
     await buyCall()
-    await waitFor(() => expect(scalping.placeOrder).toHaveBeenCalledTimes(1))
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        'Order placed, but the predefined stop-loss could not be set because no current price was available. Set it from the position row.',
-        undefined,
-        { duration: Number.POSITIVE_INFINITY }
-      )
-    )
-    expect(scalping.saveSL).not.toHaveBeenCalled()
+    await waitFor(() => expect(scalping.placeOrder).toHaveBeenCalledTimes(2))
+    expect(scalping.placeOrder.mock.calls[1][0].predefined).toBeUndefined()
   })
 
   it('does not send an entry while the enabled stop-loss has no usable value', async () => {

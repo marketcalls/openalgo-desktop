@@ -120,7 +120,13 @@ In Live mode an order that never shows up is not released on its absence
 alone: the position it belongs to (a strategy, a scalping stop, an
 OpenScript run) stays held, a critical alert is raised once, and the order is
 listed under **Unconfirmed Orders** as "{action} {quantity} {symbol}
-({exchange})", with the time since it was sent.
+({exchange})", with the time since it was sent. A scalping order without an answer
+is listed there also while your broker's order book cannot be read. **Not placed**
+works once the book can be read again. The row of a scalping order also says how the
+position stands beside it when you look: what a stop or a Close still sends for it, that
+it is on the other side now, that the position book shows none, or why a stop sends
+nothing (no prices, not signed in to that account, or a position book that cannot be
+read).
 
 What to do:
 
@@ -132,8 +138,10 @@ What to do:
 3. If the broker does not have it, choose **Not placed**, then **Confirm not
    placed**. OpenAlgo reads the order book and trade book once more first,
    and keeps the order held if either shows one that may be it (or cannot be
-   read), usually until the next trading day. Then: "Marked as not placed. The
-   position is managed again." While the broker has not answered the order yet,
+   read), usually until the next trading day. If it answers "OpenAlgo could not
+   check this order against its other orders just now", nothing was changed: try
+   again. Then: "Marked as not placed. OpenAlgo
+   does not wait for this order any longer." While the broker has not answered the order yet,
    it may still arrive, so OpenAlgo refuses: try again in a minute.
 
 If the page cannot read this list, it never shows it as empty: orders it
@@ -166,7 +174,9 @@ never offers it).
 | `order_unconfirmed_held` | fail | A Live order has no definite outcome (see [Unconfirmed orders](#unconfirmed-orders)) | When the order is found, or marked not placed |
 | `openscript_orders` | fail | A Live OpenScript run's orders have had no answer for over a minute | By itself, once the answer comes |
 | `scheduled_start_missed_*` | fail | An OpenScript strategy was not started at its scheduled time; the message says why. One alert per strategy | When that strategy starts, or with **Resolve** |
-| `scalping_protection` | fail | A scalping stop needs you: its exits could not be saved or read back, the position book does not show the position, or it was set on another broker account ([Scalping](scalping.md#the-protection-rules)) | Not by itself |
+| `scalping_protection_*` | fail | A scalping stop or Close needs you: its exit was refused, has no answer, has not filled, or could not be saved or read back; the broker refused a cancel or a change of its order and shows it as rejected although it may still be working; the position book does not show the position; the predefined stop of an order could not be set; or the stop was set on another broker account ([Scalping](scalping.md#the-protection-rules)). One alert per position; `scalping_protection` alone is about every stop | By itself when the position is closed, also after a restart, or the order is confirmed, or with **Resolve** |
+| `scalping_not_watched` | fail | The live prices of one or more scalping stops do not come: your broker's feed did not take the contract, the instrument list is not loaded, the feed is down for over a minute, or the broker refused or ended it. The message names the contracts and what to do ([Scalping](scalping.md#what-watches-your-stops)) | By itself, once the prices are back |
+| `order_change_refused_*` | fail | The broker refused a cancel or a change of an order of a strategy or an OpenScript run and shows the order as rejected, but it may still be working, so OpenAlgo waits for it. The message names the order and says what to check. One alert per order | With **Resolve** |
 | `market_data_port_in_use`, `market_data_feed_failed` | fail | The market data feed for your apps (port 8765) could not start | By itself, once it starts |
 | `master_contract_unavailable` | fail | The day's symbol list could not be loaded | By itself, once it loads |
 | `records_not_saved` | warn | Order, analyzer, traffic, latency or security records were not saved (a full queue or a failed write) | Not by itself: the counts only grow until OpenAlgo restarts |
@@ -174,9 +184,10 @@ never offers it).
 | `historify_wal_recovered` | warn | OpenAlgo did not close cleanly and some unsaved Historify changes could not be recovered ([Troubleshooting](user/troubleshooting.md#historify-says-some-changes-could-not-be-recovered)) | Not by itself |
 | `ban_list_full`, `banned_devices_on_network` | warn | The Security page's ban list is full, or devices on your network were banned | See **Logs**, **Security Logs** |
 
-Alerts are shown only on this page. There is no pop-up or Socket.IO push for
-them, so look at the page after anything unusual, and before you leave
-automation running.
+Alerts are shown only on this page, so look at it after anything unusual, and
+before you leave automation running. One is told elsewhere too: a scalping stop
+or Close that needs you appears as a message on every page and goes to your
+alert channels ([How you are told](scalping.md#how-you-are-told)).
 
 ## Run checks (Diagnostics)
 

@@ -171,6 +171,17 @@ impl WebSocketManager {
         status.refusal().map(String::from)
     }
 
+    /// How the connection that carries this instrument stands; `None` when
+    /// the feed does not hold the instrument (it was let go of, or the
+    /// broker refused it when the feed connected again).
+    pub(crate) fn carrier(&self, symbol: &str, exchange: &str) -> Option<FeedStatus> {
+        let key = (exchange.to_string(), symbol.to_string());
+        let conn = self.registry.lock().entries.get(&key)?.conn;
+        let connections = self.connections.lock();
+        let running = connections.get(conn).and_then(Option::as_ref);
+        Some(running.map_or(FeedStatus::Disconnected, |r| r.status.borrow().clone()))
+    }
+
     /// Each connection's instruments and state, first one first.
     pub fn connection_states(&self) -> Vec<(usize, FeedStatus)> {
         let per_conn = self.registry.lock().per_conn.clone();

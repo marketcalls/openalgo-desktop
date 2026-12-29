@@ -6,6 +6,8 @@ use crate::events::{GttKind, Mode, OrderMeta};
 use crate::messaging::channels::settings::{self, Change};
 use crate::messaging::channels::testkit::{url, with_provider, DISCORD_URL, SLACK_URL};
 use crate::messaging::channels::webhook::WebhookKind;
+use crate::messaging::whatsapp::testkit::Phone;
+use crate::state::testing::TestCtx;
 use serde_json::json;
 use std::time::Duration;
 
@@ -50,7 +52,12 @@ fn failed() -> Event {
 }
 
 fn gtt_triggered() -> Event {
-    crate::sandbox::events::gtt_triggered("G1", "SBIN", "NSE", "", &[790.0], "77")
+    let order = crate::events::TriggeredOrder {
+        orderid: "77".into(),
+        strategy: "GTT".into(),
+        product: "CNC".into(),
+    };
+    crate::sandbox::events::gtt_triggered("G1", "SBIN", "NSE", "", &[790.0], order)
 }
 
 async fn wait_for(count: impl Fn() -> usize, n: usize) {
@@ -158,7 +165,7 @@ async fn a_failing_channel_does_not_stop_the_others() {
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         trigger_id: "G9".into(),
-        triggered_order_id: String::new(),
+        triggered: None,
     });
     wait_for(|| p.count(), 1).await;
     assert!(p.url(0).starts_with("https://discord.com/"));
@@ -208,4 +215,115 @@ async fn a_whatsapp_logout_reaches_every_channel_that_is_on_whatever_its_groups(
         text
     );
     assert!(!text.contains("LIVE MODE"), "{}", text);
+}
+
+/// Web test/test_scalping_stop_alerts.py: the trader is told of a stop that
+/// did not close its position with no page open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_that_needs_the_trader_reaches_a_channel_with_any_group() {
+    let (t, p) = with_provider();
+    settings::save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
+    settings::update(
+        &t.ctx,
+        ChannelName::Slack,
+        Change {
+            enabled: None,
+            categories: Some(vec!["gtt_orders".into()]),
+        },
+    )
+    .unwrap();
+    let notice = |text: &str, needs_trader| {
+        Event::ScalpingStop(crate::events::StopNotice {
+            mode: "live".into(),
+            symbol: "SBIN".into(),
+            exchange: "NSE".into(),
+            product: "MIS".into(),
+            text: text.into(),
+            needs_trader,
+        })
+    };
+    // A position closed with nobody told of a problem: nothing is sent.
+    t.ctx.bus.publish(notice("", false));
+    t.ctx
+        .bus
+        .publish(notice("The broker refused its exit: No margin.", true));
+    wait_for(|| p.count(), 1).await;
+    let text = p.text(0);
+    assert!(text.starts_with("*Stop Needs You*"), "{}", text);
+    assert!(text.contains("Symbol: SBIN"), "{}", text);
+    assert!(text.contains("refused its exit: No margin."), "{}", text);
+}
+
+/// The trader's device is paired, and played by the test.
+fn paired_phone(t: &TestCtx) -> Arc<Phone> {
+    use crate::services::auth_service::AuthService;
+    AuthService::setup(&t.ctx, "trader", "trader@example.com", "Secret@123").unwrap();
+    let paired = "INSERT OR IGNORE INTO whatsapp_config (id) VALUES (1);
+        UPDATE whatsapp_config SET is_paired = 1, owner_username = 'trader' WHERE id = 1;";
+    t.ctx.sqlite.conn().unwrap().execute_batch(paired).unwrap();
+    let phone = Arc::new(Phone::default());
+    *t.ctx.messaging.whatsapp.phone.write() = Some(phone.clone());
+    phone
+}
+
+fn needs_trader(text: &str) -> Event {
+    Event::ScalpingStop(crate::events::StopNotice {
+        mode: "live".into(),
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        product: "MIS".into(),
+        text: text.into(),
+        needs_trader: true,
+    })
+}
+
+/// Web test/test_scalping_stop_alerts.py::
+/// test_a_notice_about_a_stop_waits_until_whatsapp_has_connected,
+/// ::test_the_notices_that_wait_for_whatsapp_arrive_in_order and
+/// ::test_an_order_alert_does_not_wait_for_whatsapp: after a restart a stop
+/// that needs the trader is found before WhatsApp is back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notice_about_a_stop_waits_for_whatsapp_and_an_order_alert_does_not() {
+    let (t, _) = with_provider();
+    let phone = paired_phone(&t);
+
+    // An order alert finds nobody and is gone, as before.
+    t.ctx.bus.publish(placed());
+    wait_for(|| phone.asked(), 1).await;
+    for text in ["first", "second", "third"] {
+        t.ctx.bus.publish(needs_trader(text));
+    }
+    // Every notice was handled while WhatsApp was away.
+    wait_for(|| phone.asked(), 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(phone.sent().is_empty());
+
+    phone.connect();
+    wait_for(|| phone.sent().len(), 3).await;
+    t.ctx.bus.publish(placed());
+    wait_for(|| phone.sent().len(), 4).await;
+    let sent = phone.sent();
+    for (message, text) in sent.iter().zip(["first", "second", "third"]) {
+        assert!(message.starts_with("*Stop Needs You*\n"), "{message}");
+        assert!(message.contains(&format!("\n{text}\n")), "{message}");
+    }
+    assert!(sent[3].starts_with("*Order Placed*\n"), "{}", sent[3]);
+}
+
+/// WhatsApp takes the login before it hands over what came while the device
+/// was away, and until that is done a message is not sent and runs out of
+/// time. A notice about a stop waits for the end of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notice_about_a_stop_waits_until_whatsapp_can_send() {
+    let (t, _) = with_provider();
+    let phone = paired_phone(&t);
+    phone.log_in();
+    t.ctx.bus.publish(needs_trader("first"));
+    wait_for(|| phone.asked(), 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(phone.lost(), 0, "sent before WhatsApp could take it");
+
+    phone.finish_sync();
+    wait_for(|| phone.sent().len(), 1).await;
+    assert!(phone.sent()[0].contains("\nfirst\n"), "{:?}", phone.sent());
 }

@@ -29,12 +29,21 @@ macro_rules! order_endpoint {
 }
 
 order_endpoint!(placeorder, schemas::order, Style::Py, orders::place_order);
-order_endpoint!(
-    placesmartorder,
-    schemas::smart_order,
-    Style::PyOrder("placesmartorder"),
-    orders::place_smart_order
-);
+/// `placesmartorder`; the Agent's square-off is marked as a close
+/// ([`orders::ClosesPosition`]), which only this process can do.
+pub async fn placesmartorder(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request) -> Response {
+    let closes = req.extensions().get::<orders::ClosesPosition>().is_some();
+    let style = Style::PyOrder("placesmartorder");
+    let order = match load(&ctx, ip, req, schemas::smart_order(), style, Auth::Broker).await {
+        Ok(order) => order,
+        Err(refused) => return *refused,
+    };
+    send(if closes {
+        orders::close_by_smart_order(&ctx, &order, Route::API).await
+    } else {
+        orders::place_smart_order(&ctx, &order, Route::API).await
+    })
+}
 order_endpoint!(
     modifyorder,
     schemas::modify_order,

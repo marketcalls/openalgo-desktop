@@ -26,12 +26,20 @@
 //! reviewed therefore errs on the safe side: its refusals read as
 //! uncertain, never its uncertainties as refusals.
 //!
-//! Inside [`placing`], [`super::http::read_json`] notes a server error
-//! (5xx); a [`refusal`] after one in the same placement stays uncertain, so
-//! a broker's error body on a 5xx never reads as "not placed". So does a
-//! session error ([`AppError::Auth`]) after one (review P2-4): a 5xx whose
-//! body says the session ended, or a sign-in refused after a 5xx, says
-//! nothing about the order. It keeps its session-error wire answer.
+//! Inside [`placing`], every answer the broker gives is noted as it was
+//! sent ([`note_answer`]: [`super::http::read_json`], and an adapter's own
+//! transport), and a [`refusal`] stays uncertain
+//!
+//! * after a status that is no answer to the order (a redirect, 408, 499 or
+//!   5xx) anywhere in the placement, whatever its body says. So does a
+//!   session error ([`AppError::Auth`]) after one (review P2-4): a 5xx whose
+//!   body says the session ended, or a sign-in refused after a 5xx, says
+//!   nothing about the order. It keeps its session-error wire answer;
+//! * when the answer it was read from may belong to a placed order
+//!   ([`answer`]: "Something went wrong", "check the order book", Angel One
+//!   AB1004, IIFL Capital and Alice Blue EC003; web `utils/order_outcome.py`,
+//!   openalgo#2909). A stated reason (margin, price band, product, too many
+//!   requests) stays a refusal.
 //!
 //! On the `/api/v1` wire the order service answers as the web does: a
 //! broker's text with 400, and a request that was sent but whose answer
@@ -49,9 +57,10 @@
 
 use crate::brokers::types::OrderResponse;
 use crate::error::{AppError, Result, UncertainOrder};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 
+pub(crate) mod answer;
 pub mod compare;
 mod recover;
 pub(crate) use recover::recover_by_tag;
@@ -65,9 +74,11 @@ pub enum PlaceOutcome {
     Refused { reason: String },
     /// The order may have been placed. `client_tag` is the tag it was sent
     /// with, when the adapter tags orders. Trader-facing reason.
+    /// `stated_error`: see [`UncertainOrder::stated_error`].
     Uncertain {
         client_tag: Option<String>,
         reason: String,
+        stated_error: bool,
     },
 }
 
@@ -86,6 +97,21 @@ It may have been placed: check the order book before placing it again.";
 struct Scope {
     /// A server error (5xx) was answered inside this placement.
     server_error: Cell<bool>,
+    /// Another status that is no answer to the order (a redirect, 408, 499)
+    /// was answered inside this placement.
+    no_answer: Cell<bool>,
+    /// The last answer inside this placement, status and body: the one a
+    /// [`refusal`] is read from, and judged by.
+    last_answer: RefCell<Option<(u16, Vec<u8>)>>,
+    /// The adapter read a refusal, and only the answer's words, or a status
+    /// of `no_answer`, leave open that the order is placed.
+    stated_error: Cell<bool>,
+}
+
+impl Scope {
+    fn unknown(&self) -> bool {
+        self.server_error.get() || self.no_answer.get()
+    }
 }
 
 tokio::task_local! {
@@ -123,20 +149,32 @@ impl Placed for AppError {
 }
 
 /// A session error after a server error in the same placement is
-/// uncertain (review P2-4); everything else is already what it is.
+/// uncertain (review P2-4), and an error the broker stated in words that
+/// leave the order open says so ([`UncertainOrder::stated_error`]);
+/// everything else is already what it is.
 fn settle(e: AppError) -> AppError {
+    let stated_error = PLACING.try_with(|s| s.stated_error.get()).unwrap_or(false);
+    let of = |message, session| {
+        AppError::Uncertain(Box::new(UncertainOrder {
+            message,
+            client_tag: None,
+            internal: false,
+            unanswered: false,
+            session,
+            stated_error,
+        }))
+    };
     match e {
-        AppError::Auth(m) if saw_server_error() => {
+        AppError::Auth(m) if saw_no_answer() => {
             tracing::warn!(
                 "A session error followed a server error inside a placement; the order may have been placed"
             );
-            AppError::Uncertain(Box::new(UncertainOrder {
-                message: m,
-                client_tag: None,
-                internal: false,
-                unanswered: false,
-                session: true,
-            }))
+            of(m, true)
+        }
+        AppError::Broker(m) if stated_error => of(m, false),
+        AppError::Uncertain(mut u) if stated_error && !u.unanswered => {
+            u.stated_error = true;
+            AppError::Uncertain(u)
         }
         other => other,
     }
@@ -147,59 +185,114 @@ pub fn in_placement() -> bool {
     PLACING.try_with(|_| ()).is_ok()
 }
 
-/// A server error was answered inside the current placement (called by
-/// `read_json` and by adapters with their own transport).
+/// The broker's answer as it was sent, status and body. Whoever reads an
+/// order's answer calls this before it is judged: `read_json`, and adapters
+/// with their own transport. A [`refusal`] built from it inside a placement
+/// is then judged by the broker's own words.
+pub(crate) fn note_answer(status: u16, body: &[u8]) {
+    note_status(status);
+    let _ = PLACING.try_with(|s| *s.last_answer.borrow_mut() = Some((status, body.to_vec())));
+}
+
+/// A status that is no answer to the order, answered inside the current
+/// placement.
+fn note_status(status: u16) {
+    if (500..600).contains(&status) {
+        note_server_error();
+    } else if answer::is_no_answer(status) {
+        let _ = PLACING.try_with(|s| s.no_answer.set(true));
+    }
+}
+
+/// A server error was answered inside the current placement, by whatever
+/// did not come with an answer to note ([`note_answer`]).
 pub fn note_server_error() {
     let _ = PLACING.try_with(|s| s.server_error.set(true));
     super::session_refusal::note_undecided();
 }
 
-fn saw_server_error() -> bool {
-    PLACING.try_with(|s| s.server_error.get()).unwrap_or(false)
+fn saw_no_answer() -> bool {
+    PLACING.try_with(Scope::unknown).unwrap_or(false)
+}
+
+/// Whether an error read now, inside a placement, leaves the order's
+/// outcome unknown: a server error came before it, or the answer it is read
+/// from may belong to a placed order. False outside a placement.
+pub(crate) fn order_may_exist() -> bool {
+    saw_no_answer()
+        || PLACING
+            .try_with(|s| {
+                let last = s.last_answer.borrow();
+                last.as_ref()
+                    .is_some_and(|(status, body)| answer::leaves_open(*status, body))
+            })
+            .unwrap_or(false)
 }
 
 /// The broker's definite "not placed" (a readable refusal), or an
 /// adapter's refusal before sending. Inside a placement this is
-/// [`AppError::Refused`], unless a server error was answered in the same
-/// placement (then the outcome stays unknown); outside one it is an
+/// [`AppError::Refused`], unless the order may be placed all the same (a
+/// server error in the same placement, an answer that says only that
+/// something broke): then the outcome stays unknown. Outside one it is an
 /// ordinary [`AppError::Broker`].
 pub fn refusal(message: impl Into<String>) -> AppError {
     let m = message.into();
-    if in_placement() && !saw_server_error() {
+    if in_placement() && !order_may_exist() {
         AppError::Refused(m)
     } else {
-        AppError::Broker(m)
+        in_doubt(m)
     }
+}
+
+/// [`refusal`] for a "too many requests" that the adapter knows by a form of
+/// its own ([`answer::turns_away`]), like Firstock's plain text on any
+/// status: nothing was taken. Only another request of the same placement
+/// can still leave the order unknown.
+pub(crate) fn turned_away(message: impl Into<String>) -> AppError {
+    let m = message.into();
+    if in_placement() && !saw_no_answer() {
+        AppError::Refused(m)
+    } else {
+        in_doubt(m)
+    }
+}
+
+/// An error that the broker stated and that may belong to an order it took.
+/// After a server error it is the server error that leaves it open.
+pub(crate) fn in_doubt(message: impl Into<String>) -> AppError {
+    let _ = PLACING.try_with(|s| s.stated_error.set(!s.server_error.get()));
+    AppError::Broker(message.into())
 }
 
 /// A request refused before sending because its turn in the broker's
 /// pacing queue was too far away (web `BrokerBusyError`): nothing was
 /// sent, so it is [`AppError::Busy`], which `/api/v1` answers with 429 as
-/// the web does. Inside a placement that already met a server error the
-/// order's outcome stays unknown, as with [`refusal`].
+/// the web does. Inside a placement whose order may be placed already the
+/// outcome stays unknown, as with [`refusal`].
 pub fn busy(message: impl Into<String>) -> AppError {
     let m = message.into();
-    if in_placement() && saw_server_error() {
-        AppError::Broker(m)
+    if order_may_exist() {
+        in_doubt(m)
     } else {
         AppError::Busy(m)
     }
 }
 
-/// [`refusal`] for an answer with this HTTP status: a server error is never
-/// a refusal.
+/// [`refusal`] for an answer with this HTTP status: a server error, and any
+/// other status that is no answer to the order, is never a refusal.
 pub fn refusal_with_status(status: u16, message: impl Into<String>) -> AppError {
-    if (500..600).contains(&status) {
-        note_server_error();
-        return AppError::Broker(message.into());
+    if answer::is_no_answer(status) {
+        note_status(status);
+        return in_doubt(message);
     }
     refusal(message)
 }
 
 /// A placement answer that does not carry an order id, by HTTP status:
 ///
-/// * a server error (5xx) leaves the order unknown;
-/// * a client error (4xx) is the broker's refusal;
+/// * a server error (5xx), a timeout (408, 499) and a redirect leave the
+///   order unknown;
+/// * any other client error (4xx) is the broker's [`refusal`];
 /// * a success status (2xx) is a refusal only when the body carries the
 ///   broker's explicit failure (`failed`: a parsed failure status or error
 ///   field). Anything else on a 2xx (`{}`, `null`, a body without the
@@ -208,9 +301,9 @@ pub fn refusal_with_status(status: u16, message: impl Into<String>) -> AppError 
 pub fn not_accepted(status: u16, failed: bool, message: impl Into<String>) -> AppError {
     let message = message.into();
     match status {
-        500..=599 => {
-            note_server_error();
-            AppError::Broker(message)
+        s if answer::is_no_answer(s) => {
+            note_status(s);
+            in_doubt(message)
         }
         200..=299 if !failed => {
             tracing::warn!(
@@ -255,15 +348,27 @@ pub fn not_sent(e: AppError) -> AppError {
 }
 
 /// Run a step that comes before the order is sent (a quote read, a
-/// lookup). Its failure is [`not_sent`], and a server error it met does
-/// not count against the order's own answer.
+/// lookup). Its failure is [`not_sent`], and what it was answered does not
+/// count against the order.
 pub async fn before_send<T, F>(fut: F) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {
-    let before = saw_server_error();
+    let before = PLACING.try_with(|s| Scope {
+        server_error: s.server_error.clone(),
+        no_answer: s.no_answer.clone(),
+        last_answer: RefCell::new(s.last_answer.take()),
+        stated_error: s.stated_error.clone(),
+    });
     let r = fut.await;
-    let _ = PLACING.try_with(|s| s.server_error.set(before));
+    if let Ok(before) = before {
+        let _ = PLACING.try_with(|s| {
+            s.server_error.set(before.server_error.get());
+            s.no_answer.set(before.no_answer.get());
+            s.last_answer.replace(before.last_answer.take());
+            s.stated_error.set(before.stated_error.get());
+        });
+    }
     r.map_err(not_sent)
 }
 
@@ -307,7 +412,7 @@ pub fn uncertain_cause(e: &AppError) -> Option<Option<String>> {
         AppError::Http(re) if after_send(re) => Some(None),
         AppError::Http(_) => None,
         // A session error after a server error in this placement (P2-4).
-        AppError::Auth(_) if saw_server_error() => Some(None),
+        AppError::Auth(_) if saw_no_answer() => Some(None),
         // The default: a broker error not marked as a refusal, an answer
         // that could not be parsed, a socket failure, an unnamed error.
         AppError::Broker(_)
@@ -374,11 +479,13 @@ pub fn classify(result: &Result<OrderResponse>) -> PlaceOutcome {
         Ok(_) => PlaceOutcome::Uncertain {
             client_tag: None,
             reason: UNCERTAIN_MESSAGE.to_string(),
+            stated_error: false,
         },
         Err(e) => match uncertain_cause(e) {
             Some(client_tag) => PlaceOutcome::Uncertain {
                 client_tag,
                 reason: uncertain_reason(e),
+                stated_error: matches!(e, AppError::Uncertain(u) if u.stated_error),
             },
             None => PlaceOutcome::Refused {
                 reason: e.client_message(),
@@ -417,6 +524,8 @@ pub fn with_client_tag(result: Result<OrderResponse>, client_tag: &str) -> Resul
                     internal,
                     unanswered: unanswered(&e),
                     session,
+                    // A broker error gets it with the placement ([`settle`]).
+                    stated_error: matches!(&e, AppError::Uncertain(u) if u.stated_error),
                 })))
             }
             _ => Err(e),

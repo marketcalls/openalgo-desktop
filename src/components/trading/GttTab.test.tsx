@@ -35,6 +35,7 @@ vi.mock('@/stores/authStore', () => ({
 
 const getGttOrderbook = vi.mocked(tradingApi.getGttOrderbook)
 const cancelGttOrder = vi.mocked(tradingApi.cancelGttOrder)
+const modifyGttOrder = vi.mocked(tradingApi.modifyGttOrder)
 
 const gtt: GttOrder = {
   trigger_id: 'T1',
@@ -143,5 +144,44 @@ describe('GttTab with an empty book', () => {
     // width and starts past the right edge of a 390 screen.
     expect(empty.closest('table')).toBeNull()
     expect(empty.closest('.overflow-x-auto')).toBeNull()
+  })
+})
+
+// The CHANGELOG of 1.0.16 tells a trader with this on: a GTT placed at MARKET
+// before it lies at Zerodha, Angel One and Fyers (BFO) as a LIMIT, for a buy
+// even below its trigger, and the tab sends back what the book shows.
+describe('Modify on a GTT that was sent as a protected LIMIT', () => {
+  const resting: GttOrder = {
+    ...gtt,
+    trigger_prices: [110],
+    legs: [{ action: 'BUY', quantity: 10, price: 101, pricetype: 'LIMIT', product: 'CNC' }],
+  }
+
+  beforeEach(() => {
+    getGttOrderbook.mockReset()
+    modifyGttOrder.mockReset()
+    getGttOrderbook.mockResolvedValue({ status: 'success', data: [resting] } as never)
+    modifyGttOrder.mockResolvedValue({ status: 'success' } as never)
+  })
+
+  it.each([
+    ['keeps the old limit when only Save is pressed', null, 101],
+    ['takes the limit that is typed', '111.1', 111.1],
+  ])('%s', async (_, typed, price) => {
+    render(<GttTab />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Modify GTT T1' }))
+    const limit = await screen.findByLabelText('Limit Price')
+    expect(limit).toHaveValue(101)
+    if (typed) {
+      await userEvent.clear(limit)
+      await userEvent.type(limit, typed)
+    }
+    await userEvent.click(screen.getByRole('button', { name: /save/i }))
+    await waitFor(() => expect(modifyGttOrder).toHaveBeenCalledTimes(1))
+    expect(modifyGttOrder.mock.calls[0]?.[1]).toMatchObject({
+      pricetype: 'LIMIT',
+      price,
+      triggerprice_sl: 110,
+    })
   })
 })

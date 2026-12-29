@@ -1,7 +1,7 @@
 # OpenScript on the charting terminal
 
 OpenScript is an open trading language. You write a study once, plot it on the
-`/trading` chart, backtest it, and run the same file as a strategy. OpenAlgo
+`/charts` chart, backtest it, and run the same file as a strategy. OpenAlgo
 Desktop uses the same compiler as OpenAlgo web (`openalgo-script` 0.9.0, pinned
 in `package.json`), so a script written for one works in the other.
 
@@ -24,7 +24,7 @@ says which is which.
 
 ## Writing one
 
-Open the chart at `/trading` and choose **Scripts** on the right rail. The
+Open the chart at `/charts` and choose **Scripts** on the right rail. The
 panel is an editor, a compiler and the chart:
 
 - **New script** (in the panel's menu) asks for a **Name** and a **Kind**,
@@ -121,7 +121,7 @@ desktop stores the same bytes the same way.
 
 ## Backtesting
 
-A strategy is backtested in the **Backtest** panel of `/trading`:
+A strategy is backtested in the **Backtest** panel of `/charts`:
 
 1. The page compiles the script (a study is refused: only a strategy places
    orders).
@@ -145,7 +145,7 @@ so the two cannot drift.
 
 A strategy that compiles can run on its own, on one instrument, placing
 orders through OpenAlgo's own order path. Runs are managed in the
-**Strategies** panel on the right rail of `/trading`, one row per deployment
+**Strategies** panel on the right rail of `/charts`, one row per deployment
 (a script can have several deployments, each on its own instrument).
 
 ### Before it starts

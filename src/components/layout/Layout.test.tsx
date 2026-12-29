@@ -20,7 +20,7 @@ function at(path: string, full = false) {
       <Routes>
         <Route element={full ? <FullWidthLayout /> : <Layout />}>
           <Route path="/dashboard" element={<div>dashboard</div>} />
-          <Route path="/trading" element={<div>trading</div>} />
+          <Route path="/charts" element={<div>trading</div>} />
         </Route>
         <Route path="/login" element={<div>sign-in page</div>} />
         <Route path="/broker" element={<div>select broker page</div>} />
@@ -36,7 +36,7 @@ afterEach(() => {
 describe('app layout guards', () => {
   it.each([
     ['/dashboard', false],
-    ['/trading', true],
+    ['/charts', true],
   ])('send %s to sign-in when not signed in', (path, full) => {
     useAuthStore.setState({ user: null, isAuthenticated: false })
     at(path, full)
@@ -45,7 +45,7 @@ describe('app layout guards', () => {
 
   it.each([
     ['/dashboard', false],
-    ['/trading', true],
+    ['/charts', true],
   ])('send %s straight to Select Broker when no broker is logged in', (path, full) => {
     // As AuthSync stores a signed-in session without a broker.
     useAuthStore.setState({

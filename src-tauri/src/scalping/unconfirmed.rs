@@ -1,11 +1,13 @@
-//! Scalping page orders the destination did not confirm (LOG-08).
+//! Scalping page orders the destination did not confirm (LOG-08), as
+//! earlier versions recorded them, in a table of their own.
 //!
-//! An entry or a risk-reducing exit sent from the scalping page whose
-//! answer is neither an acceptance nor a refusal may be at the broker. The
-//! page used to get the raw error back, and a click to retry sent it again.
-//! Now it is recorded here as unconfirmed, the trader is told to check the
-//! order book, and every further order for that contract from the page is
-//! refused until the order book settles it:
+//! An order of the page is in its leg's record now, from before it is sent
+//! (`monitor::placing`), and the monitor looks for it like for every other
+//! order of the leg. The rows an earlier version left here still settle as
+//! below: until the order book has settled them, every further order for the
+//! contract from the page is refused, and a Close when the unconfirmed order
+//! is on its own side (one that adds to the position cannot be the same
+//! sale).
 //!
 //! * **found** in the book ([`BookSnapshot::find`]: by the client tag it was
 //!   sent with where the broker reports tags, else by its fields and shape
@@ -21,20 +23,25 @@
 //!
 //! The rows live in `scalping_unconfirmed`, so all of this holds across a
 //! restart.
+//!
+//! The table also keeps, for the trading day, the numbers of the orders whose
+//! leg's record is over ([`keep_ended`], status `ended`). Where the order book
+//! shows no tag of ours, an order of a minute ago would else be taken for a
+//! later one of the same contract, side and size whose answer was lost.
 
-use super::store::{MODE_ANALYZE, MODE_LIVE};
+use super::monitor::{session_start, ExitChild, SentBy};
+use super::store::{ExitLeg, MODE_ANALYZE, MODE_LIVE};
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::services::core::Reply;
 use crate::services::order_reconciler::{
-    held_message, Absence, AbsenceTracker, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    part_unread, Absence, AbsenceTracker, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
 };
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
@@ -42,66 +49,56 @@ use std::sync::{Arc, Weak};
 pub const NOT_CONFIRMED: &str =
     "The broker did not confirm this order. Check the order book before placing it again.";
 
+/// What the page is told while its earlier orders cannot be read.
+pub const ORDERS_UNREAD: &str =
+    "The scalping orders could not be read just now, so nothing was sent. Try again in a moment.";
+
 /// What a repeat is told while an order for the contract is unconfirmed.
-pub fn repeat_refusal(symbol: &str) -> String {
+pub fn repeat_refusal(leg: &ExitLeg) -> String {
     format!(
-        "An earlier order for {} was not confirmed by the broker, so nothing more is sent for it until the order book settles it. Check the order book.",
-        symbol
+        "An earlier order for {} was not confirmed by the broker and may have been placed, so nothing was sent for this one. {}",
+        leg.symbol,
+        way_out(leg, "try again")
     )
+}
+
+/// The way out of a Live order nobody has confirmed. What follows once the
+/// trader has done it comes after it.
+pub(super) const MARK_IT: &str = "Check the order book. If the order is not there, the Health page lists it after about half a minute: mark it as not placed there";
+
+/// Said wherever a trader may close the position somewhere else: its stop or
+/// its target does not know of that before the position book shows it, and could
+/// sell again.
+pub(super) const REMOVE_IT_FIRST: &str =
+    "If the position has a stop or a target here, remove it here first.";
+
+/// What the trader does about an order of `leg` that was not confirmed, before
+/// they do `again` what was refused.
+pub(super) fn way_out(leg: &ExitLeg, again: &str) -> String {
+    if leg.mode == MODE_LIVE {
+        format!(
+            "{}, then {}. You can also close the position in your broker's app. {}",
+            MARK_IT, again, REMOVE_IT_FIRST
+        )
+    } else {
+        format!(
+            "OpenAlgo looks for it in the order book. In half a minute, {}.",
+            again
+        )
+    }
 }
 
 /// Refuse an order for a contract the page has an unconfirmed order for:
 /// it may already be at the broker.
-pub(crate) fn refuse_repeat(
-    ctx: &AppState,
-    mode: &str,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Option<Reply> {
-    match open_for(&ctx.sqlite, mode, symbol, exchange, product) {
+pub(crate) fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
+    match open_for(&ctx.sqlite, leg, None) {
         Ok(false) => None,
-        Ok(true) => Some(Reply::error(409, repeat_refusal(symbol))),
+        Ok(true) => Some(Reply::error(409, repeat_refusal(leg))),
         Err(e) => {
             tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
-            Some(Reply::error(
-                500,
-                "The scalping orders could not be read just now, so nothing was sent. Try again in a moment.",
-            ))
+            Some(Reply::error(500, ORDERS_UNREAD))
         }
     }
-}
-
-/// Record an order the broker did not confirm, so a retry is refused until
-/// the order book settles it; the page's answer tells the trader so.
-pub(crate) fn note(ctx: &AppState, p: &NewPending) -> Reply {
-    if let Err(e) = record(&ctx.sqlite, p, ctx.now()) {
-        tracing::error!(
-            "The unconfirmed scalping {} {} {} could not be recorded: {}",
-            p.action,
-            p.quantity,
-            p.symbol,
-            e
-        );
-    }
-    ctx.reconciler.request_pass();
-    Reply::error(500, NOT_CONFIRMED)
-}
-
-/// The quantity of the split chunk with no definite answer: the last one
-/// sent, as the chunks after it are reported not sent.
-pub(crate) fn uncertain_chunk(r: &Reply) -> Option<i64> {
-    r.body
-        .get("results")?
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|row| {
-            row.get("message").and_then(Value::as_str)
-                != Some(crate::services::batch_order_service::SPLIT_HELD)
-        })?
-        .get("quantity")?
-        .as_i64()
 }
 
 /// Migration `085_scalping_unconfirmed`.
@@ -152,57 +149,64 @@ pub struct Pending {
     pub placed_at: String,
 }
 
-/// What to record.
-pub struct NewPending<'a> {
-    pub mode: &'a str,
-    pub kind: &'a str,
-    pub symbol: &'a str,
-    pub exchange: &'a str,
-    pub product: &'a str,
-    pub action: &'a str,
-    pub quantity: i64,
-    pub client_tag: Option<&'a str>,
-}
-
-pub fn record(db: &SqliteDb, p: &NewPending, now: DateTime<Utc>) -> Result<i64> {
-    let conn = db.conn()?;
-    conn.execute(
-        "INSERT INTO scalping_unconfirmed
-            (mode, kind, symbol, exchange, product, action, quantity, client_tag, placed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            p.mode,
-            p.kind,
-            p.symbol,
-            p.exchange,
-            p.product,
-            p.action,
-            p.quantity,
-            p.client_tag,
-            now.to_rfc3339()
-        ],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-/// Whether the page has an unconfirmed order for this contract.
-pub fn open_for(
-    db: &SqliteDb,
-    mode: &str,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Result<bool> {
+/// Whether the page has an unconfirmed order for this contract, on the side
+/// `action` when one is named.
+pub(super) fn open_for(db: &SqliteDb, leg: &ExitLeg, action: Option<&str>) -> Result<bool> {
     let conn = db.conn()?;
     Ok(conn
         .query_row(
             "SELECT 1 FROM scalping_unconfirmed WHERE status = 'unconfirmed' AND mode = ?1
-                AND symbol = ?2 AND exchange = ?3 AND product = ?4 LIMIT 1",
-            params![mode, symbol, exchange, product],
+                AND symbol = ?2 AND exchange = ?3 AND product = ?4
+                AND (?5 IS NULL OR action = ?5) LIMIT 1",
+            params![leg.mode, leg.symbol, leg.exchange, leg.product, action],
             |_| Ok(()),
         )
         .optional()?
         .is_some())
+}
+
+/// Keeps the numbers of `orders` of `leg`, whose record is over: they are
+/// owned ([`ScalpingOrders`]) for the rest of the trading day, as long as the
+/// order book shows them. Those of an earlier day go.
+pub(super) fn keep_ended(
+    db: &SqliteDb,
+    leg: &ExitLeg,
+    orders: &[ExitChild],
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let conn = db.conn()?;
+    let tx = crate::db::sqlite::write_transaction(&conn)?;
+    tx.execute(
+        "DELETE FROM scalping_unconfirmed WHERE status = 'ended' AND settled_at < ?1",
+        params![session_start(now).to_rfc3339()],
+    )?;
+    for c in orders {
+        let kind = if c.by == SentBy::Entry {
+            "entry"
+        } else {
+            "exit"
+        };
+        tx.execute(
+            "INSERT INTO scalping_unconfirmed (mode, kind, symbol, exchange, product, action,
+                quantity, client_tag, status, orderid, placed_at, settled_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'ended', ?9, ?10, ?11)",
+            params![
+                leg.mode,
+                kind,
+                leg.symbol,
+                leg.exchange,
+                leg.product,
+                c.action,
+                c.qty,
+                c.client_tag,
+                c.order_id,
+                c.placed_at.to_rfc3339(),
+                now.to_rfc3339()
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn pending_from_row(r: &rusqlite::Row) -> rusqlite::Result<Pending> {
@@ -280,7 +284,29 @@ fn unconfirmed_of(p: &Pending) -> Unconfirmed<'_> {
         pricetype: Some("MARKET"),
         price: None,
         trigger_price: None,
+        // Only a row without a number is looked for.
+        order_id: None,
+        filled: 0,
     }
+}
+
+/// What the trader is told of the order `p` of an earlier version, which `book`
+/// does not show, or whose part of it was not read: what it holds back, and
+/// that a stop goes on.
+fn not_found(p: &Pending, book: &BookSnapshot) -> String {
+    let holds = "Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop or a target on this contract is not held back by it.";
+    let what = if book.leaves_out(&p.exchange) {
+        format!("{} {}", part_unread(&p.exchange, "was placed"), holds)
+    } else {
+        format!(
+            "OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again. {} Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page. If it is there, OpenAlgo cannot tell that it is this one: manage that order in your broker's app.",
+            holds
+        )
+    };
+    format!(
+        "Scalping page: the broker did not confirm the {} {} {} on {}, and {}",
+        p.action, p.quantity, p.symbol, p.exchange, what
+    )
 }
 
 /// The scalping page as an owner of orders.
@@ -323,26 +349,19 @@ impl OrderOwner for ScalpingOrders {
         read.unwrap_or(true)
     }
 
-    fn owned_among(&self, order_ids: &[String]) -> HashSet<String> {
+    fn owned_among(&self, order_ids: &[String]) -> Result<HashSet<String>> {
         let Some(ctx) = self.ctx.upgrade() else {
-            return HashSet::new();
+            return Ok(HashSet::new());
         };
-        let read = ctx.sqlite.conn().and_then(|c| {
-            let mut st =
-                c.prepare_cached("SELECT 1 FROM scalping_unconfirmed WHERE orderid = ?1 LIMIT 1")?;
-            let mut owned = HashSet::new();
-            for id in order_ids {
-                if st.exists(params![id])? {
-                    owned.insert(id.clone());
-                }
-            }
-            Ok(owned)
-        });
-        // Unknown: every one counts as owned, so no other owner binds it.
-        read.unwrap_or_else(|e| {
-            tracing::warn!("Scalping orders could not be read to tell their own: {}", e);
-            order_ids.iter().cloned().collect()
-        })
+        let conn = ctx.sqlite.conn()?;
+        // One read of the table, not one per order of the book.
+        let mut st = conn
+            .prepare_cached("SELECT orderid FROM scalping_unconfirmed WHERE orderid IS NOT NULL")?;
+        let known = st
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        let ours = order_ids.iter().filter(|id| known.contains(*id));
+        Ok(ours.cloned().collect())
     }
 
     async fn reconcile(&self, mode: RunMode, book: &BookSnapshot) -> Result<usize> {
@@ -398,7 +417,7 @@ impl OrderOwner for ScalpingOrders {
                             // Live: never released on absence alone (P0-3).
                             unresolved += 1;
                             if alert {
-                                let msg = held_message("Scalping page", &u);
+                                let msg = not_found(p, book);
                                 self.absence.describe(&key, &msg);
                                 book.alert_held(msg);
                             }
@@ -551,10 +570,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_repeat_says_the_way_out_of_its_destination() {
+        for (mode, words) in [
+            (MODE_LIVE, ["Health page", "then press Close again"]),
+            (MODE_ANALYZE, ["OpenAlgo looks for it", "press Close again"]),
+        ] {
+            let leg = ExitLeg {
+                symbol: "NIFTY".into(),
+                exchange: "NFO".into(),
+                product: "MIS".into(),
+                mode: mode.into(),
+                owner: Default::default(),
+            };
+            let said = way_out(&leg, "press Close again");
+            assert!(words.iter().all(|w| said.contains(w)), "{mode}: {said}");
+            assert!(repeat_refusal(&leg).contains("NIFTY"));
+        }
+    }
+
+    #[test]
     fn the_table_is_created_twice_without_harm() {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         migrate(&c).unwrap();
-        assert!(repeat_refusal("NIFTY").contains("NIFTY"));
     }
 }

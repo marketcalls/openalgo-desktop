@@ -8,11 +8,13 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::NaiveDate;
+use openalgo_desktop_lib::brokers::types::Proof;
 use openalgo_desktop_lib::server::routes::openscript_runner::InProcessRunnerCall;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_reconciler::{
     BookSnapshot, EntryGate, OrderOwner, ENTRIES_PAUSED,
 };
+use openalgo_desktop_lib::strategy::book as strategy_book;
 use openalgo_desktop_lib::strategy::dispatch::{
     Book, BookOrder, DispatchResult, OrderStatusResult, RunMode,
 };
@@ -49,6 +51,9 @@ struct Fake {
     unreadable_positions: AtomicBool,
     unreadable_mode: AtomicBool,
     lagging_positions: AtomicBool,
+    /// The broker has two position lists that differ: a row says how much is
+    /// held at least.
+    two_sizes: AtomicBool,
     /// The books name every product NRML, as a crypto adapter's do.
     crypto_books: AtomicBool,
     next: AtomicU64,
@@ -75,7 +80,7 @@ struct Fake {
     /// Bars the history holds after the first three, each closing up: a
     /// new bar for a run already replaying.
     more_bars: AtomicU64,
-    /// The app's own services, for the alerts of missed scheduled starts.
+    /// The app's own services, for the alerts the Health page lists.
     health: Mutex<Option<AppServices>>,
 }
 
@@ -337,6 +342,7 @@ impl RunnerServices for Fake {
             Some(o) => OrderStatusResult {
                 ok: true,
                 order: o.status.clone(),
+                change_refused: o.status["change_refused"] == json!(true),
                 error: None,
             },
             None => OrderStatusResult::default(),
@@ -367,7 +373,12 @@ impl RunnerServices for Fake {
                     // A successful answer that has not caught up with a fill.
                     return Ok(json!({"status": "success", "data": []}));
                 }
-                json!({"status": "success", "total_pnl": 999.0, "data": self.positions(mode)})
+                let mut rows = self.positions(mode);
+                if self.two_sizes.load(Ordering::SeqCst) {
+                    rows.iter_mut().for_each(|r| r["at_least"] = json!(true));
+                }
+                json!({"status": "success", "total_pnl": 999.0, "data": rows,
+                       "unread": ["MCX"]})
             }
         })
     }
@@ -393,6 +404,11 @@ impl RunnerServices for Fake {
     }
     fn alert(&self, _message: String) {}
     fn alert_cleared(&self) {}
+    fn change_refused(&self, orderid: &str, message: String) {
+        if let Some(app) = self.health.lock().as_ref() {
+            app.change_refused(orderid, message);
+        }
+    }
     fn start_missed(&self, run_id: &str, message: String) {
         if let Some(app) = self.health.lock().as_ref() {
             app.start_missed(run_id, message);
@@ -403,8 +419,13 @@ impl RunnerServices for Fake {
             app.started(run_id);
         }
     }
-    async fn order_book_rows(&self, _mode: RunMode) -> Result<Vec<BookOrder>, String> {
-        Ok(Vec::new())
+    fn tell_book(&self, order: &strategy_book::BookOrder, filled: &strategy_book::BookFill) {
+        if let Some(app) = self.health.lock().as_ref() {
+            app.tell_book(order, filled);
+        }
+    }
+    async fn order_book_read(&self, _mode: RunMode) -> Result<Proof<BookOrder>, String> {
+        Ok(Vec::new().into())
     }
     fn entry_refusal(&self, mode: RunMode) -> Option<String> {
         self.gate
@@ -775,6 +796,8 @@ async fn start_page_orders_books_and_pause() {
         pb["total_unrealized_pnl"], 20.0,
         "its own fills, not the account's"
     );
+    // Which exchanges were not read is for the app's own decisions.
+    assert!(pb.get("unread").is_none(), "{pb}");
 
     // A running deployment is not removed.
     let (s, v) = t
@@ -1248,6 +1271,37 @@ async fn a_lagging_empty_position_book_is_not_flat() {
 
     // The book catches up: the same Stop closes exactly the 3.
     t.fake.lagging_positions.store(false, Ordering::SeqCst);
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let sent = t.fake.placed_on(RunMode::Sandbox);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["action"], "SELL");
+    assert_eq!(sent[1]["quantity"], 3);
+}
+
+/// A broker whose two position lists differ says how much is held at least.
+/// When that is less than the run's own orders hold, a Stop for it would call
+/// the rest closed: nothing is sent and the run stays. It is enough for a run
+/// that holds no more.
+#[tokio::test]
+async fn stop_does_not_go_by_a_size_that_may_be_larger() {
+    let t = setup().await;
+    let id = t.deploy("SBIN").await;
+    t.fake.fill_at_once.store(true, Ordering::SeqCst);
+    t.start(&id).await;
+    t.buy(&id, 1, 3).await;
+    t.h.ctx.trading.runner.pump_once(&id).await;
+
+    t.fake.two_sizes.store(true, Ordering::SeqCst);
+    t.fake.hold_outside(RunMode::Sandbox, "SBIN", -1);
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+    let message = v["message"].as_str().unwrap();
+    assert!(message.contains("nothing was sent"), "{}", message);
+    assert_eq!(t.fake.placed_on(RunMode::Sandbox).len(), 1, "no exit");
+    assert!(t.h.ctx.trading.runner.is_running(&id));
+
+    t.fake.hold_outside(RunMode::Sandbox, "SBIN", 0);
     let (s, v) = t.close(&id).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     let sent = t.fake.placed_on(RunMode::Sandbox);
@@ -2106,7 +2160,7 @@ async fn a_live_openscript_run_refuses_a_broker_switch_until_it_is_paused() {
         why
     );
     assert!(
-        why.contains("stop the strategies and protection"),
+        why.contains("First stop the strategies, then switch."),
         "{}",
         why
     );
@@ -2468,8 +2522,11 @@ impl OrderOwner for Holder {
     fn has_open_orders(&self, _mode: RunMode) -> bool {
         true
     }
-    fn owned_among(&self, _order_ids: &[String]) -> std::collections::HashSet<String> {
-        Default::default()
+    fn owned_among(
+        &self,
+        _order_ids: &[String],
+    ) -> openalgo_desktop_lib::error::Result<std::collections::HashSet<String>> {
+        Ok(Default::default())
     }
     async fn reconcile(
         &self,
@@ -3083,8 +3140,11 @@ mod approvals {
     }
 }
 
+mod book_told;
 // The server build's runner host: the same runs on the embedded engine.
 #[cfg(feature = "embedded-runner")]
 mod embedded;
 mod lost_at_xts;
 mod on_its_way;
+mod refused_changes;
+mod still_held;

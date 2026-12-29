@@ -355,6 +355,15 @@ pub struct OrderUpdate {
     pub pending_quantity: i64,
     pub average_price: f64,
     pub rejection_reason: String,
+    /// `TaggedOrder::still_working`: `order_status` is the broker's word for
+    /// a refused cancel or change, and the order works on. For whoever
+    /// follows the order in the app; the pushed frame keeps the web's keys.
+    #[serde(skip)]
+    pub still_working: bool,
+    /// `events::OrderUpdate::fill_only`: the message describes one fill and
+    /// not the order. The pushed frame keeps the web's keys.
+    #[serde(skip)]
+    pub fill_only: bool,
 }
 
 /// What a feed produces from one broker frame.

@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::messaging::channels::bots::render_whatsapp;
+use crate::services::batch_order_service::SPLIT_HELD;
 use serde_json::json;
 
 const RECORDED_AT: &str = "09:15:30";
@@ -258,4 +259,74 @@ fn numeric_cancelled_order_ids_are_listed() {
         json!({"status": "success", "canceled_orders": [11, 12], "failed_cancellations": []}),
     );
     assert!(message.lines.iter().any(|l| l == "Order IDs: 11, 12"));
+}
+
+/// Web test/test_scalping_stop_alerts.py::
+/// test_the_alert_about_a_split_exit_calls_no_unclear_order_rejected, on the
+/// two formatters: this one (WhatsApp, Slack, Discord) and Telegram's own.
+/// The rows are those of the event `batch_order_service` publishes.
+#[test]
+fn a_split_order_without_a_clear_answer_is_never_called_rejected() {
+    use crate::messaging::alerts::order_alert_text;
+    let row = |kind: &str| match kind {
+        "filled" => json!({"status": "success", "orderid": "1"}),
+        "refused" => json!({"status": "error", "message": "RMS:Margin Exceeds"}),
+        "held" => json!({"status": "error", "message": SPLIT_HELD}),
+        _ => json!({"status": "error", "message": "No answer", "unclear": true}),
+    };
+    let unclear = |n: usize| {
+        vec![
+            format!("No clear answer from the broker: {n}"),
+            "They may have been placed. Check the order book.".to_string(),
+        ]
+    };
+    let held = |n: usize, held: usize| {
+        let mut said = unclear(n);
+        said.push(format!("Not sent: {held}"));
+        said
+    };
+    let (needs, done) = ("Split Order Needs You", "Split Order Executed");
+    let cases = [
+        (&["unclear", "unclear"][..], needs, unclear(2)),
+        (&["filled", "unclear"], needs, unclear(1)),
+        (&["refused", "unclear"], needs, unclear(1)),
+        (&["filled", "unclear", "held", "held"], needs, held(1, 2)),
+        (
+            &["refused", "refused"],
+            done,
+            vec!["All orders rejected".into()],
+        ),
+        (
+            &["filled", "refused"],
+            done,
+            vec!["Partial fill".into(), "Reason: RMS:Margin Exceeds".into()],
+        ),
+        (&["filled", "filled"], done, vec![]),
+    ];
+    for (rows, title, outcome) in cases {
+        let results: Vec<Value> = rows.iter().map(|r| row(r)).collect();
+        let good = rows.iter().filter(|r| **r == "filled").count();
+        let request = json!({"symbol": "SBIN"});
+        let response = json!({"status": "success", "total_quantity": 200, "split_size": 100,
+            "results": results});
+        let mut lines = vec![
+            "Total Quantity: 200".to_string(),
+            "Split Size: 100".into(),
+            format!("Total Orders: {}", rows.len()),
+            format!("Successful: {good}"),
+            format!("Failed: {}", rows.len() - good),
+        ];
+        lines.extend(outcome);
+        lines.push(format!("Time: {RECORDED_AT}"));
+
+        let shared = build("splitorder", request.clone(), response.clone());
+        assert_eq!(shared.title, title, "{rows:?}");
+        assert_eq!(shared.lines[0], "Symbol: SBIN");
+        assert_eq!(shared.lines[1..], lines, "{rows:?}");
+
+        let telegram = order_alert_text("splitorder", &request, &response, false, RECORDED_AT);
+        assert!(telegram.starts_with(&format!("*{title}*\n")), "{telegram}");
+        let after = telegram.split_once("Symbol: `SBIN`\n").unwrap().1;
+        assert_eq!(after, lines.join("\n"), "{rows:?}");
+    }
 }

@@ -1,6 +1,6 @@
 //! Web `test/test_tradejini_history_candles.py` (openalgo#2341,
 //! `f5805220b`): every candle satisfies `low <= open, close <= high`, since
-//! `/trading` refuses a whole series over one bad bar. Tradejini's chart
+//! `/charts` refuses a whole series over one bad bar. Tradejini's chart
 //! API returned MCX GOLDPETAL30NOV26FUT 1m at 2026-10-27 09:00 with open
 //! 14328 below low 14334. A missing price is NaN in a desktop candle.
 

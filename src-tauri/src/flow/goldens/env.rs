@@ -5,9 +5,10 @@
 
 use crate::brokers::common::symbols::SymToken;
 use crate::flow::contract::env::{
-    FeedError, HttpCall, HttpReply, MarketFeed, NodeEnv, OutboundHttp, StrategyBook, SymbolMaster,
-    SymbolQuery, TradingCalendar,
+    CountedLegs, FeedError, HttpCall, HttpReply, MarketFeed, NodeEnv, OutboundHttp, StrategyBook,
+    SymbolMaster, SymbolQuery, TradingCalendar,
 };
+use crate::strategy::RunMode;
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -99,18 +100,25 @@ impl SymbolMaster for Symbols {
 struct Book(Value);
 
 impl StrategyBook for Book {
-    fn legs(&self, strategy: &str) -> Result<Vec<Value>, String> {
+    /// A leg without a `mode` counts in either.
+    fn legs(&self, mode: RunMode, strategy: &str) -> Result<CountedLegs, String> {
         if let Some(msg) = self.0.get("unavailable").and_then(Value::as_str) {
             return Err(msg.to_string());
         }
-        Ok(self
+        let undecided = |leg: &Value| leg["mode"] == "undecided";
+        let legs: Vec<Value> = self
             .0
             .as_array()
             .into_iter()
             .flatten()
             .filter(|l| strategy.is_empty() || l["strategy"].as_str() == Some(strategy))
+            .filter(|l| l["mode"].is_null() || undecided(l) || l["mode"] == mode.as_str())
             .cloned()
-            .collect())
+            .collect();
+        Ok(CountedLegs {
+            undecided: legs.iter().filter(|l| undecided(l)).count(),
+            legs,
+        })
     }
 }
 

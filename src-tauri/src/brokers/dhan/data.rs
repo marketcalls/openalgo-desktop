@@ -652,7 +652,7 @@ const OWN_HOURS: &[(&str, &str)] = &[("NSE_INDEX", "GIFTNIFTY")];
 /// After the close, Dhan's `/v2/charts/intraday` appends one flat,
 /// zero-volume bar stamped at the request time to NSE and BSE index series
 /// (SENSEX 15m: 15:15, then 16:00). No session contains it, so the
-/// `/trading` chart's resampler refused the whole series on 30m. Its shape
+/// `/charts` chart's resampler refused the whole series on 30m. Its shape
 /// cannot single it out (Dhan sends no index volume, and a quiet GIFT
 /// NIFTY bar is flat too), so every intraday series is trimmed at its
 /// exchange's close by the history service (web `_drop_bars_after_close`,

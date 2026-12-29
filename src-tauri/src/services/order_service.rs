@@ -10,11 +10,16 @@
 //!
 //! Smart orders live in `smart`.
 
+mod close_all;
 mod smart;
 
-pub(crate) use smart::stripe;
+pub use close_all::close_all_decided;
+pub(crate) use smart::{
+    announce_close, close_by_smart_order, order_size, stripe, ClosesPosition, CLOSES_POSITION,
+};
 pub use smart::{
-    place_smart_order, smart_decision, SmartDecision, ALREADY_MATCHED, NO_OPEN_POSITION,
+    close_one_decided, place_smart_order, smart_decision, SmartDecision, ALREADY_MATCHED,
+    NO_OPEN_POSITION,
 };
 
 use super::core::{
@@ -404,6 +409,7 @@ pub fn uncertain_legs(labels: &[String]) -> Option<PlaceOutcome> {
         return None;
     }
     Some(PlaceOutcome::Uncertain {
+        stated_error: false,
         client_tag: None,
         reason: format!(
             "{} order(s) have no definite answer from the broker and may have been placed: {}. Check the order book before sending them again.",
@@ -681,10 +687,20 @@ fn all_cancelled_event(mode: Mode, request: Value, reply: &Reply) -> Event {
 
 /// `cancelallorder`.
 pub async fn cancel_all_orders(ctx: &AppState, req: &Value, route: Route) -> Reply {
-    let analyze = match route.analyze(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    match route.analyze(ctx) {
+        Ok(analyze) => cancel_all_orders_decided(ctx, req, route, analyze).await,
+        Err(r) => r,
+    }
+}
+
+/// `cancel_all_orders` on the side the caller decided (`analyze`: the
+/// sandbox).
+pub async fn cancel_all_orders_decided(
+    ctx: &AppState,
+    req: &Value,
+    route: Route,
+    analyze: bool,
+) -> Reply {
     if let Some(reply) = route.semi_auto_refusal(
         ctx,
         analyze,
@@ -763,76 +779,15 @@ pub async fn close_one_position(ctx: &AppState, req: &Value, route: Route) -> Re
         publish(ctx, Event::PositionClosed { meta, message });
         return reply;
     }
-    let mut order = req.clone();
-    if let Some(m) = order.as_object_mut() {
-        for (k, v) in [
-            ("action", json!("BUY")),
-            ("quantity", json!(0)),
-            ("position_size", json!(0)),
-            ("pricetype", json!("MARKET")),
-            ("price", json!(0.0)),
-            ("trigger_price", json!(0.0)),
-        ] {
-            m.insert(k.into(), v);
-        }
-    }
-    // The destination was read above; Semi-Auto does not apply again.
-    let decided = Route {
-        force_live: route.force_live || !analyze,
-        internal: true,
-    };
-    place_smart_order(ctx, &order, decided).await
+    close_one_decided(ctx, req, analyze).await
 }
 
 /// `closeposition`.
 pub async fn close_position(ctx: &AppState, req: &Value, route: Route) -> Reply {
-    let analyze = match route.analyze(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    let closed = |mode: Mode, request: Value, reply: &Reply| Event::PositionClosed {
-        meta: meta(mode, "closeposition", request, &reply.body),
-        message: Some(reply.message()),
-    };
-    if let Some(reply) = route.semi_auto_refusal(ctx, analyze, CLOSE_IN_SEMI_AUTO) {
-        publish(ctx, closed(Mode::Live, safe_request(req), &reply));
-        return reply;
+    match route.analyze(ctx) {
+        Ok(analyze) => close_all_decided(ctx, req, route, analyze).await,
+        Err(r) => r,
     }
-    if analyze {
-        let reply = match ctx.sandbox.close_all_positions().await {
-            Ok(r) => Reply::from_ser(&r),
-            Err(e) => Reply::sandbox(&e),
-        };
-        publish(
-            ctx,
-            closed(
-                Mode::Analyze,
-                analyzer_request(req, "closeposition"),
-                &reply,
-            ),
-        );
-        return reply;
-    }
-    let h = match broker_handle(ctx) {
-        Ok(h) => h,
-        Err(r) => return r,
-    };
-    let reply = match broker_call(&h.id, h.broker.close_all_positions(&h.auth)).await {
-        Ok(r) if r.failed.is_empty() => {
-            Reply::ok(json!({"status": "success", "message": "All Open Positions Squared Off"}))
-        }
-        Ok(r) => {
-            let mut reply = Reply::error(500, r.message());
-            // Exits with no definite answer: in-process callers must not
-            // read this as "nothing was sent" (LOG-08 P1-5). The wire keeps
-            // the web's shape.
-            reply.placement = uncertain_legs(&r.uncertain);
-            reply
-        }
-        Err(e) => broker_error_reply(&e, "Failed to close positions due to internal error"),
-    };
-    publish(ctx, closed(Mode::Live, safe_request(req), &reply));
-    reply
 }
 
 #[cfg(test)]

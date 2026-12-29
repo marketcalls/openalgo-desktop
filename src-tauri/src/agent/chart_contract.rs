@@ -1,4 +1,4 @@
-//! The `/trading` chart wire contract, in both directions (the web's
+//! The `/charts` chart wire contract, in both directions (the web's
 //! `services/agent/chart_contract.py`).
 //!
 //! Inbound is [`ChartView`], what the Assistant panel sends about the chart

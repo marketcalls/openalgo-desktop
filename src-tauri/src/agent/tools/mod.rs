@@ -32,6 +32,7 @@ pub mod options;
 pub mod options_common;
 pub mod order_vocab;
 pub mod orders;
+pub mod save_card;
 pub mod service;
 pub mod skills;
 #[cfg(test)]
@@ -133,6 +134,7 @@ pub(crate) mod testing {
 
     pub fn ctx(app: Arc<AppState>, surface: Surface, caps: Capabilities) -> ToolCtx {
         ToolCtx {
+            approved_at: app.now(),
             app,
             surface,
             conversation_id: Some(1),

@@ -76,7 +76,7 @@ describe('the stop orders a closed position leaves behind', () => {
     book(STOP)
     await closePositionAndTell(SBIN)
     await settle()
-    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS')
+    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS', undefined)
     expect(said()).toEqual([
       'A stop order is still open on SBIN (NSE). SELL 100 MIS, trigger 795.5. If it triggers while you hold no position, it opens a new one. Cancel it in the order book if you do not want that.',
     ])
@@ -145,6 +145,53 @@ describe('the stop orders a closed position leaves behind', () => {
     expect(said()[0]).toMatch(/^A stop order is still open on NIFTY28JAN27FUT \(NFO\)\./)
   })
 
+  // The scalping terminal answers for a position with a stop, in its own words.
+  it.each([
+    'NIFTY06OCT2622000CE: 65 is still open. The order was refused: No margin.',
+    'The exit for NIFTY06OCT2622000CE has filled and the position book has not caught up yet.',
+    '1 position(s) could not be squared off and are still open: X (NFO): No margin. NIFTY06OCT2622000CE (NFO): The position book could not be read.',
+  ])('tells of the other stops when it is the terminal that names one: %s', async (message) => {
+    const refused = { response: { data: { message } } }
+    fake.api.closeAllPositions.mockRejectedValue(refused)
+    book(
+      { ...STOP, symbol: 'NIFTY06OCT2622000CE', exchange: 'NFO' },
+      { ...STOP, symbol: 'NIFTY06OCT2622000PE', exchange: 'NFO' }
+    )
+    const rows = [held('NIFTY06OCT2622000CE', 'NFO'), held('NIFTY06OCT2622000PE', 'NFO')]
+    await expect(closeAllPositionsAndTell(rows)).rejects.toBe(refused)
+    await settle()
+    expect(said()).toHaveLength(1)
+    expect(said()[0]).toMatch(/^A stop order is still open on NIFTY06OCT2622000PE \(NFO\)\./)
+  })
+
+  it('tells of them when only some exchanges could not be read', async () => {
+    const message = 'Samco did not return all positions of BFO, so others may still be open there.'
+    fake.api.closeAllPositions.mockRejectedValue({ response: { data: { message } } })
+    book(STOP)
+    await expect(closeAllPositionsAndTell([SBIN_HELD])).rejects.toBeDefined()
+    await settle()
+    expect(said()).toHaveLength(1)
+  })
+
+  it('says nothing when a close all sent nothing at all', async () => {
+    const message = 'The orders sent earlier could not be read. Nothing was sent.'
+    fake.api.closeAllPositions.mockRejectedValue({ response: { data: { message } } })
+    book(STOP)
+    await expect(closeAllPositionsAndTell([SBIN_HELD])).rejects.toBeDefined()
+    await settle()
+    expect(said()).toEqual([])
+  })
+
+  it('does not take a symbol for another one that it is a part of', async () => {
+    const message = 'NIFTYBEES (NSE): 65 is still open. SBIN (BSE): No answer.'
+    fake.api.closeAllPositions.mockRejectedValue({ response: { data: { message } } })
+    book({ ...STOP, symbol: 'NIFTY' }, STOP)
+    const rows = [held('NIFTYBEES'), held('NIFTY'), SBIN_HELD, held('SBIN', 'BSE')]
+    await expect(closeAllPositionsAndTell(rows)).rejects.toBeDefined()
+    await settle()
+    expect(said()[0]).toMatch(/^2 stop orders are still open\. NIFTY \(NSE\).*SBIN \(NSE\)/)
+  })
+
   it.each(['cancelled amo', 'canceled by user', 'rejected by exchange', 'expired today'])(
     'does not count a stop that is %s',
     async (order_status) => {
@@ -165,6 +212,20 @@ describe('the stop orders a closed position leaves behind', () => {
     }
   )
 
+  it('sends the mode of the position on screen, and looks at the stops of that mode', async () => {
+    // A switch since does not matter: the server would have refused the close in the other mode.
+    sandbox([STOP], [held('SBIN', 'NSE', 0)])
+    fake.serverMode.mockResolvedValue('live')
+    await closePositionAndTell(SBIN, 'sandbox')
+    await closeAllPositionsAndTell([SBIN_HELD], 'sandbox')
+    await settle()
+    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS', 'sandbox')
+    expect(fake.api.closeAllPositions).toHaveBeenCalledWith('sandbox')
+    expect(fake.serverMode).not.toHaveBeenCalled()
+    expect(said()).toHaveLength(2)
+    expect(said()[0]).toMatch(/^A stop order is still open on SBIN/)
+  })
+
   it('says of a delivery stop that it sells from the holdings, not that it opens one', async () => {
     const delivery = { ...STOP, product: 'CNC' }
     book(delivery)
@@ -179,6 +240,21 @@ describe('the stop orders a closed position leaves behind', () => {
     expect(said()[1]).toContain(
       'it opens a new one; a CNC SELL sells from your holdings instead, if you have any.'
     )
+  })
+
+  it('says of a carried derivative stop under CNC that it opens a position', async () => {
+    const future = { symbol: 'NIFTY28OCT26FUT', exchange: 'NFO', product: 'CNC' }
+    book({ ...STOP, ...future })
+    await closePositionAndTell(future)
+    await settle()
+    expect(said()[0]).toContain('while you hold no position, it opens a new one.')
+    expect(said()[0]).not.toContain('holdings')
+    // A coin that is owned is sold from what is owned, as shares are.
+    const coin = { symbol: 'BTCINR', exchange: 'CRYPTO', product: 'CNC' }
+    book({ ...STOP, ...coin })
+    await closePositionAndTell(coin)
+    await settle()
+    expect(said()[1]).toContain('it sells from your holdings, if you have any.')
   })
 
   it('names after a close all only the stops on what was open', async () => {

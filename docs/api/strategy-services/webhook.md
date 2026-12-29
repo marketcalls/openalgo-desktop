@@ -349,9 +349,12 @@ repeat or cooling-off window.
   on an order path is how one alert becomes two positions. The notes are
   `already_long`, `already_short`, `flip_pending`, `no_matching_position`,
   `outside_entry_window` and `outside_trading_window`, shown in the message as
-  `Signal accepted (already_long)`. A signal arriving while a saved stop is in
-  progress is refused instead, with `rejected_invalid_action` and `The signal
-  was refused`.
+  `Signal accepted (already_long)`. In the desktop an entry that was sent and
+  has not filled, has filled only in part, or has no definite answer, also
+  counts after a restart: a repeat is a no-op, not a second order, and the
+  opposite signal answers `flip_pending`. A signal arriving while a saved stop
+  is in progress is refused instead, with `rejected_invalid_action` and `The
+  signal was refused`.
 - **Being refused is different from a no-op.** A signal blocked by the
   strategy's `direction`, by the leg's own accepted side, or naming a leg that
   does not exist answers `rejected_invalid_action` with the engine's message,

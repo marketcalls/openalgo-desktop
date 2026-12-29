@@ -5,7 +5,7 @@ use super::config;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::mapping::map_trade;
 use crate::brokers::families::noren::NorenConfig;
-use crate::brokers::types::Trade;
+use crate::brokers::types::{Trade, Traded};
 use crate::brokers::{shoonya, tradesmart, zebu};
 use serde_json::{json, Value};
 
@@ -142,6 +142,7 @@ fn a_single_fill_order_is_unchanged() {
             product: "NRML".into(),
             side: "BUY".into(),
             quantity: 20,
+            traded: Traded::Fill(20),
             average_price: 562.3,
             trade_value: 11246.0,
             timestamp: "13:09:10 17-11-2026".into(),

@@ -19,8 +19,8 @@ ways: from the **Playground**, from a trading screen, or from your own code.
 
 1. Choose the mode switch: the button beside the **Live** badge at the top
    right. (On a phone: **Menu**, **Switch to Analyze mode**.)
-2. The badge reads **Analyze**, the window turns petrol blue, and a striped
-   tape runs along the top edge. A toast says "Switched to Analyze mode", then
+2. The badge reads **Analyze**, the window turns petrol blue, and the
+   lines between its parts are dashed. A toast says "Switched to Analyze mode", then
    reminds you that analyzer mode is for testing. If the badge still reads
    **Live**, stop: your next order is real.
 3. Every order now goes to the sandbox, which starts with 1 crore of
@@ -101,7 +101,7 @@ the API would, so analyzer mode applies here too.
 
 | Screen | Where |
 | --- | --- |
-| Charting terminal | **Terminals**, **Trading**: buy and sell from the chart, with the books in the dock below it ([chapter 32](../32-charting-terminal/README.md)) |
+| Charting terminal | **Terminals**, **Charts**: buy and sell from the chart, with the books in the dock below it ([chapter 32](../32-charting-terminal/README.md)) |
 | Option chain | **Tools**, **Option Chain**: buy or sell any strike |
 | Holdings | **Books**, **Holdings**: **Add** and **Exit** on each row |
 | Scalping | **Terminals**, **Scalping**: orders from the keyboard ([guide](../../scalping.md)) |
@@ -218,7 +218,7 @@ orders.
 
 ## Going live
 
-1. Switch the mode back: the badge reads **Live** and the striped tape is gone.
+1. Switch the mode back: the badge reads **Live** and the petrol blue is gone.
 2. Check the broker's name and that the dashboard shows your real funds.
 3. Start with the smallest quantity.
 4. Place the order the same way.
