@@ -199,12 +199,12 @@ Feature: Broker keys, sign-in and sessions
     And the message ends with "Nothing was changed."
 
     Examples:
-      | what                                 |
-      | a running Live strategy              |
-      | a running Live OpenScript run        |
-      | a position under scalping protection |
-      | an order whose outcome is not known  |
-      | an exit still filling                |
+      | what                                      |
+      | a running Live strategy                   |
+      | a running Live OpenScript run             |
+      | a position with a scalping stop or target |
+      | an order whose outcome is not known       |
+      | an exit still filling                     |
 
   # Source: src-tauri/src/services/broker_switch.rs
   # Test: src-tauri/src/server/tests/broker_config.rs "switch_row1_a_completed_sign_in_to_another_broker_is_refused_too"

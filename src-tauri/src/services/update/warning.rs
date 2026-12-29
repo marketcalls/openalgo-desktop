@@ -138,11 +138,11 @@ impl Activity {
         let n = self.live_scalping_stops;
         if n > 0 {
             items.push(format!(
-                "{}. Stops and targets are not checked until OpenAlgo opens again; then protection resumes.",
+                "{}. They are not checked until OpenAlgo opens again.",
                 count(
                     n,
-                    "Live position under scalping protection",
-                    "Live positions under scalping protection"
+                    "Live position with a scalping stop or target",
+                    "Live positions with a scalping stop or target"
                 ),
             ));
         }
@@ -227,8 +227,8 @@ impl Activity {
         if self.sandbox_scalping_stops > 0 {
             items.push(count(
                 self.sandbox_scalping_stops,
-                "sandbox position under scalping protection",
-                "sandbox positions under scalping protection",
+                "sandbox position with a scalping stop or target",
+                "sandbox positions with a scalping stop or target",
             ));
         }
         if self.sandbox_open_orders > 0 {

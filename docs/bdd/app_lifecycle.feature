@@ -127,7 +127,7 @@ Feature: Starting, quitting, sleeping and updating
   # Test: src-tauri/src/services/update/warning.rs "the_quit_warning_names_what_stops_and_that_the_keys_lock"
   @FR-APP-08 @desktop
   Scenario: Closing the window while a Live stop is watched
-    Given a Live position under scalping protection
+    Given a Live position with a scalping stop or target
     When the trader closes the window
     Then OpenAlgo asks first and names that position
     And it says that the keys lock until the next sign-in
@@ -332,10 +332,10 @@ Feature: Starting, quitting, sleeping and updating
   # Test: src/components/desktop/UpdateNotice.test.tsx "asks again when new Live activity appeared before the restart"
   @FR-APP-22 @desktop
   Scenario: Updating while Live trading runs
-    Given a Live position under scalping protection
+    Given a Live position with a scalping stop or target
     When the trader chooses Update
     Then they are told what the restart would interrupt before anything is downloaded
-    When they confirm and a second Live position is protected during the download
+    When they confirm and a stop is set on a second Live position during the download
     Then they are asked again before the restart
 
   # Source: src-tauri/src/services/update/warning.rs
