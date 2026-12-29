@@ -87,7 +87,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     expect(saved).toBe(false)
     expect(result.current.slMap[key]).toBeUndefined()
     expect(toast.error).toHaveBeenCalledWith(
-      'OpenAlgo did not confirm the stop-loss. Unless its row shows a stop, treat this position as not protected, and try again.',
+      'OpenAlgo did not confirm the stop-loss or the target. Unless its row shows a stop-loss, treat this position as not protected, and try again.',
       undefined,
       { duration: Number.POSITIVE_INFINITY }
     )
