@@ -137,8 +137,8 @@ without a message.
 - **You are told when a stop needs you**, on every page, on your alert channels
   and on the Health page: when the broker refuses its exit, gives no answer, or
   an exit does not fill. The row says **Trying again** or **Needs you** with
-  the reason, also on a page you open later. For an order without an answer you
-  are told again after 5 and 15 minutes.
+  the reason, also on a page you open later. For an order without an answer that
+  may have closed your position you are told again after 5 and 15 minutes.
 - **An order without an answer holds back only its own quantity**, for as long
   as the position book shows the whole position: the stop protects the rest and
   Close sells the rest. Once the position book shows the position without that
@@ -148,18 +148,19 @@ without a message.
   without an answer holds back neither the stop nor Close.
 - **What a message says of your stop is what the stop does.** Beside an order
   that is not settled it says that the stop still protects the position, or how
-  much of it, or that nothing more is sent. When that changes for 10 seconds,
-  another message says so, and the Health page shows it as it is when you look.
+  much of it, or that nothing more is sent. When that changes for 10 seconds
+  while the position is open, another message says so, and the Health page shows
+  it as it is when you look.
   You are asked to manage the position yourself only when nothing more is sent
   for it. When you may have to close it in your broker's app, the message says
   to remove the stop in OpenAlgo first, because the stop could sell it once
   more.
 - **What a message says of your position is what the position book shows.** If
   an order without an answer has turned it, the message says how much is held
-  on the other side and that no stop protects it. A stop is not said to protect
-  while no prices reach OpenAlgo, you are not signed in to that account, or the
-  position book cannot be read: you are told that you have to watch the
-  position yourself.
+  on the other side and that no stop protects it. When OpenAlgo cannot tell what
+  you hold, it says so. A stop is not said to protect while no prices reach
+  OpenAlgo, you are not signed in to that account, or the position book cannot be
+  read: you are told that you have to watch the position yourself.
 - **The predefined stop-loss and target are set by OpenAlgo itself**, also when
   you leave the page or close the browser right after the order, and only for a
   position that is really there. Selling a part of a position, or an order the
@@ -170,8 +171,9 @@ without a message.
   seconds for the position book, then says so. They also say what they could
   not close.
 - **Every stop you see is watched, or the row says that it is not**: Not
-  watched, Not known, On hold, or Wrong side. Prices are asked for again when
-  the broker's feed refused the contract.
+  watched, Not known, On hold, or Wrong side. Not watched is shown beside Needs
+  you as well. Prices are asked for again when the broker's feed refused the
+  contract.
 - A stop you change or remove while its exit is being sent tells you that it
   had already fired, and how much was sent. A stop that cannot be removed stays
   in force and says so.
