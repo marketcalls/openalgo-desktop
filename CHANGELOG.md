@@ -246,11 +246,15 @@ without a message.
   position from a Scalping order that has just filled is not in your broker's
   position book yet, or when your broker did not return the positions of an
   exchange. It closes one position after the other and reads each again first, so
-  one that you or a strategy closed in the meantime is not sold a second time. If
-  it cannot be read then, nothing is sent for it and the message names it. An
-  order with a quantity of
-  its own does not ask, such as one from a chart: right after a stop has fired
-  or after a Close, wait for the position to go before you send one.
+  one that your broker shows as closed by then is not sold a second time. If it
+  cannot be read, OpenAlgo asks once more after a second; then nothing is sent for
+  it and the message names it. **Your broker can show a position for some seconds
+  after it was closed, and Close All goes by what it shows.** Without a scalping
+  stop, such a position can be sold twice: wait until one that you or a strategy
+  has just closed is gone, and do not press Close All twice in a row. An order
+  with a quantity of its own does not ask the stop, such as one from a chart:
+  right after a stop has fired or after a Close, wait for the position to go
+  before you send one.
 - **What a workflow holds ends when a scalping stop, a Close, F6 or a Sell of all
   of it closes the position.** Its Strategy P&L went on holding what was sold,
   and its own exit could sell it again. While a part of the position may still

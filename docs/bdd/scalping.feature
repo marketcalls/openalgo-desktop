@@ -264,6 +264,19 @@ Feature: The scalping terminal
       | a stop is set, is hit and sells all of it | sends nothing for it              |
       | an answer without the positions comes     | sends nothing for it and names it |
 
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_asks_again_at_a_broker_with_one_read_a_second"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_asks_twice_for_a_position_and_then_names_it"
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_stop_hit_before_close_all_asks_again_sells_once"
+  @FR-SCL-70
+  Scenario: Close All at a broker that answers one read of the positions a second
+    Given the trader holds a call with a stop on it, and a put without one
+    And the broker refuses a read that comes within a second of the last one, or leaves the exchange out of its answer
+    When the trader presses Close All on the Positions page
+    Then OpenAlgo reads the position again after a second, once
+    And the call and the put are sold, each once
+    But if the broker refuses that read too, nothing is sent for the position and the message names it
+
   # Source: src-tauri/src/scalping/monitor/closing.rs
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_names_a_buy_that_the_position_book_does_not_show"
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_does_not_take_a_resting_order_for_a_position"
@@ -275,6 +288,23 @@ Feature: The scalping terminal
     Then the put is sold
     And the message says that the call may still be open, instead of reporting success
     But an order that has rested at the broker for a minute is not called a position
+
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_says_what_an_exit_on_its_way_leaves_open"
+  # Test: src-tauri/tests/it/scalping/unseen_fills.rs "what_two_orders_leave_is_not_the_size_of_the_buy"
+  @FR-SCL-70
+  Scenario Outline: Close All while an exit of a new position is on its way
+    Given a Buy of <bought> of a call has filled, and a Close of 65 of it <close>
+    And the position book shows nothing of the call
+    When the trader presses Close All on the Positions page
+    Then the message says <message>
+
+    Examples:
+      | bought | close                    | message                                                                       |
+      | 65     | was not seen to fill yet | that an exit for the call is not filled yet                                   |
+      | 65     | has filled               | that all open positions are squared off                                       |
+      | 130    | was not seen to fill yet | that an exit is not filled yet, and that 65 more are not in the position book |
+      | 130    | has filled               | that the position book does not show 65 from the last orders                  |
 
   # Source: src-tauri/src/services/ui_order_service.rs
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_close_pressed_before_a_mode_switch_sends_nothing_in_either_mode"

@@ -639,12 +639,22 @@ on any position, or an order of this page is still followed (it is open, has had
 no answer, or ended less than a minute ago), Close All closes one position after
 the other, each with a MARKET order of its own:
 
-- It reads each position again when its turn comes, and sells what is held then.
-  One that was closed in the meantime is not sold a second time. If your broker
-  does not answer, nothing is sent for that position and the message names it.
+- It reads each position again when its turn comes, and sells what your broker
+  shows then. One that the position book shows as closed by then is not sold a
+  second time. If your broker does not answer, refuses the read because it came
+  too soon, or leaves the exchange out, OpenAlgo asks once more after a second.
+  Then nothing is sent for that position, the message names it, and Close All goes
+  on with the next one.
+- **It goes by what the position book shows at that moment, and the book can be
+  some seconds behind.** A position without a stop that you, a strategy or
+  another app has just closed can still be in it, and is then sold again. Wait
+  until it has gone from the list before you press Close All, and do not press
+  Close All twice in a row. For a position with a stop OpenAlgo counts its own
+  exits, so it does not sell those again.
 - It says when an order of this page has just filled and the position book does
   not show the position yet, and names the exchanges whose positions your broker
-  did not return.
+  did not return. If an exit of that position is on its way too, it says so, and
+  how much of the position the exit leaves.
 - With Fyers this replaces the broker's single request to exit all positions.
 - An order above the exchange's freeze quantity is not split, except for a
   position with a stop. If your broker refuses it, the message names the

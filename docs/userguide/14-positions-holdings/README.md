@@ -141,8 +141,15 @@ position of the account, whatever your filters show. The question names the
 mode, each position and every running strategy that holds one, and says how many
 your filters hide. In Live, while a position has a stop from the **Scalping**
 page, OpenAlgo closes one position after the other and reads each again first, so
-one that was closed in the meantime is not sold a second time. If a position
-cannot be read then, nothing is sent for it and the message names it.
+one that your broker shows as closed by then is not sold a second time. If a
+position cannot be read, OpenAlgo asks once more after a second; then nothing is
+sent for it and the message names it.
+
+**Close All goes by what your broker shows at that moment.** For some seconds
+after a position was closed, your broker can still show it, and Close All then
+sells it again, which leaves you with a position the other way. Wait until a
+position that you or a strategy has just closed is gone from the list, and do not
+press **Close All** twice in a row.
 
 **While a question is open** its quantities and holders follow each refresh,
 and your answer closes whatever is open by then. If the last refresh failed, it
