@@ -169,6 +169,18 @@ Feature: The scalping terminal
     Then 65 are sold
     And the message says that 65 more may still be open and to press Close again in half a minute
 
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Test: src-tauri/tests/it/scalping/unseen_fills.rs "a_close_says_what_a_fill_it_has_not_seen_leaves_open"
+  # Test: src-tauri/tests/it/scalping/unseen_fills.rs "a_close_is_whole_when_the_open_order_takes_the_rest"
+  @FR-SCL-50
+  Scenario: A Close before the fill of a sell was seen says what may stay open
+    Given the trader holds 195 of a call and sells 65 with the Sell key
+    And that order has filled and the position book shows 130
+    And OpenAlgo has not seen the fill in the order book yet
+    When the trader presses Close All Positions
+    Then 65 are sold
+    And the message names the order and says that 65 more may still be open and to press Close again in a few seconds
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "takes net qty from the positionbook (authoritative), not trade imbalance"
   # Test: src/lib/scalpingRows.test.ts "scopes rows to trackedKeys"

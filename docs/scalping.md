@@ -577,6 +577,13 @@ mode does not hold up the Close of the same contract in the other.
   by Samco's list of today wherever it has the position. The Strategy page's
   Stop goes by what the strategy itself bought and sold. So look at a position
   you carried over in Samco's app before you use one of these.
+- **In the first seconds after an order** the position book may show it before
+  OpenAlgo has seen in the order book that it filled. Close and F6 leave out what
+  a Sell may still sell (or a Buy, for a short position), so that nothing is sold
+  twice. If the position book shows that Sell already, this part stays open. They
+  then say how much may still be open and which order it is about, and are no
+  success. Press Close again in a few seconds for that part, or in half a minute
+  while the order book cannot be read.
 - **Within half a minute of a Sell** (or a Buy, for a short position) OpenAlgo
   may not know whether the position book shows that order already: the book did not
   answer in time before the order, or Samco's lists had two sizes. Close and F6
