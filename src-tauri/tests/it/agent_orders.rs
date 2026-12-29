@@ -1396,6 +1396,7 @@ async fn in_the_sandbox_the_agents_close_and_a_stop_sell_it_once() {
         h.analyze(true);
         let mut entry = h.with_key(buy("SBIN"));
         entry["pricetype"] = json!("MARKET");
+        entry["strategy"] = json!("t");
         let (s, v) = h.post("/api/v1/placeorder", entry).await;
         assert_eq!(s.as_u16(), 200, "{}", v);
         a_stop_waits(&h, "analyze").await;
