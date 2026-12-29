@@ -2,9 +2,12 @@
 //! OpenAlgo has not seen that fill in the order book yet. Close, Close All and
 //! the Close of the Positions page count the order as one that may still fill,
 //! so they send less than is held, and none of them says that the position is
-//! closed. Against the real app with the mock broker.
+//! closed. The same when the book has the Sell and not yet the Buy after it,
+//! and the row that is closed still shows both. Against the real app with the
+//! mock broker.
 
 use super::closes::Page;
+use super::leftover::quote;
 use super::old_stops::why;
 use super::server_stop::holding;
 use super::*;
@@ -15,6 +18,9 @@ const OPEN: &str = "open";
 /// The ways to close a position.
 const CLOSES: [&str; 3] = ["F6", "the row", "the Positions page"];
 
+/// What is said of a part an order has added and the position book lacks.
+const NOT_SHOWN: &str = "65 more from your last order is not in the position book yet";
+
 impl Page {
     /// The trader closes the position in one of `CLOSES`; its row shows `row`.
     async fn closes_by(&self, way: &str, row: i64) -> Value {
@@ -24,6 +30,39 @@ impl Page {
             "the row" => self.close(OPT, row).await.1,
             _ => self.post("/close_position", contract).await.1,
         }
+    }
+
+    /// 195 held; 65 are sold by key, which is seen to fill, and bought again,
+    /// which is `bought`. The position book has the Sell and not the Buy.
+    async fn sold_and_bought_again(bought: &str) -> Self {
+        let p = listed(195).await;
+        let sold = ("MOCK-1", "SELL", 65, DONE);
+        p.order("SELL", 65).await;
+        p.pass(1, &[sold]).await;
+        p.holds(&[(OPT, 130)]);
+        p.order("BUY", 65).await;
+        p.pass(1, &[sold, ("MOCK-2", "BUY", 65, bought)]).await;
+        p
+    }
+
+    /// Close on the row that still shows the 195 there were before: 130 go out,
+    /// and it says that 65 more were not closed. They are once the book has
+    /// them.
+    async fn is_told_what_the_row_still_shows(&self) {
+        let b = self.closes_by("the row", 195).await;
+        assert_eq!(self.sold(OPT), 130, "195 sold, 65 bought: {b}");
+        says("the row", &b, &["130 was sent", NOT_SHOWN]);
+        assert_eq!(b["unannounced"], true, "{b}");
+        self.holds(&[(OPT, 65)]);
+        let filled = [
+            ("MOCK-1", "SELL", 65, DONE),
+            ("MOCK-2", "BUY", 65, DONE),
+            ("MOCK-3", "SELL", 130, DONE),
+        ];
+        self.pass(2, &filled).await;
+        let b = self.closes_by("the row", 65).await;
+        assert_eq!(b["status"], "success", "{b}");
+        assert_eq!(self.sold(OPT), 195);
     }
 }
 
@@ -136,8 +175,7 @@ async fn close_all_says_both_what_it_held_back_and_what_is_not_shown() {
     p.holds(&[(OPT, 130)]);
     let b = p.closes_by("F6", 130).await;
     assert_eq!(p.sold(OPT), 65, "130 sold, 65 bought: {b}");
-    let not_shown = "65 more from your last order is not in the position book yet";
-    says("F6", &b, &[not_shown, "65 more may still be open"]);
+    says("F6", &b, &[NOT_SHOWN, "65 more may still be open"]);
 }
 
 /// The position book did not answer in time before the Sell, so nobody knows
@@ -180,4 +218,121 @@ async fn a_close_without_an_order_book_says_what_may_stay_open() {
     let b = p.closes_by("F6", 65).await;
     assert_eq!(b["status"], "success", "{b}");
     assert_eq!(p.sold(OPT), 195);
+}
+
+/// 195 held, 65 sold and bought again within seconds. The page read its list
+/// before the position book had the Sell, so its row is right again; the book
+/// has the Sell by now, but not the Buy, whose fill was not seen yet. Close on
+/// the row sold 130 and answered with a success, and 65 stayed open.
+#[tokio::test]
+async fn a_row_that_shows_more_than_the_book_says_what_was_not_closed() {
+    let p = Page::sold_and_bought_again(OPEN).await;
+    p.is_told_what_the_row_still_shows().await;
+}
+
+/// The same when OpenAlgo has seen the Buy fill.
+#[tokio::test]
+async fn a_row_says_what_was_not_closed_of_a_buy_that_was_seen_to_fill() {
+    let p = Page::sold_and_bought_again(DONE).await;
+    p.is_told_what_the_row_still_shows().await;
+}
+
+/// The same for a short: 65 are bought back and sold again.
+#[tokio::test]
+async fn a_row_of_a_short_says_what_was_not_closed() {
+    let p = Page::open().await;
+    quote(&p.h, 100.0);
+    p.holds(&[(OPT, -195)]);
+    p.lists(&[OPT], "live");
+    let bought = ("MOCK-1", "BUY", 65, DONE);
+    p.order("BUY", 65).await;
+    p.pass(1, &[bought]).await;
+    p.holds(&[(OPT, -130)]);
+    p.order("SELL", 65).await;
+    p.pass(1, &[bought, ("MOCK-2", "SELL", 65, OPEN)]).await;
+    let row = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
+        "action": "BUY", "quantity": 195});
+    let (_, b) = p.post("/scalping/api/close_leg", row).await;
+    assert_eq!(p.sold(OPT), -130, "195 bought, 65 sold: {b}");
+    says("a short", &b, &["130 was sent", NOT_SHOWN]);
+}
+
+/// The Sell has not been seen to fill either: 65 are held back for it, and the
+/// row shows 65 more that the book does not. Both are said.
+#[tokio::test]
+async fn a_row_says_both_what_was_held_back_and_what_is_not_shown() {
+    let p = listed(195).await;
+    p.order("SELL", 65).await;
+    p.order("BUY", 65).await;
+    let open = [("MOCK-1", "SELL", 65, OPEN), ("MOCK-2", "BUY", 65, OPEN)];
+    p.pass(1, &open).await;
+    p.holds(&[(OPT, 130)]);
+    let b = p.closes_by("the row", 195).await;
+    assert_eq!(p.sold(OPT), 65, "130 sold, 65 bought: {b}");
+    let told = ["65 was sent", "65 more may still be open", NOT_SHOWN];
+    says("the row", &b, &told);
+}
+
+/// The row was read again and shows what the book does: all that it asked for
+/// is sent, and that is a success. A Close of a row is for what the row shows.
+#[tokio::test]
+async fn a_row_that_shows_what_the_book_does_is_closed() {
+    for bought in [OPEN, DONE] {
+        let p = Page::sold_and_bought_again(bought).await;
+        let b = p.closes_by("the row", 130).await;
+        assert_eq!(b["status"], "success", "{bought}: {b}");
+        assert_eq!(p.sold(OPT), 130, "{bought}: 195 sold, 65 bought");
+    }
+}
+
+/// The row shows more than the book because a part was sold, and nothing was
+/// bought since: what the book shows is all there is.
+#[tokio::test]
+async fn a_row_from_before_a_sell_is_closed() {
+    let p = listed(195).await;
+    p.order("SELL", 65).await;
+    p.pass(1, &[("MOCK-1", "SELL", 65, DONE)]).await;
+    p.holds(&[(OPT, 130)]);
+    let b = p.closes_by("the row", 195).await;
+    assert_eq!(b["status"], "success", "{b}");
+    assert_eq!(p.sold(OPT), 195);
+}
+
+/// 130 held, a Close of 65 rests, and 65 were bought: the position book went
+/// to 195 and is back at 130, as the Close has filled, which OpenAlgo has not
+/// seen. The 65 that stay open are in the book, so no Close says that they are
+/// not: it names the order that may have filled.
+#[tokio::test]
+async fn a_part_the_book_may_have_already_is_not_said_to_be_missing_from_it() {
+    for way in CLOSES {
+        let p = listed(130).await;
+        p.sells_by("Close", 65).await;
+        p.order("BUY", 65).await;
+        let rows = [("MOCK-1", "SELL", 65, OPEN), ("MOCK-2", "BUY", 65, DONE)];
+        p.pass(1, &rows).await;
+        let b = p.closes_by(way, 195).await;
+        assert_eq!(p.sold(OPT), 65, "{way}: 130 sold, 65 bought, {b}");
+        let told = ["65 was sent", "65 more may still be open", "MOCK-1"];
+        says(way, &b, &told);
+        assert!(!why(&b).contains(NOT_SHOWN), "{way}: {b}");
+    }
+}
+
+/// The same with a Sell whose answer was lost, for the row that shows it: 260
+/// were held and the book is at 195. The 65 that are held back for the Sell are
+/// said once.
+#[tokio::test]
+async fn a_row_from_before_a_sell_without_an_answer_says_its_part_once() {
+    use openalgo_desktop_lib::brokers::mock::AfterSend;
+    let p = listed(195).await;
+    p.order("BUY", 65).await;
+    p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
+    let lost = (AfterSend::Dropped, OPEN);
+    p.h.mock.after_send.lock().push_back(lost);
+    let (s, b) = p.sends("SELL", 65, Value::Null).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
+    let b = p.closes_by("the row", 260).await;
+    assert_eq!(p.sold(OPT), 130, "195 sold, 65 bought: {b}");
+    says("the row", &b, &["130 was sent", "65 more may be closed by"]);
+    assert!(!why(&b).contains(NOT_SHOWN), "{b}");
 }

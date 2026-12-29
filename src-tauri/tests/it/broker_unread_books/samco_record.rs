@@ -409,6 +409,39 @@ async fn every_close_at_samco_says_when_more_may_be_open() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// 150 held, 75 sold with the Sell key and bought again. The row is right again,
+/// as the page read it before the Sell. Both lists have the Sell and neither
+/// the Buy, or the list of today is behind the other one: Close sends the 75
+/// that are certain and says that the 75 of the Buy were not closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_at_samco_says_what_was_bought_again_and_not_closed() {
+    const SOLD: (&str, &str, u32) = ("261003000000201", "SELL", 75);
+    const BOUGHT: (&str, &str, u32) = ("261003000000202", "BUY", 75);
+    let not_shown = "75 more from your last order is not in the position book yet";
+    let mut wrong = Vec::new();
+    for lists in [(75, 75), (75, 150)] {
+        let app = holding(150, 150).await;
+        app.protects("BUY", 150, 95.0).await;
+        app.presses("SELL", 75, SOLD.0).await;
+        app.after(1, (150, 150), &[SOLD]).await;
+        app.clock.advance(chrono::Duration::seconds(1));
+        app.presses("BUY", 75, BOUGHT.0).await;
+        app.after(1, lists, &[SOLD, BOUGHT]).await;
+        let exit = json!({"status": "Success", "orderNumber": "261003000000203"});
+        app.fake.route(app.place, 200, &exit.to_string());
+        let (status, said) = app.closes_by("the row", 150).await;
+        let told = ["75 was sent", not_shown];
+        let told = status == "error" && told.iter().all(|part| said.contains(part));
+        let orders = [sent("SELL", 75), sent("BUY", 75), sent("SELL", 75)].concat();
+        if !told || app.orders() != orders {
+            let sent = app.orders();
+            wrong.push(format!("{lists:?}: {status}, {said}, sent {sent:?}"));
+        }
+        app.shutdown().await;
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The stop does the same, with nobody at the page: the trader is told once
 /// that more may be open and where to close it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

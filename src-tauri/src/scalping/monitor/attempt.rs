@@ -468,7 +468,9 @@ impl ExitAttempt {
 
     /// What orders of the page that `count` added to the position, or still
     /// may, that a position book at `net` does not show yet: signed, 0 when it
-    /// shows all of it, or when the position before them is not known.
+    /// shows all of it, or when the position before them is not known. The book
+    /// may show less because it has an exit already whose fill was not seen, so
+    /// what an exit that counts may still take is not missing from it.
     pub(super) fn unshown(
         &self,
         net: i64,
@@ -489,8 +491,12 @@ impl ExitAttempt {
             c if c.terminal() => c.filled,
             c => c.qty,
         });
-        let (added, missing) = (added.sum::<i64>(), (comes_to - net) * side);
-        missing.clamp(0, added) * side
+        let exits = self
+            .taking(side)
+            .filter(|c| c.by != SentBy::Entry && count(c));
+        let taken: i64 = exits.map(ExitChild::open_qty).sum();
+        let missing = (comes_to - net) * side - taken;
+        missing.clamp(0, added.sum()) * side
     }
 
     /// The page's orders may have opened a position that a book which shows
@@ -958,6 +964,19 @@ mod tests {
         let mut unknown = flat;
         unknown.net0_unknown = true;
         assert_eq!(unshown(&unknown, 0, 10), 0);
+    }
+
+    /// An exit that was not seen to fill may be in the book already: what it
+    /// takes is no part the book lacks. One that is not counted says nothing.
+    #[test]
+    fn an_exit_under_way_may_be_why_the_book_shows_less() {
+        use SentBy::{Close, Entry};
+        let sold = order(Close, -65, 0, Working);
+        let a = record(130, vec![sold, order(Entry, 65, 65, Filled)]);
+        let unshown = |net, counted| a.unshown(net, at(1), |_| counted);
+        assert_eq!(unshown(130, true), 0, "it has both, or neither");
+        assert_eq!(unshown(65, true), 65, "it has the exit and not the Buy");
+        assert_eq!(unshown(130, false), 65);
     }
 
     /// An order behind a refused cancel closes a position only when one was

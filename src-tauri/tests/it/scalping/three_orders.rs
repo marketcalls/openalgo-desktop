@@ -5,8 +5,8 @@
 //! there was, fill by fill, and at any of them a price, a Close or a read may
 //! come. However they fall: no stop and no Close sells more than is held and
 //! not already being sold, a Close that is a success leaves nothing of its row
-//! open, the stop is on the side that is held at the end, and it closes exactly
-//! that.
+//! open, which may be from before the position book moved on, the stop is on the
+//! side that is held at the end, and it closes exactly that.
 //!
 //! The same with trouble on top: answers that are lost, spells without an
 //! order book or without a position book, restarts, and stops saved by hand on
@@ -217,6 +217,9 @@ struct Broker {
     /// with the pass it is shown from.
     net: i64,
     shown: VecDeque<(u64, i64)>,
+    /// What the book showed before what it shows now: a page that has not read
+    /// it again since still does.
+    before: i64,
     /// How many passes that book is behind.
     behind: u64,
     passes: u64,
@@ -297,6 +300,7 @@ impl Broker {
             dice,
             net: held,
             shown: VecDeque::new(),
+            before: held,
             behind,
             passes: 0,
             looks: LOOKS,
@@ -405,12 +409,27 @@ impl Broker {
         self.m.mon.sync().await;
     }
 
-    /// The trader presses Close on the row as the position book shows it.
+    /// The row of a page that shows a position where the book is at `net`: the
+    /// one from before, when that was larger. Where nobody knows what was held
+    /// before the orders, nobody knows either what that row says of them.
+    fn row(&self, net: i64) -> i64 {
+        let record = self.m.mon.exit_attempt("live", OPT, "NFO", "MIS");
+        let is_known = record.is_none_or(|a| !a.net0_unknown);
+        let is_larger = self.before * net.signum() > net.abs();
+        if is_known && is_larger {
+            self.before
+        } else {
+            net
+        }
+    }
+
+    /// The trader presses Close on the row as the page shows it.
     async fn close(&mut self) {
-        let row = *self.m.gw.net.lock();
-        if row == 0 {
+        let net = *self.m.gw.net.lock();
+        if net == 0 {
             return;
         }
+        let row = self.row(net);
         let leg = self.m.mon.exit_leg("live", OPT, "NFO", "MIS");
         let ask = Ask {
             action: action(row < 0).into(),
@@ -420,7 +439,8 @@ impl Broker {
         let is_whole = closed.as_ref().is_ok_and(is_whole);
         let sent = closed.map_or(0, |s| s.quantity());
         let how = if is_whole { ", closed" } else { "" };
-        self.story.push(format!("Close on {row}: {sent}{how}"));
+        self.story
+            .push(format!("Close on {row}, book {net}: {sent}{how}"));
         self.take_exits();
         if is_whole {
             self.check_closed(row);
@@ -429,7 +449,8 @@ impl Broker {
 
     /// The trader was told that a position of `row` is closed: once the orders
     /// at the broker have filled, no more of it is left than the row was short
-    /// of what is held. That an order has ended with less counts from when
+    /// of what is held, or than an order without an answer added, which the
+    /// trader knows of. That an order has ended with less counts from when
     /// OpenAlgo has seen it.
     fn check_closed(&mut self, row: i64) {
         let held = (self.net * row.signum()).max(0);
@@ -442,7 +463,11 @@ impl Broker {
         let closing = self.orders.iter().filter(|o| o.buys == (row < 0));
         let closing = closing.filter(|o| o.status == "open" || unseen(o));
         let left = held - closing.map(|o| o.quantity - o.filled).sum::<i64>();
-        if left > (held - row.abs()).max(0) {
+        let orders = record.iter().flat_map(|a| &a.children);
+        let unanswered = orders.filter(|c| c.state == ChildState::Unconfirmed);
+        let adds = unanswered.filter(|c| c.action == action(row > 0));
+        let known_of = adds.map(|c| c.qty).sum::<i64>();
+        if left > (held - row.abs()).max(known_of) {
             self.wrong
                 .push(format!("said to be closed on {row}, and {left} stay open"));
         }
@@ -600,7 +625,7 @@ impl Broker {
             .is_some_and(|(due, _)| *due <= self.passes)
         {
             let (_, net) = self.shown.pop_front().unwrap();
-            *self.m.gw.net.lock() = net;
+            self.before = std::mem::replace(&mut *self.m.gw.net.lock(), net);
             self.story.push(format!("the book shows {net}"));
             let what = self.dice.of(6);
             if self.looks == 0 || what > 3 {

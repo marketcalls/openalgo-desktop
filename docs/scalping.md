@@ -618,7 +618,10 @@ mode does not hold up the Close of the same contract in the other.
   say so, and how much was not closed, instead of reporting that all is closed.
   Press again in a few seconds. If the book did not answer in time before the
   entry and shows no position after it, they say that it may not show your last
-  order yet: press again in half a minute.
+  order yet: press again in half a minute. **Close** goes by its row: it says this
+  of what the row shows and the position book does not. If the row does not show
+  the entry yet either, Close is done with what the row shows, and the rest
+  appears in the row once the position book has it.
 - **Cancel All Orders** (F7) cancels every open order, not only the
   scalping list's, as the API's cancel-all does.
 
@@ -748,7 +751,7 @@ analyzer mode, those at your broker in Live mode.
 | Positions after a mode change | Those read up to a minute ago, with Close | Read again before one can be closed from its row |
 | When the positions are read | After an order | Also every 20 seconds, so that an order does not wait for the broker |
 | An accepted exit while the order book cannot be read | Not followed | Holds the position until the position book has settled it for 30 seconds or, with orders on both sides, the trade book shows its fill; the row says On hold, and you are told |
-| F6 or Close when an order has just filled that the position book does not show yet | Closes what the book shows, and reports success | The same is closed, and the message says what was not |
+| F6 or Close when an order has just filled that the position book does not show yet | F6 closes what the book shows, Close what its row shows; both report success | Only what the book shows is closed, and the message says what was not; Close says it of what its row shows |
 | A stop saved for a side your last order has just left | Saved | Refused, with what you hold now |
 | Positions that could not be read | Shown as none, until something else reads them again | Said to be not read, and asked for again every 5 seconds |
 | The day's trades while they are not read | Counted as none, so the MTM leaves out what is booked | Not known: `--`, and Close stays |
