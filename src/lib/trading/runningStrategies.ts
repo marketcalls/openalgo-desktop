@@ -107,6 +107,12 @@ function unsettledInWords(held: RunningHolding, what: string): string {
   return strategyInWords(held.name, held.stage as Unsettled, what)
 }
 
+/** What is closed, by the product it is held under: NRML where the broker has no MIS. */
+function asHeld(closing: NonNullable<Closing>, { nrml_only = [] }: RunningPositions) {
+  const isCarried = closing.product === 'MIS' && nrml_only.includes(closing.exchange)
+  return isCarried ? { ...closing, product: 'NRML' } : closing
+}
+
 /**
  * What the question before a close says of the running strategies, a paragraph each. Empty when
  * none of them holds what is closed, and only then.
@@ -122,7 +128,7 @@ export function runningInWords(
       `OpenAlgo could not read whether a running strategy holds ${what}. If one does, its stop-loss, target or square-off can send the same quantity again, ${AGAIN} Check the Strategies page and the Strategies panel in Charts first.`,
     ]
   }
-  const key = closing && contractKey(closing, mode)
+  const key = closing && contractKey(asHeld(closing, running), mode)
   const held = running.held.filter((each) => key === null || contractKey(each, mode) === key)
   const holders = held.filter(({ stage }) => stage === 'holds')
   const isKind = (kind: RunningStrategy['kind']) => holders.filter((each) => each.kind === kind)

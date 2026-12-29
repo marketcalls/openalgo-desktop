@@ -102,6 +102,8 @@ export interface RunningPositions {
   held: RunningHolding[]
   /** Those whose positions could not be read. */
   unread: RunningStrategy[]
+  /** The exchanges on which the broker has no MIS: a close of it there is one of the NRML position. */
+  nrml_only?: string[]
 }
 
 export interface Order {

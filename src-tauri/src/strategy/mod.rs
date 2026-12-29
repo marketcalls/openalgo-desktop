@@ -163,11 +163,9 @@ pub struct StrategyModule {
 impl StrategyModule {
     pub fn new(deps: Deps) -> Arc<Self> {
         let store = Store::new(deps.db.clone(), deps.clock.clone());
-        let book = Arc::new(book::StrategyBook::new(
-            deps.db,
-            deps.clock.clone(),
-            (deps.session_hour, deps.session_minute),
-        ));
+        let session = (deps.session_hour, deps.session_minute);
+        let book = book::StrategyBook::new(deps.db, deps.clock.clone(), session)
+            .with_gateway(deps.gateway.clone());
         let cut_off_starts = store.claims_without_a_run().unwrap_or_else(|e| {
             tracing::warn!("Could not look for starts that were cut off: {}", e);
             Vec::new()
@@ -185,11 +183,11 @@ impl StrategyModule {
             feed: tick_feed::TickFeed::new(deps.prices),
             tick_contexts: tick_context::TickContexts::default(),
             scheduler: scheduler::Scheduler::new(),
-            book,
+            book: Arc::new(book),
             histories: crate::services::report_flight::KeyedFlight::new(
                 "a strategy's order history",
             ),
-            session: (deps.session_hour, deps.session_minute),
+            session,
             unactionable: Mutex::new(HashSet::new()),
             unwatched: Mutex::new(HashSet::new()),
             day_run_locks: Mutex::new(HashMap::new()),
