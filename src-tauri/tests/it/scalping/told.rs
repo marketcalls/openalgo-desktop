@@ -341,6 +341,8 @@ async fn two_zero_rows_far_apart_do_not_take_the_stop() {
     assert_eq!(m.sent(), [-65]);
 }
 
+const NO_EXIT: &str = "no exit is sent for this position until an earlier order is settled";
+
 /// A:X4. Two orders could be the unanswered exit, one of them still open: a
 /// stop saved for the next position says at once that it will not fire, and
 /// the order is listed for the trader.
@@ -360,7 +362,7 @@ async fn a_stop_behind_an_unclear_exit_says_that_it_does_not_fire() {
     m.save_stop().await;
     let told = m.told();
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].contains("does not") && told[1].contains(OPT));
+    assert!(told[1].contains(OPT) && told[1].contains(NO_EXIT), "{told:?}");
     m.price_after(3600, 93.0).await;
     m.price_after(4, 93.0).await;
     assert_eq!(m.sent(), [-65], "never a second one");
@@ -385,7 +387,7 @@ async fn a_sandbox_stop_behind_an_unclear_exit_says_so_too() {
     save().await;
     let told = m.told();
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].contains("does not"), "{told:?}");
+    assert!(told[1].contains(NO_EXIT), "{told:?}");
 }
 
 /// A:X4. Every order that could be the unanswered exit has filled: which of
