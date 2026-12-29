@@ -133,6 +133,15 @@ impl Page {
         self.price(ltp).await;
     }
 
+    /// The same while a Close is held at the broker, whose end `price` would
+    /// wait for: the stop has half a second to send something beside it.
+    pub(super) async fn price_beside_a_close(&self, ltp: f64) {
+        let sent = self.sold(OPT);
+        let mon = &self.h.ctx.scalping.monitor;
+        mon.process_tick(OPT, "NFO", ltp).await;
+        within(Duration::from_millis(500), || self.sold(OPT) != sent).await;
+    }
+
     /// The broker's answers to the next orders: an id, or its refusal.
     pub(super) fn answers(&self, script: &[Result<&str, &str>]) {
         let owned = |r: &Result<&str, &str>| r.map(str::to_string).map_err(str::to_string);
@@ -217,7 +226,7 @@ async fn a_stop_hit_while_a_close_is_at_the_broker_sells_nothing_more() {
     let gate = p.hold_orders();
     let hit = async {
         p.first_order_waits(&gate).await;
-        p.price(94.0).await;
+        p.price_beside_a_close(94.0).await;
         gate.release.notify_one();
     };
     let ((s, b), ()) = tokio::join!(p.close(OPT, 65), hit);
@@ -275,7 +284,7 @@ async fn a_stop_hit_between_a_closes_two_orders_sells_each_lot_once() {
         gate.release.notify_one();
         p.first_order_waits(&gate).await;
         p.holds(&[(OPT, f)]);
-        p.price(94.0).await;
+        p.price_beside_a_close(94.0).await;
         gate.release.notify_one();
     };
     let ((s, b), ()) = tokio::join!(p.close(OPT, 2 * f), hit);

@@ -90,7 +90,7 @@ async fn a_stop_that_fires_during_any_close_sells_nothing_more() {
         let gate = p.hold_orders();
         let hit = async {
             p.first_order_waits(&gate).await;
-            p.price(94.0).await;
+            p.price_beside_a_close(94.0).await;
             gate.release.notify_one();
         };
         let ((s, b), ()) = tokio::join!(way.press(&p, "live"), hit);
