@@ -931,6 +931,19 @@ mod tests {
         assert_eq!(unshown(&unknown, 0, 10), 0);
     }
 
+    /// An exit that was not seen to fill may be in the book already: what it
+    /// takes is no part the book lacks. One that is not counted says nothing.
+    #[test]
+    fn an_exit_under_way_may_be_why_the_book_shows_less() {
+        use SentBy::{Close, Entry};
+        let sold = order(Close, -65, 0, Working);
+        let a = record(130, vec![sold, order(Entry, 65, 65, Filled)]);
+        let unshown = |net, counted| a.unshown(net, at(1), |_| counted);
+        assert_eq!(unshown(130, true), 0, "it has both, or neither");
+        assert_eq!(unshown(65, true), 65, "it has the exit and not the Buy");
+        assert_eq!(unshown(130, false), 65);
+    }
+
     /// An order behind a refused cancel closes a position only when one was
     /// left. From flat it opens one, and no position shown is no proof of its
     /// end.
