@@ -364,11 +364,13 @@ async fn an_order_waits_while_the_book_shows_the_side_before_the_last_two_orders
         m.price_after(1, better(side, -6.0)).await;
         m.orders("E2", -side * 65, NOTHING).await;
         let both = [first, filled("E2", -side * 65)];
-        m.passes_and_syncs(2, &both).await;
+        // One pass: the price is still a fresh one.
+        m.passes_and_syncs(5, &both).await;
         assert_eq!(m.stop_there(), row(side, ONLY_SL), "side {side}: its exit");
         let answer = m.begins(side * 65, NOTHING).await.err();
-        let answer = answer.map(|no| (no.status, no.why.contains("has just filled")));
-        assert_eq!(answer, Some((409, true)), "side {side}");
+        let (status, why) = answer.map(|no| (no.status, no.why)).unwrap_or_default();
+        let waits = status == 409 && why.contains("has just filled");
+        assert!(waits, "side {side}: {status} {why}");
         *m.gw.net.lock() = 0;
         m.passes_and_syncs(45, &both).await;
         m.orders("E3", side * 65, NOTHING).await;
