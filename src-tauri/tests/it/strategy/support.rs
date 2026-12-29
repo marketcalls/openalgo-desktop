@@ -152,6 +152,8 @@ pub struct FakeGateway {
     pub place_gate: Mutex<Option<Arc<Gate>>>,
     /// The rows of the position book, whichever mode is read.
     pub position_rows: Mutex<Vec<Value>>,
+    /// What the gateway puts beside them for the app's own checks.
+    pub position_notes: Mutex<Vec<(&'static str, Value)>>,
     /// The Live session reported, when a test switches it: `None` is
     /// Zerodha with no account and no sign-in time.
     pub live: Mutex<Option<FakeSession>>,
@@ -310,7 +312,12 @@ impl OrderGateway for FakeGateway {
     async fn book(&self, _mode: RunMode, book: Book) -> Result<Value, Value> {
         Ok(match book {
             Book::Positions => {
-                json!({"status": "success", "data": *self.position_rows.lock(), "total_pnl": 0})
+                let rows = self.position_rows.lock().clone();
+                let mut body = json!({"status": "success", "data": rows, "total_pnl": 0});
+                for (key, note) in self.position_notes.lock().iter() {
+                    body[*key] = note.clone();
+                }
+                body
             }
             _ => json!({"status": "success", "data": []}),
         })

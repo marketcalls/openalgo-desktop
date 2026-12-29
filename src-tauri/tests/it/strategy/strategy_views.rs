@@ -154,3 +154,19 @@ async fn a_carried_position_is_the_strategys_under_the_brokers_word() {
     assert_eq!(rows[0]["run_id"], json!(live));
     assert_eq!(book["total_pnl"], json!(40.0), "{book}");
 }
+
+/// What the app's own checks read beside the position book, the exchanges of
+/// unknown contracts and of positions that were not returned, is not part of
+/// the strategy's positions.
+#[tokio::test]
+async fn a_strategys_positions_do_not_carry_the_checks_own_notes() {
+    let t = t();
+    let sid = t.default_strategy();
+    open_run(&t, sid, "live");
+    *t.gw.position_notes.lock() = vec![("unlisted", json!(["NFO"])), ("unread", json!(["MCX"]))];
+    let book = t.m.strategy_positions(sid, None).await.unwrap();
+    assert_eq!(book["status"], "success", "{book}");
+    for key in ["unlisted", "unread"] {
+        assert!(book.get(key).is_none(), "{key}: {book}");
+    }
+}
