@@ -1,13 +1,15 @@
 name: Lane test
 
-# A quick Linux-only check of one branch, for parallel lanes that would
+# A quick check of one branch on one machine, for parallel lanes that would
 # otherwise wait for the one shared build slot on the maintainer's Mac.
 # It is not a release gate: ci-ok (ci.yml) still runs the full matrix.
 #
 #   gh workflow run lane-test.yml --ref pr/<lane> -f filter='flow::' -f clippy=true
 #
 # `filter` is a nextest filter expression; the default runs every test
-# whose name starts with flow::.
+# whose name starts with flow::. `machine` is Linux unless a test fails on
+# Windows only: Windows builds for about 25 minutes when it finds no cache.
+# `count` runs each test that often, for one that fails now and then.
 
 on:
   workflow_dispatch:
@@ -21,12 +23,25 @@ on:
         type: boolean
         required: false
         default: true
+      machine:
+        description: the runner to build and test on
+        type: choice
+        required: false
+        default: ubuntu-22.04
+        options:
+          - ubuntu-22.04
+          - windows-latest
+      count:
+        description: how often each test runs
+        type: number
+        required: false
+        default: 1
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.machine }}
   cancel-in-progress: true
 
 defaults:
@@ -43,16 +58,19 @@ env:
 
 jobs:
   lane-test:
-    name: lane-test (ubuntu, ${{ inputs.filter }})
-    runs-on: ubuntu-22.04
+    name: lane-test (${{ inputs.machine }}, ${{ inputs.filter }})
+    runs-on: ${{ inputs.machine }}
     timeout-minutes: 90
     env:
-      RUSTFLAGS: -D warnings
+      # RUSTFLAGS replaces .cargo/config.toml's rustflags, so Windows repeats
+      # its static C runtime, as ci.yml's rust-test does.
+      RUSTFLAGS: ${{ inputs.machine == 'windows-latest' && '-D warnings -C target-feature=+crt-static' || '-D warnings' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/linux-tauri-deps
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-tauri-deps
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.99.1
@@ -64,7 +82,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
-          shared-key: rust-test-ubuntu-22.04
+          shared-key: rust-test-${{ inputs.machine }}
           cache-on-failure: true
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
@@ -77,4 +95,9 @@ jobs:
         working-directory: src-tauri
         env:
           FILTER: ${{ inputs.filter }}
-        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci --no-tests=fail -E "$FILTER"
+          COUNT: ${{ inputs.count }}
+        # Every test with its time: a filtered run is short enough to read.
+        run: |
+          often=()
+          if [ "$COUNT" -gt 1 ]; then often=(--stress-count "$COUNT"); fi
+          cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci --no-tests=fail --status-level pass "${often[@]}" -E "$FILTER"
