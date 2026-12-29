@@ -14,7 +14,7 @@ use super::telling::{more_may_be_open, named, order_words, sentence, taker, Aler
 use super::{
     child_key, chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState,
     Due, ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
-    POSITION_REREADS, POSITION_REREAD_MS,
+    BOOK_LAG_GRACE_MS, POSITION_REREADS, POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{
@@ -318,6 +318,26 @@ impl RiskMonitor {
         Ok(Positions { body, at, moves })
     }
 
+    /// What a Close All says of a leg whose position the book, read at
+    /// `read_at`, shows as closed or not at all: an order of the page may have
+    /// opened one that the book does not have yet. It has filled, was sent a
+    /// moment ago or has no answer. One that has been at the broker for longer
+    /// is an order, and no position.
+    pub fn may_be_unseen(&self, leg: &ExitLeg, read_at: DateTime<Utc>) -> Option<String> {
+        let known = self.record_of(leg).ok().flatten()?;
+        let counts = |c: &ExitChild| {
+            let sent = (read_at - c.placed_at).num_milliseconds();
+            sent < BOOK_LAG_GRACE_MS || c.state == ChildState::Unconfirmed
+        };
+        let unshown = known.unshown(0, read_at, counts);
+        if unshown != 0 {
+            return Some(not_shown_yet(leg, unshown, known.ended()));
+        }
+        let mut entries = known.children.iter().filter(|c| c.by == SentBy::Entry);
+        let may_be = known.may_have_opened(read_at) && entries.any(|c| c.filled > 0 || counts(c));
+        may_be.then(|| opened_maybe(leg))
+    }
+
     /// `mode`'s trade book, read in good time or not at all.
     pub(super) async fn trades(&self, mode: RunMode) -> Result<Corroboration, String> {
         let read = in_good_time(async {
@@ -610,10 +630,7 @@ pub(super) fn held(
             refused(409, not_shown_yet(leg, unshown(), filled))
         }
         LegPosition::Net(_) if known.is_some_and(|a| a.may_have_opened(read_at)) => {
-            refused(409, format!(
-                "The position book shows no position in {}, but it may not show your last order yet. Nothing was sent. Press Close again in half a minute.",
-                leg.symbol
-            ))
+            refused(409, opened_maybe(leg))
         }
         LegPosition::Net(_) | LegPosition::AtLeast(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
@@ -635,6 +652,15 @@ pub(super) fn held(
 pub(super) fn unreadable_orders(leg: &ExitLeg) -> String {
     format!(
         "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop or its target and set it again.",
+        leg.symbol
+    )
+}
+
+/// What a Close is told when the position book shows nothing, what was held
+/// before is not known, and an order of the page may have opened a position.
+fn opened_maybe(leg: &ExitLeg) -> String {
+    format!(
+        "The position book shows no position in {}, but it may not show your last order yet. Nothing was sent. Press Close again in half a minute.",
         leg.symbol
     )
 }

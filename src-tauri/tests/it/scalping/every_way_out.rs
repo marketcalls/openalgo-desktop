@@ -222,7 +222,7 @@ async fn close_all_sends_nothing_for_a_position_it_cannot_read_again() {
         assert_eq!(p.sold(PUT), 0, "{b}");
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
         let message = b["message"].as_str().unwrap();
-        for part in [PUT, "could not be read", "are still open"] {
+        for part in [PUT, "could not be read", "may still be open"] {
             assert!(message.contains(part), "{part}: {b}");
         }
         p.h.shutdown().await;
@@ -250,6 +250,20 @@ async fn close_all_names_a_buy_that_the_position_book_does_not_show() {
             p.h.shutdown().await;
         }
     }
+}
+
+/// A Buy of the scalping page that has been at the broker for a minute is an
+/// order, and no position: Close All closes the others and is done.
+#[tokio::test]
+async fn close_all_does_not_take_a_resting_order_for_a_position() {
+    let p = Page::open().await;
+    p.holds(&[(PUT, 65)]);
+    let (s, b) = p.sends("BUY", 65, Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    p.pass(60, &[("MOCK-1", "BUY", 65, "open")]).await;
+    let (s, b) = Way::All.press(&p, "live").await;
+    assert_eq!((s, p.sold(PUT)), (StatusCode::OK, 65), "{b}");
+    assert_eq!(b["message"], "All Open Positions Squared Off");
 }
 
 /// The broker did not return some exchanges: Close All closes the rest, names
