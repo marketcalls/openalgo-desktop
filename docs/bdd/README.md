@@ -53,7 +53,7 @@ examples), 9 without an automated test.
 | [orders.feature](orders.feature) | Placing, changing and cancelling orders | 28 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
-| [scalping.feature](scalping.feature) | The scalping terminal | 97 | 7 | 0 |
+| [scalping.feature](scalping.feature) | The scalping terminal | 101 | 7 | 0 |
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
 | [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 66 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |
