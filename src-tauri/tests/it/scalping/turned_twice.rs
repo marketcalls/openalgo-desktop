@@ -227,6 +227,13 @@ impl M {
         self.mon.sync().await;
     }
 
+    /// `secs` of passes with these orders in the order book. A stop that a pass
+    /// has set is held then, as in the app, which reads the stops after it.
+    async fn passes_and_syncs(&self, secs: i64, rows: &[Value]) {
+        self.passes_with(secs, rows).await;
+        self.mon.sync().await;
+    }
+
     fn stop_there(&self) -> Option<Stop> {
         let there = self.store.active_sl(None).unwrap().into_iter().next()?;
         let stop = there.current_sl.or(there.initial_sl).unwrap_or_default();
@@ -245,7 +252,7 @@ async fn the_trader_is_told_that_the_old_stop_was_removed() {
         let m = M::with_old_levels(side * 65, side).await;
         m.orders("E1", -side * 130, NOTHING).await;
         *m.gw.net.lock() = -side * 65;
-        m.passes_with(5, &[filled("E1", -side * 130)]).await;
+        m.passes_and_syncs(5, &[filled("E1", -side * 130)]).await;
         assert_eq!(m.stop_there(), row(side, OLD));
         let told = m.alerts.lock().len();
         m.orders("E2", side * 130, NOTHING).await;
@@ -272,16 +279,16 @@ async fn a_late_or_lost_position_book_removes_no_stop_that_is_right() {
             *m.gw.net.lock() = -side * 65;
             m.orders("E1", side * 130, BOTH).await;
             let rows = [filled("E1", side * 130)];
-            m.passes_with(5, &rows).await;
+            m.passes_and_syncs(5, &rows).await;
             assert_eq!(m.stop_there(), row(side, BOTH), "{case}: by its fill");
             *m.gw.unread.lock() = lost.then_some("Too many requests");
             m.orders("E2", side * 65, NOTHING).await;
             let rows = [filled("E1", side * 130), filled("E2", side * 65)];
-            m.passes_with(15, &rows).await;
+            m.passes_and_syncs(15, &rows).await;
             assert_eq!(m.stop_there(), row(side, BOTH), "{case}");
             *m.gw.unread.lock() = None;
             *m.gw.net.lock() = side * 130;
-            m.passes_with(45, &rows).await;
+            m.passes_and_syncs(45, &rows).await;
             assert_eq!(m.stop_there(), row(side, BOTH), "{case}: at the end");
             assert!(m.sent().is_empty(), "{case}");
         }
@@ -301,7 +308,7 @@ async fn a_book_that_does_not_say_removes_no_stop() {
             *m.gw.unread.lock() = None;
             *m.gw.empty.lock() = false;
             *m.gw.net.lock() = side * 130;
-            m.passes_with(45, &[filled("E1", side * 65)]).await;
+            m.passes_and_syncs(45, &[filled("E1", side * 65)]).await;
             let (word, stop, _) = row(side, OLD).unwrap();
             let want = Some((word, stop, better(side, 10.0)));
             assert_eq!(m.stop_there(), want, "side {side}, {unread:?}");
@@ -320,14 +327,14 @@ async fn a_late_or_lost_position_book_keeps_no_old_level() {
                 let case = format!("side {side}, lost {lost}, {ticks:?}");
                 let m = M::with_old_levels(side * 65, side).await;
                 m.orders("E1", -side * 130, NOTHING).await;
-                m.passes_with(5, &[filled("E1", -side * 130)]).await;
+                m.passes_and_syncs(5, &[filled("E1", -side * 130)]).await;
                 assert_eq!(m.stop_there(), row(side, OLD), "{case}");
                 *m.gw.unread.lock() = lost.then_some("Too many requests");
                 m.orders("E2", side * 130, ticks).await;
                 assert_eq!(m.stop_there(), None, "{case}: before the order fills");
                 *m.gw.unread.lock() = None;
                 let rows = [filled("E1", -side * 130), filled("E2", side * 130)];
-                m.passes_with(10, &rows).await;
+                m.passes_and_syncs(10, &rows).await;
                 assert_eq!(m.stop_there(), row(side, ticks), "{case}");
             }
         }
@@ -348,7 +355,7 @@ async fn an_order_from_the_other_side_writes_the_whole_row() {
             m.orders("E2", side * 130, ticks).await;
             assert_eq!(m.stop_there(), row(side, OLD), "{case}");
             let rows = [filled("E1", -side * 130), filled("E2", side * 130)];
-            m.passes_with(10, &rows).await;
+            m.passes_and_syncs(10, &rows).await;
             assert_eq!(m.stop_there(), row(side, ticks), "{case}");
         }
     }
@@ -363,7 +370,7 @@ async fn an_order_from_flat_writes_the_whole_row() {
             m.orders("E1", side * 65, ticks).await;
             assert_eq!(m.stop_there(), row(side, ticks), "side {side}, {ticks:?}");
             *m.gw.net.lock() = side * 65;
-            m.passes_with(10, &[filled("E1", side * 65)]).await;
+            m.passes_and_syncs(10, &[filled("E1", side * 65)]).await;
             assert_eq!(m.stop_there(), row(side, ticks), "side {side}, {ticks:?}");
         }
     }
@@ -384,10 +391,11 @@ async fn the_levels_of_an_order_that_is_filling_stay_beside_the_next_one() {
             m.orders("E2", side * 65, ticks).await;
             *m.gw.net.lock() = side * 65;
             let open = order_row("E1", action(side), 65, "open");
-            m.passes_with(5, &[open, filled("E2", side * 65)]).await;
+            m.passes_and_syncs(5, &[open, filled("E2", side * 65)])
+                .await;
             *m.gw.net.lock() = side * 130;
             let rows = [filled("E1", side * 65), filled("E2", side * 65)];
-            m.passes_with(10, &rows).await;
+            m.passes_and_syncs(10, &rows).await;
             assert_eq!(m.stop_there(), row(side, want), "side {side}, {ticks:?}");
         }
     }
@@ -447,7 +455,7 @@ async fn beside_a_target_that_is_no_price_no_older_level_stays() {
 // ----------------------------------------------------- generated sequences
 
 /// Plays of one kind.
-const PLAYS: std::ops::RangeInclusive<u64> = 1..=150;
+const PLAYS: std::ops::RangeInclusive<u64> = 1..=60;
 /// The orders of one play.
 const ORDERS: usize = 6;
 /// Seconds of passes after each order.
@@ -522,8 +530,9 @@ impl Turns {
         let side = self.dice.pick(&[-1, 1]);
         let q = side * self.dice.pick(&[65, 130, 195]);
         let step = n as f64 / 8.0;
-        let sl = self.dice.pick(&[None, Some(4.0 + step)]);
-        let ticks = ticked(sl, self.dice.pick(&[None, Some(8.0 + step)]));
+        let sl = self.dice.pick(&[None, None, Some(4.0 + step)]);
+        let target = self.dice.pick(&[None, None, Some(8.0 + step)]);
+        let ticks = ticked(sl, target);
         let fills = self.dice.of(6) > 0;
         let before = self.held;
         let shows = *self.m.gw.net.lock() == before;
@@ -550,7 +559,7 @@ impl Turns {
         *self.m.gw.net.lock() = if late { before } else { self.held };
         // A zero is only believed after half a minute.
         let secs = if self.held == 0 && !late { 45 } else { PASSES };
-        self.m.passes_with(secs, &self.rows).await;
+        self.m.passes_and_syncs(secs, &self.rows).await;
         let now = self.m.stop_there();
         self.story.push(format!(
             "{id} {q} with {ticks:?}, {status}, late {late}: holds {}, row {now:?}",

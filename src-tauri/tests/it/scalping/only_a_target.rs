@@ -352,10 +352,12 @@ async fn a_target_alone_is_taken_whatever_the_row_was() {
             scalping.monitor.sync().await;
             let none = if held > 0 { 0.0 } else { NO_STOP_ABOVE };
             let side = closing(-held);
+            // The page sends the largest number as a whole one.
+            let sent = none as i64;
             let body = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
-                "side": side, "entry_price": 100, "quantity": 65, "initial_sl": none,
+                "side": side, "entry_price": 100, "quantity": 65, "initial_sl": sent,
                 "trailing_enabled": false, "trailing_step": 0, "highest_price": 100,
-                "lowest_price": 100, "current_sl": none, "target": better(held, 10.0),
+                "lowest_price": 100, "current_sl": sent, "target": better(held, 10.0),
                 "is_active": true});
             let (s, b) = p.post("/scalping/api/sl", body).await;
             assert_eq!(s, StatusCode::OK, "{case}: {b}");

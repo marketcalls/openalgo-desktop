@@ -225,6 +225,8 @@ async fn a_level_is_said_with_the_decimals_of_its_row() {
     for ((symbol, exchange), price, sl, says) in [
         ((OPT, "NFO"), 7.95, percent(10.0), ["7.95", "8.75"]),
         ((OPT, "NFO"), 8.15, percent(20.0), ["8.15", "9.78"]),
+        // Exactly a half, which the row rounds up.
+        ((OPT, "NFO"), 7.5, points(0.625), ["7.50", "8.13"]),
         (future, 83.0525, points(0.25), ["83.0525", "83.3025"]),
         (future, 83.1, points(0.2), ["83.1000", "83.3000"]),
     ] {
