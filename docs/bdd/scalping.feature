@@ -997,6 +997,7 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/no_such_price.rs "the_stop_beside_such_a_target_is_set_and_the_target_is_told"
   # Test: src-tauri/tests/it/scalping/no_such_price.rs "such_a_target_leaves_the_one_that_is_there"
   # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_stop_that_is_no_price_is_told_with_its_target"
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_level_is_said_with_the_decimals_of_its_row"
   # Test: src-tauri/src/scalping/monitor/predefined.rs "a_level_that_is_no_price_is_said_and_never_none"
   @FR-SCL-63
   Scenario: A predefined target that is no price is told, and not saved
@@ -1004,7 +1005,7 @@ Feature: The scalping terminal
     When the trader sells 65 at 8
     Then nothing is saved, and the trader is told that the target is not set, and why
     When a predefined stop-loss of 5 points is ticked beside it
-    Then the stop-loss is set at 13, and the trader is told that only the target is not set
+    Then the stop-loss is set at 13.00, and the trader is told that only the target is not set
     And a target that was on the position already stays as it is
 
   # Source: src-tauri/src/scalping/monitor/predefined.rs
@@ -1016,6 +1017,64 @@ Feature: The scalping terminal
     Then the stop-loss is the new one, and the target stays
     When an order turns the position round instead
     Then the target of the other side is not taken over
+
+  # Source: src-tauri/src/scalping/monitor/predefined.rs
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "an_order_from_flat_writes_the_whole_row"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "an_order_from_the_other_side_writes_the_whole_row"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "beside_a_target_that_is_no_price_no_older_level_stays"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "the_levels_of_an_order_that_is_filling_stay_beside_the_next_one"
+  @FR-SCL-63
+  Scenario: An order that opens a position leaves nothing of what was set before
+    Given nothing is held, and a stop-loss from an earlier position is still set
+    When the trader sells 65 with only a predefined target
+    Then only that target is set
+    When the trader sells 65 more with only a predefined stop-loss
+    Then the new stop-loss stands beside that target
+
+  # Source: src-tauri/src/scalping/monitor/leftover.rs
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "no_level_from_before_two_turns_is_on_the_new_position"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "an_old_level_the_price_is_beyond_goes_before_the_second_turn"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "the_trader_is_told_that_the_old_stop_was_removed"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "an_old_stop_that_cannot_be_removed_holds_no_way_out_back"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "turned_again_and_again_the_row_is_what_the_last_orders_brought"
+  @FR-SCL-64
+  Scenario Outline: A position that turned twice has no stop of the first one
+    Given a short position of 65 with a stop-loss at 112 and a target at 86
+    And the trader bought 130 with nothing ticked, so that 65 are long
+    When the trader sells 130 with <ticked>
+    Then the old stop-loss and the old target are removed before the order goes out, and the trader is told
+    And the new short position has <set>
+
+    Examples:
+      | ticked                      | set                  |
+      | only a predefined stop-loss | that stop-loss alone |
+      | only a predefined target    | that target alone    |
+      | nothing                     | neither              |
+
+  # Source: src-tauri/src/scalping/monitor/leftover.rs
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "a_late_or_lost_position_book_removes_no_stop_that_is_right"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "a_book_that_does_not_say_removes_no_stop"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "a_late_or_lost_position_book_keeps_no_old_level"
+  # Test: src-tauri/tests/it/scalping/turned_twice.rs "turned_beside_a_late_position_book_no_older_level_comes_back"
+  @FR-SCL-64
+  Scenario: A late position book takes no stop away that is right
+    Given the trader turned 65 long into 65 short with a predefined stop-loss, which is set
+    And the position book still shows 65 long
+    When the trader sells 65 more
+    Then the stop-loss stays
+
+  # Source: src/components/scalping/SetSLDialog.tsx
+  # Test: src/components/scalping/SetSLDialog.test.tsx "is saved for the side that is held: %s"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "is refused once the price has passed it, on %s"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "says before Save that it takes the stop-loss away"
+  # Test: src-tauri/tests/it/scalping/only_a_target.rs "a_target_alone_is_taken_whatever_the_row_was"
+  @FR-SCL-65
+  Scenario: A target alone is set on a position with nothing set
+    Given a long position of 65 at 100 with neither a stop-loss nor a target
+    When the trader enters a target of 110, leaves the stop-loss empty and saves
+    Then the target is set, and nothing is sold until the price reaches it
+    When the row is one for a short position instead
+    Then the target is set for the long position, and nothing of the old row stays
 
   # Source: src-tauri/src/scalping/monitor/guard.rs
   # Source: src/components/scalping/StopNote.tsx
@@ -1095,16 +1154,16 @@ Feature: The scalping terminal
   # Source: src-tauri/src/services/broker_switch.rs
   # Test: src-tauri/src/server/tests/broker_config.rs "switch_row1_running_live_automation_refuses_the_switch_and_names_it"
   @FR-SCL-37
-  Scenario: The broker cannot be switched away from protected positions
-    Given 1 Live position is under scalping protection
+  Scenario: The broker cannot be switched away from positions with a stop or target
+    Given 1 Live position has a scalping stop or target
     When the trader switches to another broker
-    Then the switch is refused and the message names the protected position
+    Then the switch is refused, and the message says that 1 position has a scalping stop or target
     And the connected broker stays connected
 
   # Source: src-tauri/src/services/update/warning.rs
   # Test: src-tauri/src/services/update/warning.rs "a_live_warning_names_every_item_in_a_traders_words"
   @FR-SCL-38
-  Scenario: Closing OpenAlgo warns about protected positions
-    Given 1 Live position is under scalping protection
+  Scenario: Closing OpenAlgo warns about positions with a stop or target
+    Given 1 Live position has a scalping stop or target
     When the trader is about to close OpenAlgo
-    Then a warning says stops and targets are not checked until it opens again
+    Then a warning says that they are not checked until it opens again

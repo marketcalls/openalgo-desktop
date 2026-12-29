@@ -51,7 +51,9 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-14** A predefined stop and target, in points or percent, go to OpenAlgo with the order, measured from a live price less than 5 seconds old or else from a quote read at that moment, and OpenAlgo sets them, also with the page closed and after a restart. (`src-tauri/src/scalping/monitor/predefined.rs`)
 - **FR-SCL-15** When neither price can be had, the entry stands, the trader is told that its stop is not set, and it is set as soon as there is a price. (`src-tauri/src/scalping/monitor/predefined.rs`)
 - **FR-SCL-44** A predefined stop is set only for a side that is proven to be held: at once from a flat position, else when the order book or the position book shows it; an order that only takes from a position sets nothing and removes nothing, and without proof after 10 seconds the trader is told once. (`src-tauri/src/scalping/monitor/predefined.rs`)
-- **FR-SCL-63** A predefined level that is no price above 0 is not saved, and the trader is told which one, why and what is set instead: on a short the target, whose stop-loss is set all the same; on a long the stop-loss, and with it the target beside it. An order that adds to a position leaves the target there unless it brings one that can be set. (`src-tauri/src/scalping/monitor/predefined.rs`)
+- **FR-SCL-63** A predefined level that is no price above 0 is not saved, and the trader is told which one, why and what is set instead: on a short the target, whose stop-loss is set all the same; on a long the stop-loss, and with it the target beside it. An order that adds to a position leaves the level there that it does not bring, or that cannot be set; one from flat or from the other side writes the whole row new. (`src-tauri/src/scalping/monitor/predefined.rs`)
+- **FR-SCL-64** A stop or target set for a position that has turned round since is removed before an order that may turn it back goes out, wherever the price is, and the trader is told; it stays when neither the position book nor OpenAlgo's own orders show the position on the other side. When it cannot be removed, an order that would open a position on its side is not sent. (`src-tauri/src/scalping/monitor/leftover.rs`)
+- **FR-SCL-65** A target can be saved without a stop-loss on any position, also on one with nothing set or with a row for the other side; the dialog says so before a save that takes a stop-loss away. (`src/components/scalping/SetSLDialog.tsx`)
 - **FR-SCL-16** An entry is not sent while a predefined stop or target is switched on without a usable value. (`src/lib/scalpingPredefinedStop.ts`)
 - **FR-SCL-17** A stop is shown only after OpenAlgo has saved it, and a save or a removal that fails says so and leaves the dialog open. (`src/hooks/useTrailingSL.ts`)
 - **FR-SCL-18** Stops are kept for NFO, BFO, MCX and CDS positions; one for a stock on NSE or BSE is refused. (`src-tauri/src/scalping/service/mod.rs`)
@@ -101,8 +103,8 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-34** A Live order the broker's book never shows is held on the Health page until the trader marks it not placed; time alone never releases it. (`src-tauri/src/scalping/unconfirmed.rs`)
 - **FR-SCL-35** When the saved stops cannot be read, the page keeps the last ones of the mode it is in and says they may be out of date, and the monitor goes on enforcing those it holds. (`src/components/scalping/StopsUnavailable.tsx`)
 - **FR-SCL-36** Each protection problem is told to the trader once, not on every price. (`src-tauri/src/scalping/monitor/mod.rs`)
-- **FR-SCL-37** Switching to another broker is refused while Live positions are under scalping protection, and the message names them. (`src-tauri/src/services/broker_switch.rs`)
-- **FR-SCL-38** Closing OpenAlgo with protected Live positions warns first that stops and targets are not checked until it opens again. (`src-tauri/src/services/update/warning.rs`)
+- **FR-SCL-37** Switching to another broker is refused while Live positions have a scalping stop or target, and the message says how many. (`src-tauri/src/services/broker_switch.rs`)
+- **FR-SCL-38** Closing OpenAlgo while Live positions have a scalping stop or target warns first that these are not checked until it opens again. (`src-tauri/src/services/update/warning.rs`)
 
 ## Limits and defaults
 

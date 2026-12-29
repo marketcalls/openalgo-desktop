@@ -208,6 +208,10 @@ pub struct ExitAttempt {
     /// first order went out, or had to be taken for one that is behind.
     #[serde(default)]
     pub net0_unknown: bool,
+    /// The position book had no row for the leg then: `net0` is 0, and a
+    /// position may have been held all the same (`LegPosition::Missing`).
+    #[serde(default)]
+    pub(super) net0_absent: bool,
     pub children: Vec<ExitChild>,
     /// When the last of its orders to end did.
     #[serde(default)]
@@ -244,6 +248,7 @@ impl ExitAttempt {
             id: crate::strategy::state::new_position_ref(),
             net0,
             net0_unknown: false,
+            net0_absent: false,
             children: Vec::new(),
             settled_at: None,
             stop: None,
@@ -351,6 +356,20 @@ impl ExitAttempt {
         let fills = self.children.iter().take(i);
         let fills: i64 = fills.map(|c| c.signed(c.filled.max(0))).sum();
         (!self.net0_unknown).then_some(self.net0 + fills)
+    }
+
+    /// Its orders have turned the position that the stop `stop`, for `side`,
+    /// was set for, a moment before `now`: what they left on the other side. No
+    /// order that adds to a position on `side` is under way.
+    pub(super) fn turned(&self, stop: (i64, i64), side: i64, now: DateTime<Utc>) -> Option<i64> {
+        let own = self.stop == Some(stop) && self.taking(-side).next().is_none();
+        let says = own && !self.had_time(now);
+        self.expected().filter(|n| says && n * side < 0)
+    }
+
+    /// A position book at `net` can be from before some of the orders.
+    pub(super) fn passed(&self, net: i64) -> bool {
+        (0..self.children.len()).any(|i| self.before(i) == Some(net))
     }
 
     /// The position book, at `net`, shows that the order at `i` opened a

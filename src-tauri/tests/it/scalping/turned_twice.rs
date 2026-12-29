@@ -171,6 +171,14 @@ async fn an_old_level_the_price_is_beyond_goes_before_the_second_turn() {
     }
 }
 
+/// The database refuses to delete a stop, and to leave its row for the orders.
+fn refuse_every_removal(db: &SqliteDb) {
+    refuse_removals(db);
+    let keep = "CREATE TRIGGER keep_rows BEFORE UPDATE ON scalping_sl_state WHEN NEW.is_active = 0
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;";
+    db.conn().unwrap().execute_batch(keep).unwrap();
+}
+
 /// The database keeps the old stop: the order that would open a position it
 /// counts for is not sent, and why is said. The one that only closes what is
 /// held is the way out, and goes.
@@ -179,7 +187,7 @@ async fn an_old_stop_that_cannot_be_removed_holds_no_way_out_back() {
     for (side, word) in [(-1, "short"), (1, "long")] {
         let p = Page::open().await;
         p.turned_once(side, 60).await;
-        refuse_removals(&p.h.ctx.sqlite);
+        refuse_every_removal(&p.h.ctx.sqlite);
         let (s, b) = p.sends(action(side), 130, Value::Null).await;
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{b}");
         let set_for = format!("set for a {word} position");
@@ -301,20 +309,47 @@ async fn a_book_that_does_not_say_removes_no_stop() {
     }
 }
 
-/// The position book is behind the first turn when the second order is pressed,
-/// so the old stop is still there. The order's own levels take its place all the
-/// same, and what the order did not bring goes: it added to nothing.
+/// The position book is behind the first turn, or cannot be read, when the second
+/// order is pressed. The first one is known to have filled, so what was set for
+/// the position it turned goes all the same.
+#[tokio::test]
+async fn a_late_or_lost_position_book_keeps_no_old_level() {
+    for side in [-1, 1] {
+        for lost in [false, true] {
+            for ticks in [NOTHING, ONLY_SL, ONLY_TARGET, BOTH] {
+                let case = format!("side {side}, lost {lost}, {ticks:?}");
+                let m = M::with_old_levels(side * 65, side).await;
+                m.orders("E1", -side * 130, NOTHING).await;
+                m.passes_with(5, &[filled("E1", -side * 130)]).await;
+                assert_eq!(m.stop_there(), row(side, OLD), "{case}");
+                *m.gw.unread.lock() = lost.then_some("Too many requests");
+                m.orders("E2", side * 130, ticks).await;
+                assert_eq!(m.stop_there(), None, "{case}: before the order fills");
+                *m.gw.unread.lock() = None;
+                let rows = [filled("E1", -side * 130), filled("E2", side * 130)];
+                m.passes_with(10, &rows).await;
+                assert_eq!(m.stop_there(), row(side, ticks), "{case}");
+            }
+        }
+    }
+}
+
+/// The first turn is not known to have filled, by the order book or by the
+/// position book, when the second order is pressed: the old levels stay, as they
+/// may be right. Once both have filled the row is written new for what the second
+/// one brought.
 #[tokio::test]
 async fn an_order_from_the_other_side_writes_the_whole_row() {
     for side in [-1, 1] {
         for ticks in [ONLY_SL, ONLY_TARGET, BOTH] {
+            let case = format!("side {side}, {ticks:?}");
             let m = M::with_old_levels(side * 65, side).await;
             m.orders("E1", -side * 130, NOTHING).await;
-            m.passes_with(5, &[filled("E1", -side * 130)]).await;
             m.orders("E2", side * 130, ticks).await;
+            assert_eq!(m.stop_there(), row(side, OLD), "{case}");
             let rows = [filled("E1", -side * 130), filled("E2", side * 130)];
             m.passes_with(10, &rows).await;
-            assert_eq!(m.stop_there(), row(side, ticks), "side {side}, {ticks:?}");
+            assert_eq!(m.stop_there(), row(side, ticks), "{case}");
         }
     }
 }
@@ -494,20 +529,18 @@ impl Turns {
         let shows = *self.m.gw.net.lock() == before;
         let turns = before * side < 0;
         let there = self.m.stop_there().filter(|r| r.0 == action(side));
-        // With nothing ticked only the position book says that it turned.
-        let old = levels_of(&there);
-        if turns && (shows || ticks != NOTHING) {
-            self.dead.extend(old);
-        } else if turns {
-            self.dead.retain(|p| !old.contains(p));
+        if turns {
+            self.dead.extend(levels_of(&there));
         }
-        if self.dice.of(3) == 0 && there.is_some() && turns && shows {
+        if self.dice.of(3) == 0 && there.is_some() && turns {
             let beyond = better(side, self.dice.pick(&[-13.0, 15.0]));
-            self.story.push(format!("price {beyond}"));
+            self.story
+                .push(format!("price {beyond}, the book shows it {shows}"));
             self.m.price_after(0, beyond).await;
         }
         let id = format!("E{}", n + 1);
         self.m.orders(&id, q, ticks).await;
+        self.m.price_after(0, 100.0).await;
         self.expects(before, q, ticks, fills);
         let status = if fills { "complete" } else { "rejected" };
         self.held += if fills { q } else { 0 };

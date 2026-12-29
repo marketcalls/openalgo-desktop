@@ -107,6 +107,14 @@ impl Reads {
         self.traded.insert(contract, (turn, now));
     }
 
+    /// An order of the contract of `leg` ended after `at`, not longer ago than
+    /// `RECENT_MS`.
+    pub(super) fn traded_since(&self, leg: &ExitLeg, at: DateTime<Utc>) -> bool {
+        let contract = (leg.symbol.clone(), leg.exchange.clone());
+        let ended = self.traded.get(&contract);
+        ended.is_some_and(|(_, ended)| *ended > at)
+    }
+
     /// The reads of `mode` (of both: `None`) say nothing from here on, nor
     /// does one that is under way.
     pub(super) fn forget(&mut self, mode: Option<&str>) {

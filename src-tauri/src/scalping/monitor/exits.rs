@@ -165,7 +165,7 @@ impl RiskMonitor {
             ExitOutcome::Refused(msg) => {
                 self.inner.lock().note_problem(&key, msg);
                 tracing::warn!(
-                    "Scalping {} exit for {} was refused and the position is still open; it stays protected and will be retried: {}",
+                    "Scalping {} exit for {} was refused and the position is still open; the exit will be tried again: {}",
                     why,
                     sl.symbol,
                     msg
@@ -605,12 +605,27 @@ impl RiskMonitor {
         cleared
     }
 
-    /// Forget a closed leg: its row, its state, its subscription when no
-    /// other leg needs the instrument, then tell the terminal. Only for the
-    /// stop the exit was decided on, and when nothing speaks against it
-    /// (`Inner::lets_go`). One the database does not let go of stays
-    /// enforced: the next start would bring it back.
+    /// The stop of a closed leg goes (`take_off`): the one the exit was decided
+    /// on, when nothing speaks against it (`Inner::lets_go`).
     pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
+        let goes = |inner: &Inner, now| inner.lets_go(key, gen, now);
+        let tell = |troubled| self.tell_closed(key, troubled);
+        self.take_off((key, gen), leg, goes, tell).await
+    }
+
+    /// Forget the stop `gen` of a leg: its row, its state, its subscription
+    /// when no other leg needs the instrument, then tell the terminal. `goes`:
+    /// whether it still goes, and then whether the leg's orders stay. `tell`:
+    /// the word to the trader, with whether one about the leg is open. One the
+    /// database does not let go of stays enforced: the next start would bring
+    /// it back.
+    pub(super) async fn take_off(
+        &self,
+        (key, gen): (&str, Gen),
+        leg: &ExitLeg,
+        goes: impl FnOnce(&Inner, DateTime<Utc>) -> Option<bool>,
+        tell: impl FnOnce(bool),
+    ) -> Cleared {
         // In turn with the writes of the leg's orders: none is added, the
         // page's own included, while the stop goes.
         let writers = self.writers(key);
@@ -618,7 +633,7 @@ impl RiskMonitor {
         let (keep_orders, ended) = {
             let now = self.clock.now();
             let inner = self.inner.lock();
-            let Some(keep_orders) = inner.lets_go(key, gen, now) else {
+            let Some(keep_orders) = goes(&inner, now) else {
                 return Cleared::No;
             };
             let sent = inner.attempts.get(key);
@@ -670,7 +685,7 @@ impl RiskMonitor {
             let unsubscribe = !needed && inner.subscribed.remove(&symkey);
             (unsubscribe.then_some(symkey), troubled)
         };
-        self.tell_closed(key, troubled);
+        tell(troubled);
         if let (Some(src), Some(k)) = (&self.prices, forgotten) {
             src.unsubscribe(std::slice::from_ref(&k)).await;
         }
