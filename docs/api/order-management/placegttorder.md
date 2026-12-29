@@ -236,7 +236,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 - Live GTT works with Zerodha, Upstox, Angel One, Fyers, Dhan, IndMoney, Pocketful and Rupeezy, as on the web. With any other broker, live GTT answers 501; analyzer mode works with every broker.
 - You do not send the last price: OpenAlgo reads it from your broker where the broker's GTT needs it.
-- Some brokers take only LIMIT orders in a GTT. There (Zerodha, Angel One, and Fyers on BFO) a MARKET request is sent as a LIMIT with a price protection band around its trigger, each leg of an OCO around its own, because the trigger is where the price is when the order goes out.
+- Some brokers take only LIMIT orders in a GTT. There a MARKET request is sent as a LIMIT with a price protection band around its trigger, each leg of an OCO around its own, because the trigger is where the price is when the order goes out.
 - A GTT's order, once placed, is an ordinary order: it appears in the [order book](../account-services/orderbook.md). A trigger that fires does not mean its order fills, above all when a MARKET request was sent as a protected LIMIT.
 - In analyzer mode the trigger is checked against live prices as they arrive; it does not reproduce a broker's queue, exchange liquidity or an outage.
 - When the API key's order mode is Semi-Auto, the GTT is not placed: it waits in the Action Center and the answer is `{"status": "success", "message": "Order queued for approval in Action Center", "mode": "semi_auto", "pending_order_id": 12}`.

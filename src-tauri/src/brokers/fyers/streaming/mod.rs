@@ -28,9 +28,9 @@
 //!   unsubscribed topic is dropped locally and is gone after a reconnect.
 //! * A subscribe frame carries at most 100 topics and 2048 bytes
 //!   (`frames`, openalgo#2735): a larger one was acknowledged and streamed
-//!   nothing. One with quote and depth topics together was too, but for the
-//!   books: the two kinds go in frames of their own, quotes first (web
-//!   openalgo#2982).
+//!   nothing. For a symbol whose quote and depth topics are in one frame
+//!   Fyers streams the depth alone (measured in web openalgo#2982), so the two
+//!   kinds go in frames of their own, quotes first.
 //! * Nothing Fyers does not send is published (web #2318, #2323, #2376): an
 //!   update frame is applied whole and published once; a field the record
 //!   does not hold is marked absent and left out of the frames, never sent
@@ -415,8 +415,8 @@ impl HsmFeed {
 
     /// The subscribe frames for `topics`, each within the HSM caps
     /// (`frames`, openalgo#2735): the quote and index topics first, then the
-    /// depth topics in frames of their own. Fyers acknowledges a frame that
-    /// holds both and sends no quotes for it (web openalgo#2982).
+    /// depth topics in frames of their own. For a symbol with both in one
+    /// frame Fyers streams the depth alone (web openalgo#2982).
     fn frames(topics: &[String]) -> Vec<Message> {
         let (depth, quotes): (Vec<String>, Vec<String>) =
             topics.iter().cloned().partition(|t| t.starts_with("dp|"));
