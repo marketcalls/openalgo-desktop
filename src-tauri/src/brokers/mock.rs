@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A scripted outcome: a value, or a broker error carrying this message.
 pub type Scripted<T> = std::result::Result<T, String>;
@@ -118,6 +119,36 @@ pub struct PlaceGate {
     pub release: tokio::sync::Notify,
 }
 
+/// A broker that answers one read of the positions a second.
+pub struct PositionsPace {
+    /// A read that comes sooner is answered without the positions of these
+    /// exchanges, or fails when there are none.
+    leaves_out: &'static [&'static str],
+    answered: Option<Instant>,
+}
+
+impl PositionsPace {
+    pub fn leaving_out(exchanges: &'static [&'static str]) -> Self {
+        Self {
+            leaves_out: exchanges,
+            answered: None,
+        }
+    }
+
+    /// What a read that comes too soon gets; none when it is its turn.
+    fn refusal(&mut self) -> Option<Result<Vec<&'static str>>> {
+        let too_soon = |at: Instant| at.elapsed() < Duration::from_secs(1);
+        if !self.answered.is_some_and(too_soon) {
+            self.answered = Some(Instant::now());
+            return None;
+        }
+        Some(match self.leaves_out {
+            [] => Err(AppError::Broker("Too many requests".into())),
+            left_out => Ok(left_out.to_vec()),
+        })
+    }
+}
+
 /// Every call the mock received, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MockCall {
@@ -184,6 +215,8 @@ pub struct MockBroker {
     pub positions_gate: Mutex<Option<Arc<PlaceGate>>>,
     /// Exchanges whose positions the broker leaves out of the book.
     pub unread_positions: Mutex<&'static [&'static str]>,
+    /// Reads of the position book that come too soon are refused, when set.
+    pub positions_pace: Mutex<Option<PositionsPace>>,
     pub holdings: Mutex<Option<Scripted<Vec<Holding>>>>,
     /// Portfolio totals the broker reports with its holdings (Angel).
     pub holdings_totals: Mutex<Option<PortfolioStats>>,
@@ -306,6 +339,7 @@ impl MockBroker {
             trade_book: Mutex::new(None),
             positions: Mutex::new(None),
             unread_positions: Mutex::new(&[]),
+            positions_pace: Mutex::new(None),
             holdings: Mutex::new(None),
             holdings_totals: Mutex::new(None),
             funds: Mutex::new(None),
@@ -703,6 +737,12 @@ impl Broker for MockBroker {
         &self,
         auth: &AuthToken,
     ) -> Result<(Vec<Position>, Vec<&'static str>)> {
+        let pace = &self.positions_pace;
+        let refusal = pace.lock().as_mut().and_then(PositionsPace::refusal);
+        if let Some(refusal) = refusal {
+            self.record(MockCall::Positions);
+            return refusal.map(|left_out| (Vec::new(), left_out));
+        }
         let rows = self.get_positions(auth).await?;
         Ok((rows, self.unread_positions.lock().to_vec()))
     }

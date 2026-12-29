@@ -6,7 +6,9 @@
 
 use super::closes::Page;
 use super::*;
+use openalgo_desktop_lib::brokers::mock::PositionsPace;
 use openalgo_desktop_lib::sandbox::Tick;
+use std::future::Future;
 
 pub(super) const PUT: &str = "NIFTY06OCT2622000PE";
 
@@ -229,6 +231,88 @@ async fn close_all_sends_nothing_for_a_position_it_cannot_read_again() {
     }
 }
 
+/// Close All pressed on the call, with a stop, and the put, without one, and
+/// the broker refuses their second read: `refuse` says how. The put is read
+/// from then on as `refuse` leaves it. Answers what was said, once the stop's
+/// contract had `meanwhile` happen to it.
+async fn close_all_refused(
+    p: &Page,
+    refuse: impl Fn(),
+    meanwhile: impl Future<Output = ()>,
+) -> Value {
+    let (first, second) = (p.hold_positions(), Arc::new(PlaceGate::default()));
+    let broker = async {
+        first.entered.notified().await;
+        *p.h.mock.positions_gate.lock() = Some(second.clone());
+        first.release.notify_one();
+        second.entered.notified().await;
+        refuse();
+        second.release.notify_one();
+        meanwhile.await;
+    };
+    tokio::join!(Way::All.press(p, "live"), broker).0 .1
+}
+
+/// How often the broker was asked for the positions.
+fn position_reads(p: &Page) -> usize {
+    let calls = p.h.mock.calls();
+    calls.iter().filter(|c| **c == MockCall::Positions).count()
+}
+
+/// The broker answers one read of the positions a second, and Close All reads
+/// them again for each position: it asks once more after a second, whether the
+/// broker fails the read or leaves the exchange out. All is sold, and once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_all_asks_again_at_a_broker_with_one_read_a_second() {
+    for left_out in [&[][..], &["NFO"][..]] {
+        let p = Page::open().await;
+        p.holds(&[(OPT, 65), (PUT, 65)]);
+        p.save_stop("live").await;
+        *p.h.mock.positions_pace.lock() = Some(PositionsPace::leaving_out(left_out));
+        let (s, b) = Way::All.press(&p, "live").await;
+        assert_eq!((p.sold(OPT), p.sold(PUT)), (65, 65), "{left_out:?}: {b}");
+        assert_eq!(s, StatusCode::OK, "{left_out:?}: {b}");
+        assert_eq!(b["message"], "All Open Positions Squared Off");
+        p.h.shutdown().await;
+    }
+}
+
+/// The broker does not say what is held any more: Close All asks twice for
+/// each position and no more, sends nothing, and names both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_all_asks_twice_for_a_position_and_then_names_it() {
+    let p = Page::open().await;
+    p.holds(&[(OPT, 65), (PUT, 65)]);
+    p.save_stop("live").await;
+    let before = position_reads(&p);
+    let b = close_all_refused(&p, || p.positions_unreadable(), async {}).await;
+    assert_eq!((p.sold(OPT), p.sold(PUT)), (0, 0), "{b}");
+    assert_eq!(b["status"], "error", "{b}");
+    let message = b["message"].as_str().unwrap();
+    assert!([OPT, PUT].iter().all(|n| message.contains(n)), "{b}");
+    assert_eq!(position_reads(&p) - before, 5, "all, and two for each");
+}
+
+/// The stop is hit in the second before Close All asks again: its exit is the
+/// one that is sent, and Close All says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_hit_before_close_all_asks_again_sells_once() {
+    let p = Page::open().await;
+    p.holds(&[(OPT, 65), (PUT, 65)]);
+    p.save_stop("live").await;
+    let hit = async {
+        // The refused read has ended, and the leg is free.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        p.holds(&[(OPT, 65), (PUT, 65)]);
+        p.price(94.0).await;
+        wait_for(|| p.sold(OPT) == 65).await;
+    };
+    let b = close_all_refused(&p, || p.positions_unreadable(), hit).await;
+    assert_eq!((p.sold(OPT), p.sold(PUT)), (65, 65), "{b}");
+    assert_eq!(b["status"], "error", "{b}");
+    assert!(b["message"].as_str().unwrap().contains(OPT), "{b}");
+}
+
 /// A Buy of the scalping page has just filled, and the position book does not
 /// show it: Close All closes the rest, and does not say that all is closed.
 #[tokio::test]
@@ -249,6 +333,62 @@ async fn close_all_names_a_buy_that_the_position_book_does_not_show() {
             assert!(named.iter().all(|n| message.contains(n)), "{b}");
             p.h.shutdown().await;
         }
+    }
+}
+
+/// `bought` by key is held, and 65 of it are sold, by `how`; the position book
+/// shows nothing of it, and a put.
+async fn sold_65_and_not_shown(bought: i64, how: &str, seen: &str) -> Page {
+    let p = Page::open().await;
+    p.holds(&[]);
+    let (s, b) = p.sends("BUY", bought, Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let bought = ("MOCK-1", "BUY", bought, "complete");
+    p.pass(1, &[bought]).await;
+    p.holds(&[(OPT, bought.2)]);
+    let (s, b) = match how {
+        "Close" => p.close(OPT, 65).await,
+        _ => p.sends("SELL", 65, Value::Null).await,
+    };
+    assert_eq!(s, StatusCode::OK, "{b}");
+    p.holds(&[(PUT, 65)]);
+    p.pass(1, &[bought, ("MOCK-2", "SELL", 65, seen)]).await;
+    p
+}
+
+/// A Buy of the scalping page has filled and an exit of 65 is at the broker,
+/// when the position book shows nothing of either. Close All says that the
+/// exit is on its way, and what it leaves open; once that has filled, only
+/// what is left. It never calls the 65 the size of a Buy of 130.
+#[tokio::test]
+async fn close_all_says_what_an_exit_on_its_way_leaves_open() {
+    let on_its_way = "is already placed and not filled yet";
+    let rest = "65 more from your last order is not in the position book yet";
+    let filled = "65 from your last orders in NIFTY06OCT2622000CE has just filled";
+    let open = "65 from your last orders in NIFTY06OCT2622000CE may not have filled yet";
+    for (bought, how, seen, said) in [
+        (65, "Close", "open", &[on_its_way][..]),
+        (65, "Close", "complete", &[][..]),
+        (130, "Close", "open", &[on_its_way, rest][..]),
+        (130, "Close", "complete", &[filled][..]),
+        (130, "the Sell key", "open", &[open][..]),
+        (130, "the Sell key", "complete", &[filled][..]),
+    ] {
+        let case = format!("{how} of 65 of {bought}, {seen}");
+        let p = sold_65_and_not_shown(bought, how, seen).await;
+        let (_, b) = Way::All.press(&p, "live").await;
+        let done = if said.is_empty() { "success" } else { "error" };
+        assert_eq!(b["status"], done, "{case}: {b}");
+        let message = b["message"].as_str().unwrap();
+        assert!(said.iter().all(|w| message.contains(w)), "{case}: {b}");
+        assert!(!message.contains("Your Buy of 65"), "{case}: {b}");
+        let nothing_more = 65 - bought;
+        assert_eq!(
+            (p.sold(OPT), p.sold(PUT)),
+            (nothing_more, 65),
+            "{case}: {b}"
+        );
+        p.h.shutdown().await;
     }
 }
 
