@@ -14,7 +14,9 @@ use super::old_stops::why;
 use super::server_stop::{short, Stop};
 use super::three_orders::Dice;
 use super::*;
-use openalgo_desktop_lib::scalping::monitor::{Answer, Distance, Levels, NewOrder};
+use openalgo_desktop_lib::scalping::monitor::{
+    Answer, Distance, Levels, NewOrder, NotSent, Placing,
+};
 
 /// What the stop of a short with a target alone is kept as.
 const NO_STOP_ABOVE: f64 = 9_007_199_254_740_991.0;
@@ -214,15 +216,20 @@ impl M {
         m
     }
 
-    /// An order of the page for `quantity` (sells negative), accepted as `id`.
-    async fn orders(&self, id: &str, quantity: i64, ticks: Ticks) {
+    /// An order of the page for `quantity` (sells negative), up to the broker.
+    async fn begins(&self, quantity: i64, ticks: Ticks) -> Result<Placing, NotSent> {
         let leg = self.mon.exit_leg("live", OPT, "NFO", "MIS");
         let order = NewOrder {
             action: action(quantity).into(),
             quantity: quantity.abs(),
             levels: ticks.levels(),
         };
-        let placing = self.mon.begin_order(&leg, order).await.unwrap();
+        self.mon.begin_order(&leg, order).await
+    }
+
+    /// The same, accepted as `id`.
+    async fn orders(&self, id: &str, quantity: i64, ticks: Ticks) {
+        let placing = self.begins(quantity, ticks).await.unwrap();
         placing.answered(Answer::Accepted(Some(id))).await;
         self.mon.sync().await;
     }
@@ -338,6 +345,79 @@ async fn a_late_or_lost_position_book_keeps_no_old_level() {
                 assert_eq!(m.stop_there(), row(side, ticks), "{case}");
             }
         }
+    }
+}
+
+/// The new side was closed again and the position book still shows the one before
+/// the first turn, while the price is beyond the stop: that stop would close the
+/// next position at once. It is no proof of a turn, so nothing is sent until the
+/// position book has caught up, as before.
+#[tokio::test]
+async fn an_order_waits_while_the_book_shows_the_side_before_the_last_two_orders() {
+    for side in [-1, 1] {
+        let m = monitor();
+        *m.gw.net.lock() = -side * 65;
+        m.orders("E1", side * 130, ONLY_SL).await;
+        let first = filled("E1", side * 130);
+        m.passes_and_syncs(5, std::slice::from_ref(&first)).await;
+        assert_eq!(m.stop_there(), row(side, ONLY_SL), "side {side}");
+        m.price_after(1, better(side, -6.0)).await;
+        m.orders("E2", -side * 65, NOTHING).await;
+        let both = [first, filled("E2", -side * 65)];
+        m.passes_and_syncs(2, &both).await;
+        assert_eq!(m.stop_there(), row(side, ONLY_SL), "side {side}: its exit");
+        let answer = m.begins(side * 65, NOTHING).await.err();
+        let answer = answer.map(|no| (no.status, no.why.contains("has just filled")));
+        assert_eq!(answer, Some((409, true)), "side {side}");
+        *m.gw.net.lock() = 0;
+        m.passes_and_syncs(45, &both).await;
+        m.orders("E3", side * 65, NOTHING).await;
+        assert_eq!(m.stop_there(), None, "side {side}: caught up");
+        assert!(m.sent().is_empty(), "side {side}: {:?}", m.sent());
+    }
+}
+
+/// Samco states a position in two sizes, of which the smaller one is certain. One
+/// on the other side than the stop is for proves the turn: the stop goes before
+/// the order, wherever the price is, and also when the position book is read only
+/// then, because an order placed elsewhere has just ended.
+#[tokio::test]
+async fn a_part_that_is_certain_on_the_other_side_takes_the_old_stop_away() {
+    let mut wrong = Vec::new();
+    for (side, now) in [(-1, "at least 65 long"), (1, "at least 65 short")] {
+        for (beyond, read_anew) in [(false, false), (true, false), (true, true)] {
+            let m = M::with_old_levels(-side * 65, side).await;
+            *m.gw.at_least.lock() = true;
+            if beyond {
+                m.price_after(1, better(side, -13.0)).await;
+            }
+            if read_anew {
+                m.mon.contract_traded(OPT, "NFO");
+            }
+            m.orders("E1", side * 130, NOTHING).await;
+            let (there, over) = (m.stop_there(), m.over.lock().clone());
+            let told = over.iter().any(|t| t.contains(now));
+            if there.is_some() || !told || !m.sent().is_empty() {
+                wrong.push(format!(
+                    "{now}, beyond {beyond}, read anew {read_anew}: {there:?}, told {over:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// On the stop's own side such a part keeps the stop, though the orders have turned
+/// the position: nobody can say which of them the position book has.
+#[tokio::test]
+async fn a_part_that_is_certain_on_its_own_side_keeps_the_stop() {
+    for side in [-1, 1] {
+        let m = M::with_old_levels(side * 65, side).await;
+        m.orders("E1", -side * 130, NOTHING).await;
+        *m.gw.at_least.lock() = true;
+        m.passes_and_syncs(5, &[filled("E1", -side * 130)]).await;
+        m.orders("E2", side * 130, NOTHING).await;
+        assert_eq!(m.stop_there(), row(side, OLD), "side {side}");
     }
 }
 

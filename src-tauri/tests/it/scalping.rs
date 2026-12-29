@@ -719,6 +719,8 @@ struct FakeGateway {
     net: Mutex<i64>,
     /// The position book has no row for the leg (empty or lagging).
     empty: Mutex<bool>,
+    /// What the row of `OPT` says is certain, and more may be held (Samco).
+    at_least: Mutex<bool>,
     placed: Mutex<Vec<(RunMode, OrderPayload)>>,
     books: Mutex<Vec<RunMode>>,
     /// While set, every position-book read waits on it (barrier).
@@ -870,7 +872,10 @@ impl OrderGateway for FakeGateway {
         let mut held = vec![(OPT, *self.net.lock())];
         held.extend(self.also.lock().iter().copied());
         let row = |(symbol, quantity): (&str, i64)| json!({"symbol": symbol, "exchange": "NFO", "product": "MIS", "quantity": quantity});
-        let rows: Vec<Value> = held.into_iter().map(row).collect();
+        let mut rows: Vec<Value> = held.into_iter().map(row).collect();
+        if *self.at_least.lock() {
+            rows[0]["at_least"] = true.into();
+        }
         Ok(json!({"status": "success", "data": rows}))
     }
     async fn ltp(&self, _: &str, _: &str) -> Result<f64, String> {
