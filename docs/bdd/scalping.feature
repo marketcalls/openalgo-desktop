@@ -181,6 +181,18 @@ Feature: The scalping terminal
     Then 65 are sold
     And the message names the order and says that 65 more may still be open and to press Close again in a few seconds
 
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/unseen_fills.rs "a_row_that_shows_more_than_the_book_says_what_was_not_closed"
+  # Test: src-tauri/tests/it/scalping/unseen_fills.rs "a_row_that_shows_what_the_book_does_is_closed"
+  @FR-SCL-50
+  Scenario: A Close on a row that shows more than the position book says what it could not close
+    Given the trader holds 195 of a call, sells 65 and buys 65 again within seconds
+    And the position book shows the sell and not yet the buy
+    And the row still shows 195
+    When the trader presses Close on the row
+    Then 130 are sold
+    And the message says that 65 more are not in the position book yet and to close again
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "takes net qty from the positionbook (authoritative), not trade imbalance"
   # Test: src/lib/scalpingRows.test.ts "scopes rows to trackedKeys"
