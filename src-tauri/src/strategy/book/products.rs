@@ -14,6 +14,7 @@ use super::figures::Contract;
 use super::rows;
 use super::StrategyBook;
 use crate::brokers::common::mapping::{position_product, Product};
+use crate::error::Result;
 use rusqlite::Connection;
 use std::sync::Arc;
 
@@ -73,7 +74,7 @@ impl StrategyBook {
         (symbol, exchange): (&str, &str),
         kept: &Kept,
         mode: RunMode,
-    ) -> rusqlite::Result<()> {
+    ) -> Result<()> {
         let (today, now) = (self.today(), self.stamp());
         for word in &kept.others {
             let under = (symbol.into(), exchange.into(), word.to_string());
