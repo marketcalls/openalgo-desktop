@@ -1077,6 +1077,7 @@ Feature: The scalping terminal
   # Source: src-tauri/src/scalping/monitor/one_product.rs
   # Test: src-tauri/tests/it/scalping/one_product.rs "an_old_stop_on_mis_is_removed_and_told_of"
   # Test: src-tauri/tests/it/scalping/one_product.rs "an_old_stop_on_mis_leaves_the_one_on_nrml"
+  # Test: src-tauri/tests/it/scalping/one_product.rs "an_old_target_on_mis_is_told_of_as_a_target"
   # Test: src-tauri/tests/it/scalping/one_product.rs "a_stop_of_another_session_stays"
   @FR-SCL-64
   Scenario: A stop that an earlier version saved on MIS there
