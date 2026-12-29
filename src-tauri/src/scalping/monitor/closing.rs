@@ -10,7 +10,7 @@
 use super::blind::may_have_filled;
 use super::exits::protected_side;
 use super::sending::{Halt, Sending, Sent};
-use super::telling::{more_may_be_open, order_words, sentence, taker, Alert};
+use super::telling::{more_may_be_open, named, order_words, sentence, taker, Alert};
 use super::{
     child_key, chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState,
     Due, ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
@@ -450,8 +450,16 @@ impl RiskMonitor {
         };
         let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
         let quantity = quantity.min(wanted);
-        let sent_before = known.as_ref().filter(|_| !anew);
-        let in_doubt = may_be_left(leg, sent_before, pos, wanted - quantity);
+        // Only a Close of all of it says what the book does not show yet.
+        let unshown = if ask.is_none() { unshown.abs() } else { 0 };
+        let rest = HeldBack {
+            orders: known.as_ref().filter(|_| !anew),
+            held: pos,
+            closed: quantity + unshown,
+            quantity: wanted - quantity,
+            blind,
+        };
+        let in_doubt = rest.may_be_open(leg);
         let parts = self.close_parts(leg, quantity)?;
         let stop = self.inner.lock().states.get(&leg.key()).map(|l| l.gen);
         let sending = Sending {
@@ -469,9 +477,7 @@ impl RiskMonitor {
         if let Some(Halt::Refused(why)) = &sent.halt {
             self.tell_late_refusal(&leg.key(), why);
         }
-        if ask.is_none() {
-            sent.unshown = unshown.abs();
-        }
+        sent.unshown = unshown;
         sent.in_doubt = in_doubt;
         self.ask_for_a_pass();
         Ok(sent)
@@ -634,48 +640,82 @@ fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
     )
 }
 
-/// What the trader may take for closed, and may not be: the part of a Close of
-/// the position `held` that was held back (`held_back`), for an order of `a`
-/// nobody has confirmed or as the position book may be behind another one, and
-/// what the broker's two sizes leave open. None when all of it was sent, or is
-/// known to be sold.
-fn may_be_left(
-    leg: &ExitLeg,
-    a: Option<&ExitAttempt>,
+/// The part of a position that a Close of it does not send for.
+struct HeldBack<'a> {
+    /// The orders sent before, while they have a say.
+    orders: Option<&'a ExitAttempt>,
     held: LegPosition,
-    held_back: i64,
-) -> Option<String> {
-    let net = held.shown().unwrap_or_default();
-    let unconfirmed = a.and_then(|a| left_in_doubt(leg, a, net, held_back));
-    let unexplained = a.map_or(0, |a| a.unexplained(net, held_back));
-    let more = if matches!(held, LegPosition::AtLeast(_)) {
-        Some(more_may_be_open(leg))
-    } else if unexplained > 0 {
-        Some(format!(
-            "{} more may still be open: the position book may not show your last order yet. Press Close again in half a minute.",
-            unexplained
-        ))
-    } else {
-        None
-    };
-    let said: Vec<String> = [unconfirmed, more].into_iter().flatten().collect();
-    (!said.is_empty()).then(|| said.join(" "))
+    /// What the Close sends, and what it says is not in the position book yet.
+    closed: i64,
+    /// What it does not send, for an order nobody has confirmed or because the
+    /// position book may be ahead of an order or behind it.
+    quantity: i64,
+    /// The order book cannot be read.
+    blind: bool,
 }
 
-/// What is said of the part of a Close of the position of `net` that was held
-/// back (`held_back`) for orders of `a` nobody has confirmed; none when no
-/// such order holds it.
-fn left_in_doubt(leg: &ExitLeg, a: &ExitAttempt, net: i64, held_back: i64) -> Option<String> {
-    let in_doubt = || {
-        let taking = a.taking(net.signum());
-        taking.filter(|c| c.state == ChildState::Unconfirmed)
-    };
-    let first = in_doubt().next().filter(|_| held_back > 0)?;
-    let quantity: i64 = in_doubt().map(ExitChild::open_qty).sum();
-    Some(format!(
-        "{} more may be closed by {}, which {} has not confirmed, so that part was not sent again. {}",
-        quantity.min(held_back), order_words(first), taker(&leg.key()), way_out(leg, "press Close again")
-    ))
+impl HeldBack<'_> {
+    /// What the trader may take for closed, and may not be; none when all of
+    /// it was sent, or the orders under way close it.
+    fn may_be_open(&self, leg: &ExitLeg) -> Option<String> {
+        let unconfirmed = self.orders.and_then(|a| self.unconfirmed(leg, a));
+        let (told, unconfirmed) = unconfirmed.map_or((0, None), |(n, said)| (n, Some(said)));
+        let more = if matches!(self.held, LegPosition::AtLeast(_)) {
+            Some(more_may_be_open(leg))
+        } else {
+            self.orders.and_then(|a| self.unseen(a, told))
+        };
+        let said: Vec<String> = [unconfirmed, more].into_iter().flatten().collect();
+        (!said.is_empty()).then(|| said.join(" "))
+    }
+
+    /// The part that was held back for orders of `a` nobody has confirmed, and
+    /// what is said of it; none when no such order holds it.
+    fn unconfirmed(&self, leg: &ExitLeg, a: &ExitAttempt) -> Option<(i64, String)> {
+        let in_doubt = || {
+            let taking = a.taking(self.held.shown().unwrap_or_default().signum());
+            taking.filter(|c| c.state == ChildState::Unconfirmed)
+        };
+        let first = in_doubt().next().filter(|_| self.quantity > 0)?;
+        let open: i64 = in_doubt().map(ExitChild::open_qty).sum();
+        let quantity = open.min(self.quantity);
+        let said = format!(
+            "{} more may be closed by {}, which {} has not confirmed, so that part was not sent again. {}",
+            quantity, order_words(first), taker(&leg.key()), way_out(leg, "press Close again")
+        );
+        Some((quantity, said))
+    }
+
+    /// What is said of the part, less `told` of it, that stays open when the
+    /// position book shows the orders of `a` already; none when they close it.
+    fn unseen(&self, a: &ExitAttempt, told: i64) -> Option<String> {
+        let net = self.held.shown().unwrap_or_default();
+        let stays = a.may_stay_open(net, self.closed, self.quantity - told);
+        let open = open_words(a).filter(|_| self.blind || a.explains(net));
+        let why = match open {
+            Some(orders) if self.blind => format!(
+                "the order book cannot be read, so OpenAlgo does not know whether {orders} filled. Press Close again in half a minute."
+            ),
+            Some(orders) => format!(
+                "OpenAlgo has not seen {orders} fill yet, and the position book may show that already. Press Close again in a few seconds."
+            ),
+            None => "the position book may not show your last order yet. Press Close again in half a minute.".into(),
+        };
+        (stays > 0).then(|| format!("{stays} more may still be open: {why}"))
+    }
+}
+
+/// The orders of `a` that may still fill, as a sentence names them; none when
+/// all have ended.
+fn open_words(a: &ExitAttempt) -> Option<String> {
+    let open = || a.children.iter().filter(|c| !c.terminal());
+    let first = open().next()?;
+    let has_number = |c: &ExitChild| c.order_id.is_some();
+    Some(if open().any(has_number) {
+        named(open())
+    } else {
+        order_words(first)
+    })
 }
 
 fn nothing_open(leg: &ExitLeg) -> String {
@@ -713,6 +753,17 @@ fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) 
         return format!(
             "{} was not confirmed by {} and may have closed this position. Nothing was sent for this Close. {}",
             sentence(&order_words(c)), taker(&leg.key()), way_out(leg, "press Close again")
+        );
+    }
+    // The position book may show their fills already: then they do not close
+    // what it shows now.
+    let by_them = |a: &&ExitAttempt| a.expected().is_none() || a.explains(net);
+    let stays = known.filter(by_them);
+    let stays = stays.map_or(0, |a| a.may_stay_open(net, 0, net.abs()));
+    if let Some(orders) = known.and_then(open_words).filter(|_| stays > 0) {
+        return format!(
+            "Nothing was sent for this Close of {}: OpenAlgo has not seen {} fill yet. The position book may show that already, and then {} stays open. Press Close again in a few seconds.",
+            leg.symbol, orders, stays
         );
     }
     format!(

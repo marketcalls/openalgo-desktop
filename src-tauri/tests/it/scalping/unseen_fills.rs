@@ -115,7 +115,7 @@ async fn a_close_that_sends_nothing_says_that_a_part_may_stay_open() {
         let b = p.closes_by(way, 65).await;
         assert_eq!(p.sold(OPT), 65, "{way}: {b}");
         says(way, &b, &["Nothing was sent", "MOCK-1"]);
-        says(way, &b, &["65 of it may still be open"]);
+        says(way, &b, &["then 65 stays open", "again in a few seconds"]);
         assert!(!why(&b).contains("not filled yet"), "{way}: {b}");
         p.pass(1, &[("MOCK-1", "SELL", 65, DONE)]).await;
         let b = p.closes_by(way, 65).await;

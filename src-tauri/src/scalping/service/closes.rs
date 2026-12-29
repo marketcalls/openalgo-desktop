@@ -198,17 +198,14 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
             )),
         };
     }
-    if sent.unshown > 0 {
-        return err(409, format!(
-            "{}: {} was sent. {} more from your last order is not in the position book yet, so it was not closed. Refresh the positions and close it again in a few seconds.",
-            leg.symbol, sent.quantity(), sent.unshown
-        ));
-    }
-    if let Some(in_doubt) = &sent.in_doubt {
-        return err(
-            409,
-            format!("{}: {} was sent. {}", leg.symbol, sent.quantity(), in_doubt),
-        );
+    let unshown = (sent.unshown > 0).then(|| format!(
+        "{} more from your last order is not in the position book yet, so it was not closed. Refresh the positions and close it again in a few seconds.",
+        sent.unshown
+    ));
+    let still_open: Vec<String> = unshown.into_iter().chain(sent.in_doubt.clone()).collect();
+    if !still_open.is_empty() {
+        let (went, rest) = (sent.quantity(), still_open.join(" "));
+        return err(409, format!("{}: {} was sent. {}", leg.symbol, went, rest));
     }
     let mut body = match sent.parts.as_slice() {
         [one] => json!({"status": "success", "orderid": one.order_id}),

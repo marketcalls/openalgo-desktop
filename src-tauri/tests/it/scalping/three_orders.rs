@@ -428,11 +428,19 @@ impl Broker {
 
     /// The trader was told that a position of `row` is closed: once the orders
     /// at the broker have filled, no more of it is left than the row was short
-    /// of what is held.
+    /// of what is held. That an order has ended with less counts from when
+    /// OpenAlgo has seen it.
     fn check_closed(&mut self, row: i64) {
         let held = (self.net * row.signum()).max(0);
+        let record = self.m.mon.exit_attempt("live", OPT, "NFO", "MIS");
+        let unseen = |o: &Working| {
+            let orders = record.iter().flat_map(|a| &a.children);
+            let mut open = orders.filter(|c| c.state == ChildState::Working);
+            open.any(|c| c.order_id.as_deref() == Some(&o.id))
+        };
         let closing = self.orders.iter().filter(|o| o.buys == (row < 0));
-        let left = held - closing.map(Working::open).sum::<i64>();
+        let closing = closing.filter(|o| o.status == "open" || unseen(o));
+        let left = held - closing.map(|o| o.quantity - o.filled).sum::<i64>();
         if left > (held - row.abs()).max(0) {
             self.wrong
                 .push(format!("said to be closed on {row}, and {left} stay open"));
