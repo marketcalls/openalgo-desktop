@@ -149,6 +149,7 @@ export function SetSLDialog({
     existing?.side === side && existing.currentSl !== existing.initialSl
       ? existing.currentSl.toFixed(decimals)
       : null
+  const hasOnlyTarget = noStop !== null && trailedTo === null && (existing?.target ?? 0) > 0
   const goesBack =
     trailedTo !== null && !isSameStop && noStop === null && slNum === existing?.initialSl
 
@@ -239,7 +240,7 @@ export function SetSLDialog({
               className={cn(FIGURE_INPUT, fieldError(directionError))}
             />
             {directionError && <p className="text-xs leading-4 text-loss">{directionError}</p>}
-            {noStop !== null && trailedTo === null && stoploss === '' && (
+            {hasOnlyTarget && stoploss === '' && (
               <p className="text-xs leading-4 text-text-2">Only a target is set, no stop-loss.</p>
             )}
             {trailedTo !== null && isSameStop && (

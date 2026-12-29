@@ -626,11 +626,22 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-45 | `src/components/scalping/StopNote.tsx` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-46 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-47 | `src-tauri/src/scalping/monitor/reads.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
-| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 5 of 5 |
+| FR-SCL-48 | `src-tauri/src/scalping/monitor/blind.rs` | [scalping](../bdd/scalping.feature) | 6 of 6 |
 | FR-SCL-49 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-50 | `src-tauri/src/scalping/monitor/closing.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-51 | `src-tauri/src/scalping/monitor/reconcile.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-52 | `src-tauri/src/scalping/monitor/telling.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-53 | `src-tauri/src/scalping/monitor/closing.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-54 | `src-tauri/src/scalping/monitor/unfinished.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-55 | `src-tauri/src/scalping/monitor/attempt.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-56 | `src-tauri/src/scalping/monitor/unfinished.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-57 | `src-tauri/src/scalping/monitor/unfinished.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-58 | `src-tauri/src/scalping/monitor/rest.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-59 | `src-tauri/src/scalping/monitor/held_orders.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-60 | `src-tauri/src/scalping/unconfirmed.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-61 | `src-tauri/src/scalping/monitor/rest.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-62 | `src-tauri/src/scalping/monitor/idle.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
+| FR-SCL-63 | `src-tauri/src/scalping/monitor/predefined.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 
 ## [The server build](server-build.md)
 

@@ -76,7 +76,7 @@ impl Inner {
     /// Why the stop on `side` of the leg `key`, or a Close when it has none,
     /// sends nothing now whatever is left of the position.
     pub(super) fn idle(&self, key: &str, side: i64, now: DateTime<Utc>) -> Option<Idle> {
-        let stop = self.states.get(key);
+        let stop = self.with_a_level(key);
         let stop = stop.filter(|l| protected_side(&l.sl) == side);
         let sent = self.attempts.get(key);
         if key.starts_with(MODE_LIVE) {

@@ -76,7 +76,8 @@ Two ways to protect a position:
   opens a position, adds to one or turns one round gets them. An order that
   only takes something off a position, or that is refused, leaves the stop there
   as it is. With only **Target** ticked, an order that adds to a position sets
-  the target and leaves the position's own stop. See
+  the target and leaves the position's own stop. With only **SL** ticked, it sets
+  the stop and leaves the position's own target. See
   [When a predefined stop is set](#when-a-predefined-stop-is-set).
 - **Per position**: **Set SL** (or **Set Call SL** and **Set Put SL**) in the
   order card, or **Risk** on a row of the Positions tab, opens "SL, Target,
@@ -121,6 +122,8 @@ set:
   nothing for the rest of the position.
 - **Wrong side**: the stop was set for a position the other way round. Press
   **Edit** and set it again.
+- **Nothing set**: neither a stop-loss nor a target is on the row, so OpenAlgo does
+  not close the position by its price. Press **Set** to set one.
 
 ### When a predefined stop is set
 
@@ -146,6 +149,15 @@ A stop is never set for a side nobody can be sure of. When 10 seconds do not sho
 what became of the order, or there is no price, you are told once, with the
 contract and what to check, on every page and on your alert channels. OpenAlgo
 goes on looking and sets the stop when it knows; then you are told that too.
+
+**A level that is no price is not set, and you are told.** On a Sell the target is
+below the price, so one of 10 points on an option you sell at 8, or of 100% and
+more, is not above 0. A stop-loss ticked beside it is set all the same, and a
+target that is on the position already stays: "its predefined target is not set,
+because a target 10 points below the price of 8 is not above 0. Its stop-loss is
+set at 13." On a Buy the same goes for the stop-loss; then the target beside it is
+not set either, as a target alone does not protect the position. The order itself
+stands in both cases.
 
 A price, an average or a P&L that is not known shows as `--`, never as 0, and
 so does the MTM while one of its rows has no P&L. The day's trades are read
@@ -501,6 +513,7 @@ still open:
 | **On hold** | An order at your broker may still close all of the position, so the stop and the target send nothing |
 | **Not watched**, **Not known** | No prices reach the stop or the target, or OpenAlgo cannot say yet whether they do. Shown beside **Needs you** as well |
 | **Wrong side** | The stop or the target was set for the other side of the position |
+| **Nothing set** | Neither a stop-loss nor a target is on the row, so nothing closes the position by its price. Shown beside **Needs you** as well |
 
 ## When the stop list cannot be read
 
@@ -639,6 +652,8 @@ analyzer mode, those at your broker in Live mode.
 | The predefined stop and an order that only takes something off a position | The order's own stop, for the other side, takes the place of the position's | The position's stop stays |
 | The predefined stop and an order that is rejected after it was accepted | The order's stop stays | The position's own stop stays; from a flat position the order's stop goes |
 | Only a predefined Target, and an order that adds to a position | The position's own stop is removed | The stop and its trailing stay |
+| Only a predefined SL, and an order that adds to a position | The position's own target is removed | The target stays |
+| A predefined Target that is no price, as 10 points on a Sell at 8 | Not saved, and neither is the stop-loss beside it | You are told that the target is not set, and why; the stop-loss beside it is set, and a target that is there stays |
 | A stop that is hit while your Sell key's order is on its way | Sells the position again | Sells only what that order does not |
 | A stop list that could not be read | One message; the page keeps what it showed, or shows no stops | The page keeps what it showed, says so for as long as it lasts, and asks again (#164) |
 | A stop the database could not remove after its exit | Off at once; deleted in the background, tried for 13 minutes, and back after a restart if that fails | Goes on protecting; tried again, and you are told |

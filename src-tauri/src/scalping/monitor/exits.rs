@@ -207,7 +207,7 @@ impl RiskMonitor {
                 "{}: the broker's position book does not show this position{}, so OpenAlgo cannot tell whether it is still open. The {} stays and no exit is sent until the book shows it. Check the position at the broker.",
                 subject_of(key, sl),
                 if unreadable { " with a readable quantity" } else { "" },
-                Guard::of(sl).noun()
+                Guard::of_reached(sl).noun()
             ),
         );
         ExitOutcome::Refused("The position book does not show this position yet".into())
@@ -233,7 +233,7 @@ impl RiskMonitor {
                 "{}: exit orders were sent but could not be saved{}. The {} stays; check the order book at the broker.",
                 subject_of(key, sl),
                 if rest_held { ", so the rest of the exit was not sent" } else { "" },
-                Guard::of(sl).noun()
+                Guard::of_reached(sl).noun()
             ),
         );
     }
@@ -241,10 +241,12 @@ impl RiskMonitor {
     /// The position is on the other side than the stop protects (the trader
     /// turned it, or closed it and opened the opposite one): an exit would
     /// close a position this stop was never set for. Told once per saved
-    /// stop.
+    /// stop; there is nothing to tell of a row with neither level.
     pub(super) fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) {
+        let Some(guard) = Guard::of(sl) else {
+            return;
+        };
         let side = |short: bool| if short { "short" } else { "long" };
-        let guard = Guard::of(sl);
         let does = match guard {
             Guard::Target => "close",
             Guard::Stop | Guard::Both => "protect",
@@ -352,12 +354,13 @@ impl RiskMonitor {
                 ExitOutcome::Refused(why)
             })?;
         chunks(qty, chunk).map_err(|why| {
+            let noun = Guard::of_reached(sl).noun();
             self.alert_once(
                 key,
                 "too_many_orders",
                 format!(
                     "{}: {}. That quantity is what the broker's position book shows. The {} stays. Check the position at the broker. Before you close it there, remove the {} here first.",
-                    subject_of(key, sl), why, Guard::of(sl).noun(), Guard::of(sl).noun()
+                    subject_of(key, sl), why, noun, noun
                 ),
             );
             ExitOutcome::Refused(why)
@@ -557,8 +560,8 @@ impl RiskMonitor {
                         "{}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is {}. If it does not go through, close the position yourself, a Live one in your broker's app, and remove the {} here first.",
                         subject_of(key, sl),
                         if first { "it" } else { "the rest of it" },
-                        Guard::of(sl).tried_again(),
-                        Guard::of(sl).noun()
+                        Guard::of_reached(sl).tried_again(),
+                        Guard::of_reached(sl).noun()
                     ),
                 );
                 ExitOutcome::Refused("The exit could not be saved before sending".into())
@@ -577,17 +580,19 @@ impl RiskMonitor {
     }
 
     /// The position of a leg was just closed, or found closed: its stop goes.
-    /// The trader is told, once, when it cannot be removed.
+    /// The trader is told, once, when it cannot be removed. A row with neither
+    /// level that stays closes nothing.
     pub(super) async fn clear_closed(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
         let now = self.clock.now();
         self.inner.lock().note_closed(key, now);
         let cleared = self.clear(key, gen, leg).await;
-        if cleared == Cleared::Failed {
-            let (subject, noun) = {
-                let inner = self.inner.lock();
-                let guard = inner.guard(key).unwrap_or(Guard::Stop);
-                (inner.subject(key, SentBy::Stop), guard.noun())
-            };
+        let stays = || {
+            let inner = self.inner.lock();
+            let noun = inner.guard(key)?.noun();
+            Some((inner.subject(key, SentBy::Stop), noun))
+        };
+        let failed = cleared == Cleared::Failed;
+        if let Some((subject, noun)) = failed.then(stays).flatten() {
             self.alert_once(
                 key,
                 "not_removed",

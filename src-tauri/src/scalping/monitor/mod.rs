@@ -348,9 +348,13 @@ struct Inner {
 }
 
 impl Inner {
+    /// The contracts whose prices are needed: those with a level that a price
+    /// can reach, or a trailing stop, which a price can still set.
     fn wanted(&self) -> HashSet<Key> {
+        let needs = |l: &&Leg| guard::Guard::of(&l.sl).is_some() || l.sl.trailing_enabled;
         self.states
             .values()
+            .filter(needs)
             .map(|l| (l.sl.symbol.clone(), l.sl.exchange.clone()))
             .collect()
     }

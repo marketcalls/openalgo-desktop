@@ -53,7 +53,7 @@ impl Inner {
                 );
             }
             let then = if self.has_prices(stop, now) {
-                Guard::of(&stop.sl).tried_again()
+                Guard::of_reached(&stop.sl).tried_again()
             } else {
                 "not tried again before prices reach OpenAlgo".to_string()
             };

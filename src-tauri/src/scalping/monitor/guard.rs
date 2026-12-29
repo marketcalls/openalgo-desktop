@@ -7,7 +7,7 @@
 use super::exits::protected_side;
 use super::rest::Left;
 use super::telling::{begins, on_leg};
-use super::{leg_risk, Inner, SentBy};
+use super::{leg_risk, Inner, Leg, SentBy};
 use crate::risk::{evaluate_position, BreachReason};
 use crate::scalping::store::SlState;
 
@@ -47,12 +47,18 @@ impl Guard {
         }
     }
 
-    /// What `sl` has. A stop that no price can reach is none.
-    pub(super) fn of(sl: &SlState) -> Self {
+    /// What `sl` has. A stop that no price can reach is none, and a row can be
+    /// left with neither.
+    pub(super) fn of(sl: &SlState) -> Option<Self> {
         let risk = leg_risk("", sl);
         let has_stop = risk.effective_stop().is_some_and(|p| p < NO_STOP_ABOVE);
         let has_target = risk.target_price.is_some_and(|p| p > 0.0);
-        Self::with(has_stop, has_target).unwrap_or(Self::Stop)
+        Self::with(has_stop, has_target)
+    }
+
+    /// The same of one that a price has reached, so that something is set.
+    pub(super) fn of_reached(sl: &SlState) -> Self {
+        Self::of(sl).unwrap_or(Self::Stop)
     }
 
     /// What a message about it begins with, before the contract's name.
@@ -68,6 +74,15 @@ impl Guard {
         match self {
             Self::Stop | Self::Both => "stop",
             Self::Target => "target",
+        }
+    }
+
+    /// That it stays, in a sentence that ends with a space.
+    pub(super) fn stays(self) -> &'static str {
+        match self {
+            Self::Stop => "The stop that is there stays as it is. ",
+            Self::Target => "The target that is there stays as it is. ",
+            Self::Both => "The stop and the target that are there stay as they are. ",
         }
     }
 
@@ -125,16 +140,23 @@ impl Guard {
 }
 
 impl Inner {
+    /// The leg `key`, when a stop-loss or a target is set on it. A position
+    /// whose row has neither is one without a stop.
+    pub(super) fn with_a_level(&self, key: &str) -> Option<&Leg> {
+        let leg = self.states.get(key);
+        leg.filter(|l| Guard::of(&l.sl).is_some())
+    }
+
     /// What is set on the leg `key`, for whichever side.
     pub(super) fn guard(&self, key: &str) -> Option<Guard> {
-        self.states.get(key).map(|l| Guard::of(&l.sl))
+        self.states.get(key).and_then(|l| Guard::of(&l.sl))
     }
 
     /// What is set on it for a position on `side`.
     pub(super) fn guard_for(&self, key: &str, side: i64) -> Option<Guard> {
         let stop = self.states.get(key);
         stop.filter(|l| protected_side(&l.sl) == side)
-            .map(|l| Guard::of(&l.sl))
+            .and_then(|l| Guard::of(&l.sl))
     }
 
     /// The level of `sl` that the last price has reached.
@@ -144,7 +166,7 @@ impl Inner {
         match evaluate_position(&leg_risk(key, sl), price).reason {
             Some(BreachReason::Target) => Guard::Target.either(),
             Some(_) => Guard::Stop.either(),
-            None => Guard::of(sl).either(),
+            None => Guard::of_reached(sl).either(),
         }
     }
 
@@ -159,5 +181,5 @@ impl Inner {
 /// What a message about the stop or the target `sl` of the leg `key` begins
 /// with.
 pub(super) fn subject_of(key: &str, sl: &SlState) -> String {
-    on_leg(Guard::of(sl).begins(), key)
+    on_leg(Guard::of_reached(sl).begins(), key)
 }

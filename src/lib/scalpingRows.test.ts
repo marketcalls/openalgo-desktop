@@ -220,6 +220,24 @@ describe('buildPositionRows', () => {
       expect(issue(quantity, over)).toBe(want)
     })
 
+    // Neither a stop-loss nor a target is on it: nothing waits for a price or an
+    // order, and nothing is for the other side.
+    it.each([
+      ['a long', 65, { side: 'BUY' as const, currentSl: 0 }],
+      ['a short', -65, { side: 'SELL' as const, currentSl: Number.MAX_SAFE_INTEGER }],
+      ['a short, from a long', -65, { side: 'BUY' as const, currentSl: 0 }],
+    ])('says that nothing is set on %s', (_name, quantity, none) => {
+      const neither = (over: Partial<SLState>) =>
+        buildPositionRows([pos({ quantity })], [], stop({ ...none, target: 0, ...over }))[0]
+      for (const over of [{}, { watched: true }, { watched: false }, { waitsFor: 'order 7' }]) {
+        const row = neither(over)
+        expect([row.sl, row.target]).toEqual([null, null])
+        expect([row.stopIssue, row.stopAlso]).toEqual(['nothing_set', null])
+      }
+      const row = neither({ watched: false, exit: exit('needs_you') })
+      expect([row.stopIssue, row.stopAlso]).toEqual(['needs_you', 'nothing_set'])
+    })
+
     // A stop that needs the trader, or waits for an order, protected the rest
     // of the position by its note, while no price reached it at all.
     it.each([

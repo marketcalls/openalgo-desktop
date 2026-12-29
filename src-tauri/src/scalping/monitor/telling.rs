@@ -235,7 +235,7 @@ impl Inner {
         } else {
             format!(
                 "{}: the price is beyond {} and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel {} there, the exit is {}.",
-                subject_of(key, sl), level, what, named(resting()), open, them, Guard::of(sl).tried_again()
+                subject_of(key, sl), level, what, named(resting()), open, them, Guard::of_reached(sl).tried_again()
             )
         };
         let side = protected_side(sl);
@@ -247,7 +247,7 @@ impl Inner {
     /// before them is not known, the side the position book shows; 0 when that
     /// says nothing either.
     pub(super) fn held_side(&self, key: &str, a: &ExitAttempt) -> i64 {
-        if let Some(stop) = self.states.get(key) {
+        if let Some(stop) = self.with_a_level(key) {
             return protected_side(&stop.sl);
         }
         let leg = self.attempts.get(key).filter(|_| a.net0_unknown);
@@ -396,7 +396,7 @@ impl Inner {
 
     /// The order the stop of a leg waits for (`RiskMonitor::waits_for`).
     pub(super) fn waits_for(&self, key: &str, now: DateTime<Utc>) -> Option<String> {
-        let sl = &self.states.get(key)?.sl;
+        let sl = &self.with_a_level(key)?.sl;
         let sent = self.attempts.get(key).filter(|_| self.covered(key, sl))?;
         let mut taking = sent.attempt.taking(protected_side(sl));
         taking.find(|c| late(c, now)).map(order_words)
@@ -475,7 +475,7 @@ pub(super) fn waiting_part(
     // Without the position before the orders nobody can say what was added.
     let added = a.expected().map_or(0, |_| net.abs() - a.most(net.signum()));
     let ended = a.settled_at.filter(|_| a.ended());
-    let guard = Guard::of(sl);
+    let guard = Guard::of_reached(sl);
     let what = if added > 0 {
         format!(
             "the position is now {}, {} more than its exit is for. The {} closes the added {}",
@@ -627,7 +627,7 @@ impl RiskMonitor {
             "{}: the position book could not be read, so no exit was sent: {}. The position may still be open. The exit is {}. Check the position yourself.",
             subject_of(key, sl),
             quoted(why),
-            Guard::of(sl).tried_again()
+            Guard::of_reached(sl).tried_again()
         );
         self.tell_cause(key, why, message);
     }
@@ -739,8 +739,10 @@ impl RiskMonitor {
     }
 
     /// A stop saved after an exit order that is now held for the trader does
-    /// not fire until that order is settled: said once per saved stop.
+    /// not fire until that order is settled: said once per saved stop. One with
+    /// neither level fires at no price.
     pub(super) fn held_back(&self, inner: &Inner, key: &str, sl: &SlState) -> Option<Alert> {
+        Guard::of(sl)?;
         let gen = (sl.id, sl.version);
         let e = inner.attempts.get(key).filter(|_| inner.covered(key, sl))?;
         let reason = format!("held_back {}", gen.1);

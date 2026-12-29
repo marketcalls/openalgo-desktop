@@ -992,6 +992,47 @@ Feature: The scalping terminal
     When the price reaches the target
     Then the trader is told that the target was reached, and 130 are sold
 
+  # Source: src-tauri/src/scalping/monitor/predefined.rs
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_target_that_is_no_price_is_told_and_nothing_is_saved"
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "the_stop_beside_such_a_target_is_set_and_the_target_is_told"
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "such_a_target_leaves_the_one_that_is_there"
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_stop_that_is_no_price_is_told_with_its_target"
+  # Test: src-tauri/src/scalping/monitor/predefined.rs "a_level_that_is_no_price_is_said_and_never_none"
+  @FR-SCL-63
+  Scenario: A predefined target that is no price is told, and not saved
+    Given a predefined target of 10 points
+    When the trader sells 65 at 8
+    Then nothing is saved, and the trader is told that the target is not set, and why
+    When a predefined stop-loss of 5 points is ticked beside it
+    Then the stop-loss is set at 13, and the trader is told that only the target is not set
+    And a target that was on the position already stays as it is
+
+  # Source: src-tauri/src/scalping/monitor/predefined.rs
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_stop_alone_leaves_the_target_that_is_there"
+  @FR-SCL-63
+  Scenario: A predefined stop-loss alone leaves the target of the position
+    Given a short position of 65 with a stop-loss and a target
+    When the trader sells 65 more with only a predefined stop-loss
+    Then the stop-loss is the new one, and the target stays
+    When an order turns the position round instead
+    Then the target of the other side is not taken over
+
+  # Source: src-tauri/src/scalping/monitor/guard.rs
+  # Source: src/components/scalping/StopNote.tsx
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_row_with_neither_level_is_not_said_to_have_one"
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_row_with_neither_level_is_for_no_side"
+  # Test: src-tauri/tests/it/scalping/no_such_price.rs "a_row_with_neither_level_needs_no_prices"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_with_neither_level_on_the_row"
+  # Test: src/lib/scalpingRows.test.ts "says that nothing is set on %s"
+  # Test: src/components/scalping/StopNote.test.tsx "that nothing is set, and what follows from it"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "does not say that a target is set when none is, on %s"
+  @FR-SCL-62
+  Scenario: A row with neither level is a position without a stop
+    Given a position of 260 whose row has no stop-loss and no target, and an order of 130 whose answer was lost
+    Then the message, the Health page and the reminders say that a Close still sends the other 130
+    And none of them speaks of a stop or a target
+    And the row says that nothing is set
+
   # Source: src/lib/scalpingRows.ts
   # Test: src/lib/scalpingRows.test.ts "says beside it that no prices come: %s"
   # Test: src/pages/Scalping.stops.test.tsx "says Not watched beside Needs you while no price reaches the stop"

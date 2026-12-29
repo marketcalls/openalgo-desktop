@@ -222,6 +222,21 @@ describe('SetSLDialog on a position with a target alone', () => {
     expect(sent).not.toHaveProperty('currentSl')
   })
 
+  it.each([
+    ['a long', 'BUY' as const, 0, '120'],
+    ['a short', 'SELL' as const, Number.MAX_SAFE_INTEGER, '80'],
+  ])('does not say that a target is set when none is, on %s', async (_name, side, none, to) => {
+    const onSave = targetAlone(side, none, 0)
+    const target = screen.getByLabelText('Target price (optional)')
+    expect([stopLoss(), target].map((field) => (field as HTMLInputElement).value)).toEqual(['', ''])
+    expect(screen.queryByText(/Only a target is set/)).not.toBeInTheDocument()
+    expect(save()).toBeDisabled()
+    await userEvent.type(target, to)
+    await userEvent.click(save())
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ initialSl: none, target: Number(to) })
+  })
+
   it('saves a stop-loss that is entered, and trails only from one', async () => {
     const onSave = targetAlone('BUY', 0, 110)
     await userEvent.click(screen.getByRole('checkbox', { name: 'Enable trailing stop-loss' }))
