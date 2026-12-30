@@ -6,6 +6,7 @@
 use super::report::{self, ReportRange, REPORT_TRADE_LIMIT};
 use super::settings;
 use crate::sandbox::charges::{default_config_values, trade_value, Market};
+use crate::sandbox::clock;
 use crate::sandbox::core::blocking;
 use crate::sandbox::{Sandbox, SandboxError, SbResult};
 use rust_decimal::Decimal;
@@ -29,11 +30,12 @@ pub struct OrderCharges {
 }
 
 impl Sandbox {
-    /// `GET /sandbox/commissions/api/settings`: the plan and the statutory
-    /// schedule of `market`.
+    /// `GET /sandbox/commissions/api/settings`: the plan and today's
+    /// statutory schedule of `market`.
     pub async fn charge_settings(&self, market: Market) -> SbResult<Value> {
         blocking(self.core(), move |c| {
-            Ok(c.db.with_conn(|conn| settings::settings(conn, market))?)
+            let today = c.now().date();
+            Ok(c.db.with_conn(|conn| settings::settings(conn, market, today))?)
         })
         .await
     }
@@ -48,10 +50,10 @@ impl Sandbox {
     ) -> SbResult<(&'static str, Value)> {
         let values = settings::values_to_save(&payload).map_err(SandboxError::bad_request)?;
         blocking(self.core(), move |c| {
-            let now = c.now_ts();
+            let now = c.now();
             Ok(c.db.with_tx(|tx| {
-                settings::write(tx, &values, &now)?;
-                settings::settings(tx, market)
+                settings::write(tx, &values, &clock::ts(now))?;
+                settings::settings(tx, market, now.date())
             })?)
         })
         .await
@@ -62,10 +64,10 @@ impl Sandbox {
     /// to their defaults. Trades and funds are not touched.
     pub async fn reset_charge_settings(&self, market: Market) -> SbResult<Value> {
         blocking(self.core(), move |c| {
-            let now = c.now_ts();
+            let now = c.now();
             Ok(c.db.with_tx(|tx| {
-                settings::write(tx, &default_config_values(), &now)?;
-                settings::settings(tx, market)
+                settings::write(tx, &default_config_values(), &clock::ts(now))?;
+                settings::settings(tx, market, now.date())
             })?)
         })
         .await
@@ -75,8 +77,9 @@ impl Sandbox {
     /// the payload names, or the saved one.
     pub async fn estimate_charges(&self, payload: Value, market: Market) -> SbResult<Value> {
         blocking(self.core(), move |c| {
+            let today = c.now().date();
             let r =
-                c.db.with_conn(|conn| settings::estimate(conn, &payload, market))?;
+                c.db.with_conn(|conn| settings::estimate(conn, &payload, market, today))?;
             r.map_err(SandboxError::bad_request)
         })
         .await
@@ -109,7 +112,7 @@ impl Sandbox {
         .await
     }
 
-    /// What one order would be charged under the saved plan (web
+    /// What one order would be charged today under the saved plan (web
     /// `charges_for_order`): refused when the symbol is not in the master
     /// or orders cannot be placed on its exchange.
     pub async fn order_charges(&self, order: OrderCharges) -> SbResult<Value> {
@@ -128,8 +131,9 @@ impl Sandbox {
             return Err(SandboxError::bad_request(TRADE_TOO_LARGE));
         };
         blocking(self.core(), move |c| {
+            let today = c.now().date();
             let priced =
-                c.db.with_conn(|conn| super::order_charges(conn, &order, value))?;
+                c.db.with_conn(|conn| super::order_charges(conn, &order, value, today))?;
             priced.ok_or_else(|| {
                 SandboxError::bad_request(format!(
                     "Orders cannot be placed on {}, so no charges apply to it",

@@ -1,17 +1,31 @@
-//! The rate card: one row per segment, the two markets, and which segment an
-//! order belongs to (web `sandbox/charges.py` `SEGMENTS`, `classify_segment`).
+//! The rate card: one row per segment, the rates that change on a date, the
+//! two markets, and which segment an order belongs to (web
+//! `sandbox/charges.py` `SEGMENTS`, `RATE_CHANGES`, `classify_segment`).
 //!
-//! Statutory rates are code, the brokerage plan is the trader's data: a rate
-//! change edits [`SEGMENTS`], moves [`STATUTORY_SCHEDULE_AS_OF`] and adds a
-//! test, with no migration, and trades already made keep what they paid.
+//! Statutory rates are code, the brokerage plan is the trader's data. An
+//! exchange charge announced for a later day is a [`RateChange`] with its
+//! first trade date, any other rate change edits [`SEGMENTS`]; both move
+//! [`STATUTORY_SCHEDULE_AS_OF`] and add a test, with no migration, and trades
+//! already made keep what they paid.
 
+use crate::brokers::common::underlying::extract_underlying;
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::Serialize;
 
+/// A date of the rate card. Only constants are made with it, so a date that
+/// does not exist fails the build.
+const fn day(year: i32, month: u32, day: u32) -> NaiveDate {
+    match NaiveDate::from_ymd_opt(year, month, day) {
+        Some(date) => date,
+        None => panic!("no such date"),
+    }
+}
+
 /// The date the statutory schedule was last checked against the published
-/// rates, shown on the settings page.
-pub const STATUTORY_SCHEDULE_AS_OF: &str = "2026-11-23";
+/// rates. Pages show it through [`schedule_as_of`].
+pub(super) const STATUTORY_SCHEDULE_AS_OF: NaiveDate = day(2026, 12, 30);
 
 /// The two markets the rate card is split into. A trader is on one or the
 /// other and a page shows the logged-in broker's alone: a schedule of
@@ -70,7 +84,9 @@ pub struct Segment {
     /// GST on brokerage, exchange transaction charges and SEBI fees.
     pub gst: Decimal,
     /// Exchange transaction charge by exchange code, the main exchange first,
-    /// any Investor Protection Fund Trust levy included.
+    /// any Investor Protection Fund Trust levy included. `RATE_CHANGES`
+    /// holds what an exchange has announced since, so read it through
+    /// `exchange_rates_on`.
     pub exchange_txn: &'static [(&'static str, Decimal)],
     /// The part of `exchange_txn` that is the levy, by exchange code. Not
     /// charged again: listed so a breakdown can show it on its own line.
@@ -90,9 +106,34 @@ impl Segment {
         self.exchange_txn.iter().map(|(e, _)| *e).collect()
     }
 
-    /// The transaction charge rate on `exchange` (zero when it has none).
-    pub(crate) fn exchange_rate(&self, exchange: &str) -> Decimal {
-        rate_on(self.exchange_txn, exchange)
+    /// The transaction charge rates in force on a trade date, the main
+    /// exchange first.
+    pub(crate) fn exchange_rates_on(&self, on: NaiveDate) -> Vec<(&'static str, Decimal)> {
+        let mut rates = self.exchange_txn.to_vec();
+        for change in RATE_CHANGES.iter().filter(|c| c.since <= on) {
+            for (exchange, rate) in &mut rates {
+                if change.segment == self.key && change.exchange == *exchange {
+                    *rate = change.rate;
+                }
+            }
+        }
+        rates
+    }
+
+    /// The transaction charge rate of one contract on a trade date (zero on
+    /// an exchange that has none). BSE bills its options by underlying;
+    /// without a symbol a BSE option is taken for a Sensex or Bankex one.
+    pub(crate) fn exchange_rate(
+        &self,
+        exchange: &str,
+        on: NaiveDate,
+        symbol: Option<&str>,
+    ) -> Decimal {
+        let bse_option = self.key == "fno_options" && exchange.eq_ignore_ascii_case("BFO");
+        if bse_option && symbol.is_some_and(|s| !is_on_sensex_or_bankex(s)) {
+            return BSE_OTHER_OPTIONS_RATE;
+        }
+        rate_on(&self.exchange_rates_on(on), exchange)
     }
 
     /// The levy part of [`Segment::exchange_rate`] on `exchange`.
@@ -113,6 +154,64 @@ fn rate_on(rates: &[(&str, Decimal)], exchange: &str) -> Decimal {
         .find(|(e, _)| e.eq_ignore_ascii_case(exchange))
         .map(|(_, r)| *r)
         .unwrap_or(Decimal::ZERO)
+}
+
+/// An exchange transaction charge that applies from a trade date on.
+///
+/// Exchanges announce a new rate weeks before it starts. Listed here it can
+/// be released at any time, and every trade pays the rate of its own day.
+#[derive(Debug)]
+pub(super) struct RateChange {
+    pub since: NaiveDate,
+    /// [`Segment::key`].
+    pub segment: &'static str,
+    pub exchange: &'static str,
+    pub rate: Decimal,
+}
+
+const JAN_2027: NaiveDate = day(2027, 1, 1);
+
+/// Oldest first. BSE notices 20261217-21 (equity) and 20261217-22 (options).
+pub(super) static RATE_CHANGES: [RateChange; 3] = [
+    RateChange {
+        since: JAN_2027,
+        segment: "equity_delivery",
+        exchange: "BSE",
+        rate: dec!(0.003),
+    },
+    RateChange {
+        since: JAN_2027,
+        segment: "equity_intraday",
+        exchange: "BSE",
+        rate: dec!(0.003),
+    },
+    RateChange {
+        since: JAN_2027,
+        segment: "fno_options",
+        exchange: "BFO",
+        rate: dec!(0.0355),
+    },
+];
+
+/// What BSE charges on Sensex 50 and single stock options, Rs 500 per crore
+/// of premium. BSE notice 20240927-37; notice 20261217-22 leaves it unchanged.
+const BSE_OTHER_OPTIONS_RATE: Decimal = dec!(0.005);
+
+/// The underlying is read whole, so SENSEX50 is not taken for SENSEX.
+fn is_on_sensex_or_bankex(symbol: &str) -> bool {
+    matches!(
+        extract_underlying(symbol, "BFO").as_deref(),
+        Some("SENSEX" | "BANKEX")
+    )
+}
+
+/// The date the rates in force on `on` were last checked or changed.
+pub(crate) fn schedule_as_of(on: NaiveDate) -> NaiveDate {
+    RATE_CHANGES
+        .iter()
+        .map(|change| change.since)
+        .filter(|since| *since <= on)
+        .fold(STATUTORY_SCHEDULE_AS_OF, Ord::max)
 }
 
 /// Rs 10 per crore of turnover.
@@ -177,7 +276,8 @@ pub static SEGMENTS: [Segment; 10] = [
         key: "fno_options",
         label: "F&O Options",
         group: "Equity F&O",
-        applies_to: "Options on NFO and BFO, charged on the premium",
+        applies_to:
+            "Options on NFO and BFO, charged on the premium. BFO shows the Sensex and Bankex rate",
         default_flat: dec!(20),
         default_percent: dec!(0),
         stt_buy: ZERO,
