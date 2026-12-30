@@ -34,6 +34,7 @@ class FakeMac:
         self.images = os.path.join(root, "images")
         self.calls: list[list[str]] = []
         self.verdicts: list[str] = []
+        self.sent = 0
         self.failures: dict[str, int] = {}
         self.authority = "Authority=Developer ID Application: Test (TEAM)"
 
@@ -66,7 +67,11 @@ class FakeMac:
     def notarytool(self, args, _env):
         if args[0] == "log":
             return '{"issues": [{"message": "The signature is invalid."}]}'
-        return "Uploading\n" + json.dumps({"id": "1", "status": self.verdicts.pop(0) if self.verdicts else "Accepted"})
+        if args[0] == "submit":
+            self.sent += 1
+            return "Uploading\n" + json.dumps({"id": str(self.sent), "message": "Successfully uploaded file"})
+        assert args[:2] == ["info", str(self.sent)], args
+        return json.dumps({"id": args[1], "status": self.verdicts.pop(0) if self.verdicts else "Accepted"})
 
     def stapler(self, args, _env):
         if args[0] == "staple" and os.path.isdir(args[1]):
@@ -105,9 +110,11 @@ class SignMacos(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = tmp.name
         self.mac = FakeMac(self.root)
-        for name, value in (("execute", self.mac), ("RETRY_SECONDS", 0)):
+        for name, value in (("execute", self.mac), ("RETRY_SECONDS", 0), ("NOTARY_WAIT", 4), ("NOTARY_POLL", 1)):
             self.addCleanup(setattr, sign_macos, name, getattr(sign_macos, name))
             setattr(sign_macos, name, value)
+        self.addCleanup(setattr, sign_macos.time, "sleep", sign_macos.time.sleep)
+        sign_macos.time.sleep = lambda _seconds: None
         self.folder = os.path.join(self.root, "macos-aarch64")
         self.dmg = os.path.join(self.folder, "dmg", "OpenAlgo Desktop_1.2.3_aarch64.dmg")
         self.bundle = os.path.join(self.folder, "macos", "OpenAlgo Desktop.app.tar.gz")
@@ -169,6 +176,13 @@ class SignMacos(unittest.TestCase):
         for verdicts in (["Invalid"], ["Accepted", "Invalid"]):
             self.mac.verdicts = list(verdicts)
             self.refused("The signature is invalid.")
+
+    def test_a_slow_check_is_waited_for_and_not_sent_again(self):
+        self.mac.verdicts = ["In Progress", "In Progress", "Accepted"]
+        self.assertEqual(self.sign()[0], 0)
+        self.assertEqual(self.mac.sent, 2, "the app and the installer, once each")
+        self.mac.verdicts = ["In Progress"] * 10
+        self.refused("has not finished checking app.zip")
 
     def test_a_signature_that_is_not_a_developer_id_is_refused(self):
         self.mac.authority = "Signature=adhoc"
