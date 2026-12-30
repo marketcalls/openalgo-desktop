@@ -87,9 +87,10 @@ impl Holder {
     /// strategies of one name are told apart whatever they trade. A script
     /// that runs on several symbols is one strategy.
     pub fn of_sender(order: &TaggedOrder) -> Self {
-        let its = |text: &String| {
-            let by_contract = is_deployment_id(&order.strategy);
-            by_contract.then(|| text.clone()).unwrap_or_default()
+        let by_contract = is_deployment_id(&order.strategy);
+        let its = |text: &String| match by_contract {
+            true => text.clone(),
+            false => String::new(),
         };
         Self {
             strategy: order.strategy.clone(),

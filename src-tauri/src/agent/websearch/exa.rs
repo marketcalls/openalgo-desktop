@@ -38,9 +38,9 @@ async fn ask_exa(
     key: &Secret,
     what: &str,
     timeout: Duration,
-) -> Result<Value, Outcome> {
+) -> Result<Value, Box<Outcome>> {
     let Ok(_place) = tokio::time::timeout(net.gate_wait, net.gate.acquire()).await else {
-        return Err(Outcome::busy(EXA, what));
+        return Err(Box::new(Outcome::busy(EXA, what)));
     };
     ask_json(Ask {
         provider: EXA,
@@ -51,7 +51,7 @@ async fn ask_exa(
         timeout,
     })
     .await
-    .map_err(|message| Outcome::failed(EXA, message))
+    .map_err(|message| Box::new(Outcome::failed(EXA, message)))
 }
 
 /// A query without its `site:` terms, and the sites they named
@@ -120,7 +120,7 @@ pub async fn search(net: &Net, query: &str, max_results: usize, key: &Secret) ->
     );
     let payload = match asked.await {
         Ok(p) => p,
-        Err(outcome) => return outcome,
+        Err(outcome) => return *outcome,
     };
     let results: Vec<Link> = objects(&payload, "results")
         .into_iter()
@@ -183,7 +183,7 @@ pub async fn fetch(net: &Net, url: &str, key: &Secret) -> Outcome {
     );
     let payload = match asked.await {
         Ok(p) => p,
-        Err(outcome) => return outcome,
+        Err(outcome) => return *outcome,
     };
     let row = objects(&payload, "results").first().copied();
     let field = |name: &str| row.and_then(|r| r.get(name));
@@ -248,7 +248,7 @@ pub async fn research(net: &Net, question: &str, key: &Secret) -> Outcome {
     );
     let payload = match asked.await {
         Ok(p) => p,
-        Err(outcome) => return outcome,
+        Err(outcome) => return *outcome,
     };
     let citations: Vec<Citation> = objects(&payload, "citations")
         .into_iter()

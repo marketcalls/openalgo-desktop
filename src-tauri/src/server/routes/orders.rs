@@ -108,7 +108,7 @@ pub async fn order_strategies(State(ctx): Ctx, body: JsonBody) -> Response {
     let Some(orderids) = orderids_in(&body) else {
         return send(Reply::error(
             400,
-            &format!("Send the order ids as a list of up to {MOST_ORDERIDS} strings."),
+            format!("Send the order ids as a list of up to {MOST_ORDERIDS} strings."),
         ));
     };
     let trades = body.0.get("trades") == Some(&Value::Bool(true));
