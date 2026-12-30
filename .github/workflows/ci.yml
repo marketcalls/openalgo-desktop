@@ -514,6 +514,11 @@ jobs:
         run: |
           python3 scripts/ci/test_check_no_e2e_build.py
           python3 scripts/ci/test_release_workflow.py
+      - name: macOS signing tests
+        # scripts/ci/sign_macos.py, which a release runs on the app this
+        # workflow built (macos-sign.yml), with Apple's tools played by a
+        # fake. CI holds no certificate.
+        run: python3 scripts/ci/test_sign_macos.py
       - name: Action pin tests
         # Every action pinned to a commit with its version beside it, and no
         # checkout but download-stats.yml's leaves its token in the job.

@@ -14,7 +14,9 @@ name: Release
 # gate approved, checks each is the file GitHub recorded for that run, signs
 # the update bundles with the update key and attaches them. Nothing is
 # compiled, so a release takes minutes, and what a trader downloads is byte
-# for byte the file CI built. Not every file was started in CI; what that
+# for byte the file CI built; the macOS app alone gets Apple's signature
+# first and is started again with it (macos-sign.yml, once a certificate is
+# configured). Not every file was started in CI; what that
 # run's install smoke and native E2E did with each, on fresh runners:
 #   Windows setup .exe      installed, started, account created and signed
 #                           in (Windows Server 2022 and 2025)
@@ -32,11 +34,11 @@ name: Release
 #
 # The full rebuild (the `build` job) is the fallback, started by hand:
 # Actions > Release > Run workflow, with the tag and build: rebuild. Use it
-# when CI's bundles have expired (CI keeps them 7 days) or once Apple or
-# Windows code signing is configured, since that signature goes inside the
-# app at build time and the rebuilt installers are then not the files the
-# install smoke tested. A rebuild makes no server packages or image, so it is
-# refused unless its without_server input is ticked too.
+# when CI's bundles have expired (CI keeps them 7 days) or once Windows code
+# signing is configured, since that signature goes inside the app at build
+# time and the rebuilt installers are then not the files the install smoke
+# tested. A rebuild makes no server packages or image, so it is refused
+# unless its without_server input is ticked too.
 #
 # Release gate (the `verify` job, which every other job waits for): the tag
 # must point at a commit on master, its dependencies must pass a fresh
@@ -77,7 +79,11 @@ name: Release
 # (macOS Gatekeeper and Windows SmartScreen will warn). Configure them under
 # Settings > Secrets and variables > Actions:
 #
-# macOS code signing (all three together):
+# macOS code signing. A release of CI's bundles needs the certificate and the
+# notary key (the second choice below): macos-sign.yml signs what CI tested,
+# has Apple check it and starts the signed app before it is attached. The
+# rebuild signs in its own build and takes either choice.
+#   The certificate, all three together:
 #   APPLE_CERTIFICATE            base64 of the Developer ID Application .p12
 #   APPLE_CERTIFICATE_PASSWORD   password of that .p12
 #   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Name (TEAMID)"
@@ -109,9 +115,9 @@ name: Release
 # Authenticode on Windows). A platform whose signing secrets are configured
 # but whose installer is not signed fails its build. The release notes then
 # state, per platform, what that check found; they never say "signed" for an
-# installer that was not. CI's installers carry no code signature (CI has no
-# certificate), so with Apple or Windows signing configured the gate refuses
-# the ci-bundles path, and the notes of a ci-bundles release say so.
+# installer that was not. CI has no certificate: a release of its bundles
+# signs the macOS ones afterwards, and with Windows signing configured the
+# gate refuses that path.
 
 on:
   push:
@@ -175,6 +181,7 @@ jobs:
       sha: ${{ steps.commit.outputs.sha }}
       ci_run_id: ${{ steps.bundles.outputs.ci_run_id }}
       ci_run_attempt: ${{ steps.bundles.outputs.ci_run_attempt }}
+      sign_macos: ${{ steps.signing.outputs.macos }}
     env:
       # The pushed tag, or the tag named when the gate is run by hand.
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
@@ -326,20 +333,31 @@ jobs:
             echo "::error title=Release gate::The TAURI_SIGNING_PRIVATE_KEY secret is not set. In-app updates are signed with it; see docs/release/updates.md."
             exit 1
           fi
-      - name: No code signing is configured that CI's installers lack
+      - name: The code signing that is configured can be done to CI's installers
         # CI has no Apple or Windows certificate, so its installers carry no
-        # code signature, and adding one afterwards would change the files
-        # the install smoke tested. With either configured, the release
+        # code signature. The macOS ones get theirs in the sign-macos job,
+        # which needs the certificate and the notary key: a signed app Apple
+        # has not checked is blocked like an unsigned one. Nothing signs
+        # CI's Windows installers, so with that certificate the release
         # builds again (build: rebuild). Only whether the secrets are set is
         # read here.
+        id: signing
         if: steps.mode.outputs.mode != 'rebuild'
         env:
-          HAS_CODE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' || secrets.WINDOWS_CERTIFICATE != '' }}
+          HAS_WINDOWS: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+          HAS_APPLE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_ALL_APPLE: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_PRIVATE_KEY != '' }}
         run: |
-          if [ "$HAS_CODE_SIGNING" = "true" ]; then
-            echo "::error title=Release gate::Apple or Windows code signing is configured, and CI's installers are not code-signed. Release with Actions > Release > Run workflow, build: rebuild."
+          if [ "$HAS_WINDOWS" = "true" ]; then
+            echo "::error title=Release gate::Windows code signing is configured, and CI's installers are not code-signed. Release with Actions > Release > Run workflow, build: rebuild."
             exit 1
           fi
+          if [ "$HAS_APPLE" = "true" ] && [ "$HAS_ALL_APPLE" != "true" ]; then
+            echo "::error title=Release gate::The Apple certificate is configured, but not its password, its identity or the notary key (APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_PRIVATE_KEY). See docs/release/release-workflow.md."
+            exit 1
+          fi
+          echo "Sign CI's macOS app for Apple: ${HAS_ALL_APPLE}"
+          echo "macos=${HAS_ALL_APPLE}" >> "$GITHUB_OUTPUT"
 
   create-release:
     name: create draft release
@@ -399,13 +417,38 @@ jobs:
           fi
           echo "release_id=${id}" >> "$GITHUB_OUTPUT"
 
+  sign-macos:
+    # Apple's signature and notarization for the macOS app CI tested, then
+    # the signed app started again.
+    name: macOS
+    needs: verify
+    if: needs.verify.outputs.mode == 'ci-bundles' && needs.verify.outputs.sign_macos == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/macos-sign.yml
+    with:
+      sha: ${{ needs.verify.outputs.sha }}
+      run_id: ${{ needs.verify.outputs.ci_run_id }}
+      run_attempt: ${{ needs.verify.outputs.ci_run_attempt }}
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+
   ci-bundles:
     # The default path: the installers are CI's, unchanged (what its install
-    # smoke did with each: the table at the top); only the update
-    # signatures are new.
+    # smoke did with each: the table at the top) but for Apple's signature on
+    # the macOS app; the update signatures are new.
     name: sign and attach the bundles CI tested
-    needs: [verify, create-release]
-    if: needs.verify.outputs.mode == 'ci-bundles'
+    needs: [verify, create-release, sign-macos]
+    # With Apple signing configured, only after it succeeded.
+    if: >-
+      !cancelled() && needs.verify.outputs.mode == 'ci-bundles' && needs.create-release.result == 'success' &&
+      needs.sign-macos.result == (needs.verify.outputs.sign_macos == 'true' && 'success' || 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -416,6 +459,7 @@ jobs:
       SHA: ${{ needs.verify.outputs.sha }}
       RUN_ID: ${{ needs.verify.outputs.ci_run_id }}
       RUN_ATTEMPT: ${{ needs.verify.outputs.ci_run_attempt }}
+      SIGNED_MACOS: ${{ needs.sign-macos.result == 'success' }}
     steps:
       # The tagged commit: the manifest's public key, the product name and
       # the scripts are the ones the bundles were built with.
@@ -431,6 +475,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/release_bundles.py download "$SHA" --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --out "${RUNNER_TEMP}/ci-bundles"
+      - name: Download the signed macOS files
+        if: env.SIGNED_MACOS == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-signed
+          path: ${{ runner.temp }}/macos-signed
+      - name: Put them in the place of CI's unsigned ones
+        # Each signed file replaces the one of the same name, and all four
+        # must be there.
+        if: env.SIGNED_MACOS == 'true'
+        run: |
+          set -euo pipefail
+          for platform in macos-aarch64 macos-x86_64; do
+            for folder in dmg macos; do
+              unsigned="${RUNNER_TEMP}/ci-bundles/${platform}/${folder}"
+              signed="${RUNNER_TEMP}/macos-signed/${platform}/${folder}"
+              if [ "$(ls "$unsigned")" != "$(ls "$signed")" ]; then
+                echo "::error title=Release::The signed files of ${platform}/${folder} are not the ones CI built."
+                exit 1
+              fi
+              rm -r "$unsigned"
+              mv "$signed" "$unsigned"
+            done
+          done
       - name: Choose the release files, under the names GitHub publishes
         # The installers and update bundles of each platform, copied
         # unchanged; only the macOS update bundle is renamed, as
@@ -481,15 +549,19 @@ jobs:
             fi
             echo "Signed $(basename "$bundle")"
           done < "${RUNNER_TEMP}/to-sign.txt"
-      - name: Record that CI's installers carry no code signature
+      - name: Record the code signature of each installer
         # For the release notes (checksums job). CI has no code-signing
-        # certificate, and the gate refused this path if one is configured.
+        # certificate; macos-sign.yml checked the signature and Apple's
+        # ticket of what it signed.
         run: |
           set -euo pipefail
           mkdir -p signing
           for name in windows-x86_64 windows-aarch64 macos-aarch64 macos-x86_64; do
             echo "not code-signed (built by CI, which has no code-signing certificate)" > "signing/${name}.txt"
           done
+          if [ "$SIGNED_MACOS" = "true" ]; then
+            echo "signed and notarized" | tee signing/macos-aarch64.txt > signing/macos-x86_64.txt
+          fi
           for name in linux-x86_64 linux-aarch64; do
             echo "not code-signed; check the download against SHA256SUMS.txt" > "signing/${name}.txt"
           done
