@@ -23,6 +23,15 @@ names the lot size. **Not every old quantity is refused**: a script that still
 sends 10 for ten lots of CRUDEOILM, where one lot is 10, now trades one lot,
 without a message.
 
+### macOS
+
+- **The Mac app opens without the "damaged" or "could not verify" warning.**
+  It is now signed, and Apple has checked it, on Apple Silicon and Intel
+  alike. Open the `.dmg`, drag OpenAlgo Desktop to Applications and start it;
+  macOS asks once whether to open an app from the internet. The Terminal
+  command and **Open Anyway** are no longer needed. The Windows installer is
+  not signed yet.
+
 ### Brokers
 
 - **Fyers: commodity and currency orders are the size you asked for**
