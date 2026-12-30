@@ -9,6 +9,7 @@
 
 mod chain;
 mod config;
+mod exa;
 mod fetch;
 mod fetch_url;
 mod history;
@@ -16,6 +17,7 @@ mod keyed;
 mod preferred;
 mod prompt;
 mod providers;
+mod research;
 mod sources;
 mod taint;
 mod tool;
@@ -28,6 +30,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
+pub const EXA_SEARCH: &str = "/exa/search";
+pub const EXA_CONTENTS: &str = "/exa/contents";
+pub const EXA_ANSWER: &str = "/exa/answer";
 pub const TAVILY_PATH: &str = "/tavily/search";
 pub const PERPLEXITY_PATH: &str = "/perplexity/v1/agent";
 pub const DDG_HTML: &str = "/ddg/html/";
@@ -46,6 +51,9 @@ pub fn ctx() -> TestCtx {
 /// Every provider on the fake, with a gate of `places`.
 pub fn net_on(fake: &FakeServer, places: usize) -> Net {
     Net {
+        exa_search: fake.url(EXA_SEARCH),
+        exa_contents: fake.url(EXA_CONTENTS),
+        exa_answer: fake.url(EXA_ANSWER),
         tavily: fake.url(TAVILY_PATH),
         perplexity: fake.url(PERPLEXITY_PATH),
         duckduckgo_html: fake.url(DDG_HTML),

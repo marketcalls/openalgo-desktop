@@ -306,10 +306,16 @@ export interface AgentSettingsResponse {
 // =============================================================================
 
 /** The providers `ag_setting.websearch_provider` accepts. */
-export type WebSearchProviderId = 'duckduckgo' | 'tavily' | 'perplexity' | 'firecrawl' | 'tinyfish'
+export type WebSearchProviderId =
+  | 'duckduckgo'
+  | 'exa'
+  | 'firecrawl'
+  | 'perplexity'
+  | 'tavily'
+  | 'tinyfish'
 
 /** The providers that can also read a whole page, for `web_fetch`. */
-export type WebFetchProviderId = 'firecrawl' | 'tinyfish'
+export type WebFetchProviderId = 'exa' | 'firecrawl' | 'tinyfish'
 
 /**
  * What a provider gives back, and why that decides which tool it answers.
@@ -337,12 +343,14 @@ export interface WebSearchProvider {
   /** False only for DuckDuckGo, which is why search works with nothing set up. */
   needs_key: boolean
   result_kind: WebSearchResultKind
-  /** Which tool this provider answers. Perplexity answers web_research. */
+  /** The tool this provider answers when it is the search provider. */
   tool: WebSearchTool
   /** One sentence an operator can choose on. */
   description: string
   /** True when the same key also answers `web_fetch`, which reads a whole page. */
   fetch: boolean
+  /** True when the key answers `web_research`, a written answer with its sources. */
+  research: boolean
   has_api_key: boolean
   /** Display safe, never the value: `...abcd sha256:0123456789ab`. */
   api_key_fingerprint: string | null
@@ -370,11 +378,11 @@ export interface WebSearchUsage {
 }
 
 export interface WebSearchConfig {
-  /** Which provider answers web_search. Perplexity leaves it on DuckDuckGo. */
+  /** The provider asked first. One without a key, or without links, hands over to another. */
   provider: WebSearchProviderId
   /** Which provider web_fetch tries first. It has no keyless provider. */
   fetch_provider: WebFetchProviderId
-  /** True when a Firecrawl or TinyFish key is stored, so web_fetch can run. */
+  /** True when an Exa, Firecrawl or TinyFish key is stored, so web_fetch can run. */
   fetch_ready: boolean
   /**
    * Where company fundamentals are looked for first, best first. A search for

@@ -1,47 +1,123 @@
 /**
- * Desktop (D-032): who answers a link search the selected provider cannot
- * take, said the way the agent's web_search tool decides it
- * (`src-tauri/src/agent/tools/websearch/search.rs`).
+ * Who answers each web job of the Agent (finding pages, opening a page, a
+ * written answer with its sources), in the sentences the Web search panel
+ * (`components/agent/config/WebSearchPanel.tsx`) shows. Ported from the web's
+ * `components/agent/config/settingsStatus.ts` (web #2999).
  *
- * The Web search panel (`components/agent/config/WebSearchPanel.tsx`) is
- * carried over from the web, which says choosing Perplexity, or a keyed
- * provider without its key, leaves link searches on DuckDuckGo. The web's
- * tool, and the desktop's, send them to the first of Tavily, Firecrawl and
- * TinyFish that has a key, and DuckDuckGo after them. The panel calls these
- * at the few places where the web names DuckDuckGo, so it can still follow
- * the web by diff.
+ * The orders are the tools' own (`src-tauri/src/agent/websearch/mod.rs`), so
+ * the page names the provider that is really asked.
  *
- * A DuckDuckGo selection keeps link searches on DuckDuckGo, as the panel
- * says; a keyed provider gets one only when DuckDuckGo failed.
+ * Two desktop differences:
+ * - With DuckDuckGo chosen, DuckDuckGo is asked first and a provider with a
+ *   key only when DuckDuckGo failed; the web asks the one with a key first.
+ *   So a key stored for opening pages does not turn every search into a paid
+ *   one (`src-tauri/src/agent/tools/websearch/search.rs`).
+ * - The desktop has no reading of a page without a provider yet, so a page
+ *   needs a key.
  */
 
-import type { WebSearchConfig } from '@/api/agent'
+import type { WebSearchConfig, WebSearchProvider, WebSearchProviderId } from '@/api/agent'
 
-/** The keyed link providers, in the order the tool tries them. */
-const KEYED_LINK_PROVIDERS = ['tavily', 'firecrawl', 'tinyfish'] as const
+/** The keyed link providers, in the order the agent turns to them. */
+const LINK_ORDER: readonly WebSearchProviderId[] = ['tavily', 'exa', 'firecrawl', 'tinyfish']
 
-/**
- * The provider that answers a link search the selected one cannot take: the
- * first of Tavily, Firecrawl and TinyFish with a stored key, other than the
- * selected one, and DuckDuckGo after them.
- */
-export function linkFallback(config: WebSearchConfig): string {
-  for (const id of KEYED_LINK_PROVIDERS) {
-    const entry = config.providers.find((provider) => provider.id === id)
-    if (entry && id !== config.provider && entry.has_api_key) return entry.label
-  }
-  return 'DuckDuckGo'
+/** The research providers, in the order the agent turns to them. */
+const RESEARCH_ORDER: readonly WebSearchProviderId[] = ['perplexity', 'exa']
+
+/** The page providers, in the order the agent turns to them. */
+const FETCH_ORDER: readonly WebSearchProviderId[] = ['exa', 'firecrawl', 'tinyfish']
+
+export interface RoutingState {
+  text: string
+  warn: boolean
 }
 
-/** The card description's sentence on what choosing Perplexity does to link searches. */
-export const PERPLEXITY_LEAVES_LINK_SEARCHES =
-  'Perplexity answers questions with citations through a separate tool, so choosing it leaves ' +
-  'link searches on the first of Tavily, Firecrawl and TinyFish that has a key, and on ' +
-  'DuckDuckGo otherwise.'
+function providerOf(config: WebSearchConfig, id: WebSearchProviderId) {
+  return config.providers.find((entry) => entry.id === id)
+}
+
+/** The first provider with a key, the chosen one before the others. */
+function firstReady(
+  config: WebSearchConfig,
+  order: readonly WebSearchProviderId[],
+  chosen: WebSearchProviderId
+) {
+  return [...order]
+    .sort((a, b) => Number(b === chosen) - Number(a === chosen))
+    .map((id) => providerOf(config, id))
+    .find((entry) => entry?.ready)
+}
+
+/** What the saved configuration does with a link search, naming who answers it. */
+export function searchRoutingState(config: WebSearchConfig): RoutingState {
+  const chosen = providerOf(config, config.provider)
+  const keyed = firstReady(config, LINK_ORDER, config.provider)?.label
+  if (chosen?.needs_key === false) {
+    const behind = keyed ? ` ${keyed} is asked only when DuckDuckGo fails.` : ''
+    return {
+      text: `Link searches run on DuckDuckGo, which needs no key.${behind}`,
+      warn: false,
+    }
+  }
+  const answers = keyed ?? 'DuckDuckGo'
+  if (chosen && !chosen.ready) {
+    return {
+      text: `${chosen.label} is selected but no ${chosen.label} key is stored, so link searches run on ${answers}.`,
+      warn: true,
+    }
+  }
+  return { text: `Link searches run on ${answers}.`, warn: false }
+}
+
+/** Who answers a question that wants a written answer with its sources. */
+export function researchRoutingState(config: WebSearchConfig): RoutingState {
+  const first = firstReady(config, RESEARCH_ORDER, config.provider)
+  return first
+    ? { text: `Questions are answered with their sources by ${first.label}.`, warn: false }
+    : {
+        text: 'A written answer with its sources needs an Exa or Perplexity key.',
+        warn: false,
+      }
+}
 
 /**
- * Where link searches go once a keyed provider's key is removed, put where
- * the web's sentence says "DuckDuckGo": which provider that is depends on
- * the keys still stored, so it is said in general.
+ * What the saved configuration does when the agent opens a page. Without a
+ * key the trader is told plainly that pages cannot be read, and what to do
+ * about it, before a chat answer says so.
  */
-export const LINK_FALLBACK_AFTER_REMOVAL = 'another provider with a key, or to DuckDuckGo,'
+export function fetchRoutingState(config: WebSearchConfig): RoutingState {
+  const chosen = providerOf(config, config.fetch_provider)
+  const first = firstReady(config, FETCH_ORDER, config.fetch_provider)
+  if (!first) {
+    return {
+      text:
+        'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key. Until one is ' +
+        'stored it can search but only read the short extracts.',
+      warn: true,
+    }
+  }
+  if (chosen && !chosen.ready) {
+    return {
+      text: `${chosen.label} is chosen for opening pages but has no key, so ${first.label} is used instead.`,
+      warn: false,
+    }
+  }
+  return { text: `Pages are opened with ${first.label}.`, warn: false }
+}
+
+/** Who takes over each job of a provider once its key is removed. */
+export function withoutKey(config: WebSearchConfig, removed: WebSearchProvider): string {
+  const after = {
+    ...config,
+    providers: config.providers.map((entry) =>
+      entry.id === removed.id ? { ...entry, has_api_key: false, ready: false } : entry
+    ),
+  }
+  return [
+    removed.result_kind === 'links' ? searchRoutingState(after) : null,
+    removed.fetch ? fetchRoutingState(after) : null,
+    removed.research ? researchRoutingState(after) : null,
+  ]
+    .flatMap((state) => (state ? [state.text] : []))
+    .join(' ')
+}

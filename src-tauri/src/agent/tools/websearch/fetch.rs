@@ -1,7 +1,7 @@
 //! `web_fetch` (the web's `web_fetch`, `_fetch_candidates` and
 //! `_fetch_payload`): the readable text of one page, as markdown, through
-//! Firecrawl or TinyFish, the configured one first and the other when it
-//! fails. Only an address the fetch boundary accepts is sent
+//! Exa, Firecrawl or TinyFish, the configured one first and the others that
+//! hold a key when it fails. Only an address the fetch boundary accepts is sent
 //! (`websearch::fetch_url`). A long page comes back in slices; the page is
 //! kept for the run, so reading on costs no second call.
 //!
@@ -32,10 +32,10 @@ use serde_json::{Map, Value};
 /// escaping adds to it.
 const FETCH_JSON_CHARS: usize = 60_000;
 
-const NO_FETCH_KEY: &str = "Reading a page needs a Firecrawl or TinyFish key, and neither is stored in the agent settings. Tell the operator they can add one under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
+const NO_FETCH_KEY: &str = "Reading a page needs an Exa, Firecrawl or TinyFish key, and none is stored in the agent settings. Tell the operator they can add one under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
 
-const OTHER_NOT_TRIED: &str =
-    "The other provider was not tried because this turn's web calls are used.";
+const NEXT_NOT_TRIED: &str =
+    "The next provider was not tried because this turn's web calls are used.";
 
 fn not_configured() -> ToolOutcome {
     ToolOutcome::json_ordered(&NotOk::new("not_configured", NO_FETCH_KEY))
@@ -177,7 +177,7 @@ impl WebTool {
         let mut last: Option<Outcome> = None;
         for (index, &(name, ref key)) in candidates.iter().enumerate() {
             if index > 0 && self.shared.budget.refusal(&ctx.app).await.is_some() {
-                notices.push(OTHER_NOT_TRIED.into());
+                notices.push(NEXT_NOT_TRIED.into());
                 break;
             }
             let o = keyed::fetch_with(&self.shared.net, name, url, key).await;

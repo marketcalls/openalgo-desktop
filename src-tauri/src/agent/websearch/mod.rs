@@ -1,8 +1,9 @@
 //! Web search and page fetch for the Agent (the web's
 //! `services/agent/tools/websearch.py`, `services/agent/web_prompt.py` and
 //! the web search block of `services/agent/settings.py`): links from
-//! DuckDuckGo, Tavily, Firecrawl or TinyFish, a cited answer from
-//! Perplexity, and the text of one page from Firecrawl or TinyFish.
+//! DuckDuckGo, Exa, Firecrawl, Tavily or TinyFish, a cited answer from
+//! Exa or Perplexity, and the text of one page from Exa, Firecrawl or
+//! TinyFish.
 //!
 //! - this file: the providers, the setting keys and their defaults and
 //!   bounds, the key names, the IST trading date the daily cap counts on.
@@ -15,7 +16,9 @@
 //! - `providers`: Tavily and Perplexity, the shared outcome, the request
 //!   every keyed provider goes through, the status sentences, the busy
 //!   gate.
-//! - `keyed`: Firecrawl and TinyFish, each a link search and a page read.
+//! - `keyed`: Firecrawl and TinyFish, each a link search and a page read,
+//!   and which provider a link search or a page read goes to.
+//! - `exa`: Exa, on one key a link search, a page read and a cited answer.
 //! - `duckduckgo`: the keyless provider through DuckDuckGo's html and lite
 //!   pages (decision 12; its results may differ from the web's scraper).
 //! - `probe`: one real query to test a provider from the panel.
@@ -28,6 +31,7 @@
 //! and the keys are vault rows (`websearch:<provider>`).
 
 pub mod duckduckgo;
+pub mod exa;
 pub mod fetch_url;
 pub mod keyed;
 pub mod payloads;
@@ -45,19 +49,26 @@ pub(crate) mod tests;
 use serde_json::{json, Value};
 
 pub const DUCKDUCKGO: &str = "duckduckgo";
-pub const TAVILY: &str = "tavily";
-pub const PERPLEXITY: &str = "perplexity";
+pub const EXA: &str = "exa";
 pub const FIRECRAWL: &str = "firecrawl";
+pub const PERPLEXITY: &str = "perplexity";
+pub const TAVILY: &str = "tavily";
 pub const TINYFISH: &str = "tinyfish";
 
 /// The keyed link providers, in the order one is tried when the
 /// configured provider cannot answer (`KEYED_LINK_PROVIDERS`): Tavily
 /// first, as it was the only one for a long time.
-pub const KEYED_LINK_PROVIDERS: &[&str] = &[TAVILY, FIRECRAWL, TINYFISH];
+pub const KEYED_LINK_PROVIDERS: &[&str] = &[TAVILY, EXA, FIRECRAWL, TINYFISH];
 
 /// The providers that read a page for `web_fetch`, in the order one is
 /// borrowed (`FETCH_PROVIDERS`).
-pub const FETCH_PROVIDERS: &[&str] = &[FIRECRAWL, TINYFISH];
+pub const FETCH_PROVIDERS: &[&str] = &[EXA, FIRECRAWL, TINYFISH];
+
+/// The providers that answer `web_research`, in the order one is used when
+/// the configured search provider is not one of them (`RESEARCH_PROVIDERS`).
+/// Perplexity first: a trader who has its key keeps the answers they are
+/// used to when they add an Exa key.
+pub const RESEARCH_PROVIDERS: &[&str] = &[PERPLEXITY, EXA];
 
 pub const KEY_PROVIDER: &str = "websearch_provider";
 pub const KEY_FETCH_PROVIDER: &str = "webfetch_provider";
@@ -97,6 +108,8 @@ pub struct ProviderSpec {
     pub description: &'static str,
     /// It also reads a whole page for `web_fetch`, with the same key.
     pub fetch: bool,
+    /// It answers `web_research` with that key.
+    pub research: bool,
 }
 
 impl ProviderSpec {
@@ -109,11 +122,13 @@ impl ProviderSpec {
             "tool": self.tool,
             "description": self.description,
             "fetch": self.fetch,
+            "research": self.research,
         })
     }
 }
 
-/// The providers, in the web's order.
+/// The providers by name, which is the order the settings page lists them
+/// in (the web's order).
 pub const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         id: DUCKDUCKGO,
@@ -123,28 +138,17 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         tool: "web_search",
         description: "Keyless and the default, so web search works with nothing configured and no key leaves the machine. It scrapes rather than calling an API, so it throttles under load.",
         fetch: false,
+        research: false,
     },
     ProviderSpec {
-        id: TAVILY,
-        label: "Tavily",
+        id: EXA,
+        label: "Exa",
         needs_key: true,
         result_kind: "links",
         tool: "web_search",
-        description: "A paid search API with better snippets than the keyless provider, and a deeper crawl on market questions. It answers web_search in place of DuckDuckGo once its key is stored.",
-        fetch: false,
-    },
-    ProviderSpec {
-        id: PERPLEXITY,
-        label: "Perplexity",
-        needs_key: true,
-        result_kind: "answer",
-        tool: "web_research",
-        // D-032: the web said choosing Perplexity leaves web_search on
-        // DuckDuckGo, while its code routes link searches to the first of
-        // Tavily, Firecrawl and TinyFish that has a key. The sentence says
-        // what happens.
-        description: "Answers a question from current sources and cites them. It returns no links, so it answers web_research rather than web_search; selecting it here leaves web_search on the first of Tavily, Firecrawl and TinyFish that has a key, and on DuckDuckGo otherwise.",
-        fetch: false,
+        description: "A search engine made for AI that returns the passages of a page that match the question. One key answers all three web tools: finding pages, reading a whole page and answering a question with its sources.",
+        fetch: true,
+        research: true,
     },
     ProviderSpec {
         id: FIRECRAWL,
@@ -154,6 +158,27 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         tool: "web_search",
         description: "Searches the web and reads a whole page as clean text, tables included. One key answers both web_search and web_fetch, so the agent can find a page and then open it.",
         fetch: true,
+        research: false,
+    },
+    ProviderSpec {
+        id: PERPLEXITY,
+        label: "Perplexity",
+        needs_key: true,
+        result_kind: "answer",
+        tool: "web_research",
+        description: "Answers a question from current sources and cites them. It returns no links, so it answers web_research and leaves web_search to another provider.",
+        fetch: false,
+        research: true,
+    },
+    ProviderSpec {
+        id: TAVILY,
+        label: "Tavily",
+        needs_key: true,
+        result_kind: "links",
+        tool: "web_search",
+        description: "A paid search API with better snippets than the keyless provider, and a deeper crawl on market questions. It answers web_search in place of DuckDuckGo once its key is stored.",
+        fetch: false,
+        research: false,
     },
     ProviderSpec {
         id: TINYFISH,
@@ -163,6 +188,7 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         tool: "web_search",
         description: "Searches the web and reads a whole page as text, with a free daily allowance. One key answers both web_search and web_fetch.",
         fetch: true,
+        research: false,
     },
 ];
 

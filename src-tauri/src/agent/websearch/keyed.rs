@@ -1,7 +1,8 @@
 //! Firecrawl and TinyFish (the web's `_firecrawl_search`,
 //! `_tinyfish_search`, `_firecrawl_fetch`, `_tinyfish_fetch` and the
 //! `_LINK_SEARCH` and `_PAGE_FETCH` tables): each answers `web_search`
-//! with links and `web_fetch` with the text of one page, on one key.
+//! with links and `web_fetch` with the text of one page, on one key. Exa,
+//! which answers those two and `web_research`, is in `exa`.
 //!
 //! A page is asked for as markdown, with no links: a fetched page cannot
 //! hand the model new addresses to fetch (the fetch boundary,
@@ -13,7 +14,7 @@ use super::providers::{
     self, ask_json, bounded, Ask, Auth, Link, Net, Outcome, FETCH_PROVIDER_TIMEOUT_MS,
     FETCH_TIMEOUT, MAX_SNIPPET_CHARS, MAX_TITLE_CHARS, SEARCH_TIMEOUT,
 };
-use super::{label, FIRECRAWL, TAVILY, TINYFISH};
+use super::{exa, label, EXA, FIRECRAWL, TAVILY, TINYFISH};
 use crate::security::Secret;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -34,6 +35,7 @@ pub async fn search_with(
 ) -> Outcome {
     match provider {
         TAVILY => providers::tavily(net, query, max_results, key).await,
+        EXA => exa::search(net, query, max_results, key).await,
         FIRECRAWL => firecrawl_search(net, query, max_results, key).await,
         TINYFISH => tinyfish_search(net, query, max_results, key).await,
         other => Outcome::failed(other, format!("{} does not return links.", label(other))),
@@ -43,6 +45,7 @@ pub async fn search_with(
 /// A page read on a fetch provider (`_PAGE_FETCH`).
 pub async fn fetch_with(net: &Net, provider: &'static str, url: &str, key: &Secret) -> Outcome {
     match provider {
+        EXA => exa::fetch(net, url, key).await,
         FIRECRAWL => firecrawl_fetch(net, url, key).await,
         TINYFISH => tinyfish_fetch(net, url, key).await,
         other => Outcome::failed(other, format!("{} does not read pages.", label(other))),
@@ -71,6 +74,7 @@ fn link_rows(rows: Option<&Value>, limit: usize, snippet_keys: &[&str]) -> Vec<L
                 title: bounded(row.get("title"), MAX_TITLE_CHARS),
                 url,
                 snippet: bounded(snippet, MAX_SNIPPET_CHARS),
+                published: None,
             })
         })
         .collect()
@@ -78,7 +82,7 @@ fn link_rows(rows: Option<&Value>, limit: usize, snippet_keys: &[&str]) -> Vec<L
 
 /// The first text in a field that may be a text or a list of them
 /// (`_first_text`, Firecrawl's `metadata.title`).
-fn first_text(value: Option<&Value>) -> String {
+pub(super) fn first_text(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(s)) => s.trim().to_string(),
         Some(Value::Array(items)) => items
@@ -92,7 +96,7 @@ fn first_text(value: Option<&Value>) -> String {
 }
 
 /// The objects in a list field of an answer.
-fn objects<'a>(payload: &'a Value, field: &str) -> Vec<&'a Value> {
+pub(super) fn objects<'a>(payload: &'a Value, field: &str) -> Vec<&'a Value> {
     payload
         .get(field)
         .and_then(Value::as_array)
@@ -101,7 +105,7 @@ fn objects<'a>(payload: &'a Value, field: &str) -> Vec<&'a Value> {
 }
 
 /// A failure after the provider answered, so its key was used.
-fn answered_failure(provider: &'static str, error: impl Into<String>) -> Outcome {
+pub(super) fn answered_failure(provider: &'static str, error: impl Into<String>) -> Outcome {
     Outcome {
         key_used: true,
         ..Outcome::failed(provider, error)
@@ -109,7 +113,12 @@ fn answered_failure(provider: &'static str, error: impl Into<String>) -> Outcome
 }
 
 /// A page the provider read, as the tool keeps it.
-fn page(provider: &'static str, text: String, title: String, final_url: String) -> Outcome {
+pub(super) fn page(
+    provider: &'static str,
+    text: String,
+    title: String,
+    final_url: String,
+) -> Outcome {
     Outcome {
         ok: true,
         provider,

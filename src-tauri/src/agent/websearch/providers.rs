@@ -29,6 +29,9 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
+pub const EXA_SEARCH_URL: &str = "https://api.exa.ai/search";
+pub const EXA_CONTENTS_URL: &str = "https://api.exa.ai/contents";
+pub const EXA_ANSWER_URL: &str = "https://api.exa.ai/answer";
 pub const TAVILY_URL: &str = "https://api.tavily.com/search";
 pub const PERPLEXITY_URL: &str = "https://api.perplexity.ai/v1/agent";
 pub const DUCKDUCKGO_HTML_URL: &str = "https://html.duckduckgo.com/html/";
@@ -42,9 +45,9 @@ pub const TINYFISH_FETCH_URL: &str = "https://api.fetch.tinyfish.ai";
 /// characters, and this leaves room for its JSON and metadata.
 pub const MAX_ANSWER_BYTES: usize = 5 * 1024 * 1024;
 
-/// The web's `SEARCH_TIMEOUT_SECONDS` (Tavily).
+/// The web's `SEARCH_TIMEOUT_SECONDS`, for every keyed link search.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
-/// The web's `RESEARCH_TIMEOUT_SECONDS` (Perplexity).
+/// The web's `RESEARCH_TIMEOUT_SECONDS`.
 pub const RESEARCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// The web's `DUCKDUCKGO_TIMEOUT_SECONDS`, per page.
 pub const DUCKDUCKGO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -59,8 +62,12 @@ pub const MAX_SNIPPET_CHARS: usize = 400;
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_ANSWER_CHARS: usize = 8000;
 pub const MAX_CITATIONS: usize = 20;
+/// The most of one page's text asked for and kept (`MAX_PAGE_CHARS`).
+pub const MAX_PAGE_CHARS: usize = 400_000;
 
-pub const PERPLEXITY_INSTRUCTIONS: &str = "Answer the question from current web sources. Be concise and factual, lead with the answer, and cite the sources you used. The reader is a trader on an Indian markets platform, so prefer recent primary sources and state the date of anything time sensitive. Say plainly when the sources disagree or when you could not find an answer.";
+/// Sent with every research question (`RESEARCH_INSTRUCTIONS`): the app's own
+/// words, so nothing in the conversation can rewrite what is asked for.
+pub const RESEARCH_INSTRUCTIONS: &str = "Answer the question from current web sources. Be concise and factual, lead with the answer, and cite the sources you used. The reader is a trader on an Indian markets platform, so prefer recent primary sources and state the date of anything time sensitive. Say plainly when the sources disagree or when you could not find an answer.";
 pub const PERPLEXITY_MAX_OUTPUT_TOKENS: u32 = 1500;
 pub const PERPLEXITY_SEARCH_CONTEXT_SIZE: &str = "medium";
 pub const PERPLEXITY_MAX_SEARCH_RESULTS: u32 = 10;
@@ -83,6 +90,9 @@ pub fn busy_message(what: &str) -> String {
 /// Where the providers are, and the gate (a test's are its own).
 #[derive(Clone)]
 pub struct Net {
+    pub exa_search: String,
+    pub exa_contents: String,
+    pub exa_answer: String,
     pub tavily: String,
     pub perplexity: String,
     pub duckduckgo_html: String,
@@ -96,6 +106,9 @@ pub struct Net {
 }
 
 static DEFAULT_NET: LazyLock<Net> = LazyLock::new(|| Net {
+    exa_search: EXA_SEARCH_URL.into(),
+    exa_contents: EXA_CONTENTS_URL.into(),
+    exa_answer: EXA_ANSWER_URL.into(),
     tavily: TAVILY_URL.into(),
     perplexity: PERPLEXITY_URL.into(),
     duckduckgo_html: DUCKDUCKGO_HTML_URL.into(),
@@ -128,20 +141,28 @@ pub fn net() -> Net {
     DEFAULT_NET.clone()
 }
 
-/// One link result, in the web's key order (`{title, url, snippet}`).
+/// One link result, in the web's key order (`{title, url, snippet}`, and
+/// `published` when the provider says).
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct Link {
     pub title: String,
     pub url: String,
     pub snippet: String,
+    /// The day the page was published (Exa).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
 }
 
-/// One of Perplexity's sources, in the web's key order (`{id, url, title}`).
+/// One source behind a research answer, in the web's key order
+/// (`{id, url, title}`, and `published` when the provider says).
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct Citation {
     pub id: String,
     pub url: String,
     pub title: String,
+    /// The day the page was published (Exa).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
 }
 
 /// What one provider call produced (the web's `ProviderOutcome`).
@@ -152,7 +173,7 @@ pub struct Outcome {
     /// Links: `{title, url, snippet}`.
     pub results: Vec<Link>,
     pub answer: String,
-    /// Perplexity's sources: `{id, url, title}`.
+    /// The sources behind an answer.
     pub citations: Vec<Citation>,
     pub cost_usd: Option<f64>,
     pub error: String,
@@ -206,6 +227,17 @@ pub fn bounded(value: Option<&Value>, limit: usize) -> String {
     format!("{}...", head.trim_end())
 }
 
+/// What a provider says a call cost: a finite number, or a text that is one
+/// (`_float_or_none`).
+pub fn cost_usd(value: Option<&Value>) -> Option<f64> {
+    value
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .filter(|cost: &f64| cost.is_finite())
+}
+
 /// A provider's HTTP status as a sentence naming the next step
 /// (`_status_message`).
 pub fn status_message(provider: &str, status: u16) -> String {
@@ -213,7 +245,11 @@ pub fn status_message(provider: &str, status: u16) -> String {
     match status {
         401 | 403 => format!(
             "{} rejected the stored key (HTTP {}). Check the {} key in the agent settings; it is wrong, expired or revoked.",
-            label, status, provider
+            label, status, label
+        ),
+        402 => format!(
+            "{} did not answer because the account is out of credits (HTTP {}). Add credits or raise the key's budget at {}.",
+            label, status, label
         ),
         429 => format!(
             "{} rate limited this request (HTTP {}). Wait before trying again.",
@@ -228,7 +264,7 @@ pub fn status_message(provider: &str, status: u16) -> String {
 pub enum Auth<'a> {
     /// `Authorization: Bearer <key>` (Tavily, Perplexity, Firecrawl).
     Bearer(&'a Secret),
-    /// The key in a header of the provider's own (TinyFish's `X-API-Key`).
+    /// The key in a header of the provider's own (Exa and TinyFish).
     Header(&'static str, &'a Secret),
 }
 
@@ -420,6 +456,7 @@ pub async fn tavily(net: &Net, query: &str, max_results: usize, key: &Secret) ->
                 title: bounded(row.get("title"), MAX_TITLE_CHARS),
                 url,
                 snippet: bounded(row.get("content"), MAX_SNIPPET_CHARS),
+                published: None,
             })
         })
         .collect();
@@ -452,7 +489,7 @@ pub async fn perplexity(net: &Net, question: &str, model: &str, key: &Secret) ->
             "search_context_size": PERPLEXITY_SEARCH_CONTEXT_SIZE,
             "max_results": PERPLEXITY_MAX_SEARCH_RESULTS,
         }],
-        "instructions": PERPLEXITY_INSTRUCTIONS,
+        "instructions": RESEARCH_INSTRUCTIONS,
         "max_output_tokens": PERPLEXITY_MAX_OUTPUT_TOKENS,
     });
     let started = Instant::now();
@@ -470,13 +507,7 @@ pub async fn perplexity(net: &Net, question: &str, model: &str, key: &Secret) ->
         Err(message) => return Outcome::failed(PERPLEXITY, message),
     };
     let (answer, citations) = parse_perplexity(&payload);
-    let cost = payload
-        .pointer("/usage/cost/total_cost")
-        .filter(|v| !v.is_boolean())
-        .and_then(|v| {
-            v.as_f64()
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-        });
+    let cost = cost_usd(payload.pointer("/usage/cost/total_cost"));
     tracing::info!(
         "Perplexity answered with {} citation(s) in {} ms",
         citations.len(),
@@ -542,6 +573,7 @@ pub fn parse_perplexity(payload: &Value) -> (String, Vec<Citation>) {
                     id: bounded(source.get("id"), MAX_TITLE_CHARS),
                     url,
                     title: bounded(source.get("title"), MAX_TITLE_CHARS),
+                    published: None,
                 });
             }
         } else if kind == "message" {

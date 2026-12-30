@@ -66,7 +66,7 @@ fn a_market_question_gets_the_finance_topic() {
 fn a_status_reads_as_the_next_step() {
     assert_eq!(
         status_message("tavily", 401),
-        "Tavily rejected the stored key (HTTP 401). Check the tavily key in the agent settings; it is wrong, expired or revoked."
+        "Tavily rejected the stored key (HTTP 401). Check the Tavily key in the agent settings; it is wrong, expired or revoked."
     );
     assert_eq!(
         status_message("perplexity", 429),
@@ -167,7 +167,7 @@ async fn perplexity_is_asked_for_a_cited_answer_and_it_is_read_back() {
         sent,
         json!({"model": "openai/gpt-5.6-luna", "input": "why did the rupee fall",
                "tools": [{"type": "web_search", "search_context_size": "medium", "max_results": 10}],
-               "instructions": providers::PERPLEXITY_INSTRUCTIONS, "max_output_tokens": 1500})
+               "instructions": providers::RESEARCH_INSTRUCTIONS, "max_output_tokens": 1500})
     );
 }
 

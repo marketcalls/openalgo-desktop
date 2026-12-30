@@ -10,11 +10,10 @@
 //! [`MAX_PAGE_CHARS`], and all of it goes with the run's tools.
 
 use crate::agent::websearch::fetch_url::url_key;
+pub(super) use crate::agent::websearch::providers::MAX_PAGE_CHARS;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 
-/// The most of one page's text kept (`MAX_PAGE_CHARS`).
-pub(super) const MAX_PAGE_CHARS: usize = 400_000;
 /// The most pages kept for one run (`MAX_PAGES_PER_RUN`).
 pub(super) const MAX_PAGES_PER_RUN: usize = 8;
 

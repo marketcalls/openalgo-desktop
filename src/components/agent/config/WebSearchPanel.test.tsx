@@ -3,10 +3,8 @@
  * key is write only, the test result card, and (web 46af9591f) the page
  * fetch provider and the preferred sources for company figures.
  *
- * Desktop (D-032): the routing sentence names the provider the tool really
- * uses. With Perplexity chosen, or a keyed provider without its key, link
- * searches go to the first of Tavily, Firecrawl and TinyFish that has a key;
- * the web's panel said DuckDuckGo.
+ * Who the routing sentences name is tested in `lib/agent/webSearchRouting.test.ts`;
+ * here that the panel shows them for the saved configuration.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -42,10 +40,25 @@ function provider(
       tool: 'web_search',
       description: 'Keyless and the default.',
       fetch: false,
+      research: false,
       has_api_key: false,
       api_key_fingerprint: null,
       api_key_last_used_at: null,
       ready: true,
+    },
+    exa: {
+      id: 'exa',
+      label: 'Exa',
+      needs_key: true,
+      result_kind: 'links',
+      tool: 'web_search',
+      description: 'A search engine made for AI.',
+      fetch: true,
+      research: true,
+      has_api_key: false,
+      api_key_fingerprint: null,
+      api_key_last_used_at: null,
+      ready: false,
     },
     tavily: {
       id: 'tavily',
@@ -55,6 +68,7 @@ function provider(
       tool: 'web_search',
       description: 'A paid search API.',
       fetch: false,
+      research: false,
       has_api_key: false,
       api_key_fingerprint: null,
       api_key_last_used_at: null,
@@ -68,6 +82,7 @@ function provider(
       tool: 'web_research',
       description: 'Answers a question from current sources.',
       fetch: false,
+      research: true,
       has_api_key: false,
       api_key_fingerprint: null,
       api_key_last_used_at: null,
@@ -81,6 +96,7 @@ function provider(
       tool: 'web_search',
       description: 'Searches the web and reads a whole page.',
       fetch: true,
+      research: false,
       has_api_key: false,
       api_key_fingerprint: null,
       api_key_last_used_at: null,
@@ -94,6 +110,7 @@ function provider(
       tool: 'web_search',
       description: 'Searches the web and reads a whole page as text.',
       fetch: true,
+      research: false,
       has_api_key: false,
       api_key_fingerprint: null,
       api_key_last_used_at: null,
@@ -117,9 +134,10 @@ function config(overrides: Partial<WebSearchConfig> = {}): WebSearchConfig {
     usage: { date: '2026-10-27', count: 3, remaining: 197 },
     providers: [
       provider('duckduckgo'),
-      provider('tavily'),
-      provider('perplexity'),
+      provider('exa'),
       provider('firecrawl'),
+      provider('perplexity'),
+      provider('tavily'),
       provider('tinyfish'),
     ],
     ...overrides,
@@ -156,50 +174,39 @@ describe('WebSearchPanel routing', () => {
   it('says DuckDuckGo answers out of the box', async () => {
     wrap(<WebSearchPanel />)
     expect(
-      await screen.findByText(
-        'Link searches run on DuckDuckGo, which needs no key and works out of the box.'
-      )
+      await screen.findByText('Link searches run on DuckDuckGo, which needs no key.')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('A written answer with its sources needs an Exa or Perplexity key.')
     ).toBeInTheDocument()
     expect(screen.getByText(/197 of 200/)).toBeInTheDocument()
   })
 
-  it('names Tavily for link searches when Perplexity is chosen and a Tavily key is stored', async () => {
+  it('names who finds links and who answers questions once keys are stored', async () => {
     respond(
       config({
         provider: 'perplexity',
         providers: [
           provider('duckduckgo'),
-          provider('tavily', { has_api_key: true, ready: true }),
+          provider('exa', { has_api_key: true, ready: true }),
           provider('perplexity', { has_api_key: true, ready: true }),
+          provider('tavily'),
         ],
       })
     )
     wrap(<WebSearchPanel />)
+    expect(await screen.findByText('Link searches run on Exa.')).toBeInTheDocument()
     expect(
-      await screen.findByText(
-        'Perplexity answers questions with citations through the web_research tool. Link searches run on Tavily.'
-      )
+      screen.getByText('Questions are answered with their sources by Perplexity.')
     ).toBeInTheDocument()
   })
 
-  it('names DuckDuckGo when Perplexity is chosen and no Tavily key is stored', async () => {
-    respond(config({ provider: 'perplexity' }))
+  it('shows all three jobs of an Exa key', async () => {
+    respond(config({ providers: [provider('exa')] }))
     wrap(<WebSearchPanel />)
-    expect(
-      await screen.findByText(
-        'Perplexity is selected but no Perplexity key is stored, so web_research cannot run. Link searches run on DuckDuckGo either way.'
-      )
-    ).toBeInTheDocument()
-  })
-
-  it('describes the routing as the tool does it', async () => {
-    wrap(<WebSearchPanel />)
-    expect(
-      await screen.findByText(
-        /choosing it leaves link searches on the first of Tavily, Firecrawl and TinyFish that has a key/
-      )
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/leaves link searches on DuckDuckGo\./)).not.toBeInTheDocument()
+    for (const job of ['web_search', 'web_fetch', 'web_research']) {
+      expect(await screen.findByText(job)).toBeInTheDocument()
+    }
   })
 
   it('warns when a cap of zero turns web search off', async () => {
@@ -214,12 +221,12 @@ describe('WebSearchPanel routing', () => {
 })
 
 describe('WebSearchPanel page fetch', () => {
-  it('says plainly that pages cannot be read without a Firecrawl or TinyFish key', async () => {
+  it('says plainly that pages cannot be read without a key', async () => {
     wrap(<WebSearchPanel />)
     expect(
       await screen.findByText(
-        'The agent cannot open pages yet: web_fetch needs a Firecrawl or TinyFish key. Add one ' +
-          'below. Until then it can search but only read the short extracts.'
+        'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key. Until one is ' +
+          'stored it can search but only read the short extracts.'
       )
     ).toBeInTheDocument()
   })
@@ -245,28 +252,6 @@ describe('WebSearchPanel page fetch', () => {
     ).toBeInTheDocument()
   })
 
-  it('hands link searches to the next provider with a key, as the tool does (D-032)', async () => {
-    respond(
-      config({
-        provider: 'firecrawl',
-        fetch_ready: true,
-        providers: [
-          provider('duckduckgo'),
-          provider('tavily'),
-          provider('perplexity'),
-          provider('firecrawl'),
-          provider('tinyfish', { has_api_key: true, ready: true }),
-        ],
-      })
-    )
-    wrap(<WebSearchPanel />)
-    expect(
-      await screen.findByText(
-        'Firecrawl is selected but no Firecrawl key is stored, so link searches fall back to TinyFish.'
-      )
-    ).toBeInTheDocument()
-  })
-
   it('saves the preferred sources as a list, and an empty box turns them off', async () => {
     update.mockResolvedValue(config({ preferred_sources: ['scanx.trade', 'screener.in'] }))
     wrap(<WebSearchPanel />)
@@ -288,6 +273,20 @@ describe('WebSearchPanel page fetch', () => {
 })
 
 describe('WebSearchPanel keys', () => {
+  it('names who takes over before a key is removed', async () => {
+    const stored = { has_api_key: true, ready: true }
+    respond(config({ providers: [provider('duckduckgo'), provider('exa', stored)] }))
+    wrap(<WebSearchPanel />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove key' }))
+    const asked = await screen.findByRole('dialog')
+    expect(asked).toHaveTextContent(
+      'Without it: Link searches run on DuckDuckGo, which needs no key. The agent cannot open pages'
+    )
+    expect(asked).toHaveTextContent(
+      'A written answer with its sources needs an Exa or Perplexity key.'
+    )
+  })
+
   it('shows a stored key as a fingerprint and never as a value', async () => {
     respond(
       config({
@@ -319,10 +318,11 @@ describe('WebSearchPanel keys', () => {
       data: config(),
     })
     wrap(<WebSearchPanel />)
+    // The rows by name: DuckDuckGo has a Test button and no key field.
     const fields = await screen.findAllByLabelText(/API key/)
-    await userEvent.type(fields[0], 'tvly-typed-0123456789')
+    await userEvent.type(fields[3], 'tvly-typed-0123456789')
     const tests = screen.getAllByRole('button', { name: /^Test$/ })
-    await userEvent.click(tests[1])
+    await userEvent.click(tests[4])
     expect(testProvider).toHaveBeenCalledWith('tavily', 'tvly-typed-0123456789')
     expect(setKey).not.toHaveBeenCalled()
     expect(await screen.findByText('Tavily answered with 3 results.')).toBeInTheDocument()

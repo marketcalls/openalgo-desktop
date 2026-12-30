@@ -452,6 +452,14 @@ without a message.
 
 ### The AI Agent
 
+- **Exa can search the web for the Agent** (openalgo#2999). One Exa key finds
+  pages, opens a whole page and writes an answer with its sources. Store the key
+  under Web search in the Agent's settings. If you choose Exa or Perplexity as
+  the search provider, it also writes these answers; if it fails, the other one
+  is asked, and the Agent says so.
+- **The Web search settings say who does each job**, and who takes over before
+  you remove a key. When your account at a provider has no credits left, the
+  Agent says that too.
 - **The Agent shows you all of what it is about to save.** Before you approve
   a script or a workflow, the card now has the whole text, line by line. It
   used to cut a script short and gave only the number of nodes for a workflow.

@@ -55,13 +55,14 @@ async fn the_configuration_describes_every_key_and_shows_none() {
         ids,
         [
             "duckduckgo",
-            "tavily",
-            "perplexity",
+            "exa",
             "firecrawl",
+            "perplexity",
+            "tavily",
             "tinyfish"
         ]
     );
-    let tavily = &c["providers"][1];
+    let tavily = &c["providers"][4];
     assert_eq!(
         (tavily["has_api_key"].clone(), tavily["ready"].clone()),
         (json!(true), json!(true))
@@ -70,7 +71,7 @@ async fn the_configuration_describes_every_key_and_shows_none() {
         .as_str()
         .unwrap()
         .starts_with("...6789 sha256:"));
-    let perplexity = &c["providers"][2];
+    let perplexity = &c["providers"][3];
     assert_eq!(
         (
             perplexity["has_api_key"].clone(),
@@ -84,7 +85,7 @@ async fn the_configuration_describes_every_key_and_shows_none() {
         "keyless is always ready"
     );
     let keys: Vec<&String> = tavily.as_object().unwrap().keys().collect();
-    assert_eq!(keys.len(), 11, "{:?}", keys);
+    assert_eq!(keys.len(), 12, "{:?}", keys);
     assert!(!c.to_string().contains("tvly-test-key"));
 }
 
@@ -96,12 +97,12 @@ fn the_provider_vocabulary_is_closed_and_case_insensitive() {
     for bad in ["bing", "", "duckduckgo2"] {
         assert_eq!(
             provider_spec(bad).unwrap_err(),
-            "provider must be one of: duckduckgo, tavily, perplexity, firecrawl, tinyfish"
+            "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
         );
     }
     assert_eq!(
         prepare(&body(json!({"provider": null}))).unwrap_err(),
-        "provider must be one of: duckduckgo, tavily, perplexity, firecrawl, tinyfish"
+        "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
     );
 }
 

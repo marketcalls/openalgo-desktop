@@ -327,7 +327,7 @@ version, so nothing is sent at all; adding one is a change to the app
 
 ## The Agent's page reads (web_fetch)
 
-`web_fetch` sends a page address to Firecrawl or TinyFish, which read the
+`web_fetch` sends a page address to Exa, Firecrawl or TinyFish, which read the
 page from their own network; the app connects only to the provider's
 fixed API address, on the Agent's client (no redirect followed, the
 link-local block refused, no cookie, the provider's own key alone, an

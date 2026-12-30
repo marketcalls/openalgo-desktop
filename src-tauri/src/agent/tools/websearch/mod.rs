@@ -1,9 +1,9 @@
 //! The `websearch` toolkit (the web's `WebSearchToolkit`): `web_search`
-//! for links from DuckDuckGo, Tavily, Firecrawl or TinyFish,
-//! `web_research` for Perplexity's cited answer, and `web_fetch` for the
-//! text of one page through Firecrawl or TinyFish. Offered on every
-//! surface, only when the turn's Web search switch is on (the composer's
-//! per-turn switch; absent means on).
+//! for links from DuckDuckGo, Exa, Firecrawl, Tavily or TinyFish,
+//! `web_research` for a cited answer from Exa or Perplexity, and
+//! `web_fetch` for the text of one page through Exa, Firecrawl or
+//! TinyFish. Offered on every surface, only when the turn's Web search
+//! switch is on (the composer's per-turn switch; absent means on).
 //!
 //! The safety envelope is the web's: the outgoing query is built from the
 //! trader's own message (`websearch::taint`), a page address must be one
@@ -188,19 +188,11 @@ fn or_list(names: &[String]) -> String {
     }
 }
 
-/// A provider's stored key, opened at the moment of use.
-async fn stored_key(app: &Arc<AppState>, provider: &'static str) -> Option<Secret> {
-    app.blocking(move |c| Ok(settings::stored_key(c, provider)))
-        .await
-        .ok()
-        .flatten()
-}
-
 /// The providers of `list` whose key is stored, `first` at the head when it
 /// is one of them and the rest in the list's order, each key opened once,
 /// at the moment of use, on one pooled connection: the chain a link search
-/// falls through (`_link_outcome`) and the pages' candidates
-/// (`_fetch_candidates`).
+/// falls through (`_link_outcome`), and the candidates for a page
+/// (`_fetch_candidates`) and a question (`_research_candidates`).
 async fn keyed_in_order(
     app: &Arc<AppState>,
     list: &'static [&'static str],
