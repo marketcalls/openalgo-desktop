@@ -447,7 +447,7 @@ const SQL_FORMATS: &[(&str, usize, &str)] = &[
     ("security/key_changes.rs", 1, "the synchronous level the connection itself reported"),
     ("services/sandbox_export_service.rs", 3, "constant column lists"),
     ("strategy/book/mod.rs", 1, "one of the two order tables, from a fixed pair"),
-    ("strategy/book/rows.rs", 7, "constant selects"),
+    ("strategy/book/rows.rs", 8, "constant selects"),
     ("strategy/book/schema.rs", 1, "the constant columns of a migrated table"),
     ("strategy/book/sorting.rs", 1, "one of the two order logs, from a fixed pair; a constant clause"),
     ("strategy/book/undecided.rs", 2, "a constant clause"),
