@@ -79,7 +79,7 @@ against its `SHA256SUMS.txt`), in sandbox mode, never placing a live order:
 | Windows 10 x64 | As 11, plus WebView2 three ways: already present; missing with internet (the setup downloads it); missing offline (install Microsoft's Evergreen Standalone Installer first, as the README says) and under an enterprise policy that manages WebView2 |
 | Windows Server 2022 / 2025 with Desktop Experience | CI installs, starts and signs in; by hand: a Remote Desktop session, disconnect versus sign-out, a reboot |
 | Windows Server 2019 with Desktop Experience | Stays "Not tested" until one full run of this checklist |
-| macOS on Apple Silicon | Opening the unsigned app the first time (README "Opening the app the first time"); dragged to Applications, not run from the `.dmg` |
+| macOS on Apple Silicon | Opening the downloaded app the first time: macOS asks once and shows no other warning (README "Opening the app the first time"); dragged to Applications, not run from the `.dmg` |
 | macOS on Intel | The Intel `.dmg` on an Intel Mac (CI builds and checks it but no Intel Mac runs it) |
 | macOS 13.3 | One first run, the oldest macOS claimed. The page needs the Safari 16.4 engine that came with it. If the window is blank there, raise `minimumSystemVersion` and the pages `test_check_macos_min.py` names |
 | macOS 12, or 13.0 to 13.2 | 1.0.15 is refused by macOS with its own message (Finder and `open`); 1.0.14 beside Chrome, as in `docs/user/troubleshooting.md` |

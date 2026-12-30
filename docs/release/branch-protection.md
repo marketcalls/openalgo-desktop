@@ -295,11 +295,13 @@ Signing needs purchases and secrets only the maintainer can provide; the
 release workflow already uses them when present and states in the release
 notes what its check of each installer found:
 
-- macOS: an Apple Developer ID Application certificate and notarization
-  credentials (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-  `APPLE_SIGNING_IDENTITY`, and either `APPLE_ID`, `APPLE_PASSWORD`,
-  `APPLE_TEAM_ID` or `APPLE_API_ISSUER`, `APPLE_API_KEY`,
-  `APPLE_API_PRIVATE_KEY`).
+- macOS (configured on 2026-12-30): an Apple Developer ID Application
+  certificate and a notary key (`APPLE_CERTIFICATE`,
+  `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`,
+  `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`). What the release does with them:
+  [Signing the macOS app](release-workflow.md#signing-the-macos-app). Only the
+  rebuild by hand also takes `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`
+  in place of the last three.
 - Windows: an Authenticode code-signing certificate
   (`WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`).
 

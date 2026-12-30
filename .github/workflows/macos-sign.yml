@@ -54,7 +54,8 @@ jobs:
   sign:
     name: sign, notarize and start
     runs-on: macos-latest
-    timeout-minutes: 120
+    # Apple's answers are most of it, and a slow one is waited for.
+    timeout-minutes: 350
     permissions:
       contents: read
       actions: read

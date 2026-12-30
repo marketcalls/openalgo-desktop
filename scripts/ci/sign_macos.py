@@ -49,7 +49,9 @@ AUTHORITY = "Authority=Developer ID Application"
 NESTED_CODE = ("Frameworks", "PlugIns", "Helpers", "XPCServices", "Library", "Extensions")
 # Room for the signature and the ticket in the installer's disk image.
 SPARE_BYTES = 32 << 20
-NOTARY_WAIT = "60m"
+# Seconds. Minutes as a rule; the first checks of a new team can take far longer.
+NOTARY_WAIT = 90 * 60
+NOTARY_POLL = 30
 ATTEMPTS = 3
 RETRY_SECONDS = 20
 
@@ -125,19 +127,33 @@ def sign_app(app: str, apple: Apple) -> None:
     signed_by_developer_id(app)
 
 
-def notarize(upload: str, apple: Apple) -> None:
-    """Have Apple check `upload`; Refused, with Apple's log, unless accepted."""
-    submit = ["xcrun", "notarytool", "submit", upload, *apple.notary]
-    said = run([*submit, "--wait", "--timeout", NOTARY_WAIT, "--output-format", "json"], ATTEMPTS)
+def ask_notary(asked: list[str], apple: Apple) -> dict:
+    said = run(["xcrun", "notarytool", *asked, *apple.notary, "--output-format", "json"], ATTEMPTS)
     try:
-        answer = json.loads(said[said.index("{") : said.rindex("}") + 1])
+        return json.loads(said[said.index("{") : said.rindex("}") + 1])
     except ValueError:
-        raise Refused(f"the notary service gave no answer for {os.path.basename(upload)}") from None
-    if answer.get("status") != "Accepted":
-        code, out, err = execute(["xcrun", "notarytool", "log", str(answer.get("id")), *apple.notary])
+        raise Refused("the notary service gave no answer that can be read") from None
+
+
+def notarize(upload: str, apple: Apple) -> None:
+    """Have Apple check `upload`; Refused, with Apple's log, unless accepted.
+    It is sent once: a check that takes long is waited for, not sent again."""
+    name = os.path.basename(upload)
+    submission = str(ask_notary(["submit", upload], apple).get("id"))
+    print(f"Sent {name} to Apple ({submission})", flush=True)
+    status = "In Progress"
+    for _ in range(NOTARY_WAIT // NOTARY_POLL):
+        status = ask_notary(["info", submission], apple).get("status")
+        if status != "In Progress":
+            break
+        time.sleep(NOTARY_POLL)
+    if status == "In Progress":
+        raise Refused(f"Apple has not finished checking {name} after {NOTARY_WAIT // 60} minutes: run this job again later")
+    if status != "Accepted":
+        code, out, err = execute(["xcrun", "notarytool", "log", submission, *apple.notary])
         log = (out if code == 0 else err).strip()[-4000:]
-        raise Refused(f"Apple did not accept {os.path.basename(upload)} ({answer.get('status')}): {log}")
-    print(f"Apple accepted {os.path.basename(upload)} ({answer.get('id')})")
+        raise Refused(f"Apple did not accept {name} ({status}): {log}")
+    print(f"Apple accepted {name}", flush=True)
 
 
 def staple(path: str) -> None:
