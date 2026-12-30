@@ -1,103 +1,28 @@
 name: Lane test
 
-# A quick check of one branch on one machine, for parallel lanes that would
-# otherwise wait for the one shared build slot on the maintainer's Mac.
-# It is not a release gate: ci-ok (ci.yml) still runs the full matrix.
-#
-#   gh workflow run lane-test.yml --ref pr/<lane> -f filter='flow::' -f clippy=true
-#
-# `filter` is a nextest filter expression; the default runs every test
-# whose name starts with flow::. `machine` is Linux unless a test fails on
-# Windows only: Windows builds for about 25 minutes when it finds no cache.
-# `count` runs each test that often, for one that fails now and then.
+# Trial only, never merged: signs the published 1.0.15 bundles of master's CI
+# run with macos-sign.yml, the way a release will.
 
 on:
   workflow_dispatch:
-    inputs:
-      filter:
-        description: nextest filter expression
-        required: false
-        default: "test(/^flow::/)"
-      clippy:
-        description: also run clippy --all-targets -D warnings
-        type: boolean
-        required: false
-        default: true
-      machine:
-        description: the runner to build and test on
-        type: choice
-        required: false
-        default: ubuntu-22.04
-        options:
-          - ubuntu-22.04
-          - windows-latest
-      count:
-        description: how often each test runs
-        type: number
-        required: false
-        default: 1
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.machine }}
-  cancel-in-progress: true
-
-defaults:
-  run:
-    shell: bash
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  CARGO_NET_RETRY: 10
-  RUST_BACKTRACE: 1
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
-
 jobs:
-  lane-test:
-    name: lane-test (${{ inputs.machine }}, ${{ inputs.filter }})
-    runs-on: ${{ inputs.machine }}
-    timeout-minutes: 90
-    env:
-      # RUSTFLAGS replaces .cargo/config.toml's rustflags, so Windows repeats
-      # its static C runtime, as ci.yml's rust-test does.
-      RUSTFLAGS: ${{ inputs.machine == 'windows-latest' && '-D warnings -C target-feature=+crt-static' || '-D warnings' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-tauri-deps
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: 1.99.1
-          components: clippy
-      - name: Frontend dist placeholder
-        run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
-      # Reads master's warm cache (rust-test on the same OS); saves its own
-      # per branch.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri -> target
-          shared-key: rust-test-${{ inputs.machine }}
-          cache-on-failure: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-nextest
-      - name: Clippy
-        if: inputs.clippy
-        working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests (nextest, filtered)
-        working-directory: src-tauri
-        env:
-          FILTER: ${{ inputs.filter }}
-          COUNT: ${{ inputs.count }}
-        # Every test with its time: a filtered run is short enough to read.
-        run: |
-          often=()
-          if [ "$COUNT" -gt 1 ]; then often=(--stress-count "$COUNT"); fi
-          cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci --no-tests=fail --status-level pass "${often[@]}" -E "$FILTER"
+  sign:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/macos-sign.yml
+    with:
+      sha: 3e59bbb1d1b9f0810c0e7c7837ef1fde28d44f96
+      run_id: "51854479192"
+      run_attempt: "4"
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
