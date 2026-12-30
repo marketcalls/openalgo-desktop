@@ -1,18 +1,8 @@
 /**
  * Web search configuration.
  *
- * Three providers, one selection, and a key per paid provider. The behaviour
- * this screen has to make obvious is the routing, because it is not guessable
- * from a provider list and an operator who guesses wrong reads a working setup
- * as broken:
- *
- * - DuckDuckGo needs no key and answers link searches out of the box.
- * - Tavily replaces it for link searches once its key is stored, and silently
- *   falls back to DuckDuckGo when the key is missing or the call fails.
- * - Perplexity is a different kind of result, a synthesised answer with
- *   citations, so it answers a different tool. Selecting it leaves link
- *   searches on the first of Tavily, Firecrawl and TinyFish that has a key,
- *   and on DuckDuckGo otherwise, rather than switching them off.
+ * Several providers, one selection, and a key per paid provider. Who answers is
+ * not guessable from a list of providers, so the page says it in sentences.
  *
  * Two rules from the module contract are enforced here rather than assumed:
  *
@@ -30,11 +20,8 @@
  * and the usage meter describe. Reporting what the agent will do once someone
  * presses Save would be a lie for as long as the form sits dirty.
  *
- * Desktop (D-032): the web said choosing Perplexity leaves link searches on
- * DuckDuckGo, while its tool sends them to the first of Tavily, Firecrawl and
- * TinyFish that has a key, and a provider without its key hands over to the
- * same chain. The sentences that name who answers come from
- * `@/lib/agent/webSearchRouting`.
+ * Desktop: the sentences come from `@/lib/agent/webSearchRouting`, which says
+ * where the desktop's routing differs from the web's.
  * DuckDuckGo is read from its own html and lite pages (decision 12), not
  * several engines, so a slow keyless pass is explained in those terms.
  */
@@ -85,9 +72,11 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-  LINK_FALLBACK_AFTER_REMOVAL,
-  linkFallback,
-  PERPLEXITY_LEAVES_LINK_SEARCHES,
+  fetchRoutingState,
+  type RoutingState,
+  researchRoutingState,
+  searchRoutingState,
+  withoutKey,
 } from '@/lib/agent/webSearchRouting'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -163,91 +152,6 @@ function formatUtc(value: string | null): string {
 /** What each provider gives back, said in the operator's words. */
 function resultKindLabel(provider: WebSearchProvider): string {
   return provider.result_kind === 'links' ? 'Links' : 'Cited answer'
-}
-
-/**
- * What the saved configuration actually does, and whether that needs a warning.
- *
- * Every branch names the provider that ends up answering, because the fallback
- * is silent at run time and an operator who cannot see it here will never see
- * it at all.
- */
-function routingState(config: WebSearchConfig): { text: string; warn: boolean } {
-  const selected = config.providers.find((entry) => entry.id === config.provider)
-  const ready = selected?.ready ?? false
-
-  if (config.provider === 'firecrawl' || config.provider === 'tinyfish') {
-    return ready
-      ? { text: `Link searches run on ${selected?.label}.`, warn: false }
-      : {
-          text:
-            `${selected?.label} is selected but no ${selected?.label} key is stored, so link ` +
-            `searches fall back to ${linkFallback(config)}.`,
-          warn: true,
-        }
-  }
-
-  if (config.provider === 'duckduckgo') {
-    return {
-      text: 'Link searches run on DuckDuckGo, which needs no key and works out of the box.',
-      warn: false,
-    }
-  }
-
-  if (config.provider === 'tavily') {
-    return ready
-      ? { text: 'Link searches run on Tavily.', warn: false }
-      : {
-          text:
-            'Tavily is selected but no Tavily key is stored, so link searches fall back to ' +
-            `${linkFallback(config)}.`,
-          warn: true,
-        }
-  }
-
-  return ready
-    ? {
-        text:
-          'Perplexity answers questions with citations through the web_research tool. Link ' +
-          `searches run on ${linkFallback(config)}.`,
-        warn: false,
-      }
-    : {
-        text:
-          'Perplexity is selected but no Perplexity key is stored, so web_research cannot run. ' +
-          `Link searches run on ${linkFallback(config)} either way.`,
-        warn: true,
-      }
-}
-
-/**
- * What the saved configuration does when the agent opens a page.
- *
- * Fetch is the one web tool with no keyless provider, so an unconfigured install
- * is told plainly that pages cannot be read, and what to do about it. Without
- * this the agent just reports it, and the operator learns it from a chat answer.
- */
-function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
-  const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
-  if (!config.fetch_ready) {
-    return {
-      text:
-        'The agent cannot open pages yet: web_fetch needs a Firecrawl or TinyFish key. Add one ' +
-        'below. Until then it can search but only read the short extracts.',
-      warn: true,
-    }
-  }
-  const chosen = config.providers.find((entry) => entry.id === config.fetch_provider)
-  if (chosen && !chosen.ready) {
-    const other = config.providers.find((entry) => entry.fetch && entry.ready)
-    return {
-      text:
-        `${chosen.label} is chosen for opening pages but has no key, so ` +
-        `${label(other?.id ?? '')} is used instead.`,
-      warn: false,
-    }
-  }
-  return { text: `Pages are opened with ${label(config.fetch_provider)}.`, warn: false }
 }
 
 /** A test outcome, whether the route answered it or the request itself failed. */
@@ -414,11 +318,10 @@ export function WebSearchPanel() {
           Web search and page fetch
         </CardTitle>
         <CardDescription>
-          DuckDuckGo needs no key and answers link searches out of the box. Tavily, Firecrawl and
-          TinyFish replace it for link searches once a key is stored. Firecrawl and TinyFish also
-          open a whole page, so the agent can search, read the page it found and answer from it.{' '}
-          {PERPLEXITY_LEAVES_LINK_SEARCHES} Keys are stored encrypted in OpenAlgo's data on this
-          computer and never in a configuration file.
+          DuckDuckGo works with nothing set up. To search with Exa, Firecrawl, Tavily or TinyFish
+          instead, store its key and choose it. Exa, Firecrawl and TinyFish can also read a whole
+          page, and Exa and Perplexity answer questions with their sources. Keys are stored
+          encrypted in OpenAlgo's data on this computer and never in a configuration file.
         </CardDescription>
       </CardHeader>
 
@@ -493,8 +396,8 @@ export function WebSearchPanel() {
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Opens a page for the web_fetch tool. If it fails, the other one is tried. Reverts
-                  to {labelOf(config, defaults.fetch_provider)}.
+                  Opens a page for the web_fetch tool. If it fails, the others with a key are tried.
+                  Reverts to {labelOf(config, defaults.fetch_provider)}.
                 </p>
               </div>
 
@@ -530,7 +433,7 @@ export function WebSearchPanel() {
                   onChange={(event) => setDraft({ ...form, perplexityModel: event.target.value })}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {`The model web_research runs. Leave it empty to restore ${defaults.perplexity_model}.`}
+                  {`The model Perplexity answers with. Leave it empty to restore ${defaults.perplexity_model}.`}
                 </p>
               </div>
 
@@ -570,7 +473,8 @@ export function WebSearchPanel() {
               </div>
             </div>
 
-            <RoutingNotice state={routingState(config)} />
+            <RoutingNotice state={searchRoutingState(config)} />
+            <RoutingNotice state={researchRoutingState(config)} />
             <RoutingNotice state={fetchRoutingState(config)} />
 
             <UsageMeter config={config} />
@@ -659,7 +563,8 @@ export function WebSearchPanel() {
             <AlertDialogTitle>Remove the {clearing?.label} key</AlertDialogTitle>
             <AlertDialogDescription>
               The stored key cannot be read back, so removing it means pasting it again from
-              wherever you keep it. {removalConsequence(clearing)}
+              wherever you keep it.{' '}
+              {config && clearing ? `Without it: ${withoutKey(config, clearing)}` : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -679,27 +584,12 @@ export function WebSearchPanel() {
   )
 }
 
-/** What the agent loses when a key is removed, said for the provider concerned. */
-function removalConsequence(provider: WebSearchProvider | null): string {
-  if (!provider) return ''
-  if (provider.id === 'perplexity') {
-    return 'The web_research tool cannot run until a key is stored again.'
-  }
-  if (provider.fetch) {
-    return (
-      `Link searches fall back to ${LINK_FALLBACK_AFTER_REMOVAL} if this provider was ` +
-      'selected, and web_fetch uses the other provider, or stops working if it has no key either.'
-    )
-  }
-  return `Link searches fall back to ${LINK_FALLBACK_AFTER_REMOVAL} until a key is stored again.`
-}
-
 /** The display name of a provider id, falling back to the id itself. */
 function labelOf(config: WebSearchConfig, id: WebSearchProviderId): string {
   return config.providers.find((provider) => provider.id === id)?.label ?? id
 }
 
-function RoutingNotice({ state }: { state: { text: string; warn: boolean } }) {
+function RoutingNotice({ state }: { state: RoutingState }) {
   return (
     <div
       className={cn(
@@ -793,6 +683,11 @@ function ProviderRow({
             {provider.fetch ? (
               <Badge variant="outline" className="font-mono text-[11px]">
                 web_fetch
+              </Badge>
+            ) : null}
+            {provider.research && provider.tool !== 'web_research' ? (
+              <Badge variant="outline" className="font-mono text-[11px]">
+                web_research
               </Badge>
             ) : null}
           </div>

@@ -576,6 +576,88 @@ Feature: Books, funds, margin and P&L
     When the trader presses Close on the position and it fills
     Then the workflow reads nothing held
 
+  # Source: src-tauri/src/services/order_strategies_service.rs
+  # Source: src/pages/OrderBook.tsx
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "each_order_is_named_and_one_from_elsewhere_is_left_out"
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "one_order_number_in_live_and_in_sandbox_is_two_orders"
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "no_order_of_the_sandbox_is_left_without_a_name"
+  # Test: src/pages/Books.strategies.test.tsx "names who sent each order and filters by nothing until asked to"
+  @FR-ACC-28
+  Scenario Outline: Who sent an order
+    Given <sender> sent an order
+    When the trader opens Order Book or Trade Book in the mode of that order
+    Then its Strategy column reads "<name>"
+
+    Examples:
+      | sender                             | name      |
+      | the strategy "EMA Cross"           | EMA Cross |
+      | the trader, from Charts            | Charts    |
+      | an API call without a name         | OpenAlgo  |
+      | the trader, in the broker's app    | Manual    |
+
+  # Source: src/pages/OrderBook.tsx
+  # Source: src/pages/TradeBook.tsx
+  # Test: src/pages/Books.strategies.test.tsx "shows the orders of the strategies chosen, and all of them once cleared"
+  # Test: src/pages/Books.strategies.test.tsx "counts the orders of the strategies chosen, and those of the server without a choice"
+  # Test: src/pages/Books.strategies.test.tsx "says that Cancel All reaches the orders a filter hides"
+  # Test: src/pages/Books.strategies.test.tsx "writes the strategy as the last column of the export"
+  @FR-ACC-28
+  Scenario: Filter the order book by strategy
+    Given open orders of "EMA Cross" and of Charts
+    When the trader picks "EMA Cross" under Strategy in Filters
+    Then only its orders are listed, counted and exported
+    And the question of Cancel All says how many open orders the filters hide
+
+  # Source: src-tauri/src/services/order_strategies_service.rs
+  # Source: src/components/books-b/useOrderStrategies.ts
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "a_record_that_cannot_be_read_is_not_an_empty_one"
+  # Test: src/pages/Books.strategies.test.tsx "keeps every order and says so when the strategies cannot be read"
+  # Test: src/pages/Books.strategies.test.tsx "asks once more about a new order before it calls it Manual"
+  @FR-ACC-28
+  Scenario: The names of the orders cannot be read
+    When the trader opens Order Book
+    Then every order is there, with "--" for its strategy
+    And the page says that the strategies could not be read
+    But it never says that the orders are Manual
+
+  # Source: src-tauri/src/services/order_strategies_service.rs
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "trades_that_carry_another_number_than_their_order_are_not_matched"
+  # Test: src/pages/Books.strategies.test.tsx "does not call trades Manual that a broker lists under another number"
+  @FR-ACC-28
+  Scenario: Trades that carry another number than their order
+    Given the trader is signed in to 5paisa in Live
+    When the trader opens Trade Book
+    Then its trades have "--" for their strategy, with the reason
+    And the Order Book names the strategy of each order
+
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "the_orders_of_close_all_in_live_are_named_as_in_the_sandbox"
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "an_order_of_close_all_in_live_changes_nothing_a_strategy_holds"
+  @FR-ACC-29
+  Scenario: The orders of Close All in Live
+    Given "EMA Cross" holds 10 SBIN in Live, among three open positions
+    When the trader presses Close All
+    Then each of the three orders reads "Square-off"
+    And what "EMA Cross" holds in OpenAlgo's record is as before
+
+  # Source: src-tauri/src/services/order_service/close_all.rs
+  # Test: src-tauri/tests/it/scalping/strategy_shares.rs "close_all_names_its_own_orders_and_not_the_terminals"
+  @FR-ACC-29 @FR-ACC-24
+  Scenario: Close All with a scalping stop on one of two positions
+    Given a workflow bought the position that has the scalping stop
+    When the trader presses Close All in Live
+    Then the order of that position reads "Scalping", and the workflow holds nothing once it fills
+    And the order of the other position reads "Square-off"
+
+  # Source: src-tauri/src/services/order_service/smart.rs
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "the_order_of_the_close_button_is_named_after_its_page"
+  # Test: src-tauri/src/server/tests/position_strategies/orders.rs "an_order_that_closes_a_position_is_named_after_who_sent_it"
+  @FR-ACC-29
+  Scenario: The order of a Close
+    When the trader presses Close on a position
+    Then its order reads "Positions"
+    But a position the Agent closes reads the Agent's name, and a scalping stop's order "Scalping"
+
   # -------------------------------------------------------------- exports
 
   # Source: src/lib/csvFileName.ts

@@ -175,7 +175,10 @@ pub async fn close_all_positions(b: &FyersBroker, auth: &AuthToken) -> Result<Cl
             format!("{} ({})", s, e)
         })
         .collect();
-    let mut result = CloseAllResult::default();
+    let mut result = CloseAllResult {
+        unnumbered: true,
+        ..CloseAllResult::default()
+    };
     if open.is_empty() {
         return Ok(result);
     }

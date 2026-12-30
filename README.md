@@ -188,17 +188,26 @@ Windows Server installs) cannot install it from the setup program: install
 the WebView2 "Evergreen Standalone Installer" from Microsoft first, then run
 the OpenAlgo setup.
 
-## Opening the app the first time (unsigned installers)
+## Opening the app the first time
 
-The installers are not yet code-signed, so Windows and macOS warn you the first
-time you open the app. This is expected. Download only from the GitHub Releases
-page above, and check the checksum if you want to be sure the file is the one
-that was published.
+Download only from the GitHub Releases page above, and check the checksum if
+you want to be sure the file is the one that was published.
 
-**Windows.** SmartScreen shows "Windows protected your PC". Choose **More
-info**, then **Run anyway**.
+**Windows.** The installer is not code-signed yet, so SmartScreen shows
+"Windows protected your PC". This is expected. Choose **More info**, then
+**Run anyway**.
 
-**macOS 15 (Sequoia) and later.** The first time, macOS says "Apple could not
+**macOS, version 1.0.16 and later.** The app is signed, and Apple has checked
+it. macOS asks once whether you want to open an app downloaded from the
+internet: choose **Open**. If macOS says instead that it cannot check the app,
+or that it is damaged, do not open it: delete the file and download it again
+from the page above.
+
+**macOS, version 1.0.15 and earlier.** These versions are not signed, so macOS
+stops them the first time. Install the newest version instead, or open the old
+one as follows.
+
+On macOS 15 (Sequoia) and later, macOS says "Apple could not
 verify "OpenAlgo Desktop" is free of malware that may harm your Mac or
 compromise your privacy", with the buttons **Done** and **Move to Bin** (Move
 to Trash). Choose **Done**, not Move to Bin. Then go to **System Settings**,
@@ -206,7 +215,7 @@ to Trash). Choose **Done**, not Move to Bin. Then go to **System Settings**,
 choose **Open Anyway**, and confirm with your password or Touch ID. Open the
 app again and choose **Open Anyway** if macOS asks once more.
 
-**macOS 14 (Sonoma) and earlier.** macOS says the app "cannot be opened
+On macOS 14 (Sonoma) and earlier, macOS says the app "cannot be opened
 because Apple cannot check it for malicious software", or that it is from an
 unidentified developer. In Finder, open Applications, right-click (or
 Control-click) OpenAlgo Desktop, choose **Open**, then **Open** again. The
@@ -1069,8 +1078,8 @@ project's GitHub Actions, which build all six installers. Output folders, in
 | macOS | `dmg/OpenAlgo Desktop_<version>_<arch>.dmg` and `macos/OpenAlgo Desktop.app` |
 | Linux (x64 or ARM64) | `deb/*.deb` and `appimage/*.AppImage` |
 
-Installers you build yourself are unsigned, like the published ones; see
-[Opening the app the first time](#opening-the-app-the-first-time-unsigned-installers).
+Installers you build yourself are not code-signed; see
+[Opening the app the first time](#opening-the-app-the-first-time).
 
 ### Tests and checks
 

@@ -66,6 +66,7 @@ change decide what is sent.
 - **FR-AI-27** A page is opened only when the trader gave its address, or named its company, or a search in the same turn found it, and never inside the trader's own network. (`src-tauri/src/agent/websearch/fetch_url.rs`)
 - **FR-AI-28** Text from the web reaches the model marked as somebody else's words. (`src-tauri/src/agent/tools/websearch/mod.rs`)
 - **FR-AI-29** Web calls have a limit for a turn and for a day, and the trader can switch web search off for a turn. (`src-tauri/src/agent/tools/websearch/budget.rs`)
+- **FR-AI-46** Finding pages, opening a page and a written answer with its sources each go to the provider the trader chose, and to the next one with a key when that one fails. The Agent says who took over, and the page names who does each job. (`src-tauri/src/agent/websearch/mod.rs`)
 
 ### Voice
 

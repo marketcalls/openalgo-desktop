@@ -1,6 +1,6 @@
 # Web sync checkpoints
 
-Next sync starts after d043002c976089f16d903448eb170219d27e2c14 (OpenAlgo web main, 2026-12-28 16:20 IST)
+Next sync starts after b2127898814b9e3a3359ed10ccc0ceb4ea430d4c (OpenAlgo web main, 2026-12-30 16:36 IST)
 The web's v3 look (`701f3032f` and the 3 page commits on it), listed under "Deferred to 1.0.15" in [sync-2026-12-20.md](sync-2026-12-20.md), is carried in 1.0.15. The AI Agent work is NOT carried yet, and moved to 1.0.17 and later (first to 1.0.16, maintainer, 2026-12-23): the 1 Agent commit of `060664993..d043002c9` is listed in [sync-2026-12-27.md](sync-2026-12-27.md), the 3 Agent commits of `5bc37c2d9..adeb23997` are listed under "Deferred to 1.0.16" in [sync-2026-12-24.md](sync-2026-12-24.md), the 1 Agent commit of `e82472bb4..5bc37c2d9` is listed under "Deferred to 1.0.16" in [sync-2026-12-23.md](sync-2026-12-23.md), the 4 Agent commits of `f3615814f..d7bde7b91` are listed under "Deferred to 1.0.15" in [sync-2026-12-22.md](sync-2026-12-22.md), the 5 Agent commits of `5a2b53c22..166c16afe` are listed under "Deferred to 1.0.15" in [sync-2026-12-19.md](sync-2026-12-19.md) (its 4 eval-suite commits go to the evals lane of 1.0.14), the 3 Agent commits of `c3ebf2976..5a2b53c22` are listed under "Deferred to 1.0.15" in [sync-2026-12-18b.md](sync-2026-12-18b.md), the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The Agent port starts from these lists as well as from the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
@@ -14,6 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
+| 2026-12-30 | `d043002c9..b21278988` | 1.0.16 (Order Book and Trade Book by strategy, #2996; Shoonya's instrument types, #3000; and ahead of the web: BSE's rates from 1 January 2027, #2998, NSE's freeze limits of December, #2997, and Exa for the Agent, #2999) | [sync-2026-12-30.md](sync-2026-12-30.md) |
 | 2026-12-27 | `060664993..d043002c9` | 1.0.16 (domutils, the advice after an unclear order answer; the side menu and scroll bars, the account menu, the 2027 holidays, Charts at `/charts`; the scalping stops of #2909 and #2925; positions by strategy, #2972, in [a record of its own](sync-2026-12-27-positions.md); the Fyers OCO GTT; Fyers #2929 and #2932 fixed ahead of the web; its one Agent commit deferred) | [sync-2026-12-27.md](sync-2026-12-27.md) |
 | 2026-12-25 | `adeb23997..060664993` | 1.0.15 (Dhan's broken daily candles) | [sync-2026-12-25.md](sync-2026-12-25.md) |
 | 2026-12-24 | `5bc37c2d9..adeb23997` | 1.0.15 (Nubra's Market Data V2; its 3 Agent commits deferred to 1.0.16) | [sync-2026-12-24.md](sync-2026-12-24.md) |
@@ -46,6 +47,9 @@ Fixed ahead of the web, for 1.0.16: pull requests #2975, #2982 and #2986, which
 were open on 29 December, see
 [sync-2026-12-29-open-pull-requests.md](sync-2026-12-29-open-pull-requests.md).
 Compare their merged form when the line above reaches it.
+
+The same holds for #2997, #2998 and #2999, open on 30 December:
+[sync-2026-12-30.md](sync-2026-12-30.md#carried-ahead-of-the-web).
 
 1.0.7 carried no new web range: its WebSocket parity work was checked
 against the web at `a1b9e3250`.

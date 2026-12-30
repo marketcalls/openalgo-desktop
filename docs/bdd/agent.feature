@@ -457,6 +457,45 @@ Feature: The Agent and the chart Assistant
       | the web calls of this day are used up                  |
       | the trader switched web search off for this question   |
 
+  # Source: src-tauri/src/agent/tools/websearch/research.rs
+  # Test: src-tauri/src/agent/websearch/tests/research.rs "the_chosen_provider_answers_first_when_it_can_answer_a_question"
+  # Test: src/lib/agent/webSearchRouting.test.ts "with %s chosen and keys for %j"
+  @FR-AI-46
+  Scenario Outline: Who writes an answer with its sources
+    Given <provider> is the search provider and there are keys for <keys>
+    When the Agent asks for a written answer with its sources
+    Then <answers> writes it, and the Web search page names the same one
+
+    Examples:
+      | provider   | keys               | answers    |
+      | Firecrawl  | Exa                | Exa        |
+      | Firecrawl  | Exa and Perplexity | Perplexity |
+      | Exa        | Exa and Perplexity | Exa        |
+      | Perplexity | Exa                | Exa        |
+
+  # Source: src-tauri/src/agent/tools/websearch/research.rs
+  # Test: src-tauri/src/agent/websearch/tests/research.rs "the_other_one_answers_when_the_first_fails"
+  # Test: src-tauri/src/agent/websearch/tests/research.rs "a_failed_question_stops_at_the_turns_budget"
+  @FR-AI-46
+  Scenario Outline: A provider that does not answer hands over
+    Given keys for Perplexity and Exa, and <left> web calls left in this turn
+    When Perplexity fails
+    Then <result>
+
+    Examples:
+      | left | result                                                          |
+      | 10   | Exa answers, and the Agent says that Perplexity failed          |
+      | 1    | Exa is not asked, and the Agent says that its web calls are used |
+
+  # Source: src-tauri/src/agent/tools/websearch/search.rs
+  # Test: src-tauri/src/agent/websearch/tests/chain.rs "duckduckgo_configured_answers_first_though_a_keyed_provider_holds_a_key"
+  # Test: src/lib/agent/webSearchRouting.test.ts "keeps a chosen DuckDuckGo first and names the one behind it"
+  @FR-AI-46
+  Scenario: A key for opening pages does not make every search a paid one
+    Given DuckDuckGo is the search provider and there is a key for Exa
+    When the Agent searches the web
+    Then DuckDuckGo is asked first, and Exa only when DuckDuckGo fails
+
   # Source: src-tauri/src/agent/voice/mod.rs
   # Test: src-tauri/src/agent/voice/tests/window.rs "the_window_listens_only_while_voice_is_on"
   # Test: src-tauri/src/agent/voice/tests/mint.rs "refusals_come_before_anything_leaves_the_machine"

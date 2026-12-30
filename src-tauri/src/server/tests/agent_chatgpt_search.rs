@@ -30,6 +30,12 @@ fn call(method: Method, path: &str, body: Option<&str>, cookie: &str, csrf: &str
     with_session(r, cookie, Some(csrf))
 }
 
+/// Tavily's row in an answer that carries the configuration.
+fn tavily(answer: &Value) -> &Value {
+    let rows = answer["data"]["providers"].as_array().unwrap();
+    rows.iter().find(|row| row["id"] == "tavily").unwrap()
+}
+
 #[tokio::test]
 async fn every_route_is_the_webs_and_needs_the_trader() {
     let table = routes::table();
@@ -105,7 +111,7 @@ async fn the_web_search_configuration_reads_and_writes_as_the_web() {
             "daily_cap": 200
         })
     );
-    assert_eq!(v["data"]["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(v["data"]["providers"].as_array().unwrap().len(), 6);
     let (s, v) = h
         .json(call(
             Method::PUT,
@@ -132,7 +138,9 @@ async fn the_web_search_configuration_reads_and_writes_as_the_web() {
         (s, v["message"].clone()),
         (
             StatusCode::BAD_REQUEST,
-            json!("provider must be one of: duckduckgo, tavily, perplexity, firecrawl, tinyfish")
+            json!(
+                "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
+            )
         )
     );
     let (s, v) = h
@@ -172,7 +180,9 @@ async fn a_key_goes_in_write_only_and_comes_back_as_a_fingerprint() {
         (s, v["message"].clone()),
         (
             StatusCode::BAD_REQUEST,
-            json!("provider must be one of: duckduckgo, tavily, perplexity, firecrawl, tinyfish")
+            json!(
+                "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
+            )
         ),
         "the provider is resolved first"
     );
@@ -226,7 +236,7 @@ async fn a_key_goes_in_write_only_and_comes_back_as_a_fingerprint() {
         (s, v["message"].clone()),
         (StatusCode::OK, json!("Tavily key stored"))
     );
-    assert_eq!(v["data"]["providers"][1]["has_api_key"], json!(true));
+    assert_eq!(tavily(&v)["has_api_key"], json!(true));
     assert!(!v.to_string().contains("tvly-aaaa"));
     for _ in 0..2 {
         let (s, v) = h.json(call(Method::DELETE, path, None, &c, &t)).await;
@@ -292,7 +302,7 @@ async fn a_provider_test_runs_one_real_query_and_never_stores_a_typed_key() {
     );
     assert!(v["latency_ms"].is_u64());
     assert_eq!(
-        v["data"]["providers"][1]["has_api_key"],
+        tavily(&v)["has_api_key"],
         json!(false),
         "the typed key was not stored"
     );
@@ -321,8 +331,8 @@ async fn a_provider_test_runs_one_real_query_and_never_stores_a_typed_key() {
     assert_eq!(v["message"], "Tavily answered but returned no results. It is most likely rate limiting this server; try again in a minute.");
 }
 
-/// Web 46af9591f: a Firecrawl or TinyFish test runs a search and then a
-/// page read, since one key answers both tools and a pass has to mean
+/// Web 46af9591f: an Exa, Firecrawl or TinyFish test runs a search and then
+/// a page read, since one key answers both tools and a pass has to mean
 /// both work.
 #[tokio::test]
 async fn a_firecrawl_or_tinyfish_test_reads_a_page_too() {
@@ -388,6 +398,32 @@ async fn a_firecrawl_or_tinyfish_test_reads_a_page_too() {
             json!(false),
             json!("Search works, but reading a page failed. TinyFish could not read the page (bot_blocked).")
         )
+    );
+}
+
+/// Web `test_the_test_button_reads_a_page_too_where_the_key_can`, for Exa.
+#[tokio::test]
+async fn an_exa_test_reads_a_page_too() {
+    let (h, c, t) = harness();
+    let fake = FakeServer::start().await;
+    let _on = crate::agent::websearch::tests::OnFake::new(&fake, 8);
+    let row = json!({"url": "https://e.example/h", "title": "Hamlet", "text": "Example Domain"});
+    for path in ["/exa/search", "/exa/contents"] {
+        fake.script(path, vec![Answer::json(200, json!({"results": [row]}))]);
+    }
+    let path = "/agent/api/websearch/providers/exa/test";
+    let typed = Some(r#"{"api_key": "exa-ccccccccdddddddd"}"#);
+    let (s, v) = h.json(call(Method::POST, path, typed, &c, &t)).await;
+    assert_eq!((s, v["ok"].clone()), (StatusCode::OK, json!(true)));
+    assert_eq!(
+        v["message"],
+        "Exa answered with 1 result. Reading a page worked too."
+    );
+    let asked: Vec<String> = fake.seen().iter().map(|s| s.path.clone()).collect();
+    assert_eq!(
+        asked,
+        ["/exa/search", "/exa/contents"],
+        "never the question"
     );
 }
 

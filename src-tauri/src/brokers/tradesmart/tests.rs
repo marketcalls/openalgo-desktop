@@ -191,18 +191,22 @@ fn the_master_holds_each_symbol_once() {
 }
 
 /// The other members keep the rules their own web code has: on the same
-/// files Shoonya stores the series as the type, keeps the `12:` rows,
-/// reads the BFO underlying from the leading letters (SENSEX50 reads
-/// SENSEX, M&M reads M) and types its indices INDEX.
+/// files Shoonya keeps the `12:` rows and reads the BFO underlying from the
+/// leading letters (SENSEX50 reads SENSEX, M&M reads M), and Zebu stores the
+/// series as the type and types its indices INDEX. Shoonya typed them so too
+/// until web #3000.
 #[test]
 fn other_noren_members_keep_their_master_rules() {
     let cfg = shoonya::config();
     let nse = parse_file(cfg, "NSE", fixture!("NSE_symbols.txt"));
-    assert_eq!(row(&nse, "NSE", "SGBJUN31I-GB").instrument_type, "GB");
-    assert_eq!(row(&nse, "NSE_INDEX", "NIFTY").instrument_type, "INDEX");
+    assert_eq!(row(&nse, "NSE", "SGBJUN31I-GB").instrument_type, "EQ");
+    assert_eq!(row(&nse, "NSE_INDEX", "NIFTY").instrument_type, "EQ");
+    let zebu = parse_file(zebu::config(), "NSE", fixture!("NSE_symbols.txt"));
+    assert_eq!(row(&zebu, "NSE", "SGBJUN31I-GB").instrument_type, "GB");
+    assert_eq!(row(&zebu, "NSE_INDEX", "NIFTY").instrument_type, "INDEX");
     let bse = parse_file(cfg, "BSE", fixture!("BSE_symbols.txt"));
     assert_eq!(bse.iter().filter(|r| r.brsymbol == "12:").count(), 4);
-    assert_eq!(row(&bse, "BSE_INDEX", "SENSEX").instrument_type, "INDEX");
+    assert_eq!(row(&bse, "BSE_INDEX", "SENSEX").instrument_type, "EQ");
     let bfo = parse_file(cfg, "BFO", fixture!("BFO_symbols.txt"));
     assert_eq!(row(&bfo, "BFO", "M26NOV26FUT").brsymbol, "M&M26NOVFUT");
     let sensex_futures = bfo

@@ -19,6 +19,10 @@
   bundling and its backstop), and release.yml's ci-bundles job signs and
   attaches them without building; the rebuild runs only by hand; the update
   key reaches only the steps that sign.
+- With an Apple certificate, macos-sign.yml signs CI's macOS app and starts
+  it before ci-bundles attaches it; without one, or with half of what it
+  needs, nothing pretends to be signed; Apple's secrets reach only the
+  steps that sign, and no other workflow.
 - A release already published is never changed: create-release refuses its
   tag, so a run by hand of it replaces no file and removes no latest.json.
 - The release header and docs say which shipped files CI never starts, and
@@ -52,6 +56,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 RELEASE = os.path.join(ROOT, ".github", "workflows", "release.yml")
 CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 SECURITY = os.path.join(ROOT, ".github", "workflows", "security.yml")
+MACOS_SIGN = os.path.join(ROOT, ".github", "workflows", "macos-sign.yml")
 SMOKE = os.path.join(ROOT, ".github", "workflows", "install-smoke.yml")
 IMAGE_LATEST = os.path.join(ROOT, ".github", "workflows", "server-image-latest.yml")
 RELEASE_DOC = os.path.join(ROOT, "docs", "release", "release-workflow.md")
@@ -361,7 +366,8 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
 
     def test_each_path_runs_only_in_its_mode(self):
         self.assertEqual(job_if(self.text, "create-release"), "needs.verify.outputs.mode != 'none'")
-        self.assertEqual(job_if(self.text, "ci-bundles"), "needs.verify.outputs.mode == 'ci-bundles'")
+        self.assertEqual(job_if(self.text, "server"), "needs.verify.outputs.mode == 'ci-bundles'")
+        self.assertIn("needs.verify.outputs.mode == 'ci-bundles' && needs.create-release.result == 'success' &&", job_text(self.text, "ci-bundles"))
         self.assertEqual(job_if(self.text, "build"), "needs.verify.outputs.mode == 'rebuild'")
         checksums = job_text(self.text, "checksums")
         self.assertIn("needs: [verify, create-release, ci-bundles, build, server]", checksums)
@@ -374,7 +380,7 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
         self.assertIn('run: python3 scripts/ci/release_bundles.py check "$SHA"', bundles)
         self.assertIn("if: steps.mode.outputs.mode != 'rebuild'", bundles)
         self.assertNotIn("continue-on-error", bundles)
-        signing = step_named(steps, "No code signing is configured that CI's installers lack")
+        signing = step_named(steps, MacosSigning.GATE)
         self.assertIn("if: steps.mode.outputs.mode != 'rebuild'", signing)
         self.assertLess(
             index(steps, lambda s: "scripts/ci/smoke_gate.py release" in s), steps.index(bundles)
@@ -415,6 +421,96 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
         self.assertEqual(found, allowed)
 
 
+class MacosSigning(unittest.TestCase):
+    """Apple's signature on the macOS app CI tested (macos-sign.yml)."""
+
+    GATE = "The code signing that is configured can be done to CI's installers"
+
+    def setUp(self):
+        self.text = read(RELEASE)
+        self.signing = read(MACOS_SIGN)
+        self.steps = job_steps(self.signing, "sign")
+
+    def gate(self, apple: str, all_apple: str, windows: str = "false") -> tuple[int, str]:
+        step = step_named(job_steps(self.text, "verify"), self.GATE)
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
+            env = dict(os.environ, HAS_APPLE=apple, HAS_ALL_APPLE=all_apple, HAS_WINDOWS=windows, GITHUB_OUTPUT=out.name)
+            r = subprocess.run(["bash", "-c", script(step)], env=env, capture_output=True, text=True)
+            return r.returncode, out.read()
+
+    def test_the_gate_signs_with_everything_set_and_refuses_half_of_it(self):
+        self.assertEqual(self.gate("true", "true"), (0, "macos=true\n"))
+        self.assertEqual(self.gate("false", "false"), (0, "macos=false\n"))
+        self.assertEqual(self.gate("true", "false"), (1, ""))
+        self.assertEqual(self.gate("true", "true", windows="true"), (1, ""))
+
+    def test_nothing_is_attached_unsigned_once_signing_is_configured(self):
+        self.assertEqual(
+            job_if(self.text, "sign-macos"),
+            "needs.verify.outputs.mode == 'ci-bundles' && needs.verify.outputs.sign_macos == 'true'",
+        )
+        job = job_text(self.text, "ci-bundles")
+        self.assertIn("needs: [verify, create-release, sign-macos]", job)
+        # Skipped is right only without a certificate; a failure never is.
+        self.assertIn("needs.sign-macos.result == (needs.verify.outputs.sign_macos == 'true' && 'success' || 'skipped')", job)
+        steps = job_steps(self.text, "ci-bundles")
+        swap = index(steps, lambda s: s.startswith("name: Put them in the place of CI's unsigned ones"))
+        self.assertLess(swap, index(steps, lambda s: "release_bundles.py stage" in s))
+
+    def swap(self, signed: dict[str, str]) -> tuple[int, dict[str, str]]:
+        """Run the step that puts the signed files in place."""
+        step = step_named(job_steps(self.text, "ci-bundles"), "Put them in the place of CI's unsigned ones")
+        ci = {f"{p}/{f}": "unsigned" for p in ("macos-aarch64", "macos-x86_64") for f in ("dmg/a b.dmg", "macos/a.app.tar.gz")}
+        with tempfile.TemporaryDirectory() as tmp:
+            for root, files in (("ci-bundles", ci), ("macos-signed", signed)):
+                for name, content in files.items():
+                    path = os.path.join(tmp, root, name)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(content)
+            r = subprocess.run(["bash", "-c", script(step)], env=dict(os.environ, RUNNER_TEMP=tmp), capture_output=True, text=True)
+            return r.returncode, {name: read(os.path.join(tmp, "ci-bundles", name)) for name in ci} if r.returncode == 0 else {}
+
+    def test_all_four_signed_files_replace_cis_or_the_release_stops(self):
+        signed = {f"{p}/{f}": "signed" for p in ("macos-aarch64", "macos-x86_64") for f in ("dmg/a b.dmg", "macos/a.app.tar.gz")}
+        self.assertEqual(self.swap(signed), (0, signed))
+        for name in signed:
+            self.assertEqual(self.swap({k: v for k, v in signed.items() if k != name})[0], 1, name)
+        self.assertEqual(self.swap({**signed, "macos-x86_64/dmg/other.dmg": "signed"})[0], 1)
+
+    def test_the_signed_app_is_checked_and_started_before_it_is_uploaded(self):
+        order = [
+            index(self.steps, lambda s, part=part: part in s)
+            for part in (
+                "release_bundles.py download",
+                "scripts/ci/sign_macos.py",
+                "security delete-keychain",
+                "-R=notarized --check-notarization",
+                "launch_smoke.py --first-sign-in --real-home --window --mcp-bridge",
+                "mcp_stdio_smoke.py",
+                "actions/upload-artifact@",
+            )
+        ]
+        self.assertNotIn(-1, order)
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("continue-on-error", self.signing)
+        self.assertIn('release_bundles.py download "$SHA" --run "$RUN_ID" --attempt "$RUN_ATTEMPT"', self.steps[order[0]])
+        smoke = job_steps(read(SMOKE), "macos")
+        for part in ("launch_smoke.py", "mcp_stdio_smoke.py"):
+            ours, ci = (run_line(next(s for s in steps if part in s)) for steps in (self.steps, smoke))
+            self.assertEqual(ours, ci)
+
+    def test_apples_secrets_reach_only_the_steps_that_sign(self):
+        holding = [re.match(r"name: (.+)", s).group(1) for s in self.steps if "secrets.APPLE_" in s]
+        self.assertEqual(
+            holding, ["Put the certificate in a keychain of its own", "Sign, notarize and staple the app in both downloads"]
+        )
+        self.assertNotIn("pull_request", self.signing)
+        workflows = os.path.dirname(RELEASE)
+        named = {name for name in os.listdir(workflows) if "secrets.APPLE_" in read(os.path.join(workflows, name))}
+        self.assertEqual(named, {"release.yml", "macos-sign.yml"})
+
+
 class SigningNotes(unittest.TestCase):
     """The release notes say, per platform, what code signing the installer
     carries. Both lists that name the platforms (the record for CI's
@@ -426,7 +522,7 @@ class SigningNotes(unittest.TestCase):
 
         text = read(RELEASE)
         shipped = sorted(p.name for p in release_bundles.PLATFORMS)
-        record = script(step_named(job_steps(text, "ci-bundles"), "Record that CI's installers carry no code signature"))
+        record = script(step_named(job_steps(text, "ci-bundles"), "Record the code signature of each installer"))
         recorded = " ".join(re.findall(r"for name in ([^;]+); do", record)).split()
         self.assertEqual(sorted(recorded), shipped)
         notes = script(step_named(job_steps(text, "checksums"), "State the code signing of each installer in the release notes"))
@@ -493,10 +589,11 @@ class CreateRelease(unittest.TestCase):
     def test_nothing_that_attaches_runs_after_a_refusal(self):
         # An `if:` without a status function waits for every need to succeed.
         text = read(RELEASE)
-        for job in ("ci-bundles", "build"):
-            self.assertIn("needs: [verify, create-release]", job_text(text, job), job)
-            self.assertNotRegex(job_if(text, job), r"always\(\)|failure\(\)|!cancelled\(\)", job)
-        self.assertIn("needs.create-release.result == 'success'", job_text(text, "checksums"))
+        self.assertIn("needs: [verify, create-release]", job_text(text, "build"))
+        self.assertNotRegex(job_if(text, "build"), r"always\(\)|failure\(\)|!cancelled\(\)")
+        # These two have one, so each names what must have succeeded.
+        for job in ("ci-bundles", "checksums"):
+            self.assertIn("needs.create-release.result == 'success' &&", job_text(text, job), job)
 
 
 class StillDraft(unittest.TestCase):

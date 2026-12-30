@@ -69,6 +69,15 @@ pub struct FilledOrder {
     pub closes_position: bool,
 }
 
+/// What an order's tag says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaggedOrder {
+    pub strategy: String,
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+}
+
 /// What the strategies hold in one mode, for a page to show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OpenBook {
@@ -229,6 +238,26 @@ impl StrategyBook {
             .filter(|leg| leg.quantity != 0.0 || leg.realized_pnl != 0.0)
             .collect();
         Ok(book)
+    }
+
+    /// What the tags of these orders in `mode` say, by order id. One that is
+    /// not there has no tag, or had it longer ago than tags are kept.
+    pub fn tagged_orders(
+        &self,
+        mode: RunMode,
+        orderids: &[String],
+    ) -> Result<HashMap<String, TaggedOrder>> {
+        let tags = rows::tags_of(&*self.db.conn()?, mode, orderids)?;
+        let of = |tag: Tag| {
+            let order = TaggedOrder {
+                strategy: tag.contract.strategy,
+                symbol: tag.contract.symbol,
+                exchange: tag.contract.exchange,
+                product: tag.contract.product,
+            };
+            (tag.orderid, order)
+        };
+        Ok(tags.into_iter().map(of).collect())
     }
 
     /// The orders behind what `strategies` hold in `symbols`, and every

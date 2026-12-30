@@ -1,9 +1,9 @@
 //! A provider's test from the panel (the web's
 //! `probe_websearch_provider`): one real query through the very calls the
 //! tools make (Perplexity on the research path, since it returns no
-//! links). A provider that also reads pages (Firecrawl, TinyFish) reads
-//! one too, since one key answers both tools and a pass has to mean both
-//! work. A key just typed can be tested before it is saved; it is never
+//! links). A provider that also reads pages (Exa, Firecrawl, TinyFish)
+//! reads one too, since one key answers both tools and a pass has to mean
+//! both work. A key just typed can be tested before it is saved; it is never
 //! stored, logged or returned. A test is not counted against the daily cap:
 //! the cap bounds the model, not the trader checking their settings.
 

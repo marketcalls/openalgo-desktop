@@ -88,6 +88,19 @@ each fill, the other lines to the paisa. A trader logged in to a crypto
 venue (Delta Exchange or CoinDCX) sees the crypto segments only, as a venue fee and a
 Fee Calculator; a crypto trade pays that fee and nothing else.
 
+A trade pays the exchange's rate of its own day (IST), so a new rate starts by
+itself. From 1 January 2027 BSE charges less on shares and more on options:
+
+| BSE charge | Until 31 December 2026 | From 1 January 2027 |
+| --- | --- | --- |
+| Shares, on the buy and on the sell | Rs 375 per crore | Rs 300 per crore |
+| Sensex and Bankex options | Rs 3,250 per crore of premium | Rs 3,550 per crore of premium |
+| Sensex 50 and stock options | Rs 500 per crore of premium | Rs 500 per crore of premium |
+
+The Brokerage Calculator asks for no symbol, so it prices every BSE option as
+a Sensex or Bankex one. Logged in to Shoonya or Zebu, a Sensex 50 option pays
+the Sensex rate, because these brokers' symbols do not tell the two apart.
+
 Not charged: depository (DP) charges on a delivery sell, and STT on an
 option that is held to expiry and exercised (expiry settlement closes the
 position without an order). A delivery buy and sell on the same day pays

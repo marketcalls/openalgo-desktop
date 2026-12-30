@@ -59,7 +59,8 @@ pub(super) fn held_by(answer: &Value) -> Vec<(String, bool, f64, f64)> {
 /// The answer once the strategy book has taken in an order of `name`.
 async fn once_held_by(page: &Page, name: &str) -> Value {
     let mut answer = Value::Null;
-    for _ in 0..200 {
+    // Up to ten seconds: a commit has taken two on a busy CI runner.
+    for _ in 0..1_000 {
         (_, answer) = page.held("?mode=sandbox").await;
         if held_by(&answer).iter().any(|(holder, ..)| holder == name) {
             return answer;

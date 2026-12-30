@@ -23,6 +23,15 @@ names the lot size. **Not every old quantity is refused**: a script that still
 sends 10 for ten lots of CRUDEOILM, where one lot is 10, now trades one lot,
 without a message.
 
+### macOS
+
+- **The Mac app opens without the "damaged" or "could not verify" warning.**
+  It is now signed, and Apple has checked it, on Apple Silicon and Intel
+  alike. Open the `.dmg`, drag OpenAlgo Desktop to Applications and start it;
+  macOS asks once whether to open an app from the internet. The Terminal
+  command and **Open Anyway** are no longer needed. The Windows installer is
+  not signed yet.
+
 ### Brokers
 
 - **Fyers: commodity and currency orders are the size you asked for**
@@ -51,6 +60,10 @@ without a message.
   below it for a sell. Or cancel the GTT and place it again.
 - **Fyers: a symbol opened with market depth shows its last price**, on
   Charts, the Option Chain and wherever depth is shown (openalgo#2982).
+- **Shoonya: every share, bond and index has the type EQ** in symbol search and
+  the API, as at the other brokers (openalgo#3000). NSE rows showed their
+  series there, such as SM or GB, and index rows INDEX. It holds from the next
+  time you sign in at Shoonya.
 
 ### Orders
 
@@ -378,6 +391,51 @@ without a message.
 - After the update Positions may ask once whether an older position was Live or
   Sandbox. Until you answer it counts in both, as before.
 
+### Order Book and Trade Book by strategy (openalgo#2996)
+
+- **A Strategy column in both books**, in Live and in Sandbox, says which
+  strategy sent each order, or which page of OpenAlgo you placed it from, in the
+  same words as Positions. **Manual** is only an order OpenAlgo has no record of
+  sending, such as one from your broker's own app. Orders of the last 30 days
+  that OpenAlgo recorded have their name at once.
+- **Filter by strategy** in Filters, off until you choose one. The counts above
+  the table follow it, and Export writes the strategy as the last column.
+- **Cancel All says how many open orders your filters hide**, because it cancels
+  those too.
+- **An order that closes a position says who sent it**: Positions for Close,
+  Square-off for Close All, and Scalping for a position with a scalping stop,
+  which the scalping terminal closes. At Fyers and CoinDCX, Close All in Live
+  reads Manual, because these brokers give no order numbers for it.
+- **Both books refresh by themselves after Close and Close All in Live**, as
+  they did in Sandbox.
+
+### Freeze limits
+
+- **NSE's freeze limits are those of December 2026**, for the indices and every
+  F&O stock (openalgo#2997). NSE takes no single order above its limit.
+  BANKNIFTY is 600 (was 900) and FINNIFTY 1,200 (was 1,800); NIFTY stays at
+  1,800 and MIDCPNIFTY at 2,800. 55 stocks have a lower limit, such as SBIN with
+  22,500, and 70 a higher one, such as RELIANCE with 20,000. 36 symbols new in
+  F&O have a limit now.
+- **A scalping stop on more than 600 BANKNIFTY or 1,200 FINNIFTY could be
+  refused**, because OpenAlgo still split its exits by the old limits. The same
+  held for the 55 stocks.
+- **If you entered a limit yourself on the Freeze Quantities page, check it.**
+  Your entry still comes first: a BANKNIFTY entry of 900 is above what NSE takes
+  now. Change it to 600, or delete it to use the built-in limit.
+
+### Sandbox charges
+
+- **BSE's new charges start by themselves on 1 January 2027.** Sensex and Bankex
+  options cost Rs 3,550 per crore of premium in place of Rs 3,250, and BSE shares
+  Rs 300 per crore on each side in place of Rs 375. Sandbox trades, the Brokerage
+  Calculator and the charges API use the rate of the day (openalgo#2998). Trades
+  already made keep what they paid.
+- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
+  premium. The sandbox charged them the Sensex rate. The Brokerage Calculator
+  asks for no symbol, so it still prices every BSE option as a Sensex or Bankex
+  one.
+
 ### Calendar
 
 - **The 2027 market holidays are in** (openalgo#2968). On 1 January 2027 MCX
@@ -452,6 +510,14 @@ without a message.
 
 ### The AI Agent
 
+- **Exa can search the web for the Agent** (openalgo#2999). One Exa key finds
+  pages, opens a whole page and writes an answer with its sources. Store the key
+  under Web search in the Agent's settings. If you choose Exa or Perplexity as
+  the search provider, it also writes these answers; if it fails, the other one
+  is asked, and the Agent says so.
+- **The Web search settings say who does each job**, and who takes over before
+  you remove a key. When your account at a provider has no credits left, the
+  Agent says that too.
 - **The Agent shows you all of what it is about to save.** Before you approve
   a script or a workflow, the card now has the whole text, line by line. It
   used to cut a script short and gave only the number of nodes for a workflow.

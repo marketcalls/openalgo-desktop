@@ -41,6 +41,8 @@ pub fn symbols() -> StaticSymbols {
     s.insert("NIFTY27OCT2625000CE", "NFO", lot(65));
     s.insert("NIFTY03NOV2625000CE", "NFO", lot(65));
     s.insert("RELIANCE27OCT261400CE", "NFO", lot(500));
+    s.insert("SENSEX07JAN2785000CE", "BFO", lot(20));
+    s.insert("SENSEX5028JAN2728000CE", "BFO", lot(20));
     s.insert("CRUDEOIL19OCT26FUT", "MCX", lot(100));
     s.insert("USDINR29OCT26FUT", "CDS", lot(1));
     s.insert("GUARSEED10NOV26FUT", "NCDEX", lot(5));

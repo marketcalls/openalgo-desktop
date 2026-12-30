@@ -62,6 +62,7 @@ fn event_mode(leg: &ExitLeg) -> Mode {
 fn closing(leg: &ExitLeg, orders: Vec<ClosingOrder>) -> ToBook {
     ToBook::Closing(Box::new(Event::PositionClosing {
         mode: event_mode(leg),
+        placed_by: SCALPING_EXIT.to_string(),
         symbol: leg.symbol.clone(),
         exchange: leg.exchange.clone(),
         product: leg.product.clone(),

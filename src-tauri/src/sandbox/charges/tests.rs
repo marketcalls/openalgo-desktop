@@ -1,17 +1,48 @@
 //! Web `test/sandbox/test_charges.py`, case for case, and the published
 //! calculator's figures (`tests/fixtures/sandbox/charges_reference.json`,
-//! the web's own file): 117 round trips read on 23 November 2026. 103 match
-//! on every line; the other fourteen are pinned by name with their reason.
+//! the web's own file): 117 round trips read on 23 November 2026 and priced
+//! at the rates of that day. 103 match on every line; the other fourteen are
+//! pinned by name with their reason.
 
 use super::*;
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+mod rate_changes;
+
+/// A trade date before the rate changes of January 2027.
+const DAY: &str = "2026-12-31";
+
+/// A Sensex option of the time, for a fill whose symbol decides nothing (it
+/// does on a BSE option alone).
+const SENSEX_OPTION: &str = "SENSEX07JAN2785000CE";
+
 fn d(s: &str) -> Decimal {
     Decimal::from_str(s).unwrap()
+}
+
+fn date(iso: &str) -> NaiveDate {
+    iso.parse().unwrap()
+}
+
+fn both<'a>(
+    segment_key: &'a str,
+    exchange: &'a str,
+    prices: [&str; 2],
+    qty: &str,
+) -> BuyAndSell<'a> {
+    BuyAndSell {
+        segment_key,
+        exchange,
+        buy_price: d(prices[0]),
+        sell_price: d(prices[1]),
+        quantity: d(qty),
+        on: date(DAY),
+    }
 }
 
 /// The plan the reference calculator prices under.
@@ -28,9 +59,12 @@ fn reference_plan(segment: &str) -> (Decimal, Decimal) {
 
 fn round_trip(segment: &str, exchange: &str, buy: &str, sell: &str, qty: &str) -> RoundTrip {
     let (flat, percent) = reference_plan(segment);
-    estimate_round_trip(segment, exchange, d(buy), d(sell), d(qty), flat, percent)
+    estimate_round_trip(&both(segment, exchange, [buy, sell], qty), flat, percent)
         .expect("a trade within range")
 }
+
+/// The day the reference calculator was read (`read_on` in its file).
+const READ_ON: &str = "2026-11-23";
 
 fn reference() -> Value {
     serde_json::from_str(include_str!(
@@ -54,18 +88,19 @@ fn name(t: &Value) -> String {
     )
 }
 
+/// A reference trade at the rates of the day the calculator was read.
 fn priced(t: &Value) -> Charges {
-    estimate_round_trip(
-        &s(t, "segment"),
-        &s(t, "exchange"),
-        d(&s(t, "buy")),
-        d(&s(t, "sell")),
-        d(&s(t, "quantity")),
-        d(&s(t, "flat")),
-        d(&s(t, "percent")),
-    )
-    .expect("a trade within range")
-    .total
+    let trade = BuyAndSell {
+        segment_key: &s(t, "segment"),
+        exchange: &s(t, "exchange"),
+        buy_price: d(&s(t, "buy")),
+        sell_price: d(&s(t, "sell")),
+        quantity: d(&s(t, "quantity")),
+        on: date(READ_ON),
+    };
+    estimate_round_trip(&trade, d(&s(t, "flat")), d(&s(t, "percent")))
+        .expect("a trade within range")
+        .total
 }
 
 fn line(c: &Charges, name: &str) -> Decimal {
@@ -133,7 +168,7 @@ fn is_levy_case(t: &Value) -> bool {
 #[test]
 fn the_reference_file_is_the_one_this_was_checked_against() {
     let r = reference();
-    assert_eq!(r["read_on"], "2026-11-23");
+    assert_eq!(r["read_on"], READ_ON);
     let trades = r["trades"].as_array().unwrap();
     assert_eq!(trades.len(), 117);
     let mut by_market: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -312,8 +347,23 @@ fn stt_and_stamp_duty_go_to_the_nearest_rupee() {
     }
 }
 
+fn fill<'a>(exchange: &'a str, action: &'a str, trade_value: Decimal) -> Fill<'a> {
+    Fill {
+        exchange,
+        symbol: SENSEX_OPTION,
+        action,
+        trade_value,
+        on: date(DAY),
+    }
+}
+
 fn charge(seg: &str, exchange: &str, action: &str, value: &str, flat: &str, pct: &str) -> Charges {
-    compute_charges(segment(seg), exchange, action, d(value), d(flat), d(pct))
+    compute_charges(
+        segment(seg),
+        &fill(exchange, action, d(value)),
+        d(flat),
+        d(pct),
+    )
 }
 
 /// Web test_charges.py::test_a_fill_is_charged_as_a_contract_note_for_that_one_trade
@@ -434,23 +484,13 @@ fn default_plan(key: &str) -> (Decimal, Decimal) {
 fn delivery_is_charged_brokerage_by_default_though_the_reference_charges_none() {
     let (flat, percent) = default_plan("equity_delivery");
     assert_eq!((flat, percent), (dec!(20), dec!(2.5)));
-    let r = estimate_round_trip(
-        "equity_delivery",
-        "NSE",
-        dec!(1000),
-        dec!(1100),
-        dec!(400),
-        flat,
-        percent,
-    )
-    .expect("a trade within range");
+    let trade = both("equity_delivery", "NSE", ["1000", "1100"], "400");
+    let r = estimate_round_trip(&trade, flat, percent).expect("a trade within range");
     assert_eq!(r.total.brokerage, dec!(40.00));
     assert_eq!(r.total.total(), dec!(931.42) + dec!(40) + dec!(7.20));
     let small = compute_charges(
         segment("equity_delivery"),
-        "NSE",
-        "BUY",
-        dec!(500),
+        &fill("NSE", "BUY", dec!(500)),
         flat,
         percent,
     );
@@ -463,7 +503,8 @@ fn intraday_is_twenty_or_a_tenth_of_a_percent_whichever_is_lower() {
     let (flat, percent) = default_plan("equity_intraday");
     assert_eq!((flat, percent), (dec!(20), dec!(0.1)));
     let at = |v: Decimal| {
-        compute_charges(segment("equity_intraday"), "NSE", "BUY", v, flat, percent).brokerage
+        let buy = fill("NSE", "BUY", v);
+        compute_charges(segment("equity_intraday"), &buy, flat, percent).brokerage
     };
     assert_eq!(at(dec!(400000)), dec!(20.00));
     assert_eq!(at(dec!(15000)), dec!(15.00));
@@ -521,8 +562,8 @@ fn every_crypto_value_is_zero_until_the_trader_enters_one() {
 fn the_exchange_levy_is_part_of_the_exchange_charge_not_an_addition() {
     let value = dec!(10000000);
     let split = |seg: &str, exchange: &str| {
-        let paid = compute_charges(segment(seg), exchange, "SELL", value, dec!(0), dec!(0))
-            .exchange_charges;
+        let sell = fill(exchange, "SELL", value);
+        let paid = compute_charges(segment(seg), &sell, dec!(0), dec!(0)).exchange_charges;
         let (tx, levy) = split_exchange_charges(segment(seg), exchange, value, paid);
         assert_eq!(tx + levy, paid);
         (tx, levy)
@@ -548,7 +589,7 @@ fn the_exchange_levy_is_part_of_the_exchange_charge_not_an_addition() {
     for row in SEGMENTS.iter() {
         for (exchange, rate) in row.ipft {
             assert!(
-                *rate < row.exchange_rate(exchange),
+                *rate < row.exchange_rate(exchange, date(DAY), None),
                 "{} {}",
                 row.key,
                 exchange
@@ -600,7 +641,8 @@ fn a_plan_reads_as_a_brokers_pricing_page_would_put_it() {
 fn stamp_duty_is_paid_on_the_buy_only() {
     for s in SEGMENTS.iter() {
         let exchange = s.exchanges()[0];
-        let sell = compute_charges(Some(s), exchange, "SELL", dec!(1000000), dec!(0), dec!(0));
+        let sell = fill(exchange, "SELL", dec!(1000000));
+        let sell = compute_charges(Some(s), &sell, dec!(0), dec!(0));
         assert_eq!(sell.stamp_duty, dec!(0.00), "{}", s.key);
     }
 }
@@ -677,7 +719,7 @@ fn every_line_is_held_to_two_places_and_the_total_is_their_sum() {
 fn an_unknown_segment_or_an_empty_trade_is_charged_nothing() {
     let none = Charges::default();
     assert_eq!(
-        compute_charges(None, "NSE", "BUY", dec!(1000), dec!(20), dec!(0.1)),
+        compute_charges(None, &fill("NSE", "BUY", dec!(1000)), dec!(20), dec!(0.1)),
         none
     );
     assert_eq!(charge("nonsense", "NSE", "BUY", "1000", "20", "0.1"), none);
@@ -932,33 +974,18 @@ fn a_trade_value_past_the_bound_or_a_decimal_is_none() {
 #[test]
 fn a_round_trip_out_of_range_is_none_not_a_panic() {
     let (flat, percent) = default_plan("equity_intraday");
-    let big = dec!(1000000000000000);
-    assert_eq!(
-        estimate_round_trip("equity_intraday", "NSE", big, big, big, flat, percent),
-        None
-    );
-    let (flat, percent) = default_plan("fno_options");
-    let tiny = dec!(0.0000000000000000000000000001);
+    let big = "1000000000000000";
     assert_eq!(
         estimate_round_trip(
-            "fno_options",
-            "NFO",
-            dec!(100),
-            dec!(101),
-            tiny,
+            &both("equity_intraday", "NSE", [big, big], big),
             flat,
             percent
         ),
         None
     );
-    assert!(estimate_round_trip(
-        "fno_options",
-        "NFO",
-        dec!(100),
-        dec!(101),
-        dec!(65),
-        flat,
-        percent
-    )
-    .is_some());
+    let (flat, percent) = default_plan("fno_options");
+    let option = |qty| both("fno_options", "NFO", ["100", "101"], qty);
+    let tiny = "0.0000000000000000000000000001";
+    assert_eq!(estimate_round_trip(&option(tiny), flat, percent), None);
+    assert!(estimate_round_trip(&option("65"), flat, percent).is_some());
 }

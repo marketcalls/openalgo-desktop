@@ -354,12 +354,29 @@ pub(super) fn order_tag(
 }
 
 /// The orders of a mode that may have filled without the book: those it saw
-/// no fill for, and the closes.
+/// no fill for, and the closes. One in no contract is only a name.
 pub(super) fn unfilled_tags(conn: &Connection, mode: RunMode) -> rusqlite::Result<Vec<Tag>> {
     conn.prepare(&format!(
-        "{TAG} WHERE mode = ?1 AND (applied_quantity = 0 OR closes_position) ORDER BY id"
+        "{TAG} WHERE mode = ?1 AND (applied_quantity = 0 OR closes_position) AND symbol <> '' \
+         ORDER BY id"
     ))?
     .query_map([mode.as_str()], tag)?
+    .collect()
+}
+
+/// The orders these ids name in `mode`, one from before Live and Sandbox were
+/// kept apart under its undecided tag. An order's own mode comes last.
+pub(super) fn tags_of(
+    conn: &Connection,
+    mode: RunMode,
+    orderids: &[String],
+) -> rusqlite::Result<Vec<Tag>> {
+    let asked = Value::from(orderids).to_string();
+    conn.prepare(&format!(
+        "{TAG} WHERE mode IN (?1, 'undecided') \
+         AND orderid IN (SELECT value FROM json_each(?2)) ORDER BY mode = ?1"
+    ))?
+    .query_map([mode.as_str(), asked.as_str()], tag)?
     .collect()
 }
 

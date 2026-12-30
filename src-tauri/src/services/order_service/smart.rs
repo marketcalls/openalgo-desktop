@@ -222,6 +222,7 @@ pub(crate) fn announce_close(ctx: &AppState, mode: Mode, req: &Value, reply: &Re
         ctx,
         Event::PositionClosing {
             mode,
+            placed_by: s(req, "strategy"),
             symbol: s(req, "symbol"),
             exchange: s(req, "exchange"),
             product: s(req, "product"),

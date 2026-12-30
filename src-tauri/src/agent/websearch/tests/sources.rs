@@ -8,6 +8,7 @@ use crate::agent::websearch::sources::{from_row, normalise};
 use crate::agent::websearch::{
     fetch_spec, provider_spec, FETCH_PROVIDERS, KEY_DAILY_CAP, KEY_FETCH_PROVIDER,
     KEY_MAX_CALLS_PER_TURN, KEY_PERPLEXITY_MODEL, KEY_PREFERRED_SOURCES, KEY_PROVIDER, KEY_USAGE,
+    PROVIDERS, RESEARCH_PROVIDERS,
 };
 use serde_json::{json, Map, Value};
 
@@ -40,16 +41,42 @@ fn the_keys_and_defaults_are_the_webs() {
     assert_eq!(fixture["websearch_defaults"], settings::defaults());
 }
 
-/// Web `test_firecrawl_and_tinyfish_are_keyed_link_providers_that_also_fetch`.
+/// Web `test_the_page_reading_providers_are_keyed_link_providers`.
 #[test]
-fn firecrawl_and_tinyfish_are_keyed_link_providers_that_also_fetch() {
-    for provider in ["firecrawl", "tinyfish"] {
+fn the_page_reading_providers_are_keyed_link_providers() {
+    for provider in ["exa", "firecrawl", "tinyfish"] {
         let spec = provider_spec(provider).unwrap();
         assert!(spec.needs_key && spec.fetch && spec.result_kind == "links");
         assert_eq!(spec.tool, "web_search");
     }
     assert!(!provider_spec("tavily").unwrap().fetch);
-    assert_eq!(FETCH_PROVIDERS, ["firecrawl", "tinyfish"]);
+    let research: Vec<&str> = PROVIDERS
+        .iter()
+        .filter(|p| p.research)
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(research, ["exa", "perplexity"]);
+    assert_eq!(
+        RESEARCH_PROVIDERS,
+        ["perplexity", "exa"],
+        "in the order asked"
+    );
+    assert_eq!(FETCH_PROVIDERS, ["exa", "firecrawl", "tinyfish"]);
+}
+
+/// Web `test_the_providers_are_listed_by_name`.
+#[test]
+fn the_providers_are_listed_by_name() {
+    let labels: Vec<&str> = PROVIDERS.iter().map(|p| p.label).collect();
+    let by_name = [
+        "DuckDuckGo",
+        "Exa",
+        "Firecrawl",
+        "Perplexity",
+        "Tavily",
+        "TinyFish",
+    ];
+    assert_eq!(labels, by_name);
 }
 
 /// Web `test_config_reports_the_fetch_provider_and_whether_fetch_can_run`
@@ -73,7 +100,7 @@ fn a_provider_that_cannot_read_a_page_is_refused_as_the_fetch_provider() {
     for provider in ["tavily", "perplexity", "duckduckgo", "bing", ""] {
         assert_eq!(
             prepare(&body(json!({ "fetch_provider": provider }))).unwrap_err(),
-            "fetch_provider must be one of: firecrawl, tinyfish",
+            "fetch_provider must be one of: exa, firecrawl, tinyfish",
             "{}",
             provider
         );
@@ -81,7 +108,7 @@ fn a_provider_that_cannot_read_a_page_is_refused_as_the_fetch_provider() {
     assert_eq!(fetch_spec(" TinyFish ").unwrap().id, "tinyfish");
     assert_eq!(
         prepare(&body(json!({"fetch_provider": null}))).unwrap_err(),
-        "fetch_provider must be one of: firecrawl, tinyfish"
+        "fetch_provider must be one of: exa, firecrawl, tinyfish"
     );
 }
 

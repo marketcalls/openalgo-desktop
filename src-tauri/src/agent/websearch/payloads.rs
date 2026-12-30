@@ -15,11 +15,11 @@ pub struct NotOk<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<&'a str>,
     pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub notices: Option<&'a [String]>,
     /// Present (possibly null) on a research failure only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notices: Option<&'a [String]>,
 }
 
 impl<'a> NotOk<'a> {
@@ -29,8 +29,8 @@ impl<'a> NotOk<'a> {
             error,
             provider: None,
             message: message.into(),
-            notices: None,
             cost_usd: None,
+            notices: None,
         }
     }
 
@@ -67,13 +67,16 @@ pub struct Links<'a> {
 pub struct Answer<'a> {
     pub ok: bool,
     pub provider: &'a str,
-    pub model: &'a str,
+    /// The model Perplexity answered with; Exa has none to name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<&'a str>,
     pub question_sent: &'a str,
     pub question_source: &'a str,
     pub answer: &'a str,
     pub citation_count: usize,
     pub citations: &'a [Citation],
     pub cost_usd: Option<f64>,
+    pub notices: &'a [String],
 }
 
 /// A link a fundamentals search found on a preferred source: the link's

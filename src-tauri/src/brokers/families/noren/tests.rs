@@ -14,6 +14,7 @@ use super::streaming::NorenFeed;
 use super::*;
 use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product};
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription, Message};
+use crate::brokers::common::SymToken;
 use crate::brokers::{flattrade, shoonya, tradesmart, zebu};
 use serde_json::{json, Value};
 
@@ -345,24 +346,40 @@ fn flattrade_master_csv_layout() {
     assert_eq!(cds[0].tick_size, 0.0025);
 }
 
-/// Web #2198 is Flattrade's alone: the other members keep `INDEX` index
-/// rows and keep a BSE row whatever its Exchange cell says; Flattrade
-/// keeps every row of a file that has no Exchange column at all (the web
-/// skips the drop with a warning rather than failing).
+/// Web #3000: Shoonya's `Instrument` column on NSE holds the series, which is
+/// no instrument type. Every cash and index row is EQ; the symbol at the
+/// broker keeps the series, and Zebu's rows are as before.
 #[test]
-fn stale_bse_rows_and_index_type_are_flattrade_only() {
+fn shoonya_types_every_cash_and_index_row_eq() {
+    let nse = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\n\
+        NSE,1,1,SBIN,SBIN-EQ,EQ,5,\nNSE,2,100,SMEFIRM,SMEFIRM-SM,SM,5,\n\
+        NSE,3,1,SGBAUG28,SGBAUG28-GB,GB,1,\nNSE,4,1,10YBOND,10YBOND-N0,N0,1,\n\
+        NSE,26000,1,Nifty 50,Nifty 50,INDEX,5,\n";
+    let kinds = |rows: &[SymToken]| -> Vec<String> {
+        rows.iter().map(|r| r.instrument_type.clone()).collect()
+    };
+    let rows = parse_file(shoonya::config(), "NSE", nse);
+    assert_eq!(kinds(&rows), ["EQ"; 5]);
+    assert_eq!(rows[1].brsymbol, "SMEFIRM-SM");
+    assert_eq!(rows[4].exchange, "NSE_INDEX");
+    let bse = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\n\
+        BSE,500112,1,SBIN,SBIN,A,5,\n";
+    let rows = parse_file(shoonya::config(), "BSE", bse);
+    assert!(rows.iter().any(|r| r.exchange == "BSE_INDEX"));
+    assert!(kinds(&rows).iter().all(|kind| kind == "EQ"));
+    let zebu = parse_file(zebu::config(), "NSE", nse);
+    assert_eq!(kinds(&zebu), ["EQ", "SM", "GB", "N0", "INDEX"]);
+}
+
+/// Web #2198 is Flattrade's alone: Shoonya keeps a BSE row whatever its
+/// Exchange cell says; Flattrade keeps every row of a file that has no
+/// Exchange column at all (the web skips the drop with a warning rather than
+/// failing).
+#[test]
+fn stale_bse_rows_are_dropped_for_flattrade_only() {
     let stale = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\nNULL,212255,1,NULL,GLOBAL,NULL,5,\n";
     let rows = parse_file(shoonya::config(), "BSE", stale);
     assert!(rows.iter().any(|r| r.token == "212255"));
-    assert!(rows
-        .iter()
-        .filter(|r| r.exchange == "BSE_INDEX")
-        .all(|r| r.instrument_type == "INDEX"));
-    let r = shoonya_master();
-    assert_eq!(
-        r.by_symbol("NSE_INDEX", "NIFTY").unwrap().instrument_type,
-        "INDEX"
-    );
     let no_column = "Token,Lotsize,Symbol,Tradingsymbol,Instrument\n212255,1,GLOBAL,GLOBAL,A\n";
     let rows = parse_file(flattrade::config(), "BSE", no_column);
     assert_eq!(rows.len(), 1);

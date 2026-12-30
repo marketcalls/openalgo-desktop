@@ -156,6 +156,7 @@ fn parse(html: &str, link_class: &str, snippet: &LazyLock<Option<Regex>>) -> Vec
             title: bounded(Some(&Value::String(plain(inner))), MAX_TITLE_CHARS),
             url,
             snippet: bounded(Some(&Value::String(text)), MAX_SNIPPET_CHARS),
+            published: None,
         });
     }
     out

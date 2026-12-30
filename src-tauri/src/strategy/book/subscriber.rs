@@ -8,14 +8,12 @@ use super::super::dispatch::RunMode;
 use super::{fills, BookClose, BookOrder, StrategyBook, NO_STRATEGY};
 use crate::error::Result;
 use crate::events::{Event, Lane, Mode, OrderMeta, OrderUpdate, Subscriber, Topic};
+use crate::sandbox::events::SQUARE_OFF;
 use serde_json::Value;
 use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
-
-/// The name a close is remembered under, whichever way it was sent.
-pub(crate) const CLOSE: &str = "UI Exit Position";
 
 /// The name on the orders with which the scalping terminal closes a whole
 /// position. It sends a large exit in parts, one after another, so which
@@ -104,6 +102,7 @@ impl StrategyBookSubscriber {
             }
             Event::PositionClosing {
                 mode,
+                placed_by,
                 symbol,
                 exchange,
                 product,
@@ -111,12 +110,17 @@ impl StrategyBookSubscriber {
             } => {
                 self.book.record_close(&BookClose {
                     mode: book_mode(*mode),
-                    placed_by: CLOSE,
+                    placed_by: named(placed_by),
                     symbol,
                     exchange,
                     product,
                     orders,
                 })?;
+            }
+            Event::ClosingOrdersPlaced { mode, orderids } => {
+                // Close All, named as such an order is named in the sandbox.
+                self.book
+                    .record_order_names(orderids, book_mode(*mode), SQUARE_OFF)?;
             }
             Event::OrderUpdate(update) => self.book_fill(update)?,
             Event::SandboxCleared { orders_deleted } => self.book.clear_sandbox(*orders_deleted)?,
@@ -259,6 +263,7 @@ impl Subscriber for StrategyBookSubscriber {
             Topic::GttTriggered,
             Topic::OrderUpdate,
             Topic::PositionClosing,
+            Topic::ClosingOrdersPlaced,
             Topic::SandboxCleared,
             Topic::BasketCompleted,
             Topic::SplitCompleted,

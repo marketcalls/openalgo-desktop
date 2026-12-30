@@ -1,10 +1,9 @@
 //! Whose orders the pages' position is from, against the web's own answers,
 //! and what the page calls the holders of a position.
 
-use super::super::names::{Names, SavedNames};
 use super::super::pages::by_newest_orders;
-use super::super::settle::Holder;
 use super::super::{shares_of, Held};
+use crate::services::strategy_names::{Holder, Names, SavedNames};
 use crate::strategy::book::{FilledOrder, OpenBook, StrategyLeg};
 use crate::strategy::RunMode;
 use indexmap::{IndexMap, IndexSet};

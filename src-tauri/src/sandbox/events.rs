@@ -139,6 +139,7 @@ pub(crate) const SQUARE_OFF: &str = "AUTO_SQUARE_OFF";
 pub fn squared_off(order: &OrderRow) -> Event {
     Event::PositionClosing {
         mode: Mode::Analyze,
+        placed_by: SQUARE_OFF.to_string(),
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
         product: order.product.as_str().to_string(),

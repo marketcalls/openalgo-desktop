@@ -554,6 +554,7 @@ fn search_and_orders() -> Vec<RouteSpec> {
             orders::position_strategies
         ),
         r!(GET, "/positions/running", User, orders::running_positions),
+        r!(POST, "/orders/strategies", User, orders::order_strategies),
         r!(
             POST,
             "/positions/strategies/undecided",

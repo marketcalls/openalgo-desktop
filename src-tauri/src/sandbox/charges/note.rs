@@ -3,6 +3,7 @@
 //! `compute_charges`, `_contract_note`, `estimate_round_trip`).
 
 use super::rates::{segment, Segment};
+use chrono::NaiveDate;
 use rust_decimal::{Decimal, RoundingStrategy};
 use rust_decimal_macros::dec;
 
@@ -143,38 +144,51 @@ pub fn brokerage_for(trade_value: Decimal, flat: Decimal, percent: Decimal) -> D
     }
 }
 
+/// One executed order as its charges are worked out.
+#[derive(Debug, Clone, Copy)]
+pub struct Fill<'a> {
+    pub exchange: &'a str,
+    /// OpenAlgo symbol: BSE bills its options by underlying.
+    pub symbol: &'a str,
+    pub action: &'a str,
+    /// Price times quantity (times the contract value, if any).
+    pub trade_value: Decimal,
+    /// The trade date (IST), which picks the rates in force.
+    pub on: NaiveDate,
+}
+
 /// Everything one fill is charged, as a contract note for that one trade
 /// prints it. `None` or an empty trade charges nothing.
 pub fn compute_charges(
     segment: Option<&Segment>,
-    exchange: &str,
-    action: &str,
-    trade_value: Decimal,
+    fill: &Fill,
     flat: Decimal,
     percent: Decimal,
 ) -> Charges {
     let Some(segment) = segment else {
         return Charges::default();
     };
-    if trade_value <= Decimal::ZERO {
+    if fill.trade_value <= Decimal::ZERO {
         return Charges::default();
     }
-    let is_buy = action.eq_ignore_ascii_case("BUY");
-    let brokerage = paisa(brokerage_for(trade_value, flat, percent));
+    let is_buy = fill.action.eq_ignore_ascii_case("BUY");
+    let brokerage = paisa(brokerage_for(fill.trade_value, flat, percent));
     let (buy, sell) = if is_buy {
-        (trade_value, Decimal::ZERO)
+        (fill.trade_value, Decimal::ZERO)
     } else {
-        (Decimal::ZERO, trade_value)
+        (Decimal::ZERO, fill.trade_value)
     };
-    contract_note(segment, exchange, buy, sell, brokerage)
+    let rate = segment.exchange_rate(fill.exchange, fill.on, Some(fill.symbol));
+    contract_note(segment, fill.exchange, rate, buy, sell, brokerage)
 }
 
 /// The lines of one contract note for a bought and a sold value; either may
 /// be zero (one fill). Every line is worked on what it applies to and
-/// rounded once.
+/// rounded once. `rate` is the exchange transaction charge, levy included.
 fn contract_note(
     segment: &Segment,
     exchange: &str,
+    rate: Decimal,
     buy_value: Decimal,
     sell_value: Decimal,
     brokerage: Decimal,
@@ -183,7 +197,6 @@ fn contract_note(
     // The exchange's own charge and its levy are two amounts on a note, each
     // rounded on its own: rounding the combined rate once is a paisa out
     // about one time in five (6,670 of NSE equity: 0.20 plus 0.01, not 0.20).
-    let rate = segment.exchange_rate(exchange);
     let levy = segment.levy_rate(exchange);
     let exchange_charges = paisa(of(turnover, rate - levy)) + paisa(of(turnover, levy));
     let sebi_charges = paisa(of(turnover, segment.sebi));
@@ -221,7 +234,20 @@ pub fn split_exchange_charges(
     (exchange_charges - levy, levy)
 }
 
-/// A buy and a sell of the same quantity, as a brokerage calculator shows it.
+/// A buy and a sell of the same quantity, as the calculator takes them: with
+/// no symbol, so a BSE option is priced as a Sensex or Bankex one.
+#[derive(Debug, Clone, Copy)]
+pub struct BuyAndSell<'a> {
+    pub segment_key: &'a str,
+    pub exchange: &'a str,
+    pub buy_price: Decimal,
+    pub sell_price: Decimal,
+    pub quantity: Decimal,
+    /// The trade date (IST), which picks the rates in force.
+    pub on: NaiveDate,
+}
+
+/// What the two cost and leave, as a brokerage calculator shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoundTrip {
     pub turnover: Decimal,
@@ -238,28 +264,25 @@ pub struct RoundTrip {
 /// breakeven cannot be expressed (a quantity so small the charges divided
 /// by it overflow): the calculator says so instead of the app ending.
 pub fn estimate_round_trip(
-    segment_key: &str,
-    exchange: &str,
-    buy_price: Decimal,
-    sell_price: Decimal,
-    quantity: Decimal,
+    trade: &BuyAndSell,
     flat: Decimal,
     percent: Decimal,
 ) -> Option<RoundTrip> {
-    let buy_value = trade_value(buy_price, quantity, Decimal::ONE)?;
-    let sell_value = trade_value(sell_price, quantity, Decimal::ONE)?;
-    let total = match segment(segment_key) {
+    let buy_value = trade_value(trade.buy_price, trade.quantity, Decimal::ONE)?;
+    let sell_value = trade_value(trade.sell_price, trade.quantity, Decimal::ONE)?;
+    let total = match segment(trade.segment_key) {
         Some(s) if buy_value > Decimal::ZERO && sell_value > Decimal::ZERO => {
             let brokerage = paisa(
                 brokerage_for(buy_value, flat, percent) + brokerage_for(sell_value, flat, percent),
             );
-            contract_note(s, exchange, buy_value, sell_value, brokerage)
+            let rate = s.exchange_rate(trade.exchange, trade.on, None);
+            contract_note(s, trade.exchange, rate, buy_value, sell_value, brokerage)
         }
         _ => Charges::default(),
     };
     let gross = sell_value - buy_value;
-    let breakeven = if quantity > Decimal::ZERO {
-        paisa(total.total().checked_div(quantity)?)
+    let breakeven = if trade.quantity > Decimal::ZERO {
+        paisa(total.total().checked_div(trade.quantity)?)
     } else {
         paisa(Decimal::ZERO)
     };

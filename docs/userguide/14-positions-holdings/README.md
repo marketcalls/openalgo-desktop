@@ -108,6 +108,38 @@ In **Settings**, choose **Strategy** under Grouping to see the shares under
 each strategy, or pick names under Strategy to see only theirs. Each row is
 then one share.
 
+### Orders and trades by strategy
+
+**Order Book** and **Trade Book** have the same **Strategy** column, in Live
+and in Sandbox. It names whoever sent the order, in the words of the table
+above. Two strategies of one name carry their ids, so that you can filter by
+either. A script you run on several symbols is one strategy. Four more things
+can stand there:
+
+- **Positions** is an order of the Close button, and **Square-off** one of
+  Close All, or of the sandbox's own square-off at the end of the day.
+- **Scalping** is also the order that closes a position on which you have set
+  a scalping stop or target, whichever Close you press: the scalping terminal
+  sends it.
+- **Manual** is an order OpenAlgo has no record of sending: from the broker's
+  own app, or from a GTT the broker triggered. At Fyers and CoinDCX, Close All
+  in Live also reads Manual, because these brokers give OpenAlgo no order
+  numbers for it. In Sandbox nothing reads Manual. An order reads Manual only
+  after OpenAlgo has looked for its strategy twice, two seconds apart.
+- `--` in the Trade Book at 5paisa in Live: 5paisa numbers a trade otherwise
+  than its order, so OpenAlgo cannot tell which order it is of. The Order Book
+  shows the strategy.
+
+Open **Filters** and pick names under **Strategy** to see only their orders or
+trades. The filter is off until you choose one, and off again when you come
+back to the page. It works together with the other filters, and the counts
+above the table are then those of the strategies chosen. An order whose
+strategy is not known yet, or could not be read, stays in view. Export writes
+the rows shown, with Strategy as the last column.
+
+**Cancel All** in the Order Book always cancels every open order, whatever the
+filters show. The question says how many of them your filters hide.
+
 - A share's average price and P&L come from its own orders. When they do not
   explain the whole share, the figure is `--`, and so is any total that needs
   it. This is usual for Manual when you traded in the broker's own app.

@@ -1,0 +1,165 @@
+# Signs the macOS app of a CI run for Apple, so that a trader opens the
+# downloaded .dmg without a warning. Called by release.yml, for the CI run its
+# gate approved, before that release's files are attached.
+#
+# The app is the one CI built and its install smoke started: nothing is built
+# again. Its signature is added and Apple's notary service checks it
+# (scripts/ci/sign_macos.py), and because the hardened runtime a signature
+# needs can stop an app that ran without it, the signed Apple Silicon app is
+# started again here, out of the signed .dmg, with the install smoke's checks.
+# The Intel app is not started (no Intel runner), as in install-smoke.yml.
+#
+# The certificate and the notary key reach only the steps that name them, on
+# a runner that is thrown away. No pull request runs this workflow.
+
+name: macOS signing
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit CI built
+        required: true
+        type: string
+      run_id:
+        description: The CI run whose bundles are signed
+        required: true
+        type: string
+      run_attempt:
+        description: That run's attempt
+        required: true
+        type: string
+    secrets:
+      APPLE_CERTIFICATE:
+        required: true
+      APPLE_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_SIGNING_IDENTITY:
+        required: true
+      APPLE_API_ISSUER:
+        required: true
+      APPLE_API_KEY:
+        required: true
+      APPLE_API_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sign:
+    name: sign, notarize and start
+    runs-on: macos-latest
+    # Apple's answers are most of it, and a slow one is waited for.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Download the bundles of the CI run the gate approved
+        # The same checks as the job that attaches them: the gated attempt,
+        # green, each artifact with the sha256 GitHub recorded.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ inputs.run_attempt }}
+        run: python3 scripts/ci/release_bundles.py download "$SHA" --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --out "${RUNNER_TEMP}/ci-bundles"
+      - name: Put the certificate in a keychain of its own
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          p12="${RUNNER_TEMP}/certificate.p12"
+          keychain="${RUNNER_TEMP}/signing.keychain-db"
+          trap 'rm -f "$p12"' EXIT
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::${password}"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Sign, notarize and staple the app in both downloads
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="${RUNNER_TEMP}/notary.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key"
+          python3 scripts/ci/sign_macos.py \
+            "${RUNNER_TEMP}/ci-bundles/macos-aarch64" "${RUNNER_TEMP}/ci-bundles/macos-x86_64" \
+            --entitlements src-tauri/entitlements.plist --identity "$APPLE_SIGNING_IDENTITY" \
+            --key-file "$key" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+      - name: Remove the certificate
+        if: always()
+        run: security delete-keychain "${RUNNER_TEMP}/signing.keychain-db" || true
+      - name: macOS accepts both, as a trader downloads them
+        # Marked as downloaded from the internet, each installer and the app
+        # in it must carry Apple's ticket. The Apple Silicon app is copied
+        # out, as a trader drags it to Applications, for the next steps.
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for arch in aarch64 x86_64; do
+            dmgs=("${RUNNER_TEMP}/ci-bundles/macos-${arch}"/dmg/*.dmg)
+            test "${#dmgs[@]}" -eq 1
+            download="${RUNNER_TEMP}/download-${arch}.dmg"
+            cp "${dmgs[0]}" "$download"
+            xattr -w com.apple.quarantine "0181;00000000;Safari;" "$download"
+            codesign --verify --strict -R=notarized --check-notarization "$download"
+            mnt=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$download"
+            apps=("$mnt"/*.app)
+            test "${#apps[@]}" -eq 1
+            app="${RUNNER_TEMP}/Applications-${arch}/$(basename "${apps[0]}")"
+            ditto "${apps[0]}" "$app"
+            hdiutil detach "$mnt"
+            codesign --verify --deep --strict -R=notarized --check-notarization "$app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+            python3 scripts/ci/check_no_e2e_build.py "$app/Contents/MacOS/openalgo-desktop"
+            # What an in-app update installs is the same signed app.
+            update="${RUNNER_TEMP}/update-${arch}"
+            mkdir "$update"
+            tar -xzf "${RUNNER_TEMP}/ci-bundles/macos-${arch}"/macos/*.app.tar.gz -C "$update"
+            codesign --verify --deep --strict -R=notarized --check-notarization "$update"/*.app
+            diff -r "$app" "$update/$(basename "$app")"
+            printf -v "APP_${arch}" '%s' "$app"
+          done
+          # shellcheck disable=SC2154 # set by the printf above
+          python3 scripts/ci/check_macos_min.py "$APP_aarch64" "$APP_x86_64"
+          # shellcheck disable=SC2154
+          echo "APP_BIN=${APP_aarch64}/Contents/MacOS/openalgo-desktop" >> "$GITHUB_ENV"
+      - name: Start the signed app (window and all), create the account and sign in
+        # As install-smoke.yml starts the unsigned one.
+        run: python3 scripts/ci/launch_smoke.py --first-sign-in --real-home --window --mcp-bridge "$APP_BIN"
+      - name: MCP over piped stdio (signed binary)
+        run: python3 scripts/ci/mcp_stdio_smoke.py "$APP_BIN"
+      - name: Upload the signed files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-signed
+          path: |
+            ${{ runner.temp }}/ci-bundles/macos-aarch64
+            ${{ runner.temp }}/ci-bundles/macos-x86_64
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

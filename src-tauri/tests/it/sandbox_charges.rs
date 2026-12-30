@@ -12,6 +12,8 @@ use openalgo_desktop_lib::sandbox::db::TradeRow;
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
+mod rate_days;
+
 /// A Monday with the October NIFTY contracts still live.
 const T: &str = "2026-10-05 10:00:00";
 const CAPITAL: &str = "10000000";
@@ -302,7 +304,7 @@ async fn the_page_opens_on_the_default_plan_with_charges_on() {
     assert_eq!(s["enabled"], json!(true));
     assert_eq!(s["market"], json!("indian"));
     assert_eq!(s["limits"], json!({"flat_max": "1000", "percent_max": "5"}));
-    assert_eq!(s["statutory_as_of"], json!("2026-11-23"));
+    assert_eq!(s["statutory_as_of"], json!("2026-12-30"));
     let segs = s["segments"].as_array().unwrap();
     let keys: Vec<&str> = segs.iter().map(|g| g["key"].as_str().unwrap()).collect();
     assert_eq!(
