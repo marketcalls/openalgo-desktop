@@ -415,6 +415,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/positions/strategies"),
     ("GET", "/positions/running"),
     ("POST", "/positions/strategies/undecided"),
+    ("POST", "/orders/strategies"),
     ("POST", "/cancel_all_orders"),
     ("POST", "/cancel_order"),
     ("GET", "/order_prices?orderid=1"),

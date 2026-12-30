@@ -432,9 +432,23 @@ pub struct CloseAllResult {
     /// be at the broker (LOG-08). Not on the wire.
     #[serde(skip)]
     pub uncertain: Vec<String>,
+    /// The broker closes positions without giving a number for its orders,
+    /// so `placed` holds the positions instead. Not on the wire.
+    #[serde(skip)]
+    pub unnumbered: bool,
 }
 
 impl CloseAllResult {
+    /// The numbers of the orders the broker accepted, as its order book has
+    /// them; none where it gives none.
+    pub fn order_ids(&self) -> &[String] {
+        if self.unnumbered {
+            &[]
+        } else {
+            &self.placed
+        }
+    }
+
     /// Record one exit order of a close-all, run inside
     /// `outcome::placing`: accepted, refused, or uncertain (reported with
     /// the advice to check the order book, never as refused).
@@ -1041,14 +1055,12 @@ mod tests {
         );
         let ok = CloseAllResult {
             placed: vec!["1".into()],
-            failed: vec![],
-            uncertain: vec![],
+            ..CloseAllResult::default()
         };
         assert_eq!(ok.message(), "All Open Positions SquaredOff");
         let bad = CloseAllResult {
-            placed: vec![],
             failed: vec!["SBIN (NSE): margin".into()],
-            uncertain: vec![],
+            ..CloseAllResult::default()
         };
         assert!(bad
             .message()

@@ -6,33 +6,12 @@
 //! them. This tells which pages the rest is from, and when the book's
 //! figures for the pages are right.
 
-use super::settle::{Holder, PositionKey, Shares};
-use crate::strategy::book::{total, without_speck, FilledOrder, OpenBook, NO_STRATEGY};
+use super::settle::Shares;
+use crate::services::strategy_names::{page_name, Holder, PositionKey};
+use crate::strategy::book::{total, without_speck, FilledOrder, OpenBook};
 use crate::strategy::RunMode;
 use indexmap::{IndexMap, IndexSet};
 use std::collections::{HashMap, HashSet};
-
-/// The page of OpenAlgo behind each name its own pages give an order, as a
-/// person reads it. Any other name is a strategy's. A page that places orders
-/// under a new name adds it here. An order sent without a strategy's name is
-/// OpenAlgo's.
-pub const PAGE_NAMES: [(&str, &str); 9] = [
-    ("calendar_arbitrage", "Calendar Arbitrage"),
-    ("chart-trading", "Charts"),
-    ("GTT", "GTT"),
-    ("GTT Modify", "GTT"),
-    ("Holdings", "Holdings"),
-    ("OptionChain", "Option Chain"),
-    ("Scalping", "Scalping"),
-    ("UI Exit Position", "Positions"),
-    (NO_STRATEGY, "OpenAlgo"),
-];
-
-/// The page an order's name stands for, or `None` for a strategy's.
-pub fn page_name(strategy: &str) -> Option<&'static str> {
-    let page = PAGE_NAMES.iter().find(|(tag, _)| *tag == strategy);
-    page.map(|(_, name)| *name)
-}
 
 /// The contracts a page has a part of in the book, by symbol.
 pub fn symbols_of_pages(book: &OpenBook) -> Vec<&str> {

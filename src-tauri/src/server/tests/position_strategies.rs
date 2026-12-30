@@ -2,6 +2,7 @@
 //! closes, which act only in the mode the trader was looking at (web
 //! `test/test_position_strategies.py`).
 
+mod orders;
 mod pages;
 mod terminal;
 

@@ -253,6 +253,7 @@ async fn an_exit_of_the_terminal_in_parts_ends_the_leg_when_all_have_filled() {
             });
             bus.publish(Event::PositionClosing {
                 mode,
+                placed_by: SCALPING_EXIT.into(),
                 symbol: "SBIN".into(),
                 exchange: "NSE".into(),
                 product: "MIS".into(),
@@ -309,6 +310,7 @@ async fn a_trade_reported_as_complete_is_a_part_of_its_order() {
     let bus = &kit.app().bus;
     bus.publish(Event::PositionClosing {
         mode: Mode::Live,
+        placed_by: SCALPING_EXIT.into(),
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         product: "MIS".into(),

@@ -63,10 +63,9 @@ mod tests;
 pub use figures::{
     is_carried, nearer_to_zero, net_fill, new_part, position_contract, total, without_speck,
 };
-pub use read::{FilledOrder, OpenBook, StrategyLeg, UnfilledOrder};
+pub use read::{FilledOrder, OpenBook, StrategyLeg, TaggedOrder, UnfilledOrder};
 pub use schema::{migrate, migrate_modes};
 pub use sorting::sort_undecided;
-pub(crate) use subscriber::CLOSE;
 pub use subscriber::{register, SCALPING_EXIT};
 
 use super::dispatch::{OrderGateway, RunMode};
@@ -297,6 +296,29 @@ impl StrategyBook {
         for order in close.orders {
             self.drain_pending_fills(&mut conn, &order.orderid, close.mode)?;
         }
+        Ok(true)
+    }
+
+    /// Remember only who sent an order (ignores duplicates). What the
+    /// strategies hold stays as it is when it fills: it is kept as a close in
+    /// no contract, which has no leg of its own and ends none.
+    pub fn record_order_name(&self, orderid: &str, mode: RunMode, placed_by: &str) -> Result<bool> {
+        if orderid.is_empty() {
+            return Ok(false);
+        }
+        let order = BookOrder {
+            orderid,
+            mode,
+            user_id: "",
+            strategy: placed_by,
+            symbol: "",
+            exchange: "",
+            product: "",
+        };
+        let _g = self.lock.lock();
+        let mut conn = self.db.conn()?;
+        rows::insert_tag(&conn, &order, Some(&Vec::new()), &self.stamp())?;
+        self.drain_pending_fills(&mut conn, orderid, mode)?;
         Ok(true)
     }
 

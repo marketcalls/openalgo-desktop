@@ -2,78 +2,16 @@
 //! orders settled against its order book, for the answer alone (web
 //! `services/position_strategies_service.py`). Arithmetic, without I/O.
 
-use super::pages::page_name;
 use crate::brokers::types::{ExactRow, Order};
+use crate::services::strategy_names::{Holder, PositionKey};
 use crate::strategy::book::{
-    is_carried, nearer_to_zero, net_fill, new_part, position_contract, total, without_speck,
-    FilledOrder, StrategyLeg, UnfilledOrder,
+    nearer_to_zero, net_fill, new_part, position_contract, total, without_speck, StrategyLeg,
+    UnfilledOrder,
 };
 use crate::strategy::RunMode;
 use indexmap::{IndexMap, IndexSet};
 use rust_decimal::prelude::ToPrimitive;
 use std::collections::{HashMap, HashSet};
-
-/// Symbol, exchange and product, as a mode's position book tells positions
-/// apart.
-pub type PositionKey = (String, String, String);
-
-/// Who holds which contract.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Holder {
-    pub strategy: String,
-    pub symbol: String,
-    pub exchange: String,
-    pub product: String,
-}
-
-impl Holder {
-    pub fn of_leg(leg: &StrategyLeg) -> Self {
-        Self {
-            strategy: leg.strategy.clone(),
-            symbol: leg.symbol.clone(),
-            exchange: leg.exchange.clone(),
-            product: leg.product.clone(),
-        }
-    }
-
-    fn of_order(order: &UnfilledOrder) -> Self {
-        Self {
-            strategy: order.strategy.clone(),
-            symbol: order.symbol.clone(),
-            exchange: order.exchange.clone(),
-            product: order.product.clone(),
-        }
-    }
-
-    pub fn of_filled(order: &FilledOrder) -> Self {
-        Self {
-            strategy: order.strategy.clone(),
-            symbol: order.symbol.clone(),
-            exchange: order.exchange.clone(),
-            product: order.product.clone(),
-        }
-    }
-
-    /// Whether it is a page of OpenAlgo's, and not a strategy.
-    pub fn is_page(&self) -> bool {
-        page_name(&self.strategy).is_some()
-    }
-
-    /// Whether the position book keeps its position from one day to the next.
-    pub fn is_carried(&self) -> bool {
-        is_carried(&self.exchange, &self.product)
-    }
-
-    /// The position it has a part of in a mode's position book.
-    pub fn contract(&self, mode: RunMode) -> PositionKey {
-        position_contract(&self.symbol, &self.exchange, &self.product, mode)
-    }
-
-    /// [`Holder::contract`] at the broker, whose books settle the orders.
-    fn position(&self) -> PositionKey {
-        self.contract(RunMode::Live)
-    }
-}
 
 /// What one holder has of one position.
 #[derive(Debug, Clone, PartialEq)]

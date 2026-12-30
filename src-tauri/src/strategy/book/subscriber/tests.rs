@@ -168,6 +168,7 @@ fn an_exit_of_the_terminal_is_no_trade_of_its_own() {
 
         let closing = Event::PositionClosing {
             mode,
+            placed_by: SCALPING_EXIT.into(),
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
             product: "CNC".into(),
@@ -306,6 +307,7 @@ fn a_close_cut_short_ends_the_part_it_filled() {
         hear(said(mode, "1", "BUY", "complete", 100, 100.0));
         hear(Event::PositionClosing {
             mode,
+            placed_by: SCALPING_EXIT.into(),
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
             product: "CNC".into(),

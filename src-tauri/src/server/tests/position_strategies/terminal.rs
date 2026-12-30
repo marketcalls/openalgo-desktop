@@ -68,6 +68,7 @@ async fn a_position_the_terminal_closed_is_held_by_nobody() {
     }
     bus.publish(Event::PositionClosing {
         mode: Mode::Live,
+        placed_by: SCALPING_EXIT.into(),
         symbol: "NIFTY26JAN27FUT".into(),
         exchange: "NFO".into(),
         product: "NRML".into(),

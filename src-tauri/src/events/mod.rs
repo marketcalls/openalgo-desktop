@@ -31,6 +31,8 @@ pub enum Topic {
     /// Orders that close the whole position in a contract were sent (desktop
     /// topic; the web reads it from the order's name and its fields).
     PositionClosing,
+    /// Close All in Live placed these orders.
+    ClosingOrdersPlaced,
     BasketCompleted,
     SplitCompleted,
     OptionsCompleted,
@@ -87,6 +89,7 @@ impl Topic {
             Topic::AllOrdersCancelled => "orders.all_cancelled",
             Topic::PositionClosed => "position.closed",
             Topic::PositionClosing => "position.closing",
+            Topic::ClosingOrdersPlaced => "closing_order.placed",
             Topic::BasketCompleted => "basket.completed",
             Topic::SplitCompleted => "split.completed",
             Topic::OptionsCompleted => "options.completed",
@@ -301,10 +304,19 @@ pub enum Event {
     /// pressed Close and whatever name the orders carry.
     PositionClosing {
         mode: Mode,
+        /// The name the orders carry, which the books show.
+        placed_by: String,
         symbol: String,
         exchange: String,
         product: String,
         orders: Vec<ClosingOrder>,
+    },
+    /// The numbers of orders that Close All in Live has just placed. They do
+    /// not say what they close, so the strategy book keeps only whose they
+    /// are.
+    ClosingOrdersPlaced {
+        mode: Mode,
+        orderids: Vec<String>,
     },
     BasketCompleted {
         meta: OrderMeta,
@@ -473,6 +485,7 @@ impl Event {
             Event::AllOrdersCancelled { .. } => Topic::AllOrdersCancelled,
             Event::PositionClosed { .. } => Topic::PositionClosed,
             Event::PositionClosing { .. } => Topic::PositionClosing,
+            Event::ClosingOrdersPlaced { .. } => Topic::ClosingOrdersPlaced,
             Event::BasketCompleted { .. } => Topic::BasketCompleted,
             Event::SplitCompleted { .. } => Topic::SplitCompleted,
             Event::OptionsCompleted { .. } => Topic::OptionsCompleted,

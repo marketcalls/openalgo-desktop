@@ -125,12 +125,14 @@ pub use types::{SandboxError, SbResult, StaticSymbols, SymbolKey, SymbolMeta, Sy
 
 use self::core::{blocking, Core};
 use crate::events::EventBus;
+use crate::strategy::book::TaggedOrder;
 use clock::{display_seconds, ts};
 use config::SandboxConfig;
 use parking_lot::Mutex as SyncMutex;
 use replies::*;
 use rust_decimal::Decimal;
 use squareoff::Scheduler;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use types::money;
@@ -365,6 +367,14 @@ impl Sandbox {
     }
 
     // -- books -------------------------------------------------------------
+
+    /// Who placed each of these orders, by order id.
+    pub async fn senders(&self, orderids: Vec<String>) -> SbResult<HashMap<String, TaggedOrder>> {
+        blocking(self.core(), move |c| {
+            Ok(c.db.with_conn(|conn| orders::senders(conn, c.user(), &orderids))?)
+        })
+        .await
+    }
 
     /// `orderbook`: the current session's orders, newest first, with the
     /// statistics block.

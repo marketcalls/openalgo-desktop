@@ -80,6 +80,9 @@ fn traded_there(h: &BrokerHandle, mut managed: Vec<ExitLeg>) -> Vec<ExitLeg> {
 async fn at_the_broker(ctx: &AppState, h: &BrokerHandle, managed: &[ExitLeg]) -> Reply {
     let closed = if managed.is_empty() {
         let result = broker_call(&h.id, h.broker.close_all_positions(&h.auth)).await;
+        if let Ok(result) = &result {
+            announce_orders(ctx, result.order_ids());
+        }
         result.map(|result| Closed {
             result,
             said: Vec::new(),
@@ -101,6 +104,21 @@ async fn at_the_broker(ctx: &AppState, h: &BrokerHandle, managed: &[ExitLeg]) ->
         }
         Err(e) => super::broker_error_reply(&e, "Failed to close positions due to internal error"),
     }
+}
+
+/// Tell whose these orders are: the broker's books show them, and they carry
+/// no name of their own.
+fn announce_orders(ctx: &AppState, orderids: &[String]) {
+    if orderids.is_empty() {
+        return;
+    }
+    publish(
+        ctx,
+        Event::ClosingOrdersPlaced {
+            mode: Mode::Live,
+            orderids: orderids.to_vec(),
+        },
+    );
 }
 
 /// What closing every position came to.
@@ -280,6 +298,9 @@ async fn as_it_is_now(
     let rows = held.positions.iter().filter(|row| is_of(&leg, row));
     for row in rows.filter(|row| row.quantity != 0) {
         let placed = broker_call(&h.id, h.broker.square_off(&h.auth, row)).await;
+        if let Ok(order) = &placed {
+            announce_orders(ctx, std::slice::from_ref(&order.order_id));
+        }
         closed.result.record(&label(row), placed);
     }
 }

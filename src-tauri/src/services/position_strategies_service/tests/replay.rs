@@ -5,14 +5,14 @@
 //! random order histories. The desktop must give the same answers and leave
 //! the same rows.
 
-use super::super::names::SavedNames;
-use super::super::pages::{symbols_of_pages, PAGE_NAMES};
-use super::super::settle::{Holder, Settlement};
+use super::super::pages::symbols_of_pages;
+use super::super::settle::Settlement;
 use super::super::{shares_of, Held, StrategyPositions};
 use crate::brokers::types::{ExactRow, Order};
 use crate::clock::ManualClock;
 use crate::db::sqlite::SqliteDb;
 use crate::events::ClosingOrder;
+use crate::services::strategy_names::{Holder, SavedNames, PAGE_NAMES};
 use crate::strategy::book::{BookClose, BookFill, BookOrder, OpenBook, StrategyBook};
 use crate::strategy::RunMode;
 use crate::trading::names::is_deployment_id;

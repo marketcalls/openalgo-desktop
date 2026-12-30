@@ -54,6 +54,9 @@ socket, so they are validated and rate-limited like an SDK client
 | Quotes, multi-quotes, depth, history, intervals, ticker, margin | `services/market_data_service.rs` |
 | Symbol, search, expiry, instruments, freeze quantities | `services/symbol_service.rs`, `services/freeze_qty_service.rs` |
 | Which strategy holds which position (`position_strategies_service.py`, for the Positions page) | `services/position_strategies_service.rs`, over the strategy book in `strategy/book/` |
+| Which strategy or page sent each order (`order_strategies_service.py`, for the Order Book and the Trade Book) | `services/order_strategies_service.rs` |
+| What a person reads for the name an order carries (`strategy_names.py`) | `services/strategy_names.rs` |
+| The numbers of Close All's orders in Live (`closing_orders.py`) | `services/order_service/close_all.rs`, from the broker's own answer (`CloseAllResult::order_ids`). Fyers and CoinDCX answer none |
 | P&L of one strategy (`strategy_pnl_service.py`, for Flow) | `flow/nodes/books.rs`, over the same book |
 | GTT | `services/gtt_service.rs` |
 | Analyzer status and toggle | `services/analyzer_service.rs` |
