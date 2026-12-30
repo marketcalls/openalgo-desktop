@@ -101,15 +101,17 @@ want to be sure the file is the one published.
 "Windows protected your PC". This is expected. Choose **More info**, then
 **Run anyway**.
 
-**macOS, version 1.0.16 and later.** The app is signed, and Apple has checked
-it. macOS asks once whether to open an app downloaded from the internet:
-choose **Open**. If macOS says instead that it cannot check the app, or that
-it is damaged, do not open it: delete the file and download it again.
+**macOS.** The notes of each version on the Releases page say whether its Mac
+app is signed. Versions 1.0.15 and earlier are not.
 
-**macOS, version 1.0.15 and earlier.** These versions are not signed. Install
-the newest version instead. To open an old one: macOS says the app "cannot be
-opened because Apple cannot check it for malicious software", or that it is
-from an unidentified developer. Either:
+**A signed Mac app.** Apple has checked it. macOS asks once whether to open an
+app downloaded from the internet: choose **Open**. If macOS says instead that
+it cannot check the app, or that it is damaged, do not open it: delete the file
+and download it again.
+
+**A Mac app that is not signed.** macOS says the app "cannot be opened because
+Apple cannot check it for malicious software", or that it is from an
+unidentified developer. Either:
 
 - In Finder, open **Applications**, right-click (or Control-click) **OpenAlgo
   Desktop**, choose **Open**, then **Open** again; or
@@ -280,7 +282,7 @@ the data folder above (back it up first if you may come back).
 | --- | --- |
 | Windows: "Windows protected your PC" | **More info**, then **Run anyway** |
 | Windows: "This app can't run on your PC" after installing | The ARM64 app was installed on an x64 PC. Run the `_x64-setup.exe`; if it offers to uninstall the old copy first, leave **Delete the application data** unticked. Your account and data stay |
-| macOS: "cannot be opened", "unidentified developer", or "is damaged and can't be opened" | Versions up to 1.0.15 are not signed: install the newest version, or see [Opening the app the first time](#opening-the-app-the-first-time). From 1.0.16 it means the file is not the published one: delete it and download it again |
+| macOS: "cannot be opened", "unidentified developer", or "is damaged and can't be opened" | The notes of each version on the Releases page say whether its Mac app is signed. Not signed: see [Opening the app the first time](#opening-the-app-the-first-time). Signed: the file is not the published one, so delete it and download it again |
 | macOS says the app needs a newer version of macOS | OpenAlgo Desktop needs macOS 13.3 or later: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app) |
 | Linux AppImage: FUSE missing | `sudo apt install libfuse2` (`libfuse2t64` on Ubuntu 24.04), or use the `.deb` |
 | Linux: WebKitGTK 4.1 not found | Install the `.deb` with `apt`, which pulls it in; Ubuntu 20.04 and Debian 11 are too old |

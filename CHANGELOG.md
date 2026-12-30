@@ -25,12 +25,13 @@ without a message.
 
 ### macOS
 
-- **The Mac app opens without the "damaged" or "could not verify" warning.**
-  It is now signed, and Apple has checked it, on Apple Silicon and Intel
-  alike. Open the `.dmg`, drag OpenAlgo Desktop to Applications and start it;
-  macOS asks once whether to open an app from the internet. The Terminal
-  command and **Open Anyway** are no longer needed. The Windows installer is
-  not signed yet.
+- **A signed Mac app opens without the "damaged" or "could not verify"
+  warning.** The release can now sign the app and have Apple check it, on Apple
+  Silicon and Intel alike. The notes of each version on the GitHub Releases
+  page say whether its Mac app is signed. A signed one needs neither the
+  Terminal command nor **Open Anyway**: open the `.dmg`, drag OpenAlgo Desktop
+  to Applications and start it; macOS asks once whether to open an app from the
+  internet. The Windows installer is not signed yet.
 
 ### Brokers
 
