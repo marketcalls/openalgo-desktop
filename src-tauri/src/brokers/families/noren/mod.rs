@@ -283,11 +283,11 @@ pub struct NorenConfig {
     /// `instrumenttype` of index rows: `INDEX`, or `EQ` where the web keeps
     /// index rows inside OpenAlgo's EQ/FUT/CE/PE vocabulary and lets the
     /// `NSE_INDEX` / `BSE_INDEX` exchange alone mark them (flattrade, web
-    /// #2198; tradesmart, web #2475; QA MC-04).
+    /// #2198; tradesmart, web #2475; shoonya, web #3000; QA MC-04).
     pub index_instrument_type: &'static str,
-    /// Type every NSE cash row EQ (tradesmart, web #2475, QA MC-04): the
-    /// Noren `Instrument` column on NSE holds the series (EQ, BE, SG, N0,
-    /// GB, SM, MF), not a type. Off, a series other than EQ or BE is stored
+    /// Type every NSE cash row EQ (tradesmart, web #2475; shoonya, web
+    /// #3000; QA MC-04): the Noren `Instrument` column on NSE holds the
+    /// series (EQ, BE, SG, N0, GB, SM, MF), not a type. Off, a series other than EQ or BE is stored
     /// as the type, as the other members' web code does.
     pub nse_all_eq: bool,
     /// Drop BSE master rows whose `Exchange` is blank or NULL (flattrade,
