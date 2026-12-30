@@ -42,7 +42,8 @@ fn sold(orderid: &str) -> Event {
 
 /// The answer once `done` says so of it.
 async fn once(page: &Page, done: impl Fn(&Value) -> bool) -> Value {
-    for _ in 0..200 {
+    // Up to ten seconds: a commit has taken two on a busy CI runner.
+    for _ in 0..1_000 {
         let (_, answer) = page.held("?mode=live").await;
         if done(&answer) {
             return answer;

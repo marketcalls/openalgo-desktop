@@ -299,27 +299,37 @@ impl StrategyBook {
         Ok(true)
     }
 
-    /// Remember only who sent an order (ignores duplicates). What the
-    /// strategies hold stays as it is when it fills: it is kept as a close in
-    /// no contract, which has no leg of its own and ends none.
-    pub fn record_order_name(&self, orderid: &str, mode: RunMode, placed_by: &str) -> Result<bool> {
-        if orderid.is_empty() {
-            return Ok(false);
-        }
-        let order = BookOrder {
-            orderid,
-            mode,
-            user_id: "",
-            strategy: placed_by,
-            symbol: "",
-            exchange: "",
-            product: "",
-        };
+    /// Remember only who sent these orders (ignores duplicates), all of them
+    /// or none. What the strategies hold stays as it is when they fill: each
+    /// is kept as a close in no contract, which has no leg of its own and
+    /// ends none.
+    pub fn record_order_names(
+        &self,
+        orderids: &[String],
+        mode: RunMode,
+        placed_by: &str,
+    ) -> Result<()> {
         let _g = self.lock.lock();
         let mut conn = self.db.conn()?;
-        rows::insert_tag(&conn, &order, Some(&Vec::new()), &self.stamp())?;
-        self.drain_pending_fills(&mut conn, orderid, mode)?;
-        Ok(true)
+        let now = self.stamp();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for orderid in orderids.iter().filter(|id| !id.is_empty()) {
+            let order = BookOrder {
+                orderid,
+                mode,
+                user_id: "",
+                strategy: placed_by,
+                symbol: "",
+                exchange: "",
+                product: "",
+            };
+            rows::insert_tag(&tx, &order, Some(&Vec::new()), &now)?;
+        }
+        tx.commit()?;
+        for orderid in orderids {
+            self.drain_pending_fills(&mut conn, orderid, mode)?;
+        }
+        Ok(())
     }
 
     /// Apply the fills that arrived before this order's tag.

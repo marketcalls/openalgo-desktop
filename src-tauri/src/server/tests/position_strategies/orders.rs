@@ -67,7 +67,8 @@ fn pairs(wanted: &[(&str, &str)]) -> Vec<(String, String)> {
 async fn once_named(page: &Page, orderids: &[&str], wanted: &[(&str, &str)]) {
     let wanted = pairs(wanted);
     let mut found = Vec::new();
-    for _ in 0..200 {
+    // Up to ten seconds: a commit has taken two on a busy CI runner.
+    for _ in 0..1_000 {
         found = names(page, LIVE, orderids).await;
         if found == wanted {
             return;

@@ -176,7 +176,7 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         needs_key: true,
         result_kind: "links",
         tool: "web_search",
-        description: "A paid search API with better snippets than the keyless provider, and a deeper crawl on market questions. It answers web_search in place of DuckDuckGo once its key is stored.",
+        description: "A paid search API with better snippets than the keyless provider, and a deeper crawl on market questions. It answers web_search when it is the search provider, and with DuckDuckGo chosen only when DuckDuckGo fails.",
         fetch: false,
         research: false,
     },

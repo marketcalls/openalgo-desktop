@@ -118,7 +118,9 @@ impl StrategyBookSubscriber {
                 })?;
             }
             Event::ClosingOrdersPlaced { mode, orderids } => {
-                self.name_closing_orders(book_mode(*mode), orderids)?;
+                // Close All, named as such an order is named in the sandbox.
+                self.book
+                    .record_order_names(orderids, book_mode(*mode), SQUARE_OFF)?;
             }
             Event::OrderUpdate(update) => self.book_fill(update)?,
             Event::SandboxCleared { orders_deleted } => self.book.clear_sandbox(*orders_deleted)?,
@@ -157,14 +159,6 @@ impl StrategyBookSubscriber {
                 self.tag_batch(meta, strategy_of(meta), contract)?
             }
             _ => {}
-        }
-        Ok(())
-    }
-
-    /// Name the orders of Close All, as such an order is named in the sandbox.
-    fn name_closing_orders(&self, mode: RunMode, orderids: &[String]) -> Result<()> {
-        for orderid in orderids {
-            self.book.record_order_name(orderid, mode, SQUARE_OFF)?;
         }
         Ok(())
     }
