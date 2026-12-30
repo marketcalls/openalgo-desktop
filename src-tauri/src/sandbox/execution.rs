@@ -265,7 +265,7 @@ pub(crate) fn execute_in_tx(
             params![dec_to_db(order.margin_blocked), order.id],
         )?;
     }
-    let charges = charge_manager::charge_fill(tx, &cfg, &order, price, cv, &now_s)?;
+    let charges = charge_manager::charge_fill(tx, &cfg, &order, price, cv, now)?;
     let tradeid = insert_trade(tx, &order, price, &charges, now, &now_s)?;
     positions::apply_fill(tx, &cfg, &order, price, cv, &now_s)?;
     let discrepancy = funds::reconcile(tx, &order.user_id, true, &now_s)?;

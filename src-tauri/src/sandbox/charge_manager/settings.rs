@@ -7,12 +7,13 @@ use super::{read_plan, stored_configs};
 use crate::brokers::common::python::truthy;
 use crate::sandbox::charges::{
     brokerage_flat_key, brokerage_percent_key, config_keys, describe_brokerage,
-    estimate_round_trip, is_enabled, plain, segment, segments_for, to_decimal, validate_brokerage,
-    value_text, Market, Segment, CHARGES_ENABLED_KEY, MAX_BROKERAGE_FLAT, MAX_BROKERAGE_PERCENT,
-    STATUTORY_SCHEDULE_AS_OF,
+    estimate_round_trip, is_enabled, plain, schedule_as_of, segment, segments_for, to_decimal,
+    validate_brokerage, value_text, BuyAndSell, Market, Segment, CHARGES_ENABLED_KEY,
+    MAX_BROKERAGE_FLAT, MAX_BROKERAGE_PERCENT,
 };
 use crate::sandbox::config;
 use crate::sandbox::types::float;
+use chrono::NaiveDate;
 use rusqlite::Connection;
 use rust_decimal::Decimal;
 use serde_json::{json, Map, Value};
@@ -28,16 +29,21 @@ pub(crate) const SAVED: &str = "Charges saved. They apply from the next trade.";
 const OUT_OF_RANGE: &str =
     "This trade is too large or too small to estimate. Check the prices and the quantity.";
 
-/// The plan and the statutory schedule as the settings page shows them,
-/// for `market` alone (a page never offers the other market's rate card).
-pub(crate) fn settings(conn: &Connection, market: Market) -> rusqlite::Result<Value> {
+/// The plan and the statutory schedule of the IST day `today`, as the
+/// settings page shows them, for `market` alone (a page never offers the
+/// other market's rate card).
+pub(crate) fn settings(
+    conn: &Connection,
+    market: Market,
+    today: NaiveDate,
+) -> rusqlite::Result<Value> {
     let stored = stored_configs(conn, &config_keys())?;
     let get = |k: &str| stored.get(k).map(String::as_str);
     let segments: Vec<Value> = segments_for(Some(market))
         .map(|s| {
             let flat = to_decimal(get(&brokerage_flat_key(s.key)), s.default_flat);
             let percent = to_decimal(get(&brokerage_percent_key(s.key)), s.default_percent);
-            segment_json(s, flat, percent)
+            segment_json(s, flat, percent, today)
         })
         .collect();
     Ok(json!({
@@ -48,17 +54,17 @@ pub(crate) fn settings(conn: &Connection, market: Market) -> rusqlite::Result<Va
             "flat_max": plain(MAX_BROKERAGE_FLAT),
             "percent_max": plain(MAX_BROKERAGE_PERCENT),
         },
-        "statutory_as_of": STATUTORY_SCHEDULE_AS_OF,
+        "statutory_as_of": schedule_as_of(today).to_string(),
     }))
 }
 
-fn segment_json(s: &Segment, flat: Decimal, percent: Decimal) -> Value {
+fn segment_json(s: &Segment, flat: Decimal, percent: Decimal, today: NaiveDate) -> Value {
     // The rates travel as an object, whose keys arrive sorted (as the web's
     // JSON does); the order to show them in is `exchanges`.
     let exchange_txn: BTreeMap<&str, String> = s
-        .exchange_txn
-        .iter()
-        .map(|(e, r)| (*e, plain(*r)))
+        .exchange_rates_on(today)
+        .into_iter()
+        .map(|(e, r)| (e, plain(r)))
         .collect();
     json!({
         "key": s.key,
@@ -147,12 +153,13 @@ pub(crate) fn write(
 
 /// A round trip under a plan, for the calculator (web `estimate`): the
 /// plan in the payload when it names one, so a trader sees what a plan
-/// costs before saving it, else the saved plan. A segment of the other
-/// market is refused.
+/// costs before saving it, else the saved plan. The rates are those of the
+/// IST day `today`. A segment of the other market is refused.
 pub(crate) fn estimate(
     conn: &Connection,
     payload: &Value,
     market: Market,
+    today: NaiveDate,
 ) -> rusqlite::Result<Result<Value, String>> {
     let Some(p) = payload.as_object() else {
         return Ok(Err("Enter the trade to estimate.".to_string()));
@@ -204,7 +211,15 @@ pub(crate) fn estimate(
         let plan = read_plan(conn, s)?;
         (plan.flat, plan.percent)
     };
-    let Some(r) = estimate_round_trip(s.key, &exchange, buy, sell, quantity, flat, percent) else {
+    let trade = BuyAndSell {
+        segment_key: s.key,
+        exchange: &exchange,
+        buy_price: buy,
+        sell_price: sell,
+        quantity,
+        on: today,
+    };
+    let Some(r) = estimate_round_trip(&trade, flat, percent) else {
         return Ok(Err(OUT_OF_RANGE.to_string()));
     };
     Ok(Ok(json!({

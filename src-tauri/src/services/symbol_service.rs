@@ -430,25 +430,51 @@ mod tests {
         assert!(freeze_qty("RELIANCE", "NFO") > 0);
     }
 
-    /// Web test/test_migrate_qty_freeze_nov_2026.py::test_the_seed_csv_carries_the_same_limits:
-    /// the NSE index limits in force from 2 November 2026 (NSE/FAOP/77189).
+    /// Web test/test_migrate_qty_freeze.py::test_the_seed_holds_the_circular_and_a_limit_for_every_underlying:
+    /// the NSE index limits in force from 1 December 2026 (NSE/FAOP/77683)
+    /// and, of NSE's Quantity Freeze file of 30 December, every row.
     #[test]
-    fn index_freeze_limits_from_2_november_2026() {
+    fn the_table_holds_the_circular_and_a_limit_for_every_underlying() {
         for (index, limit) in [
             ("NIFTY", 1800),
-            ("BANKNIFTY", 900),
-            ("FINNIFTY", 1800),
+            ("BANKNIFTY", 600),
+            ("FINNIFTY", 1200),
             ("MIDCPNIFTY", 2800),
             ("NIFTYNXT50", 600),
             ("NIFTYFPI", 8500),
         ] {
             assert_eq!(freeze_qty(index, "NFO"), limit, "{index}");
         }
-        // Stock rows are untouched by the revision.
-        assert_eq!(freeze_qty("RELIANCE", "NFO"), 15000);
+        assert_eq!(QTY_FREEZE_CSV.lines().count(), 1 + 230);
+        assert_eq!(freeze_table().len(), 230);
+        assert!(freeze_table().values().all(|limit| *limit > 0));
     }
 
-    /// Web test/test_migrate_qty_freeze_nov_2026.py::test_niftyfpi_options_resolve_their_own_limit:
+    /// The stocks of the December revision: one limit up, one down, names
+    /// that are new in F&O, and names that have left it.
+    #[test]
+    fn stock_freeze_limits_follow_the_december_list() {
+        for (contract, limit) in [
+            ("RELIANCE28JAN271500PE", 20000),
+            ("SBIN28JAN27FUT", 22500),
+            ("LTM28JAN27FUT", 6000),
+            ("ICICILIFE28JAN27FUT", 55000),
+            ("BAJAJ-AUTO28JAN27FUT", 2250),
+        ] {
+            assert_eq!(freeze_qty_for_option(contract, "NFO"), limit, "{contract}");
+        }
+        assert!(freeze_qty_for_option("GVT&D28JAN27FUT", "NFO") > 0);
+        // A name that left F&O has no limit any more, as any unknown one.
+        for gone in ["LTIM", "ICICIPRULI", "IRCTC"] {
+            assert_eq!(freeze_qty(gone, "NFO"), 0, "{gone}");
+        }
+        // The list has 360ONE, but a symbol that starts with a digit does
+        // not lead to it (web openalgo#2204).
+        assert_eq!(freeze_qty("360ONE", "NFO"), 20000);
+        assert_eq!(freeze_qty_for_option("360ONE28JAN27FUT", "NFO"), 0);
+    }
+
+    /// Web test/test_migrate_qty_freeze.py::test_niftyfpi_options_resolve_their_own_limit:
     /// NIFTYFPI starts with NIFTY, so it must be matched before NIFTY.
     #[test]
     fn niftyfpi_options_resolve_their_own_limit() {

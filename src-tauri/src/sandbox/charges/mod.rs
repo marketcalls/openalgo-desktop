@@ -28,12 +28,14 @@
 //! on an option exercised at expiry (expiry settlement places no order); a
 //! same-day delivery buy and sell pays delivery rates on both sides;
 //! agricultural commodities and NCDEX use the MCX rates; BSE scrip groups
-//! other than the standard rate. Crypto is charged nothing until the trader
-//! enters a venue fee, and nothing is added to that fee.
+//! other than the standard rate; which BSE option the calculator prices (it
+//! takes no symbol, so it uses the Sensex and Bankex rate, where a fill and
+//! `/api/v1/charges` know the contract). Crypto is charged nothing until the
+//! trader enters a venue fee, and nothing is added to that fee.
 //!
 //! | File | What |
 //! |---|---|
-//! | `rates.rs` | the rate card: segments, markets, which segment an order is in |
+//! | `rates.rs` | the rate card: segments, rates that change on a date, markets, which segment an order is in |
 //! | `note.rs` | the arithmetic: rounding, brokerage, one note, a round trip |
 //! | `plan.rs` | the trader's plan: config keys, defaults, validation, wording |
 
@@ -43,7 +45,7 @@ mod rates;
 
 pub use note::{
     brokerage_for, compute_charges, estimate_round_trip, paisa, rupee, split_exchange_charges,
-    trade_value, Charges, RoundTrip, CHARGE_COLUMNS,
+    trade_value, BuyAndSell, Charges, Fill, RoundTrip, CHARGE_COLUMNS,
 };
 pub use plan::{
     brokerage_flat_key, brokerage_percent_key, config_keys, default_config_rows,
@@ -51,9 +53,9 @@ pub use plan::{
     validate_brokerage, validate_config_value, value_text, Plan, CHARGES_ENABLED_KEY,
     MAX_BROKERAGE_FLAT, MAX_BROKERAGE_PERCENT,
 };
+pub(crate) use rates::schedule_as_of;
 pub use rates::{
     classify_segment, market_for_broker_type, segment, segments_for, Market, Segment, SEGMENTS,
-    STATUTORY_SCHEDULE_AS_OF,
 };
 
 #[cfg(test)]

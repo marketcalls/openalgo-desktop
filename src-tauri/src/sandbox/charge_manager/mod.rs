@@ -19,11 +19,13 @@ pub use report::ReportRange;
 
 use super::charges::{
     brokerage_flat_key, brokerage_percent_key, classify_segment, compute_charges, is_enabled,
-    paisa, split_exchange_charges, to_decimal, Charges, Plan, Segment, CHARGES_ENABLED_KEY,
+    paisa, split_exchange_charges, to_decimal, Charges, Fill, Plan, Segment, CHARGES_ENABLED_KEY,
 };
+use super::clock;
 use super::config::SandboxConfig;
 use super::db::OrderRow;
 use super::funds;
+use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::Connection;
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
@@ -69,22 +71,23 @@ pub(crate) fn read_plan(conn: &Connection, segment: &Segment) -> rusqlite::Resul
 
 /// Charge a fill inside its own transaction (web `_execute_order`): after
 /// the claim, so an order two evaluators reach is charged once, and with
-/// the trade, so a fill that rolls back takes its charge with it. Returns
-/// what was taken, for the trade row.
+/// the trade, so a fill that rolls back takes its charge with it. `now` is
+/// the fill's own IST time: it pays the rates of that day. Returns what was
+/// taken, for the trade row.
 pub(crate) fn charge_fill(
     conn: &Connection,
     cfg: &SandboxConfig,
     order: &OrderRow,
     price: Decimal,
     contract_value: Decimal,
-    now: &str,
+    now: NaiveDateTime,
 ) -> rusqlite::Result<Charges> {
-    let charges = charges_for_fill(conn, order, price, contract_value);
-    debit_fill(conn, cfg, order, charges, now)
+    let charges = charges_for_fill(conn, order, price, contract_value, now.date());
+    debit_fill(conn, cfg, order, charges, &clock::ts(now))
 }
 
-/// What a fill of `order` at `price` is charged under the saved plan (web
-/// `charges_for_fill`): nothing with the switch off or on an exchange the
+/// What a fill of `order` at `price` is charged under the saved plan, at the
+/// rates of its trade date `on` (web `charges_for_fill`): nothing with the switch off or on an exchange the
 /// rate card has no segment for. Never fails: an order whose charges cannot
 /// be worked out still fills, uncharged, as on the web (a trader must not
 /// lose a fill to a fault in the fee calculation).
@@ -93,6 +96,7 @@ fn charges_for_fill(
     order: &OrderRow,
     price: Decimal,
     contract_value: Decimal,
+    on: NaiveDate,
 ) -> Charges {
     let Some(segment) = classify_segment(&order.exchange, order.product.as_str(), &order.symbol)
     else {
@@ -112,15 +116,14 @@ fn charges_for_fill(
     if !plan.enabled {
         return Charges::default();
     }
-    let value = funds::notional(order.quantity, price, contract_value);
-    compute_charges(
-        Some(segment),
-        &order.exchange,
-        order.action.as_str(),
-        value,
-        plan.flat,
-        plan.percent,
-    )
+    let fill = Fill {
+        exchange: &order.exchange,
+        symbol: &order.symbol,
+        action: order.action.as_str(),
+        trade_value: funds::notional(order.quantity, price, contract_value),
+        on,
+    };
+    compute_charges(Some(segment), &fill, plan.flat, plan.percent)
 }
 
 /// Take a fill's charges out of the balance inside the fill's transaction
@@ -162,25 +165,27 @@ fn debit_fill(
 /// costs, so it does not look at the switch: with it off a sandbox fill pays
 /// nothing, and the same order in a live account still pays this. `value` is
 /// the order's trade value, already read through
-/// [`trade_value`](super::charges::trade_value). `None` when orders cannot
-/// be placed on the exchange.
+/// [`trade_value`](super::charges::trade_value), and `on` the IST day whose
+/// rates it is priced at. `None` when orders cannot be placed on the
+/// exchange.
 pub(crate) fn order_charges(
     conn: &Connection,
     order: &OrderCharges,
     value: Decimal,
+    on: NaiveDate,
 ) -> rusqlite::Result<Option<Value>> {
     let Some(segment) = classify_segment(&order.exchange, &order.product, &order.symbol) else {
         return Ok(None);
     };
     let plan = read_plan(conn, segment)?;
-    let c = compute_charges(
-        Some(segment),
-        &order.exchange,
-        &order.action,
-        value,
-        plan.flat,
-        plan.percent,
-    );
+    let fill = Fill {
+        exchange: &order.exchange,
+        symbol: &order.symbol,
+        action: &order.action,
+        trade_value: value,
+        on,
+    };
+    let c = compute_charges(Some(segment), &fill, plan.flat, plan.percent);
     let (transaction, ipft) =
         split_exchange_charges(Some(segment), &order.exchange, value, c.exchange_charges);
     let f = super::types::float;
