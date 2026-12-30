@@ -1715,10 +1715,10 @@ with **Close** on the Positions page, or the sandbox closing it with **Close
 All** or its own square-off, ends every strategy's leg in that contract at the
 price the closing order filled at. If it fills only in part, that part is booked
 when one strategy held the position, and nothing when several did. **Close All**
-in Live ends no leg, because the broker names no order for it: an MIS leg then
-ends with the day, any other stays open here until the strategy sells it. The
-same holds for a **Close Positions** node without a symbol. After Close All in
-Live, stop or check workflows that sell what they hold: a delivery or NRML
+in Live ends no leg, because OpenAlgo does not record which position each of its
+orders closes: an MIS leg then ends with the day, any other stays open here
+until the strategy sells it. The same holds for a **Close Positions** node
+without a symbol. After Close All in Live, stop or check workflows that sell what they hold: a delivery or NRML
 position still counts as held there, and their exit could sell it again.
 **Desktop:** a **Close Positions** node that names a symbol, whichever workflow
 runs it, ends the legs like **Close** does, and so does a close by the Agent.

@@ -5,7 +5,7 @@
 //! holding what was sold, and its own exit sold it again.
 
 use super::closes::Page;
-use super::every_way_out::{long_in_the_sandbox, sandbox_net, Way};
+use super::every_way_out::{long_in_the_sandbox, sandbox_net, Way, PUT};
 use super::server_stop::holding;
 use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
@@ -138,6 +138,39 @@ async fn whoever_closes_the_position_ends_the_workflows_share() {
         shares_become(&p, RunMode::Live, &[]).await;
         p.h.shutdown().await;
     }
+}
+
+/// Close All with a stop on one of two positions. The terminal closes that
+/// one and ends the workflow's share of it. Close All names the order of the
+/// other, and not the terminal's: remembered as a name alone, that one would
+/// end no share.
+#[tokio::test]
+async fn close_all_names_its_own_orders_and_not_the_terminals() {
+    let p = Page::open().await;
+    a_workflow_bought(&p.h.ctx.strategy.book, (OPT, "MIS"), 65);
+    p.holds(&[(OPT, 65), (PUT, 65)]);
+    p.lists(&[OPT], "live");
+    p.save_stop("live").await;
+    let (s, b) = Way::All.press(&p, "live").await;
+    assert_eq!(
+        (s, p.sold(OPT), p.sold(PUT)),
+        (StatusCode::OK, 65, 65),
+        "{b}"
+    );
+    let sent = ["MOCK-1".to_string(), "MOCK-2".to_string()];
+    let senders = || {
+        let book = &p.h.ctx.strategy.book;
+        let tags = book.tagged_orders(RunMode::Live, &sent).unwrap();
+        let own = |id: &String| tags.get(id).map(|order| order.strategy.clone());
+        sent.each_ref().map(own)
+    };
+    let wanted = ["Scalping exit", "AUTO_SQUARE_OFF"].map(|name| Some(name.to_string()));
+    within(Duration::from_secs(5), || senders() == wanted).await;
+    assert_eq!(senders(), wanted);
+    filled(&p, "MOCK-1", "SELL", 65);
+    filled(&p, "MOCK-2", "SELL", 65);
+    shares_become(&p, RunMode::Live, &[]).await;
+    p.h.shutdown().await;
 }
 
 /// The same in analyzer mode, where the sandbox reports its own fills.

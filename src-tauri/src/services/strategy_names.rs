@@ -1,38 +1,139 @@
-//! What a person calls who holds a position: a strategy, an OpenScript run or
-//! a page of OpenAlgo (web `services/position_strategies_service.py`).
+//! What a person calls the strategy, or the page of OpenAlgo, an order came
+//! from (web `services/strategy_names.py`).
+//!
+//! An order carries a tag: a strategy's name, an id that stands for one, or
+//! the name one of OpenAlgo's own pages gives its orders. Positions, Order
+//! Book and Trade Book show the same words for it, with the id behind a name
+//! that two strategies there share.
 
-use super::pages::{page_name, PAGE_NAMES};
-use super::settle::{Holder, PositionKey};
 use crate::error::Result;
+use crate::sandbox::events::SQUARE_OFF;
 use crate::state::AppState;
-use crate::strategy::book::OpenBook;
+use crate::strategy::book::{
+    is_carried, position_contract, FilledOrder, StrategyLeg, TaggedOrder, UnfilledOrder,
+    NO_STRATEGY, SCALPING_EXIT,
+};
 use crate::strategy::RunMode;
 use crate::trading::names::is_deployment_id;
 use crate::trading::runner::store;
 use std::collections::{HashMap, HashSet};
 
-/// What the Positions page calls a part that is no strategy's, besides the
-/// pages: one that no order of OpenAlgo explains, and one that is not
+/// The page of OpenAlgo behind each name its own pages give an order, as a
+/// person reads it. Any other name is a strategy's. A page that places orders
+/// under a new name adds it here. An order sent without a strategy's name is
+/// OpenAlgo's.
+pub const PAGE_NAMES: [(&str, &str); 11] = [
+    ("calendar_arbitrage", "Calendar Arbitrage"),
+    ("chart-trading", "Charts"),
+    ("GTT", "GTT"),
+    ("GTT Modify", "GTT"),
+    ("Holdings", "Holdings"),
+    ("OptionChain", "Option Chain"),
+    ("Scalping", "Scalping"),
+    (SCALPING_EXIT, "Scalping"),
+    ("UI Exit Position", "Positions"),
+    (SQUARE_OFF, "Square-off"),
+    (NO_STRATEGY, "OpenAlgo"),
+];
+
+/// The page an order's name stands for, or `None` for a strategy's.
+pub fn page_name(strategy: &str) -> Option<&'static str> {
+    let page = PAGE_NAMES.iter().find(|(tag, _)| *tag == strategy);
+    page.map(|(_, name)| *name)
+}
+
+/// Symbol, exchange and product, as a mode's position book tells positions
+/// apart.
+pub type PositionKey = (String, String, String);
+
+/// A strategy, or a page, in one contract.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Holder {
+    pub strategy: String,
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+}
+
+impl Holder {
+    pub fn of_leg(leg: &StrategyLeg) -> Self {
+        Self {
+            strategy: leg.strategy.clone(),
+            symbol: leg.symbol.clone(),
+            exchange: leg.exchange.clone(),
+            product: leg.product.clone(),
+        }
+    }
+
+    pub fn of_order(order: &UnfilledOrder) -> Self {
+        Self {
+            strategy: order.strategy.clone(),
+            symbol: order.symbol.clone(),
+            exchange: order.exchange.clone(),
+            product: order.product.clone(),
+        }
+    }
+
+    pub fn of_filled(order: &FilledOrder) -> Self {
+        Self {
+            strategy: order.strategy.clone(),
+            symbol: order.symbol.clone(),
+            exchange: order.exchange.clone(),
+            product: order.product.clone(),
+        }
+    }
+
+    /// Who sent an order. A filter on a name spans the whole book, so two
+    /// strategies of one name are told apart whatever they trade. A script
+    /// that runs on several symbols is one strategy.
+    pub fn of_sender(order: &TaggedOrder) -> Self {
+        let its = |text: &String| {
+            let by_contract = is_deployment_id(&order.strategy);
+            by_contract.then(|| text.clone()).unwrap_or_default()
+        };
+        Self {
+            strategy: order.strategy.clone(),
+            symbol: its(&order.symbol),
+            exchange: its(&order.exchange),
+            product: its(&order.product),
+        }
+    }
+
+    /// Whether it is a page of OpenAlgo's, and not a strategy.
+    pub fn is_page(&self) -> bool {
+        page_name(&self.strategy).is_some()
+    }
+
+    /// Whether the position book keeps its position from one day to the next.
+    pub fn is_carried(&self) -> bool {
+        is_carried(&self.exchange, &self.product)
+    }
+
+    /// The position it has a part of in a mode's position book.
+    pub fn contract(&self, mode: RunMode) -> PositionKey {
+        position_contract(&self.symbol, &self.exchange, &self.product, mode)
+    }
+
+    /// [`Holder::contract`] at the broker, whose books settle the orders.
+    pub fn position(&self) -> PositionKey {
+        self.contract(RunMode::Live)
+    }
+}
+
+/// What the pages call a part that is no strategy's, besides a page's own: one that no order of OpenAlgo explains, and one that is not
 /// confirmed.
 const NOT_A_STRATEGY: [&str; 2] = ["Manual", "Not confirmed"];
 
 /// The names of the strategies that are not called by their own.
 pub type SavedNames = HashMap<String, String>;
 
-/// What a person calls each deployment in the book: its script and interval.
-pub fn saved_names(ctx: &AppState, book: &OpenBook) -> Result<SavedNames> {
-    let legs = [
-        &book.legs,
-        &book.closed_legs,
-        &book.unknown_legs,
-        &book.undecided_legs,
-    ];
-    let mut strategies = legs
-        .into_iter()
-        .flatten()
-        .map(|leg| &leg.strategy)
-        .chain(book.unfilled_orders.iter().map(|order| &order.strategy));
-    if !strategies.any(|name| is_deployment_id(name)) {
+/// What a person calls each deployment among `strategies`: its script and
+/// interval.
+pub fn saved_names<'a>(
+    ctx: &AppState,
+    mut strategies: impl Iterator<Item = &'a str>,
+) -> Result<SavedNames> {
+    if !strategies.any(is_deployment_id) {
         return Ok(SavedNames::new());
     }
     let deployments = store::all_deployments(&*ctx.sqlite.conn()?)?;

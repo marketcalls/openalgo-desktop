@@ -3,7 +3,7 @@
 use crate::events::ClosingOrder;
 use crate::scalping::monitor::{ReadOrder, ToBook, SCALPING_STRATEGY};
 use crate::state::AppState;
-use crate::strategy::book::{BookClose, BookFill, BookOrder, StrategyBook, CLOSE};
+use crate::strategy::book::{BookClose, BookFill, BookOrder, StrategyBook, SCALPING_EXIT};
 
 /// Tell the strategy book of the terminal's orders.
 pub(crate) fn tell_book(ctx: &AppState, what: ToBook) {
@@ -50,7 +50,7 @@ fn record(book: &StrategyBook, read: &ReadOrder) -> crate::error::Result<()> {
     let orders = [of(&read.order_id, read.quantity), of("", beside)];
     let close = BookClose {
         mode: read.mode,
-        placed_by: CLOSE,
+        placed_by: SCALPING_EXIT,
         symbol: &read.symbol,
         exchange: &read.exchange,
         product: &read.product,

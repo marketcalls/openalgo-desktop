@@ -15,10 +15,12 @@ use super::types::{
     dec_to_db, money, Action, OrderStatus, PriceType, Product, SandboxError, SbResult, SymbolKey,
     LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
 };
+use crate::strategy::book::{TaggedOrder, NO_STRATEGY};
 use chrono::{NaiveDateTime, Timelike};
 use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::Decimal;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A new order, as the API layer hands it over (web `sandbox_order_data`).
@@ -210,6 +212,31 @@ pub fn get_by_orderid(
         OrderRow::from_row,
     )
     .optional()
+}
+
+/// Who placed each of these orders and in what contract, by order id. One
+/// without a strategy's name is OpenAlgo's own.
+pub fn senders(
+    conn: &Connection,
+    user: &str,
+    orderids: &[String],
+) -> rusqlite::Result<HashMap<String, TaggedOrder>> {
+    let asked = serde_json::Value::from(orderids).to_string();
+    conn.prepare(
+        "SELECT orderid, COALESCE(NULLIF(TRIM(strategy), ''), ?3), symbol, exchange, product
+         FROM sandbox_orders WHERE user_id = ?1
+         AND orderid IN (SELECT value FROM json_each(?2))",
+    )?
+    .query_map(params![user, asked, NO_STRATEGY], |r| {
+        let order = TaggedOrder {
+            strategy: r.get(1)?,
+            symbol: r.get(2)?,
+            exchange: r.get(3)?,
+            product: r.get(4)?,
+        };
+        Ok((r.get(0)?, order))
+    })?
+    .collect()
 }
 
 pub fn get_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<OrderRow>> {

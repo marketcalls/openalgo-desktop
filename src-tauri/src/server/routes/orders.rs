@@ -8,8 +8,8 @@ use crate::server::middleware::User;
 use crate::server::routes::webui::{int_id, JsonBody};
 use crate::services::core::Reply;
 use crate::services::{
-    action_center_service as ac, position_strategies_service as held, running_positions as running,
-    ui_order_service as ui,
+    action_center_service as ac, order_strategies_service as sent,
+    position_strategies_service as held, running_positions as running, ui_order_service as ui,
 };
 use crate::state::AppState;
 use crate::strategy::RunMode;
@@ -82,6 +82,37 @@ pub async fn position_strategies(
         Ok(mode) => send(held::position_strategies(&ctx, mode).await),
         Err(refused) => send(refused),
     }
+}
+
+/// More orders than any broker lets one account send in a day.
+const MOST_ORDERIDS: usize = 20_000;
+
+/// The order ids a request lists, or `None` when it does not send a list of
+/// text that a day of orders fits in.
+fn orderids_in(body: &JsonBody) -> Option<Vec<String>> {
+    let listed = body.0.get("orderids")?.as_array()?;
+    if listed.len() > MOST_ORDERIDS {
+        return None;
+    }
+    let ids = listed.iter().map(|id| id.as_str().map(str::to_string));
+    ids.collect()
+}
+
+/// POST /orders/strategies (json: mode, orderids, and trades: true for the
+/// orders of the Trade Book): which strategy sent each order.
+pub async fn order_strategies(State(ctx): Ctx, body: JsonBody) -> Response {
+    let mode = match mode_named(body.0.get("mode")) {
+        Ok(mode) => mode,
+        Err(refused) => return send(refused),
+    };
+    let Some(orderids) = orderids_in(&body) else {
+        return send(Reply::error(
+            400,
+            &format!("Send the order ids as a list of up to {MOST_ORDERIDS} strings."),
+        ));
+    };
+    let trades = body.0.get("trades") == Some(&Value::Bool(true));
+    send(sent::order_strategies(&ctx, mode, orderids, trades).await)
 }
 
 /// GET /positions/running?mode=live|sandbox: which running strategies and

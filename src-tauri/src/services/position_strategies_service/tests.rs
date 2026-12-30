@@ -3,8 +3,9 @@
 mod pages;
 mod replay;
 
-use super::pages::PAGE_NAMES;
-use crate::strategy::book::NO_STRATEGY;
+use crate::sandbox::events::SQUARE_OFF;
+use crate::services::strategy_names::PAGE_NAMES;
+use crate::strategy::book::{NO_STRATEGY, SCALPING_EXIT};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -24,9 +25,10 @@ const NOT_AN_ORDER_BY_HAND: [&str; 7] = [
 /// Names the app itself sends for a press on a page.
 const SENT_BY_THE_APP: [&str; 2] = ["Scalping", "UI Exit Position"];
 
-/// Names the app gives an order that no page named: a sandbox GTT's, and one
-/// without a strategy.
-const GIVEN_BY_THE_APP: [&str; 2] = ["GTT", NO_STRATEGY];
+/// Names the app gives an order that no page named: a sandbox GTT's, one of
+/// Close All or the sandbox's own square-off, one that closes a whole position
+/// on the scalping terminal, and one without a strategy.
+const GIVEN_BY_THE_APP: [&str; 4] = ["GTT", SQUARE_OFF, SCALPING_EXIT, NO_STRATEGY];
 
 fn sources(folder: &Path, found: &mut Vec<String>) {
     for entry in std::fs::read_dir(folder).unwrap() {

@@ -10,9 +10,11 @@
 //! fills, so the day's orders are settled against the order book for the
 //! answer alone ([`settle`]): the book itself is fed by order events and
 //! nothing else, or a fill could be counted twice. [`pages`] tells what
-//! OpenAlgo's own pages hold, and [`names`] what each holder is called.
+//! OpenAlgo's own pages hold, and [`strategy_names`] what each holder is
+//! called.
+//!
+//! [`strategy_names`]: super::strategy_names
 
-mod names;
 mod pages;
 mod settle;
 
@@ -22,16 +24,18 @@ mod tests;
 use crate::error::Result;
 use crate::services::core::{broker_handle, Reply};
 use crate::services::feed_state;
+use crate::services::strategy_names::{
+    saved_names, Holder, Names, PositionKey, SavedNames, PAGE_NAMES,
+};
 use crate::state::AppState;
 use crate::strategy::book::{position_contract, FilledOrder, OpenBook, StrategyLeg, UnfilledOrder};
 use crate::strategy::RunMode;
 use indexmap::IndexSet;
-use names::{saved_names, Names, SavedNames};
-use pages::{symbols_of_pages, Pages, PAGE_NAMES};
+use pages::{symbols_of_pages, Pages};
 use rust_decimal::prelude::ToPrimitive;
 use serde::Serialize;
 use serde_json::json;
-use settle::{Holder, PositionKey, Settlement, Share, Shares};
+use settle::{Settlement, Share, Shares};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -133,7 +137,7 @@ pub async fn settle_undecided(ctx: &Arc<AppState>, strategy: &str, mode: RunMode
 async fn strategy_positions(ctx: &Arc<AppState>, mode: RunMode) -> Result<StrategyPositions> {
     let read = ctx.blocking(move |ctx| {
         let book = ctx.strategy.book.open_book(mode)?;
-        let names = saved_names(ctx, &book)?;
+        let names = saved_names(ctx, strategies_in(&book))?;
         let symbols = symbols_of_pages(&book);
         let orders = if symbols.is_empty() {
             Vec::new()
@@ -159,6 +163,19 @@ async fn strategy_positions(ctx: &Arc<AppState>, mode: RunMode) -> Result<Strate
         filled: &filled,
     };
     Ok(held.answer(&names))
+}
+
+/// Everyone the book names.
+fn strategies_in(book: &OpenBook) -> impl Iterator<Item = &str> {
+    let legs = [
+        &book.legs,
+        &book.closed_legs,
+        &book.unknown_legs,
+        &book.undecided_legs,
+    ];
+    let holding = legs.into_iter().flatten().map(|leg| leg.strategy.as_str());
+    let orders = book.unfilled_orders.iter();
+    holding.chain(orders.map(|order| order.strategy.as_str()))
 }
 
 fn shares_of(book: &OpenBook) -> Shares {

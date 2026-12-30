@@ -361,7 +361,10 @@ impl CoinDcxBroker {
             .into_iter()
             .filter(|p| to_number(p.get("active_pos")).unwrap_or(0.0) != 0.0)
             .collect();
-        let mut out = CloseAllResult::default();
+        let mut out = CloseAllResult {
+            unnumbered: true,
+            ..CloseAllResult::default()
+        };
         for p in &positions {
             let pair = text(p.get("pair"));
             let id = text(p.get("id"));
