@@ -4,9 +4,9 @@
 
 OpenAlgo Desktop installs like any other app: download one file, open it,
 done. There is no Python, no `git clone`, no `.env` file and no server to
-configure. This chapter covers each system, the warning unsigned installers
-show the first time, where your data is kept, and how to run OpenAlgo Desktop
-next to OpenAlgo web.
+configure. This chapter covers each system, what you see when you open the app
+the first time, where your data is kept, and how to run OpenAlgo Desktop next
+to OpenAlgo web.
 
 Coming from OpenAlgo web? Read
 [Moving from OpenAlgo web](../../user/moving-from-openalgo-web.md) as well: it
@@ -92,18 +92,24 @@ chmod +x OpenAlgo*.AppImage
 If it says FUSE is missing, install it with `sudo apt install libfuse2` (on
 Ubuntu 24.04 the package is `libfuse2t64`), or use the `.deb` instead.
 
-## Opening the app the first time (unsigned installers)
+## Opening the app the first time
 
-The installers are not yet code-signed, so Windows and macOS warn you the
-first time. This is expected. Download only from the GitHub Releases page, and
-check the checksum if you want to be sure the file is the one published.
+Download only from the GitHub Releases page, and check the checksum if you
+want to be sure the file is the one published.
 
-**Windows.** SmartScreen shows "Windows protected your PC". Choose **More
-info**, then **Run anyway**.
+**Windows.** The installer is not yet code-signed, so SmartScreen shows
+"Windows protected your PC". This is expected. Choose **More info**, then
+**Run anyway**.
 
-**macOS.** macOS says the app "cannot be opened because Apple cannot check it
-for malicious software", or that it is from an unidentified developer.
-Either:
+**macOS, version 1.0.16 and later.** The app is signed, and Apple has checked
+it. macOS asks once whether to open an app downloaded from the internet:
+choose **Open**. If macOS says instead that it cannot check the app, or that
+it is damaged, do not open it: delete the file and download it again.
+
+**macOS, version 1.0.15 and earlier.** These versions are not signed. Install
+the newest version instead. To open an old one: macOS says the app "cannot be
+opened because Apple cannot check it for malicious software", or that it is
+from an unidentified developer. Either:
 
 - In Finder, open **Applications**, right-click (or Control-click) **OpenAlgo
   Desktop**, choose **Open**, then **Open** again; or
@@ -274,9 +280,8 @@ the data folder above (back it up first if you may come back).
 | --- | --- |
 | Windows: "Windows protected your PC" | **More info**, then **Run anyway** |
 | Windows: "This app can't run on your PC" after installing | The ARM64 app was installed on an x64 PC. Run the `_x64-setup.exe`; if it offers to uninstall the old copy first, leave **Delete the application data** unticked. Your account and data stay |
-| macOS: "cannot be opened" or "unidentified developer" | Right-click, **Open**, or **Privacy & Security**, **Open Anyway** |
+| macOS: "cannot be opened", "unidentified developer", or "is damaged and can't be opened" | Versions up to 1.0.15 are not signed: install the newest version, or see [Opening the app the first time](#opening-the-app-the-first-time). From 1.0.16 it means the file is not the published one: delete it and download it again |
 | macOS says the app needs a newer version of macOS | OpenAlgo Desktop needs macOS 13.3 or later: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app) |
-| macOS: "is damaged and can't be opened" | `xattr -dr com.apple.quarantine "/Applications/OpenAlgo Desktop.app"` |
 | Linux AppImage: FUSE missing | `sudo apt install libfuse2` (`libfuse2t64` on Ubuntu 24.04), or use the `.deb` |
 | Linux: WebKitGTK 4.1 not found | Install the `.deb` with `apt`, which pulls it in; Ubuntu 20.04 and Debian 11 are too old |
 | "Port 5000 is already used" | See [If port 5000 is already in use](#if-port-5000-is-already-in-use) |

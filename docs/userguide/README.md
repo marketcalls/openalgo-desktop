@@ -23,7 +23,7 @@ in 1.0.15.
 - [02 - Why build with OpenAlgo](./02-why-build-with-openalgo/README.md)
 - [03 - Key concepts](./03-key-concepts/README.md)
 - [03 - System requirements](./03-system-requirements/README.md): supported systems, ports, and why Raspberry Pi users run OpenAlgo web
-- [04 - Installation](./04-installation/README.md): installers, the first open of an unsigned app, where your data lives, running next to OpenAlgo web
+- [04 - Installation](./04-installation/README.md): installers, opening the app the first time, where your data lives, running next to OpenAlgo web
 - [05 - First-time setup](./05-first-time-setup/README.md): your account, what your password protects, two-factor sign-in
 
 ## Broker and interface (chapters 06-10)

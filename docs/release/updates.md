@@ -18,7 +18,8 @@ visible, and how the signing key is handled.
    unsigned. The release's `ci-bundles` job takes these files from the CI
    run of the tagged commit whose install smoke passed (which starts the
    Windows setup and the AppImages, but never unpacks or starts a macOS
-   `.app.tar.gz`), and signs each with
+   `.app.tar.gz`; `sign-macos` has first given the macOS app Apple's
+   signature and started it again), and signs each with
    `tauri signer sign --app-version <version>` and the private key, which
    writes a **`.sig`** next to it (the `.deb` gets one too). The rebuild by
    hand (`docs/release/release-workflow.md`) adds the same file without
