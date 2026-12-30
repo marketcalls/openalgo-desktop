@@ -30,6 +30,12 @@ fn call(method: Method, path: &str, body: Option<&str>, cookie: &str, csrf: &str
     with_session(r, cookie, Some(csrf))
 }
 
+/// Tavily's row in an answer that carries the configuration.
+fn tavily(answer: &Value) -> &Value {
+    let rows = answer["data"]["providers"].as_array().unwrap();
+    rows.iter().find(|row| row["id"] == "tavily").unwrap()
+}
+
 #[tokio::test]
 async fn every_route_is_the_webs_and_needs_the_trader() {
     let table = routes::table();
@@ -105,7 +111,7 @@ async fn the_web_search_configuration_reads_and_writes_as_the_web() {
             "daily_cap": 200
         })
     );
-    assert_eq!(v["data"]["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(v["data"]["providers"].as_array().unwrap().len(), 6);
     let (s, v) = h
         .json(call(
             Method::PUT,
@@ -230,7 +236,7 @@ async fn a_key_goes_in_write_only_and_comes_back_as_a_fingerprint() {
         (s, v["message"].clone()),
         (StatusCode::OK, json!("Tavily key stored"))
     );
-    assert_eq!(v["data"]["providers"][1]["has_api_key"], json!(true));
+    assert_eq!(tavily(&v)["has_api_key"], json!(true));
     assert!(!v.to_string().contains("tvly-aaaa"));
     for _ in 0..2 {
         let (s, v) = h.json(call(Method::DELETE, path, None, &c, &t)).await;
@@ -296,7 +302,7 @@ async fn a_provider_test_runs_one_real_query_and_never_stores_a_typed_key() {
     );
     assert!(v["latency_ms"].is_u64());
     assert_eq!(
-        v["data"]["providers"][1]["has_api_key"],
+        tavily(&v)["has_api_key"],
         json!(false),
         "the typed key was not stored"
     );
