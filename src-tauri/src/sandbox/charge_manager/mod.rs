@@ -87,10 +87,11 @@ pub(crate) fn charge_fill(
 }
 
 /// What a fill of `order` at `price` is charged under the saved plan, at the
-/// rates of its trade date `on` (web `charges_for_fill`): nothing with the switch off or on an exchange the
-/// rate card has no segment for. Never fails: an order whose charges cannot
-/// be worked out still fills, uncharged, as on the web (a trader must not
-/// lose a fill to a fault in the fee calculation).
+/// rates of its trade date `on` (web `charges_for_fill`): nothing with the
+/// switch off or on an exchange the rate card has no segment for. Never
+/// fails: an order whose charges cannot be worked out still fills, uncharged,
+/// as on the web (a trader must not lose a fill to a fault in the fee
+/// calculation).
 fn charges_for_fill(
     conn: &Connection,
     order: &OrderRow,
