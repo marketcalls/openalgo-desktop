@@ -75,15 +75,15 @@ fn label(row: &ModelRow) -> String {
         .unwrap_or_else(|| row.id.to_string())
 }
 
-/// Which stored key answers for a row (its own, else the provider's),
-/// without opening it.
+/// Which stored key answers for a row (`ModelRow::answering_key`), without
+/// opening it. A row that has to be given its key again is refused.
 fn key_source(app: &AppState, row: &ModelRow) -> Result<Option<String>, ModelError> {
     let conn = app.sqlite.conn().map_err(internal)?;
     let found = secrets::describe(&conn, &row.secret_names()).map_err(internal)?;
-    Ok(row
-        .secret_names()
-        .into_iter()
-        .find(|n| found.get(n).is_some_and(|s| s.has_value)))
+    if let Some(sentence) = row.key_request(&found) {
+        return Err(ModelError::MissingCredential(sentence));
+    }
+    Ok(row.answering_key(&found).map(|s| s.name.clone()))
 }
 
 /// A row as the model a request uses: the gate, the plan's readiness, the
@@ -251,10 +251,21 @@ fn open_for(
     let Some(address) = address else {
         return secrets::get(conn, &app.security, name).map_or(Opened::Unreadable, Opened::Key);
     };
-    match secrets::get_with_address(conn, &app.security, name, model_id) {
-        Some((key, now)) if same_server(address, &now) => Opened::Key(key),
-        Some(_) => Opened::Moved,
-        None => Opened::Unreadable,
+    let Some(found) = secrets::get_with_address(conn, &app.security, name, model_id) else {
+        return Opened::Unreadable;
+    };
+    let own = name.starts_with(secrets::MODEL_PREFIX);
+    let given_for = if own {
+        Some(&found.address)
+    } else {
+        found.server.as_ref()
+    };
+    if !same_server(address, &found.address) {
+        Opened::Moved
+    } else if given_for.is_some_and(|server| same_server(server, address)) {
+        Opened::Key(found.key)
+    } else {
+        Opened::Unreadable
     }
 }
 

@@ -155,6 +155,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "123_agent_mcp_connectors",
         crate::agent::mcp::store::migrate,
     ),
+    (
+        "124_agent_key_servers",
+        crate::agent::models::key_server::migrate,
+    ),
 ];
 
 /// Run all database migrations

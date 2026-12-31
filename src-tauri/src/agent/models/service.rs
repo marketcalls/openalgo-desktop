@@ -8,6 +8,7 @@
 //! saves them one after the other. No answer carries a key, only whether one
 //! is stored and its fingerprint.
 
+use super::key_server;
 use super::secrets::{self, model_secret_name, provider_secret_name, SecretInfo};
 use super::store::{self, ModelChanges, ModelRow, NewModel, NOT_FOUND};
 use super::{success, text_field, truthy};
@@ -118,7 +119,9 @@ fn refused(sentence: String) -> Refusal {
 }
 
 /// Store the key a request carries, where the trader asked; a request
-/// without one stores nothing. Inside the row's transaction.
+/// without one stores nothing. A shared key belongs to the server it is
+/// entered for, so it does not replace one that other models use at another
+/// server. Inside the row's transaction.
 fn store_key(
     conn: &Connection,
     app: &AppState,
@@ -128,12 +131,25 @@ fn store_key(
     if key.value.is_empty() {
         return Ok(());
     }
-    let name = if key.scope == "model" {
-        model_secret_name(row.id)
-    } else {
-        provider_secret_name(&row.provider_kind)
+    let save = |name: &str| {
+        secrets::set(conn, &app.security, name, &key.value).map_err(|m| Refusal::new(500, m, None))
     };
-    secrets::set(conn, &app.security, &name, &key.value).map_err(|m| Refusal::new(500, m, None))
+    if key.scope == "model" {
+        return save(&model_secret_name(row.id));
+    }
+    let shared = provider_secret_name(&row.provider_kind);
+    let Some(address) = row.own_address() else {
+        return save(&shared);
+    };
+    let kept = key_server::used_elsewhere(conn, &row.provider_kind, row.id, address);
+    if let Some((name, server)) = kept.map_err(not_saved)? {
+        return Err(Refusal::bad_request(format!(
+            "The key saved for every model of this kind belongs to {}, where {} uses it. Save this key for this model only.",
+            server, name
+        )));
+    }
+    save(&shared)?;
+    key_server::bind(conn, &row.provider_kind, address).map_err(not_saved)
 }
 
 /// A model's own key stays with the server it was given for: an edit that
@@ -312,11 +328,14 @@ pub fn update(app: &AppState, id: i64, body: &Map<String, Value>) -> Result<Valu
     if changes.is_empty() && key.value.is_empty() {
         return Err(Refusal::bad_request("Nothing to update"));
     }
-    if !changes.is_empty() {
+    let saved = if changes.is_empty() {
+        row
+    } else {
         let edited = store::update(&tx, id, &changes, app.now()).map_err(refused)?;
         own_key_stays(&tx, &row, &edited, &key)?;
-    }
-    store_key(&tx, app, &row, &key)?;
+        edited
+    };
+    store_key(&tx, app, &saved, &key)?;
     tx.commit().map_err(not_saved)?;
     Ok(success(json!({ "data": reload(&conn, id)? })))
 }

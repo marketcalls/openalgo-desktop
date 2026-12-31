@@ -103,6 +103,8 @@ fn apply(row: &ModelRow, c: &ModelChanges) -> Answer<Edited> {
         next.last_test_ok = None;
         next.last_test_error = None;
     }
+    // A key asked for the old server is not the new one's.
+    next.key_asked = row.key_asked && !row.moves_server(&next);
     let lost_default = row.is_default && (endpoint_changed || !next.enabled);
     if lost_default {
         next.is_default = false;
@@ -180,8 +182,9 @@ fn write(conn: &Connection, r: &ModelRow, now: DateTime<Utc>) -> rusqlite::Resul
             SET display_name = ?1, base_url = ?2, enabled = ?3, is_default = ?4,
                 supports_reasoning = ?5, default_reasoning_effort = ?6,
                 supports_vision = ?7, tools_unreliable = ?8, last_tested_at = ?9,
-                last_test_ok = ?10, last_test_error = ?11, updated_at = ?12
-          WHERE id = ?13",
+                last_test_ok = ?10, last_test_error = ?11, updated_at = ?12,
+                key_asked = ?13
+          WHERE id = ?14",
         params![
             r.display_name,
             r.base_url,
@@ -195,6 +198,7 @@ fn write(conn: &Connection, r: &ModelRow, now: DateTime<Utc>) -> rusqlite::Resul
             r.last_test_ok,
             r.last_test_error,
             stamp(now),
+            r.key_asked,
             r.id,
         ],
     )?;

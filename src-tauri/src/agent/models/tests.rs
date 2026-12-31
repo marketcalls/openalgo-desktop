@@ -370,11 +370,15 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         "has_api_key",
         "api_key_fingerprint",
         "api_key_source",
+        "api_key_request",
         "created_at",
         "updated_at",
     ];
     want.sort_unstable();
-    assert_eq!(keys, want, "the web's fields, whatever their order");
+    assert_eq!(
+        keys, want,
+        "the web's fields and `api_key_request`, whatever their order"
+    );
     assert_eq!(
         made["data"]["supports_reasoning"],
         json!(false),

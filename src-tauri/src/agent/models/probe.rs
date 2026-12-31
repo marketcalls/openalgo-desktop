@@ -58,7 +58,7 @@ fn prepare(app: &Arc<AppState>, c: &AppState, id: i64) -> Result<Prepared, Refus
         .map_err(internal)?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
     let found = secrets::describe(&conn, &row.secret_names()).map_err(internal)?;
-    let has_key = found.values().any(|s| s.has_value);
+    let has_key = row.answering_key(&found).is_some();
     if let Some(problem) = validate_provider_config(
         &row.provider_kind,
         &row.model_name,

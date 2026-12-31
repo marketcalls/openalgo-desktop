@@ -62,6 +62,9 @@ pub struct SecretInfo {
     pub has_value: bool,
     /// When it was last handed to a provider (stored UTC text).
     pub last_used_at: Option<String>,
+    /// The server a provider's shared key was entered for, for a kind whose
+    /// address the trader enters (`key_server`); none for any other secret.
+    pub server: Option<String>,
 }
 
 impl SecretInfo {
@@ -87,6 +90,7 @@ fn info_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SecretInfo> {
         fingerprint: r.get(2)?,
         has_value: !ciphertext.is_empty(),
         last_used_at: r.get(3)?,
+        server: r.get(4)?,
     })
 }
 
@@ -168,6 +172,16 @@ fn open_stored(security: &SecurityManager, name: &str, stored: Option<String>) -
     }
 }
 
+/// A key for a model whose address the trader entered.
+pub struct ModelKey {
+    pub key: Secret,
+    /// The address the model has now.
+    pub address: String,
+    /// The server a shared key was entered for; none for a model's own key,
+    /// which belongs to the model's address.
+    pub server: Option<String>,
+}
+
 /// The key a model sends to the server the trader entered, with the address
 /// the model has now. One statement reads both, and an edit writes both in
 /// one transaction, so the key belongs to that address. `None` when the
@@ -177,16 +191,17 @@ pub fn get_with_address(
     security: &SecurityManager,
     name: &str,
     model_id: i64,
-) -> Option<(Secret, String)> {
-    let read: rusqlite::Result<Option<(String, Option<String>)>> = conn
+) -> Option<ModelKey> {
+    type Read = (String, Option<String>, Option<String>);
+    let read: rusqlite::Result<Option<Read>> = conn
         .query_row(
-            "SELECT s.ciphertext, m.base_url FROM ag_secret s, ag_provider_model m
+            "SELECT s.ciphertext, m.base_url, s.server FROM ag_secret s, ag_provider_model m
               WHERE s.name = ?1 AND m.id = ?2",
             params![name, model_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional();
-    let (stored, address) = match read {
+    let (stored, address, server) = match read {
         Ok(found) => found?,
         Err(e) => {
             tracing::error!(
@@ -198,7 +213,11 @@ pub fn get_with_address(
         }
     };
     let key = open_stored(security, name, Some(stored))?;
-    Some((key, address.unwrap_or_default()))
+    Some(ModelKey {
+        key,
+        address: address.unwrap_or_default(),
+        server,
+    })
 }
 
 /// The stored secrets among `names`, described, in one query.
@@ -208,7 +227,8 @@ pub fn describe(conn: &Connection, names: &[String]) -> Result<HashMap<String, S
     }
     let marks = vec!["?"; names.len()].join(", ");
     let mut stmt = conn.prepare(&format!(
-        "SELECT name, ciphertext, fingerprint, last_used_at FROM ag_secret WHERE name IN ({})",
+        "SELECT name, ciphertext, fingerprint, last_used_at, server FROM ag_secret
+          WHERE name IN ({})",
         marks
     ))?;
     let rows = stmt
@@ -220,7 +240,7 @@ pub fn describe(conn: &Connection, names: &[String]) -> Result<HashMap<String, S
 /// Every stored secret, described, by name (the web's `list_secrets`).
 pub fn list(conn: &Connection) -> Result<Vec<SecretInfo>> {
     let mut stmt = conn.prepare(
-        "SELECT name, ciphertext, fingerprint, last_used_at FROM ag_secret ORDER BY name",
+        "SELECT name, ciphertext, fingerprint, last_used_at, server FROM ag_secret ORDER BY name",
     )?;
     let rows = stmt
         .query_map([], info_of)?

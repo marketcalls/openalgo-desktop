@@ -11,6 +11,7 @@
 //! The answers are the web's envelope: `{"status": "success", ...}`, or a
 //! [`Refusal`](crate::agent::reply::Refusal) with its status and sentence.
 
+pub mod key_server;
 pub mod migration;
 pub mod probe;
 pub mod secrets;

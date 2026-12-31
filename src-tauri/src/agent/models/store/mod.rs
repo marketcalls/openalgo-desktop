@@ -7,6 +7,7 @@
 //! store does, `Ok` or the sentence the route shows; a database failure is
 //! logged and answered with the web's generic sentence.
 
+use super::key_server::server_of;
 use super::secrets::{model_secret_name, provider_secret_name, SecretInfo};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::mcp::address::same_server;
@@ -36,11 +37,15 @@ pub struct ModelRow {
     pub last_test_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The shared key it used may be another server's, so it asks for its
+    /// key again (`key_server::migrate`).
+    pub key_asked: bool,
 }
 
 const COLUMNS: &str = "id, provider_kind, model_name, display_name, base_url, enabled, \
      is_default, supports_reasoning, default_reasoning_effort, supports_vision, \
-     tools_unreliable, last_tested_at, last_test_ok, last_test_error, created_at, updated_at";
+     tools_unreliable, last_tested_at, last_test_ok, last_test_error, created_at, updated_at, \
+     key_asked";
 
 impl ModelRow {
     fn from_row(r: &Row<'_>) -> rusqlite::Result<ModelRow> {
@@ -61,6 +66,7 @@ impl ModelRow {
             last_test_error: r.get(13)?,
             created_at: r.get(14)?,
             updated_at: r.get(15)?,
+            key_asked: r.get(16)?,
         })
     }
 
@@ -90,14 +96,41 @@ impl ModelRow {
         }
     }
 
-    /// The web's `provider_model_to_dict`: the key described by whichever
-    /// secret answers (the model's own wins), never shown.
-    pub fn to_json(&self, secrets: &HashMap<String, SecretInfo>) -> Value {
+    /// The stored key that answers for this row: its own, else the
+    /// provider's, which for a server of the trader's own has to have been
+    /// entered for this one.
+    pub fn answering_key<'a>(
+        &self,
+        secrets: &'a HashMap<String, SecretInfo>,
+    ) -> Option<&'a SecretInfo> {
         let [own, shared] = self.secret_names();
-        let secret = secrets
-            .get(&own)
-            .or_else(|| secrets.get(&shared))
-            .filter(|s| s.has_value);
+        let stored = |name: &str| secrets.get(name).filter(|s| s.has_value);
+        stored(&own).or_else(|| {
+            stored(&shared).filter(|s| match (self.own_address(), &s.server) {
+                (None, _) => true,
+                (Some(address), Some(server)) => same_server(server, address),
+                (Some(_), None) => false,
+            })
+        })
+    }
+
+    /// Why this model needs its key again before its next request, or none.
+    pub fn key_request(&self, secrets: &HashMap<String, SecretInfo>) -> Option<String> {
+        if !self.key_asked || self.answering_key(secrets).is_some() {
+            return None;
+        }
+        let server = server_of(self.own_address()?)?;
+        Some(format!(
+            "{} needs its API key again. One saved key was used for several servers, and OpenAlgo cannot tell which of them it belongs to, so it is not sent to {server} any more. Enter the key for {server} in agent settings. If that server needs no key, remove the model and add it again.",
+            self.display_name
+        ))
+    }
+
+    /// The web's `provider_model_to_dict`: the key described by whichever
+    /// secret answers (the model's own wins), never shown. The desktop adds
+    /// `api_key_request`.
+    pub fn to_json(&self, secrets: &HashMap<String, SecretInfo>) -> Value {
+        let secret = self.answering_key(secrets);
         json!({
             "id": self.id,
             "provider_kind": self.provider_kind,
@@ -116,6 +149,7 @@ impl ModelRow {
             "has_api_key": secret.is_some(),
             "api_key_fingerprint": secret.map(|s| s.fingerprint.clone()),
             "api_key_source": secret.map(|s| s.name.clone()),
+            "api_key_request": self.key_request(secrets),
             "created_at": iso(&self.created_at),
             "updated_at": iso(&self.updated_at),
         })

@@ -332,6 +332,25 @@ Feature: The Agent and the chart Assistant
     And the answer ends with a sentence that says the address was changed
     And the next question goes to "https://two.example/v1" with its own key
 
+  # Source: src-tauri/src/agent/models/key_server.rs
+  # Test: src-tauri/src/agent/models/key_server/tests.rs "a_second_server_is_not_sent_the_first_ones_key"
+  @FR-AI-80
+  Scenario: A second server of the same kind
+    Given an OpenAI-compatible model at "https://one.example/v1" with a key saved for every model
+    When the trader adds one at "https://two.example/v1" without a key
+    Then requests to "https://two.example" carry no key
+    And a key entered for it is saved for that model only
+
+  # Source: src-tauri/src/agent/models/key_server.rs
+  # Test: src-tauri/src/agent/models/key_server/tests.rs "a_key_saved_before_for_several_servers_is_sent_nowhere"
+  @FR-AI-80
+  Scenario: One key was saved for several servers before the update
+    Given OpenAI-compatible models at two servers and on this computer, with one saved key
+    When OpenAlgo is updated
+    Then each model at the two servers asks for its key before its next request and names its server
+    And the model on this computer goes on without a key
+    And the saved key is sent nowhere until it is entered again
+
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"
   @FR-AI-07

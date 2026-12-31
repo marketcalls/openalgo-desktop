@@ -153,10 +153,21 @@ For the web's maintainer, what to change and where:
   path on the same server keeps the key. The edit dialog says so first
   (`modelKeyServer.ts`).
 - **The key is read together with the address.** A run keeps the address it began
-  with. The web resolves the key once, at the start (`builder.py`,
-  `resolve_api_key`), after it read the row, so an edit in between pairs the old
+  with. The web reads the row first and the key later (`builder.py`,
+  `resolve_model` and then `build_model`), so an edit in between pairs the old
   address with the new key. The desktop reads the key again for each request
   (`resolver/mod.rs`, `StoredKey`), so the same could happen in the middle of an
   answer. One statement now reads the key and the model's address, and a model that
   has moved to another server is sent nothing: the answer ends with a sentence that
   says so.
+- **A shared key belongs to one server.** `provider:<kind>` serves every model of
+  a kind, so on the web a second Ollama or OpenAI-compatible server is sent the
+  first one's key. Here the server is saved beside the key (`ag_secret.server`,
+  migration 124) and the key answers for the models at that server only
+  (`models/key_server.rs`, `ModelRow::answering_key`). A model at another server
+  goes without a key until it is given its own; a shared key that other models use
+  at another server is not replaced. After the update a key whose models are all at
+  one server belongs to it. When they are at several, the key is kept but sent
+  nowhere, and each model that used it says which server needs its key, except one
+  on this computer, which goes on without. `GET /agent/api/models` has one field the
+  web has not, `api_key_request`, with that sentence.
