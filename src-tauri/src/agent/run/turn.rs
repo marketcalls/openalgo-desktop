@@ -55,7 +55,7 @@ impl Turn<'_> {
             };
             if let Some(usage) = end.captured_usage.as_ref() {
                 if let Some(f) = self.meter.record(Totals::from_genai(usage), self.model) {
-                    out.send(f).await;
+                    out.send(f);
                 }
             }
             let content = end.captured_content.unwrap_or_default();
@@ -144,11 +144,11 @@ impl Turn<'_> {
             match event {
                 Ok(ChatStreamEvent::Chunk(c)) if !c.content.is_empty() => {
                     self.meter.first_output();
-                    out.send(Frame::Token { delta: c.content }).await;
+                    out.send(Frame::Token { delta: c.content });
                 }
                 Ok(ChatStreamEvent::ReasoningChunk(c)) if !c.content.is_empty() => {
                     self.meter.first_output();
-                    out.send(Frame::Reasoning { delta: c.content }).await;
+                    out.send(Frame::Reasoning { delta: c.content });
                 }
                 Ok(ChatStreamEvent::End(e)) => end = e,
                 Ok(_) => {}

@@ -5,6 +5,7 @@ fn db() -> Connection {
     let c = Connection::open_in_memory().unwrap();
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     migrate(&c).unwrap();
+    migrate_identity(&c).unwrap();
     c
 }
 
@@ -39,6 +40,7 @@ fn rows_read_back_as_the_web_writes_them() {
         Some(&json!([{"type": "usage"}])),
         later,
     )
+    .unwrap()
     .unwrap();
     let back = list_messages(&c, conv.id, 500).unwrap();
     assert_eq!(back[0].to_json(), m.to_json());
@@ -86,6 +88,7 @@ fn truncation_removes_the_message_and_everything_after() {
     let ids: Vec<i64> = (0..4)
         .map(|i| {
             add_message(&c, conv.id, "user", &i.to_string(), None, None, t0())
+                .unwrap()
                 .unwrap()
                 .id
         })
@@ -197,4 +200,93 @@ fn a_run_left_running_by_a_quit_is_closed_and_never_replayed() {
     insert_run(&c, "r1", conv.id, "s", t0()).unwrap();
     assert_eq!(close_interrupted_runs(&c, t0()).unwrap(), 1);
     assert!(history(&c, "s", 8).unwrap().is_empty());
+}
+
+/// A database an older version left: a chat was deleted, and other tables
+/// still name it.
+fn from_before_the_floor(named: &str) -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    // The older build's rows were written with the check off, or by hand.
+    c.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    migrate(&c).unwrap();
+    c.execute_batch(
+        "INSERT INTO ag_conversation (id, user_id, title, created_at, updated_at)
+         VALUES (4, 'trader', 'Kept', 't', 't');",
+    )
+    .unwrap();
+    c.execute_batch(named).unwrap();
+    migrate_identity(&c).unwrap();
+    c
+}
+
+/// The web's `test_a_new_chat_is_never_given_the_id_of_a_deleted_one`,
+/// `test_a_store_from_before_the_floor_reuses_no_id_once_started` and
+/// `test_a_store_from_before_the_floor_numbers_past_a_deleted_chat_a_table_names`.
+#[test]
+fn a_new_chat_is_never_given_the_id_of_a_deleted_one() {
+    let c = db();
+    let one = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
+    assert!(delete_conversation(&c, one.id, "trader").unwrap());
+    let two = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
+    assert!(two.id > one.id);
+    for (named, next) in [
+        ("", 5),
+        (
+            "INSERT INTO ag_message (conversation_id, role, created_at) VALUES (9, 'user', 't');",
+            10,
+        ),
+        (
+            "INSERT INTO ag_run (run_id, conversation_id, session_id, status, created_at, updated_at)
+             VALUES ('r', 11, 's', 'completed', 't', 't');",
+            12,
+        ),
+        (
+            "INSERT INTO ag_paused_run (run_id, conversation_id, session_id, user_id, state, pending, paused_at, expires_at)
+             VALUES ('r', 13, 's', 'trader', 'paused', '{}', 't', 't');",
+            14,
+        ),
+    ] {
+        let c = from_before_the_floor(named);
+        // Run again, as on a database the migration was cut short on.
+        migrate_identity(&c).unwrap();
+        let kept = get_conversation(&c, 4, "trader").unwrap().unwrap();
+        assert_eq!((kept.title.as_deref(), kept.bot_id), (Some("Kept"), None));
+        let new = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
+        assert_eq!(new.id, next, "{}", named);
+    }
+    raise_id_floor(&c, 40).unwrap();
+    raise_id_floor(&c, 12).unwrap();
+    let past = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
+    assert_eq!(past.id, 41, "the floor only rises");
+}
+
+/// The web's `test_nothing_is_written_into_a_deleted_chat`.
+#[test]
+fn nothing_is_written_into_a_deleted_chat() {
+    let c = db();
+    let conv = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
+    delete_conversation(&c, conv.id, "trader").unwrap();
+    let late = add_message(&c, conv.id, "assistant", "late", None, None, t0()).unwrap();
+    assert!(late.is_none());
+    let rows: i64 = c
+        .query_row("SELECT COUNT(*) FROM ag_message", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn only_an_approval_that_still_waits_is_open() {
+    let c = db();
+    paused(&c, "r1", t0());
+    let conv: i64 = c
+        .query_row("SELECT conversation_id FROM ag_paused_run", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let open = |at| open_approvals(&c, conv, at).unwrap();
+    assert_eq!(open(t0())[0]["run_id"], "r1");
+    assert_eq!(open(t0())[0]["expires_at"], "2026-10-27T09:10:00+00:00");
+    assert!(open(t0() + Duration::minutes(10)).is_empty(), "expired");
+    claim_paused(&c, "r1", "trader", t0()).unwrap();
+    assert!(open(t0()).is_empty(), "answered");
 }

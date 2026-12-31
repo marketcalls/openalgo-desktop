@@ -78,6 +78,9 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/conversations/{id}", Method::DELETE, || {
             delete(conversations::delete_one)
         }),
+        spec("/agent/api/conversations/{id}/live", Method::POST, || {
+            post(chat::live).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        }),
         spec(
             "/agent/api/conversations/{id}/messages/{message_id}",
             Method::DELETE,

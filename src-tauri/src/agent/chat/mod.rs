@@ -3,8 +3,10 @@
 //!
 //! Everything that can fail as an HTTP error happens before the stream
 //! opens: the stream slot, the setup gate, the request's fields, the
-//! conversation, the model. Then the turn runs as a task the app owns and
-//! the route streams its frames.
+//! conversation, the model. Then the turn runs as a task the app owns,
+//! which writes the answer's tape, and the route follows it. A chat answers
+//! one question at a time; its answer goes on when the page is left, and
+//! [`follow`] reads it again from any page (web openalgo#2604, #2749).
 //!
 //! - [`request`]: the request's fields; [`build`]: one run's tools, prompt
 //!   and history; [`operator_history`]: the trader's earlier messages the
@@ -16,9 +18,12 @@ pub mod operator_history;
 pub mod request;
 
 use crate::agent::attachments;
-use crate::agent::contract::frames::{Frame, WireId};
+use crate::agent::contract::frames::WireId;
+use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store;
-use crate::agent::run::output::{FrameOut, QUEUE_CAPACITY};
+use crate::agent::run::output::FrameOut;
+use crate::agent::run::registry::{Answering, Ask, Asked, NotBegun};
+use crate::agent::run::tape::Follower;
 use crate::agent::run::{self, PausedState, Resume, RunSpec, Start};
 use crate::agent::stream::{Slot, STREAMS_BUSY_MESSAGE};
 use crate::state::AppState;
@@ -28,7 +33,6 @@ use serde_json::{json, Map, Value};
 
 pub use crate::agent::reply::{Refusal, NOT_FOUND};
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 /// Who is asking: the signed-in user and the browser session.
 #[derive(Debug, Clone)]
@@ -37,17 +41,61 @@ pub struct Caller {
     pub session: String,
 }
 
-/// A turn that started: its frames and the stream slot it holds.
+/// An answer the route streams: its frames, and the slot of a page that
+/// follows it again.
 pub struct Streaming {
-    pub frames: mpsc::Receiver<Frame>,
-    pub slot: Slot,
+    pub frames: Follower,
+    pub slot: Option<Slot>,
 }
 
-fn busy(app: &AppState) -> Result<Slot, Refusal> {
-    app.agent
-        .slots()
-        .admit()
-        .ok_or_else(|| Refusal::new(429, STREAMS_BUSY_MESSAGE, Some(json!({"kind": "busy"}))))
+/// What a chat that is still answering tells the next question or approval
+/// (409, kind `busy`). The web queues the question; the desktop has no
+/// queue yet.
+pub const STILL_ANSWERING: &str = "A reply is still running in this conversation. Wait for it to finish, or stop it, then send this again.";
+
+fn no_slot() -> Refusal {
+    Refusal::new(429, STREAMS_BUSY_MESSAGE, Some(json!({"kind": "busy"})))
+}
+
+/// Hold a conversation for one answer (or an edit of its messages).
+pub(crate) async fn hold(
+    app: &AppState,
+    caller: &Caller,
+    conversation: i64,
+    run_id: &str,
+    surface: Surface,
+    asked: Asked,
+) -> Result<Answering, Refusal> {
+    let ask = Ask {
+        conversation,
+        run_id,
+        session: &caller.session,
+        goes_on: surface != Surface::Voice,
+        asked,
+    };
+    app.agent.runs().begin(ask).await.map_err(|e| match e {
+        NotBegun::Busy => Refusal::new(409, STILL_ANSWERING, Some(json!({"kind": "busy"}))),
+        NotBegun::SignedOut => Refusal::new(401, "Not authenticated", None),
+    })
+}
+
+/// Hold the run's conversation, then build the run.
+async fn hold_and_build(
+    app: &Arc<AppState>,
+    key: Turnkey,
+    asked: Asked,
+) -> Result<(Answering, RunParts), Refusal> {
+    let answering = hold(
+        app,
+        &key.caller,
+        key.conversation.id,
+        &key.run_id,
+        key.surface,
+        asked,
+    )
+    .await?;
+    let parts = build::run_parts(app, key, answering.turn().cancel_token()).await?;
+    Ok((answering, parts))
 }
 
 /// `POST /agent/api/chat/stream`: one turn of a conversation.
@@ -57,7 +105,8 @@ pub async fn start(
     body: Map<String, Value>,
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
-    let slot = busy(app)?;
+    let asked = app.agent.runs().asked(asked_at);
+    let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
     let message = request::message_of(&body)?;
     let surface = request::surface_of(&body)?;
@@ -71,6 +120,7 @@ pub async fn start(
     let lines = request::runtime_lines(body.get("chart_context"));
     let key = Turnkey {
         caller: caller.clone(),
+        run_id: uuid::Uuid::new_v4().to_string(),
         conversation: conversation.clone(),
         surface,
         api_key,
@@ -88,8 +138,8 @@ pub async fn start(
         resuming: false,
         asked_at,
     };
-    let parts = match build::run_parts(app, key).await {
-        Ok(p) => p,
+    let (answering, parts) = match hold_and_build(app, key, asked).await {
+        Ok(held) => held,
         Err(r) => {
             if opened_here {
                 build::discard_conversation(app, conversation.id, &caller.user).await;
@@ -103,14 +153,15 @@ pub async fn start(
         web_search,
         attachments::stored_metadata(&files),
     );
-    let user_row = build::store_user_message(app, conversation.id, &message, notices).await;
+    let user_row = build::store_user_message(app, conversation.id, &message, notices).await?;
     let input = model_input(&message, &files);
     Ok(launch(
         app,
+        caller,
         parts,
         user_row.map(WireId::Number).unwrap_or_default(),
         Start::Fresh(input),
-        slot,
+        Held { answering, slot },
     ))
 }
 
@@ -136,15 +187,22 @@ fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage 
     ChatMessage::user(MessageContent::from_parts(parts))
 }
 
-/// Spawn the turn as a task the app owns; the route streams its frames.
+/// What a turn holds until its answer is stored. The slot goes first, so a
+/// page that sees the answer end finds room for the next one.
+struct Held {
+    slot: Slot,
+    answering: Answering,
+}
+
+/// Spawn the turn as a task the app owns; the route follows its frames.
 fn launch(
     app: &Arc<AppState>,
+    caller: &Caller,
     parts: RunParts,
     user_message_id: WireId,
     start: Start,
-    slot: Slot,
+    held: Held,
 ) -> Streaming {
-    let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
     let RunParts {
         ctx,
         model,
@@ -153,13 +211,10 @@ fn launch(
         tools,
         history,
         client,
-        session,
     } = parts;
-    let guard = app
-        .agent
-        .runs()
-        .register(&ctx.run_id, &session, ctx.cancel.clone());
-    let out = FrameOut::new(tx, ctx.cancel.clone());
+    let turn = held.answering.turn().clone();
+    // Followed before it runs: a spoken answer nobody follows stops.
+    let frames = turn.follow(0, &caller.session);
     let spec = RunSpec {
         ctx,
         model,
@@ -171,10 +226,44 @@ fn launch(
         start,
     };
     app.spawn(async move {
-        let _registered = guard;
-        run::drive(spec, client, out).await;
+        run::drive(spec, client, FrameOut::new(turn)).await;
+        drop(held);
     });
-    Streaming { frames: rx, slot }
+    Streaming { frames, slot: None }
+}
+
+/// `POST /agent/api/conversations/{id}/live` `{after}`: follow the answer
+/// being written in a conversation, from frame `after` on: for a page that
+/// reloaded, or came back, while it ran. `None` when nothing is running
+/// there and nothing has just ended, so the stored messages are the whole
+/// conversation. It reads only: nothing is started, resumed or approved.
+pub async fn follow(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    conversation_id: i64,
+    body: &Map<String, Value>,
+) -> Result<Option<Streaming>, Refusal> {
+    build::owned_conversation(app, conversation_id, &caller.user)
+        .await?
+        .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    let after = match body.get("after") {
+        None => 0,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| Refusal::bad_request("after must be a whole number"))?,
+    };
+    let runs = app.agent.runs();
+    if !runs.is_readable(conversation_id) {
+        return Ok(None);
+    }
+    let slot = app.agent.slots().admit_follower().ok_or_else(no_slot)?;
+    Ok(runs
+        .follow(conversation_id, after, &caller.session)
+        .map(|frames| Streaming {
+            frames,
+            slot: Some(slot),
+        }))
 }
 
 /// `POST /agent/api/chat/confirm`: resume a paused run with the trader's
@@ -185,7 +274,8 @@ pub async fn resume(
     body: Map<String, Value>,
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
-    let slot = busy(app)?;
+    let asked = app.agent.runs().asked(asked_at);
+    let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
     let run_id = request::text_of(&body, "run_id").trim().to_string();
     if run_id.is_empty() {
@@ -223,6 +313,7 @@ pub async fn resume(
     conversation.session_id = Some(session_id);
     let key = Turnkey {
         caller: caller.clone(),
+        run_id: run_id.clone(),
         conversation,
         surface,
         api_key,
@@ -241,11 +332,12 @@ pub async fn resume(
         resuming: true,
         asked_at,
     };
-    let mut parts = build::run_parts(app, key).await?;
+    // Before the pause is claimed: a chat that is still answering refuses
+    // the approval, and the card can be approved again.
+    let (answering, parts) = hold_and_build(app, key, asked).await?;
     let (paused, messages) = build::claim(app, &run_id, &caller.user, conversation_id).await?;
     // Answered here, so a spoken yes can no longer approve it.
     app.agent.voice().windows.forget(&run_id);
-    parts.ctx.run_id = run_id.clone();
     build::record_decisions(
         app,
         caller,
@@ -263,12 +355,19 @@ pub async fn resume(
         paused,
         messages,
     });
-    Ok(launch(app, parts, user_message_id, start, slot))
+    Ok(launch(
+        app,
+        caller,
+        parts,
+        user_message_id,
+        start,
+        Held { answering, slot },
+    ))
 }
 
 /// `POST /agent/api/chat/{run_id}/cancel`: stop a running turn. Best
 /// effort; a run that already ended or is not this session's answers the
-/// same (D-015: only the session that started it stops it).
+/// same (D-015: only a session that started or follows it stops it).
 pub fn cancel(app: &AppState, caller: &Caller, run_id: &str) -> Result<Value, Refusal> {
     let run_id = run_id.trim();
     if run_id.is_empty() {

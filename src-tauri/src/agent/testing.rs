@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 /// One scripted answer.
 #[derive(Debug, Clone)]
@@ -33,6 +33,8 @@ pub enum Reply {
     Raw(String),
     /// Hold the stream open, sending nothing, until the client closes it.
     Hang,
+    /// Say this, wait until the test lets it go on, then answer the rest.
+    Held(&'static str, Arc<Notify>, Box<Reply>),
 }
 
 pub struct FakeProvider {
@@ -189,6 +191,20 @@ async fn serve(
             while matches!(sock.read(&mut chunk).await, Ok(n) if n > 0) {}
             return;
         }
+        Reply::Held(first, go_on, rest) => {
+            let head =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(said(first).as_bytes()).await;
+            tokio::select! {
+                () = go_on.notified() => {}
+                // The client hung up.
+                _ = sock.read(&mut chunk) => return,
+            }
+            let _ = sock.write_all(chat_completions(&rest).as_bytes()).await;
+            let _ = sock.shutdown().await;
+            return;
+        }
         Reply::Raw(sse) => (200, sse),
         other => (200, chat_completions(&other)),
     };
@@ -216,12 +232,17 @@ fn chunk(delta: Value, finish: Option<&str>) -> String {
     format!("data: {}\n\n", v)
 }
 
+/// A piece of prose.
+fn said(text: &str) -> String {
+    chunk(json!({"role": "assistant", "content": text}), None)
+}
+
 fn chat_completions(reply: &Reply) -> String {
     let mut out = String::new();
     let finish = match reply {
         Reply::Text(parts) => {
             for p in parts {
-                out.push_str(&chunk(json!({"role": "assistant", "content": p}), None));
+                out.push_str(&said(p));
             }
             "stop"
         }

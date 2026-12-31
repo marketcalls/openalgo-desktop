@@ -180,6 +180,8 @@ pub async fn discard_conversation(app: &Arc<AppState>, id: i64, user: &str) {
 /// Everything one run is built from.
 pub struct Turnkey {
     pub caller: Caller,
+    /// The run's id: a new one, or the paused run's own.
+    pub run_id: String,
     pub conversation: Conversation,
     pub surface: Surface,
     pub api_key: Secret,
@@ -206,8 +208,6 @@ pub struct RunParts {
     pub tools: Vec<Arc<dyn AgentTool>>,
     pub history: Vec<ChatMessage>,
     pub client: Arc<ModelClient>,
-    /// The browser session that started it.
-    pub session: String,
 }
 
 fn model_refusal(e: ModelError) -> Refusal {
@@ -266,8 +266,12 @@ async fn reads(
 }
 
 /// Resolve the model and build the run's context, tools, prompt and
-/// history.
-pub async fn run_parts(app: &Arc<AppState>, key: Turnkey) -> Result<RunParts, Refusal> {
+/// history. `cancel` is the answer's stop signal.
+pub async fn run_parts(
+    app: &Arc<AppState>,
+    key: Turnkey,
+    cancel: CancellationToken,
+) -> Result<RunParts, Refusal> {
     let model = app
         .agent
         .resolver()
@@ -312,7 +316,7 @@ pub async fn run_parts(app: &Arc<AppState>, key: Turnkey) -> Result<RunParts, Re
         app: app.clone(),
         surface: key.surface,
         conversation_id: Some(key.conversation.id),
-        run_id: uuid::Uuid::new_v4().to_string(),
+        run_id: key.run_id,
         session_id: key
             .conversation
             .session_id
@@ -327,7 +331,7 @@ pub async fn run_parts(app: &Arc<AppState>, key: Turnkey) -> Result<RunParts, Re
         operator_history: r.operator_history,
         chart_context: key.chart_context,
         viz: VizSink::new(),
-        cancel: CancellationToken::new(),
+        cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);
     let extra = extra_sections(app, key.surface, &caps, &r.web_sources);
@@ -359,7 +363,6 @@ pub async fn run_parts(app: &Arc<AppState>, key: Turnkey) -> Result<RunParts, Re
         system_prompt,
         tools,
         client,
-        session: key.caller.session,
     })
 }
 
@@ -392,31 +395,42 @@ fn addresses(app: &AppState) -> (String, String) {
     )
 }
 
+/// A chat deleted while its question was being checked (the web's
+/// `CONVERSATION_GONE`).
+pub const CONVERSATION_GONE: &str = "This chat was deleted";
+
 /// Store the trader's own message (never the composed input: the web
 /// search boundary reads it back); its id, or none when it could not be
-/// stored.
+/// stored. Refused when the chat was deleted meanwhile: nothing is asked
+/// for a chat that is gone.
 pub async fn store_user_message(
     app: &Arc<AppState>,
     conversation: i64,
     message: &str,
     notices: Option<Value>,
-) -> Option<i64> {
+) -> Result<Option<i64>, Refusal> {
     let (message, now) = (message.to_string(), app.now());
-    app.blocking(move |ctx| {
-        store::add_message(
-            &*ctx.sqlite.conn()?,
-            conversation,
-            "user",
-            &message,
-            None,
-            notices.as_ref(),
-            now,
-        )
-    })
-    .await
-    .map(|m| m.id)
-    .map_err(|e| tracing::error!("Could not store the agent question: {}", e))
-    .ok()
+    let stored = app
+        .blocking(move |ctx| {
+            store::add_message(
+                &*ctx.sqlite.conn()?,
+                conversation,
+                "user",
+                &message,
+                None,
+                notices.as_ref(),
+                now,
+            )
+        })
+        .await;
+    match stored {
+        Ok(Some(m)) => Ok(Some(m.id)),
+        Ok(None) => Err(Refusal::new(404, CONVERSATION_GONE, None)),
+        Err(e) => {
+            tracing::error!("Could not store the agent question: {}", e);
+            Ok(None)
+        }
+    }
 }
 
 /// The trader's last question in a conversation (the resume rebuilds the

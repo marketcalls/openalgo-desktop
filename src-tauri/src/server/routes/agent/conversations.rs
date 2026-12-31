@@ -73,7 +73,7 @@ pub async fn truncate(
 ) -> Response {
     match (path_id(&id, uri.path()), path_id(&message_id, uri.path())) {
         (Ok(id), Ok(message_id)) => answer(
-            service::truncate(&ctx, &c.user, id, message_id).await,
+            service::truncate(&ctx, &c, id, message_id).await,
             StatusCode::OK,
         ),
         (Err(r), _) | (_, Err(r)) => *r,

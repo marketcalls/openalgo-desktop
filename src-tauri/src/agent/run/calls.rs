@@ -115,8 +115,7 @@ impl Calls<'_> {
             id: call_id.into(),
             name: spec.name.into(),
             args: tool.listed_args(&args),
-        })
-        .await;
+        });
         let started = Instant::now();
         let outcome = match tool_guard::validate(&spec.parameters, &args) {
             Ok(checked) => {
@@ -150,11 +149,10 @@ impl Calls<'_> {
             ok: outcome.is_ok(),
             result: redact(&Value::String(outcome.text().to_string())),
             duration: Some(started.elapsed().as_secs_f64()),
-        })
-        .await;
+        });
         if outcome.is_ok() {
             for frame in self.ctx.viz.drain() {
-                out.send(frame).await;
+                out.send(frame);
             }
         }
         match outcome {

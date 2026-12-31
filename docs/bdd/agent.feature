@@ -85,9 +85,12 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/run/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "stop_ends_the_turn_server_side"
-  # Test: src-tauri/src/agent/chat/tests.rs "a_client_that_leaves_stops_its_turn"
+  # Test: src-tauri/src/agent/chat/tests.rs "a_listener_that_leaves_stops_a_spoken_answer"
   # Test: src-tauri/src/agent/chat/tests.rs "signing_out_stops_every_turn"
   # Test: src-tauri/src/agent/chat/tests.rs "a_long_turn_is_cut_off"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "deleting_a_chat_stops_its_answer_and_stores_it_nowhere"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "the_daily_boundary_ends_an_answer_from_before_it"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "a_quit_stores_what_the_answer_had"
   @FR-AI-06
   Scenario Outline: What ends an answer
     Given the Agent is working on an answer
@@ -95,11 +98,40 @@ Feature: The Agent and the chart Assistant
     Then the answer ends and the request to the model is closed
 
     Examples:
-      | event                                |
-      | the trader presses Stop              |
-      | the trader closes the page           |
-      | the trader signs out                 |
-      | the answer has taken 15 minutes      |
+      | event                                            |
+      | the trader presses Stop                          |
+      | the trader leaves the page of a spoken answer    |
+      | the trader deletes the conversation              |
+      | the trader signs out                             |
+      | the day ends at 03:00 IST                        |
+      | OpenAlgo quits                                   |
+      | the answer has taken 15 minutes                  |
+
+  # Source: src-tauri/src/agent/run/registry.rs
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_answer_goes_on_when_the_page_is_left"
+  @FR-AI-06
+  Scenario: The trader leaves a conversation that is answering
+    Given the Agent is working on an answer
+    When the trader opens another page and comes back
+    Then the answer is shown from its start and goes on
+    And the model was asked once
+    And the finished answer is stored in the conversation
+
+  # Source: src-tauri/src/agent/chat/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_a_second_question_and_an_edit"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"
+  @FR-AI-61
+  Scenario Outline: A conversation that is still answering
+    Given the Agent is working on an answer in a conversation
+    When the trader <does this> in the same conversation from another window
+    Then it is refused with "A reply is still running in this conversation"
+    And it works once the answer has ended
+
+    Examples:
+      | does this                |
+      | asks another question    |
+      | changes a question       |
+      | approves a waiting order |
 
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"
@@ -243,6 +275,20 @@ Feature: The Agent and the chart Assistant
     Given a card that appeared at 10:00 IST
     When the trader approves it at 10:10 IST
     Then nothing is sent and they are told to ask again
+
+  # Source: src-tauri/src/agent/run/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_order_asked_for_with_nobody_there_is_never_placed"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_approved_order_is_finished_and_stored_without_its_page"
+  @FR-AI-12
+  Scenario Outline: The trader leaves a conversation about an order
+    Given the trader <did this> and left the page
+    When the Agent goes on
+    Then <what happens>
+
+    Examples:
+      | did this             | what happens                                                             |
+      | asked for an order   | the answer ends, nothing is placed and the card waits for ten minutes    |
+      | approved the order   | that order is placed once and what became of it is in the conversation   |
 
   # Source: src/components/agent/OrderApproval.tsx
   # Test: src/components/trading/AgentPanel.test.tsx "refuses to approve an order whose details never arrived"

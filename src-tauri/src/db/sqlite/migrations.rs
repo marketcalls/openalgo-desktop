@@ -147,6 +147,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "112_forget_cut_bse_names",
         super::symbol::forget_cut_bse_names,
     ),
+    (
+        "117_agent_chat_identity",
+        crate::agent::conversations::store::migrate_identity,
+    ),
 ];
 
 /// Run all database migrations

@@ -33,7 +33,8 @@ change decide what is sent.
 
 ### A turn
 
-- **FR-AI-06** An answer ends when the trader stops it, leaves the page or signs out, and after 15 minutes at the latest. (`src-tauri/src/agent/run/mod.rs`)
+- **FR-AI-06** An answer goes on when its page is left and is stored in its conversation; a page that comes back shows it from the start and goes on with it. It ends when the trader stops it, deletes the conversation or signs out, at the end of the day, when the app quits, and after 15 minutes at the latest. A spoken answer also ends when its page is left. (`src-tauri/src/agent/run/registry.rs`)
+- **FR-AI-61** A conversation answers one question at a time. While it answers, another question, an approval or an edit there is refused and can be sent again; other conversations are free. (`src-tauri/src/agent/chat/mod.rs`)
 - **FR-AI-07** Conversations are kept; changing or deleting a question also removes what followed it, for the model too. (`src-tauri/src/agent/conversations/store.rs`)
 - **FR-AI-08** Each answer shows its tokens and cost; a price that is not known is shown as unknown, never as zero. (`src-tauri/src/agent/run/usage.rs`)
 - **FR-AI-60** Each conversation has its own address, `/agent/c/<number>`: a link, a reload and Back open it. (`src/pages/agent/AgentChat.tsx`)
@@ -43,7 +44,7 @@ change decide what is sent.
 
 - **FR-AI-10** Trading is off until the trader switches it on; while it is off the model is offered no order tool. (`src-tauri/src/agent/settings/schema.rs`)
 - **FR-AI-11** Every order, change, cancellation and square-off waits for the trader's approval on a card that says in words what will be sent. The card for a close also names every running strategy that holds the position, or says that this could not be read. (`src-tauri/src/agent/tools/orders/mod.rs`)
-- **FR-AI-12** An approval counts once, and only within ten minutes. (`src-tauri/src/agent/safety/approval.rs`)
+- **FR-AI-12** An approval counts once, and only within ten minutes. An answer ends when it asks for one, also with nobody there: nothing is placed, and the card waits in the conversation until its time is over. (`src-tauri/src/agent/safety/approval.rs`)
 - **FR-AI-13** A card whose order details did not arrive cannot be approved. (`src/components/agent/OrderApproval.tsx`)
 - **FR-AI-14** After the approval the app still checks the trader's own limits, and an order over a limit is not sent. (`src-tauri/src/agent/safety/risk/mod.rs`)
 - **FR-AI-15** The value and price limits need a current price: when none can be read, those two checks are skipped and the other limits still apply. (`src-tauri/src/agent/safety/risk/mod.rs`)

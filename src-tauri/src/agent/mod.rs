@@ -50,9 +50,10 @@
 //!
 //! Nothing a turn needs starts at boot: a run is built when the trader sends
 //! a message, so a platform whose Agent cannot work still starts. [`start`]
-//! closes runs a quit left open and sweeps expired approvals once a minute;
-//! [`AgentModule::stop_all`] ends every turn at sign-out, lock, reset and
-//! quit.
+//! closes runs a quit left open and sweeps expired approvals and ended
+//! tapes once a minute; [`AgentModule::stop_all`] ends every turn at
+//! sign-out, lock, reset and quit, [`AgentModule::end_before`] at the daily
+//! boundary.
 
 pub mod attachments;
 pub mod catalog;
@@ -95,7 +96,7 @@ use contract::tool::ToolGroup;
 use parking_lot::{Mutex, RwLock};
 use plan::{NoPlanSignIn, PlanSignIn};
 use run::client::ModelClient;
-use run::registry::RunRegistry;
+use run::registry::LiveTurns;
 use std::sync::Arc;
 use std::time::Duration;
 use stream::StreamSlots;
@@ -108,8 +109,8 @@ pub struct AgentModule {
     sections: RwLock<Vec<Arc<dyn SectionSource>>>,
     /// The toolkits runs are built from (the registry; a test's own).
     toolkits: RwLock<&'static [ToolGroup]>,
-    /// The turns running now.
-    runs: Arc<RunRegistry>,
+    /// The answers being written now, and the ones that just ended.
+    runs: Arc<LiveTurns>,
     /// The answers streaming now.
     slots: StreamSlots,
     /// The provider connection, built on first use.
@@ -136,7 +137,7 @@ impl AgentModule {
             policy: RwLock::new(Arc::new(DefaultPolicy)),
             sections: RwLock::new(Vec::new()),
             toolkits: RwLock::new(tools::TOOLKITS),
-            runs: Arc::new(RunRegistry::default()),
+            runs: Arc::new(LiveTurns::default()),
             slots: StreamSlots::default(),
             client: Mutex::new(None),
             turn_limit: RwLock::new(run::MAX_TURN),
@@ -157,8 +158,8 @@ impl AgentModule {
         *self.toolkits.write() = groups;
     }
 
-    /// The turns running now.
-    pub fn runs(&self) -> Arc<RunRegistry> {
+    /// The answers being written now, and the ones that just ended.
+    pub fn runs(&self) -> Arc<LiveTurns> {
         self.runs.clone()
     }
 
@@ -190,15 +191,37 @@ impl AgentModule {
     }
 
     /// End every turn now (sign-out, lock, account reset, fresh start,
-    /// quit): each ends with `done` (cancelled) and is stored as cancelled.
+    /// quit): each ends with `done` (cancelled) and is stored as cancelled,
+    /// and a question still being checked is refused.
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
-        let n = self.runs.cancel_all();
+        let n = self.runs.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
         }
         n
+    }
+
+    /// End the turns asked for before the daily boundary, with the browser
+    /// sessions that asked for them: an answer goes on without its page, so
+    /// nothing else would end it.
+    pub fn end_before(&self, boundary: chrono::DateTime<chrono::Utc>) {
+        let n = self.runs.end_before(boundary);
+        if n > 0 {
+            tracing::info!("Stopped {} Agent turn(s) from before the boundary", n);
+        }
+    }
+
+    /// Wait until the stopped turns have stored what they had, at most
+    /// until `deadline` (the quit, after [`AgentModule::stop_all`]).
+    pub async fn finish(&self, deadline: tokio::time::Instant) {
+        if tokio::time::timeout_at(deadline, self.runs.wait_idle())
+            .await
+            .is_err()
+        {
+            tracing::warn!("An Agent answer was not stored before the quit");
+        }
     }
 
     /// Who decides a run's model (the config lane's, once installed).
@@ -277,7 +300,12 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             let now = app.now();
             if let Err(e) = app
                 .blocking(move |c| {
-                    conversations::store::close_interrupted_runs(&*c.sqlite.conn()?, now)
+                    let conn = c.sqlite.conn()?;
+                    // The audit trail is in the logs database and outlives
+                    // the chats it names: their ids are not given again.
+                    let audited = safety::audit::store::highest_conversation(&*c.logs.conn()?)?;
+                    conversations::store::raise_id_floor(&conn, audited)?;
+                    conversations::store::close_interrupted_runs(&conn, now)
                 })
                 .await
             {
@@ -301,6 +329,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
 
 async fn sweep(app: &Arc<crate::state::AppState>) {
     let now = app.now();
+    app.agent.runs.sweep();
     match app
         .blocking(move |c| conversations::store::expire_paused(&*c.sqlite.conn()?, now))
         .await

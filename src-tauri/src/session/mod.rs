@@ -21,8 +21,8 @@ pub const EXPIRY_POLL: Duration = Duration::from_secs(30);
 
 /// One step of the expiry task: if a boundary passed after `last_check`,
 /// end what was authenticated before it: the broker session, its
-/// streaming and stored row (`BrokerAuthService::expire_before`), and the
-/// app's browser sessions. A sign-in made after the boundary, before this
+/// streaming and stored row (`BrokerAuthService::expire_before`), the
+/// app's browser sessions and the Agent's answers they asked for. A sign-in made after the boundary, before this
 /// poll or right after a wake from sleep, stays (SES-02). The app's own
 /// sessions expire at the boundary for every broker; only the broker
 /// session of a continuous (crypto) broker is exempt (SES-01). Returns
@@ -42,6 +42,7 @@ pub async fn expire_if_crossed(ctx: &AppState, last_check: DateTime<Utc>) -> boo
         );
     }
     ctx.sessions.end_before(boundary);
+    ctx.agent.end_before(boundary);
     true
 }
 

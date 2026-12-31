@@ -2,12 +2,15 @@
 //! `database/agent_db.py` conversation part, agno's session store, and the
 //! conversation routes of `blueprints/agent.py`).
 //!
-//! - [`store`]: the tables and their SQL (migration `097_agent_core`).
+//! - [`store`]: the tables and their SQL (migrations `097_agent_core` and
+//!   `117_agent_chat_identity`).
 //! - The functions here are what the routes call: each reads its query or
 //!   body, runs the store on the blocking pool and answers the web's shape.
 
 pub mod store;
 
+use crate::agent::chat::{self, Caller};
+use crate::agent::contract::tool::Surface;
 use crate::agent::reply::{Refusal, NOT_FOUND};
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
@@ -67,9 +70,19 @@ pub async fn list(
             tracing::error!("Could not list agent conversations: {}", e);
             Vec::new()
         });
-    Ok(
-        json!({"status": "success", "data": rows.iter().map(store::Conversation::to_json).collect::<Vec<_>>()}),
-    )
+    let running = app.agent.runs().running_ids();
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|c| shown(c, running.contains(&c.id)))
+        .collect();
+    Ok(json!({"status": "success", "data": rows}))
+}
+
+/// A conversation as the page reads it: whether it is answering now.
+fn shown(c: &store::Conversation, running: bool) -> Value {
+    let mut row = c.to_json();
+    row["running"] = Value::Bool(running);
+    row
 }
 
 /// `POST /agent/api/conversations` `{surface, title}` (201).
@@ -106,32 +119,64 @@ pub async fn create(
 }
 
 /// `GET /agent/api/conversations/{id}`: the conversation and its messages,
-/// oldest first.
+/// oldest first, whether an answer is being written that they do not have
+/// yet, and the approvals that still wait (`open_requests`).
+///
+/// An answer stored while this reads is read again (the web's
+/// `read_settled`), so a page neither misses it nor follows it and draws
+/// it twice.
 pub async fn get(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refusal> {
-    let user = user.to_string();
-    let found = app
-        .blocking(move |ctx| {
-            let conn = ctx.sqlite.conn()?;
-            match store::get_conversation(&conn, id, &user)? {
-                None => Ok(None),
-                Some(c) => Ok(Some((c, store::list_messages(&conn, id, MAX_MESSAGES)?))),
-            }
-        })
-        .await
-        .map_err(failed("Could not read the conversation"))?;
-    let (conv, messages) = found.ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    let runs = app.agent.runs();
+    let was_running = runs.is_running(id);
+    let mut read = read_one(app, user, id).await?;
+    let running = was_running && runs.is_running(id);
+    if was_running && !running {
+        read = read_one(app, user, id).await?;
+    }
+    let (conv, messages, waiting) = read;
     Ok(json!({
         "status": "success",
-        "data": conv.to_json(),
+        "data": shown(&conv, running),
         "messages": messages.iter().map(store::Message::to_json).collect::<Vec<_>>(),
+        "open_requests": waiting,
     }))
 }
 
-/// `DELETE /agent/api/conversations/{id}`.
+type Read = (store::Conversation, Vec<store::Message>, Vec<Value>);
+
+async fn read_one(app: &Arc<AppState>, user: &str, id: i64) -> Result<Read, Refusal> {
+    let (user, now) = (user.to_string(), app.now());
+    app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        let Some(conv) = store::get_conversation(&conn, id, &user)? else {
+            return Ok(None);
+        };
+        let messages = store::list_messages(&conn, id, MAX_MESSAGES)?;
+        let waiting = store::open_approvals(&conn, id, now)?;
+        Ok(Some((conv, messages, waiting)))
+    })
+    .await
+    .map_err(failed("Could not read the conversation"))?
+    .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))
+}
+
+/// `DELETE /agent/api/conversations/{id}`. Its answer stops first: it would
+/// go on, and bill, for a chat that is gone (web openalgo#2749).
 pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refusal> {
     let user = user.to_string();
+    let runs = app.agent.runs();
     let removed = app
-        .blocking(move |ctx| store::delete_conversation(&*ctx.sqlite.conn()?, id, &user))
+        .blocking(move |ctx| {
+            let conn = ctx.sqlite.conn()?;
+            if store::get_conversation(&conn, id, &user)?.is_none() {
+                return Ok(false);
+            }
+            runs.stop(id);
+            let removed = store::delete_conversation(&conn, id, &user)?;
+            // One that began between the stop and the delete.
+            runs.stop(id);
+            Ok(removed)
+        })
         .await
         .map_err(failed("Could not delete the conversation"))?;
     if !removed {
@@ -143,14 +188,17 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
 /// `DELETE /agent/api/conversations/{id}/messages/{message_id}`: remove a
 /// message and everything after it from both stores, the transcript and
 /// the runs the model replays, so an edited question is not answered from
-/// the history it replaced.
+/// the history it replaced. No answer may begin or run there meanwhile; one
+/// that was just stopped is waited for.
 pub async fn truncate(
     app: &Arc<AppState>,
-    user: &str,
+    caller: &Caller,
     id: i64,
     message_id: i64,
 ) -> Result<Value, Refusal> {
-    let user = user.to_string();
+    let user = caller.user.clone();
+    let asked = app.agent.runs().asked(app.now());
+    let _held = chat::hold(app, caller, id, "", Surface::Chat, asked).await?;
     let done = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
