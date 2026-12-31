@@ -5,10 +5,14 @@
 //!   answering refuses the next question; one whose answer was stopped, or
 //!   is only being stored, takes it as soon as that answer is in the chat.
 //! - An answer is stopped by Stop ([`LiveTurns::cancel`]), by deleting its
-//!   chat ([`LiveTurns::stop`]), and all of them by a sign-out, a lock, an
-//!   account reset or a quit ([`LiveTurns::stop_all`]) and at the daily
-//!   boundary ([`LiveTurns::end_before`]). A request being checked at a
-//!   sign-out is refused: it never starts behind it.
+//!   chat ([`LiveTurns::stop`]), by the end of the browser session that
+//!   started it, whatever ends that ([`LiveTurns::sessions_ended`], told by
+//!   the session store itself), and all of them by a sign-out, a lock, an
+//!   account reset or a quit ([`LiveTurns::stop_all`]).
+//! - A request whose session ended while it was being checked is refused:
+//!   [`LiveTurns::begin`] asks whether it is signed in under the lock its
+//!   end needs to stop the answers, so either the request is refused or its
+//!   answer is stopped.
 //! - An entry lives as long as its [`Answering`] guard, which the run's task
 //!   holds and drops on every exit path. After its end the tape stays for
 //!   [`KEPT_FOR`], so a page that asks just then misses nothing.
@@ -19,7 +23,6 @@
 //! oldest dropped first.
 
 use super::tape::{Follower, LiveTurn};
-use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -41,22 +44,17 @@ const MAX_KEPT_BYTES: usize = 64 * 1024 * 1024;
 /// web's `FRESH_CLAIM_WAIT_S`).
 const SETTLE_WITHIN: Duration = Duration::from_secs(5);
 
-/// When a request came in, read before anything of it is checked.
-#[derive(Debug, Clone, Copy)]
-pub struct Asked {
-    at: DateTime<Utc>,
-    sign_outs: u64,
-}
-
 /// The answer a request asks for.
 pub struct Ask<'a> {
     pub conversation: i64,
     pub run_id: &'a str,
     /// The browser session asking.
     pub session: &'a str,
+    /// Whether that session is signed in now (`session::is_signed_in`).
+    /// Asked under the registry's lock, so it must not end a session.
+    pub signed_in: &'a (dyn Fn() -> bool + Send + Sync),
     /// Whether it goes on when nobody follows it (not a spoken one).
     pub goes_on: bool,
-    pub asked: Asked,
 }
 
 /// Why no answer began.
@@ -64,7 +62,7 @@ pub struct Ask<'a> {
 pub enum NotBegun {
     /// The chat is still answering.
     Busy,
-    /// The trader signed out while the request was being checked.
+    /// The session that asked ended while the request was being checked.
     SignedOut,
 }
 
@@ -72,9 +70,6 @@ pub enum NotBegun {
 struct Inner {
     /// Oldest first; the newest of a chat is the one a page follows.
     turns: Vec<Arc<LiveTurn>>,
-    sign_outs: u64,
-    /// The last daily boundary that ended answers.
-    day_began: Option<DateTime<Utc>>,
 }
 
 #[derive(Default)]
@@ -111,10 +106,6 @@ impl Inner {
         self.turns.iter().filter(|t| t.is_running())
     }
 
-    fn refuses(&self, asked: Asked) -> bool {
-        asked.sign_outs != self.sign_outs || self.day_began.is_some_and(|day| asked.at < day)
-    }
-
     /// Drop every ended answer nobody may read any more, then the oldest of
     /// the rest until they fit their budget.
     fn trim(&mut self, now: Instant) {
@@ -144,14 +135,6 @@ impl LiveTurns {
             .send_replace(inner.turns.iter().filter(|t| !t.is_over()).count());
     }
 
-    /// Note a request as it comes in, for [`LiveTurns::begin`].
-    pub fn asked(&self, at: DateTime<Utc>) -> Asked {
-        Asked {
-            at,
-            sign_outs: self.inner.lock().sign_outs,
-        }
-    }
-
     /// Hold a chat for one answer. Waits at most [`SETTLE_WITHIN`] for an
     /// answer that was stopped, or is only being stored; a spoken question
     /// stops the spoken answer before it.
@@ -172,7 +155,7 @@ impl LiveTurns {
     /// The chat held, or `None` while its last answer is being stored.
     fn try_begin(self: &Arc<Self>, ask: &Ask<'_>) -> Result<Option<Answering>, NotBegun> {
         let mut inner = self.inner.lock();
-        if inner.refuses(ask.asked) {
+        if !(ask.signed_in)() {
             return Err(NotBegun::SignedOut);
         }
         let before = inner
@@ -197,7 +180,6 @@ impl LiveTurns {
             ask.run_id,
             ask.session,
             ask.goes_on,
-            ask.asked.at,
         ));
         inner.turns.push(turn.clone());
         self.publish(&inner);
@@ -272,18 +254,25 @@ impl LiveTurns {
         self.stop_where(|t| t.conversation == conversation);
     }
 
-    /// Stop every answer and drop every tape, and refuse the requests still
-    /// being checked (sign-out, lock, reset, quit).
+    /// Stop every answer and drop every tape (sign-out, lock, reset, quit).
     pub fn stop_all(&self) -> usize {
-        self.inner.lock().sign_outs += 1;
         self.stop_where(|_| true)
     }
 
-    /// Stop the answers asked for before the daily boundary, as the
-    /// sessions that asked for them end.
-    pub fn end_before(&self, boundary: DateTime<Utc>) -> usize {
-        self.inner.lock().day_began = Some(boundary);
-        self.stop_where(|t| t.started_at() < boundary)
+    /// Browser sessions ended: the answers they started stop, and their
+    /// pages read nothing more of the others.
+    pub fn sessions_ended(&self, ended: &[String]) {
+        let mut inner = self.inner.lock();
+        let stopped = inner
+            .turns
+            .iter()
+            .filter(|t| t.sessions_ended(ended))
+            .count();
+        inner.trim(Instant::now());
+        drop(inner);
+        if stopped > 0 {
+            tracing::info!("Stopped {} Agent turn(s) of a session that ended", stopped);
+        }
     }
 
     fn stop_where(&self, which: impl Fn(&LiveTurn) -> bool) -> usize {

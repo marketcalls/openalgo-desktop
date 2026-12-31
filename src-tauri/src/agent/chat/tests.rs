@@ -17,6 +17,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod live;
+mod session_end;
 mod web;
 
 const USER: &str = "trader";
@@ -642,7 +643,7 @@ async fn stop_ends_the_turn_server_side() {
         (StatusCode::OK, Some("Cancellation requested"))
     );
     assert_eq!(types(&rest(body).await), ["done"]);
-    assert!(h.ctx().agent.runs().is_empty());
+    within("the run to end", h.ctx().agent.runs().wait_idle()).await;
 }
 
 /// D-015: the web stopped any run named in the path, from any session.

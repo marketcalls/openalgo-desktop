@@ -117,6 +117,30 @@ Feature: The Agent and the chart Assistant
     And the model was asked once
     And the finished answer is stored in the conversation
 
+  # Source: src-tauri/src/session/web.rs
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_answer_ends_with_its_session_whatever_ends_it"
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "a_question_of_a_session_that_ended_meanwhile_asks_no_model"
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_approval_of_a_session_that_ended_meanwhile_is_not_taken_up"
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_approved_order_is_not_sent_once_its_session_has_ended"
+  @FR-AI-62
+  Scenario Outline: The browser that asked is signed out
+    Given a browser asked the Agent a question and approved its order
+    And the order is still being checked
+    When <the browser is signed out>
+    Then the answer ends, also when another browser follows it
+    And the order is not sent
+    And nothing that browser still asks or approves is taken up
+
+    Examples:
+      | the browser is signed out                        |
+      | the trader signs out                             |
+      | the trader changes the password                  |
+      | that browser gives five wrong passwords or codes |
+      | a sixth browser signs in                         |
+      | the trader starts fresh with a new password      |
+      | the account is reset                             |
+      | the day ends at 03:00 IST                        |
+
   # Source: src-tauri/src/agent/chat/mod.rs
   # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_a_second_question_and_an_edit"
   # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"

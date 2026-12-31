@@ -118,13 +118,12 @@ mod tests {
 
     async fn answering() -> Answering {
         let turns = Arc::new(LiveTurns::default());
-        let asked = turns.asked(chrono::Utc::now());
         let ask = Ask {
             conversation: 1,
             run_id: "r1",
             session: "a",
+            signed_in: &|| true,
             goes_on: true,
-            asked,
         };
         turns.begin(ask).await.unwrap()
     }

@@ -197,8 +197,7 @@ pub async fn truncate(
     message_id: i64,
 ) -> Result<Value, Refusal> {
     let user = caller.user.clone();
-    let asked = app.agent.runs().asked(app.now());
-    let _held = chat::hold(app, caller, id, "", Surface::Chat, asked).await?;
+    let _held = chat::hold(app, caller, id, "", Surface::Chat).await?;
     let done = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;

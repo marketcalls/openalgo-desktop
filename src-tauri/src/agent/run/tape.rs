@@ -13,7 +13,6 @@
 
 use crate::agent::contract::frames::{sse, DoneReason, ErrorKind, Frame};
 use axum::body::Bytes;
-use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -56,8 +55,8 @@ struct Tape {
     /// Drop the tape when the answer ends (a sign-out, a deleted chat).
     forgotten: bool,
     followers: usize,
-    /// The browser sessions that started or followed it: only they may stop
-    /// it (D-015).
+    /// The signed-in sessions that started or followed it: only they may
+    /// stop it (D-015) and read on.
     sessions: HashSet<String>,
 }
 
@@ -65,9 +64,10 @@ struct Tape {
 pub struct LiveTurn {
     pub conversation: i64,
     run_id: String,
+    /// The browser session that asked or approved; it ends with it.
+    started_by: String,
     /// Whether it goes on when nobody follows it.
     goes_on: bool,
-    started_at: DateTime<Utc>,
     cancel: CancellationToken,
     tape: Mutex<Tape>,
     /// Moves on every change of the tape.
@@ -79,23 +79,19 @@ enum Read {
     Frame(Bytes),
     /// Too long to show; the stored answer comes when it ends.
     Full,
+    /// The session of this page has ended: it reads nothing more.
+    SignedOut,
     Over,
     NotYet,
 }
 
 impl LiveTurn {
-    pub(super) fn new(
-        conversation: i64,
-        run_id: &str,
-        session: &str,
-        goes_on: bool,
-        started_at: DateTime<Utc>,
-    ) -> LiveTurn {
+    pub(super) fn new(conversation: i64, run_id: &str, session: &str, goes_on: bool) -> LiveTurn {
         LiveTurn {
             conversation,
             run_id: run_id.to_string(),
+            started_by: session.to_string(),
             goes_on,
-            started_at,
             cancel: CancellationToken::new(),
             tape: Mutex::new(Tape {
                 frames: Vec::new(),
@@ -119,10 +115,6 @@ impl LiveTurn {
         self.goes_on
     }
 
-    pub fn started_at(&self) -> DateTime<Utc> {
-        self.started_at
-    }
-
     /// The run's own stop signal, which its tools watch too.
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
@@ -137,6 +129,30 @@ impl LiveTurn {
     pub(super) fn stop_and_forget(&self) {
         self.tape.lock().forgotten = true;
         self.cancel.cancel();
+    }
+
+    /// Browser sessions ended. An answer one of them started stops, though
+    /// another session follows it: what it would still do, and an order it
+    /// was approved to place, was asked for by a session that is signed out.
+    /// Their pages read nothing more of it, and it is forgotten once nobody
+    /// signed in has read it. Whether it stopped.
+    pub(super) fn sessions_ended(&self, ended: &[String]) -> bool {
+        let stops = ended.contains(&self.started_by);
+        if stops {
+            self.cancel.cancel();
+        }
+        let mut t = self.tape.lock();
+        t.sessions.retain(|s| !ended.contains(s));
+        t.forgotten |= t.sessions.is_empty();
+        let running = t.phase < Phase::Stored;
+        drop(t);
+        self.news.send_replace(());
+        stops && running
+    }
+
+    /// Whether the session that started it is signed out.
+    pub fn starter_signed_out(&self) -> bool {
+        !self.tape.lock().sessions.contains(&self.started_by)
     }
 
     /// Whether `session` started or followed it, and so may stop it.
@@ -235,14 +251,17 @@ impl LiveTurn {
         Follower {
             news: self.news.subscribe(),
             turn: self.clone(),
+            session: session.to_string(),
             at: after,
-            told_full: false,
+            told_why: false,
         }
     }
 
-    fn read(&self, at: usize) -> Read {
+    fn read(&self, at: usize, session: &str) -> Read {
         let t = self.tape.lock();
-        if t.full {
+        if !t.sessions.contains(session) {
+            Read::SignedOut
+        } else if t.full {
             Read::Full
         } else if let Some(frame) = t.frames.get(at) {
             Read::Frame(frame.clone())
@@ -271,9 +290,11 @@ impl LiveTurn {
 /// One page reading an answer. Dropping it leaves the answer.
 pub struct Follower {
     turn: Arc<LiveTurn>,
+    session: String,
     news: watch::Receiver<()>,
     at: usize,
-    told_full: bool,
+    /// It was told why it reads no more.
+    told_why: bool,
 }
 
 impl Drop for Follower {
@@ -284,19 +305,26 @@ impl Drop for Follower {
 
 impl Follower {
     /// The next frame as it goes over the wire, waiting for it; `None` once
-    /// the answer is over. Dropping the wait loses no frame.
+    /// the answer is over. A page whose session has ended reads only that it
+    /// was cancelled. Dropping the wait loses no frame.
     pub async fn next(&mut self) -> Option<Bytes> {
         loop {
             self.news.borrow_and_update();
-            match self.turn.read(self.at) {
+            match self.turn.read(self.at, &self.session) {
                 Read::Frame(chunk) => {
                     self.at += 1;
                     return Some(chunk);
                 }
-                Read::Full if self.told_full => return None,
+                Read::Full | Read::SignedOut if self.told_why => return None,
                 Read::Full => {
-                    self.told_full = true;
+                    self.told_why = true;
                     return Some(too_long());
+                }
+                Read::SignedOut => {
+                    self.told_why = true;
+                    return Some(Bytes::from(sse(&Frame::Done {
+                        reason: DoneReason::Cancelled,
+                    })));
                 }
                 Read::Over => return None,
                 // The sender lives in the turn this follower holds.
@@ -323,7 +351,7 @@ mod tests {
     use super::*;
 
     fn turn(goes_on: bool) -> Arc<LiveTurn> {
-        Arc::new(LiveTurn::new(1, "r1", "a", goes_on, Utc::now()))
+        Arc::new(LiveTurn::new(1, "r1", "a", goes_on))
     }
 
     fn token(text: &str) -> Frame {
@@ -405,5 +433,40 @@ mod tests {
         assert!(!t.may_be_stopped_by("b"));
         let _f = t.follow(0, "b");
         assert!(t.may_be_stopped_by("b"));
+    }
+
+    /// D-015 with sign-outs: the answer of a session that ended stops though
+    /// another follows it; one that only followed takes only itself away.
+    #[tokio::test]
+    async fn an_answer_ends_with_the_session_that_started_it() {
+        let ended = |s: &str| [s.to_string()];
+        let t = turn(true);
+        t.push(&token("one"));
+        let (mut starter, mut other) = (t.follow(0, "a"), t.follow(0, "b"));
+        assert!(starter.next().await.is_some() && other.next().await.is_some());
+        // Session b signs out while its page waits for the next frame.
+        let waits = tokio::spawn(async move { other.next().await });
+        tokio::task::yield_now().await;
+        assert!(!t.sessions_ended(&ended("b")), "it goes on");
+        let told = waits.await.unwrap().expect("b reads that it is over");
+        assert!(told.ends_with(b"{\"type\":\"done\",\"reason\":\"cancelled\"}\n\n"));
+        assert!(!t.may_be_stopped_by("b") && !t.starter_signed_out());
+        assert!(!t.cancel_token().is_cancelled());
+        // Session c follows when a, which asked, signs out.
+        let mut third = t.follow(0, "c");
+        assert!(t.sessions_ended(&ended("a")));
+        assert!(t.cancel_token().is_cancelled() && t.starter_signed_out());
+        t.push(&token("two"));
+        let read = read_all(starter).await;
+        assert!(
+            !read.contains("two") && read.contains("cancelled"),
+            "{}",
+            read
+        );
+        assert!(third.next().await.is_some() && third.next().await.is_some());
+        let soon = std::time::Duration::from_secs(1);
+        assert!(t.is_readable(Instant::now(), soon));
+        t.sessions_ended(&ended("c"));
+        assert!(!t.is_readable(Instant::now(), soon), "nobody is left");
     }
 }

@@ -8,9 +8,8 @@
 
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
-use parking_lot::Mutex;
+use held::Sessions;
 use rand::RngCore;
-use std::collections::HashMap;
 
 pub const COOKIE_NAME: &str = "session";
 pub const MAX_SESSIONS: usize = 256;
@@ -94,26 +93,79 @@ pub fn random_token() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
+/// The sessions behind their lock, and who is told when one ends.
+mod held {
+    use super::WebSession;
+    use parking_lot::Mutex;
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    type Map = HashMap<String, WebSession>;
+    type OnEnded = Box<dyn Fn(&[String]) + Send + Sync>;
+
+    /// The only way to write the sessions is [`Sessions::change`], which
+    /// sees every signed-in session that ends, whatever ended it: a new way
+    /// to end one cannot forget to say so.
+    pub(super) struct Sessions {
+        map: Mutex<Map>,
+        /// Moves after a signed-in session ended.
+        pub(super) ended: tokio::sync::watch::Sender<u64>,
+        on_ended: OnceLock<OnEnded>,
+    }
+
+    impl Default for Sessions {
+        fn default() -> Self {
+            Self {
+                map: Mutex::default(),
+                ended: tokio::sync::watch::channel(0).0,
+                on_ended: OnceLock::new(),
+            }
+        }
+    }
+
+    impl Sessions {
+        /// Who ends what a session started; set once, as the app is built.
+        pub(super) fn on_ended(&self, tell: OnEnded) {
+            if self.on_ended.set(tell).is_err() {
+                tracing::error!("The end of a session already has its listener");
+            }
+        }
+
+        pub(super) fn read<R>(&self, f: impl FnOnce(&Map) -> R) -> R {
+            f(&self.map.lock())
+        }
+
+        /// Write the sessions, then tell who listens which signed-in ones
+        /// ended, before the caller goes on and without the lock.
+        pub(super) fn change<R>(&self, f: impl FnOnce(&mut Map) -> R) -> R {
+            let (answer, ended) = {
+                let mut map = self.map.lock();
+                let mut ended: Vec<String> = map
+                    .values()
+                    .filter(|s| s.user.is_some())
+                    .map(|s| s.id.clone())
+                    .collect();
+                let answer = f(&mut map);
+                ended.retain(|id| map.get(id).is_none_or(|s| s.user.is_none()));
+                (answer, ended)
+            };
+            if !ended.is_empty() {
+                if let Some(tell) = self.on_ended.get() {
+                    tell(&ended);
+                }
+                self.ended.send_modify(|g| *g = g.wrapping_add(1));
+            }
+            answer
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct WebSessionStore {
-    map: Mutex<HashMap<String, WebSession>>,
-    /// Bumped after any session ends (sign-out, password change or reset,
-    /// account reset, the daily boundary, id rotation, eviction), so live
-    /// update connections of ended sessions are closed (security review
-    /// S-09).
-    ended: tokio::sync::watch::Sender<u64>,
+    sessions: Sessions,
     /// Why a broker sign-in that came back to Select Broker failed, read
     /// once by the session it belongs to; cleared with the sessions.
     pub(crate) sign_in_failures: super::sign_in_failures::SignInFailures,
-}
-
-impl Default for WebSessionStore {
-    fn default() -> Self {
-        Self {
-            map: Mutex::new(HashMap::new()),
-            ended: tokio::sync::watch::channel(0).0,
-            sign_in_failures: Default::default(),
-        }
-    }
 }
 
 impl WebSessionStore {
@@ -121,13 +173,28 @@ impl WebSessionStore {
         Self::default()
     }
 
-    /// Changes after any session ended.
+    /// Changes after a signed-in session ended (sign-out, password change
+    /// or reset, account reset, the daily boundary, id rotation, eviction),
+    /// so live update connections of ended sessions are closed (security
+    /// review S-09).
     pub fn subscribe_ended(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.ended.subscribe()
+        self.sessions.ended.subscribe()
     }
 
-    fn signal_ended(&self) {
-        self.ended.send_modify(|g| *g = g.wrapping_add(1));
+    /// `tell` hears the ids of the signed-in sessions that end, each time
+    /// and from whatever ends them, before the call that ended them returns.
+    /// It must not use this store.
+    pub fn on_ended(&self, tell: impl Fn(&[String]) + Send + Sync + 'static) {
+        self.sessions.on_ended(Box::new(tell));
+    }
+
+    /// Whether session `id` is signed in, and has been since `boundary`.
+    /// A read: it ends nothing and does not count as use.
+    pub fn is_signed_in(&self, id: &str, boundary: DateTime<Utc>) -> bool {
+        self.sessions.read(|map| {
+            map.get(id)
+                .is_some_and(|s| s.user.is_some() && s.since(boundary))
+        })
     }
 
     fn expired(s: &WebSession, now: DateTime<Utc>) -> bool {
@@ -138,29 +205,6 @@ impl WebSessionStore {
     }
 
     pub fn create(&self, now: DateTime<Utc>) -> WebSession {
-        let mut map = self.map.lock();
-        if map.len() >= MAX_SESSIONS {
-            map.retain(|_, s| !Self::expired(s, now));
-        }
-        let mut evicted_signed_in = false;
-        while map.len() >= MAX_SESSIONS {
-            // Evict the least recently seen, preferring anonymous sessions
-            // that hold no sign-in waiting for its code: a flood of new
-            // sessions (each cookie-less `/auth/csrf-token` makes one) must
-            // not drop the trader's sign-in between the password and the
-            // code. Only the right password makes such a session.
-            let victim = map
-                .values()
-                .min_by_key(|s| (s.user.is_some(), s.pending_totp_user.is_some(), s.last_seen))
-                .map(|s| (s.id.clone(), s.user.is_some()));
-            match victim {
-                Some((v, signed_in)) => {
-                    map.remove(&v);
-                    evicted_signed_in |= signed_in;
-                }
-                None => break,
-            }
-        }
         let s = WebSession {
             id: random_token(),
             csrf_token: random_token(),
@@ -168,43 +212,57 @@ impl WebSessionStore {
             last_seen: Some(now),
             ..Default::default()
         };
-        map.insert(s.id.clone(), s.clone());
-        drop(map);
-        if evicted_signed_in {
-            self.signal_ended();
-        }
+        self.sessions.change(|map| {
+            if map.len() >= MAX_SESSIONS {
+                map.retain(|_, s| !Self::expired(s, now));
+            }
+            while map.len() >= MAX_SESSIONS {
+                // Evict the least recently seen, preferring anonymous sessions
+                // that hold no sign-in waiting for its code: a flood of new
+                // sessions (each cookie-less `/auth/csrf-token` makes one) must
+                // not drop the trader's sign-in between the password and the
+                // code. Only the right password makes such a session.
+                let victim = map
+                    .values()
+                    .min_by_key(|s| (s.user.is_some(), s.pending_totp_user.is_some(), s.last_seen))
+                    .map(|s| s.id.clone());
+                match victim {
+                    Some(v) => map.remove(&v),
+                    None => break,
+                };
+            }
+            map.insert(s.id.clone(), s.clone());
+        });
         s
     }
 
     pub fn get(&self, id: &str, now: DateTime<Utc>) -> Option<WebSession> {
-        let mut map = self.map.lock();
-        let expired = map.get(id).map(|s| Self::expired(s, now))?;
-        if expired {
-            map.remove(id);
-            return None;
-        }
-        let s = map.get_mut(id)?;
-        s.last_seen = Some(now);
-        Some(s.clone())
+        self.sessions.change(|map| {
+            let expired = map.get(id).map(|s| Self::expired(s, now))?;
+            if expired {
+                map.remove(id);
+                return None;
+            }
+            let s = map.get_mut(id)?;
+            s.last_seen = Some(now);
+            Some(s.clone())
+        })
     }
 
     pub fn update<F: FnOnce(&mut WebSession)>(&self, id: &str, f: F) -> bool {
-        match self.map.lock().get_mut(id) {
+        self.sessions.change(|map| match map.get_mut(id) {
             Some(s) => {
                 f(s);
                 true
             }
             None => false,
-        }
+        })
     }
 
     /// Replace the session id (fixation hygiene on sign-in) keeping nothing
     /// from the old session but the CSRF token.
     pub fn rotate(&self, old_id: &str, now: DateTime<Utc>) -> WebSession {
-        let old = self.map.lock().remove(old_id);
-        if old.is_some() {
-            self.signal_ended();
-        }
+        let old = self.sessions.change(|map| map.remove(old_id));
         let csrf = old.map(|s| s.csrf_token);
         let mut s = self.create(now);
         if let Some(c) = csrf {
@@ -215,51 +273,43 @@ impl WebSessionStore {
     }
 
     pub fn remove(&self, id: &str) {
-        let removed = self.map.lock().remove(id).is_some();
-        if removed {
-            self.signal_ended();
-        }
+        self.sessions.change(|map| map.remove(id));
     }
 
     /// Forget every session's waiting two-factor enrollment, when
     /// two-factor sign-in is turned on or off: a secret drawn before that
     /// is never confirmed after it (`services::two_factor_service`).
     pub fn forget_pending_authenticators(&self) {
-        for s in self.map.lock().values_mut() {
-            s.pending_authenticator = None;
-        }
+        self.sessions.change(|map| {
+            for s in map.values_mut() {
+                s.pending_authenticator = None;
+            }
+        });
     }
 
     /// Drop every session (logout means all devices; daily boundary;
     /// password change).
     pub fn clear(&self) {
-        self.map.lock().clear();
+        self.sessions.change(|map| map.clear());
         self.sign_in_failures.clear();
-        self.signal_ended();
     }
 
     /// End the sessions signed in (or, anonymous, created) before
     /// `boundary` (the daily boundary, SES-02); a session from after it
     /// stays. Returns how many ended.
     pub fn end_before(&self, boundary: DateTime<Utc>) -> usize {
-        let n = {
-            let mut map = self.map.lock();
+        self.sessions.change(|map| {
             let before = map.len();
             map.retain(|_, s| s.since(boundary));
             before - map.len()
-        };
-        if n > 0 {
-            self.signal_ended();
-        }
-        n
+        })
     }
 
     /// End the signed-in sessions beyond [`MAX_SIGNED_IN`], those signed
     /// in longest ago first, never `keep` (the sign-in that just
     /// completed). Returns how many ended.
     pub fn cap_signed_in(&self, keep: &str) -> usize {
-        let ended = {
-            let mut map = self.map.lock();
+        self.sessions.change(|map| {
             let mut others: Vec<(Option<DateTime<Utc>>, String)> = map
                 .values()
                 .filter(|s| s.user.is_some() && s.id != keep)
@@ -271,15 +321,11 @@ impl WebSessionStore {
                 map.remove(id);
             }
             over
-        };
-        if ended > 0 {
-            self.signal_ended();
-        }
-        ended
+        })
     }
 
     pub fn len(&self) -> usize {
-        self.map.lock().len()
+        self.sessions.read(|map| map.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -288,28 +334,22 @@ impl WebSessionStore {
 
     /// The signed-in user, if any session has one (single-user app).
     pub fn signed_in_user(&self) -> Option<String> {
-        self.map.lock().values().find_map(|s| s.user.clone())
+        self.sessions
+            .read(|map| map.values().find_map(|s| s.user.clone()))
     }
 
     /// Signed-in sessions (security dashboard), most recently seen first.
     pub fn authenticated_sessions(&self) -> Vec<WebSession> {
         let mut v: Vec<WebSession> = self
-            .map
-            .lock()
-            .values()
-            .filter(|s| s.user.is_some())
-            .cloned()
-            .collect();
+            .sessions
+            .read(|map| map.values().filter(|s| s.user.is_some()).cloned().collect());
         v.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
         v
     }
 
     pub fn authenticated_count(&self) -> usize {
-        self.map
-            .lock()
-            .values()
-            .filter(|s| s.user.is_some())
-            .count()
+        self.sessions
+            .read(|map| map.values().filter(|s| s.user.is_some()).count())
     }
 
     /// Forget every sign-in that has waited for its authenticator code past
@@ -318,18 +358,20 @@ impl WebSessionStore {
     /// in memory). The session poll runs it every 30 seconds. Returns how
     /// many were forgotten.
     pub fn drop_stale_sign_ins(&self, now: DateTime<Utc>) -> usize {
-        let mut n = 0;
-        for s in self.map.lock().values_mut() {
-            let stale = s
-                .pending_totp_started
-                .map(|t| now - t > Duration::seconds(PENDING_TOTP_SECS))
-                .unwrap_or(true);
-            if s.pending_keys.is_some() && stale {
-                s.forget_pending_sign_in();
-                n += 1;
+        self.sessions.change(|map| {
+            let mut n = 0;
+            for s in map.values_mut() {
+                let stale = s
+                    .pending_totp_started
+                    .map(|t| now - t > Duration::seconds(PENDING_TOTP_SECS))
+                    .unwrap_or(true);
+                if s.pending_keys.is_some() && stale {
+                    s.forget_pending_sign_in();
+                    n += 1;
+                }
             }
-        }
-        n
+            n
+        })
     }
 }
 
@@ -370,7 +412,7 @@ mod tests {
         assert!(st.len() <= MAX_SESSIONS);
         assert!(st.get(&signed.id, now).is_some(), "signed-in session kept");
         assert!(
-            st.map.lock().contains_key(&waiting.id),
+            st.sessions.read(|map| map.contains_key(&waiting.id)),
             "the sign-in waiting for its code kept"
         );
     }
@@ -394,7 +436,10 @@ mod tests {
             st.drop_stale_sign_ins(now + Duration::seconds(PENDING_TOTP_SECS + 1)),
             1
         );
-        let s = st.map.lock().get(&waiting.id).cloned().unwrap();
+        let s = st
+            .sessions
+            .read(|map| map.get(&waiting.id).cloned())
+            .unwrap();
         assert!(s.pending_keys.is_none() && s.pending_totp_user.is_none());
         assert!(s.pending_epoch.is_none());
     }
@@ -408,5 +453,68 @@ mod tests {
         assert_ne!(a.id, b.id);
         assert_eq!(a.csrf_token, st.get(&b.id, now).unwrap().csrf_token);
         assert!(st.get(&a.id, now).is_none());
+    }
+
+    /// Every way a signed-in session ends tells who listens, with its id
+    /// and nothing else: what the session started ends with it.
+    #[test]
+    fn whatever_ends_a_signed_in_session_says_so() {
+        type End = fn(&WebSessionStore, &str, DateTime<Utc>);
+        let ends: [(&str, End); 8] = [
+            ("remove", |st, id, _| st.remove(id)),
+            ("clear", |st, _, _| st.clear()),
+            ("rotate", |st, id, now| {
+                st.rotate(id, now);
+            }),
+            ("the daily boundary", |st, _, now| {
+                st.end_before(now + Duration::seconds(1));
+            }),
+            ("a sixth sign-in", |st, _, now| {
+                for _ in 0..MAX_SIGNED_IN {
+                    let s = st.create(now + Duration::seconds(1));
+                    st.update(&s.id, |x| {
+                        x.user = Some("u".into());
+                        x.authenticated_at = Some(now + Duration::seconds(1));
+                    });
+                    st.cap_signed_in(&s.id);
+                }
+            }),
+            ("eviction", |st, _, now| {
+                for _ in 0..MAX_SESSIONS {
+                    let s = st.create(now + Duration::seconds(1));
+                    st.update(&s.id, |x| x.user = Some("u".into()));
+                }
+            }),
+            ("a sign-out in place", |st, id, _| {
+                st.update(id, |x| x.user = None);
+            }),
+            ("a stale session read as signed out", |st, id, now| {
+                st.update(id, |x| x.user = None);
+                st.get(id, now + Duration::seconds(ANON_IDLE + 1));
+            }),
+        ];
+        for (how, end) in ends {
+            let st = WebSessionStore::new();
+            let now = Utc::now();
+            let told = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let heard = told.clone();
+            st.on_ended(move |ids| heard.lock().extend_from_slice(ids));
+            let anonymous = st.create(now + Duration::seconds(2));
+            let s = st.create(now);
+            st.update(&s.id, |x| {
+                x.user = Some("u".into());
+                x.authenticated_at = Some(now);
+            });
+            assert!(st.is_signed_in(&s.id, now), "{}", how);
+            assert!(!st.is_signed_in(&s.id, now + Duration::seconds(1)));
+            let mut signal = st.subscribe_ended();
+            signal.borrow_and_update();
+            st.remove(&anonymous.id);
+            assert!(told.lock().is_empty(), "{}: nobody was signed in", how);
+            end(&st, &s.id, now);
+            assert_eq!(*told.lock(), std::slice::from_ref(&s.id), "{}", how);
+            assert!(signal.has_changed().unwrap(), "{}", how);
+            assert!(!st.is_signed_in(&s.id, now), "{}", how);
+        }
     }
 }

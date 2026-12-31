@@ -5,34 +5,30 @@ fn reg() -> Arc<LiveTurns> {
     Arc::new(LiveTurns::default())
 }
 
-fn at(hhmm: &str) -> DateTime<Utc> {
-    format!("2027-01-01T{}:00Z", hhmm).parse().unwrap()
-}
-
-/// A question asked now, by session `a`.
+/// A question asked by session `a`, which is signed in.
 async fn ask(
     reg: &Arc<LiveTurns>,
     conversation: i64,
     run_id: &str,
     goes_on: bool,
 ) -> Result<Answering, NotBegun> {
-    let asked = reg.asked(at("04:30"));
-    ask_as_of(reg, conversation, run_id, goes_on, asked).await
+    ask_by(reg, conversation, run_id, goes_on, "a", &|| true).await
 }
 
-async fn ask_as_of(
+async fn ask_by(
     reg: &Arc<LiveTurns>,
     conversation: i64,
     run_id: &str,
     goes_on: bool,
-    asked: Asked,
+    session: &str,
+    signed_in: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<Answering, NotBegun> {
     reg.begin(Ask {
         conversation,
         run_id,
-        session: "a",
+        session,
+        signed_in,
         goes_on,
-        asked,
     })
     .await
 }
@@ -122,29 +118,47 @@ async fn every_answer_stops_at_sign_out_and_no_tape_is_left() {
     assert_eq!(reg.tapes(), 0);
 }
 
-/// A question whose checks were still going on when the trader signed out
-/// must not answer behind the sign-out.
+/// A question whose checks were still going on when its session ended must
+/// not answer behind it, nor one that waits for the answer before it.
 #[tokio::test]
-async fn a_question_being_checked_at_a_sign_out_is_refused() {
+async fn a_question_of_a_session_that_ended_is_refused() {
     let reg = reg();
-    let asked = reg.asked(at("04:30"));
-    reg.stop_all();
-    let late = ask_as_of(&reg, 1, "r1", true, asked).await;
+    let late = ask_by(&reg, 1, "r1", true, "a", &|| false).await;
     assert_eq!(late.err(), Some(NotBegun::SignedOut));
-    assert!(ask(&reg, 1, "r2", true).await.is_ok(), "signed in again");
+    assert_eq!(reg.tapes(), 0, "the chat is not held");
+    let first = ask(&reg, 1, "r1", true).await.unwrap();
+    first.turn().stop();
+    let signed_in = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let next = tokio::spawn({
+        let (reg, signed_in) = (reg.clone(), signed_in.clone());
+        async move {
+            let ask = || signed_in.load(std::sync::atomic::Ordering::SeqCst);
+            ask_by(&reg, 1, "r2", true, "b", &ask).await.err()
+        }
+    });
+    tokio::task::yield_now().await;
+    signed_in.store(false, std::sync::atomic::Ordering::SeqCst);
+    drop(first);
+    assert_eq!(next.await.unwrap(), Some(NotBegun::SignedOut));
 }
 
 #[tokio::test]
-async fn the_daily_boundary_ends_yesterdays_answers_only() {
+async fn a_session_that_ends_takes_its_own_answers_and_no_others() {
     let reg = reg();
-    let (before, after) = (reg.asked(at("21:25")), reg.asked(at("21:35")));
-    let old = ask_as_of(&reg, 1, "r1", true, before).await.unwrap();
-    let new = ask_as_of(&reg, 2, "r2", true, after).await.unwrap();
-    assert_eq!(reg.end_before(at("21:30")), 1);
-    assert!(old.turn().cancel_token().is_cancelled());
-    assert!(!new.turn().cancel_token().is_cancelled());
-    let late = ask_as_of(&reg, 3, "r3", true, before).await;
-    assert_eq!(late.err(), Some(NotBegun::SignedOut));
+    let mine = ask(&reg, 1, "r1", true).await.unwrap();
+    let theirs = ask_by(&reg, 2, "r2", true, "b", &|| true).await.unwrap();
+    let ended = ask(&reg, 3, "r3", true).await.unwrap();
+    write(&ended, "x");
+    drop(ended);
+    let mut follows = reg.follow(2, 0, "a").unwrap();
+    reg.sessions_ended(&["a".into()]);
+    assert!(mine.turn().cancel_token().is_cancelled());
+    assert!(!theirs.turn().cancel_token().is_cancelled());
+    let told = follows.next().await.unwrap();
+    assert!(told.ends_with(b"\"cancelled\"}\n\n"), "signed out");
+    assert!(follows.next().await.is_none(), "it reads no more");
+    assert!(!reg.cancel("r2", "a"), "and stops nothing");
+    assert!(!reg.is_readable(3), "nobody signed in has read it");
 }
 
 /// The web's `test_only_the_owner_follows_and_a_finished_turn_is_kept_for_a_moment`

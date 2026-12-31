@@ -22,7 +22,7 @@ use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store;
 use crate::agent::run::output::FrameOut;
-use crate::agent::run::registry::{Answering, Ask, Asked, NotBegun};
+use crate::agent::run::registry::{Answering, Ask, NotBegun};
 use crate::agent::run::tape::Follower;
 use crate::agent::run::{self, PausedState, Resume, RunSpec, Start};
 use crate::agent::stream::{Slot, STREAMS_BUSY_MESSAGE};
@@ -53,6 +53,12 @@ pub struct Streaming {
 /// queue yet.
 pub const STILL_ANSWERING: &str = "A reply is still running in this conversation. Wait for it to finish, or stop it, then send this again.";
 
+/// A request whose session ended while it was being checked, answered as
+/// every route answers a signed-out browser.
+fn signed_out() -> Refusal {
+    Refusal::new(401, "Not authenticated", None)
+}
+
 fn no_slot() -> Refusal {
     Refusal::new(429, STREAMS_BUSY_MESSAGE, Some(json!({"kind": "busy"})))
 }
@@ -64,26 +70,26 @@ pub(crate) async fn hold(
     conversation: i64,
     run_id: &str,
     surface: Surface,
-    asked: Asked,
 ) -> Result<Answering, Refusal> {
     let ask = Ask {
         conversation,
         run_id,
         session: &caller.session,
+        signed_in: &|| crate::session::is_signed_in(app, &caller.session),
         goes_on: surface != Surface::Voice,
-        asked,
     };
     app.agent.runs().begin(ask).await.map_err(|e| match e {
         NotBegun::Busy => Refusal::new(409, STILL_ANSWERING, Some(json!({"kind": "busy"}))),
-        NotBegun::SignedOut => Refusal::new(401, "Not authenticated", None),
+        NotBegun::SignedOut => signed_out(),
     })
 }
 
-/// Hold the run's conversation, then build the run.
+/// Hold the run's conversation, then build the run. Refused when the
+/// session ended while it was built, so its approval is not taken up: the
+/// card stays, for whoever signs in next.
 async fn hold_and_build(
     app: &Arc<AppState>,
     key: Turnkey,
-    asked: Asked,
 ) -> Result<(Answering, RunParts), Refusal> {
     let answering = hold(
         app,
@@ -91,11 +97,13 @@ async fn hold_and_build(
         key.conversation.id,
         &key.run_id,
         key.surface,
-        asked,
     )
     .await?;
-    let parts = build::run_parts(app, key, answering.turn().cancel_token()).await?;
-    Ok((answering, parts))
+    let parts = build::run_parts(app, key, answering.turn().cancel_token()).await;
+    if answering.turn().starter_signed_out() {
+        return Err(signed_out());
+    }
+    Ok((answering, parts?))
 }
 
 /// `POST /agent/api/chat/stream`: one turn of a conversation.
@@ -105,7 +113,6 @@ pub async fn start(
     body: Map<String, Value>,
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
-    let asked = app.agent.runs().asked(asked_at);
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
     let message = request::message_of(&body)?;
@@ -138,7 +145,7 @@ pub async fn start(
         resuming: false,
         asked_at,
     };
-    let (answering, parts) = match hold_and_build(app, key, asked).await {
+    let (answering, parts) = match hold_and_build(app, key).await {
         Ok(held) => held,
         Err(r) => {
             if opened_here {
@@ -274,7 +281,6 @@ pub async fn resume(
     body: Map<String, Value>,
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
-    let asked = app.agent.runs().asked(asked_at);
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
     let run_id = request::text_of(&body, "run_id").trim().to_string();
@@ -334,7 +340,7 @@ pub async fn resume(
     };
     // Before the pause is claimed: a chat that is still answering refuses
     // the approval, and the card can be approved again.
-    let (answering, parts) = hold_and_build(app, key, asked).await?;
+    let (answering, parts) = hold_and_build(app, key).await?;
     let (paused, messages) = build::claim(app, &run_id, &caller.user, conversation_id).await?;
     // Answered here, so a spoken yes can no longer approve it.
     app.agent.voice().windows.forget(&run_id);

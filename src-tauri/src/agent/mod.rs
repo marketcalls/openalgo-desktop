@@ -51,9 +51,9 @@
 //! Nothing a turn needs starts at boot: a run is built when the trader sends
 //! a message, so a platform whose Agent cannot work still starts. [`start`]
 //! closes runs a quit left open and sweeps expired approvals and ended
-//! tapes once a minute; [`AgentModule::stop_all`] ends every turn at
-//! sign-out, lock, reset and quit, [`AgentModule::end_before`] at the daily
-//! boundary.
+//! tapes once a minute, and ends the turns of every browser session that
+//! ends, whatever ends it; [`AgentModule::stop_all`] ends every turn at
+//! sign-out, lock, reset and quit.
 
 pub mod attachments;
 pub mod catalog;
@@ -191,8 +191,9 @@ impl AgentModule {
     }
 
     /// End every turn now (sign-out, lock, account reset, fresh start,
-    /// quit): each ends with `done` (cancelled) and is stored as cancelled,
-    /// and a question still being checked is refused.
+    /// quit): each ends with `done` (cancelled) and is stored as cancelled.
+    /// End the sessions first: a question still being checked is refused by
+    /// its session's end, or by the quit (`session::is_signed_in`).
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
@@ -201,16 +202,6 @@ impl AgentModule {
             tracing::info!("Stopped {} Agent turn(s)", n);
         }
         n
-    }
-
-    /// End the turns asked for before the daily boundary, with the browser
-    /// sessions that asked for them: an answer goes on without its page, so
-    /// nothing else would end it.
-    pub fn end_before(&self, boundary: chrono::DateTime<chrono::Utc>) {
-        let n = self.runs.end_before(boundary);
-        if n > 0 {
-            tracing::info!("Stopped {} Agent turn(s) from before the boundary", n);
-        }
     }
 
     /// Wait until the stopped turns have stored what they had, at most
@@ -289,11 +280,14 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: close runs a quit left `running` (they never finished, so
-/// they are not history), then sweep expired approvals once a minute,
-/// telling the approval hook each one will never resume. The task is owned
-/// by the app and ends with it.
+/// At startup: end a browser session's answers with it from now on, close
+/// runs a quit left `running` (they never finished, so they are not
+/// history), then sweep expired approvals once a minute, telling the
+/// approval hook each one will never resume. The task is owned by the app
+/// and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
+    let runs = app.agent.runs();
+    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
     let me = Arc::downgrade(app);
     app.spawn(async move {
         if let Some(app) = me.upgrade() {

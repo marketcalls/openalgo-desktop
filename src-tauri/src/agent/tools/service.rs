@@ -96,7 +96,14 @@ impl ToolCtx {
         self.send(marked, timeout).await
     }
 
+    /// Every platform call of a tool leaves here. A stopped answer (Stop, a
+    /// deleted chat, the end of the session that asked for it, a quit) sends
+    /// nothing more, however far its tool is: an approved order whose checks
+    /// were still going on is not placed.
     async fn send(&self, req: Result<Request<Body>, Transport>, timeout: Duration) -> ServiceReply {
+        if self.cancel.is_cancelled() {
+            return ServiceReply::NoAnswer(Transport::NotSent);
+        }
         match req {
             Ok(req) => ServiceReply::from_raw(
                 dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await,
@@ -432,6 +439,31 @@ mod tests {
             "{:?}",
             reply
         );
+    }
+
+    /// The last guard of an approved order: a stopped answer (here, one
+    /// whose session ended while its tool checked the order) sends nothing.
+    #[tokio::test]
+    async fn a_stopped_answer_sends_nothing_more() {
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let ctx = crate::agent::tools::testing::ctx(
+            t.ctx.clone(),
+            crate::agent::contract::tool::Surface::Chat,
+            Default::default(),
+        );
+        ctx.cancel.cancel();
+        for reply in [
+            ctx.api_post("placeorder", Map::new(), SERVICE_TIMEOUT)
+                .await,
+            ctx.api_square_off(Map::new(), SERVICE_TIMEOUT).await,
+        ] {
+            assert!(
+                matches!(reply, ServiceReply::NoAnswer(Transport::NotSent)),
+                "{:?}",
+                reply
+            );
+        }
     }
 
     /// The Agent is its own caller: not MCP, not the tunnel's shared

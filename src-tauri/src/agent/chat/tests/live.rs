@@ -12,7 +12,7 @@ fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
     (Reply::Held(first, go_on.clone(), Box::new(rest)), go_on)
 }
 
-fn order() -> Reply {
+pub(super) fn order() -> Reply {
     Reply::Calls(vec![(
         "c9",
         "place_order",
@@ -48,11 +48,11 @@ async fn chat_of(h: &Harness, conv: i64) -> Value {
     v
 }
 
-async fn idle(h: &Harness) {
+pub(super) async fn idle(h: &Harness) {
     within("the answer to end", h.ctx().agent.runs().wait_idle()).await;
 }
 
-fn messages_stored(h: &Harness) -> i64 {
+pub(super) fn messages_stored(h: &Harness) -> i64 {
     let conn = h.ctx().sqlite.conn().unwrap();
     conn.query_row("SELECT COUNT(*) FROM ag_message", [], |r| r.get(0))
         .unwrap()
@@ -282,14 +282,18 @@ async fn deleting_a_chat_stops_its_answer_and_stores_it_nowhere() {
 }
 
 /// What happens to the app while a run is being built.
-struct Meanwhile {
+struct Meanwhile<G, B> {
     model: ResolvedModel,
-    gate: fn(&AppState),
-    building: fn(&AppState),
+    gate: G,
+    building: B,
 }
 
 #[async_trait]
-impl ModelResolver for Meanwhile {
+impl<G, B> ModelResolver for Meanwhile<G, B>
+where
+    G: Fn(&AppState) + Send + Sync,
+    B: Fn(&AppState) + Send + Sync,
+{
     fn is_configured(&self, app: &AppState) -> bool {
         (self.gate)(app);
         true
@@ -304,7 +308,13 @@ impl ModelResolver for Meanwhile {
     }
 }
 
-fn meanwhile(h: &Harness, gate: fn(&AppState), building: fn(&AppState)) {
+/// Run `gate` as a request's first checks do, and `building` once its chat
+/// is held.
+pub(super) fn meanwhile(
+    h: &Harness,
+    gate: impl Fn(&AppState) + Send + Sync + 'static,
+    building: impl Fn(&AppState) + Send + Sync + 'static,
+) {
     let model = fake_model(&h.fake.endpoint(), genai::adapter::AdapterKind::OpenAI);
     h.ctx().agent.set_resolver(Arc::new(Meanwhile {
         model,
@@ -342,32 +352,6 @@ async fn a_chat_deleted_before_its_question_is_stored_asks_nothing() {
     assert!(h.fake.sent().is_empty());
     assert_eq!(messages_stored(&h), 0);
     assert_eq!(h.ctx().agent.slots().open(), 0);
-}
-
-/// A sign-out while the question is being checked: it is refused, or it
-/// ends before it asks the model anything.
-#[tokio::test]
-async fn a_sign_out_during_the_checks_asks_no_model() {
-    let sign_out = |app: &AppState| {
-        app.agent.stop_all();
-    };
-    let h = harness(vec![]).await;
-    meanwhile(&h, sign_out, |_| {});
-    let ask = json!({"message": "hi"});
-    let (s, v) = h
-        .json("POST", "/agent/api/chat/stream", Some(ask.clone()))
-        .await;
-    assert_eq!(
-        (s, v["message"].as_str()),
-        (StatusCode::UNAUTHORIZED, Some("Not authenticated"))
-    );
-    let (_, list) = h.json("GET", "/agent/api/conversations", None).await;
-    assert_eq!(list["data"], json!([]), "no empty chat is left");
-    meanwhile(&h, |_| {}, sign_out);
-    let (_, f, _) = h.chat("/agent/api/chat/stream", ask).await;
-    assert_eq!(types(&f), ["start", "done"]);
-    assert_eq!(f[1]["reason"], "cancelled");
-    assert!(h.fake.sent().is_empty());
 }
 
 /// An answer goes on without its page, so the end of the day must end it.
