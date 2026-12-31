@@ -14,6 +14,7 @@ use super::orders::{get_by_id, insert_order, normalize, NewOrder, Normalized, Or
 use super::positions;
 use super::quotes::{quote_is_old, quote_looks_stale, Quote};
 use super::replies::OrderPlaced;
+use super::stop_triggers;
 use super::types::{Action, OrderStatus, PriceType, Product, SandboxError, SbResult, SymbolKey};
 use chrono::{NaiveDateTime, NaiveTime};
 use rusqlite::Connection;
@@ -102,6 +103,13 @@ struct Pricing {
     trigger_met: bool,
 }
 
+/// Whether an order may fill at this quote now: it is inside its own day
+/// range and not old.
+fn fit_to_fill(core: &Core, q: &Quote) -> bool {
+    let old = quote_is_old(q, std::time::Instant::now(), core.opts.stale_quote_after);
+    !quote_looks_stale(q) && !old
+}
+
 /// Price the margin (MARKET at the quote, else the position's last price;
 /// LIMIT at its price; SL and SL-M at the trigger), and keep a quote when
 /// the order can fill right away.
@@ -160,6 +168,9 @@ async fn price_order(
                 Some(q) => Some(q),
                 None => core.quote_with_retry(&n.symbol, &n.exchange).await,
             };
+            // A price nothing may fill at does not touch a trigger either: the
+            // order waits for the next one.
+            let q = q.filter(|q| fit_to_fill(core, q));
             if let (Some(q), Some(trig)) = (q, n.trigger_price) {
                 let met = match n.action {
                     Action::Buy => q.ltp >= trig,
@@ -322,6 +333,9 @@ async fn record_order(core: &Arc<Core>, p: NewPlacement) -> SbResult<OrderRow> {
                     now,
                 },
             )?;
+            if initial_status == OrderStatus::Open {
+                stop_triggers::record(tx, &row, &now_s)?;
+            }
             outbox.push(order_update(&row, initial_status, ""));
             Ok(Ok(row))
         });

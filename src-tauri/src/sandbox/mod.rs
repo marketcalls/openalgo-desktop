@@ -108,6 +108,7 @@ mod renames;
 pub mod replies;
 pub mod session;
 pub mod squareoff;
+mod stop_triggers;
 pub mod types;
 
 pub use self::core::{EngineCmd, SandboxOptions, SessionWindowFn, TradingDayFn};
@@ -661,6 +662,7 @@ impl Sandbox {
                 ] {
                     tx.execute(sql, rusqlite::params![user])?;
                 }
+                stop_triggers::drop_ended(tx)?;
                 let capital = types::dec_from_db(config::default_of("starting_capital").unwrap_or("10000000"));
                 funds::reset_row(tx, user, capital, &now)?;
                 Ok::<_, SandboxError>(())

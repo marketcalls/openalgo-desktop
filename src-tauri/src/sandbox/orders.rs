@@ -483,6 +483,7 @@ pub(crate) fn cancel_in_tx(
             "Cannot cancel order in {status} status"
         )));
     }
+    stop_triggers::forget(tx, order)?;
     if order.margin_blocked > Decimal::ZERO {
         let cfg = SandboxConfig::load(tx)?;
         let amount = order.margin_blocked;

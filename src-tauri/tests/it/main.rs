@@ -278,6 +278,7 @@ mod sandbox_props;
 mod sandbox_restart;
 mod sandbox_schedule;
 mod sandbox_stop_loss_cancel_modify;
+mod sandbox_triggered_stop_loss;
 mod sandbox_web_scenarios;
 mod scalping;
 mod scalping_page;

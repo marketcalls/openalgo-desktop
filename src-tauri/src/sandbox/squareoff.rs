@@ -355,6 +355,7 @@ pub(crate) fn reset_account(
          WHERE user_id = ?2 AND order_status IN ('open','trigger pending')",
         params![now, user],
     )?;
+    stop_triggers::drop_ended(conn)?;
     conn.execute(
         "UPDATE sandbox_gtt_legs SET leg_status = 'cancelled', claimed_at = NULL
          WHERE leg_status IN ('pending','triggering')

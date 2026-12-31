@@ -32,6 +32,7 @@ pub enum Migration {
 pub const MIGRATIONS: &[(i64, Migration)] = &[
     (1, Migration::Sql(SCHEMA_V1)),
     (2, Migration::Run(add_charge_columns)),
+    (3, Migration::Sql(super::stop_triggers::SCHEMA)),
 ];
 
 /// Schema 2: what every fill was charged (web `upgrade/migrate_sandbox_charges.py`,
@@ -307,7 +308,7 @@ impl SandboxDb {
         for (k, v, d) in super::charges::default_config_rows() {
             conn.execute(seed, rusqlite::params![k, v, d, now])?;
         }
-        Ok(())
+        super::stop_triggers::drop_ended(&conn)
     }
 
     /// Run `f` inside one `BEGIN IMMEDIATE` transaction: committed when `f`
@@ -385,12 +386,19 @@ pub struct OrderRow {
     pub gtt_leg_id: Option<i64>,
     pub order_timestamp: String,
     pub update_timestamp: String,
+    /// An SL order's trigger was touched, so it is a limit order now
+    /// ([`super::stop_triggers`]).
+    pub trigger_touched: bool,
 }
 
 impl OrderRow {
+    /// The columns of a `SELECT ... FROM sandbox_orders`. A touch counts only
+    /// while the order still has the trigger that was touched.
     pub const COLUMNS: &'static str = "id, orderid, user_id, strategy, symbol, exchange, action, quantity, price, \
         trigger_price, price_type, product, order_status, average_price, filled_quantity, \
-        pending_quantity, rejection_reason, margin_blocked, gtt_leg_id, order_timestamp, update_timestamp";
+        pending_quantity, rejection_reason, margin_blocked, gtt_leg_id, order_timestamp, update_timestamp, \
+        EXISTS (SELECT 1 FROM sandbox_stop_triggers AS touch WHERE touch.orderid = sandbox_orders.orderid \
+          AND touch.trigger_price = sandbox_orders.trigger_price) AS trigger_touched";
 
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
         let action: String = r.get("action")?;
@@ -419,7 +427,19 @@ impl OrderRow {
             gtt_leg_id: r.get("gtt_leg_id")?,
             order_timestamp: r.get("order_timestamp")?,
             update_timestamp: r.get("update_timestamp")?,
+            trigger_touched: r.get("trigger_touched")?,
         })
+    }
+
+    /// A resting stop order whose trigger has yet to be touched. `open` alone
+    /// does not say an SL order was: earlier versions left it on some that
+    /// were not.
+    pub fn awaits_trigger(&self) -> bool {
+        match self.order_status {
+            OrderStatus::TriggerPending => true,
+            OrderStatus::Open => self.price_type == PriceType::Sl && !self.trigger_touched,
+            _ => false,
+        }
     }
 
     /// What a fill decision was made against; a change means a modify landed.
@@ -612,9 +632,9 @@ mod tests {
     #[test]
     fn migrations_are_recorded_and_rerun_safely() {
         let db = SandboxDb::open_in_memory().unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
         db.migrate().unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
         let n: i64 = db
             .with_conn(|c| c.query_row("SELECT COUNT(*) FROM sandbox_config", [], |r| r.get(0)))
             .unwrap();
@@ -672,7 +692,7 @@ mod tests {
         let path = dir.path().join("sandbox.db");
         schema_one_database(&path);
         let db = SandboxDb::open(&path).unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
         db.with_conn(|c| -> rusqlite::Result<()> {
             for (table, added) in CHARGE_COLUMNS_BY_TABLE {
                 let have = columns(c, table);
@@ -709,7 +729,7 @@ mod tests {
         drop(db);
         // Opened again: nothing new to apply, nothing changed.
         let db = SandboxDb::open(&path).unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
         let n: i64 = db
             .with_conn(|c| c.query_row("SELECT COUNT(*) FROM sandbox_config", [], |r| r.get(0)))
             .unwrap();
@@ -731,7 +751,7 @@ mod tests {
             )
             .unwrap();
         let db = SandboxDb::open(&path).unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
         let have = db
             .with_conn(|c| Ok::<_, rusqlite::Error>(columns(c, "sandbox_funds")))
             .unwrap();
