@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       - name: Download the bundles of the CI run the gate approved
         # The same checks as the job that attaches them: the gated attempt,
