@@ -106,7 +106,7 @@ import { REASONING_CHOICES } from '@/lib/agent/reasoning'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
-import { movedModelKeyProblem } from './modelKeyServer'
+import { movedModelKeyProblem, sharedKeyElsewhere } from './modelKeyServer'
 
 /** How many columns a detail row has to span. */
 const COLUMN_COUNT = 8
@@ -196,6 +196,10 @@ function keySourceLabel(model: AgentModel): string {
   const source = model.api_key_source ?? ''
   if (source.startsWith('model:')) return 'this model only'
   if (source.startsWith('provider:')) {
+    // Desktop: at an address of the operator's own, the key is one server's.
+    if (NEEDS_BASE_URL.includes(model.provider_kind)) {
+      return `shared by the ${providerLabel(model.provider_kind)} models at this server`
+    }
     return `shared by every ${providerLabel(model.provider_kind)} model`
   }
   return source
@@ -495,7 +499,11 @@ export function RegisteredModelsTable() {
                           </>
                         ) : (
                           <span className="text-xs text-text-2">
-                            {needsKey ? 'No key stored' : 'No key needed'}
+                            {model.api_key_request
+                              ? 'Edit the model to enter its key again'
+                              : needsKey
+                                ? 'No key stored'
+                                : 'No key needed'}
                           </span>
                         )}
                       </div>
@@ -761,6 +769,7 @@ export function RegisteredModelsTable() {
 
       {editing && (
         <EditModelDialog
+          models={models}
           key={editKey}
           model={editing}
           open={editing !== null}
@@ -837,6 +846,8 @@ export function RegisteredModelsTable() {
 
 interface EditModelDialogProps {
   model: AgentModel
+  /** Every registered model: which of them share a key, and at which server. */
+  models: AgentModel[]
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Told after a successful save, so the table can drop a stale test result. */
@@ -855,7 +866,7 @@ interface EditModelDialogProps {
  * configured, because no endpoint in this module ever returns a secret, and it
  * is omitted from the payload entirely when left blank. See the module comment.
  */
-function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialogProps) {
+function EditModelDialog({ model, models, open, onOpenChange, onSaved }: EditModelDialogProps) {
   const queryClient = useQueryClient()
 
   const [displayName, setDisplayName] = useState(model.display_name)
@@ -879,9 +890,19 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
   // subscription panel, so a key field here would take a value that is never
   // read and quietly overwrite the shared LiteLLM key for every other row.
   const onPlan = isSubscriptionModel(model.model_name)
-  const needsKey = !onPlan && TAKES_KEY.includes(model.provider_kind)
+  const needsKey =
+    !onPlan &&
+    (TAKES_KEY.includes(model.provider_kind) || model.has_api_key || Boolean(model.api_key_request))
   const keyRequired = !onPlan && NEEDS_KEY.includes(model.provider_kind)
   const typedKey = apiKey.trim()
+  // Desktop: a shared key is one server's. One that other models use at another
+  // server is not replaced from here, and does not follow a new address.
+  const elsewhere = needsBaseUrl
+    ? sharedKeyElsewhere(models, model.provider_kind, baseUrl, model.id)
+    : null
+  const savedScope: ApiKeyScope = elsewhere ? 'model' : keyScope
+  const leavesSharedKey =
+    needsBaseUrl && sharedKeyElsewhere([model], model.provider_kind, baseUrl) !== null
 
   /**
    * What actually changed, and nothing else.
@@ -906,7 +927,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
     if (toolsUnreliable !== model.tools_unreliable) payload.tools_unreliable = toolsUnreliable
     if (typedKey) {
       payload.api_key = typedKey
-      payload.api_key_scope = keyScope
+      payload.api_key_scope = savedScope
     }
     return payload
   }
@@ -956,7 +977,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
             // The web's edit dialog checked nothing and left it to the 400.
             const problem = needsBaseUrl
               ? (baseUrlProblem(baseUrl) ??
-                movedModelKeyProblem(model, baseUrl, typedKey, keyScope))
+                movedModelKeyProblem(model, baseUrl, typedKey, savedScope))
               : null
             if (problem) {
               setError(problem)
@@ -1018,11 +1039,15 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                 onChange={(event) => setApiKey(event.target.value)}
               />
               <p className="text-xs leading-relaxed text-text-3">
-                {model.has_api_key
-                  ? `Stored key ${model.api_key_fingerprint}, ${keySourceLabel(model)}. Leave this blank and it is kept exactly as it is.`
-                  : keyRequired
-                    ? 'No key is stored for this model yet, so it cannot be tested until one is.'
-                    : 'No key is stored. A server that checks no key needs none.'}
+                {leavesSharedKey
+                  ? "The saved key belongs to the old address and is not sent to the new one. Enter the new server's key, or leave this blank if it needs none."
+                  : model.has_api_key
+                    ? `Stored key ${model.api_key_fingerprint}, ${keySourceLabel(model)}. Leave this blank and it is kept exactly as it is.`
+                    : model.api_key_request
+                      ? model.api_key_request
+                      : keyRequired
+                        ? 'No key is stored for this model yet, so it cannot be tested until one is.'
+                        : 'No key is stored. A server that checks no key needs none.'}
               </p>
             </div>
           )}
@@ -1038,7 +1063,11 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           {needsKey && typedKey !== '' && (
             <div className="space-y-1.5 rounded-md border border-border p-3">
               <Label htmlFor="edit-model-key-scope">Store this key for</Label>
-              <Select value={keyScope} onValueChange={(next) => setKeyScope(next as ApiKeyScope)}>
+              <Select
+                value={savedScope}
+                disabled={elsewhere !== null}
+                onValueChange={(next) => setKeyScope(next as ApiKeyScope)}
+              >
                 <SelectTrigger id="edit-model-key-scope" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -1050,9 +1079,9 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                 </SelectContent>
               </Select>
               <p className="text-xs leading-relaxed text-text-3">
-                One key normally serves every model of a provider, so saving at that scope replaces
-                the credential the other {providerLabel(model.provider_kind)} models use as well.
-                Choose this model only for a second account with the same provider.
+                {elsewhere
+                  ? `${elsewhere.name} uses the shared key at ${elsewhere.server}, so this key is saved for this model only.`
+                  : `One key normally serves every model of a provider, so saving at that scope replaces the credential the other ${providerLabel(model.provider_kind)} models use as well. Choose this model only for a second account with the same provider.`}
               </p>
             </div>
           )}

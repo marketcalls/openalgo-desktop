@@ -334,6 +334,7 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/models/key_server.rs
   # Test: src-tauri/src/agent/models/key_server/tests.rs "a_second_server_is_not_sent_the_first_ones_key"
+  # Test: src/components/agent/config/RegisteredModelsTable.keys.test.tsx "is not offered to a new model at another server"
   @FR-AI-80
   Scenario: A second server of the same kind
     Given an OpenAI-compatible model at "https://one.example/v1" with a key saved for every model

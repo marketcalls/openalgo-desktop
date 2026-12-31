@@ -181,6 +181,11 @@ export interface AgentModel {
   api_key_fingerprint: string | null
   /** Which secret answers for this model: `provider:openai` or `model:7`. */
   api_key_source: string | null
+  /**
+   * Desktop: why this model needs its key again before its next request, or
+   * null. The web has no such field: it sends one shared key to every server.
+   */
+  api_key_request?: string | null
   created_at: string
   updated_at: string
   /** Never present. Declared so nothing can assign a key onto a model row. */

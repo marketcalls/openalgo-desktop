@@ -170,4 +170,6 @@ For the web's maintainer, what to change and where:
   one server belongs to it. When they are at several, the key is kept but sent
   nowhere, and each model that used it says which server needs its key, except one
   on this computer, which goes on without. `GET /agent/api/models` has one field the
-  web has not, `api_key_request`, with that sentence.
+  web has not, `api_key_request`, with that sentence. The add and edit dialogs say whose server
+  the saved key is, and save a key for another one for that model only
+  (`modelKeyServer.ts`).
