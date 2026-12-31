@@ -574,6 +574,35 @@ async fn a_delivery_buy_filled_away_from_its_quote_settles_at_its_cost() {
     }
 }
 
+/// Web test_t1_frees_what_each_buy_reserved_and_pays_what_it_cost
+/// (test_gthread_sandbox_settlement.py), with its figures: one buy filled
+/// above the quote it reserved at and one below it.
+#[tokio::test]
+async fn each_delivery_buy_frees_what_it_reserved_and_pays_what_it_cost() {
+    let env = account();
+    for (symbol, quantity, quoted, filled) in [
+        ("RELIANCE", 17, "51240", "51270"),
+        ("ZEEL", 2515, "357.15", "357.10"),
+    ] {
+        let quote = Quote {
+            ltp: d(quoted),
+            ask: d(filled),
+            ..Quote::default()
+        };
+        env.quote(symbol, "NSE", quote);
+        place(&env, req(symbol, "NSE", "BUY", quantity, "MARKET", "CNC")).await;
+    }
+    assert_eq!(settle_delivery(&env).await, 2);
+
+    assert_eq!(env.used().await, Decimal::ZERO);
+    assert_eq!(env.available().await, d(CAPITAL) - d("1769696.50"));
+    let holdings = env.sb.holdings().await.unwrap().data.holdings;
+    let mut held: Vec<_> = holdings.iter().map(|h| (&*h.symbol, h.quantity)).collect();
+    held.sort_by_key(|(symbol, _)| *symbol);
+    assert_eq!(held, [("RELIANCE", 17.into()), ("ZEEL", 2515.into())]);
+    env.shutdown().await;
+}
+
 /// Web test_a_delivery_buy_whose_margin_is_missing_settles_once_it_is_repaired:
 /// the shares never become a holding while their money stays in the balance.
 #[tokio::test]

@@ -637,7 +637,7 @@ mod tests {
             "NSE",
             Product::Mis,
             Action::Buy,
-            notional(100, dec!(1200), one),
+            notional(100.into(), dec!(1200), one),
         );
         assert_eq!(mis, dec!(24000));
         let cnc = margin_required(
@@ -646,7 +646,7 @@ mod tests {
             "NSE",
             Product::Cnc,
             Action::Buy,
-            notional(100, dec!(1200), one),
+            notional(100.into(), dec!(1200), one),
         );
         assert_eq!(cnc, dec!(120000));
         let fut = margin_required(
@@ -655,7 +655,7 @@ mod tests {
             "NFO",
             Product::Nrml,
             Action::Buy,
-            notional(65, dec!(22500), one),
+            notional(65.into(), dec!(22500), one),
         );
         assert_eq!(fut, dec!(146250));
         let opt = margin_required(
@@ -664,7 +664,7 @@ mod tests {
             "NFO",
             Product::Nrml,
             Action::Sell,
-            notional(65, dec!(156.95), one),
+            notional(65.into(), dec!(156.95), one),
         );
         assert_eq!(opt, dec!(10201.75));
     }
@@ -674,16 +674,32 @@ mod tests {
     #[test]
     fn crypto_margin_uses_the_contract_value() {
         let cfg = SandboxConfig::default();
-        assert_eq!(notional(10, dec!(60000), dec!(0.001)), dec!(600));
+        assert_eq!(notional(10.into(), dec!(60000), dec!(0.001)), dec!(600));
         let m = margin_required(
             &cfg,
             "BTCUSD.P",
             "CRYPTO",
             Product::Nrml,
             Action::Buy,
-            notional(10, dec!(60000), dec!(0.001)),
+            notional(10.into(), dec!(60000), dec!(0.001)),
         );
         assert_eq!(m, dec!(60));
+    }
+
+    /// The figures of the web's test/sandbox/test_margin_contract_value.py:
+    /// the size of the contract, then the leverage, then whole paisa.
+    #[test]
+    fn a_crypto_margin_is_scaled_by_the_contract_and_kept_to_the_paisa() {
+        let cfg = SandboxConfig::default();
+        for (symbol, contracts, price, size, margin) in [
+            ("BTC12JUL2663800PE", 4, dec!(123.4), dec!(0.001), dec!(0.49)),
+            ("ETH12JUL261810PE", 2, dec!(7.7), dec!(0.01), dec!(0.15)),
+            ("BTCUSDFUT", 4, dec!(78000), dec!(0.001), dec!(31.2)),
+        ] {
+            let value = notional(contracts.into(), price, size);
+            let m = margin_required(&cfg, symbol, "CRYPTO", Product::Nrml, Action::Buy, value);
+            assert_eq!(m, margin, "{symbol}");
+        }
     }
 
     // Port of test_fund_manager.py::test_unrealized_pnl

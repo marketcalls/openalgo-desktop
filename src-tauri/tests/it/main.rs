@@ -277,6 +277,7 @@ mod sandbox_fills;
 mod sandbox_fractional_orders;
 mod sandbox_fractional_quantities;
 mod sandbox_gtt;
+mod sandbox_gtt_after_restart;
 mod sandbox_margin_ledger;
 mod sandbox_place_atomic;
 mod sandbox_props;
