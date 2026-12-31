@@ -38,15 +38,30 @@
  * The turn's model is resolved before the first stream byte, so switching the
  * picker mid-conversation applies to the next turn and never disturbs the one
  * in flight.
+ *
+ * **The address names the chat** (`/agent/c/<id>`, web #2604). A reload, Back,
+ * Forward and a link all open the chat it names; a new chat stays at `/agent`
+ * until its first answer gives it an id, and then takes its address without a
+ * second history entry.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SlidersHorizontal } from 'lucide-react'
-import { Fragment, useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  getConversation,
   getSettings,
   getVoiceConfig,
   type ReasoningEffort,
@@ -61,6 +76,7 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { hydrateMessages } from '@/lib/agent/hydrate'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -84,7 +100,18 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
  */
 const AGENT_SURFACES = ['chat', 'voice'] as const
 
+/** A new chat's address: nothing is stored until it is asked something. */
+const NEW_CHAT_PATH = '/agent'
+
+/** A whole number from the address, or null for anything else. */
+function idFrom(value: string | null | undefined): number | null {
+  return value != null && /^\d+$/.test(value) ? Number(value) : null
+}
+
 export default function AgentChat() {
+  const navigate = useNavigate()
+  const routeId = idFrom(useParams().conversationId)
+  const [routeError, setRouteError] = useState<string | null>(null)
   // Remembered in this browser and shared with the /charts panel.
   const [modelId, setModelId] = useModelChoice()
   // Per turn, not persisted: effort belongs to the question being asked.
@@ -365,12 +392,80 @@ export default function AgentChat() {
     handleEdit(lastUserMessage.id, lastUserMessage.content)
   }, [handleEdit, lastUserMessage])
 
-  const handleSelectConversation = useCallback(
+  /** Put a stored chat on screen, as the sidebar or the address opened it. */
+  const showConversation = useCallback(
     (id: number, loaded: AgentMessage[]) => {
+      // Ahead of the commit, so the route effect sees this chat as already open.
+      conversationIdRef.current = id
+      setRouteError(null)
       setConversation(id, loaded)
     },
     [setConversation]
   )
+
+  const handleSelectConversation = useCallback(
+    (id: number, loaded: AgentMessage[]) => {
+      showConversation(id, loaded)
+      navigate(`/agent/c/${id}`)
+    },
+    [navigate, showConversation]
+  )
+
+  /** An empty thread; nothing is stored until it is asked something. */
+  const startChat = useCallback(() => {
+    conversationIdRef.current = null
+    reset()
+  }, [reset])
+
+  const handleNewChat = useCallback(() => {
+    setRouteError(null)
+    startChat()
+    navigate(NEW_CHAT_PATH)
+  }, [navigate, startChat])
+
+  // A token per open, so an address the operator has already left cannot land.
+  const routeToken = useRef(0)
+
+  /**
+   * Follow the address: back, forward, a reload and a link all land here. Only
+   * a change of address runs it, so a new chat taking its id from its first
+   * answer, which changes the chat but not the address, never resets it.
+   */
+  const followRoute = useEffectEvent((id: number | null) => {
+    routeToken.current += 1
+    if (id === null) {
+      if (conversationIdRef.current !== null) startChat()
+      return
+    }
+    if (id === conversationIdRef.current) return
+    const token = routeToken.current
+    void getConversation(id)
+      .then((detail) => {
+        if (routeToken.current !== token) return
+        showConversation(id, hydrateMessages(detail.messages))
+      })
+      .catch((cause) => {
+        if (routeToken.current !== token) return
+        setRouteError(agentErrorMessage(cause, 'Could not open that chat'))
+        // Back to the chat still on screen, so the address names what is shown.
+        const shown = conversationIdRef.current
+        navigate(shown === null ? NEW_CHAT_PATH : `/agent/c/${shown}`, { replace: true })
+      })
+  })
+
+  useEffect(() => {
+    followRoute(routeId)
+  }, [routeId])
+
+  // A new chat's first answer gives it an id; the address takes it without a
+  // second history entry. Going back to the new chat's address leaves the chat
+  // that was open, which the effect above has just done: its id is still in
+  // this render and must not be put back (the web's page does put it back).
+  useEffect(() => {
+    if (conversationId === null || routeId !== null) return
+    if (conversationIdRef.current !== conversationId) return
+    navigate(`/agent/c/${conversationId}`, { replace: true })
+  }, [conversationId, navigate, routeId])
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -381,7 +476,7 @@ export default function AgentChat() {
         activeId={conversationId}
         surface={AGENT_SURFACES}
         busy={running}
-        onNewChat={reset}
+        onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
       />
 
@@ -492,10 +587,12 @@ export default function AgentChat() {
 
         <div className="shrink-0 border-t border-border">
           <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-            {(error || editError) && (
+            {(error || editError || routeError) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">{error || editError}</AlertDescription>
+                <AlertDescription className="text-xs">
+                  {error || editError || routeError}
+                </AlertDescription>
               </Alert>
             )}
             <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />

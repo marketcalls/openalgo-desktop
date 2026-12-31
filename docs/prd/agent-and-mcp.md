@@ -36,6 +36,7 @@ change decide what is sent.
 - **FR-AI-06** An answer ends when the trader stops it, leaves the page or signs out, and after 15 minutes at the latest. (`src-tauri/src/agent/run/mod.rs`)
 - **FR-AI-07** Conversations are kept; changing or deleting a question also removes what followed it, for the model too. (`src-tauri/src/agent/conversations/store.rs`)
 - **FR-AI-08** Each answer shows its tokens and cost; a price that is not known is shown as unknown, never as zero. (`src-tauri/src/agent/run/usage.rs`)
+- **FR-AI-60** Each conversation has its own address, `/agent/c/<number>`: a link, a reload and Back open it. (`src/pages/agent/AgentChat.tsx`)
 - **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
 
 ### Orders by the Agent

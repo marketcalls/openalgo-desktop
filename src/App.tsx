@@ -327,6 +327,7 @@ function App() {
                     app frame itself (AppChrome in fill mode) around a fixed
                     viewport. */}
                 <Route path="/agent" element={<AgentIndex />} />
+                <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
                 <Route path="/agent/config" element={<AgentConfig />} />
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />

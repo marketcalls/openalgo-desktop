@@ -110,6 +110,30 @@ Feature: The Agent and the chart Assistant
     Then the model is told the first question, its answer and the new question
     And nothing of the second question
 
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.address.test.tsx "opens the chat a link or a reload names"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "goes back to the chat before, and to a new chat before that"
+  # Test: src-tauri/src/server/spa.rs "route_matching"
+  @FR-AI-60
+  Scenario Outline: Opening a conversation by its address
+    Given two conversations, and the second one is on screen
+    When the trader <does this>
+    Then <this> is shown, and the address names it
+
+    Examples:
+      | does this                              | this                    |
+      | reloads the page                       | the second conversation |
+      | goes back                              | the first conversation  |
+      | opens a link to the first conversation | the first conversation  |
+
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.address.test.tsx "says so when a linked chat cannot be opened, and leaves the address on what is shown"
+  @FR-AI-60
+  Scenario: A link to a conversation that is gone
+    When the trader opens a link to a conversation that was deleted
+    Then the page says "Conversation not found"
+    And the address goes back to what is on screen
+
   # Source: src-tauri/src/agent/run/usage.rs
   # Test: src/components/agent/UsageBadge.test.tsx "renders a known price as money"
   # Test: src/components/agent/UsageBadge.test.tsx "renders an unpublished price as unknown, never as zero"
