@@ -373,6 +373,36 @@ async fn a_modify_to_a_quantity_that_cannot_be_ordered_changes_nothing() {
     env.shutdown().await;
 }
 
+// ---------------------------------------------------------------------------
+// The order book shows whatever still holds margin
+// ---------------------------------------------------------------------------
+
+/// Web test_an_order_resting_from_an_earlier_day_is_listed_and_cancelled_with_the_rest
+#[tokio::test]
+async fn an_order_resting_from_an_earlier_day_is_listed_and_cancelled_with_the_rest() {
+    let env = account();
+    let resting = order(&env, RELIANCE_CNC, ("BUY", 100, "100"), "110").await;
+    let r = req("RELIANCE", "NSE", "BUY", 10, "SL", "CNC");
+    let stop = place(&env, limit(trigger(r, "120"), "121")).await;
+    trade(&env, ZEEL, ("BUY", 10, "100")).await;
+    let old = "UPDATE sandbox_orders SET order_timestamp = '2026-08-13 14:00:00.000000'";
+    env.sb.db().with_conn(|c| c.execute_batch(old)).unwrap();
+
+    let book = env.sb.orderbook().await.unwrap().data;
+    let listed: Vec<_> = book.orders.iter().map(|o| o.orderid.as_str()).collect();
+    assert_eq!(listed, [stop.as_str(), resting.as_str()]);
+    assert_eq!(book.orders[1].timestamp, "2026-08-13 14:00:00");
+    assert_eq!(book.statistics.total_open_orders, 2);
+    assert_eq!(book.statistics.total_completed_orders, 0);
+
+    let reply = env.sb.cancel_all_orders().await.unwrap();
+    assert_eq!(reply.canceled_orders, [stop, resting]);
+    assert!(reply.failed_cancellations.is_empty());
+    assert_books(&env, "200", "0").await;
+    assert!(env.sb.orderbook().await.unwrap().data.orders.is_empty());
+    env.shutdown().await;
+}
+
 /// Web test_a_reservation_is_a_whole_number_of_paisa and
 /// test_a_reservation_below_one_paisa_can_be_cancelled
 #[tokio::test]

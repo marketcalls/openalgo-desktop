@@ -377,13 +377,13 @@ impl Sandbox {
         .await
     }
 
-    /// `orderbook`: the current session's orders, newest first, with the
-    /// statistics block.
+    /// `orderbook`: the current session's orders and every one that still
+    /// rests, newest first, with the statistics block.
     pub async fn orderbook(&self) -> SbResult<OrderbookReply> {
         blocking(self.core(), |c| {
             let since = ts(c.session_start());
             let rows =
-                c.db.with_conn(|conn| orders::orders_since(conn, c.user(), &since))?;
+                c.db.with_conn(|conn| orders::in_book(conn, c.user(), &since))?;
             Ok(orders::orderbook_reply(&rows))
         })
         .await

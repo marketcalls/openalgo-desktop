@@ -280,10 +280,13 @@ pub fn pending(conn: &Connection, key: Option<&SymbolKey>) -> rusqlite::Result<V
     Ok(out)
 }
 
-/// The user's orders since `since`, newest first.
-pub fn orders_since(conn: &Connection, user: &str, since: &str) -> rusqlite::Result<Vec<OrderRow>> {
+/// The order book: the user's orders since `since`, and every one that still
+/// rests whatever its day, since it holds margin and can fill (web
+/// `get_orderbook`, openalgo#2891). Newest first.
+pub fn in_book(conn: &Connection, user: &str, since: &str) -> rusqlite::Result<Vec<OrderRow>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM sandbox_orders WHERE user_id = ?1 AND order_timestamp >= ?2
+        "SELECT {} FROM sandbox_orders WHERE user_id = ?1
+           AND (order_timestamp >= ?2 OR order_status IN ('open','trigger pending'))
          ORDER BY order_timestamp DESC, id DESC",
         OrderRow::COLUMNS
     ))?;
@@ -446,15 +449,14 @@ pub(crate) async fn cancel(core: &Arc<Core>, orderid: &str) -> SbResult<OrderMes
     .await
 }
 
-/// Cancel every resting order of the current session: `open` and
+/// Cancel every resting order, from an earlier day too: `open` and
 /// `trigger pending`, by the status the sandbox holds, not the one the
 /// order book reports. (The web looked for `"trigger_pending"` and so never
 /// cancelled a resting SL or SL-M order until openalgo 1573abdb0.)
 pub(crate) async fn cancel_all(core: &Arc<Core>) -> SbResult<CancelAllReply> {
     let ids = blocking(core, |c| {
         let since = ts(c.session_start());
-        let rows =
-            c.db.with_conn(|conn| orders_since(conn, c.user(), &since))?;
+        let rows = c.db.with_conn(|conn| in_book(conn, c.user(), &since))?;
         Ok(rows
             .into_iter()
             .filter(|o| o.order_status.is_pending())
