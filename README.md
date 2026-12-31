@@ -1162,6 +1162,7 @@ below. We are grateful to all of them.
 - **[rmcp](https://github.com/modelcontextprotocol/rust-sdk)** - Apache-2.0 - Model Context Protocol server
 - **[whatsapp-rust](https://github.com/marketcalls/whatsapp-rust)** - MIT License - WhatsApp client
 - **[RustCrypto](https://github.com/RustCrypto)** - MIT or Apache-2.0 - Argon2 and AES-GCM
+- **[ring](https://github.com/briansmith/ring)** - Apache-2.0 and ISC - checks the signature on a ChatGPT sign-in
 - **[rust_decimal](https://github.com/paupino/rust-decimal)** - MIT License - exact decimal arithmetic
 
 ### UI Components & Styling

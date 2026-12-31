@@ -29,11 +29,14 @@ change decide what is sent.
 - **FR-AI-02** A model can come from OpenAI, Anthropic, Ollama, any address that speaks the OpenAI protocol, or another provider by its name; one the app cannot reach is refused by name. (`src-tauri/src/agent/providers/mod.rs`)
 - **FR-AI-03** Keys for models, web search and voice are stored encrypted and never shown again; the pages show a fingerprint. (`src-tauri/src/agent/models/secrets.rs`)
 - **FR-AI-04** With a ChatGPT Plus or Pro sign-in the Agent runs on that plan, and shows such a turn as covered by it, without a price. (`src-tauri/src/agent/chatgpt/mod.rs`)
+- **FR-AI-71** The trader signs in with ChatGPT on OpenAI's own page in the browser; OpenAlgo checks that OpenAI signed the answer for this install, keeps the sign-in encrypted, and shows no part of it. (`src-tauri/src/agent/chatgpt/signin.rs`)
+- **FR-AI-72** Disconnecting deletes OpenAlgo's copy and asks OpenAI to withdraw the access; the account is remembered, and another one is refused until the trader removes it. (`src-tauri/src/agent/chatgpt/custody.rs`)
+- **FR-AI-73** The sign-in starts only on the computer OpenAlgo runs on. The server build also takes one made on the trader's own computer, with an import code that works once. (`src-tauri/src/agent/chatgpt/transfer.rs`)
 - **FR-AI-05** Model requests never go to a cloud machine's own data address and never follow a redirect. (`src-tauri/src/agent/providers/egress.rs`)
 
 ### Settings
 
-- **FR-AI-61** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
+- **FR-AI-70** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
 
 ### A turn
 

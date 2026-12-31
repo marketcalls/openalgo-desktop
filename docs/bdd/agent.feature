@@ -60,7 +60,7 @@ Feature: The Agent and the chart Assistant
       | voice      |
 
   # Source: src-tauri/src/agent/chatgpt/mod.rs
-  # Test: src-tauri/src/agent/chatgpt/tests/credential.rs "billing_is_the_resolved_rows_prefix_alone"
+  # Test: src-tauri/src/agent/chatgpt/tests/request.rs "a_plan_turn_is_billed_by_its_rows_prefix_alone"
   # Test: src/components/agent/UsageBadge.test.tsx "says a plan turn is covered, and shows neither a dash nor a zero"
   @FR-AI-04
   Scenario: The Agent on a ChatGPT plan
@@ -68,6 +68,93 @@ Feature: The Agent and the chart Assistant
     When the Agent answers
     Then the answer shows its tokens and says that the plan covers it
     But the same model with an API key shows a cost
+
+  # Source: src-tauri/src/agent/chatgpt/signin.rs
+  # Test: src-tauri/src/agent/chatgpt/tests/signin.rs "a_whole_sign_in_keeps_the_verified_account_and_its_tokens"
+  # Test: src-tauri/src/agent/chatgpt/tests/callback.rs "the_first_valid_callback_ends_the_listener_and_its_page_is_plain"
+  # Test: src/components/agent/config/ChatGptSubscriptionPanel.test.tsx "notices the sign-in on its own and shows the account"
+  @FR-AI-71
+  Scenario: Signing in with ChatGPT
+    When the trader presses Continue with ChatGPT and signs in on OpenAI's page in the browser
+    Then the ChatGPT plan's section shows the account and that plan usage is allowed
+    And OpenAlgo no longer listens for OpenAI's answer
+
+  # Source: src-tauri/src/agent/chatgpt/signin.rs
+  # Test: src-tauri/src/agent/chatgpt/tests/signin.rs "a_no_on_openais_page_stops_without_an_exchange"
+  # Test: src-tauri/src/agent/chatgpt/tests/signin.rs "an_unanswered_sign_in_expires_and_closes_its_port"
+  # Test: src-tauri/src/agent/chatgpt/tests/signin.rs "cancel_closes_the_port_and_is_idempotent"
+  # Test: src-tauri/src/agent/chatgpt/tests/signin.rs "an_account_openai_did_not_sign_for_is_not_kept"
+  # Test: src-tauri/src/agent/chatgpt/tests/callback.rs "what_is_not_this_sign_ins_callback_is_refused_and_the_wait_goes_on"
+  @FR-AI-71
+  Scenario Outline: A sign-in with ChatGPT that does not finish
+    Given the trader has pressed Continue with ChatGPT
+    When <event>
+    Then no plan is signed in
+    And <what>
+
+    Examples:
+      | event                                             | what                                |
+      | the trader says no on OpenAI's page               | the section says the sign-in stopped |
+      | fifteen minutes pass without an answer            | the section says it expired         |
+      | the trader presses Cancel sign-in                 | the section says it was cancelled   |
+      | the account that comes back is not OpenAI's word  | the section asks to start again     |
+      | another program answers in OpenAI's place         | OpenAlgo goes on waiting for OpenAI |
+
+  # Source: src-tauri/src/agent/chatgpt/record.rs
+  # Test: src-tauri/src/agent/chatgpt/tests/record.rs "the_old_sign_in_goes_and_the_trader_is_asked_once_more"
+  # Test: src/components/agent/config/ChatGptSubscriptionPanel.test.tsx "asks a trader whose earlier sign-in was removed to sign in again"
+  @FR-AI-71
+  Scenario: A ChatGPT plan signed in with an earlier version
+    Given the trader connected a ChatGPT plan with a version before 2.0.0
+    When that OpenAlgo is updated
+    Then the ChatGPT plan's section says that the earlier sign-in was removed and asks to sign in again
+    And the plan's models stay in the list
+
+  # Source: src-tauri/src/agent/chatgpt/custody.rs
+  # Test: src-tauri/src/agent/chatgpt/tests/custody.rs "disconnecting_ends_the_refresh_token_at_openai_and_keeps_the_account"
+  # Test: src-tauri/src/agent/chatgpt/tests/custody.rs "the_tokens_go_even_when_openai_does_not_confirm"
+  # Test: src/components/agent/config/ChatGptSubscriptionPanel.test.tsx "says once to remove access in ChatGPT Settings when revocation is %s"
+  @FR-AI-72
+  Scenario Outline: Disconnecting the ChatGPT plan
+    Given a ChatGPT plan is signed in
+    When the trader disconnects it and OpenAI <answer> that the access is withdrawn
+    Then OpenAlgo keeps none of its sign-in
+    And the section <says>
+
+    Examples:
+      | answer           | says                                                       |
+      | confirms         | says that the access was revoked                           |
+      | does not confirm | asks to remove OpenAlgo's access in ChatGPT Settings too    |
+
+  # Source: src-tauri/src/agent/chatgpt/signin.rs
+  # Test: src-tauri/src/agent/chatgpt/tests/signin.rs "another_account_never_replaces_the_saved_one"
+  # Test: src/components/agent/config/ChatGptSubscriptionPanel.test.tsx "offers to remove a saved account once signed out, and removes it"
+  @FR-AI-72
+  Scenario: Another ChatGPT account
+    Given OpenAlgo has saved the ChatGPT account it was signed in to
+    When the trader signs in with a different ChatGPT account
+    Then nothing changes and the section asks to remove the saved account first
+
+  # Source: src-tauri/src/agent/chatgpt/service.rs
+  # Test: src-tauri/src/server/tests/agent_chatgpt_search.rs "a_browser_on_another_computer_cannot_start_the_sign_in"
+  # Test: src-tauri/src/server/tests/agent_chatgpt_search.rs "only_the_server_build_takes_a_sign_in_from_another_computer"
+  # Test: src/components/agent/config/ChatGptSubscriptionPanel.test.tsx "asks a browser on another device to sign in on the computer OpenAlgo runs on"
+  @FR-AI-73 @desktop
+  Scenario: The ChatGPT plan from another device
+    Given the trader opened the app in a browser on another device
+    When the trader opens the ChatGPT plan's section
+    Then it asks to sign in on the computer OpenAlgo runs on
+
+  # Source: src-tauri/src/agent/chatgpt/transfer.rs
+  # Test: src-tauri/src/agent/chatgpt/tests/import.rs "a_verified_upload_is_kept_under_this_installs_own_name"
+  # Test: src-tauri/src/agent/chatgpt/tests/import.rs "a_code_works_once_for_ten_minutes_and_a_wrong_one_spends_nothing"
+  # Test: src-tauri/src/server/tests/agent_chatgpt_search.rs "an_upload_is_let_in_by_its_import_code_alone"
+  @FR-AI-73 @server
+  Scenario: A ChatGPT sign-in made on the trader's own computer
+    Given the trader has an import code from the ChatGPT plan's section
+    When the sign-in tool on the trader's computer sends its sign-in with that code
+    Then OpenAlgo checks it with OpenAI and the plan is signed in
+    And the code does not work a second time
 
   # Source: src-tauri/src/agent/providers/egress.rs
   # Test: src-tauri/src/agent/providers/egress_tests.rs "a_name_resolving_to_the_metadata_service_is_refused_at_connect"
@@ -105,7 +192,7 @@ Feature: The Agent and the chart Assistant
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens Models for an address that names no section"
-  @FR-AI-61
+  @FR-AI-70
   Scenario Outline: Opening a part of the Agent's settings by its address
     When the trader opens or reloads "<address>"
     Then the settings page shows <section>

@@ -106,7 +106,10 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-44 | `src-tauri/src/mcp/http.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
 | FR-AI-45 | `src-tauri/src/mcp/http.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
 | FR-AI-46 | `src-tauri/src/agent/websearch/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
-| FR-AI-61 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-70 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-71 | `src-tauri/src/agent/chatgpt/signin.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-72 | `src-tauri/src/agent/chatgpt/custody.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-73 | `src-tauri/src/agent/chatgpt/transfer.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

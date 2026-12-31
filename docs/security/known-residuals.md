@@ -306,6 +306,34 @@ and two-factor sign-in was required.
 | A lost phone | `sudo openalgo-ctl two-factor off` over SSH, after the account's password; root on the server can already do anything to the instance |
 | Residual | By default, whoever opens the site first creates the account (above). With a setup link, whoever opens the printed link first (before the trader) creates it; the link is the trader's to keep private, as the installer says. The mode is the link's record in the data folder, so `sudo openalgo-ctl setup-link` run on a site that is already live protects it only from then on, and a form a stranger sent a moment before can still win. A session that is signed in while two-factor sign-in is off can turn it on with the password and a key of its own choosing, which then locks the owner out of the browser until `sudo openalgo-ctl two-factor off`; it already had the password, so this adds no access. An unattended install's `--admin-password-file` must be root's alone (checked), and `--admin-password-stdin` is read once; neither is ever an argument or environment variable of any program |
 
+## Signing in with ChatGPT
+
+The sign-in listens on 127.0.0.1 only, on a port the system picks, for one
+answer: `GET /auth/callback` with its own address as `Host` and the state of
+this sign-in (`agent/chatgpt/callback.rs`). It closes after that answer, on a
+cancel, a disconnect, a logout or quit, and after 15 minutes. The account is
+taken only from an ID token OpenAI signed for this install's client id and this
+sign-in's nonce (`agent/chatgpt/identity.rs`).
+
+| Threat | What holds |
+| --- | --- |
+| Another program on this computer takes the port or answers first | It has no state, so the wait goes on. One that read OpenAI's answer would hold a code without the PKCE verifier, which never leaves the process |
+| Another website sends the browser to the callback | No state; refused, and the page it gets is fixed text without links or scripts |
+| Someone else's sign-in slipped in for the trader's | The state belongs to this start, and the page's address goes only to the browser that started it, never into a log or the status |
+| The refresh token | Sealed in `ag_secret`, in memory only while a renewal or a turn uses it, never in an answer or a log; a failure is logged by its kind, since an error's text can quote the body |
+| The public upload of the server build (`POST /agent/api/chatgpt/import`) | Exists in the server build only. Its credential is a one-time import code of 100 random bits, valid ten minutes, made by the signed-in trader and kept as a digest. A wrong code spends its caller's failure budget and none of the trader's; a body over 64 KiB or without a length is not read. What arrives is checked with OpenAI's keys and then with OpenAI itself before it is kept, and another account never replaces the saved one |
+
+Residual: whoever has the import code within its ten minutes can sign this
+server in to a ChatGPT plan of their own, if no account is saved yet. The
+trader would see that account's email in the section; the Agent's turns would
+then run on, and be visible to OpenAI under, that plan. A sign-in uploaded this
+way cannot be revoked from the server (OpenAI offers no way for it yet, as the
+web found), so the section asks the trader to remove the access in ChatGPT
+Settings. A sign-in made the old way, before 2.0.0, is deleted here and not
+revoked at OpenAI, because that would mean using another program's client id
+once more: it ends when it runs out, or when the trader removes it in ChatGPT
+Settings.
+
 ## The Agent's external data (MCP) arguments
 
 Every argument the Agent sends to an external MCP server is built only
