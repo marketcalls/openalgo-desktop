@@ -360,7 +360,9 @@ holds whoever runs it (`agent/mcp/`, tested in `agent::mcp::tests`):
 
 - It gets the headers saved for it and the bounded arguments above, never an
   OpenAlgo key or a broker credential. A header value is encrypted, never
-  shown again, and hidden in whatever the service sends back.
+  shown again, hidden in whatever the service sends back, and never sent to
+  another server than the one it was entered for: an edit that moves the
+  connector asks for it again.
 - It is reached over https, or http on this computer, never at a cloud
   machine's own data address and never at OpenAlgo's own `/mcp`, whose order
   tools would bypass the Agent's approval. No redirect is followed, and a name

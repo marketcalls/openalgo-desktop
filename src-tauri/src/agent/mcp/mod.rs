@@ -306,7 +306,7 @@ pub fn credentials_for(app: &AppState, spec: &McpServerSpec) -> Result<Credentia
     if spec.header_names.is_empty() {
         return Ok(Credentials::default());
     }
-    match store::credentials(app, &spec.key, &spec.header_names, spec.revision) {
+    match store::credentials(app, spec) {
         Keys::Ready(credentials) => Ok(credentials),
         Keys::Changed => Err(errors::changed(spec)),
         Keys::Unreadable => Err(errors::key_unreadable(spec)),

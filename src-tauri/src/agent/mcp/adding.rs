@@ -18,7 +18,7 @@ use super::headers::{self, Credentials, Given, Header};
 use super::manage;
 use super::registry::{custom_spec, Connector, McpServerSpec, Source};
 use super::server_info::plain;
-use super::store::{self, AuthMethod, Draft, Edit, Proven, Row};
+use super::store::{self, AuthMethod, Draft, Edit, Proven, Row, Version};
 use super::{credentials_for, modules};
 use crate::agent::reply::Refusal;
 use crate::security::Secret;
@@ -72,6 +72,7 @@ async fn checked_url(app: &AppState, raw: Option<&Value>) -> Refused<Url> {
 /// The fields of the form, checked, for a connector at `url`.
 fn fields(body: &Map<String, Value>, url: Url, saved_headers: &[String]) -> Refused<Edit> {
     Ok(Edit {
+        version: Version::default(),
         title: line(body, "title", "title", MAX_TITLE_CHARS)?,
         url: url.into(),
         description: line(body, "description", "description", MAX_DESCRIPTION_CHARS)?,
@@ -91,7 +92,10 @@ pub async fn update(
     body: &Map<String, Value>,
 ) -> Refused<()> {
     let url = checked_url(app, body.get("url")).await?;
-    let edit = fields(body, url, &connector.spec.header_names)?;
+    let edit = Edit {
+        version: connector.spec.version,
+        ..fields(body, url, &connector.spec.header_names)?
+    };
     if edit.title.is_empty() {
         return refuse(400, "Enter a title.");
     }
@@ -165,6 +169,7 @@ fn free_key(title: &str, taken: &[String]) -> String {
 /// A connector that is not saved, as its client needs it.
 fn unsaved(key: &str, title: &str, url: &str, header_names: Vec<String>) -> Arc<McpServerSpec> {
     Arc::new(custom_spec(&Row {
+        id: 0,
         key: key.into(),
         source: Source::Custom,
         title: title.into(),
@@ -313,6 +318,7 @@ pub async fn change_auth(
     let spec = unsaved(&row.key, &row.title, &row.url, names);
     let tested = passed(&spec, trial(app, &spec, &sent).await)?;
     let edit = Edit {
+        version: row.version(),
         title: row.title,
         url: row.url,
         description: row.description,
@@ -320,7 +326,6 @@ pub async fn change_auth(
         headers,
         auth_method: Some(method),
         proven: Some(Proven {
-            revision: row.config_rev,
             tested,
             enabled: row.enabled,
         }),

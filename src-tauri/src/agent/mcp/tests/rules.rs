@@ -133,6 +133,7 @@ fn only_a_plain_name_is_a_tool_name() {
 
 fn row(url: &str) -> Row {
     Row {
+        id: 1,
         key: "acme".into(),
         source: Source::Custom,
         title: "Acme".into(),
@@ -382,6 +383,23 @@ fn openalgos_own_mcp_server_is_refused() {
     ] {
         assert!(checked(Some(url), &own()).is_ok(), "{}", url);
     }
+}
+
+#[test]
+fn one_server_is_one_scheme_host_and_port() {
+    let one = "https://mcp.acme.example/mcp";
+    for (other, same) in [
+        ("https://mcp.acme.example/v2/mcp?region=eu", true),
+        ("https://MCP.acme.example:443/mcp", true),
+        ("https://mcp.acme.example:8443/mcp", false),
+        ("http://mcp.acme.example/mcp", false),
+        ("https://acme.example/mcp", false),
+        ("https://mcp.acme.example.evil.example/mcp", false),
+        ("not an address", false),
+    ] {
+        assert_eq!(address::same_server(one, other), same, "{}", other);
+    }
+    assert!(!address::same_server("unreadable", "unreadable"));
 }
 
 /// A lookup that answers one address.

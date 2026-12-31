@@ -93,9 +93,10 @@ fn answer_key(server: &McpServerSpec, tool: &str, args: &Map<String, Value>) -> 
     let canonical = serde_json::to_string(args).unwrap_or_default();
     let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
     format!(
-        "{}@{}:{}:{}",
+        "{}@{}.{}:{}:{}",
         server.key,
-        server.revision,
+        server.version.row,
+        server.version.revision,
         tool,
         &digest[..24]
     )

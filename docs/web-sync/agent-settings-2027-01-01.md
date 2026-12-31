@@ -103,6 +103,14 @@ Different from the web:
   never offered on either.
 - **A connector is saved only after it answered.** The web's older route also
   saves one untested and switched off.
+- **A saved header value stays with the server it was given for.** An edit to
+  another scheme, host or port that keeps one is refused and asks for the value
+  again; a new path on the same server keeps it. The web moves the saved value to
+  the new address and sends it there with the next test
+  (`mcp/store.py`, `update_custom`).
+- **A connector is its row, not only its key.** The web starts every row at
+  revision 0, so one deleted and added again under the same key could take a test
+  or a call still running for the old one as its own. Here both have to match.
 - **What is sent is bounded**: arguments are built from the trader's own words and
   what the tool's schema lists (`agent/mcp/taint.rs`), as before.
 - **A name is checked again as each connection is made**, not only when it is

@@ -152,6 +152,15 @@ pub fn checked(raw: Option<&str>, own: &OwnServer) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Whether two addresses are of one server: the same scheme, host and port.
+/// One that cannot be read is of no other's.
+pub fn same_server(one: &str, other: &str) -> bool {
+    match (Url::parse(one), Url::parse(other)) {
+        (Ok(one), Ok(other)) => one.origin() == other.origin(),
+        _ => false,
+    }
+}
+
 /// The address a host written as a number means.
 fn number_of(url: &Url) -> Option<IpAddr> {
     match url.host()? {

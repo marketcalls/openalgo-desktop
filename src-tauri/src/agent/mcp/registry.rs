@@ -20,7 +20,7 @@
 //! a connector sends, and no per-tool argument rules: the server's own
 //! `inputSchema` is the contract, read live and cached.
 
-use super::store::Row;
+use super::store::{Row, Version};
 use super::{modules, tool_names};
 use crate::agent::contract::tool::{Surface, Surfaces};
 use serde_json::{Map, Value};
@@ -109,9 +109,10 @@ pub struct McpServerSpec {
     /// The headers sent with every request; their values are read for each
     /// operation (`store::credentials`).
     pub header_names: Vec<String>,
-    /// The row's `config_rev`: a changed address or header value makes a new
-    /// client, and an operation begun before the change is refused.
-    pub revision: i64,
+    /// What was saved when this was read: a changed address or header value,
+    /// or another connector under the same key, makes a new client, and an
+    /// operation begun before is refused.
+    pub version: Version,
     pub surfaces: Surfaces,
 }
 
@@ -140,7 +141,7 @@ impl McpServerSpec {
             reviewed_read_tools: Vec::new(),
             added: false,
             header_names: Vec::new(),
-            revision: 0,
+            version: Version::default(),
             surfaces: Surfaces::ALL,
         }
     }
@@ -312,7 +313,7 @@ pub fn join(rows: Option<Vec<Row>>) -> Vec<Connector> {
         .map(|(module, server)| {
             let row = own.iter().find(|row| row.key == server.key).cloned();
             let mut spec = server.spec(module);
-            spec.revision = row.as_ref().map_or(0, |r| r.config_rev);
+            spec.version = row.as_ref().map_or_else(Version::default, Row::version);
             Connector {
                 spec: Arc::new(spec),
                 source: Source::Builtin,
@@ -348,7 +349,7 @@ pub fn custom_spec(row: &Row) -> McpServerSpec {
         deny_tools: modules::hidden_at(&host),
         added: true,
         header_names: row.header_names.clone(),
-        revision: row.config_rev,
+        version: row.version(),
         ..McpServerSpec::new(
             &row.key,
             &row.title,

@@ -337,10 +337,7 @@ async fn test_one(app: &Arc<AppState>, connector: &Connector) -> Refused<Value> 
     });
     // Nothing is saved for a connector changed or deleted meanwhile: the
     // test was of what is no longer there.
-    off_runtime(app, move |app| {
-        store::record_test(app, &spec.key, spec.revision, &outcome)
-    })
-    .await?;
+    off_runtime(app, move |app| store::record_test(app, &spec, &outcome)).await?;
     Ok(result)
 }
 

@@ -18,6 +18,7 @@ use crate::agent::reply::Refusal;
 use crate::agent::tools::testing::ctx;
 use crate::state::testing::{build, TestCtx};
 use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -428,7 +429,7 @@ async fn a_new_address_forgets_what_the_old_server_said() {
     let (kind, image) = manage::icon(&d.t.ctx, "acme").unwrap();
     assert_eq!((kind, image.starts_with(b"\x89PNG")), ("image/png", true));
 
-    let edit = json!({"title": "Acme", "url": OTHER_URL, "headers": {HEADER: true}});
+    let edit = json!({"title": "Acme", "url": OTHER_URL, "headers": {HEADER: other_key()}});
     d.edit("acme", edit).await.unwrap();
     let shown = d.shown("acme");
     assert_eq!(shown["server_info"]["has_icon"], false);
@@ -560,6 +561,97 @@ async fn new_headers_are_saved_only_once_the_server_took_them() {
     assert_eq!(d.change_auth("acme", none).await.unwrap_err().status, 400);
 }
 
+/// A key was given for one server: an edit that keeps it stays there.
+#[tokio::test]
+async fn a_saved_key_never_moves_to_another_server() {
+    let d = desk();
+    let mut form = acme();
+    form["headers"]["X-Team"] = json!("research-team-01");
+    d.add(form).await.unwrap();
+    let before = store::read(&d.t.ctx);
+    let sent = d.server.seen.lock().len();
+    for url in [
+        OTHER_URL,
+        "https://192.0.2.10:8443/mcp",
+        "http://127.0.0.1:8123/mcp",
+    ] {
+        for headers in [
+            json!({HEADER: true}),
+            json!({HEADER: true, "X-Team": "research-team-02"}),
+        ] {
+            let edit = json!({"title": "Acme", "url": url, "headers": headers});
+            let refused = d.edit("acme", edit).await.unwrap_err();
+            assert_eq!(refused.status, 400, "{}", url);
+            assert!(refused.message().contains("on a different server"));
+            assert!(refused.message().contains(HEADER));
+        }
+    }
+    assert_eq!(
+        store::read(&d.t.ctx),
+        before,
+        "nothing of the edit is saved"
+    );
+    assert_eq!(d.server.seen.lock().len(), sent, "nothing is sent");
+    d.test("acme").await;
+    assert!(d.server.seen.lock().iter().all(|s| s.url == URL));
+
+    // With the values entered again it moves.
+    let edit = json!({"title": "Acme", "url": OTHER_URL, "headers": {HEADER: other_key()}});
+    d.edit("acme", edit).await.unwrap();
+    d.test("acme").await;
+    let seen = d.server.seen.lock();
+    let there: Vec<_> = seen.iter().filter(|s| s.url == OTHER_URL).collect();
+    assert!(!there.is_empty());
+    assert!(there
+        .iter()
+        .all(|s| s.headers.get(HEADER) == Some(&other_key())));
+}
+
+#[tokio::test]
+async fn a_new_path_on_the_same_server_keeps_the_key() {
+    let d = desk();
+    d.with_acme().await;
+    let moved = "https://192.0.2.10/v2/mcp";
+    let edit = json!({"title": "Acme", "url": moved, "headers": {HEADER: true}});
+    d.edit("acme", edit).await.unwrap();
+    assert_eq!(d.test("acme").await["ok"], true);
+    let last = d.server.seen.lock().last().cloned().unwrap();
+    assert_eq!(
+        (last.url.as_str(), last.headers.get(HEADER)),
+        (moved, Some(&key()))
+    );
+}
+
+/// Two edits at once: the one checked against what the other replaced is
+/// refused, whichever address it names.
+#[tokio::test]
+async fn an_edit_checked_against_an_older_connector_is_refused() {
+    let d = desk();
+    d.with_acme().await;
+    let older = d.connector("acme");
+    let first = json!({"title": "Acme", "url": OTHER_URL, "headers": {HEADER: other_key()}});
+    d.edit("acme", first).await.unwrap();
+    for url in [URL, OTHER_URL] {
+        let late = object(json!({"title": "Acme", "url": url, "headers": {HEADER: true}}));
+        let refused = adding::update(&d.t.ctx, &older, &late).await.unwrap_err();
+        assert_eq!(refused.status, 409);
+    }
+    assert_eq!(d.shown("acme")["url"], OTHER_URL);
+    assert_eq!(d.value_of("acme", HEADER), Some(other_key()));
+}
+
+/// Changing the headers never changes the address, so what they are tested
+/// with goes only where the saved values already went.
+#[tokio::test]
+async fn changing_the_headers_sends_nothing_to_another_address() {
+    let d = desk();
+    d.with_acme().await;
+    let form = json!({"auth_method": "header", "url": OTHER_URL, "headers": {HEADER: true}});
+    d.change_auth("acme", form).await.unwrap();
+    assert_eq!(d.shown("acme")["url"], URL);
+    assert!(d.server.seen.lock().iter().all(|s| s.url == URL));
+}
+
 // ------------------------------------------------------- test, then enable
 
 #[tokio::test]
@@ -611,14 +703,14 @@ async fn a_failed_test_says_why_and_keeps_it_off() {
 async fn a_test_that_finished_after_an_edit_is_not_recorded() {
     let d = desk();
     d.with_acme().await;
-    let before = d.connector("acme").spec.revision;
-    let edit = json!({"title": "Acme", "url": OTHER_URL, "headers": {HEADER: true}});
+    let before = d.connector("acme").spec;
+    let edit = json!({"title": "Acme", "url": URL, "headers": {HEADER: true}});
     d.edit("acme", edit).await.unwrap();
     let passed = Tested {
         ok: true,
         ..Tested::default()
     };
-    let recorded = store::record_test(&d.t.ctx, "acme", before, &passed);
+    let recorded = store::record_test(&d.t.ctx, &before, &passed);
     assert!(!recorded.unwrap());
     assert_eq!(d.switch("acme", true).unwrap_err().status, 409);
 }
@@ -645,7 +737,7 @@ async fn every_connector_that_is_on_is_tested_when_none_is_named() {
 /// it, and says so.
 #[tokio::test]
 async fn a_turn_stops_using_a_connector_that_changed() {
-    for change in ["edit", "switch off", "delete"] {
+    for change in ["edit", "switch off", "delete", "delete and add again"] {
         let d = desk();
         d.with_acme().await;
         let caps = Capabilities {
@@ -662,7 +754,11 @@ async fn a_turn_stops_using_a_connector_that_changed() {
                 d.edit("acme", edit).await.unwrap();
             }
             "switch off" => drop(d.switch("acme", false).unwrap()),
-            _ => drop(manage::delete(&d.t.ctx, "acme").unwrap()),
+            "delete" => drop(manage::delete(&d.t.ctx, "acme").unwrap()),
+            _ => {
+                manage::delete(&d.t.ctx, "acme").unwrap();
+                d.with_acme().await;
+            }
         }
         let sent = d.server.seen.lock().len();
         for tool in &tools {
@@ -695,6 +791,56 @@ async fn a_key_for_a_new_address_never_goes_to_the_old_one() {
     assert!(seen
         .iter()
         .all(|s| s.headers.get(HEADER) != Some(&other_key())));
+}
+
+/// A key may be taken again after a delete, and its first revision is 0
+/// again: a test still running for the deleted connector gets none of the
+/// new one's values and says nothing about it.
+#[tokio::test]
+async fn a_name_taken_again_is_another_connector() {
+    let d = desk();
+    d.with_acme().await;
+    let old = d.connector("acme").spec;
+    let app = Arc::downgrade(&d.t.ctx);
+    let replaced = AtomicBool::new(false);
+    d.server.on(
+        "tools/list",
+        respond(move |server, seen| {
+            if !replaced.swap(true, Ordering::SeqCst) {
+                let app = app.upgrade().unwrap();
+                manage::delete(&app, "acme").unwrap();
+                let draft = Draft {
+                    key: "acme".into(),
+                    title: "Another".into(),
+                    url: OTHER_URL.into(),
+                    description: String::new(),
+                    use_for: String::new(),
+                    headers: vec![(HEADER.into(), other_key().into())],
+                    auth_method: AuthMethod::Header,
+                };
+                let tested = Tested {
+                    message: "Not reached yet.".into(),
+                    ..Tested::default()
+                };
+                store::create(&app, &draft, &tested).unwrap();
+            }
+            server.default_reply(seen)
+        }),
+    );
+    assert_eq!(d.test("acme").await["ok"], true, "the old one answered");
+
+    let new = d.connector("acme");
+    assert_eq!(new.spec.title, "Another");
+    assert_eq!(new.spec.version.revision, old.version.revision);
+    let row = new.row.unwrap();
+    assert_eq!(row.last_test_message.as_deref(), Some("Not reached yet."));
+    assert_eq!((row.last_test_ok, row.tools), (Some(false), Vec::new()));
+
+    let refused = credentials_for(&d.t.ctx, &old).err().unwrap();
+    assert_eq!(refused.kind, Kind::Changed);
+    let seen = d.server.seen.lock();
+    assert!(seen.iter().all(|s| s.url == URL));
+    assert!(seen.iter().all(|s| s.headers.get(HEADER) == Some(&key())));
 }
 
 /// A saved value that does not open sends nothing, rather than a request
