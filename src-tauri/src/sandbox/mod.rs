@@ -679,7 +679,7 @@ impl Sandbox {
         r?;
         Ok(SettingsMessage {
             status: SUCCESS,
-            message: "Configuration and data reset to defaults successfully. All orders, trades, positions, holdings, and P&L history have been cleared.".to_string(),
+            message: "Configuration and data reset to defaults successfully. All orders, GTT orders, trades, positions, holdings, and P&L history have been cleared.".to_string(),
         })
     }
 

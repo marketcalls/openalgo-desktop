@@ -523,6 +523,11 @@ pub fn reconcile(
         expected,
         discrepancy
     );
+    if discrepancy < Decimal::ZERO {
+        // Margin released while an order still held it: name the orders, as
+        // the available balance falls by it.
+        log_resting_reservations(conn, user_id)?;
+    }
     if auto_fix {
         let mut n = funds.clone();
         n.used_margin = expected;
@@ -532,6 +537,45 @@ pub fn reconcile(
         }
     }
     Ok(discrepancy)
+}
+
+/// Put every account's used margin right before anything settles: a
+/// settlement releases what its position holds, and must not do it from a
+/// used margin that is already short (web `reconcile_all_users_margin`). The
+/// row keeps its time, since a repair is not a trade. Returns how many
+/// accounts were corrected.
+pub fn reconcile_all(conn: &Connection) -> rusqlite::Result<usize> {
+    let users: Vec<(String, String)> = conn
+        .prepare_cached("SELECT user_id, updated_at FROM sandbox_funds ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut corrected = 0;
+    for (user, updated_at) in users {
+        if reconcile(conn, &user, true, &updated_at)? != Decimal::ZERO {
+            corrected += 1;
+        }
+    }
+    Ok(corrected)
+}
+
+/// Each resting order that holds margin, with its id and amount.
+fn log_resting_reservations(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT orderid, symbol, margin_blocked FROM sandbox_orders WHERE user_id = ?1
+           AND order_status IN ('open','trigger pending') AND margin_blocked != '0' ORDER BY id",
+    )?;
+    let rows = stmt.query_map(params![user_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (orderid, symbol, margin) = row?;
+        tracing::warn!("Resting sandbox order {orderid} {symbol} holds {margin} of margin");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -8,13 +8,15 @@
 //!    before anything below writes to the funds row (the web ran this after
 //!    the MIS and T+1 steps, whose own funds writes made the row look fresh
 //!    and skipped the reset);
-//! 2. MIS positions untouched since the last session boundary are settled at
+//! 2. used margin is put right against what orders, GTTs and positions hold,
+//!    before anything settles out of it;
+//! 3. MIS positions untouched since the last session boundary are settled at
 //!    their last price, the P&L booked to all-time realized only;
-//! 3. expired F&O positions are settled;
-//! 4. T+1 settlement of CNC positions created before today;
-//! 5. yesterday's P&L snapshot is backfilled when it is missing (trading
+//! 4. expired F&O positions are settled;
+//! 5. T+1 settlement of CNC positions created before today;
+//! 6. yesterday's P&L snapshot is backfilled when it is missing (trading
 //!    days, and any day the book held or traded crypto);
-//! 6. GTT legs stranded mid-fire are reclaimed, expired GTTs released, and
+//! 7. GTT legs stranded mid-fire are reclaimed, expired GTTs released, and
 //!    every active leg evaluated against one batch of quotes.
 
 use super::clock::ts;
@@ -40,6 +42,8 @@ pub struct CatchUpReport {
     pub expired_settled: usize,
     pub t1_settled: usize,
     pub pnl_rows_reset: usize,
+    /// Accounts whose used margin did not match what they hold.
+    pub margins_corrected: usize,
     pub snapshot_backfilled: bool,
     pub gtt_reclaimed: usize,
     pub gtt_expired: usize,
@@ -232,37 +236,43 @@ pub(crate) async fn run(core: &Arc<Core>) -> SbResult<Option<CatchUpReport>> {
         tracing::info!("Sandbox catch-up already running; skipping this trigger");
         return Ok(None);
     };
-    let mut report = CatchUpReport::default();
-
-    let (mis, expired, t1, reset, snap) = blocking(core, |c| {
+    let settled = blocking(core, |c| {
         let mut outbox = Outbox::new();
         let r = c.db.with_tx(|tx| {
             let cfg = SandboxConfig::load(tx)?;
-            let reset = reset_stale_daily_pnl(tx, c)?;
-            let mis = settle_stale_mis(tx, c, &cfg)?;
-            let expired = expiry::cleanup_expired_contracts(tx, c, &cfg, c.now())?;
-            let t1 = if holdings::pending_t1(tx, c.now())? > 0 {
+            let pnl_rows_reset = reset_stale_daily_pnl(tx, c)?;
+            let margins_corrected = funds::reconcile_all(tx)?;
+            let stale_mis_settled = settle_stale_mis(tx, c, &cfg)?;
+            let expired_settled = expiry::cleanup_expired_contracts(tx, c, &cfg, c.now())?;
+            let t1_settled = if holdings::pending_t1(tx, c.now())? > 0 {
                 holdings::process_t1_in_tx(tx, c, c.now(), &mut outbox)?
             } else {
                 0
             };
-            let snap = backfill_snapshot(tx, c)?;
-            Ok::<_, SandboxError>((mis, expired, t1, reset, snap))
+            let snapshot_backfilled = backfill_snapshot(tx, c)?;
+            Ok::<_, SandboxError>(CatchUpReport {
+                stale_mis_settled,
+                expired_settled,
+                t1_settled,
+                pnl_rows_reset,
+                margins_corrected,
+                snapshot_backfilled,
+                ..CatchUpReport::default()
+            })
         })?;
         c.publish(outbox);
         Ok(r)
     })
     .await?;
-    report.stale_mis_settled = mis;
-    report.expired_settled = expired;
-    report.t1_settled = t1;
-    report.pnl_rows_reset = reset;
-    report.snapshot_backfilled = snap;
 
-    let (reclaimed, expired_gtts) = gtt::maintain(core).await?;
-    report.gtt_reclaimed = reclaimed;
-    report.gtt_expired = expired_gtts;
-    report.gtt_fired = gtt::poll_active(core).await?;
+    let (gtt_reclaimed, gtt_expired) = gtt::maintain(core).await?;
+    let gtt_fired = gtt::poll_active(core).await?;
+    let report = CatchUpReport {
+        gtt_reclaimed,
+        gtt_expired,
+        gtt_fired,
+        ..settled
+    };
     tracing::info!("Sandbox catch-up done: {:?}", report);
     Ok(Some(report))
 }

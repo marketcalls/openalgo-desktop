@@ -8,7 +8,7 @@
 
 use crate::sandbox_support;
 
-use openalgo_desktop_lib::sandbox::{GttRequest, ModifyRequest, SbResult, Tick};
+use openalgo_desktop_lib::sandbox::{GttRequest, ModifyRequest, Quote, SbResult, Tick};
 use rust_decimal::Decimal;
 use sandbox_support::*;
 
@@ -443,5 +443,208 @@ async fn a_rejected_fill_gives_its_margin_back() {
     assert_eq!(env.status(&resting).await, "rejected");
     assert!(env.sb.tradebook().await.unwrap().data.is_empty());
     assert_books(&env, "0", "0").await;
+    env.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------
+// Used margin put right before anything settles
+// ---------------------------------------------------------------------------
+
+/// Write rows as an earlier version would have left them.
+fn edit(env: &Env, sql: &str) {
+    env.sb.db().with_conn(|c| c.execute_batch(sql)).unwrap();
+}
+
+/// Web test_a_real_leak_is_still_released_beside_a_resting_order
+#[tokio::test]
+async fn a_real_leak_is_still_released_beside_a_resting_order() {
+    let env = account();
+    order(&env, RELIANCE, ("BUY", 50, "100"), "110").await;
+    edit(
+        &env,
+        "UPDATE sandbox_funds SET used_margin = '1777', available_balance = '9998223'",
+    );
+    assert_eq!(env.sb.margin_discrepancy().await.unwrap(), d("777"));
+    let report = env.sb.catch_up().await.unwrap().unwrap();
+    assert_eq!(report.margins_corrected, 1);
+    assert_books(&env, "1000", "0").await;
+    env.shutdown().await;
+}
+
+/// Web test_a_repair_pass_gives_a_resting_order_its_margin_back: the
+/// available balance had been given an order's margin while it rested.
+#[tokio::test]
+async fn a_catch_up_gives_a_resting_order_its_margin_back() {
+    let env = account();
+    let resting = order(&env, RELIANCE, ("BUY", 50, "100"), "110").await;
+    let released = "UPDATE sandbox_funds SET used_margin = '0', available_balance = '10000000'";
+    edit(&env, released);
+    let refused = env.sb.cancel_order(&resting).await.unwrap_err();
+    assert_eq!(refused.http_status, 409);
+
+    for corrected in [1, 0] {
+        let report = env.sb.catch_up().await.unwrap().unwrap();
+        assert_eq!(report.margins_corrected, corrected);
+        assert_books(&env, "1000", "0").await;
+    }
+    env.sb.cancel_order(&resting).await.unwrap();
+    assert_books(&env, "0", "0").await;
+    env.shutdown().await;
+}
+
+/// Web test_a_repair_pass_leaves_the_missed_daily_reset_to_do
+#[tokio::test]
+async fn a_correction_is_not_taken_for_a_trade_of_today() {
+    let env = account();
+    order(&env, RELIANCE, ("BUY", 50, "100"), "110").await;
+    edit(
+        &env,
+        "UPDATE sandbox_funds SET used_margin = '0', available_balance = '10000000',
+           today_realized_pnl = '500', today_charges = '40', updated_at = '2026-01-05 09:00:00.000000'",
+    );
+    env.sb.catch_up().await.unwrap();
+    let funds = env.sb.funds_row().await.unwrap().unwrap();
+    assert_eq!(funds.used_margin, d("1000"));
+    assert_eq!(funds.today_realized_pnl, Decimal::ZERO);
+    assert_eq!(funds.today_charges, Decimal::ZERO);
+    assert_eq!(funds.updated_at, "2026-01-05 09:00:00.000000");
+    env.shutdown().await;
+}
+
+/// Web test_a_zero_reservation_from_an_earlier_release_holds_nothing: its
+/// position closed since, so the order takes its margin when it fills.
+#[tokio::test]
+async fn an_order_that_reserved_nothing_holds_nothing_until_it_fills() {
+    for (action, at) in [("BUY", "100"), ("SELL", "120")] {
+        let env = account();
+        let resting = order(&env, RELIANCE, (action, 50, at), "110").await;
+        order(&env, RELIANCE, (action, 50, at), "110").await;
+        edit(
+            &env,
+            "UPDATE sandbox_orders SET margin_blocked = '0';
+             UPDATE sandbox_funds SET used_margin = '0', available_balance = '10000000'",
+        );
+        env.sb.catch_up().await.unwrap();
+        assert_books(&env, "0", "0").await;
+        env.sb.cancel_order(&resting).await.unwrap();
+        assert_books(&env, "0", "0").await;
+
+        tick(&env, at).await;
+        let needed = if action == "BUY" { "1000" } else { "1200" };
+        assert_books(&env, needed, "0").await;
+        env.shutdown().await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Delivery buys becoming holdings
+// ---------------------------------------------------------------------------
+
+/// Move yesterday's delivery positions into holdings.
+async fn settle_delivery(env: &Env) -> usize {
+    let bought = "UPDATE sandbox_positions SET created_at = '2026-01-01 10:00:00.000000'
+                  WHERE product = 'CNC'";
+    edit(env, bought);
+    env.sb.t1_settlement().await.unwrap()
+}
+
+/// Web test_a_delivery_buy_filled_away_from_its_quote_settles_at_its_cost
+#[tokio::test]
+async fn a_delivery_buy_filled_away_from_its_quote_settles_at_its_cost() {
+    for leverage in ["1", "5"] {
+        let env = account();
+        let setting = "equity_cnc_leverage";
+        env.sb.update_config(setting, leverage).await.unwrap();
+        let quote = Quote {
+            ltp: d("100"),
+            ask: d("101"),
+            ..Quote::default()
+        };
+        env.quote("RELIANCE", "NSE", quote);
+        place(&env, req("RELIANCE", "NSE", "BUY", 100, "MARKET", "CNC")).await;
+        assert_eq!(settle_delivery(&env).await, 1);
+
+        let paid = d(CAPITAL) - d("10100");
+        for _ in 0..2 {
+            assert_eq!(env.used().await, Decimal::ZERO, "{leverage}x");
+            assert_eq!(env.available().await, paid, "{leverage}x");
+            env.sb.catch_up().await.unwrap();
+        }
+        env.shutdown().await;
+    }
+}
+
+/// Web test_a_delivery_buy_whose_margin_is_missing_settles_once_it_is_repaired:
+/// the shares never become a holding while their money stays in the balance.
+#[tokio::test]
+async fn a_delivery_buy_whose_margin_is_missing_settles_once_it_is_repaired() {
+    let env = account();
+    trade(&env, RELIANCE_CNC, ("BUY", 100, "100")).await;
+    let released = "UPDATE sandbox_funds SET used_margin = '0', available_balance = '10000000'";
+    edit(&env, released);
+
+    assert_eq!(settle_delivery(&env).await, 0);
+    assert_eq!(held(&env, RELIANCE_CNC).await.0, 100);
+    let holdings = env.sb.holdings().await.unwrap().data.holdings;
+    assert!(holdings.is_empty(), "{holdings:?}");
+
+    let report = env.sb.catch_up().await.unwrap().unwrap();
+    assert_eq!((report.margins_corrected, report.t1_settled), (1, 1));
+    assert_eq!(env.used().await, Decimal::ZERO);
+    assert_eq!(env.available().await, d(CAPITAL) - d("10000"));
+    env.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------
+// One account through everything
+// ---------------------------------------------------------------------------
+
+/// Web test_the_books_balance_through_a_whole_day
+#[tokio::test]
+async fn the_books_balance_through_a_whole_day() {
+    let env = account();
+    order(&env, RELIANCE, ("BUY", 100, "100"), "110").await;
+    assert_books(&env, "2000", "0").await;
+    let r = req("RELIANCE", "NSE", "BUY", 50, "SL", "MIS");
+    let stop = place(&env, limit(trigger(r, "130"), "131")).await;
+    assert_books(&env, "3300", "0").await;
+
+    tick(&env, "100").await;
+    assert_books(&env, "3300", "0").await;
+    let m = ModifyRequest {
+        trigger_price: Some(d("120")),
+        ..price("121")
+    };
+    change(&env, &stop, m).await.unwrap();
+    assert_books(&env, "3200", "0").await;
+
+    trade(&env, RELIANCE, ("SELL", 150, "110")).await;
+    assert_books(&env, "2300", "1000").await;
+
+    tick(&env, "125").await;
+    assert_eq!(env.status(&stop).await, "open");
+    assert_books(&env, "2300", "1000").await;
+    tick(&env, "118").await;
+    let filled = env.sb.order_row(&stop).await.unwrap().unwrap();
+    assert_eq!(filled.average_price, Some(d("121")));
+    assert_eq!(held(&env, RELIANCE).await, (0, Decimal::ZERO));
+    assert_books(&env, "0", "450").await;
+
+    let unwanted = order(&env, RELIANCE, ("SELL", 10, "200"), "110").await;
+    assert_books(&env, "400", "450").await;
+    env.sb.cancel_order(&unwanted).await.unwrap();
+    assert_books(&env, "0", "450").await;
+
+    trade(&env, RELIANCE, ("BUY", 100, "100")).await;
+    env.ltp("RELIANCE", "NSE", "99");
+    let close = env.sb.close_position("RELIANCE", "NSE", "MIS").await;
+    close.unwrap();
+    assert_books(&env, "0", "350").await;
+
+    trade(&env, RELIANCE_CNC, ("BUY", 10, "100")).await;
+    assert_books(&env, "1000", "350").await;
+    assert_eq!(settle_delivery(&env).await, 1);
+    assert_eq!(env.used().await, Decimal::ZERO);
+    assert_eq!(env.available().await, d(CAPITAL) + d("350") - d("1000"));
     env.shutdown().await;
 }
