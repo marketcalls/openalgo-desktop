@@ -315,6 +315,9 @@ pub struct NorenConfig {
     /// TPSeries reply spanning several days folds the next day's first 1m
     /// bar into it (shoonya, web #2343; `data::day_end`).
     pub day_end_repair: bool,
+    /// TPSeries sends the currency prices of every interval above 1m
+    /// multiplied by 100,000 (shoonya, web #3001; `data::currency`).
+    pub currency_bars_scaled: bool,
     /// Drop the bar intraday TPSeries opens an IST date with when it holds
     /// the pre-open discovered price: flat, no volume, and more bars that
     /// date (tradesmart, web #2475, QA HS-07; `data::flat_open_bar`).

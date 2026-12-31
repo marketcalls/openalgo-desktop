@@ -12,7 +12,9 @@ use crate::error::{AppError, Result};
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
+mod currency;
 mod day_end;
 mod flat_open_bar;
 mod index_eod_name;
@@ -242,16 +244,18 @@ pub fn parse_candle_strict(el: &Value) -> Option<Candle> {
     candle_from(el, true)
 }
 
+/// A chart row as an object: EODChartData sends each one as its JSON text.
+fn row_object(el: &Value) -> Option<Cow<'_, Value>> {
+    match el {
+        Value::String(s) => serde_json::from_str::<Value>(s).ok().map(Cow::Owned),
+        Value::Object(_) => Some(Cow::Borrowed(el)),
+        _ => None,
+    }
+}
+
 fn candle_from(el: &Value, strict: bool) -> Option<Candle> {
-    let owned;
-    let c = match el {
-        Value::String(s) => {
-            owned = serde_json::from_str::<Value>(s).ok()?;
-            &owned
-        }
-        Value::Object(_) => el,
-        _ => return None,
-    };
+    let row = row_object(el)?;
+    let c: &Value = &row;
     let (o, h, l, cl) = if strict {
         (
             candle_number(c, "into")?,
@@ -455,7 +459,7 @@ pub async fn get_history(
     let raw = fetch_chart(b, &s, &chart, &req.interval, (start_ts, end_ts))
         .await?
         .rows;
-    let mut candles = parse_history(b.cfg, &raw, daily);
+    let mut candles = parse_history(b.cfg, &raw, &chart);
     if daily {
         let today_ts = today_bar_ts(b.cfg);
         let max = candles.iter().map(|c| c.timestamp).max();
@@ -488,6 +492,12 @@ struct Chart<'a> {
     intrv: &'a str,
 }
 
+impl Chart<'_> {
+    fn daily(&self) -> bool {
+        self.intrv == "D"
+    }
+}
+
 /// What [`fetch_chart`] read: the raw rows, unparsed, and the epoch range
 /// of each chunk that failed, so a caller can tell which part is missing.
 struct ChartRows {
@@ -508,7 +518,7 @@ async fn fetch_chart(
     interval: &str,
     (start_ts, end_ts): (i64, i64),
 ) -> Result<ChartRows> {
-    let daily = chart.intrv == "D";
+    let daily = chart.daily();
     let window = b
         .cfg
         .history_window_secs
@@ -561,17 +571,30 @@ async fn fetch_chart(
     })
 }
 
-/// The history rows as candles: strictly parsed where the broker's rows
+/// The rows of `chart` as candles: strictly parsed where the broker's rows
 /// can lack a price (the skipped ones logged, and intraday bars cleaned),
-/// and daily bars widened to their open and close where the broker needs
-/// it.
-fn parse_history(cfg: &NorenConfig, raw: &[Value], daily: bool) -> Vec<Candle> {
+/// currency prices without their factor where the broker sends one, and
+/// daily bars widened to their open and close where the broker needs it.
+fn parse_history(cfg: &NorenConfig, raw: &[Value], chart: &Chart<'_>) -> Vec<Candle> {
+    let daily = chart.daily();
     let parse = if cfg.strict_candles {
         parse_candle_strict
     } else {
         parse_candle
     };
-    let mut candles: Vec<Candle> = raw.iter().filter_map(parse).collect();
+    let scaled = cfg.currency_bars_scaled && chart.exch == "CDS" && !daily;
+    let mut candles: Vec<Candle> = raw
+        .iter()
+        .filter_map(|el| {
+            let row = row_object(el)?;
+            let bar = parse(&row)?;
+            Some(if scaled {
+                currency::unscaled(&row, bar)
+            } else {
+                bar
+            })
+        })
+        .collect();
     if cfg.strict_candles {
         let skipped = raw.len() - candles.len();
         if skipped > 0 {

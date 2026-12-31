@@ -362,6 +362,11 @@ fn master() -> SymbolResolver {
         "NFO",
         fixture!("shoonya", "NFO_symbols.txt"),
     ));
+    rows.extend(parse_file(
+        cfg,
+        "CDS",
+        fixture!("shoonya", "CDS_symbols.txt"),
+    ));
     let r = SymbolResolver::new();
     r.load(rows);
     r
@@ -566,6 +571,47 @@ async fn shoonya_history_drops_bars_without_a_price() {
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].timestamp, 1790826300);
     assert_eq!((c[0].low, c[0].high, c[0].volume), (808.0, 809.5, 0));
+}
+
+/// USDINR's candles on 1 October 2026 at `interval`, TPSeries and
+/// EODChartData answering one bar whose four prices are `sent`.
+async fn usdinr(cfg: &'static NorenConfig, interval: &str, sent: &'static str) -> Vec<Candle> {
+    let (b, fake, auth) = noren(cfg).await;
+    fake.bodies
+        .lock()
+        .extend([("TPSeries", sent), ("EODChartData", sent)]);
+    let day = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+    let req = HistoryRequest {
+        key: QuoteKey::new("CDS", "USDINR27OCT26FUT"),
+        interval: interval.into(),
+        start: day,
+        end: day,
+    };
+    b.get_history(&auth, &req).await.unwrap()
+}
+
+/// Web #3001 (`_chart_price`): on CDS, Shoonya sends the prices of every
+/// interval above 1m multiplied by 100,000. A chart of USDINR read 9390000.
+/// 1m and daily bars carry the price itself, and no other member is known to
+/// scale them, so Zebu's are left as sent.
+#[tokio::test]
+async fn shoonya_currency_candles_are_read_in_rupees() {
+    const SCALED: &str = r#"[{"stat":"Ok","ssboe":"1790826300","into":"9390000.00","inth":"9391250.00","intl":"9385000.00","intc":"9390250.00","intv":"40","oi":"7"}]"#;
+    const MINUTE: &str = r#"[{"stat":"Ok","ssboe":"1790826300","into":"93.9000","inth":"93.9125","intl":"93.8500","intc":"93.9025","intv":"40","oi":"7"}]"#;
+    const DAILY: &str = r#"[{"time":"01-OCT-2026","ssboe":"1790812800","into":"93.90","inth":"93.92","intl":"93.85","intc":"93.91","intv":"40"}]"#;
+    let prices = |bars: &[Candle]| (bars[0].open, bars[0].high, bars[0].low, bars[0].close);
+    let rupees = (93.9, 93.9125, 93.85, 93.9025);
+    for interval in ["3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h"] {
+        let bars = usdinr(shoonya::config(), interval, SCALED).await;
+        assert_eq!(prices(&bars), rupees, "{interval}");
+        assert_eq!((bars[0].volume, bars[0].oi), (40, 7), "{interval}");
+    }
+    let bars = usdinr(shoonya::config(), "1m", MINUTE).await;
+    assert_eq!(prices(&bars), rupees);
+    let bars = usdinr(shoonya::config(), "D", DAILY).await;
+    assert_eq!(prices(&bars), (93.9, 93.92, 93.85, 93.91));
+    let bars = usdinr(zebu::config(), "5m", SCALED).await;
+    assert_eq!(bars[0].open, 9_390_000.0);
 }
 
 // Web test/test_shoonya_history_aggregation.py (marketcalls/openalgo#2343,

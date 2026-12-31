@@ -80,6 +80,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
     eod_index_lookup: false,
     history_repair: true,
     day_end_repair: true,
+    currency_bars_scaled: true,
     drop_flat_open_bar: false,
     eod_widen: false,
     strict_candles: false,
