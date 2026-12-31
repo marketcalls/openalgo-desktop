@@ -584,13 +584,13 @@ seconds away.
   `docs/prompt/crypto-symbol-format.md` instead: `PERPFUT`, `SPOT` and the
   other Delta contract types (`deltaexchange::master_contract::instrument_type`).
   Still open, against the web checklist's `EQ` (MC-04): Shoonya, Zebu,
-  Firstock, Motilal, IIFL Capital, mStock, Samco, Nubra and the XTS index
-  lists type index rows `INDEX` here, and the XTS family keeps BSE's
+  Motilal, IIFL Capital, mStock, Samco, Nubra and the XTS index lists type
+  index rows `INDEX` here, and the XTS family keeps BSE's
   series codes, as their web adapters do. Until the maintainer decides
   (raised in the 1.0.10 sync), follow the web adapter, since
   `instrumenttype` reaches `/api/v1/search` and `/api/v1/instruments`.
-  TradeSmart is not among them: web #2475 types its index rows `EQ`, and
-  the 1.0.10 TradeSmart port follows it.
+  TradeSmart and Firstock are not among them: web #2475 and #3009 type
+  their index rows `EQ`, and the ports follow them.
 - **An expiry sentinel (0, -1, the epoch) is no expiry** and clears the
   type with it: Kotak stored `GOLD01JAN70` (#2114); `kotak::master_contract`
   gives a row that never expires neither.

@@ -2051,9 +2051,15 @@ async fn firstock_index_rows_survive_a_failed_index_list() {
     let rows = b.download_master_contract(&auth).await.unwrap();
     assert!(!rows.iter().any(|r| r.token == "26009"));
     // ...but the service's download, the first after a sign-in included,
-    // hands over the index rows of the stored table, and those are kept.
-    assert_eq!(b.carries_stored(), Some("INDEX"));
-    let stored = firstock::master_contract::parse_index_list(&all["index_list"]);
+    // hands over the stored rows of the shares' type, and the indices among
+    // them are kept.
+    assert_eq!(b.carries_stored(), Some("EQ"));
+    let mut stored = firstock::master_contract::parse_index_list(&all["index_list"]);
+    let mut gone = stored[0].clone();
+    gone.symbol = "GONE".into();
+    gone.exchange = "NSE".into();
+    gone.token = "990001".into();
+    stored.push(gone);
     let m = b.download_master_carrying(&auth, stored).await.unwrap();
     let bank: Vec<_> = m
         .rows
@@ -2068,4 +2074,5 @@ async fn firstock_index_rows_survive_a_failed_index_list() {
             .count(),
         1
     );
+    assert!(!m.rows.iter().any(|r| r.symbol == "GONE"));
 }

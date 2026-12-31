@@ -1236,7 +1236,7 @@ mod tests {
     }
 
     /// Web #2198 `get_existing_index_rows`: a broker that carries stored rows
-    /// (Firstock's index rows) gets them from the stored table, so the first
+    /// gets them from the stored table, so the first
     /// download after a sign-in, with nothing in memory, keeps them too; the
     /// stored master of another broker is never carried.
     #[tokio::test]

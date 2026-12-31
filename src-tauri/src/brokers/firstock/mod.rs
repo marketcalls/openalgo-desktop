@@ -542,10 +542,10 @@ impl Broker for FirstockBroker {
         master_contract::download(self, auth, None).await
     }
 
-    /// Index rows are carried forward when `/indexList` fails (web
-    /// `get_existing_index_rows`).
+    /// The stored index rows, among those of every share's type, are carried
+    /// forward when `/indexList` fails (web `get_existing_index_rows`).
     fn carries_stored(&self) -> Option<&'static str> {
-        Some("INDEX")
+        Some("EQ")
     }
 
     async fn download_master_carrying(
