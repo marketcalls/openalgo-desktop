@@ -17,6 +17,7 @@ mod gtt;
 mod history;
 pub mod mapping;
 pub mod master_contract;
+mod order_stream;
 pub mod orders;
 #[cfg(test)]
 mod slm_tests;
@@ -31,7 +32,7 @@ use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::outcome;
 use crate::brokers::common::ratelimit::Pacer;
-use crate::brokers::common::streaming::BrokerFeed;
+use crate::brokers::common::streaming::{BrokerFeed, OrderFeed, OrderUpdate};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::auth::sha256_hex;
 use crate::brokers::types::*;
@@ -442,7 +443,7 @@ impl Broker for FirstockBroker {
             margin: true,
             gtt: true,
             streaming: true,
-            order_feed: false,
+            order_feed: true,
             depth_levels: &[5],
         }
     }
@@ -601,5 +602,14 @@ impl Broker for FirstockBroker {
             &s.uid,
             &s.jkey,
         )))
+    }
+
+    fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {
+        let feed = order_stream::FirstockOrderFeed::new(self, auth)?;
+        Ok(OrderFeed::Socket(Box::new(feed)))
+    }
+
+    async fn complete_order_update(&self, auth: &AuthToken, update: OrderUpdate) -> OrderUpdate {
+        order_stream::complete_order_update(self, auth, update).await
     }
 }

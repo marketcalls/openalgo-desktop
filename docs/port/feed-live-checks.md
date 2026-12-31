@@ -144,6 +144,11 @@ broker, symbol, time and the frame text.
   fallback for a token without it is a declared deviation,
   `Connector::known_session`), and that history keeps working while the
   feed reconnects (web #2484).
-- **Firstock:** its zero and sentinel book slots.
+- **Firstock:** its zero and sentinel book slots. On the order-update socket
+  (web #3009): the web saw an accepted and a margin-rejected order on
+  2026-12-31, not a real fill, so whether a COMPLETE update carries `avgprc`
+  and `fillshares`, and how soon the order book has the average price, is still
+  open; and whether one message that unsubscribes many instruments ends them
+  all.
 - **AliceBlue:** a df level sent as 0/0; whether dk/df carry the order
   counts.

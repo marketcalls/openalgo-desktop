@@ -1,0 +1,20 @@
+{
+  "type": "order_update",
+  "user_id": "<USER_ID>",
+  "mode": "live",
+  "broker": "firstock",
+  "orderid": "26123100010261",
+  "symbol": "RELIANCE",
+  "exchange": "NSE",
+  "action": "SELL",
+  "quantity": 10,
+  "price": 1279.0,
+  "trigger_price": 1280.0,
+  "pricetype": "SL",
+  "product": "CNC",
+  "order_status": "trigger pending",
+  "filled_quantity": 0,
+  "pending_quantity": 0,
+  "average_price": 0.0,
+  "rejection_reason": ""
+}

@@ -18,7 +18,7 @@
     "{\"heart_beat\":true}"
   ],
   "provenance": {
-    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+    "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
     "method": "web-script",
     "sources": [
       "broker/hdfcsecurities/streaming/hdfcsecurities_websocket.py::HDFCSecuritiesWebSocket._parse_packet",

@@ -136,8 +136,8 @@ A live rejection pushed by the broker (illustrative values):
 ## Where Updates Come From
 
 - **The broker's own order stream** for Zerodha, Fyers, Upstox, Dhan, Kotak,
-  Angel, AliceBlue, Arrow, Definedge, IIFL Capital, INDmoney, Motilal, Nubra,
-  Nuvama, Pocketful, Shoonya, Flattrade, Zebu, TradeSmart, Tradejini, Groww
+  Angel, AliceBlue, Arrow, Definedge, Firstock, IIFL Capital, INDmoney,
+  Motilal, Nubra, Nuvama, Pocketful, Shoonya, Flattrade, Zebu, TradeSmart, Tradejini, Groww
   (equity and F&O orders) and Sahi.
 - **Polling the order book** for Samco and 5paisa, which have no push
   stream: changes are found by reading the order book every few seconds.
@@ -152,6 +152,10 @@ The stream starts when you log in to your broker and stops when you log out
 or switch brokers. A connection that authenticated before the broker session
 changed is closed (4401) and must authenticate again; see
 [How a Connection Ends](./README.md#how-a-connection-ends).
+
+A completed Firstock order whose update carries no fill is read from the order
+book once, so its `average_price` and `filled_quantity` are the fill's. When
+Firstock's book has no price for it either, both stay `0`.
 
 ## Desktop Differences
 

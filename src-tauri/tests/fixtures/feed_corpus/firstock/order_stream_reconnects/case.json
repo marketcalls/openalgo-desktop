@@ -1,0 +1,31 @@
+{
+  "broker": "firstock",
+  "summary": "Firstock drops the order-update socket: it is opened again with the same credentials in its address, nothing is sent on either connection, and the next update arrives.",
+  "scenarios": [
+    "reconnect",
+    "order-open",
+    "order-complete"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE-EQ",
+      "brexchange": "NSE"
+    }
+  ],
+  "provenance": {
+    "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+    "method": "web-script",
+    "sources": [
+      "broker/firstock/streaming/firstock_order_adapter.py::FirstockOrderUpdateAdapter.normalize",
+      "broker/firstock/streaming/firstock_order_adapter.py::FirstockOrderUpdateAdapter.get_ws_url",
+      "subscribers/wsproxy_subscriber.py::on_order_update"
+    ],
+    "notes": [
+      "The frame is the documented sample's (45-websocket-order-update-feed-v2.md, in the web's test_firstock_order_adapter.py), with the Noren fill fields (fillshares, avgprc, trgprc) the web reads when they are there. An accepted and a margin-rejected order were seen live by the web on 2026-12-31; a fill was not."
+    ]
+  },
+  "deviations": []
+}
