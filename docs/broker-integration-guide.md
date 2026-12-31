@@ -132,6 +132,7 @@ Defaults you override only when the broker differs:
 | `get_multiquotes` | One `get_quote` per symbol | The broker has a batch endpoint; set `multiquotes_batch`. The options tools ask for 180 or more symbols at once |
 | `cancel_all_orders`, `close_all_positions`, `get_open_position` | Built from the books | The broker has a native call |
 | `calculate_margin`, the GTT methods | Unsupported | The broker supports them; set the capability. For basket margin never sum legs when a basket endpoint exists |
+| `no_gtt_book()` | None | The broker takes GTTs and lists none (Firstock's OCO orders): the text a trader reads in place of the book, which answers 501. An empty list would say that nothing is active |
 | `place_order_exact`, `leverage_config`, `broker_type`, `set_leverage` | Whole units, Indian stocks | Crypto only (Delta Exchange, CoinDCX) |
 | `as_any` | `None` | A sign-in helper needs the concrete type (Definedge OTP, Samco IP check) |
 
