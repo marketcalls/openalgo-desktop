@@ -1,8 +1,8 @@
 //! Each session's history opening at the pre-open discovered price, for a
 //! broker whose intraday bars include the pre-open
-//! (`Broker::history_pre_open_minutes`; web flattrade
-//! `_open_at_discovered_price`, openalgo#2482, and the same rule in web
-//! tradesmart `_fit_to_session`, openalgo#2570).
+//! (`Broker::history_pre_open`; web flattrade `_open_at_discovered_price`,
+//! openalgo#2482, and the same rule in web tradesmart and shoonya
+//! `_fit_to_session`, openalgo#2570 and #3001).
 //!
 //! Flattrade's TPSeries returns bars from before the session opens: a flat
 //! 09:14 bar on a normal day, and on Muhurat 2026 (session 14:20) 14:05 to
@@ -14,25 +14,27 @@
 //! so each day's first session bar opens at the last pre-open close, its
 //! high or low widened to hold it, and the pre-open bars are left out
 //! (their volume too: the matched quantity cannot be told from the
-//! placeholders'). A bar that starts before the open but runs past it holds
-//! session trades, so it moves to the open. The open comes from the market
-//! calendar, special sessions included; a day the calendar has no session
-//! for, or a calendar that cannot be read, keeps every bar as sent.
+//! placeholders'). For Shoonya only a pre-open bar with volume holds that
+//! price (`DiscoveredPrice`). A bar that starts before the open but runs
+//! past it holds session trades, so it moves to the open. The open comes
+//! from the market calendar, special sessions included; a day the calendar
+//! has no session for, or a calendar that cannot be read, keeps every bar
+//! as sent.
 
 use super::session_grid::{session_open_epoch, session_opens};
-use crate::brokers::common::history::{ist_day, session_exchange};
+use crate::brokers::common::history::{ist_day, session_exchange, PreOpenBars};
 use crate::brokers::types::{Candle, HistoryRequest};
 use crate::state::AppState;
 use chrono::NaiveDate;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// `candles` (the broker's bars for `req`, `bar_minutes` long, oldest
+/// `candles` (the broker's bars for `req`, `pre_open.minutes` long, oldest
 /// first) with each session opening at its discovered price, the session
 /// opens read from the market calendar.
 pub(crate) async fn open_sessions(
     ctx: &AppState,
     req: &HistoryRequest,
-    bar_minutes: i64,
+    pre_open: PreOpenBars,
     candles: Vec<Candle>,
 ) -> Vec<Candle> {
     let days: BTreeSet<NaiveDate> = candles
@@ -48,19 +50,19 @@ pub(crate) async fn open_sessions(
             .into_iter()
             .map(|(day, minute)| (day, session_open_epoch(day, minute)))
             .collect();
-    open_at_discovered_price(candles, bar_minutes, &opens)
+    open_at_discovered_price(candles, pre_open, &opens)
 }
 
-/// `candles` (`bar_minutes` long, oldest first) with each day in `opens`
-/// (its session open, epoch seconds) opening at the last pre-open close and
-/// without its pre-open bars; other days as sent.
+/// `candles` (`pre_open.minutes` long, oldest first) with each day in
+/// `opens` (its session open, epoch seconds) opening at the last pre-open
+/// close that counts and without its pre-open bars; other days as sent.
 fn open_at_discovered_price(
     candles: Vec<Candle>,
-    bar_minutes: i64,
+    pre_open: PreOpenBars,
     opens: &HashMap<NaiveDate, i64>,
 ) -> Vec<Candle> {
-    let span = bar_minutes.saturating_mul(60);
-    // The last pre-open bar of each day: its time and its close.
+    let span = pre_open.minutes.saturating_mul(60);
+    // The last pre-open bar of each day that counts: its time and its close.
     let mut discovered: HashMap<NaiveDate, (i64, f64)> = HashMap::new();
     // Session bars with the time the broker gave them.
     let mut session: Vec<(i64, Candle)> = Vec::with_capacity(candles.len());
@@ -69,6 +71,9 @@ fn open_at_discovered_price(
         match day_open {
             Some((day, open)) if c.timestamp < open => {
                 if c.timestamp.saturating_add(span) <= open {
+                    if !pre_open.price.is_in(&c) {
+                        continue;
+                    }
                     let last = discovered.entry(day).or_insert((c.timestamp, c.close));
                     if c.timestamp > last.0 {
                         *last = (c.timestamp, c.close);

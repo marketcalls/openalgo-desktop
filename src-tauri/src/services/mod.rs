@@ -55,6 +55,7 @@ pub mod health_service;
 pub mod heap;
 pub(crate) mod held_book;
 pub mod history_tools_service;
+pub(crate) mod holiday_bars;
 pub mod latency_probe;
 pub mod latency_service;
 pub mod lifecycle;

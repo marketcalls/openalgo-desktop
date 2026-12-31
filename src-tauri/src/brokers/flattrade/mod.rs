@@ -9,6 +9,7 @@
 //! book, a dual rolling-window limiter, one socket per session (order
 //! updates ride the market socket), and a trade book counted by each fill.
 
+use crate::brokers::common::history::DiscoveredPrice;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
 
@@ -67,8 +68,9 @@ pub static CONFIG: NorenConfig = NorenConfig {
     drop_flat_open_bar: false,
     eod_widen: true,
     strict_candles: true,
-    pre_open_from_calendar: true,
+    pre_open_from_calendar: Some(DiscoveredPrice::LastBar),
     fold_after_close: false,
+    drop_holiday_bars: false,
     today_bar_utc: true,
     quote_identity_retries: 0,
     multiquote_batch: 10,

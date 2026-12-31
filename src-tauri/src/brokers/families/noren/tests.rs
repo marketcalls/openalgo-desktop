@@ -5,7 +5,7 @@
 use super::auth::{exchange_request, sha256_hex, split_api_key};
 use super::data::{
     candle_number, clean_intraday, has_finite_prices, parse_candle, parse_candle_strict,
-    pre_open_minutes, quote_matches, repair, sort_dedupe_last, to_depth, to_quote,
+    quote_matches, repair, sort_dedupe_last, to_depth, to_quote,
 };
 use super::funds::{basket_body, funds_from, limits_margin_used, own_basket_margin};
 use super::mapping::*;
@@ -1163,50 +1163,51 @@ fn intraday_clean_up_floors_negative_volume_and_keeps_the_pre_open_bar() {
     assert_eq!((c[1].volume, c[3].volume), (120000, 0));
 }
 
-/// Web #2482 and #2570: Flattrade's and TradeSmart's intraday bars include
-/// the pre-open, so the history service is told each interval's bar length
-/// (its `intrv`, as the web reads `int(self.timeframe_map[interval])`);
-/// daily bars and the other members' bars are left alone. Only
-/// TradeSmart's intraday bars at the close are folded into the session.
+/// Web #2482, #2570 and #3001: Flattrade's, TradeSmart's and Shoonya's
+/// intraday bars include the pre-open, so the history service is told each
+/// interval's bar length (its `intrv`, as the web reads
+/// `int(self.timeframe_map[interval])`) and which bar holds the opening
+/// price. TradeSmart's and Shoonya's bars at the close are folded into the
+/// session, and Shoonya's on a holiday left out. Daily bars and Zebu's are
+/// left alone.
 #[test]
-fn only_flattrade_and_tradesmart_intraday_history_carry_the_pre_open() {
-    for f in [flattrade::config(), tradesmart::config()] {
-        for (interval, minutes) in [
-            ("1m", 1),
-            ("3m", 3),
-            ("5m", 5),
-            ("10m", 10),
-            ("15m", 15),
-            ("30m", 30),
-            ("1h", 60),
-            ("2h", 120),
-        ] {
-            assert_eq!(
-                pre_open_minutes(f, interval),
-                Some(minutes),
-                "{} {}",
-                f.id,
-                interval
-            );
-            let folds = data::folds_after_close(f, interval);
-            assert_eq!(folds, f.id == "tradesmart", "{} {}", f.id, interval);
+fn each_members_intraday_history_is_fitted_as_its_bars_need() {
+    use DiscoveredPrice::{LastBar, LastTradedBar};
+    let minutes = |interval: &str| match interval {
+        "1m" => 1,
+        "3m" => 3,
+        "5m" => 5,
+        "10m" => 10,
+        "15m" => 15,
+        "30m" => 30,
+        "1h" => 60,
+        "2h" => 120,
+        "4h" => 240,
+        other => panic!("no bar length for {other}"),
+    };
+    for (cfg, price, folds, holidays) in [
+        (flattrade::config(), Some(LastBar), false, false),
+        (tradesmart::config(), Some(LastBar), true, false),
+        (shoonya::config(), Some(LastTradedBar), true, true),
+        (zebu::config(), None, false, false),
+    ] {
+        for (interval, _) in cfg.timeframes.iter().filter(|(k, _)| *k != "D") {
+            let what = format!("{} {interval}", cfg.id);
+            let pre_open = price.map(|price| PreOpenBars {
+                minutes: minutes(interval),
+                price,
+            });
+            assert_eq!(data::pre_open(cfg, interval), pre_open, "{what}");
+            assert_eq!(data::folds_after_close(cfg, interval), folds, "{what}");
+            assert_eq!(data::drops_holiday_bars(cfg, interval), holidays, "{what}");
         }
-        assert_eq!(pre_open_minutes(f, "D"), None);
-        assert!(!data::folds_after_close(f, "D"), "{}", f.id);
-        assert_eq!(pre_open_minutes(f, "4h"), None, "not a {} interval", f.id);
+        assert_eq!(data::pre_open(cfg, "D"), None, "{}", cfg.id);
+        assert!(!data::folds_after_close(cfg, "D"), "{}", cfg.id);
+        assert!(!data::drops_holiday_bars(cfg, "D"), "{}", cfg.id);
     }
-    for cfg in [shoonya::config(), zebu::config()] {
-        for (interval, _) in cfg.timeframes {
-            assert_eq!(
-                pre_open_minutes(cfg, interval),
-                None,
-                "{} {}",
-                cfg.id,
-                interval
-            );
-            assert!(!data::folds_after_close(cfg, interval), "{}", cfg.id);
-        }
-    }
+    // Not an interval TradeSmart and Flattrade offer.
+    assert_eq!(data::pre_open(tradesmart::config(), "4h"), None);
+    assert_eq!(data::pre_open(flattrade::config(), "4h"), None);
 }
 
 // ---------------------------------------------------------------------------

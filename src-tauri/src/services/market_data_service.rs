@@ -244,7 +244,8 @@ pub async fn broker_candles(
 
 /// The broker's candles for `req`, without the bars outside the session
 /// where the broker sends them (web nubra `keep_session_candles`,
-/// openalgo#2798), each session opening at the pre-open
+/// openalgo#2798) or on a holiday (`holiday_bars`, web shoonya
+/// openalgo#3001), each session opening at the pre-open
 /// discovered price where the broker's bars include the pre-open
 /// (`pre_open`, web flattrade openalgo#2482), on the session grid where
 /// the broker's are not (`session_grid`), with bars at or after the close
@@ -275,8 +276,11 @@ async fn broker_bars(
             })
         });
     }
-    if let Some(bar_minutes) = h.broker.history_pre_open_minutes(req) {
-        candles = super::pre_open::open_sessions(ctx, req, bar_minutes, candles).await;
+    if h.broker.history_drops_holiday_bars(req) {
+        candles = super::holiday_bars::left_out(ctx, exchange, candles).await;
+    }
+    if let Some(pre_open) = h.broker.history_pre_open(req) {
+        candles = super::pre_open::open_sessions(ctx, req, pre_open, candles).await;
     }
     if h.broker.history_on_session_grid(req) {
         candles = super::session_grid::align(ctx, h, req, candles).await?;

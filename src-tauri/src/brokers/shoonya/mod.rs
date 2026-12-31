@@ -2,6 +2,7 @@
 //! Bearer REST dialect, chart endpoints on the jKey form, GenAcsTok login,
 //! quote-identity retries, per-interval history windows.
 
+use crate::brokers::common::history::DiscoveredPrice;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
 
@@ -84,8 +85,9 @@ pub static CONFIG: NorenConfig = NorenConfig {
     drop_flat_open_bar: false,
     eod_widen: false,
     strict_candles: false,
-    pre_open_from_calendar: false,
-    fold_after_close: false,
+    pre_open_from_calendar: Some(DiscoveredPrice::LastTradedBar),
+    fold_after_close: true,
+    drop_holiday_bars: true,
     today_bar_utc: true,
     quote_identity_retries: 3,
     multiquote_batch: 20,
@@ -121,3 +123,6 @@ pub fn config() -> &'static NorenConfig {
 pub fn broker(symbols: SymbolResolver) -> NorenBroker {
     NorenBroker::new(&CONFIG, symbols)
 }
+
+#[cfg(test)]
+mod tests;

@@ -5,6 +5,7 @@ use super::transport::{
     emsg, is_no_data, is_session_error, noren_error, session, stat_ok, Category, Session,
 };
 use super::{NorenBroker, NorenConfig};
+use crate::brokers::common::history::PreOpenBars;
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
@@ -318,22 +319,22 @@ fn candle_from(el: &Value, strict: bool) -> Option<Candle> {
 /// bar-to-bar difference goes negative and a chart refuses the whole
 /// history on one such bar. The pre-open bars stay: the history service
 /// folds them into the session's opening price from the market calendar
-/// (`pre_open_minutes`, web #2482, which replaced the fixed 09:15 drop).
+/// (`pre_open`, web #2482, which replaced the fixed 09:15 drop).
 pub fn clean_intraday(candles: &mut [Candle]) {
     for c in candles.iter_mut() {
         c.volume = c.volume.max(0);
     }
 }
 
-/// The bar length of `interval` in minutes (the member's `intrv`) when its
-/// TPSeries bars include the pre-open (`NorenConfig::pre_open_from_calendar`,
-/// web flattrade `int(self.timeframe_map[interval])`); `None` for daily
-/// bars and for every other member.
-pub(crate) fn pre_open_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64> {
-    if !cfg.pre_open_from_calendar {
-        return None;
-    }
-    bar_minutes(cfg, interval)
+/// The pre-open bars among `interval`'s TPSeries bars
+/// (`NorenConfig::pre_open_from_calendar`), their length the member's
+/// `intrv` (web flattrade `int(self.timeframe_map[interval])`); `None` for
+/// daily bars and for every other member.
+pub(crate) fn pre_open(cfg: &NorenConfig, interval: &str) -> Option<PreOpenBars> {
+    Some(PreOpenBars {
+        price: cfg.pre_open_from_calendar?,
+        minutes: bar_minutes(cfg, interval)?,
+    })
 }
 
 /// Whether the history service folds `interval`'s bars at or after the
@@ -341,6 +342,12 @@ pub(crate) fn pre_open_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64>
 /// (`NorenConfig::fold_after_close`): intraday bars only.
 pub(crate) fn folds_after_close(cfg: &NorenConfig, interval: &str) -> bool {
     cfg.fold_after_close && bar_minutes(cfg, interval).is_some()
+}
+
+/// Whether the history service leaves `interval`'s bars on a holiday out
+/// (`NorenConfig::drop_holiday_bars`): intraday bars only.
+pub(crate) fn drops_holiday_bars(cfg: &NorenConfig, interval: &str) -> bool {
+    cfg.drop_holiday_bars && bar_minutes(cfg, interval).is_some()
 }
 
 /// The member's `intrv` for `interval` in minutes; `None` for daily bars
@@ -356,7 +363,8 @@ fn bar_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64> {
 /// `_today_candle`, #2570). `None` where the open, high, low or last price
 /// is absent, not positive or not finite, as before the market opens: an
 /// absent price reads as 0, which passes the repair and is charted as a
-/// drop to zero. The web still charts it for Flattrade, Shoonya and Zebu.
+/// drop to zero. The web leaves it out for TradeSmart and Shoonya (#3001)
+/// and still charts it for Flattrade and Zebu.
 pub(crate) fn today_candle(cfg: &NorenConfig, q: &Value, ts: i64) -> Option<Candle> {
     let c = Candle {
         timestamp: ts,

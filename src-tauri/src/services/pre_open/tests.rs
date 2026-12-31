@@ -5,6 +5,7 @@
 //! calendar, are in `brokers/flattrade/tests.rs`.
 
 use super::open_at_discovered_price;
+use crate::brokers::common::history::{DiscoveredPrice, PreOpenBars};
 use crate::brokers::types::Candle;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Asia::Kolkata;
@@ -43,7 +44,11 @@ type Row = (String, f64, f64, f64, f64, i64);
 /// first as the adapter hands them over, read back as the web's test does.
 fn fold(mut bars: Vec<Candle>, minutes: i64, opens: &HashMap<NaiveDate, i64>) -> Vec<Row> {
     bars.sort_by_key(|c| c.timestamp);
-    open_at_discovered_price(bars, minutes, opens)
+    let pre_open = PreOpenBars {
+        minutes,
+        price: DiscoveredPrice::LastBar,
+    };
+    open_at_discovered_price(bars, pre_open, opens)
         .iter()
         .map(|c| {
             let t = Kolkata.timestamp_opt(c.timestamp, 0).unwrap();

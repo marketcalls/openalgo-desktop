@@ -631,15 +631,24 @@ pub trait Broker: Send + Sync {
         false
     }
 
-    /// The bar length in minutes when this broker's intraday bars for
-    /// `req` include the pre-open (Flattrade's TPSeries: a flat 09:14 bar,
-    /// 14:05 to 14:19 on Muhurat 2026). The history service then leaves
-    /// those bars out and opens each session at the last pre-open close,
-    /// the discovered price, from the market calendar an adapter cannot
-    /// read (web flattrade `_open_at_discovered_price`, openalgo#2482).
-    /// Default: `None`, the bars are the session's own.
-    fn history_pre_open_minutes(&self, _req: &HistoryRequest) -> Option<i64> {
+    /// The pre-open bars among this broker's intraday bars for `req`
+    /// (Flattrade's TPSeries: a flat 09:14 bar, 14:05 to 14:19 on Muhurat
+    /// 2026). The history service then leaves those bars out and opens each
+    /// session at the discovered price, the last pre-open close that counts
+    /// for this broker, from the market calendar an adapter cannot read (web
+    /// flattrade `_open_at_discovered_price`, openalgo#2482). Default:
+    /// `None`, the bars are the session's own.
+    fn history_pre_open(&self, _req: &HistoryRequest) -> Option<common::history::PreOpenBars> {
         None
+    }
+
+    /// Whether this broker's intraday history for `req` can hold bars on a
+    /// day the exchange was closed (Shoonya: BSE on 25 Dec 2026; web
+    /// openalgo#3001). The history service then leaves out those on a
+    /// weekday the market calendar, which an adapter cannot read, lists as a
+    /// holiday for the exchange. Default: no.
+    fn history_drops_holiday_bars(&self, _req: &HistoryRequest) -> bool {
+        false
     }
 
     /// The bar length in seconds when this broker's intraday bars for
@@ -649,7 +658,7 @@ pub trait Broker: Send + Sync {
     /// openalgo#2798). The history service then leaves out the bars that
     /// end at or before the session open or start at or after its close,
     /// and moves a bar that runs past the open onto it, from the market
-    /// calendar an adapter cannot read. Unlike `history_pre_open_minutes`
+    /// calendar an adapter cannot read. Unlike `history_pre_open`
     /// no bar takes the pre-open price, and a bar may be a second long.
     /// Default: `None`, the bars are the session's own.
     fn history_session_bar_seconds(&self, _req: &HistoryRequest) -> Option<i64> {
