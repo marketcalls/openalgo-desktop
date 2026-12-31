@@ -151,7 +151,8 @@ fn gtt_event(
 /// pocketful gtt_api, openalgo#2467), which their adapters write too.
 /// IndMoney's adapter writes such a sentence (web openalgo#2529 answers a
 /// 5xx with its status and "IndMoney did not accept the GTT.", which reads
-/// as "not placed"), so it answers the same way.
+/// as "not placed"), so it answers the same way. Firstock's says to check
+/// its app, since it lists no OCO orders (web openalgo#3009).
 /// Another GTT broker's unknown answer (Zerodha's or Upstox's 2xx with
 /// neither its success nor its failure marker, `outcome::not_accepted`)
 /// reaches the web's GTT services as a failure and keeps the desktop's 500
@@ -159,7 +160,7 @@ fn gtt_event(
 /// a 502 would contradict. Either way the placement's uncertain outcome
 /// travels beside the answer (`live_place_reply`), as an order's does
 /// (`docs/port/order-outcomes.md`).
-const UNKNOWN_GTT_ANSWERED_502: &[&str] = &["indmoney", "pocketful"];
+const UNKNOWN_GTT_ANSWERED_502: &[&str] = &["firstock", "indmoney", "pocketful"];
 
 fn live_error(e: &AppError, internal: &str, broker: &str) -> Reply {
     match e {
@@ -528,6 +529,9 @@ pub async fn gtt_orderbook(ctx: &AppState, status: &str) -> Reply {
     if !h.broker.capabilities().gtt {
         return not_supported(&h.id);
     }
+    if let Some(why) = h.broker.no_gtt_book() {
+        return Reply::error(501, why);
+    }
     match h.broker.get_gtt_book(&h.auth, all).await {
         Ok(rows) => {
             let mut data: Vec<Value> = rows.iter().map(live_row).collect();
@@ -639,8 +643,8 @@ Check the GTT list before placing it again.";
         assert!(!placed.is_uncertain());
     }
 
-    /// Only Pocketful's and IndMoney's GTTs answer an unknown outcome with 502: Zerodha's
-    /// and Upstox's adapters return the error `outcome::not_accepted` builds
+    /// Only the GTTs of [`UNKNOWN_GTT_ANSWERED_502`] answer an unknown outcome
+    /// with 502: Zerodha's and Upstox's adapters return the error `outcome::not_accepted` builds
     /// for a 2xx with neither marker (zerodha/mod.rs `call_raw`, upstox
     /// `envelope_data`), whose text is their refusal wording. Their place,
     /// modify, cancel and book keep the 500 internal-error answer they had
@@ -706,7 +710,8 @@ Check the GTT list before placing it again.";
     /// accident fails here instead of silently routing live GTTs. Pocketful
     /// joined with its single-trigger GTT (web openalgo#2467), IndMoney with
     /// its smart-order GTT (web openalgo#2529, which left the web test's own
-    /// list unchanged, so that test fails on web main: a web test defect).
+    /// list unchanged, so that test fails on web main: a web test defect),
+    /// Firstock with its OCO orders (web openalgo#3009).
     #[test]
     fn only_the_webs_gtt_brokers_route_live_gtts() {
         let reg = crate::brokers::BrokerRegistry::new();
@@ -720,6 +725,7 @@ Check the GTT list before placing it again.";
             [
                 "angel",
                 "dhan",
+                "firstock",
                 "fyers",
                 "indmoney",
                 "pocketful",

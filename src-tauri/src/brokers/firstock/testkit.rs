@@ -18,6 +18,10 @@ type Answer = dyn Fn(&str, &Value) -> Reply + Send + Sync;
 #[derive(Debug, Clone)]
 pub(super) enum Reply {
     Json(u16, Value),
+    Text(u16, &'static str),
+    /// Headers, then the connection breaks inside the body: the request was
+    /// sent and its answer lost.
+    Cut,
 }
 
 impl Reply {
@@ -25,6 +29,13 @@ impl Reply {
         let status = |code| StatusCode::from_u16(code).unwrap();
         match self {
             Reply::Json(code, v) => (status(code), v.to_string()).into_response(),
+            Reply::Text(code, text) => (status(code), text).into_response(),
+            Reply::Cut => {
+                let broken = futures_util::stream::once(async {
+                    Err::<Bytes, std::io::Error>(std::io::Error::other("connection cut"))
+                });
+                axum::body::Body::from_stream(broken).into_response()
+            }
         }
     }
 }

@@ -13,6 +13,7 @@
 //! password and TOTP. The stored token is `userId:::susertoken`.
 
 pub mod data;
+mod gtt;
 mod history;
 pub mod mapping;
 pub mod master_contract;
@@ -142,6 +143,15 @@ pub fn is_success(v: &Value) -> bool {
     v.get("status").and_then(Value::as_str) == Some("success")
 }
 
+/// Whether Firstock says itself that it failed. `{}` or `null` say nothing.
+pub(crate) fn says_failed(v: &Value) -> bool {
+    let status = v.get("status").and_then(Value::as_str).unwrap_or_default();
+    matches!(
+        status.to_ascii_lowercase().as_str(),
+        "failed" | "failure" | "error"
+    ) || v.get("error").is_some_and(|e| !e.is_null())
+}
+
 /// Trader-facing error for a refused call.
 pub fn firstock_error(v: &Value) -> AppError {
     let m = error_message(v);
@@ -211,38 +221,49 @@ impl FirstockBroker {
         }
     }
 
-    /// POST `{base}{endpoint}` with `jKey` and `userId` added: the HTTP status
-    /// and the decoded body. A plain-text "rate limit" answer is retried once
-    /// after a second, except for an order, change or cancel that Firstock may
-    /// have taken all the same.
-    pub(crate) async fn answer(
+    /// POST `{base}{endpoint}` once, with `jKey` and `userId` added: the HTTP
+    /// status and the body as it came.
+    pub(crate) async fn post(
         &self,
         endpoint: &str,
-        mut body: Value,
+        body: &Value,
         s: &Session,
-    ) -> Result<(reqwest::StatusCode, Value)> {
+    ) -> Result<(reqwest::StatusCode, bytes::Bytes)> {
+        let mut body = body.clone();
         if let Some(o) = body.as_object_mut() {
             o.insert("jKey".into(), json!(s.jkey));
             o.insert("userId".into(), json!(s.uid));
         }
-        let url = format!("{}{}", self.base_url, endpoint);
         let timeout = if endpoint == "/timePriceSeries" {
             Duration::from_secs(120)
         } else {
             http::REQUEST_TIMEOUT
         };
+        let resp = self
+            .http
+            .post(format!("{}{}", self.base_url, endpoint))
+            .timeout(timeout)
+            .header("Accept", "application/json")
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        let bytes = resp.bytes().await?;
+        outcome::note_answer(status.as_u16(), &bytes);
+        Ok((status, bytes))
+    }
+
+    /// [`Self::post`] and its decoded body. A plain-text "rate limit" answer
+    /// is retried once after a second, except for an order, change or cancel
+    /// that Firstock may have taken all the same.
+    pub(crate) async fn answer(
+        &self,
+        endpoint: &str,
+        body: Value,
+        s: &Session,
+    ) -> Result<(reqwest::StatusCode, Value)> {
         for attempt in 0..2 {
-            let resp = self
-                .http
-                .post(&url)
-                .timeout(timeout)
-                .header("Accept", "application/json")
-                .json(&body)
-                .send()
-                .await?;
-            let status = resp.status();
-            let bytes = resp.bytes().await?;
-            outcome::note_answer(status.as_u16(), &bytes);
+            let (status, bytes) = self.post(endpoint, &body, s).await?;
             if is_plain_rate_limit(&bytes) {
                 if ORDER_WRITES.contains(&endpoint)
                     && !outcome::answer::turns_away(status.as_u16(), &bytes)
@@ -296,13 +317,7 @@ impl FirstockBroker {
             // object) is a definite refusal inside a placement (LOG-08),
             // unknown after a server error. Anything else (`{}`, `null`)
             // stays unmarked, so a placement reads it as unknown.
-            let failed = v.get("status").and_then(Value::as_str).is_some_and(|s| {
-                matches!(
-                    s.to_ascii_lowercase().as_str(),
-                    "failed" | "failure" | "error"
-                )
-            }) || v.get("error").is_some_and(|e| !e.is_null());
-            if failed {
+            if says_failed(&v) {
                 Err(outcome::definite(firstock_error(&v)))
             } else {
                 Err(firstock_error(&v))
@@ -425,7 +440,7 @@ impl Broker for FirstockBroker {
             history: true,
             multiquotes_batch: true,
             margin: true,
-            gtt: false,
+            gtt: true,
             streaming: true,
             order_feed: false,
             depth_levels: &[5],
@@ -536,6 +551,27 @@ impl Broker for FirstockBroker {
 
     fn history_drops_holiday_bars(&self, req: &HistoryRequest) -> bool {
         req.interval != "D"
+    }
+
+    async fn place_gtt(&self, auth: &AuthToken, req: &GttRequest) -> Result<GttResponse> {
+        gtt::place_gtt(self, auth, req).await
+    }
+
+    async fn modify_gtt(
+        &self,
+        auth: &AuthToken,
+        trigger_id: &str,
+        req: &GttRequest,
+    ) -> Result<GttResponse> {
+        gtt::modify_gtt(self, auth, trigger_id, req).await
+    }
+
+    async fn cancel_gtt(&self, auth: &AuthToken, trigger_id: &str) -> Result<GttResponse> {
+        gtt::cancel_gtt(self, auth, trigger_id).await
+    }
+
+    fn no_gtt_book(&self) -> Option<&'static str> {
+        Some(gtt::NO_BOOK)
     }
 
     async fn download_master_contract(&self, auth: &AuthToken) -> Result<Vec<SymbolData>> {

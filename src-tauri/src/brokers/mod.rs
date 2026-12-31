@@ -692,6 +692,13 @@ pub trait Broker: Send + Sync {
         Err(AppError::Unsupported("gtt"))
     }
 
+    /// What a trader reads in place of the GTT book, answered with HTTP 501,
+    /// when the broker takes GTTs but lists none (Firstock, web
+    /// openalgo#3009). Default: there is a book.
+    fn no_gtt_book(&self) -> Option<&'static str> {
+        None
+    }
+
     // ---- master contract ----
 
     /// Download and normalise the broker's instrument list.
