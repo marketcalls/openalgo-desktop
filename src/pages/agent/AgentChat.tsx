@@ -81,7 +81,7 @@ import { Button } from '@/components/ui/button'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useModelChoice } from '@/lib/agent/useModelChoice'
+import { useChatModel } from '@/lib/agent/useChatModel'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -116,8 +116,7 @@ export default function AgentChat() {
   const navigate = useNavigate()
   const routeId = idFrom(useParams().conversationId)
   const [routeError, setRouteError] = useState<string | null>(null)
-  // Remembered in this browser and shared with the /charts panel.
-  const [modelId, setModelId] = useModelChoice()
+  const model = useChatModel()
   // Per turn, not persisted: effort belongs to the question being asked.
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const [editError, setEditError] = useState<string | null>(null)
@@ -137,7 +136,7 @@ export default function AgentChat() {
     running,
     error,
     conversationId,
-    send,
+    send: sendTurn,
     stop,
     rejoin,
     isIdleIn,
@@ -146,7 +145,7 @@ export default function AgentChat() {
     setConversation,
   } = useAgentStream({
     surface: 'chat',
-    modelId,
+    modelId: model.modelId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
     // operator's own trading setting, so a session that asks while trading is
@@ -175,6 +174,15 @@ export default function AgentChat() {
       }
     },
   })
+
+  const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
+  const send = useCallback(
+    (...turn: Parameters<typeof sendTurn>) => {
+      turnAsked()
+      return sendTurn(...turn)
+    },
+    [sendTurn, turnAsked]
+  )
 
   /**
    * Where a spoken turn's answer is collected while it streams.
@@ -442,9 +450,10 @@ export default function AgentChat() {
       // Ahead of the commit, so the route effect sees this chat as already open.
       conversationIdRef.current = id
       setRouteError(null)
+      openModel(conversation.model_id ?? null)
       void openStored(id, loaded, conversation.running ?? false)
     },
-    [openStored]
+    [openModel, openStored]
   )
 
   const handleSelectConversation = useCallback(
@@ -459,8 +468,9 @@ export default function AgentChat() {
   /** An empty thread; nothing is stored until it is asked something. */
   const startChat = useCallback(() => {
     conversationIdRef.current = null
+    startNewModel()
     reset()
-  }, [reset])
+  }, [reset, startNewModel])
 
   const handleNewChat = useCallback(() => {
     setRouteError(null)
@@ -642,11 +652,11 @@ export default function AgentChat() {
 
         <div className="shrink-0 border-t border-border">
           <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-            {(error || editError || routeError) && (
+            {(error || editError || routeError || model.error) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
                 <AlertDescription className="text-xs">
-                  {error || editError || routeError}
+                  {error || editError || routeError || model.error}
                 </AlertDescription>
               </Alert>
             )}
@@ -657,22 +667,23 @@ export default function AgentChat() {
               running={running}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
-              modelId={modelId}
+              modelId={model.modelId}
               controls={
                 <>
                   <ModelPicker
-                    value={modelId}
-                    onChange={setModelId}
+                    value={model.own}
+                    onChange={(next) => changeModel(conversationId, next)}
                     effort={effort}
                     onEffortChange={setEffort}
-                    disabled={running}
+                    follow={{ modelId: model.followed }}
+                    disabled={running || model.moving}
                   />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character
                       when the question is spoken instead of typed. */}
                   <VoiceButton
-                    modelId={modelId}
+                    modelId={model.modelId}
                     tradingEnabled={settings.data?.data.trading_enabled ?? false}
                     ask={askByVoice}
                     onSpokenLine={handleSpokenLine}

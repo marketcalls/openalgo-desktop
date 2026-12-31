@@ -278,6 +278,43 @@ Feature: The Agent and the chart Assistant
       | no message contains it                | "No messages contain "straddle""                     |
       | the conversations could not be read   | "Could not search your chats. Try again in a moment." |
 
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/model.rs "a_new_chat_keeps_the_model_its_first_message_named"
+  # Test: src-tauri/src/agent/chat/tests/model.rs "an_approval_runs_on_the_chats_model"
+  # Test: src/pages/agent/AgentChat.model.test.tsx "keeps the model picked for a new chat in that chat only"
+  # Test: src/components/trading/AgentPanel.test.tsx "comes back to its chat on the model of that chat"
+  @FR-AI-70
+  Scenario: A model picked in one conversation stays there
+    Given "Luna" is the default model
+    When the trader picks "Sol" in a new conversation and asks two questions
+    Then both are answered by "Sol", and so is an order they approve there
+    And the next new conversation starts on "Luna"
+
+  # Source: src-tauri/src/agent/conversations/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/model.rs "a_chat_moves_to_another_model_and_back"
+  # Test: src-tauri/src/agent/models/tests.rs "deleting_a_model_takes_its_own_key_and_hands_the_default_on"
+  # Test: src/pages/agent/AgentChat.model.test.tsx "moves a stored chat to another model, and back to the default"
+  @FR-AI-70
+  Scenario Outline: A conversation goes back to the default model
+    Given "Luna" is the default model
+    And the trader moved a conversation to "Sol"
+    When <what happens>
+    Then its next question is answered by "Luna"
+
+    Examples:
+      | what happens                                          |
+      | they choose "Use the default model" in its model menu |
+      | "Sol" is deleted in the Agent settings                |
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/model.rs "a_chat_on_a_model_switched_off_is_refused"
+  @FR-AI-70
+  Scenario: The model of a conversation was switched off
+    Given a conversation runs on "Sol"
+    And "Sol" was switched off in the Agent settings
+    When the trader asks a question there
+    Then it is refused with the reason, and no other model answers it
+
   # Source: src/components/agent/Composer.tsx
   # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a text file when the model cannot see"
   # Test: src-tauri/src/agent/chat/tests.rs "bodies_are_bounded_and_images_need_a_model_that_sees"

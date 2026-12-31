@@ -1364,6 +1364,18 @@ export async function getConversation(id: number, through?: number): Promise<Con
   }
 }
 
+/** Move a chat to another model, or back to the default with null. */
+export async function setConversationModel(
+  id: number,
+  modelId: number | null
+): Promise<Conversation> {
+  const response = await webClient.put<{ data: Conversation }>(
+    `${AGENT_API_BASE}/conversations/${id}/model`,
+    { model_id: modelId }
+  )
+  return response.data.data
+}
+
 /** A question or answer in a past chat that contains the text searched for. */
 export interface MessageHit {
   conversation_id: number

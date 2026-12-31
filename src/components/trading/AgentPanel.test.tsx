@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChartContext } from '@/lib/trading/chartContract'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { act, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
 /** Every stream the panel opens, so the request body can be inspected. */
@@ -62,7 +62,14 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (!read) throw { response: { status: 404, data: { message: 'Conversation not found' } } }
     return read()
   },
+  setConversationModel: (id: number, modelId: number | null) => move(id, modelId),
 }))
+
+/** How a chat is moved to another model. */
+let move = async (id: number, modelId: number | null): Promise<unknown> => ({
+  id,
+  model_id: modelId,
+})
 
 /** The stored chats, by id; the reads of each, in order. */
 let chats: Record<number, () => Promise<unknown>> = {}
@@ -541,36 +548,87 @@ describe('AgentPanel model choice', () => {
     model(1, 'gpt-4.1', { is_default: true }),
     model(2, 'claude-sonnet-5-5', { provider_kind: 'anthropic' }),
   ]
+  const panel = () => <AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />
 
-  it('runs on the model chosen on /agent, remembered in this browser', async () => {
+  async function ask() {
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+  }
+
+  it('runs on the default while there is one, whatever was picked last', async () => {
     models = both()
     localStorage.setItem('oa-agent-model', '2')
-    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
-
-    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
-    await userEvent.type(box(), 'read this chart{Enter}')
-    await waitFor(() => expect(streams).toHaveLength(1))
-    expect(streams[0].body.model_id).toBe(2)
-  })
-
-  it('sends no model when none was chosen, so the configured default runs', async () => {
-    models = both()
-    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    wrap(panel())
 
     expect(await screen.findByRole('button', { name: /gpt-4\.1/ })).toBeInTheDocument()
-    await userEvent.type(box(), 'read this chart{Enter}')
-    await waitFor(() => expect(streams).toHaveLength(1))
+    await ask()
     expect(streams[0].body).not.toHaveProperty('model_id')
   })
 
-  it('forgets a remembered model that is no longer enabled and runs the default', async () => {
-    models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'old-model', { enabled: false })]
+  it('runs on the model picked last, on /agent too, while none is the default', async () => {
+    models = both().map((row) => ({ ...row, is_default: false }))
     localStorage.setItem('oa-agent-model', '2')
-    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    wrap(panel())
+
+    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
+    await ask()
+    expect(streams[0].body.model_id).toBe(2)
+
+    // Another tab picks another model: this chat keeps the one it started on.
+    localStorage.setItem('oa-agent-model', '1')
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'oa-agent-model' }))
+    })
+    await userEvent.type(box(), 'and now{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body.model_id).toBe(2)
+  })
+
+  it('comes back to its chat on the model of that chat', async () => {
+    models = both()
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    const read = storedChat(61, { answer: 'It broke out.' })
+    chats[61] = async () => ({ ...read, conversation: { ...read.conversation, model_id: 2 } })
+    wrap(panel())
+
+    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
+    await ask()
+    expect(streams[0].body.model_id).toBe(2)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    expect(await screen.findByRole('button', { name: /gpt-4\.1/ })).toBeInTheDocument()
+  })
+
+  it('moves its stored chat to the model picked, and says when it could not', async () => {
+    models = both()
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    chats[61] = async () => storedChat(61, { answer: 'It broke out.' })
+    wrap(panel())
+    await screen.findByText('It broke out.')
+    const pickSonnet = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: /^Model gpt-4\.1/ }))
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: /^claude-sonnet/ }))
+    }
+
+    move = async () => {
+      throw { response: { data: { message: 'model_id names no enabled model' } } }
+    }
+    await pickSonnet()
+    expect(await screen.findByText('model_id names no enabled model')).toBeInTheDocument()
+
+    move = async (id, modelId) => ({ id, model_id: modelId })
+    await pickSonnet()
+    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
+    expect(screen.queryByText('model_id names no enabled model')).not.toBeInTheDocument()
+  })
+
+  it('forgets a remembered model that is no longer enabled', async () => {
+    models = [model(1, 'gpt-4.1'), model(2, 'old-model', { enabled: false })]
+    localStorage.setItem('oa-agent-model', '2')
+    wrap(panel())
 
     await waitFor(() => expect(localStorage.getItem('oa-agent-model')).toBeNull())
-    await userEvent.type(box(), 'read this chart{Enter}')
-    await waitFor(() => expect(streams).toHaveLength(1))
+    await ask()
     expect(streams[0].body).not.toHaveProperty('model_id')
   })
 })

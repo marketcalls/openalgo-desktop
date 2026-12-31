@@ -139,7 +139,7 @@ pub async fn start(
             .and_then(Value::as_object)
             .cloned(),
         runtime_lines: lines.clone(),
-        model_id,
+        model_id: build::model_of_turn(&conversation, model_id),
         effort: effort.clone(),
         require_vision: attachments::has_image(&files),
         resuming: false,
@@ -160,6 +160,7 @@ pub async fn start(
         web_search,
         attachments::stored_metadata(&files),
     );
+    build::keep_first_model(app, conversation.id, model_id).await;
     let user_row = build::store_user_message(app, conversation.id, &message, notices).await?;
     let input = model_input(&message, &files);
     Ok(launch(
@@ -323,6 +324,7 @@ pub async fn resume(
     let lines = Some(request::runtime_lines(body.get("chart_context")))
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
+    let model_id = build::model_of_turn(&conversation, build::model_id_of(&body)?);
     let mut conversation = conversation;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
@@ -340,7 +342,7 @@ pub async fn resume(
             .and_then(Value::as_object)
             .cloned(),
         runtime_lines: lines,
-        model_id: build::model_id_of(&body)?,
+        model_id,
         effort: effort.or(stored_effort),
         require_vision: false,
         resuming: true,

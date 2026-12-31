@@ -251,7 +251,20 @@ async fn deleting_a_model_takes_its_own_key_and_hands_the_default_on() {
         "sk-shared-key-1234",
     )
     .unwrap();
+    use crate::agent::conversations::store as chats;
+    let chat_on = |model: i64| {
+        let chat = chats::create_conversation(&conn, "trader", None, "chat", now).unwrap();
+        chats::set_model(&conn, chat.id, "trader", Some(model)).unwrap();
+        chat.id
+    };
+    let model_of = |chat: i64| {
+        let row = chats::get_conversation(&conn, chat, "trader").unwrap();
+        row.unwrap().model_id
+    };
+    let (gone, kept) = (chat_on(a.id), chat_on(b.id));
     store::delete(&conn, a.id).unwrap();
+    assert_eq!(model_of(gone), None, "a chat of a deleted model follows");
+    assert_eq!(model_of(kept), Some(b.id));
     assert!(secrets::get(&conn, &t.ctx.security, &format!("model:{}", a.id)).is_none());
     assert!(secrets::get(&conn, &t.ctx.security, "provider:openai").is_some());
     assert!(store::get(&conn, b.id).unwrap().unwrap().is_default);

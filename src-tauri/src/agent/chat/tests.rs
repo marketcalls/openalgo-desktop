@@ -17,6 +17,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod live;
+mod model;
 mod session_end;
 mod web;
 

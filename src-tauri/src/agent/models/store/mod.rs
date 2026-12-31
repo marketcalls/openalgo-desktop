@@ -324,9 +324,10 @@ fn promote_replacement(conn: &Connection, excluded: i64) -> rusqlite::Result<()>
     Ok(())
 }
 
-/// Remove a model with its own key override and its default status (the
-/// web's `delete_model`). The `model:{id}` key goes too: SQLite reuses a
-/// deleted highest id, and a key left behind would become the next model's.
+/// Remove a model with its own key override, its default status and every
+/// chat's choice of it (the web's `delete_model`). The `model:{id}` key goes
+/// too: SQLite reuses a deleted highest id, and a key or a choice left
+/// behind would become the next model's.
 pub fn delete(conn: &Connection, id: i64) -> Answer<()> {
     let run = || -> rusqlite::Result<Answer<()>> {
         let tx = crate::db::sqlite::write_transaction(conn)?;
@@ -343,6 +344,10 @@ pub fn delete(conn: &Connection, id: i64) -> Answer<()> {
         tx.execute(
             "DELETE FROM ag_secret WHERE name = ?1",
             params![model_secret_name(id)],
+        )?;
+        tx.execute(
+            "UPDATE ag_conversation SET model_id = NULL WHERE model_id = ?1",
+            params![id],
         )?;
         tx.execute("DELETE FROM ag_provider_model WHERE id = ?1", params![id])?;
         if was_default {

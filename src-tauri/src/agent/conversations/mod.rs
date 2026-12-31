@@ -13,6 +13,7 @@ pub mod store;
 
 use crate::agent::chat::{self, Caller};
 use crate::agent::contract::tool::Surface;
+use crate::agent::models;
 use crate::agent::reply::{Refusal, NOT_FOUND};
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
@@ -222,6 +223,42 @@ async fn read_one(
     .await
     .map_err(failed("Could not read the conversation"))?
     .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))
+}
+
+/// `PUT /agent/api/conversations/{id}/model` `{model_id}`: move a chat to
+/// another model, or with null back to the default. The next question runs
+/// on it; an answer being written is not touched.
+pub async fn set_model(
+    app: &Arc<AppState>,
+    user: &str,
+    id: i64,
+    body: &Map<String, Value>,
+) -> Result<Value, Refusal> {
+    let model_id = match body.get("model_id") {
+        None | Some(Value::Null) => None,
+        Some(named) => Some(named.as_i64().ok_or_else(|| {
+            Refusal::bad_request("model_id must be a model's id, or null for the default model")
+        })?),
+    };
+    let user = user.to_string();
+    let moved = app
+        .blocking(move |ctx| {
+            let conn = ctx.sqlite.conn()?;
+            if store::get_conversation(&conn, id, &user)?.is_none() {
+                return Ok(Err(Refusal::new(404, NOT_FOUND, None)));
+            }
+            if let Some(model) = model_id {
+                if !models::store::get(&conn, model)?.is_some_and(|m| m.enabled) {
+                    return Ok(Err(Refusal::bad_request("model_id names no enabled model")));
+                }
+            }
+            store::set_model(&conn, id, &user, model_id)
+                .map(|row| row.ok_or_else(|| Refusal::new(404, NOT_FOUND, None)))
+        })
+        .await
+        .map_err(failed("Could not change the conversation's model"))??;
+    let running = app.agent.runs().is_running(id);
+    Ok(json!({"status": "success", "data": shown(&moved, running)}))
 }
 
 /// `DELETE /agent/api/conversations/{id}`. Its answer stops first: it would

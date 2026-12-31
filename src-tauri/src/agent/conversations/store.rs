@@ -323,6 +323,33 @@ pub fn update_conversation(
     get_conversation(conn, id, user)
 }
 
+/// Move a conversation to a model of its own, or back to following with
+/// none. It keeps its place in the list.
+pub fn set_model(
+    conn: &Connection,
+    id: i64,
+    user: &str,
+    model_id: Option<i64>,
+) -> Result<Option<Conversation>> {
+    conn.execute(
+        "UPDATE ag_conversation SET model_id = ?3 WHERE id = ?1 AND user_id = ?2",
+        params![id, user, model_id],
+    )?;
+    get_conversation(conn, id, user)
+}
+
+/// Keep the model the first question of a conversation named as its own.
+/// Later questions, and one in a chat that has a model, change nothing.
+pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE ag_conversation SET model_id = ?2
+         WHERE id = ?1 AND model_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM ag_run WHERE conversation_id = ?1)",
+        params![id, model_id],
+    )?;
+    Ok(())
+}
+
 /// Delete a conversation with its messages, runs and paused runs; false
 /// when it is not the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {

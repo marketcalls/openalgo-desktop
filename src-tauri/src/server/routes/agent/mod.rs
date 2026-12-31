@@ -36,7 +36,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request},
     http::{header, request::Parts, HeaderValue, Method, StatusCode},
     response::Response,
-    routing::{delete, get, post, MethodRouter},
+    routing::{delete, get, post, put, MethodRouter},
 };
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -82,6 +82,9 @@ fn chat_table() -> Vec<RouteSpec> {
         }),
         spec("/agent/api/conversations/{id}", Method::DELETE, || {
             delete(conversations::delete_one)
+        }),
+        spec("/agent/api/conversations/{id}/model", Method::PUT, || {
+            put(conversations::set_model).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
         spec("/agent/api/conversations/{id}/live", Method::POST, || {
             post(chat::live).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))

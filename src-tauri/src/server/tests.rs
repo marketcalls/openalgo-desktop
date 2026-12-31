@@ -698,6 +698,7 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         "GET /agent/api/conversations/{id}",
         "DELETE /agent/api/conversations/{id}",
         "DELETE /agent/api/conversations/{id}/messages/{message_id}",
+        "PUT /agent/api/conversations/{id}/model",
         "POST /agent/api/conversations/{id}/live",
         "POST /agent/api/chat/stream",
         "POST /agent/api/chat/confirm",

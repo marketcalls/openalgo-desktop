@@ -107,6 +107,30 @@ pub fn model_id_of(body: &Map<String, Value>) -> Result<Option<i64>, Refusal> {
     }
 }
 
+/// The model a question or an approval in `conversation` runs on: the one
+/// the request names, else the chat's own (web openalgo#2683), else none,
+/// the default. A chat whose own model was switched off is refused, never
+/// moved to another one in silence.
+pub fn model_of_turn(conversation: &Conversation, asked: Option<i64>) -> Option<i64> {
+    asked.or(conversation.model_id)
+}
+
+/// Keep the model a chat's first question named as the chat's own. A chat
+/// that could not keep it answers all the same.
+pub async fn keep_first_model(app: &Arc<AppState>, conversation: i64, named: Option<i64>) {
+    let Some(model) = named else { return };
+    let kept = app
+        .blocking(move |ctx| store::keep_first_model(&*ctx.sqlite.conn()?, conversation, model))
+        .await;
+    if let Err(e) = kept {
+        tracing::warn!(
+            "Conversation {} could not keep its model: {}",
+            conversation,
+            e
+        );
+    }
+}
+
 pub async fn owned_conversation(
     app: &Arc<AppState>,
     id: i64,

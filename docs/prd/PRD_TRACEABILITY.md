@@ -116,6 +116,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-67 | `src/components/agent/Composer.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-68 | `src/lib/agent/timeStamps.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-69 | `src-tauri/src/agent/conversations/search.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-70 | `src/lib/agent/useChatModel.ts` | [agent](../bdd/agent.feature) | 3 of 3 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

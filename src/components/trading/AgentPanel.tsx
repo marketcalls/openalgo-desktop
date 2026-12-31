@@ -63,7 +63,7 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
-import { useModelChoice } from '@/lib/agent/useModelChoice'
+import { useChatModel } from '@/lib/agent/useChatModel'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -155,9 +155,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
-  // The same model as /agent, remembered in this browser. Effort belongs to
-  // the question, so it is per turn and not remembered.
-  const [modelId, setModelId] = useModelChoice()
+  // Effort belongs to the question, so it is per turn and not remembered.
+  const model = useChatModel()
   const [effort, setEffort] = useState<ReasoningEffort>('off')
 
   // The trading switch lives on the config page; the panel only reads it, and
@@ -184,7 +183,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     setConversation,
   } = useAgentStream({
     surface: 'chart',
-    modelId,
+    modelId: model.modelId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
     // operator's own trading setting, and every order tool pauses the run for
@@ -194,6 +193,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     onChartCommand,
   })
 
+  const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
   const stamped = useStampedIds(messages)
   usePinNewestQuestion(threadRef, messages)
 
@@ -215,6 +215,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           writeOpenChat(null)
           return
         }
+        openModel(conversation.model_id ?? null)
         await openStored(id, hydrateMessages(stored, openRequests), conversation.running ?? false)
       } catch (cause) {
         if (taken.current) return
@@ -224,7 +225,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         else setOpenError(agentErrorMessage(cause, OPEN_FAILED))
       }
     },
-    [openStored]
+    [openModel, openStored]
   )
 
   const restored = useRef(false)
@@ -239,16 +240,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     taken.current = true
     writeOpenChat(null)
     setOpenError(null)
+    startNewModel()
     reset()
-  }, [reset])
+  }, [reset, startNewModel])
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
       taken.current = true
       setOpenError(null)
+      turnAsked()
       void send(text, turn)
     },
-    [send]
+    [send, turnAsked]
   )
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
@@ -334,10 +337,12 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           </div>
 
           <div className={cn('shrink-0 space-y-2 border-t px-3 py-2.5', RULE)}>
-            {(error || openError) && (
+            {(error || openError || model.error) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="size-4" aria-hidden />
-                <AlertDescription className="text-xs">{error || openError}</AlertDescription>
+                <AlertDescription className="text-xs">
+                  {error || openError || model.error}
+                </AlertDescription>
               </Alert>
             )}
             {/* Above the box, and withheld while a turn runs: a chip that
@@ -368,14 +373,15 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               placeholder="Ask about this chart"
               // The row the picker shows, so the attach control and the turn
               // agree about which model has to read a file or a screenshot.
-              modelId={modelId}
+              modelId={model.modelId}
               controls={
                 <ModelPicker
-                  value={modelId}
-                  onChange={setModelId}
+                  value={model.own}
+                  onChange={(next) => changeModel(conversationId, next)}
                   effort={effort}
                   onEffortChange={setEffort}
-                  disabled={running}
+                  follow={{ modelId: model.followed }}
+                  disabled={running || model.moving}
                 />
               }
               onCaptureChart={onCaptureChart}

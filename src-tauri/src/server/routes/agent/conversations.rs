@@ -73,6 +73,23 @@ pub async fn get_one(
     }
 }
 
+/// `PUT {id}/model`: the chat's own model from its next question on.
+pub async fn set_model(
+    State(ctx): Ctx,
+    Caller(c): ApiCaller,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    AgentBody(body): AgentBody,
+) -> Response {
+    match path_id(&id, uri.path()) {
+        Ok(id) => answer(
+            service::set_model(&ctx, &c.user, id, &body).await,
+            StatusCode::OK,
+        ),
+        Err(r) => *r,
+    }
+}
+
 /// `DELETE {id}`.
 pub async fn delete_one(
     State(ctx): Ctx,
