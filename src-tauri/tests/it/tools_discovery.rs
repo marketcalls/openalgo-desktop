@@ -451,8 +451,8 @@ fn oct_5() -> DateTime<Utc> {
 
 /// T02: each broker's own master file, through its own parser. Their
 /// `name` columns differ (Fyers a description, Upstox a company name,
-/// AliceBlue futures without `DDMMMYY` in the symbol, Shoonya BFO the
-/// leading letters); the calendars must not.
+/// AliceBlue futures without `DDMMMYY` in the symbol); the calendars must
+/// not.
 #[test]
 fn every_brokers_master_lists_the_same_calendars() {
     use openalgo_desktop_lib::brokers;

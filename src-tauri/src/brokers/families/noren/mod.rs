@@ -122,15 +122,12 @@ pub enum BfoNaming {
     /// The `Symbol` and `OptionType` columns, as on every other segment
     /// (flattrade).
     Columns,
-    /// The leading letters of the trading symbol, the type from its
-    /// suffix (shoonya, zebu: web `re.match("[A-Za-z]+")`, so SENSEX50
-    /// reads SENSEX and M&M reads M).
-    LeadingLetters,
     /// The trading symbol less its expiry, strike and type, anchored on
-    /// the expiry's year, the type from its suffix (tradesmart, web #2475):
-    /// its BFO `Symbol` column holds codes (`BSXOPT`, `SX50FUT`), and the
-    /// stem keeps SENSEX50, M&M, BAJAJ-AUTO and 360ONE whole
-    /// (`master_contract::bfo_stem`).
+    /// the expiry's year, the type from its suffix (tradesmart, web #2475;
+    /// shoonya, web #3001; zebu, whose file is the same and whose web code
+    /// still takes the leading letters): the BFO `Symbol` column holds codes
+    /// (`BSXOPT`, `SX50FUT`), and the stem keeps SENSEX50, M&M, BAJAJ-AUTO
+    /// and 360ONE whole (`master_contract::bfo_stem`).
     TradingSymbolStem,
 }
 

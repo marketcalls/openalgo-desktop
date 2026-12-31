@@ -98,8 +98,7 @@ itself. From 1 January 2027 BSE charges less on shares and more on options:
 | Sensex 50 and stock options | Rs 500 per crore of premium | Rs 500 per crore of premium |
 
 The Brokerage Calculator asks for no symbol, so it prices every BSE option as
-a Sensex or Bankex one. Logged in to Shoonya or Zebu, a Sensex 50 option pays
-the Sensex rate, because these brokers' symbols do not tell the two apart.
+a Sensex or Bankex one.
 
 Not charged: depository (DP) charges on a delivery sell, and STT on an
 option that is held to expiry and exercised (expiry settlement closes the

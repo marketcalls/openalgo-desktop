@@ -73,7 +73,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
     nse_all_eq: false,
     bse_drop_without_exchange: false,
     bse_drop_zero_tick: false,
-    bfo_naming: BfoNaming::LeadingLetters,
+    bfo_naming: BfoNaming::TradingSymbolStem,
     timeframes: TIMEFRAMES_WITH_4H,
     history_window_secs: None,
     eod_index_names: &[],
