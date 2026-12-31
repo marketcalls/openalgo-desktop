@@ -17,7 +17,7 @@ import type {
   WebSearchConfig,
 } from '@/api/agent'
 import { linkProviderLabel } from '@/lib/agent/webSearchRouting'
-import type { ChatGptPanelState } from './ChatGptSubscriptionPanel'
+import type { ChatGptPanelState } from './chatGptSignIn'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {
@@ -28,20 +28,21 @@ export interface RowStatus {
 /** What a row's button says: Manage once it works, Set up while it does not. */
 export type RowAction = 'Set up' | 'Manage'
 
+function withAccount(text: string, account: string | null | undefined): string {
+  return account ? `${text} · ${account}` : text
+}
+
 export function chatGptStatus(
   state: ChatGptPanelState,
   status: ChatGptStatus | undefined
 ): { status: RowStatus; action: RowAction } {
   switch (state) {
-    case 'connected':
+    case 'signed_in':
       return {
-        status: {
-          tone: 'ready',
-          text: status?.account_id ? `Signed in · ${status.account_id}` : 'Signed in',
-        },
+        status: { tone: 'ready', text: withAccount('Signed in', status?.email) },
         action: 'Manage',
       }
-    case 'connecting':
+    case 'waiting':
       return { status: { tone: null, text: 'Signing in…' }, action: 'Set up' }
     case 'loading':
       return { status: { tone: null, text: 'Checking' }, action: 'Set up' }

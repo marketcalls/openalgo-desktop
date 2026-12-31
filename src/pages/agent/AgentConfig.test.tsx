@@ -34,8 +34,7 @@ vi.mock('@/components/agent/config/RegisteredModelsTable', () => ({
 vi.mock('@/components/agent/config/ProviderCatalogPanel', () => ({
   ProviderCatalogPanel: stub('provider catalogue'),
 }))
-vi.mock('@/components/agent/config/ChatGptSubscriptionPanel', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/components/agent/config/ChatGptSubscriptionPanel')>()),
+vi.mock('@/components/agent/config/ChatGptSubscriptionPanel', () => ({
   ChatGptSubscriptionPanel: stub('chatgpt panel'),
 }))
 vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({

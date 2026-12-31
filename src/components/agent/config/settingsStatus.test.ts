@@ -1,8 +1,15 @@
 /** The web's `settingsStatus.test.ts`, less engines and chat apps, plus the desktop's own rows. */
 
 import { describe, expect, it } from 'vitest'
-import type { AgentModel, AgentSettings, VoiceConfig, WebSearchConfig } from '@/api/agent'
+import type {
+  AgentModel,
+  AgentSettings,
+  ChatGptStatus,
+  VoiceConfig,
+  WebSearchConfig,
+} from '@/api/agent'
 import {
+  chatGptStatus,
   instructionsStatus,
   limitsStatus,
   modelsStatus,
@@ -132,5 +139,26 @@ describe('webSearchStatus', () => {
     expect(webSearchStatus(search('perplexity', ['perplexity'], false, true)).text).toBe(
       'Perplexity'
     )
+  })
+})
+
+describe('chatGptStatus', () => {
+  it('names the account once signed in, and says so while a sign-in runs', () => {
+    const signedIn = { email: 'trader@example.com' } as ChatGptStatus
+    expect(chatGptStatus('signed_in', signedIn)).toEqual({
+      status: { tone: 'ready', text: 'Signed in · trader@example.com' },
+      action: 'Manage',
+    })
+    expect(chatGptStatus('signed_in', { email: null } as ChatGptStatus).status.text).toBe(
+      'Signed in'
+    )
+    expect(chatGptStatus('waiting', undefined).status.text).toBe('Signing in…')
+  })
+
+  it.each(['signed_out', 'transfer'] as const)('offers to set it up when %s', (state) => {
+    expect(chatGptStatus(state, undefined)).toEqual({
+      status: { tone: null, text: 'Not signed in' },
+      action: 'Set up',
+    })
   })
 })

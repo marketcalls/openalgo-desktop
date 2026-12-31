@@ -1,318 +1,781 @@
-/**
- * The subscription panel's state machine, and what each state puts on screen.
- *
- * The machine is the part worth pinning. Four of its states are reachable only
- * through a device-code sign-in against OpenAI, which no test may start, so the
- * reading of the status object is where the behaviour actually lives and where
- * it can be checked without a network.
- *
- * Two rules here are security rules rather than presentation ones, and both are
- * asserted rather than assumed:
- *
- * - **No token is ever rendered.** What a connected panel shows is a
- *   fingerprint, exactly as an API key row does. The test feeds a status object
- *   carrying a refresh-token-shaped string in a field the panel does not read
- *   and asserts it never reaches the document.
- * - **A pending sign-in outranks an existing authorisation.** An operator
- *   moving this instance to a different ChatGPT account is still connected to
- *   the old one while they do it, and the code on screen is the only thing they
- *   can act on, so it must not be hidden behind a Connected view.
- */
-
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatGptLogin, ChatGptStatus } from '@/api/agent'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ChatGptSubscriptionPanel,
-  chatGptPanelState,
-  secondsRemaining,
-} from './ChatGptSubscriptionPanel'
+  agentQueryKeys,
+  type ChatGptImportCode,
+  type ChatGptLogin,
+  type ChatGptStatus,
+} from '@/api/agent'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { ChatGptSubscriptionPanel } from './ChatGptSubscriptionPanel'
+import { chatGptPanelState, loginOutcome } from './chatGptSignIn'
 
-/** What the mocked status route answers, or the error it throws. */
-let statusAnswer: ChatGptStatus | null = null
-let statusFails = false
+let statusAnswer: ChatGptStatus
+let statusFailure: unknown = null
+let statusReads = 0
 const startLogin = vi.fn()
 const cancelLogin = vi.fn()
-const removeSession = vi.fn()
+const issueCode = vi.fn()
+const disconnect = vi.fn()
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getChatGptStatus: async () => {
-    if (statusFails) throw new Error('Not Found')
-    return statusAnswer as ChatGptStatus
+    statusReads += 1
+    if (statusFailure) throw statusFailure
+    return structuredClone(statusAnswer)
   },
-  startChatGptLogin: (force: boolean) => startLogin(force),
+  startChatGptLogin: () => startLogin(),
   cancelChatGptLogin: () => cancelLogin(),
-  removeChatGptSession: () => removeSession(),
+  createChatGptImportCode: () => issueCode(),
+  disconnectChatGpt: (options?: unknown) => disconnect(options),
 }))
 
+// The sentences services/agent/chatgpt_oauth.py answers with, word for word.
+const NOT_REVOKED_MESSAGE =
+  "ChatGPT is disconnected here, but ChatGPT did not confirm that OpenAlgo's access was revoked. Remove OpenAlgo's access in ChatGPT Settings as well."
+const TRANSFERRED_MESSAGE =
+  "ChatGPT is disconnected here. A sign-in transferred from another computer cannot be revoked from this server, so remove OpenAlgo's access in ChatGPT Settings as well."
+const ACCOUNT_REMOVED_MESSAGE = 'The saved ChatGPT account was removed from OpenAlgo.'
+const DIFFERENT_ACCOUNT =
+  'ChatGPT returned a different account from the one OpenAlgo is signed in to. Nothing was changed. To switch accounts, disconnect ChatGPT and remove the saved account first.'
+
+const STATE_VALUE = 'state-k3J9q'
+const NONCE_VALUE = 'nonce-Z81x'
+
+/** Desktop: the panel reads the status every two seconds while it waits. */
+const NOTICED = { timeout: 5_000 }
+
+function authorizeUrl(redirect = 'http://127.0.0.1:1455/auth/callback'): string {
+  const params = new URLSearchParams({
+    client_id: 'dynamic_agent_client',
+    agent_name_hint: 'openalgo',
+    ext_agent_host_id: 'urn:uuid:7b1c0a52-8f43-4b6e-9a51-2f0c6d1e9b11',
+    response_type: 'code',
+    redirect_uri: redirect,
+    scope: 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct',
+    resource: 'https://api.openai.com/v1',
+    state: STATE_VALUE,
+    nonce: NONCE_VALUE,
+    code_challenge: 'challenge-value',
+    code_challenge_method: 'S256',
+  })
+  return `https://auth.openai.com/api/accounts/authorize?${params}`
+}
+
 function login(overrides: Partial<ChatGptLogin> = {}): ChatGptLogin {
-  return {
-    state: 'idle',
-    user_code: '',
-    verification_url: '',
-    started_at: null,
-    expires_at: null,
-    message: '',
-    ...overrides,
-  }
+  return { state: 'idle', flow_id: null, expires_at: null, message: '', ...overrides }
 }
 
 function status(overrides: Partial<ChatGptStatus> = {}): ChatGptStatus {
   return {
     authorised: false,
-    fingerprint: '...????',
-    account_id: null,
-    expiry: null,
-    stored_in_database: false,
-    // Desktop: the credential is only in the vault, so there is no path.
-    token_dir: null as unknown as string,
+    email: null,
+    fingerprint: '',
+    plan_usage_allowed: false,
+    transferred: false,
+    account_saved: false,
+    direct_sign_in: true,
+    sign_in_tool: true,
+    old_sign_in_removed: false,
     login: login(),
     ...overrides,
   }
 }
 
+function signedIn(overrides: Partial<ChatGptStatus> = {}): ChatGptStatus {
+  return status({
+    authorised: true,
+    email: 'trader@example.com',
+    fingerprint: '...9f2c sha256:0123456789ab',
+    plan_usage_allowed: true,
+    account_saved: true,
+    login: login({ state: 'authorised' }),
+    ...overrides,
+  })
+}
+
+function inSeconds(seconds: number): number {
+  return Date.now() / 1000 + seconds
+}
+
+function pendingStart() {
+  const expires = inSeconds(900)
+  startLogin.mockImplementation(async () => {
+    statusAnswer = status({
+      login: login({ state: 'pending', flow_id: 'f1', expires_at: expires }),
+    })
+    return { authorization_url: authorizeUrl(), flow_id: 'f1', expires_at: expires, reused: false }
+  })
+}
+
+function importCode(overrides: Partial<ChatGptImportCode> = {}): ChatGptImportCode {
+  return { code: 'K7QD-M2XP', expires_at: inSeconds(600), ...overrides }
+}
+
 function wrap(node: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  const view = render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  return { ...view, client }
 }
+
+function httpFailure(code: number, message: string) {
+  return Object.assign(new Error(`Request failed with status code ${code}`), {
+    response: { status: code, data: { status: 'error', message } },
+  })
+}
+
+let openTab: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   statusAnswer = status()
-  statusFails = false
+  statusFailure = null
+  statusReads = 0
   startLogin.mockReset()
   cancelLogin.mockReset()
-  removeSession.mockReset()
+  issueCode.mockReset()
+  disconnect.mockReset()
+  openTab = vi.spyOn(window, 'open').mockReturnValue(null)
+})
+
+afterEach(() => {
+  openTab.mockRestore()
 })
 
 describe('chatGptPanelState', () => {
   it('is loading until the first answer, and unavailable when there is none', () => {
-    expect(chatGptPanelState({ status: undefined, isError: false })).toBe('loading')
-    expect(chatGptPanelState({ status: undefined, isError: true })).toBe('unavailable')
+    expect(chatGptPanelState({ status: undefined, isError: false, directRefused: false })).toBe(
+      'loading'
+    )
+    expect(chatGptPanelState({ status: undefined, isError: true, directRefused: false })).toBe(
+      'unavailable'
+    )
   })
 
-  it('reads no plan and no sign-in as disconnected', () => {
-    expect(chatGptPanelState({ status: status(), isError: false })).toBe('disconnected')
+  it('offers the direct sign-in only where the server allows it', () => {
+    expect(chatGptPanelState({ status: status(), isError: false, directRefused: false })).toBe(
+      'signed_out'
+    )
     expect(
       chatGptPanelState({
-        status: status({ login: login({ state: 'cancelled' }) }),
+        status: status({ direct_sign_in: false }),
         isError: false,
+        directRefused: false,
       })
-    ).toBe('disconnected')
-  })
-
-  it('reads a stored credential as connected', () => {
-    expect(chatGptPanelState({ status: status({ authorised: true }), isError: false })).toBe(
-      'connected'
+    ).toBe('transfer')
+    expect(chatGptPanelState({ status: status(), isError: false, directRefused: true })).toBe(
+      'transfer'
     )
   })
 
-  // The ordering rule. A forced re-sign-in happens while the old credential is
-  // still valid, so authorised is true and a code is outstanding at the same
-  // time. Showing Connected then would hide the only thing the operator can act
-  // on.
-  it('puts a pending sign-in ahead of an existing authorisation', () => {
-    const pending = status({ authorised: true, login: login({ state: 'pending' }) })
-    expect(chatGptPanelState({ status: pending, isError: false })).toBe('connecting')
-  })
-
-  it('separates a code that ran out from a sign-in that failed', () => {
-    expect(
-      chatGptPanelState({ status: status({ login: login({ state: 'expired' }) }), isError: false })
-    ).toBe('expired')
-    expect(
-      chatGptPanelState({ status: status({ login: login({ state: 'failed' }) }), isError: false })
-    ).toBe('failed')
-  })
-
-  // A terminal state left over from a previous attempt says nothing about a
-  // plan that is connected now.
-  it('reads a connected plan as connected whatever the last sign-in ended as', () => {
-    const after = status({ authorised: true, login: login({ state: 'failed' }) })
-    expect(chatGptPanelState({ status: after, isError: false })).toBe('connected')
+  it('puts a sign-in in flight ahead of everything, then a stored sign-in', () => {
+    const pending = signedIn({ login: login({ state: 'pending' }) })
+    expect(chatGptPanelState({ status: pending, isError: false, directRefused: false })).toBe(
+      'waiting'
+    )
+    const after = signedIn({ login: login({ state: 'failed' }), direct_sign_in: false })
+    expect(chatGptPanelState({ status: after, isError: false, directRefused: true })).toBe(
+      'signed_in'
+    )
   })
 })
 
-describe('secondsRemaining', () => {
-  it('counts down in whole seconds and never below zero', () => {
-    const at = login({ expires_at: 1_800_000_900 })
-    expect(secondsRemaining(at, 1_800_000_000_000)).toBe(900)
-    expect(secondsRemaining(at, 1_800_000_899_400)).toBe(1)
-    expect(secondsRemaining(at, 1_800_001_000_000)).toBe(0)
-  })
-
-  it('is unknown rather than zero when the snapshot names no deadline', () => {
-    expect(secondsRemaining(login(), Date.now())).toBeNull()
-    expect(
-      secondsRemaining(login({ expires_at: Number.NaN as unknown as number }), Date.now())
-    ).toBeNull()
+describe('loginOutcome', () => {
+  it('prefers the server sentence and has one of its own for every ending', () => {
+    expect(loginOutcome(login({ state: 'failed', message: 'You declined.' }))).toBe('You declined.')
+    expect(loginOutcome(login({ state: 'failed' }))).toMatch(/did not complete/)
+    expect(loginOutcome(login({ state: 'expired' }))).toMatch(/not finished in time/)
+    expect(loginOutcome(login({ state: 'cancelled' }))).toBe('Sign-in cancelled.')
+    expect(loginOutcome(login({ state: 'idle' }))).toBeNull()
+    expect(loginOutcome(login({ state: 'pending' }))).toBeNull()
+    expect(loginOutcome(login({ state: 'authorised' }))).toBeNull()
   })
 })
 
-describe('ChatGptSubscriptionPanel', () => {
-  it('offers one Connect when no plan is attached', async () => {
+describe('ChatGptSubscriptionPanel on the machine running OpenAlgo', () => {
+  it('offers Continue with ChatGPT and no key field', async () => {
     wrap(<ChatGptSubscriptionPanel />)
 
-    expect(await screen.findByRole('button', { name: /Connect ChatGPT plan/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Disconnect/ })).not.toBeInTheDocument()
-    // There is no key to type, and there never can be one.
     expect(screen.queryByLabelText(/API key/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Download the sign-in tool/)).not.toBeInTheDocument()
   })
 
-  it('shows the code, the link, the deadline and a way out while it waits', async () => {
-    startLogin.mockResolvedValue(
-      login({
-        state: 'pending',
-        user_code: 'ABCD-EFGH',
-        verification_url: 'https://example.invalid/device',
-        started_at: Date.now() / 1000,
-        expires_at: Date.now() / 1000 + 900,
-      })
-    )
+  it("opens OpenAI's page in the browser with no opener, then waits with a deadline and a way out", async () => {
+    pendingStart()
+    const user = userEvent.setup()
     wrap(<ChatGptSubscriptionPanel />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /Connect ChatGPT plan/ }))
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
 
-    expect(await screen.findByText('ABCD-EFGH')).toBeInTheDocument()
-    expect(startLogin).toHaveBeenCalledWith(false)
-
-    const link = screen.getByRole('link', { name: /Open the sign-in page/ })
-    expect(link).toHaveAttribute('href', 'https://example.invalid/device')
-    // A new tab, and never with an opener onto this page.
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
-
-    // Fifteen minutes, said honestly rather than left for the operator to find
-    // out when the code stops working.
+    await waitFor(() => expect(openTab).toHaveBeenCalledTimes(1))
+    expect(openTab).toHaveBeenCalledWith(authorizeUrl(), '_blank', 'noopener,noreferrer')
+    expect(await screen.findByText('Waiting for you to finish signing in')).toBeInTheDocument()
+    const again = screen.getByRole('link', { name: "open OpenAI's sign-in page" })
+    expect(again).toHaveAttribute('href', authorizeUrl())
+    expect(again).toHaveAttribute('target', '_blank')
+    expect(again).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.getByText(/Expires in 1[45]:/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Cancel sign-in/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel sign-in' })).toBeInTheDocument()
   })
 
-  it('stops a sign-in and goes back to offering one', async () => {
-    startLogin.mockResolvedValue(
-      login({ state: 'pending', user_code: 'WXYZ-1234', expires_at: Date.now() / 1000 + 900 })
-    )
+  it('cancels and says so', async () => {
+    pendingStart()
     cancelLogin.mockImplementation(async () => {
-      statusAnswer = status({ login: login({ state: 'cancelled', message: 'Sign-in cancelled.' }) })
-      return { data: statusAnswer.login, stopped: true }
+      statusAnswer = status({ login: login({ state: 'cancelled', flow_id: 'f1' }) })
+      return statusAnswer.login
     })
+    const user = userEvent.setup()
     wrap(<ChatGptSubscriptionPanel />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /Connect ChatGPT plan/ }))
-    await screen.findByText('WXYZ-1234')
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel sign-in' }))
 
-    await userEvent.click(screen.getByRole('button', { name: /Cancel sign-in/ }))
-
-    expect(cancelLogin).toHaveBeenCalled()
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Connect ChatGPT plan/ })).toBeInTheDocument()
-    })
-    expect(screen.queryByText('WXYZ-1234')).not.toBeInTheDocument()
+    expect(cancelLogin).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Sign-in cancelled.')
+    expect(
+      screen.queryByRole('link', { name: "open OpenAI's sign-in page" })
+    ).not.toBeInTheDocument()
   })
 
-  it('shows a fingerprint and never a token once a plan is attached', async () => {
-    statusAnswer = {
-      ...status({
-        authorised: true,
-        fingerprint: '...9f2c sha256:0123456789ab',
-        account_id: 'acct_1234',
-        expiry: 1_800_000_000,
-        stored_in_database: true,
-      }),
-      // A field the panel does not read, standing in for anything a future
-      // route might accidentally include. It must not reach the screen.
-      ...({ refresh_token: 'rt_live_do_not_render_me' } as Record<string, unknown>),
-    } as ChatGptStatus
+  it.each(['http://localhost:1455/auth/callback', 'https://127.0.0.1:1455/auth/callback'])(
+    'opens nothing and cancels when the callback is %s',
+    async (redirect) => {
+      startLogin.mockResolvedValue({
+        authorization_url: authorizeUrl(redirect),
+        flow_id: 'f1',
+        expires_at: inSeconds(900),
+        reused: false,
+      })
+      cancelLogin.mockResolvedValue(login({ state: 'cancelled' }))
+      const user = userEvent.setup()
+      wrap(<ChatGptSubscriptionPanel />)
 
-    const { container } = wrap(<ChatGptSubscriptionPanel />)
+      await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
 
-    expect(await screen.findByText('...9f2c sha256:0123456789ab')).toBeInTheDocument()
-    expect(screen.getByText('acct_1234')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Disconnect/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Sign in again/ })).toBeInTheDocument()
-    expect(container.textContent).not.toContain('rt_live_do_not_render_me')
-    // Desktop: where it is kept, in trader words, and no path or library.
-    expect(screen.getByText("Encrypted in OpenAlgo's data on this computer.")).toBeInTheDocument()
-    expect(container.textContent).not.toMatch(/LiteLLM|null/)
-  })
+      expect(await screen.findByText(/did not get a valid OpenAI sign-in page/)).toBeInTheDocument()
+      expect(openTab).not.toHaveBeenCalled()
+      await waitFor(() => expect(cancelLogin).toHaveBeenCalledTimes(1))
+    }
+  )
 
-  it('says what expired and offers the retry, without calling it a failure', async () => {
-    statusAnswer = status({
-      login: login({ state: 'expired', message: 'The device code expired.' }),
-    })
+  it('notices the sign-in on its own and shows the account', async () => {
+    pendingStart()
+    const user = userEvent.setup()
     wrap(<ChatGptSubscriptionPanel />)
 
-    expect(await screen.findByText(/was not entered in time/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Try connecting again/ })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
+    await screen.findByText('Waiting for you to finish signing in')
+    statusAnswer = signedIn()
+
+    expect(await screen.findByText('trader@example.com', {}, NOTICED)).toBeInTheDocument()
+    expect(screen.getByText('Plan usage allowed')).toBeInTheDocument()
+    expect(screen.getByText("You're using your ChatGPT plan")).toBeInTheDocument()
+    expect(screen.getByText('The machine running OpenAlgo')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting for you to finish signing in')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByText("You're using your ChatGPT plan")).not.toBeInTheDocument()
   })
 
-  it('repeats the provider own reason when a sign-in fails', async () => {
-    statusAnswer = status({
-      login: login({ state: 'failed', message: 'access_denied: the request was refused' }),
-    })
+  it('waits on a sign-in started elsewhere without inventing a link', async () => {
+    statusAnswer = status({ login: login({ state: 'pending', expires_at: inSeconds(600) }) })
     wrap(<ChatGptSubscriptionPanel />)
 
-    expect(await screen.findByText(/access_denied: the request was refused/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Try connecting again/ })).toBeInTheDocument()
+    expect(await screen.findByText(/already waiting, started from another tab/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel sign-in' })).toBeInTheDocument()
   })
 
-  // The state this panel is in on every server that has not shipped the routes
-  // yet, and on any install whose LiteLLM predates the provider. It has to say
-  // so rather than sit on a spinner or offer a Connect that cannot work.
-  it('says so plainly when the server cannot answer for a plan', async () => {
-    statusFails = true
+  it.each([
+    ['failed', 'You chose not to allow plan usage.', 'You chose not to allow plan usage.'],
+    ['expired', '', 'The sign-in was not finished in time'],
+  ] as const)('reports a %s sign-in and offers it again', async (state, message, expected) => {
+    statusAnswer = status({ login: login({ state, message }) })
     wrap(<ChatGptSubscriptionPanel />)
 
-    expect(await screen.findByText(/cannot answer for a ChatGPT plan yet/)).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain('LiteLLM')
-    expect(screen.queryByRole('button', { name: /Connect ChatGPT plan/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent(expected)
+    expect(screen.getByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
   })
 
-  it('asks before disconnecting, and says the models are left alone', async () => {
-    statusAnswer = status({ authorised: true, fingerprint: '...9f2c sha256:0123456789ab' })
+  it('reports a start that failed with the server sentence only', async () => {
+    startLogin.mockRejectedValue(httpFailure(502, 'OpenAI did not answer. Try again in a minute.'))
+    const user = userEvent.setup()
     wrap(<ChatGptSubscriptionPanel />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /Disconnect/ }))
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
 
-    expect(await screen.findByText('Disconnect the ChatGPT plan')).toBeInTheDocument()
-    expect(screen.getByText(/stays in the registry/)).toBeInTheDocument()
-    // Nothing is removed until the operator confirms it.
-    expect(removeSession).not.toHaveBeenCalled()
-  })
-
-  // Desktop (D-024): the server's sentence, never the transport's own text.
-  it('reports a refused sign-in against the panel rather than swallowing it', async () => {
-    startLogin.mockRejectedValue({
-      message: 'Request failed with status code 502',
-      response: {
-        data: {
-          message:
-            'ChatGPT did not issue a sign-in code. Wait a minute, then try connecting again.',
-        },
-      },
-    })
-    wrap(<ChatGptSubscriptionPanel />)
-
-    await userEvent.click(await screen.findByRole('button', { name: /Connect ChatGPT plan/ }))
-
-    expect(await screen.findByText(/did not issue a sign-in code/)).toBeInTheDocument()
+    expect(
+      await screen.findByText('OpenAI did not answer. Try again in a minute.')
+    ).toBeInTheDocument()
     expect(screen.queryByText(/status code/)).not.toBeInTheDocument()
   })
+})
 
-  it('tells the trader the sign-in page opens in their browser', async () => {
-    startLogin.mockResolvedValue(
-      login({ state: 'pending', user_code: 'ABCD-EFGH', expires_at: Date.now() / 1000 + 900 })
-    )
+describe('ChatGptSubscriptionPanel on a remote or Docker install', () => {
+  it('explains the local tool, offers it from this server and shows the command', async () => {
+    statusAnswer = status({ direct_sign_in: false })
     wrap(<ChatGptSubscriptionPanel />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /Connect ChatGPT plan/ }))
+    expect(await screen.findByText('Sign in on your own computer')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with ChatGPT' })).not.toBeInTheDocument()
+    expect(screen.getByText(/not on the machine running OpenAlgo/)).toBeInTheDocument()
+    const download = screen.getByRole('link', { name: 'Download the sign-in tool' })
+    expect(download).toHaveAttribute('href', '/agent/api/chatgpt/sign-in-tool')
+    expect(download).toHaveAttribute('download', 'chatgpt_sign_in.py')
+    expect(
+      screen.getByText(`python3 chatgpt_sign_in.py --server ${window.location.origin}`)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Get an import code' })).toBeInTheDocument()
+  })
+
+  it('moves to the transfer when the server refuses the direct start', async () => {
+    startLogin.mockRejectedValue(
+      httpFailure(403, 'This request came through a proxy. Sign in on your own computer instead.')
+    )
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
+
+    expect(await screen.findByText('Sign in on your own computer')).toBeInTheDocument()
+    expect(screen.getByText(/came through a proxy/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with ChatGPT' })).not.toBeInTheDocument()
+    expect(openTab).not.toHaveBeenCalled()
+  })
+
+  it('shows a single-use code with its ten minute countdown and a copy button', async () => {
+    statusAnswer = status({ direct_sign_in: false })
+    issueCode.mockResolvedValue(importCode())
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Get an import code' }))
+
+    expect(await screen.findByText('K7QD-M2XP')).toBeInTheDocument()
+    expect(screen.getByText(/Expires in (10:00|9:5\d)/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy code' }))
+    expect(await navigator.clipboard.readText()).toBe('K7QD-M2XP')
+  })
+
+  it('hides a code that ran out and offers a new one', async () => {
+    statusAnswer = status({ direct_sign_in: false })
+    issueCode
+      .mockResolvedValueOnce(importCode({ expires_at: inSeconds(-1) }))
+      .mockResolvedValueOnce(importCode({ code: 'P4NW-8TQE' }))
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Get an import code' }))
+
+    expect(await screen.findByText('This code has expired. Get a new code.')).toBeInTheDocument()
+    expect(screen.queryByText('K7QD-M2XP')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Get a new code' }))
+    expect(await screen.findByText('P4NW-8TQE')).toBeInTheDocument()
+    expect(issueCode).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes when the import lands and drops the used code', async () => {
+    statusAnswer = status({ direct_sign_in: false })
+    issueCode.mockResolvedValue(importCode())
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Get an import code' }))
+    await screen.findByText('K7QD-M2XP')
+    statusAnswer = signedIn({ direct_sign_in: false, transferred: true })
+
+    expect(await screen.findByText('trader@example.com', {}, NOTICED)).toBeInTheDocument()
+    expect(screen.getByText('Your own computer, with the sign-in tool')).toBeInTheDocument()
+    expect(screen.queryByText('K7QD-M2XP')).not.toBeInTheDocument()
+    expect(screen.getByText("You're using your ChatGPT plan")).toBeInTheDocument()
+  })
+
+  it('leaves its timers behind when it goes away', async () => {
+    const started = vi.spyOn(window, 'setInterval')
+    const cleared = vi.spyOn(window, 'clearInterval')
+    statusAnswer = status({ direct_sign_in: false })
+    issueCode.mockResolvedValue(importCode())
+    const user = userEvent.setup()
+    const { unmount } = wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Get an import code' }))
+    await screen.findByText(/Expires in/)
+    const timers = started.mock.results.map((result) => result.value)
+    expect(timers.length).toBeGreaterThan(0)
+
+    unmount()
+
+    for (const timer of timers) expect(cleared).toHaveBeenCalledWith(timer)
+    started.mockRestore()
+    cleared.mockRestore()
+  })
+})
+
+describe('ChatGptSubscriptionPanel in the desktop app', () => {
+  it('asks a browser on another device to sign in on the computer OpenAlgo runs on', async () => {
+    statusAnswer = status({ direct_sign_in: false, sign_in_tool: false })
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByText('Sign in on the computer OpenAlgo runs on')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with ChatGPT' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Get an import code' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('says why the server refused a start, without offering the sign-in tool', async () => {
+    statusAnswer = status({ sign_in_tool: false })
+    startLogin.mockRejectedValue(
+      httpFailure(403, 'Sign in to ChatGPT on the computer OpenAlgo runs on.')
+    )
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
 
     expect(
-      await screen.findByText(/It opens in your browser, on OpenAI's own site/)
+      await screen.findByText('Sign in to ChatGPT on the computer OpenAlgo runs on.')
     ).toBeInTheDocument()
-    expect(screen.queryByText(/new tab/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/sign-in tool/)).not.toBeInTheDocument()
+  })
+
+  it('leaves a sign-in another window is still opening alone', async () => {
+    startLogin.mockImplementation(async () => {
+      statusAnswer = status({ login: login({ state: 'pending', flow_id: 'f1' }) })
+      return { authorization_url: '', flow_id: 'f1', expires_at: null, reused: true }
+    })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
+
+    expect(await screen.findByText(/already waiting, started from another tab/)).toBeInTheDocument()
+    expect(openTab).not.toHaveBeenCalled()
+    expect(cancelLogin).not.toHaveBeenCalled()
+    expect(screen.queryByText(/did not get a valid OpenAI/)).not.toBeInTheDocument()
+  })
+
+  it('reads the status only while a sign-in is waited for', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      statusAnswer = status({ login: login({ state: 'pending', expires_at: inSeconds(600) }) })
+      wrap(<ChatGptSubscriptionPanel />)
+      await screen.findByText('Waiting for you to finish signing in')
+      const first = statusReads
+      await vi.advanceTimersByTimeAsync(4_100)
+      expect(statusReads).toBe(first + 2)
+
+      statusAnswer = status({ login: login({ state: 'failed', message: 'You declined.' }) })
+      await vi.advanceTimersByTimeAsync(2_100)
+      expect(await screen.findByText('You declined.')).toBeInTheDocument()
+      const last = statusReads
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(statusReads).toBe(last)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets the list of plan models be read again once signed in', async () => {
+    pendingStart()
+    const user = userEvent.setup()
+    const { client } = wrap(<ChatGptSubscriptionPanel />)
+    const list = agentQueryKeys.catalogModels('chatgpt')
+    client.setQueryData(list, { available: true, provider: 'chatgpt', data: [] })
+
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
+    await screen.findByText('Waiting for you to finish signing in')
+    expect(client.getQueryState(list)?.isInvalidated).toBe(false)
+    statusAnswer = signedIn()
+
+    expect(await screen.findByText('trader@example.com', {}, NOTICED)).toBeInTheDocument()
+    expect(client.getQueryState(list)?.isInvalidated).toBe(true)
+  })
+})
+
+describe('ChatGptSubscriptionPanel once signed in', () => {
+  it('shows the email, plan usage allowed, the fingerprint, Manage usage and Disconnect', async () => {
+    statusAnswer = signedIn()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByText('trader@example.com')).toBeInTheDocument()
+    expect(screen.getByText('Plan usage allowed')).toBeInTheDocument()
+    expect(screen.getByText('...9f2c sha256:0123456789ab')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeInTheDocument()
+    const usage = screen.getByRole('link', { name: 'Manage usage' })
+    expect(usage).toHaveAttribute('href', 'https://chatgpt.com/settings/usage')
+    expect(usage).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByText("You're using your ChatGPT plan")).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with ChatGPT' })).not.toBeInTheDocument()
+  })
+
+  it('says so when the sign-in does not allow plan usage', async () => {
+    statusAnswer = signedIn({ plan_usage_allowed: false })
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByText('Plan usage not allowed')).toBeInTheDocument()
+    expect(screen.getByText(/does not allow plan usage/)).toBeInTheDocument()
+  })
+
+  it('asks first, then shows the server sentence after a confirmed revocation', async () => {
+    statusAnswer = signedIn()
+    disconnect.mockImplementation(async () => {
+      statusAnswer = status()
+      return { revoked: true, message: "Disconnected. OpenAI withdrew OpenAlgo's access." }
+    })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/asks OpenAI to withdraw/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/stays in the list/)).toBeInTheDocument()
+    expect(disconnect).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
+
+    expect(
+      await screen.findByText("Disconnected. OpenAI withdrew OpenAlgo's access.")
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/ChatGPT Settings/)).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['not confirmed', NOT_REVOKED_MESSAGE],
+    ['transferred', TRANSFERRED_MESSAGE],
+  ])(
+    'says once to remove access in ChatGPT Settings when revocation is %s',
+    async (_case, sentence) => {
+      statusAnswer = signedIn()
+      disconnect.mockImplementation(async () => {
+        statusAnswer = status({ account_saved: true, email: 'trader@example.com' })
+        return { revoked: false, message: sentence }
+      })
+      const user = userEvent.setup()
+      wrap(<ChatGptSubscriptionPanel />)
+
+      await user.click(await screen.findByRole('button', { name: 'Disconnect' }))
+      await user.click(
+        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' })
+      )
+
+      const outcome = (await screen.findByText(sentence)).closest('output')
+      expect(outcome?.textContent?.match(/ChatGPT Settings/g)).toHaveLength(1)
+      expect(disconnect).toHaveBeenCalledWith({})
+    }
+  )
+
+  it('adds the ChatGPT Settings sentence itself when the server sent none', async () => {
+    statusAnswer = signedIn()
+    disconnect.mockImplementation(async () => {
+      statusAnswer = status()
+      return { revoked: false, message: '' }
+    })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Disconnect' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' })
+    )
+
+    const outcome = await screen.findByText(/OpenAlgo deleted its copy of your ChatGPT sign-in/)
+    expect(outcome.closest('output')).toHaveTextContent(
+      "remove OpenAlgo's access in your ChatGPT Settings as well"
+    )
+  })
+
+  it('carries the ChatGPT Settings sentence on the Disconnect of a transferred sign-in', async () => {
+    statusAnswer = signedIn({ transferred: true, direct_sign_in: false })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Disconnect' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText(/cannot yet withdraw a sign-in that was transferred/)
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText(/ChatGPT Settings as well/)).toBeInTheDocument()
+  })
+})
+
+describe('ChatGptSubscriptionPanel and the saved account', () => {
+  it('offers to remove a saved account once signed out, and removes it', async () => {
+    statusAnswer = status({ account_saved: true, email: 'trader@example.com' })
+    disconnect.mockImplementation(async () => {
+      statusAnswer = status()
+      return { revoked: true, message: ACCOUNT_REMOVED_MESSAGE }
+    })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByText(/last signed in to \(trader@example\.com\)/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remove saved ChatGPT account' }))
+
+    expect(disconnect).toHaveBeenCalledWith({ forgetAccount: true })
+    expect(await screen.findByText(ACCOUNT_REMOVED_MESSAGE)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Remove saved ChatGPT account' })
+      ).not.toBeInTheDocument()
+    )
+    expect(screen.getByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
+  })
+
+  it('offers it beside the failure that asks for it, on the transfer too', async () => {
+    statusAnswer = status({
+      account_saved: true,
+      direct_sign_in: false,
+      login: login({ state: 'failed', message: DIFFERENT_ACCOUNT }),
+    })
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('remove the saved account first')
+    expect(screen.getByText('Sign in on your own computer')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove saved ChatGPT account' })).toBeInTheDocument()
+  })
+
+  it('shows the server sentence when the account could not be removed', async () => {
+    statusAnswer = status({ account_saved: true })
+    disconnect.mockRejectedValue(
+      httpFailure(500, 'OpenAlgo could not save the ChatGPT sign-in. Try again.')
+    )
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Remove saved ChatGPT account' }))
+
+    expect(
+      await screen.findByText('OpenAlgo could not save the ChatGPT sign-in. Try again.')
+    ).toBeInTheDocument()
+  })
+
+  it('offers nothing to remove while signed in or with no saved account', async () => {
+    statusAnswer = signedIn()
+    const first = wrap(<ChatGptSubscriptionPanel />)
+    await screen.findByText('trader@example.com')
+    expect(
+      screen.queryByRole('button', { name: 'Remove saved ChatGPT account' })
+    ).not.toBeInTheDocument()
+    first.unmount()
+
+    statusAnswer = status()
+    wrap(<ChatGptSubscriptionPanel />)
+    await screen.findByRole('button', { name: 'Continue with ChatGPT' })
+    expect(
+      screen.queryByRole('button', { name: 'Remove saved ChatGPT account' })
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe('ChatGptSubscriptionPanel notices', () => {
+  it('asks a trader whose earlier sign-in was removed to sign in again', async () => {
+    statusAnswer = status({ old_sign_in_removed: true })
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByText(/earlier ChatGPT sign-in was removed/)).toBeInTheDocument()
+  })
+
+  it('drops that notice once signed in again', async () => {
+    statusAnswer = signedIn({ old_sign_in_removed: true })
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await screen.findByText('trader@example.com')
+    expect(screen.queryByText(/earlier ChatGPT sign-in was removed/)).not.toBeInTheDocument()
+  })
+
+  it('says so plainly when the status cannot be read, without a transport error', async () => {
+    statusFailure = new Error('Request failed with status code 500')
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(
+      await screen.findByText('OpenAlgo could not read whether a ChatGPT plan is signed in.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/status code/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+})
+
+describe('ChatGptSubscriptionPanel keeps secrets out of storage and logs', () => {
+  const consoleSpies: Array<ReturnType<typeof vi.spyOn>> = []
+
+  beforeEach(() => {
+    for (const method of ['log', 'info', 'debug', 'warn', 'error'] as const) {
+      consoleSpies.push(vi.spyOn(console, method))
+    }
+  })
+
+  afterEach(() => {
+    for (const spy of consoleSpies.splice(0)) spy.mockRestore()
+  })
+
+  function storages(): Storage[] {
+    return [globalThis.localStorage, globalThis.sessionStorage].filter(
+      (storage): storage is Storage => typeof storage?.setItem === 'function'
+    )
+  }
+
+  it('never stores or logs the sign-in address, its state or nonce, or an import code', async () => {
+    const setItems = [...new Set(storages().map((storage) => Object.getPrototypeOf(storage)))].map(
+      (prototype) => vi.spyOn(prototype, 'setItem')
+    )
+    pendingStart()
+    const user = userEvent.setup()
+    const { client, unmount } = wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
+    await screen.findByText('Waiting for you to finish signing in')
+    const cached = JSON.stringify(client.getQueryData(agentQueryKeys.chatgpt()))
+    expect(cached).not.toContain(STATE_VALUE)
+    expect(cached).not.toContain(NONCE_VALUE)
+    unmount()
+
+    statusAnswer = status({ direct_sign_in: false })
+    issueCode.mockResolvedValue(importCode())
+    const second = wrap(<ChatGptSubscriptionPanel />)
+    await user.click(await screen.findByRole('button', { name: 'Get an import code' }))
+    await screen.findByText('K7QD-M2XP')
+    await user.click(screen.getByRole('button', { name: 'Copy code' }))
+    expect(JSON.stringify(second.client.getQueryData(agentQueryKeys.chatgpt()))).not.toContain(
+      'K7QD-M2XP'
+    )
+
+    for (const setItem of setItems) expect(setItem).not.toHaveBeenCalled()
+    for (const storage of storages()) {
+      const stored = JSON.stringify({ ...storage })
+      for (const secret of [STATE_VALUE, NONCE_VALUE, 'K7QD-M2XP']) {
+        expect(stored).not.toContain(secret)
+      }
+    }
+    for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled()
+    for (const setItem of setItems) setItem.mockRestore()
+  })
+
+  it('never renders a field the status contract does not name', async () => {
+    statusAnswer = {
+      ...signedIn(),
+      ...({ refresh_token: 'rt_live_do_not_render_me' } as Record<string, unknown>),
+    } as ChatGptStatus
+    const { container } = wrap(<ChatGptSubscriptionPanel />)
+
+    await screen.findByText('trader@example.com')
+    expect(container.textContent).not.toContain('rt_live_do_not_render_me')
+  })
+
+  it.each([
+    'components/agent/config/ChatGptSubscriptionPanel.tsx',
+    'components/agent/config/chatGptSignIn.ts',
+    'components/agent/config/useSecondsLeft.ts',
+  ])('%s never touches browser storage or the console', (file) => {
+    const source = readFileSync(join(process.cwd(), 'src', file), 'utf8')
+    expect(source).not.toMatch(/\b(?:localStorage|sessionStorage|indexedDB|document\.cookie)\b/)
+    expect(source).not.toMatch(/\bconsole\./)
   })
 })

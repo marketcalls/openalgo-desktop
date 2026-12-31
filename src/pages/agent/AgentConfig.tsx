@@ -34,10 +34,8 @@ import {
   listModels,
 } from '@/api/agent'
 import { InstructionsRow, ReasoningRow } from '@/components/agent/config/AgentBehaviourRows'
-import {
-  ChatGptSubscriptionPanel,
-  chatGptPanelState,
-} from '@/components/agent/config/ChatGptSubscriptionPanel'
+import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
+import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
@@ -101,7 +99,7 @@ function ModelsSection() {
     staleTime: 15_000,
   })
   const plan = chatGptStatus(
-    chatGptPanelState({ status: chatgpt.data, isError: chatgpt.isError }),
+    chatGptPanelState({ status: chatgpt.data, isError: chatgpt.isError, directRefused: false }),
     chatgpt.data
   )
   const yours = modelsStatus(models.data)
