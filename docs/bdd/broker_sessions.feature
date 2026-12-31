@@ -564,3 +564,44 @@ Feature: Broker keys, sign-in and sessions
     Given the live connection to Nubra has dropped
     When Nubra refuses to name the address and gives it when asked again
     Then OpenAlgo connects and prices go on
+
+  # Source: src-tauri/src/brokers/firstock/history.rs
+  # Test: src-tauri/src/brokers/firstock/history/tests.rs "a_refused_range_is_an_error_and_not_a_gap"
+  # Test: src-tauri/src/brokers/firstock/history/tests/seconds.rs "a_failed_window_is_an_error_and_not_a_day_with_a_hole"
+  @FR-BRK-40
+  Scenario: Part of a Firstock chart cannot be read
+    Given a chart that takes several requests at Firstock
+    When Firstock refuses one of them
+    Then the chart says what Firstock answered
+    And no candles are shown with a gap between them
+
+  # Source: src-tauri/src/brokers/firstock/history.rs
+  # Test: src-tauri/src/brokers/firstock/history/tests.rs "a_daily_candle_is_dated_the_day_it_traded"
+  # Test: src-tauri/src/brokers/firstock/history/tests.rs "todays_daily_candle_comes_from_the_quote_once_the_market_opens"
+  # Test: src-tauri/src/brokers/firstock/history/tests.rs "contract_candles_are_built_from_minutes_with_the_last_open_interest"
+  @FR-BRK-40
+  Scenario: The candles of a Firstock chart
+    Given Firstock is connected during the session
+    When a daily chart is opened
+    Then each candle has the date it traded, today's included
+    And a 5 minute candle of a future has the open interest of its last minute
+
+  # Source: src-tauri/src/brokers/firstock/order_stream.rs
+  # Test: src-tauri/src/brokers/firstock/order_stream/tests.rs "a_fill_without_a_price_is_priced_from_the_order_book"
+  # Test: src-tauri/tests/it/feed_corpus/firstock.rs "order_fill_priced_from_the_book"
+  @FR-BRK-41
+  Scenario: Firstock reports a fill without its price
+    Given a market order at Firstock
+    When the live update says it is complete and names no price
+    Then the client receives the average price of the order book
+    And never a fill at 0 while the book has the price
+
+  # Source: src-tauri/src/brokers/firstock/master_contract.rs, src-tauri/src/db/sqlite/symbol.rs
+  # Test: src-tauri/src/brokers/firstock/master_contract/tests.rs "shares_of_every_series_and_indices_are_eq"
+  # Test: src-tauri/src/db/sqlite/symbol.rs "a_stored_firstock_master_is_corrected_in_place"
+  @FR-BRK-42
+  Scenario: A Firstock contract list of an earlier version
+    Given a list stored with the type BE for a share and INDEX for an index
+    When the new version starts
+    Then both have the type EQ
+    And nothing is downloaded for it
