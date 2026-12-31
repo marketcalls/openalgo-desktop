@@ -59,6 +59,25 @@ Feature: The Agent and the chart Assistant
       | web search |
       | voice      |
 
+  # Source: src-tauri/src/agent/run/sent_key.rs
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "a_refusal_that_quotes_the_key_is_logged_without_it"
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "an_error_in_the_middle_of_an_answer_is_logged_without_the_key"
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "an_answer_that_quotes_the_key_is_shown_and_stored_without_it"
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "a_call_that_quotes_the_key_runs_and_asks_without_it"
+  # Test: src-tauri/src/startup/tests.rs "the_model_clients_own_lines_are_not_kept"
+  @FR-AI-03
+  Scenario Outline: A provider that quotes the key it was sent
+    Given the trader has saved a key for a model
+    When its provider quotes that key in <where>
+    Then the key is in neither the log, the stored conversation nor the page
+
+    Examples:
+      | where                  |
+      | a refusal              |
+      | an error in mid-answer |
+      | its answer             |
+      | an order it proposes   |
+
   # Source: src-tauri/src/agent/chatgpt/mod.rs
   # Test: src-tauri/src/agent/chatgpt/tests/credential.rs "billing_is_the_resolved_rows_prefix_alone"
   # Test: src/components/agent/UsageBadge.test.tsx "says a plan turn is covered, and shows neither a dash nor a zero"

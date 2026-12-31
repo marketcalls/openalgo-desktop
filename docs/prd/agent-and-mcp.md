@@ -27,7 +27,7 @@ change decide what is sent.
 
 - **FR-AI-01** The Agent answers only once a model has passed its test; the first model that passes becomes the default. (`src-tauri/src/agent/models/store/mod.rs`)
 - **FR-AI-02** A model can come from OpenAI, Anthropic, Ollama, any address that speaks the OpenAI protocol, or another provider by its name; one the app cannot reach is refused by name. (`src-tauri/src/agent/providers/mod.rs`)
-- **FR-AI-03** Keys for models, web search and voice are stored encrypted and never shown again; the pages show a fingerprint. (`src-tauri/src/agent/models/secrets.rs`)
+- **FR-AI-03** Keys for models, web search and voice are stored encrypted and never shown again; the pages show a fingerprint. A model provider that quotes the key it was sent does not bring it into the log, the stored answer or the page. (`src-tauri/src/agent/models/secrets.rs`)
 - **FR-AI-04** With a ChatGPT Plus or Pro sign-in the Agent runs on that plan, and shows such a turn as covered by it, without a price. (`src-tauri/src/agent/chatgpt/mod.rs`)
 - **FR-AI-05** Model requests never go to a cloud machine's own data address and never follow a redirect. (`src-tauri/src/agent/providers/egress.rs`)
 

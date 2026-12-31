@@ -62,7 +62,7 @@ scenarios that name an automated test; the others are tagged
 | --- | --- | --- | --- |
 | FR-AI-01 | `src-tauri/src/agent/models/store/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-02 | `src-tauri/src/agent/providers/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-03 | `src-tauri/src/agent/models/secrets.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-03 | `src-tauri/src/agent/models/secrets.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-04 | `src-tauri/src/agent/chatgpt/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-05 | `src-tauri/src/agent/providers/egress.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-06 | `src-tauri/src/agent/run/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
