@@ -28,6 +28,7 @@ function chat(id: number, title: string): Conversation {
 const stored: Record<number, Conversation> = {
   41: chat(41, 'Nifty outlook'),
   42: chat(42, 'Weekly straddle'),
+  43: { ...chat(43, 'Iron condor'), running: true },
 }
 
 function turns(id: number): ChatMessage[] {
@@ -52,15 +53,25 @@ function turns(id: number): ChatMessage[] {
 
 const api = vi.hoisted(() => ({
   opened: [] as number[],
+  /** Every stream asked for, and what it was asked. */
+  streams: [] as Array<{ path: string; body: Record<string, unknown> }>,
   replies: [] as AgentFrame[],
   /** A chat whose read waits until the test lets it answer. */
   held: null as null | { id: number; release: Promise<void> },
+  /** Holds the truncation an edit or a retry begins with. */
+  truncating: null as null | Promise<void>,
+  /** Holds every stream open once its frames are out. */
+  streaming: null as null | Promise<void>,
+  /** Which read of a chat fails, counted from 1. */
+  unreadAt: 0,
 }))
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: AgentStreamRequest) => {
+    api.streams.push({ path: request.path, body: request.body })
     for (const frame of api.replies) request.onFrame(frame)
+    await api.streaming
   },
 }))
 
@@ -70,12 +81,24 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => Object.values(stored),
+  truncateConversation: async () => {
+    await api.truncating
+    return { removed: 2, runs_forgotten: 1 }
+  },
   getConversation: async (id: number) => {
     api.opened.push(id)
     if (api.held?.id === id) await api.held.release
     const row = stored[id]
     if (!row) throw { response: { data: { message: 'Conversation not found' } } }
-    return { conversation: row, messages: turns(id) }
+    const read = api.opened.filter((opened) => opened === id).length
+    if (api.unreadAt === read) throw new Error('offline')
+    // An answer still being written is in no stored row yet.
+    const messages = row.running && read === 1 ? turns(id).slice(0, 1) : turns(id)
+    return {
+      conversation: { ...row, running: row.running && read === 1 },
+      messages,
+      openRequests: [],
+    }
   },
 }))
 
@@ -85,6 +108,10 @@ vi.mock('@/components/agent/ModelPicker', () => ({ ModelPicker: () => null }))
 beforeEach(() => {
   window.localStorage.setItem('oa-agent-sidebar-collapsed', '0')
   api.opened.length = 0
+  api.streams.length = 0
+  api.unreadAt = 0
+  api.streaming = null
+  api.truncating = null
   api.replies = []
   api.held = null
 })
@@ -203,5 +230,82 @@ describe('AgentChat addresses', () => {
 
     expect(screen.queryByText('Answer in chat 42')).toBeNull()
     expect(screen.getByText('Answer in chat 41')).toBeInTheDocument()
+  })
+})
+
+describe('AgentChat with an answer still running', () => {
+  const start = {
+    type: 'start',
+    run_id: 'run-43',
+    session_id: 'session-43',
+    conversation_id: 43,
+    user_message_id: 430,
+  } as AgentFrame
+
+  it('follows the answer a chat opened by its address is still writing', async () => {
+    api.replies = [start, { type: 'token', delta: 'Still pricing the legs.' }]
+    renderAt('/agent/c/43')
+
+    expect(await screen.findByText('Still pricing the legs.')).toBeInTheDocument()
+    expect(screen.getByText('Question in chat 43')).toBeInTheDocument()
+    expect(api.streams).toEqual([{ path: '/conversations/43/live', body: { after: 0 } }])
+  })
+
+  it('reads the chat again when its answer ended before the page could follow it', async () => {
+    renderAt('/agent/c/43')
+
+    expect(await screen.findByText('Answer in chat 43')).toBeInTheDocument()
+    expect(api.opened).toEqual([43, 43])
+    expect(api.streams.map((stream) => stream.path)).toEqual(['/conversations/43/live'])
+  })
+
+  it('says so when that second read fails, and keeps the question', async () => {
+    api.unreadAt = 2
+    renderAt('/agent/c/43')
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Question in chat 43')).toBeInTheDocument()
+  })
+
+  it('opens another chat, or a new one, while an answer is being written', async () => {
+    let end = () => {}
+    api.streaming = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    api.replies = [start, { type: 'token', delta: 'Still pricing the legs.' }]
+    const user = userEvent.setup()
+    renderAt('/agent/c/43')
+    await screen.findByText('Still pricing the legs.')
+    expect(screen.getByRole('button', { name: 'Stop the running turn' })).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /^Weekly straddle/ }))
+    expect(await screen.findByText('Answer in chat 42')).toBeInTheDocument()
+    expect(screen.queryByText('Still pricing the legs.')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(await screen.findByText('Ask the agent')).toBeInTheDocument()
+    end()
+  })
+})
+
+describe('AgentChat asking a question again', () => {
+  it('holds the list while the old answer is taken back, and never pulls the trader back', async () => {
+    let taken = () => {}
+    api.truncating = new Promise<void>((resolve) => {
+      taken = resolve
+    })
+    const user = userEvent.setup()
+    renderAt('/agent/c/41', '/agent/c/42')
+    await user.hover(await screen.findByText('Answer in chat 42'))
+    await user.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Browser back' }))
+    await screen.findByText('Answer in chat 41')
+    taken()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled())
+    expect(screen.getByText('Answer in chat 41')).toBeInTheDocument()
+    expect(api.streams).toEqual([])
   })
 })

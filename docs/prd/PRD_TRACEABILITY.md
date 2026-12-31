@@ -109,6 +109,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-60 | `src/pages/agent/AgentChat.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-61 | `src-tauri/src/agent/chat/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-62 | `src-tauri/src/session/web.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-63 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

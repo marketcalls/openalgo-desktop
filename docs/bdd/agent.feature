@@ -109,6 +109,8 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/run/registry.rs
   # Test: src-tauri/src/agent/chat/tests/live.rs "an_answer_goes_on_when_the_page_is_left"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "follows the answer a chat opened by its address is still writing"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "reads the chat again when its answer ended before the page could follow it"
   @FR-AI-06
   Scenario: The trader leaves a conversation that is answering
     Given the Agent is working on an answer
@@ -116,6 +118,26 @@ Feature: The Agent and the chart Assistant
     Then the answer is shown from its start and goes on
     And the model was asked once
     And the finished answer is stored in the conversation
+
+  # Source: src/components/agent/ConversationSidebar.tsx
+  # Test: src/components/agent/ConversationSidebar.test.tsx "leaves every chat to use while the one on screen answers, and marks those answering"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "opens another chat, or a new one, while an answer is being written"
+  @FR-AI-63
+  Scenario: Another conversation while one is answering
+    Given the Agent is working on an answer
+    When the trader opens or starts another conversation
+    Then that conversation is shown
+    And the list marks the first one with "Answering"
+
+  # Source: src/components/trading/AgentPanel.tsx
+  # Test: src/components/trading/AgentPanel.test.tsx "comes back to its chat and follows the answer still being written"
+  # Test: src/lib/agent/useAgentStream.test.ts "draws a followed answer once, however often it is followed"
+  @FR-AI-63
+  Scenario: The chart Assistant closed while it is answering
+    Given the chart Assistant is working on an answer that draws on the chart
+    When the trader closes the Assistant and opens it again
+    Then it shows the same conversation, and the answer goes on
+    And nothing is drawn on the chart twice
 
   # Source: src-tauri/src/session/web.rs
   # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_answer_ends_with_its_session_whatever_ends_it"

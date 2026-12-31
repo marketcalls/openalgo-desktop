@@ -61,6 +61,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type Conversation,
   getConversation,
   getSettings,
   getVoiceConfig,
@@ -79,6 +80,7 @@ import { Button } from '@/components/ui/button'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
+import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { cn } from '@/lib/utils'
@@ -117,6 +119,10 @@ export default function AgentChat() {
   // Per turn, not persisted: effort belongs to the question being asked.
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const [editError, setEditError] = useState<string | null>(null)
+  /** True while an edit takes back the turns after it, ahead of asking again. */
+  const [replacing, setReplacing] = useState(false)
+  /** True while a spoken question is being answered, which leaving would stop. */
+  const [speaking, setSpeaking] = useState(false)
 
   // The trading switch lives on the config page; the chat only reads it.
   const settings = useQuery({
@@ -124,38 +130,49 @@ export default function AgentChat() {
     queryFn: getSettings,
     staleTime: 30_000,
   })
-  const { messages, running, error, conversationId, send, stop, confirm, reset, setConversation } =
-    useAgentStream({
-      surface: 'chat',
-      modelId,
-      reasoningEffort: effort === 'off' ? null : effort,
-      // Asking is not the same as getting: the backend ANDs this with the
-      // operator's own trading setting, so a session that asks while trading is
-      // off still receives no order tools. Reading it from settings is what
-      // makes the config switch actually reach a turn; before this the flag was
-      // never set and the order tools could not be offered at all, so an order
-      // request came back as a refusal rather than an approval prompt.
-      tradingEnabled: settings.data?.data.trading_enabled ?? false,
-      // Watched only while a spoken turn is running. The frames still drive the
-      // message list the ordinary way; this reads two things off the side of
-      // them - the words to speak, and the fact that a tool is taking a while.
-      onFrame: (frame) => {
-        if (!spokenAnswer.current) return
-        if (frame.type === 'token') spokenAnswer.current.text += frame.delta
-        else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
-        else if (frame.type === 'confirm') {
-          // A spoken turn paused for approval. The card renders as it always
-          // does; this additionally lets the trader answer it out loud, with
-          // the server deciding whether what they said was a plain yes.
-          const runId = frame.run_id
-          const ids = frame.requirements.map((requirement) => requirement.id)
-          voiceController.current?.awaitApproval(runId, () => {
-            void confirm(Object.fromEntries(ids.map((id) => [id, true])))
-          })
-          spokenAnswer.current.text ||= awaitingApprovalLine.current
-        }
-      },
-    })
+  const {
+    messages,
+    running,
+    error,
+    conversationId,
+    send,
+    stop,
+    rejoin,
+    isIdleIn,
+    confirm,
+    reset,
+    setConversation,
+  } = useAgentStream({
+    surface: 'chat',
+    modelId,
+    reasoningEffort: effort === 'off' ? null : effort,
+    // Asking is not the same as getting: the backend ANDs this with the
+    // operator's own trading setting, so a session that asks while trading is
+    // off still receives no order tools. Reading it from settings is what
+    // makes the config switch actually reach a turn; before this the flag was
+    // never set and the order tools could not be offered at all, so an order
+    // request came back as a refusal rather than an approval prompt.
+    tradingEnabled: settings.data?.data.trading_enabled ?? false,
+    // Watched only while a spoken turn is running. The frames still drive the
+    // message list the ordinary way; this reads two things off the side of
+    // them - the words to speak, and the fact that a tool is taking a while.
+    onFrame: (frame) => {
+      if (!spokenAnswer.current) return
+      if (frame.type === 'token') spokenAnswer.current.text += frame.delta
+      else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
+      else if (frame.type === 'confirm') {
+        // A spoken turn paused for approval. The card renders as it always
+        // does; this additionally lets the trader answer it out loud, with
+        // the server deciding whether what they said was a plain yes.
+        const runId = frame.run_id
+        const ids = frame.requirements.map((requirement) => requirement.id)
+        voiceController.current?.awaitApproval(runId, () => {
+          void confirm(Object.fromEntries(ids.map((id) => [id, true])))
+        })
+        spokenAnswer.current.text ||= awaitingApprovalLine.current
+      }
+    },
+  })
 
   /**
    * Where a spoken turn's answer is collected while it streams.
@@ -263,6 +280,7 @@ export default function AgentChat() {
     async (question: string): Promise<string> => {
       const collector = { text: '' }
       spokenAnswer.current = collector
+      setSpeaking(true)
       try {
         // The voice surface for this turn only: it decides the tools and asks
         // for an answer short enough to listen to. The conversation, the model
@@ -270,6 +288,7 @@ export default function AgentChat() {
         await send(question, { surface: 'voice', webSearch: lastWebSearch.current })
       } finally {
         spokenAnswer.current = null
+        setSpeaking(false)
       }
       return collector.text
     },
@@ -356,8 +375,11 @@ export default function AgentChat() {
         return
       }
       setEditError(null)
+      setReplacing(true)
       void truncateConversation(conversationId, numericId)
         .then(() => {
+          // Back or a link can still leave the chat; it is not pulled back.
+          if (conversationIdRef.current !== conversationId) return
           setConversation(
             conversationId,
             messages.slice(
@@ -372,6 +394,7 @@ export default function AgentChat() {
           // the right place to fail: nothing has been half-removed.
           setEditError(agentErrorMessage(cause, 'Could not edit that message'))
         })
+        .finally(() => setReplacing(false))
     },
     [conversationId, messages, send, setConversation]
   )
@@ -392,20 +415,22 @@ export default function AgentChat() {
     handleEdit(lastUserMessage.id, lastUserMessage.content)
   }, [handleEdit, lastUserMessage])
 
+  const openStored = useStoredChat({ rejoin, isIdleIn, setConversation }, setRouteError)
+
   /** Put a stored chat on screen, as the sidebar or the address opened it. */
   const showConversation = useCallback(
-    (id: number, loaded: AgentMessage[]) => {
+    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
       // Ahead of the commit, so the route effect sees this chat as already open.
       conversationIdRef.current = id
       setRouteError(null)
-      setConversation(id, loaded)
+      void openStored(id, loaded, conversation.running ?? false)
     },
-    [setConversation]
+    [openStored]
   )
 
   const handleSelectConversation = useCallback(
-    (id: number, loaded: AgentMessage[]) => {
-      showConversation(id, loaded)
+    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+      showConversation(id, loaded, conversation)
       navigate(`/agent/c/${id}`)
     },
     [navigate, showConversation]
@@ -442,7 +467,11 @@ export default function AgentChat() {
     void getConversation(id)
       .then((detail) => {
         if (routeToken.current !== token) return
-        showConversation(id, hydrateMessages(detail.messages))
+        showConversation(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation
+        )
       })
       .catch((cause) => {
         if (routeToken.current !== token) return
@@ -475,7 +504,8 @@ export default function AgentChat() {
       <ConversationSidebar
         activeId={conversationId}
         surface={AGENT_SURFACES}
-        busy={running}
+        busy={replacing || speaking}
+        answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
       />

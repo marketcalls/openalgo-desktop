@@ -50,7 +50,14 @@ export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
 export type NoticeLevel = 'info' | 'warning' | 'error'
 
 /** Which layer failed, so the client can suggest the right fix. */
-export type ErrorKind = 'config' | 'input' | 'provider' | 'tool' | 'internal'
+export type ErrorKind =
+  | 'config'
+  | 'input'
+  | 'provider'
+  | 'tool'
+  | 'internal'
+  /** Desktop only: refused because too many answers, or this chat's own, are running. */
+  | 'busy'
 
 /** What a paused tool call is waiting for. */
 export type RequirementKind = 'confirmation' | 'user_input' | 'external_execution'
@@ -642,6 +649,22 @@ export interface Conversation {
   agno_session_id: string | null
   created_at: string
   updated_at: string
+  /** The bot the chat belongs to; null for the built-in one. */
+  bot_id?: number | null
+  /** The model this chat was given; null follows the default. */
+  model_id?: number | null
+  /** True while the server is writing an answer in this chat. */
+  running?: boolean
+}
+
+/** A request in a chat that still waits on the trader. */
+export interface OpenRequest {
+  conversation_id: number
+  kind: 'approval'
+  run_id: string
+  state: 'open'
+  created_at: string
+  expires_at: string | null
 }
 
 /**
@@ -791,6 +814,8 @@ export interface ChatMessage {
 export interface ConversationDetail {
   conversation: Conversation
   messages: ChatMessage[]
+  /** What waits on the trader in this chat: a stored card offers its answer only while open. */
+  openRequests: OpenRequest[]
 }
 
 /** A route that reports what it did rather than returning a row. */
@@ -1310,12 +1335,15 @@ export async function createConversation(
  * id says nothing about whether the row exists.
  */
 export async function getConversation(id: number): Promise<ConversationDetail> {
-  const response = await webClient.get<{ data: Conversation; messages: ChatMessage[] }>(
-    `${AGENT_API_BASE}/conversations/${id}`
-  )
+  const response = await webClient.get<{
+    data: Conversation
+    messages: ChatMessage[]
+    open_requests?: OpenRequest[]
+  }>(`${AGENT_API_BASE}/conversations/${id}`)
   return {
     conversation: response.data.data,
     messages: response.data.messages ?? [],
+    openRequests: response.data.open_requests ?? [],
   }
 }
 

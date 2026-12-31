@@ -22,9 +22,11 @@
  * - **The list is not the page.** A failed load renders an error inside this
  *   column with a retry, never as a page-level failure: the chat is what the
  *   operator came for and it works perfectly well with no history beside it.
- * - **Nothing that would disturb a running turn is enabled while one runs.**
- *   Switching thread mid-answer discards the answer, so opening, deleting and
- *   New chat are all disabled until the turn ends.
+ * - **An answer does not hold the list.** The server writes a chat's answer to
+ *   the end whether or not it is on screen, so another chat can be opened or
+ *   started mid-answer, and a chat still answering says so and can be
+ *   followed again by opening it. `busy` is only for work that leaving would
+ *   lose.
  *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
@@ -67,12 +69,16 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
+import { WorkingDots } from './WorkingDots'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
 
 /** Below this the list and a readable answer cannot share the viewport. */
 const NARROW_VIEWPORT = '(max-width: 767px)'
+
+/** Every chat list, whichever surfaces it names. */
+const CONVERSATIONS_KEY = [...agentQueryKeys.all, 'conversations'] as const
 
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 5
@@ -148,13 +154,31 @@ export interface ConversationSidebarProps {
   activeId: number | null
   /** Which surfaces to list. Chat by default; a page may pass several. */
   surface?: AgentSurface | readonly AgentSurface[]
-  /** True while a turn is streaming. Every disturbing action is disabled. */
+  /** True while leaving the chat would lose something. Every action that leaves it is disabled. */
   busy?: boolean
+  /** True while the chat on screen is answering; the list refreshes as that starts and ends. */
+  answering?: boolean
   /** Clear the thread and start fresh. Must not create a conversation row. */
   onNewChat: () => void
   /** Load a stored conversation, with its messages already hydrated. */
-  onSelect: (id: number, messages: AgentMessage[]) => void
+  onSelect: (id: number, messages: AgentMessage[], conversation: Conversation) => void
   className?: string
+}
+
+/**
+ * Read the chat list again whenever `edge` changes. A turn starting marks its
+ * chat answering, a new chat's first answer gives it a row, and a finished
+ * turn renames a new chat and bumps updated_at, so the list follows those
+ * edges rather than a timer.
+ */
+function useRefreshOn(edge: string): void {
+  const queryClient = useQueryClient()
+  const lastEdge = useRef(edge)
+  useEffect(() => {
+    if (lastEdge.current === edge) return
+    lastEdge.current = edge
+    void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY })
+  }, [edge, queryClient])
 }
 
 /**
@@ -166,6 +190,7 @@ export function ConversationSidebar({
   activeId,
   surface = 'chat',
   busy = false,
+  answering = false,
   onNewChat,
   onSelect,
   className,
@@ -206,15 +231,7 @@ export function ConversationSidebar({
 
   const conversations = data ?? []
 
-  // A finished turn is what renames a new conversation and bumps every row's
-  // updated_at, so the list is refreshed on the edge rather than on a timer.
-  const wasBusy = useRef(busy)
-  useEffect(() => {
-    if (wasBusy.current && !busy) {
-      void queryClient.invalidateQueries({ queryKey: listKey })
-    }
-    wasBusy.current = busy
-  }, [busy, listKey, queryClient])
+  useRefreshOn(`${answering}:${activeId}:${busy}`)
 
   // A click while an earlier fetch is still in flight wins, so the thread never
   // ends up showing the conversation the operator moved on from.
@@ -230,7 +247,7 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages))
+        onSelect(id, hydrateMessages(detail.messages, detail.openRequests), detail.conversation)
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -416,9 +433,16 @@ export function ConversationSidebar({
                     >
                       {label}
                     </span>
-                    <span className="text-[11px] leading-none text-muted-foreground">
-                      {formatRelative(conversation.updated_at)}
-                    </span>
+                    {conversation.running ? (
+                      <span className="flex items-center gap-1.5 text-[11px] leading-none text-foreground/80">
+                        <WorkingDots />
+                        Answering
+                      </span>
+                    ) : (
+                      <span className="text-[11px] leading-none text-muted-foreground">
+                        {formatRelative(conversation.updated_at)}
+                      </span>
+                    )}
                   </button>
                   <div className="absolute right-1 flex items-center">
                     {isOpening ? (

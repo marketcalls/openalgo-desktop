@@ -30,6 +30,7 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
     onFrame: (frame: unknown) => void
   }) => {
     streams.push({ path: request.path, body: request.body })
+    if (request.path.endsWith('/live') && replies.length === 0) return
     for (const frame of replies) request.onFrame(frame)
     request.onFrame({ type: 'done', reason: 'stop' })
   },
@@ -53,7 +54,15 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     data: { trading_enabled: tradingOn },
     defaults: { trading_enabled: false },
   }),
+  getConversation: async (id: number) => {
+    const read = chats[id]
+    if (!read) throw { response: { status: 404, data: { message: 'Conversation not found' } } }
+    return read()
+  },
 }))
+
+/** The stored chats, by id; the reads of each, in order. */
+let chats: Record<number, () => Promise<unknown>> = {}
 
 /** The registered models the picker offers; empty unless a test sets them. */
 let models: Array<Record<string, unknown>> = []
@@ -113,7 +122,100 @@ beforeEach(() => {
   configured = true
   tradingOn = false
   models = []
+  chats = {}
   localStorage.clear()
+  sessionStorage.clear()
+})
+
+/** A stored chat asked beside the chart, with an answer or still without one. */
+function storedChat(id: number, { answer = '', running = false, surface = 'chart' } = {}) {
+  const row = { conversation_id: id, tools: [], notices: [], created_at: '2026-12-04T09:00:00Z' }
+  const asked = { ...row, id: id * 10, role: 'user', content: `Question in chat ${id}` }
+  const answered = { ...row, id: id * 10 + 1, role: 'assistant', content: answer }
+  return {
+    conversation: { id, surface, running, title: '', user_id: 'trader' },
+    messages: answer ? [asked, answered] : [asked],
+    openRequests: [],
+  }
+}
+
+describe('AgentPanel closed and opened again', () => {
+  const panel = () => <AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />
+
+  it('comes back to its chat and follows the answer still being written', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 's-1', conversation_id: 61 },
+      { type: 'token', delta: 'Support holds.' },
+    ]
+    const { unmount } = wrap(panel())
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+    unmount()
+
+    chats[61] = async () => storedChat(61, { running: true })
+    wrap(panel())
+
+    expect(await screen.findByText('Question in chat 61')).toBeInTheDocument()
+    expect(await screen.findByText('Support holds.')).toBeInTheDocument()
+    expect(streams.map((stream) => stream.path)).toEqual(['/chat/stream', '/conversations/61/live'])
+  })
+
+  it('reads the chat again when its answer ended before the panel could follow it', async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    const reads = [storedChat(61, { running: true }), storedChat(61, { answer: 'It broke out.' })]
+    chats[61] = async () => reads.shift()
+    wrap(panel())
+
+    expect(await screen.findByText('It broke out.')).toBeInTheDocument()
+  })
+
+  it('opens empty, and says nothing, when its chat was deleted', async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    wrap(panel())
+
+    await waitFor(() => expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull())
+    expect(screen.getByText('Ask about this chart')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says so when its chat cannot be read, and keeps it for the next time', async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    chats[61] = async () => {
+      throw new Error('offline')
+    }
+    wrap(panel())
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(sessionStorage.getItem('oa-trading-agent-chat')).toBe('61')
+  })
+
+  it('never replaces a question asked while its chat was being read', async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    let answer = (_chat: unknown) => {}
+    chats[61] = () => new Promise((resolve) => (answer = resolve))
+    replies = [{ type: 'token', delta: 'Fresh answer.' }]
+    wrap(panel())
+    await userEvent.type(box(), 'a new question{Enter}')
+    await screen.findByText('Fresh answer.')
+
+    answer(storedChat(61, { answer: 'Old answer.' }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(screen.queryByText('Old answer.')).toBeNull()
+    expect(screen.getByText('Fresh answer.')).toBeInTheDocument()
+  })
+
+  it('forgets its chat when a new one is started', async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    chats[61] = async () => storedChat(61, { answer: 'It broke out.' })
+    wrap(panel())
+    await screen.findByText('It broke out.')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+
+    expect(screen.getByText('Ask about this chart')).toBeInTheDocument()
+    expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull()
+  })
 })
 
 describe('AgentPanel chart commands', () => {

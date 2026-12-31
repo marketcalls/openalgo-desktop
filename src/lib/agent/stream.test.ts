@@ -103,6 +103,12 @@ describe('streamAgentFrames', () => {
     expect(frames.map((frame) => frame.type)).toEqual(['done'])
   })
 
+  it('delivers nothing for a 204, which says there is no answer to follow', async () => {
+    mockFetch().mockResolvedValue(new Response(null, { status: 204 }))
+
+    expect(await collect()).toEqual([])
+  })
+
   it('delivers a final frame that arrived with no trailing newline', async () => {
     respondWith('data: {"type":"done","reason":"stop"}')
     const frames = await collect()
