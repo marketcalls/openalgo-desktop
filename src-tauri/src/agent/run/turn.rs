@@ -5,8 +5,9 @@
 
 use super::calls::{BatchOutcome, Calls, PendingCall};
 use super::client::{ModelClient, StreamOpenError};
-use super::errors::{provider_message, read_genai_error, ProviderFailure};
+use super::errors::{provider_message, read_genai_error};
 use super::output::FrameOut;
+use super::sent_key::{Cover, SentKey};
 use super::usage::{Totals, UsageMeter};
 use crate::agent::contract::frames::{ErrorKind, Frame};
 use crate::agent::contract::model::ResolvedModel;
@@ -33,6 +34,8 @@ pub enum LoopEnd {
 pub struct Turn<'a> {
     pub client: &'a ModelClient,
     pub model: &'a ResolvedModel,
+    /// The key `model`'s last request was sent with.
+    pub sent: &'a SentKey,
     pub effort: Option<&'static str>,
     pub system: &'a str,
     /// Earlier turns, replayed (`history::replay`).
@@ -135,33 +138,89 @@ impl Turn<'_> {
                     kind: e.kind(),
                 })
             }
-            Err(StreamOpenError::Provider(e)) => {
-                return Err(self.provider_error(&read_genai_error(&e)))
-            }
+            Err(StreamOpenError::Provider(e)) => return Err(self.provider_error(&e)),
         };
+        let mut words = Words::new(self.sent.cover());
         let mut end = StreamEnd::default();
         while let Some(event) = stream.next().await {
             match event {
                 Ok(ChatStreamEvent::Chunk(c)) if !c.content.is_empty() => {
                     self.meter.first_output();
-                    out.send(Frame::Token { delta: c.content });
+                    words.say(Kind::Prose, &c.content, out);
                 }
                 Ok(ChatStreamEvent::ReasoningChunk(c)) if !c.content.is_empty() => {
                     self.meter.first_output();
-                    out.send(Frame::Reasoning { delta: c.content });
+                    words.say(Kind::Reasoning, &c.content, out);
                 }
                 Ok(ChatStreamEvent::End(e)) => end = e,
                 Ok(_) => {}
-                Err(e) => return Err(self.provider_error(&read_genai_error(&e))),
+                Err(e) => {
+                    words.end(out);
+                    return Err(self.provider_error(&e));
+                }
             }
         }
+        words.end(out);
+        end.captured_content = end
+            .captured_content
+            .map(|answer| self.sent.cover_answer(answer));
         Ok(end)
     }
 
-    fn provider_error(&self, failure: &ProviderFailure) -> Frame {
+    fn provider_error(&self, error: &genai::Error) -> Frame {
         Frame::Error {
-            message: provider_message(failure, &self.model.provider_kind),
+            message: provider_message(
+                &read_genai_error(error),
+                &self.model.provider_kind,
+                self.sent,
+            ),
             kind: ErrorKind::Provider,
+        }
+    }
+}
+
+/// Which of a model's two texts a piece belongs to.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Prose,
+    Reasoning,
+}
+
+/// The model's words on their way to the page, the key taken out.
+struct Words {
+    cover: Cover,
+    kind: Kind,
+}
+
+impl Words {
+    fn new(cover: Cover) -> Words {
+        Words {
+            cover,
+            kind: Kind::Prose,
+        }
+    }
+
+    fn say(&mut self, kind: Kind, piece: &str, out: &mut FrameOut) {
+        if kind != self.kind {
+            self.end(out);
+            self.kind = kind;
+        }
+        let shown = self.cover.push(piece);
+        self.send(shown, out);
+    }
+
+    /// The text has ended, or the other one goes on.
+    fn end(&mut self, out: &mut FrameOut) {
+        let held = self.cover.finish();
+        self.send(held, out);
+    }
+
+    fn send(&self, delta: String, out: &mut FrameOut) {
+        if !delta.is_empty() {
+            out.send(match self.kind {
+                Kind::Prose => Frame::Token { delta },
+                Kind::Reasoning => Frame::Reasoning { delta },
+            });
         }
     }
 }

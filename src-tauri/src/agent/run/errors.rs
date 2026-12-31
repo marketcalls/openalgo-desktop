@@ -4,9 +4,10 @@
 //!
 //! A provider reports a failure in developer text: a status, a JSON body,
 //! part of a key. It is read here to choose the sentence and kept in the
-//! log, but never shown: the trader reads the cause in plain words and the
-//! one thing to do next. A cause is named only when the failure says so.
+//! log without the key it was sent, but never shown: the trader reads the
+//! cause in plain words and the one thing to do next. A cause is named only when the failure says so.
 
+use super::sent_key::SentKey;
 use crate::agent::contract::frames::ErrorKind;
 use crate::agent::redact::redact_text;
 use regex::Regex;
@@ -371,8 +372,8 @@ fn sentence(cat: Option<Category>, label: Option<&str>) -> String {
 }
 
 /// The sentence a trader sees for a provider failure; the provider's own
-/// text (redacted) goes to the log.
-pub fn provider_message(failure: &ProviderFailure, provider_kind: &str) -> String {
+/// text goes to the log, without the key the request was sent with.
+pub fn provider_message(failure: &ProviderFailure, provider_kind: &str, sent: &SentKey) -> String {
     if failure
         .names
         .contains(&crate::agent::providers::egress::REFUSED)
@@ -386,14 +387,15 @@ pub fn provider_message(failure: &ProviderFailure, provider_kind: &str) -> Strin
         category(&failure.names, &detail, code),
         provider_label(&detail, Some(provider_kind)),
     );
+    let logged = sent.logged(failure.text.trim());
     tracing::warn!(
         "Agent run failed ({:?}); shown to the trader as: {} | provider said: {}",
         ErrorKind::Provider,
         text,
-        if detail.is_empty() {
+        if logged.is_empty() {
             "The run failed without reporting a reason."
         } else {
-            detail.as_str()
+            logged.as_str()
         }
     );
     text
@@ -411,6 +413,7 @@ mod tests {
                 text: text.into(),
             },
             provider,
+            &SentKey::unsent(),
         )
     }
 

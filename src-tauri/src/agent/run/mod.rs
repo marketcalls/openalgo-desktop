@@ -10,7 +10,8 @@
 //!   [`errors`]: a failure in the trader's words.
 //! - [`output`]: frames to the tape and the recorder; [`tape`]: the frames
 //!   pages follow; [`recorder`]: the stored answer; [`registry`]: the
-//!   answers being written now.
+//!   answers being written now; [`sent_key`]: the key kept out of all of
+//!   them and of the log.
 //!
 //! [`drive`] runs one turn as a task the app owns. A turn ends one way:
 //! `done` (stop, cancelled, incomplete), or a `confirm` with no `done` when
@@ -31,6 +32,7 @@ pub mod history;
 pub mod output;
 pub mod recorder;
 pub mod registry;
+pub mod sent_key;
 pub mod tape;
 pub mod turn;
 pub mod usage;
@@ -162,9 +164,11 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             )
         }
     };
+    let (model, sent) = sent_key::SentKey::watch(spec.model);
     let mut turn = Turn {
         client: &client,
-        model: &spec.model,
+        model: &model,
+        sent: &sent,
         effort: spec.effort,
         system: &spec.system_prompt,
         history: &spec.history,
@@ -174,7 +178,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             tools: &spec.tools,
             made: calls_made,
         },
-        meter: usage::UsageMeter::new(&spec.model),
+        meter: usage::UsageMeter::new(&model),
         messages: start_messages,
     };
     let cancel = spec.ctx.cancel.clone();
