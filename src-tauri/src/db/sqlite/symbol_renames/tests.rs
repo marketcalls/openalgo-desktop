@@ -317,3 +317,44 @@ fn an_old_bse_name_two_contracts_had_is_left_alone() {
     let rows = [("SENSEX14thJAN2775800CE", "2026-12-24 10:00:00")];
     assert!(moves(&old_master, &rows).is_empty());
 }
+
+/// A BFO contract follows the underlying Shoonya's and Zebu's masters cut
+/// (web openalgo#3001). A Sensex future stays: the cut name of the Sensex 50
+/// one is its own symbol.
+#[test]
+fn a_cut_bse_name_moves_to_its_contract_unless_another_has_the_name() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(crate::db::sqlite::symbol::CREATE_TABLE)
+        .unwrap();
+    for (symbol, name, exchange) in [
+        ("SENSEX5028JAN2728400PE", "SENSEX50", "BFO"),
+        ("SENSEX28JAN2781500CE", "SENSEX", "BFO"),
+        ("SENSEX5028JAN27FUT", "SENSEX50", "BFO"),
+        ("SENSEX28JAN27FUT", "SENSEX", "BFO"),
+        ("M&M28JAN27FUT", "M&M", "BFO"),
+        ("BAJAJ-AUTO28JAN279000CE", "BAJAJ-AUTO", "BFO"),
+        ("360ONE28JAN271000CE", "360ONE", "BFO"),
+        // Two names cut to the same letters: neither is taken.
+        ("TWIN-A28JAN27FUT", "TWIN-A", "BFO"),
+        ("TWIN-B28JAN27FUT", "TWIN-B", "BFO"),
+        // A description, not the underlying.
+        ("GVT&D28JAN27FUT", "GVT&D 28 Jan 27 FUT", "BFO"),
+        // NFO names were never cut.
+        ("M&M28JAN27FUT", "M&M", "NFO"),
+    ] {
+        conn.execute(
+            "INSERT INTO symtoken (symbol, brsymbol, name, exchange) VALUES (?1, ?1, ?2, ?3)",
+            params![symbol, name, exchange],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        cut_name_renames(&conn).unwrap(),
+        [
+            renamed("BFO", "28JAN271000CE", "360ONE28JAN271000CE"),
+            renamed("BFO", "BAJAJ28JAN279000CE", "BAJAJ-AUTO28JAN279000CE"),
+            renamed("BFO", "M28JAN27FUT", "M&M28JAN27FUT"),
+            renamed("BFO", "SENSEX28JAN2728400PE", "SENSEX5028JAN2728400PE"),
+        ]
+    );
+}

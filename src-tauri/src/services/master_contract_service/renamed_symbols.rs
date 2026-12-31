@@ -2,8 +2,9 @@
 //! the current symbol (`db::sqlite::symbol_renames`): Zerodha's master
 //! stores HFCL-BE as HFCL now (web openalgo#2463), Angel's and AliceBlue's
 //! carry an option strike as written, EURUSD29DEC261.05CE where they wrote
-//! EURUSD29DEC2615CE (web openalgo#2515), and AliceBlue's has
-//! SENSEX14JAN2775800CE for SENSEX14thJAN2775800CE (#273).
+//! EURUSD29DEC2615CE (web openalgo#2515), AliceBlue's has
+//! SENSEX14JAN2775800CE for SENSEX14thJAN2775800CE (#273), and Shoonya's and
+//! Zebu's SENSEX5028JAN2728400PE for SENSEX28JAN2728400PE (web openalgo#3001).
 //!
 //! Moved: what holds a quantity no running owner keeps in memory, so the
 //! position can still be closed and netted: the sandbox's orders, trades,
@@ -20,8 +21,8 @@
 //! download.
 
 use crate::db::sqlite::symbol_renames::{
-    ordinal_date_renames, series_renames, strike_text_renames, RenameTally, SavedNames,
-    SymbolRename,
+    cut_name_renames, ordinal_date_renames, series_renames, strike_text_renames, RenameTally,
+    SavedNames, SymbolRename,
 };
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -68,6 +69,7 @@ fn master_renames(ctx: &AppState) -> Result<Vec<SymbolRename>> {
     let conn = ctx.sqlite.conn()?;
     let mut renames = series_renames(&conn)?;
     renames.extend(strike_text_renames(&conn)?);
+    renames.extend(cut_name_renames(&conn)?);
     renames.extend(ordinal_date_renames(&conn, &old_dates)?);
     Ok(renames)
 }

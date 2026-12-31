@@ -21,11 +21,14 @@
 //! Option symbols whose strike text changed are renamed the same way
 //! ([`strike_text_renames`], web openalgo#2515), and so are the BSE futures
 //! and options AliceBlue's master named by the day with its ordinal
-//! ([`ordinal_date_renames`], #273).
+//! ([`ordinal_date_renames`], #273) and the ones Shoonya's and Zebu's named
+//! by a cut underlying ([`cut_name_renames`], web openalgo#3001).
 
+mod cut_name;
 mod ordinal_date;
 mod strike_text;
 
+pub use cut_name::cut_name_renames;
 pub use ordinal_date::{ordinal_date_renames, SavedNames};
 pub use strike_text::strike_text_renames;
 
