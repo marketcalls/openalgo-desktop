@@ -156,6 +156,11 @@ pub(crate) struct Normalized {
     pub strategy: String,
 }
 
+/// The refusal of an order for an instrument the broker does not list.
+pub(super) fn not_listed(symbol: &str, exchange: &str) -> String {
+    format!("Symbol {symbol} not found on {exchange}")
+}
+
 pub(super) fn normalize(core: &Core, req: &OrderRequest) -> SbResult<Normalized> {
     validate(req).map_err(SandboxError::bad_request)?;
     let exchange = req.exchange.trim().to_ascii_uppercase();
@@ -170,9 +175,7 @@ pub(super) fn normalize(core: &Core, req: &OrderRequest) -> SbResult<Normalized>
     }
     let symbol = req.symbol.trim().to_string();
     let Some(meta) = core.symbol(&symbol, &exchange) else {
-        return Err(SandboxError::bad_request(format!(
-            "Symbol {symbol} not found on {exchange}"
-        )));
+        return Err(SandboxError::bad_request(not_listed(&symbol, &exchange)));
     };
     let quantity = req.quantity;
     if LOT_SIZE_EXCHANGES.contains(&exchange.as_str()) {

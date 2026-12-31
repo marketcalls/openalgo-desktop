@@ -21,6 +21,7 @@
 
 use super::clock::ts;
 use super::config::SandboxConfig;
+use super::contract_size::contract_size;
 use super::core::{blocking, Core};
 use super::events::Outbox;
 use super::expiry;
@@ -95,9 +96,11 @@ pub(crate) fn settle_stale_mis(
             .ltp
             .filter(|l| *l > Decimal::ZERO)
             .unwrap_or(p.average_price);
-        let cv = core.contract_value(&p.symbol, &p.exchange);
+        let Some(size) = contract_size(core, &p) else {
+            continue;
+        };
         let pnl =
-            positions::realized_pnl(p.quantity, p.average_price, p.quantity.abs(), settle, cv);
+            positions::realized_pnl(p.quantity, p.average_price, p.quantity.abs(), settle, size);
         let margin = p.margin_blocked;
         let user = p.user_id.clone();
         if funds::read(conn, &user)?.is_some() {

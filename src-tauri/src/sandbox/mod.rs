@@ -90,6 +90,7 @@ pub mod charges;
 pub mod clock;
 mod close_all;
 pub mod config;
+mod contract_size;
 mod core;
 pub mod db;
 pub mod engine;
@@ -217,6 +218,7 @@ impl Sandbox {
             t1_lock: tokio::sync::Mutex::new(()),
             catch_up_lock: tokio::sync::Mutex::new(()),
             mode_lock: tokio::sync::Mutex::new(()),
+            waiting_named: SyncMutex::default(),
         });
         Self {
             inner: Arc::new(SandboxInner {
@@ -564,9 +566,12 @@ impl Sandbox {
 
     // -- settings ----------------------------------------------------------
 
-    /// `/sandbox/api/configs` body.
-    pub async fn configs(&self) -> SbResult<serde_json::Value> {
-        blocking(self.core(), |c| Ok(c.db.with_conn(config::grouped)?)).await
+    /// `/sandbox/api/configs` body, for a broker of `market`.
+    pub async fn configs(&self, market: charges::Market) -> SbResult<serde_json::Value> {
+        blocking(self.core(), move |c| {
+            Ok(c.db.with_conn(|conn| config::grouped(conn, market))?)
+        })
+        .await
     }
 
     /// Raw value of one config key.

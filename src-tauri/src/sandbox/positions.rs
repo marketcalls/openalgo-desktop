@@ -5,6 +5,7 @@
 
 use super::clock::{parse_ts, ts};
 use super::config::SandboxConfig;
+use super::contract_size::{contract_size, FillSizes};
 use super::core::{blocking, Core};
 use super::db::{OrderRow, PositionRow};
 use super::events::SQUARE_OFF;
@@ -92,8 +93,8 @@ fn insert(conn: &Connection, p: &PositionRow) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity, average_price,
            ltp, pnl, pnl_percent, accumulated_realized_pnl, today_realized_pnl, margin_blocked,
-           created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+           contract_value, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             p.user_id,
             p.symbol,
@@ -107,6 +108,7 @@ fn insert(conn: &Connection, p: &PositionRow) -> rusqlite::Result<i64> {
             dec_to_db(p.accumulated_realized_pnl),
             dec_to_db(p.today_realized_pnl),
             dec_to_db(p.margin_blocked),
+            p.contract_value.map(dec_to_db),
             p.created_at,
             p.updated_at
         ],
@@ -119,8 +121,8 @@ pub fn save(conn: &Connection, p: &PositionRow) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE sandbox_positions SET quantity = ?1, average_price = ?2, ltp = ?3, pnl = ?4,
            pnl_percent = ?5, accumulated_realized_pnl = ?6, today_realized_pnl = ?7,
-           margin_blocked = ?8, updated_at = ?9
-         WHERE id = ?10",
+           margin_blocked = ?8, contract_value = ?9, updated_at = ?10
+         WHERE id = ?11",
         params![
             p.quantity,
             dec_to_db(p.average_price),
@@ -130,6 +132,7 @@ pub fn save(conn: &Connection, p: &PositionRow) -> rusqlite::Result<()> {
             dec_to_db(p.accumulated_realized_pnl),
             dec_to_db(p.today_realized_pnl),
             dec_to_db(p.margin_blocked),
+            p.contract_value.map(dec_to_db),
             p.updated_at,
             p.id
         ],
@@ -240,12 +243,13 @@ pub struct FillEffect {
     pub released: Decimal,
 }
 
-/// A new position opened by a fill, holding `margin`.
+/// A new position opened by a fill, holding `margin` and keeping the
+/// contract size `size`.
 fn new_position(
     order: &OrderRow,
     signed: i64,
     price: Decimal,
-    margin: Decimal,
+    (margin, size): (Decimal, Option<Decimal>),
     now: &str,
 ) -> PositionRow {
     PositionRow {
@@ -262,6 +266,7 @@ fn new_position(
         accumulated_realized_pnl: Decimal::ZERO,
         today_realized_pnl: Decimal::ZERO,
         margin_blocked: margin,
+        contract_value: size,
         created_at: now.to_string(),
         updated_at: now.to_string(),
     }
@@ -274,7 +279,7 @@ fn net_fill(
     p: &mut PositionRow,
     order: &OrderRow,
     price: Decimal,
-    cv: Decimal,
+    sizes: &FillSizes,
     opened: Decimal,
 ) -> (Decimal, Decimal) {
     let signed = order.action.sign() * order.quantity;
@@ -288,7 +293,7 @@ fn net_fill(
     }
     if reduces {
         let closing = old.abs().min(signed.abs());
-        realized = realized_pnl(old, p.average_price, closing, price, cv);
+        realized = realized_pnl(old, p.average_price, closing, price, sizes.closed());
         p.accumulated_realized_pnl += realized;
         p.today_realized_pnl += realized;
         closed = if closing == old.abs() {
@@ -303,9 +308,14 @@ fn net_fill(
             Decimal::from(old.abs()) * p.average_price + Decimal::from(signed.abs()) * price;
         p.average_price = (value / total_qty).round_dp(AVG_DP);
     }
-    if old == 0 || (reduces && signed.abs() > old.abs()) {
-        // Reopened or reversed: the average starts again at the fill price.
+    // Reopened or reversed: the average and the size start again with this
+    // fill.
+    let starts_anew = old == 0 || (reduces && signed.abs() > old.abs());
+    if starts_anew {
         p.average_price = price;
+    }
+    if starts_anew || p.contract_value.is_none() {
+        p.contract_value = sizes.kept();
     }
     p.quantity = fin;
     p.margin_blocked += opened - closed;
@@ -360,12 +370,12 @@ fn settle_fill_funds(
 /// part takes `opened`, and what the order reserved beyond that goes back to
 /// the available balance. So after every fill `used_margin` equals the margin
 /// the books hold, and a position holds what its own quantity needs.
-pub fn apply_fill(
+pub(crate) fn apply_fill(
     conn: &Connection,
     cfg: &SandboxConfig,
     order: &OrderRow,
     price: Decimal,
-    (cv, opened): (Decimal, Decimal),
+    (sizes, opened): (&FillSizes, Decimal),
     now: &str,
 ) -> rusqlite::Result<FillEffect> {
     let user = &order.user_id;
@@ -383,15 +393,17 @@ pub fn apply_fill(
 
     let position = match existing {
         None => {
-            let mut p = new_position(order, signed, price, opened, now);
+            let mut p = new_position(order, signed, price, (opened, sizes.kept()), now);
             p.id = insert(conn, &p)?;
             p
         }
         Some(mut p) => {
-            (realized, closed) = net_fill(&mut p, order, price, cv, opened);
+            (realized, closed) = net_fill(&mut p, order, price, sizes, opened);
             p.ltp = Some(price);
             if p.quantity != 0 {
-                p.pnl = unrealized_pnl(p.quantity, p.average_price, price, cv);
+                p.pnl = sizes.mark(&p).map_or(Decimal::ZERO, |size| {
+                    unrealized_pnl(p.quantity, p.average_price, price, size)
+                });
                 p.pnl_percent = pnl_percent(p.quantity, p.average_price, price);
             }
             p.updated_at = now.to_string();
@@ -477,10 +489,11 @@ fn write_mtm(
             continue;
         }
         if let Some(ltp) = quotes.get(&SymbolKey::new(p.symbol.clone(), p.exchange.clone())) {
-            if *ltp > Decimal::ZERO {
-                let cv = core.contract_value(&p.symbol, &p.exchange);
+            // A position whose contract size is not known keeps its last mark.
+            let size = contract_size(core, p).filter(|_| *ltp > Decimal::ZERO);
+            if let Some(size) = size {
                 p.ltp = Some(*ltp);
-                p.pnl = unrealized_pnl(p.quantity, p.average_price, *ltp, cv);
+                p.pnl = unrealized_pnl(p.quantity, p.average_price, *ltp, size);
                 p.pnl_percent = pnl_percent(p.quantity, p.average_price, *ltp);
                 conn.execute(
                     "UPDATE sandbox_positions SET ltp = ?1, pnl = ?2, pnl_percent = ?3 WHERE id = ?4",

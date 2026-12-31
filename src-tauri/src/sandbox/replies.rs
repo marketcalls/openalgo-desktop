@@ -218,8 +218,14 @@ pub struct PositionbookRow {
     pub unrealized_pnl: f64,
     pub today_realized_pnl: f64,
     pub total_pnl_today: f64,
-    /// Contract value multiplier, as a float (the web's field name).
-    pub lot_size: f64,
+    /// Contract value multiplier, as a float (the web's field name); null
+    /// for a crypto contract whose size is not known.
+    pub lot_size: Option<f64>,
+    /// Open, but not offered by the logged-in broker: it has no price until
+    /// one that offers it is logged in.
+    pub waiting: bool,
+    /// What keeps the position from being closed, else empty.
+    pub message: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

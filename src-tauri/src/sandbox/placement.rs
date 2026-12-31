@@ -4,13 +4,16 @@
 
 use super::clock::ts;
 use super::config::SandboxConfig;
+use super::contract_size::{contract_size, SIZE_UNKNOWN};
 use super::core::{blocking, Core, EngineCmd};
 use super::db::OrderRow;
 use super::events::{order_update, Outbox};
 use super::execution;
 use super::funds;
 use super::locks::{PositionGuard, PositionKey};
-use super::orders::{get_by_id, insert_order, normalize, NewOrder, Normalized, OrderRequest};
+use super::orders::{
+    get_by_id, insert_order, normalize, not_listed, NewOrder, Normalized, OrderRequest,
+};
 use super::positions;
 use super::quotes::{quote_is_old, quote_looks_stale, Quote};
 use super::replies::OrderPlaced;
@@ -419,6 +422,36 @@ async fn watch_or_rebuild(core: &Arc<Core>, order: &OrderRow) -> SbResult<()> {
     Ok(())
 }
 
+/// [`normalize`], saying why an order for a contract the broker no longer
+/// lists cannot close a position whose size is not known (web
+/// `_why_not_listed`).
+async fn accept(core: &Arc<Core>, req: &OrderRequest) -> SbResult<Normalized> {
+    let refused = match normalize(core, req) {
+        Ok(n) => return Ok(n),
+        Err(refused) => refused,
+    };
+    let symbol = req.symbol.trim().to_string();
+    let exchange = req.exchange.trim().to_ascii_uppercase();
+    if refused.message != not_listed(&symbol, &exchange) {
+        return Err(refused);
+    }
+    let Some(product) = Product::parse(&req.product) else {
+        return Err(refused);
+    };
+    let unknown = blocking(core, move |c| {
+        let held = c.db.with_conn(|conn| {
+            positions::get(conn, c.user(), &symbol, &exchange, product.as_str())
+        })?;
+        Ok(held.is_some_and(|p| p.quantity != 0 && contract_size(c, &p).is_none()))
+    })
+    .await?;
+    Err(if unknown {
+        SandboxError::bad_request(SIZE_UNKNOWN)
+    } else {
+        refused
+    })
+}
+
 /// Place an order, taking the position's lock.
 pub(crate) async fn place(
     core: &Arc<Core>,
@@ -426,7 +459,7 @@ pub(crate) async fn place(
     prefetched: Option<Quote>,
 ) -> SbResult<OrderPlaced> {
     // Validation needs no lock; refusing early keeps the lock table quiet.
-    let n = normalize(core, &req)?;
+    let n = accept(core, &req).await?;
     let guard = core
         .locks
         .lock(PositionKey::new(
@@ -448,7 +481,7 @@ pub(crate) async fn place_locked(
     prefetched: Option<Quote>,
     gtt_leg_id: Option<i64>,
 ) -> SbResult<OrderPlaced> {
-    let n = normalize(core, &req)?;
+    let n = accept(core, &req).await?;
     let user = core.user().to_string();
 
     let ctx = {

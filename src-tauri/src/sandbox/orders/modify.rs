@@ -131,13 +131,15 @@ fn apply(tx: &Connection, core: &Core, order: &OrderRow, changed: OrderRow) -> S
             return Err(unchanged(&reason));
         }
     }
-    if positions::margin_price(&changed) <= Decimal::ZERO {
+    let size = core.contract_value(&order.symbol, &order.exchange);
+    let margin = positions::margin_needed_at_fill(&cfg, &changed, position, size);
+    // An instrument the broker dropped from its list has no size to work with.
+    let listed = core.symbol(&order.symbol, &order.exchange).is_some();
+    if positions::margin_price(&changed) <= Decimal::ZERO || (margin > Decimal::ZERO && !listed) {
         return Err(unchanged(
             "The margin for the new quantity and price could not be worked out",
         ));
     }
-    let size = core.contract_value(&order.symbol, &order.exchange);
-    let margin = positions::margin_needed_at_fill(&cfg, &changed, position, size);
     let now = core.now_ts();
     let moved = funds::apply(tx, &order.user_id, cfg.starting_capital, &now, |f| {
         funds::margin_delta(f, margin - order.margin_blocked)

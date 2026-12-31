@@ -5,6 +5,7 @@
 
 use super::clock::{ist_to_utc, ts};
 use super::config::{ExpiryTiming, OptionSettlement, SandboxConfig};
+use super::contract_size::contract_size;
 use super::core::Core;
 use super::db::PositionRow;
 use super::funds;
@@ -62,14 +63,16 @@ pub(crate) fn contract_expiry(core: &Core, symbol: &str, exchange: &str) -> Opti
 /// times, which are deliberately before the close: an expiring contract
 /// trades right up to the closing bell. NFO and BFO settle when the
 /// contract's own session ends ([`contract_session`]), a crypto contract
-/// when its broker settles it (`SymbolMeta::settles_at`); the web closes all
-/// crypto at the 15:30 below, two hours after CoinDCX's options end and two
-/// before Delta's.
+/// when its broker settles it (`SymbolMeta::settles_at`). The crypto time
+/// below, Delta Exchange's 12:00 UTC, is for a contract the broker no longer
+/// lists; the web settles all crypto then, four hours after CoinDCX's options
+/// end.
 pub fn exchange_close(exchange: &str) -> NaiveTime {
     let (h, m) = match exchange {
         "CDS" | "BCD" => (17, 0),
         "MCX" => (23, 30),
         "NCDEX" => (17, 0),
+        "CRYPTO" => (17, 30),
         _ => (15, 30),
     };
     NaiveTime::from_hms_opt(h, m, 0).unwrap_or(NaiveTime::MIN)
@@ -174,8 +177,10 @@ pub fn expiry_settlement_price(p: &PositionRow, cfg: &SandboxConfig) -> Decimal 
 }
 
 /// Settle one expired position in the caller's transaction (web
-/// `_settle_expired_position`). The row is hidden from the session view by
-/// stamping `updated_at` with the expiry date.
+/// `sandbox/expiry_settlement.py`). The row is hidden from the session view
+/// by stamping `updated_at` with the expiry date. `false` when it stays open:
+/// something else settled or changed it, its margin could not be released, or
+/// its contract size is not known.
 pub(crate) fn settle_expired(
     conn: &Connection,
     core: &Core,
@@ -192,9 +197,15 @@ pub(crate) fn settle_expired(
     if p.quantity == 0 {
         return Ok(false);
     }
-    let cv = core.contract_value(&p.symbol, &p.exchange);
+    let Some(size) = contract_size(core, &p) else {
+        tracing::debug!(
+            "Expired {} waits: the size of its contract is not known",
+            p.symbol
+        );
+        return Ok(false);
+    };
     let settle = expiry_settlement_price(&p, cfg);
-    let close_pnl = realized_pnl(p.quantity, p.average_price, p.quantity.abs(), settle, cv);
+    let close_pnl = realized_pnl(p.quantity, p.average_price, p.quantity.abs(), settle, size);
     let margin = p.margin_blocked;
     let outcome = funds::apply(conn, &p.user_id, cfg.starting_capital, now, |f| {
         funds::release(f, margin.min(f.used_margin), close_pnl, true)
@@ -313,6 +324,9 @@ mod tests {
         assert!(!expires(d, "MCX", at(23, 29), &cfg, never_asked));
         assert!(expires(d, "MCX", at(23, 30), &cfg, never_asked));
         assert!(expires(d, "CDS", at(17, 0), &cfg, never_asked));
+        // A crypto contract the broker no longer lists, at Delta's 12:00 UTC.
+        assert!(!expires(d, "CRYPTO", at(17, 29), &cfg, never_asked));
+        assert!(expires(d, "CRYPTO", at(17, 30), &cfg, never_asked));
         // Before and after the expiry day, the date alone decides.
         let eve = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
         assert!(!expires(

@@ -2,7 +2,7 @@
 //! defaults, descriptions and validation (`database/sandbox_db.py`,
 //! `blueprints/sandbox.py:888-972`), read into a typed struct.
 
-use super::charges;
+use super::charges::{self, Market};
 use super::clock::parse_hhmm;
 use super::types::dec_from_db;
 use chrono::{NaiveTime, Weekday};
@@ -447,8 +447,10 @@ pub fn validate(key: &str, value: &str) -> Option<String> {
 }
 
 /// `GET /sandbox/api/configs` body: `{"status":"success","configs":{...}}`
-/// grouped in the web's five categories.
-pub fn grouped(conn: &Connection) -> rusqlite::Result<Value> {
+/// grouped in the web's five categories. A crypto broker's page leaves out
+/// what only an Indian exchange uses: the square-off times and the equity
+/// leverage.
+pub fn grouped(conn: &Connection, market: Market) -> rusqlite::Result<Value> {
     let mut stmt =
         conn.prepare_cached("SELECT config_key, config_value, description FROM sandbox_config")?;
     let rows: Vec<(String, String, Option<String>)> = stmt
@@ -470,22 +472,33 @@ pub fn grouped(conn: &Connection) -> rusqlite::Result<Value> {
         }
         json!({"title": title, "configs": Value::Object(configs)})
     };
-    Ok(json!({
-        "status": "success",
-        "configs": {
-            "capital": group("Capital Settings", &["starting_capital", "reset_day", "reset_time"]),
-            "leverage": group("Leverage Settings", &[
-                "equity_mis_leverage", "equity_cnc_leverage", "futures_leverage",
-                "option_buy_leverage", "option_sell_leverage",
-            ]),
-            "square_off": group("Square-Off Times (IST)", &[
-                "nse_bse_square_off_time", "cds_bcd_square_off_time",
-                "mcx_square_off_time", "ncdex_square_off_time",
-            ]),
-            "intervals": group("Update Intervals (seconds)", &["order_check_interval", "mtm_update_interval"]),
-            "expiry": group("F&O Expiry Settlement", &["expiry_settlement_timing", "option_expiry_settlement"]),
+    let mut configs = json!({
+        "capital": group("Capital Settings", &["starting_capital", "reset_day", "reset_time"]),
+        "leverage": group("Leverage Settings", &[
+            "equity_mis_leverage", "equity_cnc_leverage", "futures_leverage",
+            "option_buy_leverage", "option_sell_leverage",
+        ]),
+        "square_off": group("Square-Off Times (IST)", &[
+            "nse_bse_square_off_time", "cds_bcd_square_off_time",
+            "mcx_square_off_time", "ncdex_square_off_time",
+        ]),
+        "intervals": group("Update Intervals (seconds)", &["order_check_interval", "mtm_update_interval"]),
+        "expiry": group("F&O Expiry Settlement", &["expiry_settlement_timing", "option_expiry_settlement"]),
+    });
+    if market == Market::Crypto {
+        configs["leverage"] = group(
+            "Leverage Settings",
+            &[
+                "futures_leverage",
+                "option_buy_leverage",
+                "option_sell_leverage",
+            ],
+        );
+        if let Value::Object(groups) = &mut configs {
+            groups.retain(|key, _| key != "square_off");
         }
-    }))
+    }
+    Ok(json!({"status": "success", "configs": configs}))
 }
 
 #[cfg(test)]
@@ -505,6 +518,40 @@ mod tests {
         assert_eq!(c.square_off_time("CRYPTO"), None);
         assert_eq!(c.reset_day, None);
         assert_eq!(c.gtt_oco_margin_mode, OcoMarginMode::Max);
+    }
+
+    /// A crypto broker has no square-off time and no equity (web
+    /// `_crypto_settings`); an Indian one sees every group as before.
+    #[test]
+    fn a_crypto_page_leaves_out_what_only_an_indian_exchange_uses() {
+        let db = super::super::db::SandboxDb::open_in_memory().unwrap();
+        let shown = |market| db.with_conn(|c| grouped(c, market)).unwrap()["configs"].clone();
+        let keys = |v: &Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+
+        let indian = shown(Market::Indian);
+        assert_eq!(
+            indian["square_off"]["configs"].as_object().unwrap().len(),
+            4
+        );
+        assert_eq!(indian["leverage"]["configs"].as_object().unwrap().len(), 5);
+
+        let crypto = shown(Market::Crypto);
+        let mut left: Vec<String> = keys(&indian);
+        left.retain(|k| k != "square_off");
+        assert_eq!(keys(&crypto), left);
+        let mut leverage = keys(&crypto["leverage"]["configs"]);
+        leverage.sort();
+        assert_eq!(
+            leverage,
+            [
+                "futures_leverage",
+                "option_buy_leverage",
+                "option_sell_leverage"
+            ]
+        );
+        for group in ["capital", "intervals", "expiry"] {
+            assert_eq!(crypto[group], indian[group]);
+        }
     }
 
     /// Web test_charges.py::test_the_one_key_update_route_cannot_store_what_the_page_would_refuse,

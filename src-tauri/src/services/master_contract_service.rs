@@ -1203,8 +1203,33 @@ mod tests {
         assert_eq!(stored.contract_values.get("27"), Some(&0.001));
         ctx.clear_symbol_cache();
         assert_eq!(ctx.symbols.contract_value("BTCUSD", "CRYPTO"), None);
+        // A sandbox position from before sizes were kept, analyzer mode off:
+        // the list a start loads gives it its size (web
+        // test_the_start_of_the_app_gives_sizes_with_analyzer_mode_off).
+        let at = "2026-10-02 10:00:00";
+        let written = ctx.sandbox.db().with_conn(|c| {
+            c.execute(
+                "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity,
+                   average_price, created_at, updated_at)
+                 VALUES ('u', 'BTCUSD', 'CRYPTO', 'NRML', 20, '100', ?1, ?1)",
+                [at],
+            )
+        });
+        assert_eq!(written.unwrap(), 1);
         assert_eq!(load_cached(ctx, "deltaexchange").await.unwrap(), 1);
         assert_eq!(ctx.symbols.contract_value("BTCUSD", "CRYPTO"), Some(0.001));
+        let kept: (Option<String>, String) = ctx
+            .sandbox
+            .db()
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT contract_value, updated_at FROM sandbox_positions",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!(kept, (Some("0.001".to_string()), at.to_string()));
     }
 
     /// KEY-01: a cache reload that read the stored master before a logout

@@ -33,6 +33,7 @@ pub const MIGRATIONS: &[(i64, Migration)] = &[
     (1, Migration::Sql(SCHEMA_V1)),
     (2, Migration::Run(add_charge_columns)),
     (3, Migration::Sql(super::stop_triggers::SCHEMA)),
+    (4, Migration::Run(super::contract_size::add_columns)),
 ];
 
 /// Schema 2: what every fill was charged (web `upgrade/migrate_sandbox_charges.py`,
@@ -471,13 +472,15 @@ pub struct TradeRow {
     pub trade_timestamp: String,
     /// What the fill was charged (zero for trades before schema 2).
     pub charges: Charges,
+    /// The size of a crypto contract at this trade (`contract_size`).
+    pub contract_value: Option<Decimal>,
 }
 
 impl TradeRow {
     pub const COLUMNS: &'static str =
         "id, tradeid, orderid, user_id, symbol, exchange, action, quantity, price, \
         product, strategy, trade_timestamp, brokerage, stt, exchange_charges, sebi_charges, \
-        stamp_duty, gst";
+        stamp_duty, gst, contract_value";
 
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -501,6 +504,7 @@ impl TradeRow {
                 stamp_duty: dec_col(r, "stamp_duty")?,
                 gst: dec_col(r, "gst")?,
             },
+            contract_value: opt_dec_col(r, "contract_value")?,
         })
     }
 }
@@ -521,13 +525,18 @@ pub struct PositionRow {
     pub accumulated_realized_pnl: Decimal,
     pub today_realized_pnl: Decimal,
     pub margin_blocked: Decimal,
+    /// The size of a crypto contract, kept for the day the broker drops it
+    /// from its list; `None` on an Indian exchange (`contract_size`).
+    pub contract_value: Option<Decimal>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl PositionRow {
-    pub const COLUMNS: &'static str = "id, user_id, symbol, exchange, product, quantity, average_price, ltp, pnl, \
-        pnl_percent, accumulated_realized_pnl, today_realized_pnl, margin_blocked, created_at, updated_at";
+    pub const COLUMNS: &'static str =
+        "id, user_id, symbol, exchange, product, quantity, average_price, ltp, pnl, \
+        pnl_percent, accumulated_realized_pnl, today_realized_pnl, margin_blocked, contract_value, \
+        created_at, updated_at";
 
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
         let product: String = r.get("product")?;
@@ -545,6 +554,7 @@ impl PositionRow {
             accumulated_realized_pnl: dec_col(r, "accumulated_realized_pnl")?,
             today_realized_pnl: dec_col(r, "today_realized_pnl")?,
             margin_blocked: dec_col(r, "margin_blocked")?,
+            contract_value: opt_dec_col(r, "contract_value")?,
             created_at: r.get("created_at")?,
             updated_at: r.get("updated_at")?,
         })
@@ -632,9 +642,9 @@ mod tests {
     #[test]
     fn migrations_are_recorded_and_rerun_safely() {
         let db = SandboxDb::open_in_memory().unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3, 4]);
         db.migrate().unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3, 4]);
         let n: i64 = db
             .with_conn(|c| c.query_row("SELECT COUNT(*) FROM sandbox_config", [], |r| r.get(0)))
             .unwrap();
@@ -692,7 +702,7 @@ mod tests {
         let path = dir.path().join("sandbox.db");
         schema_one_database(&path);
         let db = SandboxDb::open(&path).unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3, 4]);
         db.with_conn(|c| -> rusqlite::Result<()> {
             for (table, added) in CHARGE_COLUMNS_BY_TABLE {
                 let have = columns(c, table);
@@ -729,11 +739,52 @@ mod tests {
         drop(db);
         // Opened again: nothing new to apply, nothing changed.
         let db = SandboxDb::open(&path).unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3, 4]);
         let n: i64 = db
             .with_conn(|c| c.query_row("SELECT COUNT(*) FROM sandbox_config", [], |r| r.get(0)))
             .unwrap();
         assert_eq!(n, 22 + 1 + 2 * 10);
+    }
+
+    /// Web test_sandbox_contract_size.py::test_the_upgrade_adds_an_empty_column_once_and_changes_no_row.
+    #[test]
+    fn the_contract_size_column_is_added_empty_and_changes_no_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sandbox.db");
+        schema_one_database(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity,
+                   average_price, created_at, updated_at)
+                 VALUES ('u', 'BTCUSD.P', 'CRYPTO', 'NRML', 5, '62000.5',
+                   '2026-01-02 00:00:00', '2026-01-03 00:00:00')",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let db = SandboxDb::open(&path).unwrap();
+            db.with_conn(|c| -> rusqlite::Result<()> {
+                let trade = c.query_row(
+                    &format!("SELECT {} FROM sandbox_trades", TradeRow::COLUMNS),
+                    [],
+                    TradeRow::from_row,
+                )?;
+                assert_eq!((trade.quantity, trade.contract_value), (10, None));
+                let position = c.query_row(
+                    &format!("SELECT {} FROM sandbox_positions", PositionRow::COLUMNS),
+                    [],
+                    PositionRow::from_row,
+                )?;
+                assert_eq!((position.quantity, position.contract_value), (5, None));
+                assert_eq!(position.updated_at, "2026-01-03 00:00:00");
+                for table in ["sandbox_trades", "sandbox_positions"] {
+                    let have = columns(c, table);
+                    assert_eq!(have.iter().filter(|c| *c == "contract_value").count(), 1);
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
     }
 
     /// Web test_migrate_sandbox_charges.py::test_a_database_with_only_some_tables_gets_only_their_columns:
@@ -751,7 +802,7 @@ mod tests {
             )
             .unwrap();
         let db = SandboxDb::open(&path).unwrap();
-        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3]);
+        assert_eq!(db.applied_migrations().unwrap(), vec![1, 2, 3, 4]);
         let have = db
             .with_conn(|c| Ok::<_, rusqlite::Error>(columns(c, "sandbox_funds")))
             .unwrap();

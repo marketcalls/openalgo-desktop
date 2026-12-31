@@ -13,6 +13,7 @@ use crate::events::{Event, EventBus};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use parking_lot::RwLock;
 use rust_decimal::Decimal;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -117,6 +118,9 @@ pub(crate) struct Core {
     pub catch_up_lock: tokio::sync::Mutex<()>,
     /// Mode transitions and resets.
     pub mode_lock: tokio::sync::Mutex<()>,
+    /// Positions due for square-off that the last sweep left waiting for a
+    /// broker that offers them, so the log names each once.
+    pub waiting_named: parking_lot::Mutex<BTreeSet<SymbolKey>>,
 }
 
 impl Core {

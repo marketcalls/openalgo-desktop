@@ -25,10 +25,11 @@ use super::holdings;
 use super::orders;
 use super::positions;
 use super::replies::{JobStatus, SquareOffStatus};
-use super::types::{dec_to_db, PriceType, Product, SandboxError, SbResult};
+use super::types::{dec_to_db, PriceType, Product, SandboxError, SbResult, SymbolKey};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Weekday};
 use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// What a sweep did.
@@ -94,7 +95,10 @@ fn cancel_due_orders(
     Ok(cancelled)
 }
 
-/// The MIS positions past their exchange's square-off time.
+/// The MIS positions past their exchange's square-off time. A position the
+/// logged-in broker does not offer (after a switch to a broker of another
+/// market) has no price to close at: it stays as it is and is due again once
+/// a broker that offers it is logged in.
 fn mis_positions_due(
     conn: &Connection,
     c: &Core,
@@ -102,16 +106,32 @@ fn mis_positions_due(
     t: NaiveTime,
 ) -> SbResult<Vec<(String, String)>> {
     let mut to_close = Vec::new();
+    let mut waiting = BTreeSet::new();
     for p in positions::list_open(conn, Some(Product::Mis))? {
         if p.user_id != c.user() {
             continue;
         }
         if let Some(sq) = cfg.square_off_time(&p.exchange) {
-            if t >= sq {
-                to_close.push((p.symbol.clone(), p.exchange.clone()));
+            if t < sq {
+                continue;
+            }
+            if c.symbol(&p.symbol, &p.exchange).is_some() {
+                to_close.push((p.symbol, p.exchange));
+            } else {
+                waiting.insert(SymbolKey::new(p.symbol, p.exchange));
             }
         }
     }
+    // Each is named once in the log, not by every backup sweep.
+    let mut named = c.waiting_named.lock();
+    for key in waiting.difference(&named) {
+        tracing::info!(
+            "{} ({}) is due for square-off but the logged-in broker does not offer it; it waits for a broker that does",
+            key.symbol,
+            key.exchange
+        );
+    }
+    *named = waiting;
     Ok(to_close)
 }
 

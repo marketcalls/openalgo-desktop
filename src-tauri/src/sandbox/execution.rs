@@ -10,6 +10,7 @@
 use super::charge_manager;
 use super::charges::Charges;
 use super::config::SandboxConfig;
+use super::contract_size::FillSizes;
 use super::core::{blocking, Core};
 use super::db::{OrderRow, OrderTerms};
 use super::events::{fill_events, order_update, squared_off, Outbox, SQUARE_OFF};
@@ -107,8 +108,8 @@ fn insert_trade(
     order: &OrderRow,
     price: Decimal,
     charges: &Charges,
+    contract_value: Option<Decimal>,
     now: chrono::NaiveDateTime,
-    now_s: &str,
 ) -> rusqlite::Result<String> {
     let mut last = None;
     let c = charges.columns().map(dec_to_db);
@@ -117,9 +118,9 @@ fn insert_trade(
         let r = tx.execute(
             "INSERT INTO sandbox_trades (tradeid, orderid, user_id, symbol, exchange, action,
                quantity, price, product, strategy, trade_timestamp, brokerage, stt,
-               exchange_charges, sebi_charges, stamp_duty, gst, total_charges)
+               exchange_charges, sebi_charges, stamp_duty, gst, total_charges, contract_value)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-               ?17, ?18)",
+               ?17, ?18, ?19)",
             params![
                 tradeid,
                 order.orderid,
@@ -131,14 +132,15 @@ fn insert_trade(
                 dec_to_db(price),
                 order.product.as_str(),
                 order.strategy,
-                now_s,
+                super::clock::ts(now),
                 c[0],
                 c[1],
                 c[2],
                 c[3],
                 c[4],
                 c[5],
-                c[6]
+                c[6],
+                contract_value.map(dec_to_db)
             ],
         );
         match r {
@@ -161,7 +163,8 @@ fn insert_trade(
 
 /// Fill inside the caller's transaction. Returns `false` when the order is
 /// no longer pending or its terms changed (nothing written), or when the
-/// position the fill would open needs margin the account does not have (the
+/// fill cannot be booked: the position it would open needs margin the account
+/// does not have, or the size of the contract it closes is not known (the
 /// order is rejected).
 pub(crate) fn execute_in_tx(
     tx: &Connection,
@@ -199,41 +202,17 @@ pub(crate) fn execute_in_tx(
     }
     stop_triggers::forget(tx, &order)?;
     let cfg = SandboxConfig::load(tx)?;
-    // Margin follows the position. An exit placed against a position blocks
-    // nothing; if the position has been closed or reduced by the time it
-    // fills, the fill opens or extends one, which must hold its margin. The
-    // web leaves that position at zero margin.
-    let position_qty = positions::get(
-        tx,
-        &order.user_id,
-        &order.symbol,
-        &order.exchange,
-        order.product.as_str(),
-    )?
-    .map(|p| p.quantity)
-    .unwrap_or(0);
-    let cv = core.contract_value(&order.symbol, &order.exchange);
-    let needed = positions::margin_needed_at_fill(&cfg, &order, position_qty, cv);
-    let shortfall = needed - order.margin_blocked;
     let mut order = order;
-    if shortfall > Decimal::ZERO {
-        let blocked = funds::apply(tx, &order.user_id, cfg.starting_capital, &now_s, |f| {
-            funds::check_available(f, shortfall)?;
-            funds::block(f, shortfall)
-        })?;
-        if let Err(refusal) = blocked {
-            reject_claimed(tx, &cfg, &order, &refusal.0, &now_s, outbox)?;
+    let (sizes, needed) = match size_and_margin(tx, core, &cfg, &mut order, &now_s)? {
+        Ok(terms) => terms,
+        Err(reason) => {
+            reject_claimed(tx, &cfg, &order, &reason, &now_s, outbox)?;
             return Ok(false);
         }
-        order.margin_blocked += shortfall;
-        tx.execute(
-            "UPDATE sandbox_orders SET margin_blocked = ?1 WHERE id = ?2",
-            params![dec_to_db(order.margin_blocked), order.id],
-        )?;
-    }
-    let charges = charge_manager::charge_fill(tx, &cfg, &order, price, cv, now)?;
-    let tradeid = insert_trade(tx, &order, price, &charges, now, &now_s)?;
-    positions::apply_fill(tx, &cfg, &order, price, (cv, needed), &now_s)?;
+    };
+    let charges = charge_manager::charge_fill(tx, &cfg, &order, price, sizes.traded(), now)?;
+    let tradeid = insert_trade(tx, &order, price, &charges, sizes.kept(), now)?;
+    positions::apply_fill(tx, &cfg, &order, price, (&sizes, needed), &now_s)?;
     let discrepancy = funds::reconcile(tx, &order.user_id, true, &now_s)?;
     if discrepancy != Decimal::ZERO {
         tracing::warn!(
@@ -264,6 +243,50 @@ pub(crate) fn execute_in_tx(
     Ok(true)
 }
 
+/// The contract sizes a claimed fill is booked at and the margin its opened
+/// part needs, blocking what the order did not reserve of it. The inner
+/// error is why the fill cannot be booked.
+///
+/// Margin follows the position. An exit placed against a position blocks
+/// nothing; if the position has been closed or reduced by the time it fills,
+/// the fill opens or extends one, which must hold its margin.
+fn size_and_margin(
+    tx: &Connection,
+    core: &Core,
+    cfg: &SandboxConfig,
+    order: &mut OrderRow,
+    now_s: &str,
+) -> rusqlite::Result<Result<(FillSizes, Decimal), String>> {
+    let position = positions::get(
+        tx,
+        &order.user_id,
+        &order.symbol,
+        &order.exchange,
+        order.product.as_str(),
+    )?;
+    let sizes = match FillSizes::of(core, order, position.as_ref()) {
+        Ok(sizes) => sizes,
+        Err(reason) => return Ok(Err(reason.to_string())),
+    };
+    let needed = sizes.margin_needed(cfg, order, position.map_or(0, |p| p.quantity));
+    let shortfall = needed - order.margin_blocked;
+    if shortfall > Decimal::ZERO {
+        let blocked = funds::apply(tx, &order.user_id, cfg.starting_capital, now_s, |f| {
+            funds::check_available(f, shortfall)?;
+            funds::block(f, shortfall)
+        })?;
+        if let Err(refusal) = blocked {
+            return Ok(Err(refusal.0));
+        }
+        order.margin_blocked += shortfall;
+        tx.execute(
+            "UPDATE sandbox_orders SET margin_blocked = ?1 WHERE id = ?2",
+            params![dec_to_db(order.margin_blocked), order.id],
+        )?;
+    }
+    Ok(Ok((sizes, needed)))
+}
+
 /// Whether the position an order was in holds nothing any more.
 fn is_flat(tx: &Connection, order: &OrderRow) -> rusqlite::Result<bool> {
     let left = positions::get(
@@ -276,9 +299,8 @@ fn is_flat(tx: &Connection, order: &OrderRow) -> rusqlite::Result<bool> {
     Ok(left.is_some_and(|position| position.quantity == 0))
 }
 
-/// Turn an order this transaction just claimed for a fill into a rejection
-/// (the account cannot carry the position the fill would open), returning
-/// the margin the order held.
+/// Turn an order this transaction just claimed for a fill into a rejection,
+/// returning the margin the order held.
 fn reject_claimed(
     tx: &Connection,
     cfg: &SandboxConfig,
