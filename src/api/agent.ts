@@ -897,9 +897,8 @@ export async function listModels(): Promise<AgentModel[]> {
  * test, or the operator sets it explicitly. Adding several models of one
  * provider means one create per model, sequentially, reusing the same key.
  *
- * A 500 carrying a `data` payload is the one partial outcome: the row was
- * created and its per-model key could not be stored. The row stands and the key
- * can be set with a PATCH.
+ * Desktop: the row and its key are saved together, so a key that cannot be
+ * stored registers no model (the web keeps the row and answers a 500 with it).
  */
 export async function createModel(payload: CreateModelPayload): Promise<AgentModel> {
   const response = await webClient.post<{ data: AgentModel }>(`${AGENT_API_BASE}/models`, payload)

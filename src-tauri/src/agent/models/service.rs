@@ -3,10 +3,10 @@
 //! request as the web reads it, keep the registry's rules, store a key where
 //! the trader asked, and answer with the web's body and status.
 //!
-//! A key is written before the row when it is the provider's shared key (a
-//! failed registration cannot leave a model without its credential) and
-//! after it when it is the model's own (it needs the row's id). No answer
-//! carries a key, only whether one is stored and its fingerprint.
+//! A model and the key given with it are saved together or not at all, so no
+//! request finds a new address beside an old key, or the reverse. The web
+//! saves them one after the other. No answer carries a key, only whether one
+//! is stored and its fingerprint.
 
 use super::secrets::{self, model_secret_name, provider_secret_name, SecretInfo};
 use super::store::{self, ModelChanges, ModelRow, NewModel, NOT_FOUND};
@@ -16,6 +16,7 @@ use crate::agent::providers::base_url::validate_base_url;
 use crate::agent::providers::{capable, catalog_id, Probe, PROVIDER_KINDS};
 use crate::agent::reply::Refusal;
 use crate::agent::settings::schema::REASONING_EFFORTS;
+use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -95,6 +96,65 @@ pub fn list(app: &AppState) -> Result<Value, Refusal> {
 struct PastedKey {
     value: String,
     scope: &'static str,
+}
+
+/// What an edit that would send a saved key to another server is told.
+pub const KEY_STAYS: &str = "The new address is on a different server. Enter this model's API key again: OpenAlgo does not send a saved key to another server. If that server needs no key, remove this model and add it again.";
+
+/// A row or a key that could not be written: nothing of the request was.
+fn not_saved(e: impl std::fmt::Display) -> Refusal {
+    tracing::error!("An Agent model could not be saved: {}", e);
+    Refusal::new(500, "Could not save the model. Nothing was changed.", None)
+}
+
+/// The store's sentence with the web's status.
+fn refused(sentence: String) -> Refusal {
+    let status = if sentence.contains("already registered") {
+        409
+    } else {
+        400
+    };
+    Refusal::new(status, sentence, None)
+}
+
+/// Store the key a request carries, where the trader asked; a request
+/// without one stores nothing. Inside the row's transaction.
+fn store_key(
+    conn: &Connection,
+    app: &AppState,
+    row: &ModelRow,
+    key: &PastedKey,
+) -> Result<(), Refusal> {
+    if key.value.is_empty() {
+        return Ok(());
+    }
+    let name = if key.scope == "model" {
+        model_secret_name(row.id)
+    } else {
+        provider_secret_name(&row.provider_kind)
+    };
+    secrets::set(conn, &app.security, &name, &key.value).map_err(|m| Refusal::new(500, m, None))
+}
+
+/// A model's own key stays with the server it was given for: an edit that
+/// moves the model to another server and brings no new key of its own is
+/// refused (the web keeps the key and sends it to the new server).
+fn own_key_stays(
+    conn: &Connection,
+    from: &ModelRow,
+    to: &ModelRow,
+    key: &PastedKey,
+) -> Result<(), Refusal> {
+    let replaced = !key.value.is_empty() && key.scope == "model";
+    if replaced || !from.moves_server(to) {
+        return Ok(());
+    }
+    let own = model_secret_name(from.id);
+    let stored = secrets::describe(conn, std::slice::from_ref(&own)).map_err(internal)?;
+    if stored.contains_key(&own) {
+        return Err(Refusal::bad_request(KEY_STAYS));
+    }
+    Ok(())
 }
 
 fn pasted_key(body: &Map<String, Value>) -> Result<PastedKey, Refusal> {
@@ -197,43 +257,10 @@ pub fn create(app: &AppState, body: &Map<String, Value>) -> Result<Value, Refusa
     let model = new_model(body)?;
     let key = pasted_key(body)?;
     let conn = app.sqlite.conn().map_err(internal)?;
-    if !key.value.is_empty() && key.scope == "provider" {
-        secrets::set(
-            &conn,
-            &app.security,
-            &provider_secret_name(&model.provider_kind),
-            &key.value,
-        )
-        .map_err(|m| Refusal::new(500, m, None))?;
-    }
-    let created = store::create(&conn, &model, app.now()).map_err(|m| {
-        let status = if m.contains("already registered") {
-            409
-        } else {
-            400
-        };
-        Refusal::new(status, m, None)
-    })?;
-    if !key.value.is_empty() && key.scope == "model" {
-        if let Err(m) = secrets::set(
-            &conn,
-            &app.security,
-            &model_secret_name(created.id),
-            &key.value,
-        ) {
-            // The row stands: the key can be set by an edit, and saying so
-            // beats deleting a model the trader asked for.
-            let data = model_json(&conn, &created)?;
-            return Err(Refusal::new(
-                500,
-                format!(
-                    "{} was registered but its API key could not be stored: {}",
-                    model.display_name, m
-                ),
-                Some(json!({ "data": data })),
-            ));
-        }
-    }
+    let tx = write_transaction(&conn).map_err(not_saved)?;
+    let created = store::create(&tx, &model, app.now()).map_err(refused)?;
+    store_key(&tx, app, &created, &key)?;
+    tx.commit().map_err(not_saved)?;
     tracing::info!(
         "Agent model registered: {} ({})",
         model.display_name,
@@ -276,7 +303,8 @@ fn changes_of(body: &Map<String, Value>, row: &ModelRow) -> Result<ModelChanges,
 /// stored one.
 pub fn update(app: &AppState, id: i64, body: &Map<String, Value>) -> Result<Value, Refusal> {
     let conn = app.sqlite.conn().map_err(internal)?;
-    let row = store::get(&conn, id)
+    let tx = write_transaction(&conn).map_err(not_saved)?;
+    let row = store::get(&tx, id)
         .map_err(internal)?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
     let changes = changes_of(body, &row)?;
@@ -285,24 +313,11 @@ pub fn update(app: &AppState, id: i64, body: &Map<String, Value>) -> Result<Valu
         return Err(Refusal::bad_request("Nothing to update"));
     }
     if !changes.is_empty() {
-        store::update(&conn, id, &changes, app.now()).map_err(|m| {
-            let status = if m.contains("already registered") {
-                409
-            } else {
-                400
-            };
-            Refusal::new(status, m, None)
-        })?;
+        let edited = store::update(&tx, id, &changes, app.now()).map_err(refused)?;
+        own_key_stays(&tx, &row, &edited, &key)?;
     }
-    if !key.value.is_empty() {
-        let name = if key.scope == "model" {
-            model_secret_name(id)
-        } else {
-            provider_secret_name(&row.provider_kind)
-        };
-        secrets::set(&conn, &app.security, &name, &key.value)
-            .map_err(|m| Refusal::new(500, m, None))?;
-    }
+    store_key(&tx, app, &row, &key)?;
+    tx.commit().map_err(not_saved)?;
     Ok(success(json!({ "data": reload(&conn, id)? })))
 }
 

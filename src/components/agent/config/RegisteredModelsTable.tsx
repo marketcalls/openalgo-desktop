@@ -106,6 +106,7 @@ import { REASONING_CHOICES } from '@/lib/agent/reasoning'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
+import { movedModelKeyProblem } from './modelKeyServer'
 
 /** How many columns a detail row has to span. */
 const COLUMN_COUNT = 8
@@ -953,7 +954,10 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
             if (!hasChanges) return
             // Desktop (D-028): the guard the add dialog and the server run.
             // The web's edit dialog checked nothing and left it to the 400.
-            const problem = needsBaseUrl ? baseUrlProblem(baseUrl) : null
+            const problem = needsBaseUrl
+              ? (baseUrlProblem(baseUrl) ??
+                movedModelKeyProblem(model, baseUrl, typedKey, keyScope))
+              : null
             if (problem) {
               setError(problem)
               return

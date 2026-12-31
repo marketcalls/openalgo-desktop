@@ -114,7 +114,8 @@ fn apply(row: &ModelRow, c: &ModelChanges) -> Answer<Edited> {
     })
 }
 
-/// Edit a model; the edited row, or the sentence to show.
+/// Edit a model; the edited row, or the sentence to show. Inside a
+/// transaction, which the caller commits once a new key is stored too.
 pub fn update(
     conn: &Connection,
     id: i64,
@@ -122,8 +123,7 @@ pub fn update(
     now: DateTime<Utc>,
 ) -> Answer<ModelRow> {
     let run = || -> rusqlite::Result<Answer<()>> {
-        let tx = crate::db::sqlite::write_transaction(conn)?;
-        let row = match get(&tx, id) {
+        let row = match get(conn, id) {
             Ok(Some(row)) => row,
             Ok(None) => return Ok(Err(NOT_FOUND.into())),
             Err(e) => return Ok(failed("update", e)),
@@ -145,7 +145,7 @@ pub fn update(
         let next = &edited.row;
         if edited.endpoint_changed
             && duplicate_exists(
-                &tx,
+                conn,
                 &next.provider_kind,
                 &next.model_name,
                 next.base_url.as_deref(),
@@ -157,11 +157,10 @@ pub fn update(
                 next.display_name
             )));
         }
-        write(&tx, next, now)?;
+        write(conn, next, now)?;
         if edited.lost_default {
-            promote_replacement(&tx, id)?;
+            promote_replacement(conn, id)?;
         }
-        tx.commit()?;
         Ok(Ok(()))
     };
     match run() {

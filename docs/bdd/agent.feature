@@ -298,6 +298,30 @@ Feature: The Agent and the chart Assistant
       | switches off |
       | deletes      |
 
+  # Source: src-tauri/src/agent/models/service.rs
+  # Test: src-tauri/src/agent/models/tests.rs "a_models_own_key_is_not_kept_for_another_server"
+  # Test: src/components/agent/config/RegisteredModelsTable.keys.test.tsx "asks for the key again when the address moves to another server"
+  @FR-AI-78
+  Scenario Outline: A model's address changes and its own key is not entered again
+    Given a model at "https://one.example/v1" with a key of its own
+    When the trader changes its address to "<address>" and enters no key
+    Then <result>
+
+    Examples:
+      | address                     | result                                            |
+      | https://one.example/v2      | the new address is saved and the key is kept      |
+      | https://two.example/v1      | nothing is saved and OpenAlgo asks for its key    |
+      | https://one.example:8443/v1 | nothing is saved and OpenAlgo asks for its key    |
+      | http://one.example/v1       | nothing is saved and OpenAlgo asks for its key    |
+
+  # Source: src-tauri/src/agent/models/service.rs
+  # Test: src-tauri/src/agent/models/tests.rs "a_key_that_cannot_be_stored_leaves_the_model_as_it_was"
+  @FR-AI-78
+  Scenario: A model's new address and new key are saved together
+    Given a model with a key of its own
+    When the trader changes its address and its key, and the key cannot be stored
+    Then the model keeps its old address and its old key
+
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"
   @FR-AI-07

@@ -44,6 +44,7 @@ change decide what is sent.
 - **FR-AI-75** A connector's tool that is named for an order or for moving money is never offered, and one that may change something is shown but not used. (`src-tauri/src/agent/mcp/registry.rs`)
 - **FR-AI-76** A connector is reached over https, or on this computer; never at a cloud machine's own data address, and never at OpenAlgo's own MCP server. (`src-tauri/src/agent/mcp/address.rs`)
 - **FR-AI-77** A request to a connector that may have been received is not sent again, and nothing is sent to one the trader changed while the answer was being written. (`src-tauri/src/agent/mcp/client.rs`)
+- **FR-AI-78** A model's own key is sent only to the server it was entered for: an edit that moves the model to another server asks for the key again, and an address and its key are saved together or not at all. (`src-tauri/src/agent/models/service.rs`)
 
 ### A turn
 

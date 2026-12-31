@@ -9,6 +9,7 @@
 
 use super::secrets::{model_secret_name, provider_secret_name, SecretInfo};
 use crate::agent::conversations::store::{iso, stamp};
+use crate::agent::mcp::address::same_server;
 use crate::agent::providers::{BASE_URL_KINDS, PROVIDER_KINDS};
 use crate::agent::settings::schema::REASONING_EFFORTS;
 use chrono::{DateTime, Utc};
@@ -69,6 +70,24 @@ impl ModelRow {
             model_secret_name(self.id),
             provider_secret_name(&self.provider_kind),
         ]
+    }
+
+    /// The address the trader entered for this model's server, where its key
+    /// is sent; none for a provider whose address is fixed.
+    pub fn own_address(&self) -> Option<&str> {
+        BASE_URL_KINDS
+            .contains(&self.provider_kind.as_str())
+            .then_some(self.base_url.as_deref())
+            .flatten()
+    }
+
+    /// Whether the key of `self` would go to another server at `next`'s
+    /// address (another scheme, host or port).
+    pub fn moves_server(&self, next: &ModelRow) -> bool {
+        match (self.own_address(), next.own_address()) {
+            (Some(from), Some(to)) => !same_server(from, to),
+            (from, to) => from != to,
+        }
     }
 
     /// The web's `provider_model_to_dict`: the key described by whichever
@@ -242,7 +261,8 @@ pub struct NewModel {
 }
 
 /// Register a model (the web's `create_model`). A new model is never the
-/// default: it has not been tested.
+/// default: it has not been tested. Inside a transaction, which the caller
+/// commits once the model's key is stored too.
 pub fn create(conn: &Connection, m: &NewModel, now: DateTime<Utc>) -> Answer<ModelRow> {
     let kind = m.provider_kind.trim();
     let name = m.model_name.trim();
@@ -252,14 +272,13 @@ pub fn create(conn: &Connection, m: &NewModel, now: DateTime<Utc>) -> Answer<Mod
     let effort = if effort.is_empty() { "off" } else { effort };
     validate(kind, name, display, base_url.as_deref(), effort)?;
     let run = || -> rusqlite::Result<Answer<i64>> {
-        let tx = crate::db::sqlite::write_transaction(conn)?;
-        if duplicate_exists(&tx, kind, name, base_url.as_deref(), None)? {
+        if duplicate_exists(conn, kind, name, base_url.as_deref(), None)? {
             return Ok(Err(format!(
                 "{} is already registered for this provider",
                 display
             )));
         }
-        tx.execute(
+        conn.execute(
             "INSERT INTO ag_provider_model (provider_kind, model_name, display_name, base_url,
                  enabled, is_default, supports_reasoning, default_reasoning_effort,
                  supports_vision, tools_unreliable, created_at, updated_at)
@@ -277,9 +296,7 @@ pub fn create(conn: &Connection, m: &NewModel, now: DateTime<Utc>) -> Answer<Mod
                 stamp(now),
             ],
         )?;
-        let id = tx.last_insert_rowid();
-        tx.commit()?;
-        Ok(Ok(id))
+        Ok(Ok(conn.last_insert_rowid()))
     };
     match run() {
         Ok(Ok(id)) => match get(conn, id) {

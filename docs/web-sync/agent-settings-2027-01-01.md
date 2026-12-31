@@ -132,3 +132,23 @@ Different from the web:
   (`docs/port/no-keychain.md`), because an answer is prepared where the database
   may not be waited for. A list that cannot be read switches every connector off,
   as on the web.
+
+## Model keys and the server they belong to (different from the web)
+
+An Ollama or OpenAI-compatible model goes to an address the trader enters. The
+web keeps the key when that address changes and sends it to the new server with
+the next test or question. The desktop does not. Providers with a fixed address
+(OpenAI, Anthropic, and those reached by their prefix) are not affected.
+
+For the web's maintainer, what to change and where:
+
+- **The address and the key are saved together.** `create_model` and
+  `update_model` in `blueprints/agent.py` write the row and the key one after the
+  other, so a failure in between, or a question asked at that moment, pairs a new
+  address with an old key. Here both are one database transaction
+  (`agent/models/service.rs`), and a key that cannot be stored saves nothing. A
+  registration refused as a duplicate no longer replaces the provider's key.
+- **A model's own key stays with its server.** An edit to another scheme, host or
+  port that brings no new key for this model answers 400 and asks for it. Another
+  path on the same server keeps the key. The edit dialog says so first
+  (`modelKeyServer.ts`).

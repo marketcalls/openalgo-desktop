@@ -114,6 +114,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-75 | `src-tauri/src/agent/mcp/registry.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-76 | `src-tauri/src/agent/mcp/address.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-77 | `src-tauri/src/agent/mcp/client.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-78 | `src-tauri/src/agent/models/service.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
