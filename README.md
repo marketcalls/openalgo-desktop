@@ -197,15 +197,16 @@ you want to be sure the file is the one that was published.
 "Windows protected your PC". This is expected. Choose **More info**, then
 **Run anyway**.
 
-**macOS, version 1.0.16 and later.** The app is signed, and Apple has checked
-it. macOS asks once whether you want to open an app downloaded from the
-internet: choose **Open**. If macOS says instead that it cannot check the app,
-or that it is damaged, do not open it: delete the file and download it again
-from the page above.
+**macOS.** The notes of each version on the Releases page say whether its Mac
+app is signed. Versions 1.0.15 and earlier are not.
 
-**macOS, version 1.0.15 and earlier.** These versions are not signed, so macOS
-stops them the first time. Install the newest version instead, or open the old
-one as follows.
+**A signed Mac app.** Apple has checked it. macOS asks once whether you want to
+open an app downloaded from the internet: choose **Open**. If macOS says
+instead that it cannot check the app, or that it is damaged, do not open it:
+delete the file and download it again from the page above.
+
+**A Mac app that is not signed.** macOS stops it the first time. Open it as
+follows.
 
 On macOS 15 (Sequoia) and later, macOS says "Apple could not
 verify "OpenAlgo Desktop" is free of malware that may harm your Mac or

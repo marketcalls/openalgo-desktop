@@ -25,12 +25,13 @@ without a message.
 
 ### macOS
 
-- **The Mac app opens without the "damaged" or "could not verify" warning.**
-  It is now signed, and Apple has checked it, on Apple Silicon and Intel
-  alike. Open the `.dmg`, drag OpenAlgo Desktop to Applications and start it;
-  macOS asks once whether to open an app from the internet. The Terminal
-  command and **Open Anyway** are no longer needed. The Windows installer is
-  not signed yet.
+- **A signed Mac app opens without the "damaged" or "could not verify"
+  warning.** The release can now sign the app and have Apple check it, on Apple
+  Silicon and Intel alike. The notes of each version on the GitHub Releases
+  page say whether its Mac app is signed. A signed one needs neither the
+  Terminal command nor **Open Anyway**: open the `.dmg`, drag OpenAlgo Desktop
+  to Applications and start it; macOS asks once whether to open an app from the
+  internet. The Windows installer is not signed yet.
 
 ### Brokers
 
@@ -557,6 +558,11 @@ without a message.
   document could keep it busy for a very long time. It belongs to the SVG
   optimiser, a development tool, and does not ship in the app. OpenAlgo web
   has the same override (web #2901).
+- ws 8.23.4, for two Dependabot alerts (GHSA-rx28-c24h-x234,
+  GHSA-w7p6-25gg-jppr): before 8.23.2 the other end of a WebSocket could fill
+  its memory or stop the program. It is used only by tests and by Node: the
+  app's pages use the WebSocket of the window they run in, so it does not ship
+  in the app.
 
 ## 1.0.15
 
