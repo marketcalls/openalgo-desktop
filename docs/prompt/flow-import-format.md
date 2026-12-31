@@ -1731,7 +1731,7 @@ tag**; a position opened by hand in the broker terminal is invisible to it.
 
 **In Live it counts a trade only once the broker has told OpenAlgo that it
 filled.** 5 Paisa (XTS), CoinDCX, CompositEdge, Delta Exchange, Dhan (Sandbox),
-Firstock, HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL Capital), JainamXts,
+HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL Capital), JainamXts,
 mStock, Paytm Money, Rupeezy and Wisdom Capital send no order updates. With them
 the node reads nothing held and no P&L in Live, and an exit built on it does not
 fire. Use **Open Position** or **Position Book** there, which show the account's

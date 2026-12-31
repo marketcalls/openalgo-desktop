@@ -436,7 +436,7 @@ The run history keeps the newest 500 runs of each workflow, up to 30 days.
   rename it if the tag matters to you.
 - **Strategy P&L in Live** counts a trade once your broker has told OpenAlgo
   that it filled. 5 Paisa (XTS), CoinDCX, CompositEdge, Delta Exchange, Dhan
-  (Sandbox), Firstock, HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL
+  (Sandbox), HDFC Securities, HDFC Sky, Ibulls, IIFL (not IIFL
   Capital), JainamXts, mStock, Paytm Money, Rupeezy and Wisdom Capital do not
   tell it: there the node reads nothing held in Live, and an exit built on it
   does not fire. Use **Open Position** or **Position Book** instead, which show
