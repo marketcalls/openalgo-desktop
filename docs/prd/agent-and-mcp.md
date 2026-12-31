@@ -31,6 +31,10 @@ change decide what is sent.
 - **FR-AI-04** With a ChatGPT Plus or Pro sign-in the Agent runs on that plan, and shows such a turn as covered by it, without a price. (`src-tauri/src/agent/chatgpt/mod.rs`)
 - **FR-AI-05** Model requests never go to a cloud machine's own data address and never follow a redirect. (`src-tauri/src/agent/providers/egress.rs`)
 
+### Settings
+
+- **FR-AI-61** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
+
 ### A turn
 
 - **FR-AI-06** An answer ends when the trader stops it, leaves the page or signs out, and after 15 minutes at the latest. (`src-tauri/src/agent/run/mod.rs`)

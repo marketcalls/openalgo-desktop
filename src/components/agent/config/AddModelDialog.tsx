@@ -92,7 +92,7 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     label: 'OpenAI',
     needsKey: true,
     needsBaseUrl: false,
-    modelHint: 'The model name on its own, for example gpt-6.1-sol.',
+    modelHint: 'The model name on its own, for example gpt-6.2-sol.',
   },
   {
     value: 'anthropic',
@@ -350,7 +350,7 @@ export function AddModelDialog({
 
         {created ? (
           <div className="space-y-4">
-            <div className="rounded-lg border p-3">
+            <div className="rounded-md border border-line p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{created.display_name}</span>
                 <Badge variant="secondary">{created.provider_kind}</Badge>
@@ -371,10 +371,7 @@ export function AddModelDialog({
             {testResult ? (
               <Alert
                 variant={testResult.ok ? 'default' : 'destructive'}
-                className={cn(
-                  testResult.ok &&
-                    'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-200'
-                )}
+                className={cn(testResult.ok && 'border-profit bg-profit-soft text-foreground')}
               >
                 <AlertDescription>
                   {testResult.ok
@@ -551,9 +548,9 @@ export function AddModelDialog({
               // takes no key but every token still reaches OpenAI, so saying
               // "nothing leaves this machine" here would be false.
               <p className="text-xs text-muted-foreground">
-                This model runs on your ChatGPT Plus or Pro plan, so it takes no API key. Connect
-                the plan in the ChatGPT subscription panel on this page; turns on it are covered by
-                the plan rather than billed against API credits.
+                This model runs on your ChatGPT plan, so it takes no API key. Sign in to the plan in
+                the ChatGPT plan section on this page; turns on it are covered by the plan rather
+                than billed against API credits.
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

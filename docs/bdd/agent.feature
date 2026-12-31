@@ -101,6 +101,22 @@ Feature: The Agent and the chart Assistant
       | the trader signs out                 |
       | the answer has taken 15 minutes      |
 
+  # Source: src/components/agent/config/sections.ts
+  # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
+  # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"
+  # Test: src/pages/agent/AgentConfig.test.tsx "opens Models for an address that names no section"
+  @FR-AI-61
+  Scenario Outline: Opening a part of the Agent's settings by its address
+    When the trader opens or reloads "<address>"
+    Then the settings page shows <section>
+
+    Examples:
+      | address               | section              |
+      | /agent/config         | Models               |
+      | /agent/config/trading | Trading              |
+      | /agent/config/voice   | Voice                |
+      | /agent/config/nothing | Models               |
+
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"
   @FR-AI-07
@@ -316,7 +332,7 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/safety/kill_switch.rs
   # Test: src-tauri/tests/it/agent_orders.rs "the_kill_switch_stops_every_order_tool_until_released"
-  # Test: src/components/agent/config/TradingSafetyPanel.test.tsx "engages the kill switch from the panel and says where its file is"
+  # Test: src/components/agent/config/TradingSafetyRows.test.tsx "engages the kill switch from its row and says where its file is"
   @FR-AI-20
   Scenario Outline: The Agent's kill switch
     Given the trader stopped the Agent's trading <how>

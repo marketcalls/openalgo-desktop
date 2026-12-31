@@ -30,7 +30,8 @@ struct Assets;
 /// (`/flow`, `/flow/shortcuts`, `/flow/editor/:id`) comes in 1.0.5; device
 /// sign-in (`/device`, `/devices`, `/admin/device-sign-in`) in 1.0.11. `:x`
 /// matches one path segment; in a route of [`WHOLE_NUMBER_ROUTES`], only
-/// one of digits.
+/// one of digits, and in [`AGENT_CONFIG`] only the name of a settings section.
+/// `:x?` at the end may be left out.
 pub const SPA_ROUTES: &[&str] = &[
     "/",
     "/:broker/auth",
@@ -43,7 +44,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/admin/remote-mcp",
     "/admin/timings",
     "/agent",
-    "/agent/config",
+    "/agent/config/:section?",
     "/alerts",
     "/analyzer",
     "/apikey",
@@ -145,24 +146,44 @@ pub const SPA_ROUTES: &[&str] = &[
 /// there is the app's 404 page, as on the web (`/flow/editor/abc`).
 const WHOLE_NUMBER_ROUTES: &[&str] = &["/flow/editor/:id"];
 
+/// The Agent's settings page, each section at its own address.
+const AGENT_CONFIG: &str = "/agent/config/:section?";
+
+/// The sections the settings page shows (`src/components/agent/config/sections.ts`).
+/// Any other name there is the app's 404 page, as on the web, whose route
+/// names its sections one by one (`blueprints/react_app.py`,
+/// `react_agent_config_section`).
+const AGENT_CONFIG_SECTIONS: &[&str] = &["models", "behaviour", "trading", "web-search", "voice"];
+
+/// Whether one segment of an address fits the same segment of `route`.
+fn segment_fits(route: &str, pattern: &str, segment: &str) -> bool {
+    if !pattern.starts_with(':') {
+        return pattern == segment;
+    }
+    if route == AGENT_CONFIG {
+        return AGENT_CONFIG_SECTIONS.contains(&segment);
+    }
+    !segment.is_empty()
+        && (!WHOLE_NUMBER_ROUTES.contains(&route) || segment.bytes().all(|c| c.is_ascii_digit()))
+}
+
 pub fn is_spa_route(path: &str) -> bool {
     let path = if path.len() > 1 {
         path.trim_end_matches('/')
     } else {
         path
     };
-    let segs: Vec<&str> = path.split('/').collect();
-    SPA_ROUTES.iter().any(|r| {
-        let whole = WHOLE_NUMBER_ROUTES.contains(r);
-        let rs: Vec<&str> = r.split('/').collect();
-        rs.len() == segs.len()
-            && rs.iter().zip(segs.iter()).all(|(a, b)| {
-                if a.starts_with(':') {
-                    !b.is_empty() && (!whole || b.bytes().all(|c| c.is_ascii_digit()))
-                } else {
-                    a == b
-                }
-            })
+    let segments: Vec<&str> = path.split('/').collect();
+    SPA_ROUTES.iter().any(|route| {
+        let mut patterns: Vec<&str> = route.split('/').collect();
+        if route.ends_with('?') && segments.len() + 1 == patterns.len() {
+            patterns.pop();
+        }
+        patterns.len() == segments.len()
+            && patterns
+                .iter()
+                .zip(&segments)
+                .all(|(pattern, segment)| segment_fits(route, pattern, segment))
     })
 }
 
@@ -307,6 +328,30 @@ mod tests {
         assert!(!is_spa_route("/devices/api/list"));
         assert!(!is_spa_route("/devices/api/gid-1/sign-out"));
         assert!(!is_spa_route("/admin/api/device-sign-in"));
+    }
+
+    /// Each section of the Agent's settings has its own address, so a link to
+    /// one or a reload opens it (marketcalls/openalgo#2684,
+    /// `react_agent_config_section`), and the names served are the page's own.
+    #[test]
+    fn agent_settings_sections_are_served() {
+        let list = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../src/components/agent/config/sections.ts");
+        let source = std::fs::read_to_string(&list).unwrap();
+        let page: Vec<&str> = source
+            .split("slug: '")
+            .skip(1)
+            .filter_map(|rest| rest.split('\'').next())
+            .collect();
+        assert_eq!(page, AGENT_CONFIG_SECTIONS);
+        for section in page {
+            assert!(is_spa_route(&format!("/agent/config/{section}")));
+            assert!(is_spa_route(&format!("/agent/config/{section}/")));
+        }
+        assert!(is_spa_route("/agent/config"));
+        assert!(is_spa_route("/agent/config/"));
+        assert!(!is_spa_route("/agent/config/nothing"));
+        assert!(!is_spa_route("/agent/config/models/more"));
     }
 
     /// Every page the frontend router knows is served here, and nothing

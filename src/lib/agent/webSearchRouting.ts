@@ -48,6 +48,12 @@ function firstReady(
     .find((entry) => entry?.ready)
 }
 
+/** Who is asked first for a link search. */
+export function linkProviderLabel(config: WebSearchConfig): string {
+  if (providerOf(config, config.provider)?.needs_key === false) return 'DuckDuckGo'
+  return firstReady(config, LINK_ORDER, config.provider)?.label ?? 'DuckDuckGo'
+}
+
 /** What the saved configuration does with a link search, naming who answers it. */
 export function searchRoutingState(config: WebSearchConfig): RoutingState {
   const chosen = providerOf(config, config.provider)
