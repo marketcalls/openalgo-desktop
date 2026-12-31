@@ -21,8 +21,8 @@ MCX,451669,250,1,NATGASMINI,NATGASMINI26DEC26,26-DEC-2026,FUTCOM,XX,0,0.10,\n\
 MCX,440001,100,1,CRUDEOIL,CRUDEOIL19DEC26,19-DEC-2026,FUTCOM,XX,0,1,\n";
 
 const SHOONYA_NSE: &str = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\n\
-NSE,2885,1,RELIANCE,RELIANCE-EQ,EQ,10,\n\
-NSE,3045,1,SBIN,SBIN-EQ,EQ,5,\n\
+NSE,2885,1,RELIANCE,RELIANCE-EQ,EQ,0.1,\n\
+NSE,3045,1,SBIN,SBIN-EQ,EQ,0.05,\n\
 NSE,26000,0,NIFTY,Nifty 50,INDEX,0,\n\
 NSE,26009,0,BANKNIFTY,Nifty Bank,INDEX,,\n\
 NSE,11536,1,TCS,TCS-EQ,EQ,abc,\n";
@@ -69,13 +69,11 @@ fn natgasmini_takes_shoonyas_tick_and_an_unlisted_contract_keeps_the_fixed_one()
     assert_eq!(tick_of(&rows, "GOLDM05DEC26FUT"), 0.05);
 }
 
-/// Shoonya's NSE and BSE files give the tick in paise, as Shoonya's own
-/// master reads them (`TickRule::CashInPaise`): RELIANCE's 10 is 0.10 and
-/// SBIN's 5 is 0.05, never 10 and 5 (the web's Flattrade reads them as
-/// rupees, a web defect not copied). A derivative file's tick is in
-/// rupees. Zero, blank and unreadable ticks are no ticks.
+/// Shoonya's files give the tick in rupees on every segment, NSE and BSE
+/// included (web #3001): RELIANCE ticks in 0.1 at Flattrade too, not in
+/// 0.001. Zero, blank and unreadable ticks are no ticks.
 #[test]
-fn shoonyas_cash_ticks_are_paise_and_a_zero_or_unreadable_tick_is_left_out() {
+fn shoonyas_cash_ticks_are_rupees_and_a_zero_or_unreadable_tick_is_left_out() {
     let mut ticks = Ticks::new();
     assert_eq!(
         parse_into(shoonya::config(), SHOONYA_NSE, &mut ticks),

@@ -126,6 +126,24 @@ fn a_sensex_future_is_not_sent_as_a_sensex_50_one() {
     }
 }
 
+/// Web test/test_shoonya_master_contract_guard.py
+/// `test_cash_tick_sizes_are_already_in_rupees` (#3001): dividing by 100
+/// stored RELIANCE on NSE at 0.001.
+#[test]
+fn shoonya_cash_tick_sizes_are_already_in_rupees() {
+    let header = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\n";
+    for (exchange, line, tick) in [
+        ("NSE", "NSE,2885,1,RELIANCE,RELIANCE-EQ,EQ,0.1,\n", 0.1),
+        ("BSE", "BSE,500325,1,RELIANCE,RELIANCE,A,0.05,\n", 0.05),
+    ] {
+        let rows = parse_file(shoonya::config(), exchange, &format!("{header}{line}"));
+        assert_eq!(
+            (rows[0].symbol.as_str(), rows[0].tick_size),
+            ("RELIANCE", tick)
+        );
+    }
+}
+
 /// A multibyte character in a malformed row is stepped over, never split.
 #[test]
 fn a_multibyte_symbol_is_read_without_splitting_a_character() {

@@ -117,8 +117,6 @@ fn tick_size(rule: TickRule, exchange: &str, raw: &str) -> f64 {
     let v = raw.trim().parse::<f64>().unwrap_or(0.0);
     match rule {
         TickRule::Raw => v,
-        TickRule::CashInPaise if matches!(exchange, "NSE" | "BSE") => v / 100.0,
-        TickRule::CashInPaise => v,
         TickRule::Fixed if exchange == "CDS" => 0.0025,
         TickRule::Fixed => 0.05,
     }

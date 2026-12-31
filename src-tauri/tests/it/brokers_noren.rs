@@ -1244,7 +1244,7 @@ async fn flattrade_master_csvs() {
 }
 
 /// Flattrade's NSE file with RELIANCE, which Shoonya's NSE file lists with
-/// a tick of 10 paise.
+/// a tick of 0.1.
 const FLATTRADE_NSE_WITH_RELIANCE: &str =
     "Exchange,Token,Lotsize,Symbol,Tradingsymbol,Instrument,Expiry,Strike,Optiontype\n\
 NSE,3045,1,SBIN,SBIN-EQ,EQ,,,\n\
@@ -1261,9 +1261,9 @@ fn tick_of(rows: &[SymbolData], symbol: &str, exchange: &str) -> f64 {
 /// Web #2508 (702153110): Flattrade's files carry no tick size, so the
 /// download also reads Shoonya's six symbol files and takes each token's
 /// tick from them, matched on exchange and token: NIFTY's October future
-/// ticks in 0.10, and RELIANCE's 10 in Shoonya's NSE file is paise, 0.10
-/// (the web reads it as 10 rupees: a web defect not copied). A token
-/// Shoonya does not list (Flattrade's CRUDEOIL) keeps the fixed tick.
+/// ticks in 0.10, and so does RELIANCE, whose tick Shoonya's NSE file gives
+/// in rupees. A token Shoonya does not list (Flattrade's CRUDEOIL) keeps the
+/// fixed tick.
 #[tokio::test]
 async fn flattrade_takes_its_tick_sizes_from_shoonyas_symbol_files() {
     let (b, fake, auth) = noren(flattrade::config()).await;

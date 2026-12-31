@@ -13,12 +13,10 @@
 //! keep their own tick, and the source failing never fails the download:
 //! it is a correction.
 //!
-//! Desktop: the source's files are read as the source itself reads them
-//! (its `TickRule`). Shoonya's NSE and BSE files give the tick in paise,
-//! which the web's own Shoonya master divides by 100 (web issue #915,
-//! 79b98b132); the web's Flattrade reads the same files as rupees, so a
-//! stock ticking in 0.05 is stored there with a tick of 5. That is a web
-//! defect and is not copied.
+//! The source's files are read as the source itself reads them (its
+//! `TickRule`): Shoonya's give rupees on every segment, RELIANCE 0.1 on NSE.
+//! Until web #3001 Shoonya's NSE and BSE ticks were divided by 100, and
+//! Flattrade's with them (RELIANCE 0.001).
 
 use super::{fetch_file, tick_size, NorenBroker, NorenConfig};
 use crate::brokers::common::master_contract::{split_csv_line, CsvHeader};

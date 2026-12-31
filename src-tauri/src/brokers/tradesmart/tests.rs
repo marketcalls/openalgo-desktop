@@ -218,7 +218,7 @@ fn other_noren_members_keep_their_master_rules() {
 /// QA TS-01/04/05/06, MC-11: TradeSmart's NSE and BSE files give the tick
 /// size in rupees (RELIANCE 0.1, BAJAJ-AUTO 1, MRF 5), and dividing it as
 /// paise stored RELIANCE at 0.001 and MRF at 0.05. Every file is stored as
-/// sent, derivatives as before; Shoonya's paise rule is unchanged.
+/// sent, derivatives as before, and Shoonya's likewise (web #3001).
 #[test]
 fn nse_and_bse_ticks_are_stored_in_rupees() {
     let rows = tradesmart_master();
@@ -242,7 +242,7 @@ fn nse_and_bse_ticks_are_stored_in_rupees() {
         );
     }
     let shoonya = parse_file(shoonya::config(), "NSE", fixture!("NSE_symbols.txt"));
-    assert_eq!(row(&shoonya, "NSE", "MRF").tick_size, 0.05);
+    assert_eq!(row(&shoonya, "NSE", "MRF").tick_size, 5.0);
 }
 
 // ---------------------------------------------------------------------------

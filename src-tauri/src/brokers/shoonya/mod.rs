@@ -57,7 +57,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
             zipped: true,
         },
     ],
-    tick_rule: TickRule::CashInPaise,
+    tick_rule: TickRule::Raw,
     tick_source: None,
     index_naming: IndexNaming::StripAndOverride,
     bse_indices: BseIndices::Manual,
