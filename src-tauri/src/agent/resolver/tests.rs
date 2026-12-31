@@ -253,3 +253,55 @@ async fn the_setup_gate_answers_as_the_web() {
     );
     assert_eq!(s["default_model_id"], json!(m.id));
 }
+
+/// An answer that is being written keeps the address it began with. When
+/// the trader moves the model to another server with that server's key, the
+/// new key is not sent to the old address: it is not sent at all.
+#[tokio::test]
+async fn a_key_is_not_sent_to_the_address_a_model_has_left() {
+    use crate::agent::models::service;
+    let t = ctx();
+    let edit = |id: i64, v: serde_json::Value| {
+        service::update(&t.ctx, id, v.as_object().unwrap()).unwrap();
+    };
+    for scope in ["model", "provider"] {
+        let made = service::create(
+            &t.ctx,
+            json!({"provider_kind": "openai_compatible", "model_name": scope,
+                   "base_url": "https://one.example/v1", "api_key": "sk-first-server-01",
+                   "api_key_scope": scope})
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        let id = made["data"]["id"].as_i64().unwrap();
+        let begun = resolve(&t, Some(id)).await.unwrap();
+        let sent = begun.credentials.fetch().await.unwrap().key.unwrap();
+        assert_eq!(sent.expose(), "sk-first-server-01");
+        // Another path of the same server: the key is still that server's.
+        edit(id, json!({"base_url": "https://one.example/v2"}));
+        assert!(begun.credentials.fetch().await.unwrap().key.is_some());
+
+        edit(
+            id,
+            json!({"base_url": "https://two.example/v1", "api_key": "sk-second-server-2",
+                   "api_key_scope": scope}),
+        );
+        let refused = begun.credentials.fetch().await.unwrap_err();
+        assert!(
+            refused.message().contains("changed to another server"),
+            "{}: {}",
+            scope,
+            refused.message()
+        );
+        let next = resolve(&t, Some(id)).await.unwrap();
+        assert_eq!(next.endpoint, "https://two.example/v1/");
+        let sent = next.credentials.fetch().await.unwrap().key.unwrap();
+        assert_eq!(sent.expose(), "sk-second-server-2");
+        service::delete(&t.ctx, id).unwrap();
+        assert!(
+            next.credentials.fetch().await.is_err(),
+            "a deleted model sends nothing"
+        );
+    }
+}

@@ -322,6 +322,16 @@ Feature: The Agent and the chart Assistant
     When the trader changes its address and its key, and the key cannot be stored
     Then the model keeps its old address and its old key
 
+  # Source: src-tauri/src/agent/resolver/mod.rs
+  # Test: src-tauri/src/agent/resolver/tests.rs "a_key_is_not_sent_to_the_address_a_model_has_left"
+  @FR-AI-79
+  Scenario: A model moves to another server while it is answering
+    Given an answer that is being written by a model at "https://one.example/v1"
+    When the trader changes the model's address to "https://two.example/v1" and enters that server's key
+    Then neither key is sent to "https://one.example" again
+    And the answer ends with a sentence that says the address was changed
+    And the next question goes to "https://two.example/v1" with its own key
+
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"
   @FR-AI-07

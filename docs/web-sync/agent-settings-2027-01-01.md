@@ -152,3 +152,11 @@ For the web's maintainer, what to change and where:
   port that brings no new key for this model answers 400 and asks for it. Another
   path on the same server keeps the key. The edit dialog says so first
   (`modelKeyServer.ts`).
+- **The key is read together with the address.** A run keeps the address it began
+  with. The web resolves the key once, at the start (`builder.py`,
+  `resolve_api_key`), after it read the row, so an edit in between pairs the old
+  address with the new key. The desktop reads the key again for each request
+  (`resolver/mod.rs`, `StoredKey`), so the same could happen in the middle of an
+  answer. One statement now reads the key and the model's address, and a model that
+  has moved to another server is sent nothing: the answer ends with a sentence that
+  says so.

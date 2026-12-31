@@ -153,6 +153,11 @@ pub fn get(conn: &Connection, security: &SecurityManager, name: &str) -> Option<
             return None;
         }
     };
+    open_stored(security, name, stored)
+}
+
+/// A stored value opened; `None` when there is none or it does not open.
+fn open_stored(security: &SecurityManager, name: &str, stored: Option<String>) -> Option<Secret> {
     let stored = stored.filter(|s| !s.is_empty())?;
     match sealed::open(security, &aad(name), &stored) {
         Ok(secret) => Some(secret),
@@ -161,6 +166,39 @@ pub fn get(conn: &Connection, security: &SecurityManager, name: &str) -> Option<
             None
         }
     }
+}
+
+/// The key a model sends to the server the trader entered, with the address
+/// the model has now. One statement reads both, and an edit writes both in
+/// one transaction, so the key belongs to that address. `None` when the
+/// model or its key is gone, or the key does not open.
+pub fn get_with_address(
+    conn: &Connection,
+    security: &SecurityManager,
+    name: &str,
+    model_id: i64,
+) -> Option<(Secret, String)> {
+    let read: rusqlite::Result<Option<(String, Option<String>)>> = conn
+        .query_row(
+            "SELECT s.ciphertext, m.base_url FROM ag_secret s, ag_provider_model m
+              WHERE s.name = ?1 AND m.id = ?2",
+            params![name, model_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional();
+    let (stored, address) = match read {
+        Ok(found) => found?,
+        Err(e) => {
+            tracing::error!(
+                "Could not read Agent secret {}: {}",
+                name,
+                crate::agent::models::error_kind(&e)
+            );
+            return None;
+        }
+    };
+    let key = open_stored(security, name, Some(stored))?;
+    Some((key, address.unwrap_or_default()))
 }
 
 /// The stored secrets among `names`, described, in one query.
