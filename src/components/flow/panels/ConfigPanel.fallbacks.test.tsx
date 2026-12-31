@@ -66,7 +66,7 @@ describe('every panel fallback is the run default', () => {
   })
 
   it('smart order: position size', () => {
-    const size = executorDefault('orders.rs', /integer\("positionSize", Some\((\d+)\)/)
+    const size = executorDefault('orders.rs', /number\("positionSize", Some\((\d+)\.0\)/)
     openPanel('smartOrder', { symbol: 'SBIN', exchange: 'NSE' })
     expect(fieldUnder('Position Size')).toHaveValue(Number(size))
   })
