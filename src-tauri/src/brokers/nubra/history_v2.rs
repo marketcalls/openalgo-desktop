@@ -22,7 +22,7 @@ use super::market_data_v2::{
 };
 use super::{session_expired, NubraBroker, TIMEFRAME_MAP};
 use crate::brokers::common::book_read::whole;
-use crate::brokers::common::history::SessionReader;
+use crate::brokers::common::history::{read_sessions, SessionReader};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
@@ -83,20 +83,6 @@ fn session_hours((open, close): (i64, i64), now: DateTime<Utc>) -> Vec<Window> {
         at = until;
     }
     windows
-}
-
-/// The sessions of `days`, in their order; a day without one is left out, and
-/// a calendar that cannot be read is an error, as a window is. The calendar is
-/// a database, so it is read off the runtime.
-async fn sessions_of(days: Vec<NaiveDate>, session: SessionReader) -> Result<Vec<(i64, i64)>> {
-    let read = move || -> Result<Vec<(i64, i64)>> {
-        days.into_iter()
-            .filter_map(|day| session(day).transpose())
-            .collect()
-    };
-    tokio::task::spawn_blocking(read)
-        .await
-        .map_err(|e| AppError::Internal(format!("market calendar read: {}", e)))?
 }
 
 /// The candles of `req`. `session` reads the market calendar, which only a 1
@@ -167,7 +153,7 @@ impl History<'_> {
                 .take(CALENDAR_DAYS)
                 .collect();
             day -= Duration::days(CALENDAR_DAYS as i64);
-            for hours in sessions_of(days, session.clone()).await? {
+            for (_, hours) in read_sessions(days, session.clone()).await? {
                 for window in session_hours(hours, now).into_iter().rev() {
                     if self.read_window(window).await? {
                         empty_days.clear();

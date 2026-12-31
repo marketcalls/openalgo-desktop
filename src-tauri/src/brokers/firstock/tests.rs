@@ -1,7 +1,7 @@
 //! Firstock mapping, master and feed tests against recorded payloads
 //! (`src-tauri/tests/fixtures/brokers/firstock/`).
 
-use super::data::{chunk_days, parse_candle, to_depth, to_quote};
+use super::data::{to_depth, to_quote};
 use super::mapping::*;
 use super::master_contract::{carried_index_rows, index_symbol, parse_file, parse_index_list};
 use super::streaming::FirstockFeed;
@@ -254,7 +254,7 @@ fn order_payloads_and_mpp() {
 }
 
 #[test]
-fn quotes_depth_and_candles() {
+fn quotes_and_depth() {
     let k = QuoteKey::new("NSE", "SBIN");
     let q = to_quote(&k, &resp("quote")["data"]);
     assert_eq!(
@@ -267,16 +267,6 @@ fn quotes_depth_and_candles() {
         (812.3, 210, 0.0)
     );
     assert_eq!((d.total_buy_qty, d.total_sell_qty), (345678, 456789));
-    let m = list("history_minute");
-    assert_eq!(parse_candle(&m[0], false).unwrap().timestamp, 1790826360);
-    assert_eq!(parse_candle(&m[1], false).unwrap().timestamp, 1790826300);
-    // Daily bars land on 09:15 of their date.
-    let day = parse_candle(&list("history_day")[0], true).unwrap();
-    assert_eq!(day.timestamp, 1790812800 + 33300);
-    assert_eq!(
-        (chunk_days("1m"), chunk_days("4h"), chunk_days("D")),
-        (1, 15, 30)
-    );
 }
 
 fn sub(symbol: &str, exchange: &str, token: &str, mode: FeedMode) -> FeedSubscription {

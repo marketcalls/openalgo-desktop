@@ -13,6 +13,7 @@
 //! password and TOTP. The stored token is `userId:::susertoken`.
 
 pub mod data;
+mod history;
 pub mod mapping;
 pub mod master_contract;
 pub mod orders;
@@ -20,11 +21,15 @@ pub mod orders;
 mod slm_tests;
 pub mod streaming;
 #[cfg(test)]
+mod testkit;
+#[cfg(test)]
 mod tests;
 
+use crate::brokers::common::history::SessionReader;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::outcome;
+use crate::brokers::common::ratelimit::Pacer;
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::auth::sha256_hex;
@@ -33,6 +38,7 @@ use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const BASE_URL: &str = "https://api.firstock.in/V1";
@@ -47,19 +53,29 @@ pub const SUPPORTED_EXCHANGES: &[Exchange] = &[
     Exchange::NseIndex,
 ];
 
-/// OpenAlgo interval -> Firstock `interval`.
+/// OpenAlgo interval -> Firstock `interval`, by the names Firstock publishes
+/// (web openalgo#3009). Firstock also has 3s, which OpenAlgo has no interval
+/// for, and no 4h.
 pub const TIMEFRAME_MAP: &[(&str, &str)] = &[
+    ("1s", "1s"),
+    ("5s", "5s"),
+    ("15s", "15s"),
+    ("30s", "30s"),
     ("1m", "1mi"),
+    ("2m", "2mi"),
     ("3m", "3mi"),
     ("5m", "5mi"),
     ("10m", "10mi"),
     ("15m", "15mi"),
     ("30m", "30mi"),
-    ("1h", "60mi"),
-    ("2h", "120mi"),
-    ("4h", "240mi"),
+    ("1h", "1hr"),
+    ("2h", "2hr"),
+    ("3h", "3hr"),
     ("D", "1d"),
 ];
+
+/// Between two history requests: Firstock allows 3 a second.
+const HISTORY_SPACING: Duration = Duration::from_millis(350);
 
 pub(crate) const NAME: &str = "Firstock";
 
@@ -103,15 +119,23 @@ pub fn user_from_vendor(vendor: &str) -> String {
     vendor.strip_suffix("_API").unwrap_or(vendor).to_string()
 }
 
+/// The field and the reason a failed envelope names: `error` is an object
+/// with both, or the reason alone.
+pub(crate) fn error_detail(v: &Value) -> (String, String) {
+    let words = |v: Option<&Value>| {
+        let text = v.and_then(Value::as_str).unwrap_or_default();
+        text.trim().to_string()
+    };
+    let error = v.get("error");
+    let of_error = |k: &str| words(error.and_then(|e| e.get(k)));
+    let stated = [of_error("message"), words(error), words(v.get("message"))];
+    let reason = stated.into_iter().find(|s| !s.is_empty());
+    (of_error("field"), reason.unwrap_or_default())
+}
+
 /// A failed envelope's message.
 pub fn error_message(v: &Value) -> String {
-    v.get("error")
-        .and_then(|e| e.get("message"))
-        .and_then(Value::as_str)
-        .or_else(|| v.get("message").and_then(Value::as_str))
-        .unwrap_or("")
-        .trim()
-        .to_string()
+    error_detail(v).1
 }
 
 pub fn is_success(v: &Value) -> bool {
@@ -148,7 +172,8 @@ pub struct FirstockBroker {
     pub(crate) base_url: String,
     pub(crate) ws_url: String,
     pub(crate) symbols: SymbolResolver,
-    pub(crate) quote_pacer: crate::brokers::common::ratelimit::Pacer,
+    pub(crate) quote_pacer: Pacer,
+    pub(crate) history_pacer: Pacer,
 }
 
 impl FirstockBroker {
@@ -168,7 +193,8 @@ impl FirstockBroker {
             ws_url: ws_url.into(),
             symbols,
             // Quote endpoints: 1 request per second (web rate note).
-            quote_pacer: crate::brokers::common::ratelimit::Pacer::per_second(1.0),
+            quote_pacer: Pacer::per_second(1.0),
+            history_pacer: Pacer::with_interval(HISTORY_SPACING),
         }
     }
 
@@ -176,10 +202,25 @@ impl FirstockBroker {
         &self.symbols
     }
 
-    /// POST `{base}{endpoint}` with `jKey` and `userId` added. A plain-text
-    /// "rate limit" answer is retried once after a second, except for an
-    /// order, change or cancel that Firstock may have taken all the same.
-    pub(crate) async fn call(&self, endpoint: &str, mut body: Value, s: &Session) -> Result<Value> {
+    /// [`Self::answer`], a server error being none whatever its body says
+    /// (BR-03).
+    pub(crate) async fn call(&self, endpoint: &str, body: Value, s: &Session) -> Result<Value> {
+        match self.answer(endpoint, body, s).await? {
+            (status, _) if status.is_server_error() => Err(http::server_error("firstock", status)),
+            (_, v) => Ok(v),
+        }
+    }
+
+    /// POST `{base}{endpoint}` with `jKey` and `userId` added: the HTTP status
+    /// and the decoded body. A plain-text "rate limit" answer is retried once
+    /// after a second, except for an order, change or cancel that Firstock may
+    /// have taken all the same.
+    pub(crate) async fn answer(
+        &self,
+        endpoint: &str,
+        mut body: Value,
+        s: &Session,
+    ) -> Result<(reqwest::StatusCode, Value)> {
         if let Some(o) = body.as_object_mut() {
             o.insert("jKey".into(), json!(s.jkey));
             o.insert("userId".into(), json!(s.uid));
@@ -218,9 +259,7 @@ impl FirstockBroker {
                 ));
             }
             return match serde_json::from_slice::<Value>(&bytes) {
-                // A server error is no answer, whatever its body says (BR-03).
-                Ok(_) if status.is_server_error() => Err(http::server_error("firstock", status)),
-                Ok(v) => Ok(v),
+                Ok(v) => Ok((status, v)),
                 Err(_) => {
                     tracing::warn!(
                         broker = "firstock",
@@ -480,7 +519,23 @@ impl Broker for FirstockBroker {
     }
 
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
-        data::get_history(self, auth, req).await
+        // Without the market calendar no day has a session: candles come as
+        // Firstock sends them. The history service asks with it.
+        let no_calendar: SessionReader = Arc::new(|_| Ok(None));
+        history::get_history(self, auth, req, no_calendar).await
+    }
+
+    async fn get_history_in_sessions(
+        &self,
+        auth: &AuthToken,
+        req: &HistoryRequest,
+        session: SessionReader,
+    ) -> Result<Vec<Candle>> {
+        history::get_history(self, auth, req, session).await
+    }
+
+    fn history_drops_holiday_bars(&self, req: &HistoryRequest) -> bool {
+        req.interval != "D"
     }
 
     async fn download_master_contract(&self, auth: &AuthToken) -> Result<Vec<SymbolData>> {
