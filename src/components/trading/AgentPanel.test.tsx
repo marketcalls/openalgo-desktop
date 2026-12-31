@@ -42,6 +42,9 @@ let configured = true
 /** The operator's trading switch, as the config page stores it. */
 let tradingOn = false
 
+/** Whether the operator has asked to see what each answer used. */
+let usageOn = false
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getStatus: async () => ({ configured, default_model_id: 1, model_count: 1 }),
@@ -51,7 +54,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   // reason to refuse a file.
   listModels: async () => models,
   getSettings: async () => ({
-    data: { trading_enabled: tradingOn },
+    data: { trading_enabled: tradingOn, show_usage: usageOn },
     defaults: { trading_enabled: false },
   }),
   getConversation: async (id: number) => {
@@ -121,6 +124,7 @@ beforeEach(() => {
   replies = []
   configured = true
   tradingOn = false
+  usageOn = false
   models = []
   chats = {}
   localStorage.clear()
@@ -215,6 +219,24 @@ describe('AgentPanel closed and opened again', () => {
 
     expect(screen.getByText('Ask about this chart')).toBeInTheDocument()
     expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull()
+  })
+})
+
+describe('AgentPanel token usage', () => {
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])('is shown under an answer only when it is switched on: %s', async (on, shown) => {
+    usageOn = on
+    replies = [
+      { type: 'token', delta: 'Support holds.' },
+      { type: 'usage', input_tokens: 1024, output_tokens: 180, total_tokens: 1204, cost_usd: 0.01 },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+
+    expect(screen.queryAllByText('1,024 in')).toHaveLength(shown)
   })
 })
 

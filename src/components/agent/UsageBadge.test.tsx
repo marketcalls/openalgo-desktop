@@ -118,4 +118,22 @@ describe('ConversationUsageBadge', () => {
     expect(screen.getByText('$0.0123')).toBeInTheDocument()
     expect(screen.queryByText('$0.0123+')).not.toBeInTheDocument()
   })
+
+  it('shows how many of its tokens were read from the cache beside the total', () => {
+    const totals = sumUsage([usage({ cached_tokens: 900 }), usage({ cached_tokens: 300 })])
+    render(<ConversationUsageBadge totals={totals} />)
+
+    expect(totals.cachedTokens).toBe(1200)
+    expect(screen.getByText('2,408 tokens')).toBeInTheDocument()
+    expect(screen.getByText('1,200 cached')).toBeInTheDocument()
+    expect(
+      screen.getByTitle(/2,408 tokens, 1,200 of them read from the provider's cache\./)
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing about the cache when no token came from it', () => {
+    render(<ConversationUsageBadge totals={sumUsage([usage()])} />)
+
+    expect(screen.queryByText(/cached/)).not.toBeInTheDocument()
+  })
 })

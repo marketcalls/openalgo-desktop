@@ -54,6 +54,10 @@ pub const KILL_SWITCH_FILE: &str = "kill_switch_file";
 pub const VOICE_TRADING_ENABLED: &str = "voice_trading_enabled";
 pub const VOICE_AGENT_NAME: &str = "voice_agent_name";
 pub const MCP_ENABLED: &str = "mcp_enabled";
+/// US dollars API models may cost in one IST calendar month; 0 is no limit.
+pub const MONTHLY_SPEND_LIMIT_USD: &str = "monthly_spend_limit_usd";
+/// Whether a chat shows each answer's tokens and cost.
+pub const SHOW_USAGE: &str = "show_usage";
 
 /// `off`, `low`, `medium`, `high`: a model's thinking effort.
 pub const REASONING_EFFORTS: &[&str] = &["off", "low", "medium", "high"];
@@ -182,6 +186,14 @@ pub const FIELDS: &[Field] = &[
         Some(3600),
     ),
     field(MCP_ENABLED, Kind::Bool, Shipped::Bool(true)),
+    bounded(
+        MONTHLY_SPEND_LIMIT_USD,
+        Kind::Money,
+        Shipped::Decimal("0"),
+        0,
+        None,
+    ),
+    field(SHOW_USAGE, Kind::Bool, Shipped::Bool(false)),
 ];
 
 /// The voice block, seeded as rows by migration 098 as the web's

@@ -297,6 +297,7 @@ export default function AgentChat() {
 
   const threadRef = useRef<HTMLDivElement>(null)
 
+  const showUsage = settings.data?.data.show_usage ?? false
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
   usePinNewestQuestion(threadRef, messages)
@@ -518,7 +519,7 @@ export default function AgentChat() {
             {/* What the whole conversation has cost, hydrated turns included.
                 New chat lives in the sidebar, which is the one place a thread
                 is started, opened or deleted. */}
-            {totals.turns > 0 && (
+            {showUsage && totals.turns > 0 && (
               <div className="hidden items-center gap-1.5 sm:flex">
                 <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
                   Total
@@ -602,6 +603,7 @@ export default function AgentChat() {
                         : undefined
                     }
                     busy={running}
+                    showUsage={showUsage}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -625,7 +627,7 @@ export default function AgentChat() {
                 </AlertDescription>
               </Alert>
             )}
-            <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />
+            {showUsage && <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />}
             <Composer
               onSend={handleSend}
               onStop={handleStop}

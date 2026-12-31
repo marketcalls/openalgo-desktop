@@ -21,7 +21,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
-const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
+pub(crate) const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
 
 pub(crate) fn stamp(now: DateTime<Utc>) -> String {
     now.format(STORED).to_string()

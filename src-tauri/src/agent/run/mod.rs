@@ -39,6 +39,7 @@ use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
+use crate::agent::usage::ledger::{self, Origin, Source};
 use calls::{Calls, PendingCall};
 use genai::chat::ChatMessage;
 use output::FrameOut;
@@ -133,6 +134,10 @@ enum Ending {
 pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: FrameOut) {
     let app = spec.ctx.app.clone();
     let turn_limit = app.agent.turn_limit();
+    let origin = match &spec.start {
+        Start::Fresh(_) => Origin::Asked(Source::You),
+        Start::Resume(_) => Origin::Resumed,
+    };
     if matches!(spec.start, Start::Fresh(_)) {
         open_run(&spec.ctx).await;
     }
@@ -202,7 +207,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             messages.push(answer);
         }
     }
-    persist(&spec.ctx, &messages, ending, out).await;
+    persist(&spec.ctx, &messages, ending, origin, out).await;
 }
 
 async fn go(turn: &mut Turn<'_>, resume: Option<Answered>, out: &mut FrameOut) -> LoopEnd {
@@ -302,7 +307,13 @@ async fn finish(
 
 /// Store the run's messages and status, a pause, and the answer; never
 /// fails the turn (a lost transcript is logged).
-async fn persist(ctx: &ToolCtx, messages: &[ChatMessage], ending: Ending, mut out: FrameOut) {
+async fn persist(
+    ctx: &ToolCtx,
+    messages: &[ChatMessage],
+    ending: Ending,
+    origin: Origin,
+    mut out: FrameOut,
+) {
     let app = ctx.app.clone();
     let now = app.now();
     let run_id = ctx.run_id.clone();
@@ -373,7 +384,21 @@ async fn persist(ctx: &ToolCtx, messages: &[ChatMessage], ending: Ending, mut ou
     for frame in &last {
         out.recorder.observe(frame);
     }
+    let used = out.recorder.usage().cloned();
     store_answer(&app, conversation, &user, std::mem::take(&mut out.recorder)).await;
+    if let (Some(conversation_id), Some(usage)) = (conversation, used) {
+        ledger::book_answer(
+            &app,
+            ledger::Answer {
+                conversation_id,
+                run_id,
+                user,
+                origin,
+                usage,
+            },
+        )
+        .await;
+    }
     // The answer is in the chat before its card is on screen: an approval
     // given at once finds the chat free (web openalgo#2604).
     app.agent.runs().stored(out.turn());

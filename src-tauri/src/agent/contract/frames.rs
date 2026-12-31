@@ -96,6 +96,16 @@ pub enum Billing {
     Subscription,
 }
 
+impl Billing {
+    /// As it is written on the wire and in the usage ledger.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Billing::Metered => "metered",
+            Billing::Subscription => "subscription",
+        }
+    }
+}
+
 /// One tool call a paused run waits on (the web's `_requirement_payloads`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Requirement {

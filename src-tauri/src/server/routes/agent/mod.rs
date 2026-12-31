@@ -2,8 +2,8 @@
 //! ([`chat`]), the conversation routes ([`conversations`]), the
 //! configuration routes ([`config`]: status, catalogue, models, settings),
 //! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
-//! routes ([`voice`]), the external data routes ([`external`]), and two
-//! desktop additions: the audit trail's read route ([`audit`], D-006) and
+//! routes ([`voice`]), the external data routes ([`external`]), what the
+//! answers used ([`usage`]), and two desktop additions: the audit trail's read route ([`audit`], D-006) and
 //! what a paused smart order will send ([`orders`], for the approval card).
 //! Every route needs the signed-in user and carries the session's CSRF token
 //! on writes, like every page route; none is public.
@@ -20,6 +20,7 @@ pub mod config;
 pub mod conversations;
 pub mod external;
 pub mod orders;
+pub mod usage;
 pub mod voice;
 pub mod websearch;
 
@@ -53,6 +54,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(websearch::table());
     routes.extend(voice::table());
     routes.extend(external::table());
+    routes.extend(usage::table());
     routes
 }
 

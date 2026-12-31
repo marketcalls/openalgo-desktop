@@ -67,7 +67,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-05 | `src-tauri/src/agent/providers/egress.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-06 | `src-tauri/src/agent/run/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-07 | `src-tauri/src/agent/conversations/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-08 | `src-tauri/src/agent/run/usage.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-08 | `src-tauri/src/agent/run/usage.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-09 | `src/components/agent/Message.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-10 | `src-tauri/src/agent/settings/schema.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-11 | `src-tauri/src/agent/tools/orders/mod.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
@@ -111,6 +111,8 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-62 | `src-tauri/src/session/web.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-63 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-64 | `src-tauri/src/agent/events.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-65 | `src-tauri/src/agent/usage/ledger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-66 | `src-tauri/src/agent/usage/spend_cap.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

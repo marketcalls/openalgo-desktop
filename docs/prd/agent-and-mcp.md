@@ -39,7 +39,9 @@ change decide what is sent.
 - **FR-AI-64** Every open window learns at once that a conversation started or finished answering, without asking again and again. What it is told names the conversation and nothing that was said in it. (`src-tauri/src/agent/events.rs`)
 - **FR-AI-61** A conversation answers one question at a time. While it answers, another question, an approval or an edit there is refused and can be sent again; other conversations are free. (`src-tauri/src/agent/chat/mod.rs`)
 - **FR-AI-07** Conversations are kept; changing or deleting a question also removes what followed it, for the model too. (`src-tauri/src/agent/conversations/store.rs`)
-- **FR-AI-08** Each answer shows its tokens and cost; a price that is not known is shown as unknown, never as zero. (`src-tauri/src/agent/run/usage.rs`)
+- **FR-AI-08** Once the trader has switched it on, each answer shows its tokens and cost, and a conversation its total; a price that is not known is shown as unknown, never as zero. It is off until then. (`src-tauri/src/agent/run/usage.rs`)
+- **FR-AI-65** What every answer used is kept, whether it is shown or not: this month's total and any of the last 53 weeks, by day, by who asked and by bot. A month and a week are counted in Indian time, and deleting a conversation takes nothing out of them. (`src-tauri/src/agent/usage/ledger.rs`)
+- **FR-AI-66** The trader can set what API models may cost in a month. At the limit a new question is refused before anything is sent, with the amounts and the way out; from 80% on there is one warning a month. A model of a ChatGPT plan is never held back, and an order waiting for approval can still be decided. There is no limit until one is set. (`src-tauri/src/agent/usage/spend_cap.rs`)
 - **FR-AI-60** Each conversation has its own address, `/agent/c/<number>`: a link, a reload and Back open it. (`src/pages/agent/AgentChat.tsx`)
 - **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
 

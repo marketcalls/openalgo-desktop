@@ -14,6 +14,7 @@ use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::{history, PausedState};
 use crate::agent::tools::build_tools;
+use crate::agent::usage::spend_cap;
 use crate::agent::websearch::prompt::section as web_sources_section;
 use crate::agent::websearch::settings::Config as WebSearchConfig;
 use crate::security::Secret;
@@ -208,6 +209,8 @@ pub struct RunParts {
     pub tools: Vec<Arc<dyn AgentTool>>,
     pub history: Vec<ChatMessage>,
     pub client: Arc<ModelClient>,
+    /// Shown before the answer: the spend limit is close.
+    pub notice: Option<String>,
 }
 
 fn model_refusal(e: ModelError) -> Refusal {
@@ -290,6 +293,12 @@ pub async fn run_parts(
             model.display_name
         );
     }
+    // An approval finishes what the trader has already started.
+    let notice = if key.resuming {
+        None
+    } else {
+        spend_cap::check(app, &model).await?
+    };
     let failed = |r: Refusal| {
         if key.resuming && r.status == 500 {
             Refusal::new(500, "Could not resume the run", None)
@@ -363,6 +372,7 @@ pub async fn run_parts(
         system_prompt,
         tools,
         client,
+        notice,
     })
 }
 

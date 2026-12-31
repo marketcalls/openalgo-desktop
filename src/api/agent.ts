@@ -275,6 +275,10 @@ export interface AgentSettings {
   kill_switch_file: string
   /** External data (MCP) switch. On by default: the servers are read-only. */
   mcp_enabled: boolean
+  /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
+  monthly_spend_limit_usd: string
+  /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
+  show_usage: boolean
 }
 
 /**
@@ -286,11 +290,18 @@ export interface AgentSettings {
  * a string; send an empty string to clear `system_prompt`.
  */
 export type AgentSettingsUpdate = Partial<
-  Omit<AgentSettings, 'max_order_value' | 'max_price_deviation_pct' | 'max_funds_utilization_pct'>
+  Omit<
+    AgentSettings,
+    | 'max_order_value'
+    | 'max_price_deviation_pct'
+    | 'max_funds_utilization_pct'
+    | 'monthly_spend_limit_usd'
+  >
 > & {
   max_order_value?: string | number
   max_price_deviation_pct?: string | number
   max_funds_utilization_pct?: string | number
+  monthly_spend_limit_usd?: string | number
 }
 
 export interface AgentSettingsResponse {

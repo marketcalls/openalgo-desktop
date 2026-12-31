@@ -236,6 +236,67 @@ Feature: The Agent and the chart Assistant
       | known     | the amount            |
       | not known | "-" and not "$0.00"   |
 
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "is not shown until it is switched on"
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "shows under each answer and as the total of the chat once it is on"
+  # Test: src/components/trading/AgentPanel.test.tsx "is shown under an answer only when it is switched on"
+  @FR-AI-08
+  Scenario Outline: Whether an answer says what it used
+    Given showing token usage is <switched> in the Agent's settings
+    When the Agent has answered
+    Then its tokens and cost are <shown>, there and in the chart Assistant
+
+    Examples:
+      | switched | shown     |
+      | on       | shown     |
+      | off      | not shown |
+
+  # Source: src-tauri/src/agent/usage/ledger.rs
+  # Test: src-tauri/src/agent/usage/tests.rs "the_month_is_the_ist_calendar_month"
+  # Test: src-tauri/src/agent/usage/tests.rs "deleting_a_chat_leaves_what_it_spent_in_the_month"
+  # Test: src-tauri/src/agent/usage/tests.rs "a_week_starts_on_monday_at_midnight_ist"
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "an_answer_books_its_last_usage_frame_once"
+  @FR-AI-65
+  Scenario: What was spent stays counted
+    Given the Agent answered at a cost of 0.02 dollars this month
+    When the trader deletes that conversation
+    Then this month's usage still counts the 0.02 dollars
+    And so does the week it was asked in
+
+  # Source: src-tauri/src/agent/usage/spend_cap.rs
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "a_question_at_the_limit_is_refused_before_anything_is_stored"
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "an_unreadable_ledger_refuses_only_when_there_is_a_limit"
+  @FR-AI-66
+  Scenario: A question at the monthly spend limit
+    Given a monthly spend limit of 10 dollars
+    And API models have cost 10 dollars this month
+    When the trader asks an API model something
+    Then nothing is sent, and the refusal names both amounts and the day the limit starts again
+
+  # Source: src-tauri/src/agent/usage/spend_cap.rs
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "a_question_near_the_limit_is_answered_after_one_warning_a_month"
+  @FR-AI-66
+  Scenario: Near the monthly spend limit
+    Given a monthly spend limit of 5 dollars
+    And API models have cost 4.50 dollars this month
+    When the trader asks two questions
+    Then both are answered
+    And only the first answer starts with a warning about the limit
+
+  # Source: src-tauri/src/agent/usage/spend_cap.rs
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "only_this_months_money_counts_toward_the_limit"
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "an_approval_is_taken_up_past_the_limit"
+  @FR-AI-66
+  Scenario Outline: What the monthly spend limit does not stop
+    Given the monthly spend limit is reached
+    When the trader <does>
+    Then it is not refused because of the limit
+
+    Examples:
+      | does                                            |
+      | asks a model of their ChatGPT plan              |
+      | approves an order the Agent is waiting to place |
+
   # Source: src/components/agent/Message.tsx
   # Test: src/components/agent/Message.security.test.tsx "renders no img element for a markdown image"
   # Test: src/components/agent/Message.security.test.tsx "drops a raw script tag instead of parsing it into an element"

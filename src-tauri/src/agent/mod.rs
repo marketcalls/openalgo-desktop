@@ -48,6 +48,8 @@
 //!   setup gate.
 //! - `safety`: the order guard, the kill switch, the session counters,
 //!   the audit trail and the approval hook.
+//! - `usage/`: what the answers used, by month and week, and the monthly
+//!   spend limit (migration `118_agent_usage`).
 //!
 //! Nothing a turn needs starts at boot: a run is built when the trader sends
 //! a message, so a platform whose Agent cannot work still starts. [`start`]
@@ -87,6 +89,7 @@ pub mod stream;
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
+pub mod usage;
 pub mod voice;
 pub mod websearch;
 pub mod words;
@@ -123,6 +126,8 @@ pub struct AgentModule {
     voice: voice::VoiceModule,
     /// The external data servers, their clients and answers being paged.
     mcp: mcp::ExternalData,
+    /// The month the spend limit's warning was last given in.
+    spend_warned: usage::spend_cap::Warned,
 }
 
 impl Default for AgentModule {
@@ -146,6 +151,7 @@ impl AgentModule {
             plan: RwLock::new(Arc::new(NoPlanSignIn)),
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
+            spend_warned: usage::spend_cap::Warned::default(),
         }
     }
 
@@ -168,6 +174,11 @@ impl AgentModule {
     /// The stream slots.
     pub fn slots(&self) -> &StreamSlots {
         &self.slots
+    }
+
+    /// When the spend limit's warning was last given.
+    pub(crate) fn spend_warned(&self) -> &usage::spend_cap::Warned {
+        &self.spend_warned
     }
 
     /// The longest a turn may run.

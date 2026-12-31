@@ -12,7 +12,7 @@
  * The dash carries a title saying why.
  *
  * **A subscription turn is the one case where null does not mean unknown, and
- * the dash would be wrong too.** A turn on a ChatGPT Plus or Pro plan has no
+ * the dash would be wrong too.** A turn on a ChatGPT plan has no
  * per-token price to publish: it is covered by a fee that was paid whether or
  * not the turn happened. `litellm.model_cost` prices `gpt-5.4` and deliberately
  * returns nothing for `chatgpt/gpt-5.4` for exactly that reason. Three
@@ -43,7 +43,7 @@ const UNKNOWN_COST_TITLE =
 const SUBSCRIPTION_COST = 'included in your ChatGPT plan'
 
 const SUBSCRIPTION_COST_TITLE =
-  'This turn ran on your ChatGPT Plus or Pro plan, which has no per-token price. It is covered by the plan, not free and not unknown.'
+  'This turn ran on your ChatGPT plan, which has no per-token price. It is covered by the plan, not free and not unknown.'
 
 /**
  * Whether a turn was billed to a subscription rather than per token.
@@ -95,6 +95,8 @@ export interface UsageTotals {
   inputTokens: number
   outputTokens: number
   totalTokens: number
+  /** The input tokens read from the provider's prompt cache, part of `inputTokens`. */
+  cachedTokens: number
   /** Summed over the turns that had a price. Null when none of them did. */
   costUsd: number | null
   /** True when at least one turn ran on a model with no published price. */
@@ -108,6 +110,7 @@ const EMPTY_TOTALS: UsageTotals = {
   inputTokens: 0,
   outputTokens: 0,
   totalTokens: 0,
+  cachedTokens: 0,
   costUsd: null,
   hasUnpricedTurn: false,
   subscriptionTurns: 0,
@@ -134,6 +137,7 @@ export function sumUsage(usages: readonly (AgentUsage | null | undefined)[]): Us
     totals.inputTokens += usage.input_tokens ?? 0
     totals.outputTokens += usage.output_tokens ?? 0
     totals.totalTokens += usage.total_tokens ?? 0
+    totals.cachedTokens += usage.cached_tokens ?? 0
     if (isSubscriptionTurn(usage)) {
       totals.subscriptionTurns += 1
     } else if (typeof usage.cost_usd === 'number' && Number.isFinite(usage.cost_usd)) {
@@ -234,6 +238,36 @@ export interface ConversationUsageBadgeProps {
   className?: string
 }
 
+function conversationTitle(totals: UsageTotals): string {
+  const turnCount = `${totals.turns} turn${totals.turns === 1 ? '' : 's'}`
+  const cached =
+    totals.cachedTokens > 0
+      ? `, ${formatTokens(totals.cachedTokens)} of them read from the provider's cache`
+      : ''
+  const counted = `${turnCount}, ${formatTokens(totals.totalTokens)} tokens${cached}.`
+  if (totals.subscriptionTurns === totals.turns) return `${counted} ${SUBSCRIPTION_COST_TITLE}`
+
+  const planNote =
+    totals.subscriptionTurns > 0
+      ? ` ${totals.subscriptionTurns} of them ran on your ChatGPT plan and cost nothing extra.`
+      : ''
+  if (totals.hasUnpricedTurn) {
+    return `${turnCount}. ${UNKNOWN_COST_TITLE} The total covers only the turns that had one.${planNote}`
+  }
+  return `${counted}${planNote}`
+}
+
+function ConversationCost({ totals }: ConversationUsageBadgeProps) {
+  if (totals.subscriptionTurns === totals.turns) return <span>{SUBSCRIPTION_COST}</span>
+  const costLabel = totals.costUsd === null ? UNKNOWN_COST : formatCost(totals.costUsd)
+  return (
+    <span className="tabular-nums">
+      {costLabel}
+      {totals.hasUnpricedTurn && totals.costUsd !== null ? '+' : ''}
+    </span>
+  )
+}
+
 /**
  * The conversation's running total, for the header.
  *
@@ -249,43 +283,23 @@ export interface ConversationUsageBadgeProps {
  */
 export function ConversationUsageBadge({ totals, className }: ConversationUsageBadgeProps) {
   if (totals.turns === 0) return null
-
-  const allOnPlan = totals.subscriptionTurns === totals.turns
-  const partial = totals.hasUnpricedTurn
-  const costLabel = totals.costUsd === null ? UNKNOWN_COST : formatCost(totals.costUsd)
-  const turnCount = `${totals.turns} turn${totals.turns === 1 ? '' : 's'}`
-  const planNote =
-    totals.subscriptionTurns > 0 && !allOnPlan
-      ? ` ${totals.subscriptionTurns} of them ran on your ChatGPT plan and cost nothing extra.`
-      : ''
-
-  let title: string
-  if (allOnPlan) {
-    title = `${turnCount}, ${formatTokens(totals.totalTokens)} tokens. ${SUBSCRIPTION_COST_TITLE}`
-  } else if (partial) {
-    title = `${turnCount}. ${UNKNOWN_COST_TITLE} The total covers only the turns that had one.${planNote}`
-  } else {
-    title = `${turnCount}, ${formatTokens(totals.totalTokens)} tokens.${planNote}`
-  }
-
   return (
     <div
       className={cn(
         'flex items-center gap-2 text-[11px] leading-none text-muted-foreground',
         className
       )}
-      title={title}
+      title={conversationTitle(totals)}
     >
       <span>{formatTokens(totals.totalTokens)} tokens</span>
-      <span aria-hidden>&middot;</span>
-      {allOnPlan ? (
-        <span>{SUBSCRIPTION_COST}</span>
-      ) : (
-        <span className="tabular-nums">
-          {costLabel}
-          {partial && totals.costUsd !== null ? '+' : ''}
-        </span>
+      {totals.cachedTokens > 0 && (
+        <>
+          <span aria-hidden>&middot;</span>
+          <span>{formatTokens(totals.cachedTokens)} cached</span>
+        </>
       )}
+      <span aria-hidden>&middot;</span>
+      <ConversationCost totals={totals} />
     </div>
   )
 }

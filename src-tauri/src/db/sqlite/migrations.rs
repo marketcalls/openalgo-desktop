@@ -151,6 +151,7 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "117_agent_chat_identity",
         crate::agent::conversations::store::migrate_identity,
     ),
+    ("118_agent_usage", crate::agent::usage::ledger::migrate),
 ];
 
 /// Run all database migrations

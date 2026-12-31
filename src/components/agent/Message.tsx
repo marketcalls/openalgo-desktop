@@ -443,6 +443,8 @@ export interface MessageProps {
   onRetry?: () => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
+  /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
+  showUsage?: boolean
   className?: string
 }
 
@@ -457,6 +459,7 @@ export const Message = memo(function Message({
   onEdit,
   onRetry,
   busy = false,
+  showUsage = false,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -543,7 +546,7 @@ export const Message = memo(function Message({
       {message.pending && onConfirm && (
         <PendingConfirm pending={message.pending} onConfirm={onConfirm} busy={busy} />
       )}
-      {message.usage && <UsageBadge usage={message.usage} />}
+      {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}
       {!message.streaming && (

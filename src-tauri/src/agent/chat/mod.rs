@@ -18,7 +18,7 @@ pub mod operator_history;
 pub mod request;
 
 use crate::agent::attachments;
-use crate::agent::contract::frames::WireId;
+use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store;
 use crate::agent::run::output::FrameOut;
@@ -218,6 +218,7 @@ fn launch(
         tools,
         history,
         client,
+        notice,
     } = parts;
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
@@ -233,6 +234,12 @@ fn launch(
         start,
     };
     held.answering.started();
+    if let Some(message) = notice {
+        turn.push(&Frame::Notice {
+            level: NoticeLevel::Warning,
+            message,
+        });
+    }
     app.spawn(async move {
         run::drive(spec, client, FrameOut::new(turn)).await;
         drop(held);
