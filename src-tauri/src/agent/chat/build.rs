@@ -292,13 +292,12 @@ async fn reads(
     .map_err(|e| internal("Agent run reads", e))
 }
 
-/// Resolve the model and build the run's context, tools, prompt and
-/// history. `cancel` is the answer's stop signal.
-pub async fn run_parts(
+/// The model the turn runs on, once it may answer it, with the month's
+/// spending notice.
+async fn model_for(
     app: &Arc<AppState>,
-    key: Turnkey,
-    cancel: CancellationToken,
-) -> Result<RunParts, Refusal> {
+    key: &Turnkey,
+) -> Result<(ResolvedModel, Option<String>), Refusal> {
     let model = app
         .agent
         .resolver()
@@ -323,6 +322,17 @@ pub async fn run_parts(
     } else {
         spend_cap::check(app, &model).await?
     };
+    Ok((model, notice))
+}
+
+/// Resolve the model and build the run's context, tools, prompt and
+/// history. `cancel` is the answer's stop signal.
+pub async fn run_parts(
+    app: &Arc<AppState>,
+    key: Turnkey,
+    cancel: CancellationToken,
+) -> Result<RunParts, Refusal> {
+    let (model, notice) = model_for(app, &key).await?;
     let failed = |r: Refusal| {
         if key.resuming && r.status == 500 {
             Refusal::new(500, "Could not resume the run", None)
