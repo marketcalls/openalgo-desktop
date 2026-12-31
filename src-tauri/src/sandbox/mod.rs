@@ -337,7 +337,7 @@ impl Sandbox {
 
     /// `modifyorder`.
     pub async fn modify_order(&self, orderid: &str, m: ModifyRequest) -> SbResult<OrderMessage> {
-        orders::modify(self.core(), orderid, m).await
+        orders::modify::modify(self.core(), orderid, m).await
     }
 
     /// `cancelorder`.

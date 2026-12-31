@@ -213,8 +213,8 @@ pub(crate) fn execute_in_tx(
     .map(|p| p.quantity)
     .unwrap_or(0);
     let cv = core.contract_value(&order.symbol, &order.exchange);
-    let shortfall =
-        positions::margin_needed_at_fill(&cfg, &order, position_qty, cv) - order.margin_blocked;
+    let needed = positions::margin_needed_at_fill(&cfg, &order, position_qty, cv);
+    let shortfall = needed - order.margin_blocked;
     let mut order = order;
     if shortfall > Decimal::ZERO {
         let blocked = funds::apply(tx, &order.user_id, cfg.starting_capital, &now_s, |f| {
@@ -233,7 +233,7 @@ pub(crate) fn execute_in_tx(
     }
     let charges = charge_manager::charge_fill(tx, &cfg, &order, price, cv, now)?;
     let tradeid = insert_trade(tx, &order, price, &charges, now, &now_s)?;
-    positions::apply_fill(tx, &cfg, &order, price, cv, &now_s)?;
+    positions::apply_fill(tx, &cfg, &order, price, (cv, needed), &now_s)?;
     let discrepancy = funds::reconcile(tx, &order.user_id, true, &now_s)?;
     if discrepancy != Decimal::ZERO {
         tracing::warn!(

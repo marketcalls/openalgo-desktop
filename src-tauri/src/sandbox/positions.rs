@@ -243,13 +243,17 @@ pub struct FillEffect {
     pub released: Decimal,
 }
 
-/// A new position opened by a fill, holding the order's margin.
-fn new_position(order: &OrderRow, signed: i64, price: Decimal, now: &str) -> PositionRow {
-    let user = &order.user_id;
-    let m_order = order.margin_blocked;
+/// A new position opened by a fill, holding `margin`.
+fn new_position(
+    order: &OrderRow,
+    signed: i64,
+    price: Decimal,
+    margin: Decimal,
+    now: &str,
+) -> PositionRow {
     PositionRow {
         id: 0,
-        user_id: user.clone(),
+        user_id: order.user_id.clone(),
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
         product: order.product,
@@ -260,7 +264,7 @@ fn new_position(order: &OrderRow, signed: i64, price: Decimal, now: &str) -> Pos
         pnl_percent: Decimal::ZERO,
         accumulated_realized_pnl: Decimal::ZERO,
         today_realized_pnl: Decimal::ZERO,
-        margin_blocked: m_order,
+        margin_blocked: margin,
         created_at: now.to_string(),
         updated_at: now.to_string(),
     }
@@ -268,74 +272,51 @@ fn new_position(order: &OrderRow, signed: i64, price: Decimal, now: &str) -> Pos
 
 /// Nets a fill into an existing position (reopen, full close, add, reduce
 /// or reverse; see `apply_fill`). Answers the realized P&L and the margin
-/// to release.
+/// the closed part gives up; `opened` is what the rest takes.
 fn net_fill(
     p: &mut PositionRow,
-    cfg: &SandboxConfig,
     order: &OrderRow,
     price: Decimal,
     cv: Decimal,
+    opened: Decimal,
 ) -> (Decimal, Decimal) {
     let signed = order.action.sign() * order.quantity;
-    let m_order = order.margin_blocked;
     let mut realized = Decimal::ZERO;
-    let mut release_amount = Decimal::ZERO;
     let old = p.quantity;
     let fin = old + signed;
+    let reduces = old != 0 && old.signum() != signed.signum();
+    let mut closed = Decimal::ZERO;
     if old == 0 {
-        // Reopen: realized history kept, everything else restarts.
-        p.quantity = signed;
-        p.average_price = price;
-        p.pnl = Decimal::ZERO;
-        p.pnl_percent = Decimal::ZERO;
-        p.margin_blocked = m_order;
-    } else if fin == 0 {
-        realized = realized_pnl(old, p.average_price, signed.abs(), price, cv);
-        release_amount = p.margin_blocked + m_order;
+        p.margin_blocked = Decimal::ZERO;
+    }
+    if reduces {
+        let closing = old.abs().min(signed.abs());
+        realized = realized_pnl(old, p.average_price, closing, price, cv);
         p.accumulated_realized_pnl += realized;
         p.today_realized_pnl += realized;
-        p.quantity = 0;
-        p.margin_blocked = Decimal::ZERO;
-        p.pnl = p.today_realized_pnl;
-        p.pnl_percent = Decimal::ZERO;
-    } else if (old > 0 && fin > old) || (old < 0 && fin < old) {
+        closed = if closing == old.abs() {
+            p.margin_blocked
+        } else {
+            (p.margin_blocked * Decimal::from(closing) / Decimal::from(old.abs()))
+                .round_dp_with_strategy(MARGIN_DP, RoundingStrategy::MidpointAwayFromZero)
+        };
+    } else if old != 0 {
         let total_qty = Decimal::from(old.abs() + signed.abs());
         let value =
             Decimal::from(old.abs()) * p.average_price + Decimal::from(signed.abs()) * price;
         p.average_price = (value / total_qty).round_dp(AVG_DP);
-        p.quantity = fin;
-        p.margin_blocked += m_order;
-    } else {
-        let reduced = old.abs().min(signed.abs());
-        realized = realized_pnl(old, p.average_price, reduced, price, cv);
-        p.accumulated_realized_pnl += realized;
-        p.today_realized_pnl += realized;
-        if signed.abs() > old.abs() {
-            // Reversal.
-            let excess = signed.abs() - old.abs();
-            let needed = funds::margin_required(
-                cfg,
-                &order.symbol,
-                &order.exchange,
-                order.product,
-                order.action,
-                funds::notional(excess, margin_price(order), cv),
-            );
-            let new_margin = m_order.min(needed).max(Decimal::ZERO);
-            release_amount = p.margin_blocked + (m_order - new_margin);
-            p.quantity = signed.signum() * excess;
-            p.average_price = price;
-            p.margin_blocked = new_margin;
-        } else {
-            let release_pos = (p.margin_blocked * Decimal::from(reduced)
-                / Decimal::from(old.abs()))
-            .round_dp_with_strategy(MARGIN_DP, RoundingStrategy::MidpointAwayFromZero);
-            release_amount = release_pos + m_order;
-            p.quantity = fin;
-            p.margin_blocked -= release_pos;
-        }
     }
-    (realized, release_amount)
+    if old == 0 || (reduces && signed.abs() > old.abs()) {
+        // Reopened or reversed: the average starts again at the fill price.
+        p.average_price = price;
+    }
+    p.quantity = fin;
+    p.margin_blocked += opened - closed;
+    if fin == 0 {
+        p.pnl = p.today_realized_pnl;
+        p.pnl_percent = Decimal::ZERO;
+    }
+    (realized, closed)
 }
 
 /// Releases a fill's margin and books its realized P&L (never releasing
@@ -373,26 +354,21 @@ fn settle_fill_funds(
 }
 
 /// Apply a filled order to its position and to the funds, in the caller's
-/// transaction (web `_update_position`). `order.margin_blocked` already
-/// includes anything the fill itself had to block
-/// ([`margin_needed_at_fill`]).
+/// transaction (web `_stage_position`). `opened` is what the part of the
+/// order that opens exposure needs ([`margin_needed_at_fill`]), and
+/// `order.margin_blocked` already includes anything the fill itself had to
+/// block for it.
 ///
-/// Margin follows the order into the position, so after every fill
-/// `used_margin` equals the margin the books hold:
-/// * open / reopen / add: the position takes the order's margin;
-/// * reduce: a proportional share of the position margin and all of the
-///   order's margin (if any) are released with the realized P&L;
-/// * full close: the position margin and the order margin are released;
-/// * reversal: the old margin is released; the new position keeps the
-///   order margin that covers the excess quantity (at the order's margin
-///   price) and the rest is released. The web scales that excess-only margin
-///   by the excess share again, so its reversed position holds too little.
+/// The closed part gives up its share of the position's margin, the opened
+/// part takes `opened`, and what the order reserved beyond that goes back to
+/// the available balance. So after every fill `used_margin` equals the margin
+/// the books hold, and a position holds what its own quantity needs.
 pub fn apply_fill(
     conn: &Connection,
     cfg: &SandboxConfig,
     order: &OrderRow,
     price: Decimal,
-    cv: Decimal,
+    (cv, opened): (Decimal, Decimal),
     now: &str,
 ) -> rusqlite::Result<FillEffect> {
     let user = &order.user_id;
@@ -406,16 +382,16 @@ pub fn apply_fill(
     )?;
 
     let mut realized = Decimal::ZERO;
-    let mut release_amount = Decimal::ZERO;
+    let mut closed = Decimal::ZERO;
 
     let position = match existing {
         None => {
-            let mut p = new_position(order, signed, price, now);
+            let mut p = new_position(order, signed, price, opened, now);
             p.id = insert(conn, &p)?;
             p
         }
         Some(mut p) => {
-            (realized, release_amount) = net_fill(&mut p, cfg, order, price, cv);
+            (realized, closed) = net_fill(&mut p, order, price, cv, opened);
             p.ltp = Some(price);
             if p.quantity != 0 {
                 p.pnl = unrealized_pnl(p.quantity, p.average_price, price, cv);
@@ -427,7 +403,8 @@ pub fn apply_fill(
         }
     };
 
-    let released = settle_fill_funds(conn, cfg, user, now, (release_amount, realized))?;
+    let unused = order.margin_blocked - opened;
+    let released = settle_fill_funds(conn, cfg, user, now, (closed + unused, realized))?;
 
     Ok(FillEffect {
         position,

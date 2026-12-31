@@ -23,6 +23,8 @@ use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub(crate) mod modify;
+
 /// A new order, as the API layer hands it over (web `sandbox_order_data`).
 /// Strings are taken as sent; validation and upper-casing happen here so the
 /// error messages match the web's.
@@ -369,91 +371,8 @@ pub(super) fn insert_order(conn: &Connection, o: &NewOrder) -> rusqlite::Result<
 }
 
 // ---------------------------------------------------------------------------
-// Modify / cancel
+// Cancel (a change is in `modify`)
 // ---------------------------------------------------------------------------
-
-pub(crate) async fn modify(
-    core: &Arc<Core>,
-    orderid: &str,
-    m: ModifyRequest,
-) -> SbResult<OrderMessage> {
-    let orderid = orderid.to_string();
-    blocking(core, move |c| {
-        c.db.with_tx(|tx| {
-            let Some(order) = get_by_orderid(tx, c.user(), &orderid)? else {
-                return Err(SandboxError::not_found(format!(
-                    "Order {orderid} not found"
-                )));
-            };
-            if !order.order_status.is_pending() {
-                return Err(SandboxError::bad_request(format!(
-                    "Cannot modify order in {} status",
-                    order.order_status.as_str()
-                )));
-            }
-            let mut quantity = order.quantity;
-            if let Some(q) = m.quantity {
-                if q <= 0 {
-                    return Err(SandboxError::bad_request("Quantity must be positive"));
-                }
-                if LOT_SIZE_EXCHANGES.contains(&order.exchange.as_str()) {
-                    if let Some(meta) = c.symbol(&order.symbol, &order.exchange) {
-                        let lot = if meta.lotsize > 0 { meta.lotsize } else { 1 };
-                        if q % lot != 0 {
-                            return Err(SandboxError::bad_request(format!(
-                                "Quantity must be in multiples of lot size {lot}"
-                            )));
-                        }
-                    }
-                }
-                quantity = q;
-            }
-            let mut price = order.price;
-            if let Some(p) = given(m.price) {
-                if !order.price_type.has_price() {
-                    return Err(SandboxError::bad_request(format!(
-                        "{} orders do not accept a price",
-                        order.price_type.as_str()
-                    )));
-                }
-                price = Some(p);
-            }
-            let mut trigger = order.trigger_price;
-            if let Some(t) = given(m.trigger_price) {
-                if !order.price_type.has_trigger() {
-                    return Err(SandboxError::bad_request(format!(
-                        "{} orders do not accept a trigger_price",
-                        order.price_type.as_str()
-                    )));
-                }
-                trigger = Some(t);
-            }
-            let n = tx.execute(
-                "UPDATE sandbox_orders SET quantity = ?1, pending_quantity = ?1, price = ?2,
-                   trigger_price = ?3, update_timestamp = ?4
-                 WHERE id = ?5 AND order_status IN ('open','trigger pending')",
-                params![
-                    quantity,
-                    price.map(dec_to_db),
-                    trigger.map(dec_to_db),
-                    c.now_ts(),
-                    order.id
-                ],
-            )?;
-            if n != 1 {
-                return Err(SandboxError::bad_request(format!(
-                    "Cannot modify order in {} status",
-                    order.order_status.as_str()
-                )));
-            }
-            Ok(OrderMessage::new(
-                order.orderid,
-                "Order modified successfully",
-            ))
-        })
-    })
-    .await
-}
 
 /// Cancel inside a transaction: conditional status change plus the margin
 /// release, together.

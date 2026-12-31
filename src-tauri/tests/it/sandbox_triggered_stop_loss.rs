@@ -9,7 +9,7 @@
 
 use crate::sandbox_support;
 
-use openalgo_desktop_lib::sandbox::{Quote, SandboxOptions, Tick};
+use openalgo_desktop_lib::sandbox::{ModifyRequest, Quote, SandboxOptions, Tick};
 use rust_decimal::Decimal;
 use sandbox_support::*;
 
@@ -74,6 +74,52 @@ async fn an_untouched_stop_does_not_fill_at_its_limit() {
     tick(&env, "96").await;
     assert_eq!(env.status(&stop).await, "trigger pending");
     assert_eq!(fill_price(&env, &stop).await, None);
+    env.shutdown().await;
+}
+
+fn terms(trigger_at: &str, price: &str) -> ModifyRequest {
+    ModifyRequest {
+        price: Some(d(price)),
+        trigger_price: Some(d(trigger_at)),
+        ..ModifyRequest::default()
+    }
+}
+
+/// Web test_a_triggered_stop_takes_a_new_price_and_fills_there: a client
+/// sends the trigger back as the books showed it, to two decimals.
+#[tokio::test]
+async fn a_triggered_stop_takes_a_new_price_and_fills_there() {
+    let env = Env::at(T);
+    let stop = resting_past_trigger(&env).await;
+    let m = ModifyRequest {
+        quantity: Some(20),
+        ..terms("100.0012", "98")
+    };
+    env.sb.modify_order(&stop, m).await.unwrap();
+    let row = env.sb.order_row(&stop).await.unwrap().unwrap();
+    assert_eq!((row.quantity, row.trigger_price), (20, Some(d("100"))));
+
+    tick(&env, "99").await;
+    assert_eq!(fill_price(&env, &stop).await, None);
+    tick(&env, "97").await;
+    assert_eq!(fill_price(&env, &stop).await, Some(d("98")));
+    env.shutdown().await;
+}
+
+/// Web test_a_triggered_stop_refuses_a_new_trigger
+#[tokio::test]
+async fn a_triggered_stop_refuses_a_new_trigger() {
+    let env = Env::at(T);
+    let stop = resting_past_trigger(&env).await;
+    let before = env.sb.order_row(&stop).await.unwrap();
+    let refused = env.sb.modify_order(&stop, terms("105", "106")).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.http_status, 400);
+    assert_eq!(
+        refused.message,
+        "This stop loss has already triggered and is now a limit order, so its trigger price cannot be changed. Change the price or quantity, or cancel it and place a new stop loss order."
+    );
+    assert_eq!(env.sb.order_row(&stop).await.unwrap(), before);
     env.shutdown().await;
 }
 
@@ -240,8 +286,7 @@ async fn a_stop_open_before_the_update_waits_for_its_trigger_once_more() {
 }
 
 /// Web test_a_trigger_moved_under_an_earlier_release_is_waited_for_after_the_upgrade
-/// and, for the record itself, the first half of
-/// test_going_back_moving_the_trigger_and_upgrading_again_does_not_fill_early.
+/// and test_going_back_moving_the_trigger_and_upgrading_again_does_not_fill_early
 #[tokio::test]
 async fn a_trigger_moved_by_an_earlier_version_is_waited_for() {
     let env = Env::on_disk(T, SandboxOptions::default());
@@ -252,6 +297,35 @@ async fn a_trigger_moved_by_an_earlier_version_is_waited_for() {
         "UPDATE sandbox_orders SET trigger_price = '110', price = '111'",
     );
     let env = env.restart(SandboxOptions::default()).await;
+    tick(&env, "105").await;
+    assert_eq!(fill_price(&env, &stop).await, None);
+
+    env.sb
+        .modify_order(&stop, terms("100", "101"))
+        .await
+        .unwrap();
+    tick(&env, "99").await;
+    assert_eq!(
+        fill_price(&env, &stop).await,
+        None,
+        "the touch from before does not count"
+    );
+    tick(&env, "102").await;
+    tick(&env, "99").await;
+    assert_eq!(fill_price(&env, &stop).await, Some(d("101")));
+    env.shutdown().await;
+}
+
+/// Web test_the_trigger_of_a_stop_that_never_fired_can_be_changed_after_the_upgrade
+#[tokio::test]
+async fn an_open_stop_that_never_fired_takes_a_new_trigger() {
+    let env = Env::at(T);
+    let stop = sl(&env, "95", ("100", "101")).await;
+    edit(&env, "UPDATE sandbox_orders SET order_status = 'open'");
+    env.sb
+        .modify_order(&stop, terms("110", "111"))
+        .await
+        .unwrap();
     tick(&env, "105").await;
     assert_eq!(fill_price(&env, &stop).await, None);
     tick(&env, "112").await;

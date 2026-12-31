@@ -74,25 +74,27 @@ fn read_context(conn: &Connection, user: &str, n: &Normalized) -> rusqlite::Resu
     })
 }
 
-/// A CNC sell's refusal when the position and the holdings cannot cover
-/// it (CNC is delivery: it needs existing shares).
-fn cnc_rejection(n: &Normalized, ctx: &Context) -> Option<String> {
-    let mut cnc_rejection: Option<String> = None;
-    if n.action == Action::Sell && n.product == Product::Cnc {
-        let total = ctx.position_qty + ctx.holdings_qty;
-        if total <= 0 {
-            cnc_rejection = Some(format!(
-                "Cannot sell {} in CNC. No positions or holdings available. CNC (delivery) requires existing shares. Use MIS for intraday short selling.",
-                n.symbol
-            ));
-        } else if n.quantity > total {
-            cnc_rejection = Some(format!(
-                "Cannot sell {} shares of {} in CNC. Only {} shares available (Position: {}, Holdings: {})",
-                n.quantity, n.symbol, total, ctx.position_qty, ctx.holdings_qty
-            ));
-        }
+/// Why a delivery sale of `quantity` shares cannot be made (CNC needs
+/// existing shares), or `None` when the day's position and the holdings
+/// cover it. The position counts with its sign: a delivery sale leaves it
+/// negative until settlement takes the shares out of the holdings.
+pub(super) fn undeliverable(
+    symbol: &str,
+    quantity: i64,
+    position: i64,
+    holdings: i64,
+) -> Option<String> {
+    let total = position + holdings;
+    if total <= 0 {
+        return Some(format!(
+            "Cannot sell {symbol} in CNC. No positions or holdings available. CNC (delivery) requires existing shares. Use MIS for intraday short selling."
+        ));
     }
-    cnc_rejection
+    (quantity > total).then(|| {
+        format!(
+            "Cannot sell {quantity} shares of {symbol} in CNC. Only {total} shares available (Position: {position}, Holdings: {holdings})"
+        )
+    })
 }
 
 /// How an order is priced for its margin, and the quote to fill it with
@@ -465,7 +467,10 @@ pub(crate) async fn place_locked(
     let now = core.now();
     mis_gate(&cfg, &n, now, ctx.position_qty)?;
 
-    let cnc_rejection = cnc_rejection(&n, &ctx);
+    let delivers = n.action == Action::Sell && n.product == Product::Cnc;
+    let cnc_rejection = delivers
+        .then(|| undeliverable(&n.symbol, n.quantity, ctx.position_qty, ctx.holdings_qty))
+        .flatten();
 
     let Pricing {
         margin_price,
