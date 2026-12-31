@@ -64,6 +64,7 @@ import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
+import { ExactTimeLine, useExactTime } from './MessageTime'
 import { OrderApproval } from './OrderApproval'
 import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
@@ -463,6 +464,7 @@ export const Message = memo(function Message({
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
+  const time = useExactTime(message.at)
   const split = useMemo(
     () => (message.role === 'assistant' ? splitAtOpenFence(message.content) : null),
     [message.role, message.content]
@@ -495,6 +497,7 @@ export const Message = memo(function Message({
       <div
         className={cn('group flex flex-col items-end gap-1', className)}
         data-message-id={message.id}
+        {...time.props}
       >
         {/* Above the bubble, because a file is context for the question rather
             than part of it. There is no image to show: the server records what
@@ -514,6 +517,7 @@ export const Message = memo(function Message({
         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words text-primary-foreground">
           {message.content}
         </div>
+        <ExactTimeLine text={time.shown} />
         <MessageActions
           text={message.content}
           onEdit={onEdit ? () => setEditing(true) : undefined}
@@ -527,7 +531,7 @@ export const Message = memo(function Message({
     !message.content && !message.reasoning && message.tools.length === 0 && message.viz.length === 0
 
   return (
-    <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+    <div className={cn('group space-y-3', className)} data-message-id={message.id} {...time.props}>
       {message.reasoning && <Reasoning text={message.reasoning} />}
       {message.tools.length > 0 && <ToolTimeline tools={message.tools} />}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
@@ -552,6 +556,7 @@ export const Message = memo(function Message({
       {!message.streaming && (
         <MessageActions text={message.content} onRetry={onRetry} disabled={busy} />
       )}
+      <ExactTimeLine text={time.shown} />
     </div>
   )
 })

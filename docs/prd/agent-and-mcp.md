@@ -43,6 +43,8 @@ change decide what is sent.
 - **FR-AI-65** What every answer used is kept, whether it is shown or not: this month's total and any of the last 53 weeks, by day, by who asked and by bot. A month and a week are counted in Indian time, and deleting a conversation takes nothing out of them. (`src-tauri/src/agent/usage/ledger.rs`)
 - **FR-AI-66** The trader can set what API models may cost in a month. At the limit a new question is refused before anything is sent, with the amounts and the way out; from 80% on there is one warning a month. A model of a ChatGPT plan is never held back, and an order waiting for approval can still be decided. There is no limit until one is set. (`src-tauri/src/agent/usage/spend_cap.rs`)
 - **FR-AI-60** Each conversation has its own address, `/agent/c/<number>`: a link, a reload and Back open it. (`src/pages/agent/AgentChat.tsx`)
+- **FR-AI-67** A question can carry images and text files. A text file goes to any model; an image only to one that reads images, and the refusal names the model. (`src/components/agent/Composer.tsx`)
+- **FR-AI-68** A conversation shows when it was written, in Indian time: a time line above its first message, on each new day and after a quiet quarter of an hour, and the exact time of each message on hover or after a long press. (`src/lib/agent/timeStamps.ts`)
 - **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
 
 ### Orders by the Agent

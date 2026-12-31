@@ -251,6 +251,31 @@ Feature: The Agent and the chart Assistant
       | on       | shown     |
       | off      | not shown |
 
+  # Source: src/components/agent/Composer.tsx
+  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a text file when the model cannot see"
+  # Test: src-tauri/src/agent/chat/tests.rs "bodies_are_bounded_and_images_need_a_model_that_sees"
+  @FR-AI-67
+  Scenario Outline: A file for a model that reads no images
+    Given the conversation's model reads no images
+    When the trader attaches <file>
+    Then it is <outcome>
+
+    Examples:
+      | file              | outcome                          |
+      | a CSV of trades   | attached and sent                |
+      | a chart image     | refused, with the model's name   |
+
+  # Source: src/lib/agent/timeStamps.ts
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "has a time line above its first message and after a quiet spell"
+  # Test: src/components/trading/AgentPanel.test.tsx "has one time line above a question and the answer that follows it"
+  # Test: src/components/agent/Message.time.test.tsx "shows on hover and on a long press"
+  @FR-AI-68
+  Scenario: When a conversation was written
+    Given a question asked at 3:19 PM and another at 3:39 PM on the same day
+    When the trader opens the conversation
+    Then a time line stands above each of the two
+    And pointing at a message shows its time to the second
+
   # Source: src-tauri/src/agent/usage/ledger.rs
   # Test: src-tauri/src/agent/usage/tests.rs "the_month_is_the_ist_calendar_month"
   # Test: src-tauri/src/agent/usage/tests.rs "deleting_a_chat_leaves_what_it_spent_in_the_month"

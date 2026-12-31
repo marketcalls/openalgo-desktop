@@ -1,6 +1,6 @@
 /**
- * What an answer used shows in a chat only while the trader has switched it on
- * (web #2656). It is off until then.
+ * What the thread shows around its messages: what an answer used, only while the
+ * trader has switched it on (web #2656), and when it was written.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -40,6 +40,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
         content: 'Nifty?',
         tools: [],
         notices: [],
+        created_at: '2025-12-13T09:49:42+00:00',
       },
       {
         id: 2,
@@ -48,6 +49,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
         content: 'Range bound.',
         tools: [],
         notices: [usage],
+        created_at: '2025-12-13T10:09:42+00:00',
       },
     ],
     openRequests: [],
@@ -86,5 +88,16 @@ describe('token usage in a chat', () => {
     expect(await screen.findByText('1,024 in')).toBeInTheDocument()
     // In the header, and above the message box on a narrow window.
     expect(screen.getAllByText('1,204 tokens')).toHaveLength(2)
+  })
+})
+
+describe('when a chat was written', () => {
+  it('has a time line above its first message and after a quiet spell', async () => {
+    await openChat()
+
+    expect(screen.getAllByTestId('time-stamp').map((line) => line.textContent)).toEqual([
+      '13 Dec 2025 3:19 PM',
+      '13 Dec 2025 3:39 PM',
+    ])
   })
 })

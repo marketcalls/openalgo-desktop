@@ -43,7 +43,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import {
   agentErrorMessage,
   agentQueryKeys,
@@ -54,12 +54,14 @@ import {
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
@@ -192,6 +194,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     onChartCommand,
   })
 
+  const stamped = useStampedIds(messages)
   usePinNewestQuestion(threadRef, messages)
 
   const [openError, setOpenError] = useState<string | null>(null)
@@ -311,13 +314,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
             ) : (
               <div className="space-y-5 px-3 py-3">
                 {messages.map((message) => (
-                  <Message
-                    key={message.id}
-                    message={message}
-                    busy={running}
-                    showUsage={showUsage}
-                    onConfirm={handleConfirm}
-                  />
+                  <Fragment key={message.id}>
+                    {message.at !== null && stamped.has(message.id) && (
+                      <TimeStampLine at={message.at} />
+                    )}
+                    <Message
+                      message={message}
+                      busy={running}
+                      showUsage={showUsage}
+                      onConfirm={handleConfirm}
+                    />
+                  </Fragment>
                 ))}
                 {/* Lets the newest question reach the top even when the answer
                     under it is a line long. */}

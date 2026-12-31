@@ -52,6 +52,7 @@ import type {
   UsageBilling,
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
+import { writtenAt } from './timeStamps'
 import {
   type AgentMessage,
   type AgentNotice,
@@ -273,6 +274,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,
+    at: writtenAt(row.created_at),
   })
 }
 

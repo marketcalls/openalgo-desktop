@@ -72,12 +72,14 @@ import {
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
@@ -297,6 +299,7 @@ export default function AgentChat() {
 
   const threadRef = useRef<HTMLDivElement>(null)
 
+  const stamped = useStampedIds(messages)
   const showUsage = settings.data?.data.show_usage ?? false
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
@@ -593,6 +596,9 @@ export default function AgentChat() {
               ))}
               {messages.map((message, index) => (
                 <Fragment key={message.id}>
+                  {message.at !== null && stamped.has(message.id) && (
+                    <TimeStampLine at={message.at} />
+                  )}
                   <Message
                     message={message}
                     onConfirm={handleConfirm}

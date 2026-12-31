@@ -240,6 +240,17 @@ describe('AgentPanel token usage', () => {
   })
 })
 
+describe('AgentPanel message times', () => {
+  it('has one time line above a question and the answer that follows it', async () => {
+    replies = [{ type: 'token', delta: 'Support holds.' }]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+
+    expect(screen.getByTestId('time-stamp')).toHaveTextContent(/^Today /)
+  })
+})
+
 describe('AgentPanel chart commands', () => {
   it('hands a draw command straight to the terminal', async () => {
     const commands = [
