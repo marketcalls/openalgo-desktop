@@ -56,6 +56,19 @@ position in the Sensex future and leave the Sensex 50 one open.**
   the whole chart. Such bars are left out now, and a trade right after the
   close counts in the last bar of the day.
 
+### Freeze limits
+
+- **NSE's freeze limits are those of January 2027.** NSE takes no single order
+  above its limit. 20 stocks change; the indices stay as they are.
+  - Lower: APARINDS 1,500, APOLLOHOSP 2,250, BIOCON 50,000, FORCEMOT 900,
+    GLENMARK 7,500, INDUSINDBK 21,000, KPITTECH 39,000, LAURUSLABS 8,500,
+    LENSKART 29,000, NAUKRI 16,500, SRF 8,000, SUNPHARMA 10,500, SYRMA 13,000
+    and WOCKPHARMA 9,000.
+  - Higher: CGPOWER 34,000, COALINDIA 67,500, GMRAIRPORT 279,000, IOC 195,000,
+    JSWENERGY 53,750 and KEI 7,000.
+- **If you entered a limit yourself for one of these on the Freeze Quantities
+  page, check it.** Your entry still comes first.
+
 ## 1.0.16
 
 **If you trade commodities or currency at Fyers, read this before you
