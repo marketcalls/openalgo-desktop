@@ -10,7 +10,8 @@
 //! upper-cased as the single-order nodes do (N-basketOrder-04).
 
 use super::orders::{
-    finish, invalid_price_reason, VALID_ACTIONS, VALID_PRICE_TYPES, VALID_PRODUCT_TYPES,
+    finish, invalid_price_reason, whole_quantity, VALID_ACTIONS, VALID_PRICE_TYPES,
+    VALID_PRODUCT_TYPES,
 };
 use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome};
 use crate::flow::contract::pyfmt;
@@ -153,7 +154,8 @@ impl Resolver<'_> {
             .to_uppercase();
         let action = self.required_text(&get("action"), "action")?.to_uppercase();
         let quantity_value = self.resolve(&get("quantity"), "quantity")?;
-        let quantity = self.number(&quantity_value, "quantity")?.trunc() as i64;
+        let asked = self.number(&quantity_value, "quantity")?;
+        let quantity = whole_quantity(self.ctx, asked, "quantity", &exchange)?;
         if quantity <= 0 {
             return Err(format!("quantity must be positive, got {}", quantity));
         }

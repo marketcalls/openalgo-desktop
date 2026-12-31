@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the fake answers an endpoint it has no script for.
 pub const UNSCRIPTED: &str = "No reply was scripted for this call";
@@ -35,6 +36,7 @@ pub struct FakeFlowClient {
     replies: Mutex<HashMap<String, VecDeque<Value>>>,
     alerts: Mutex<Vec<SentAlert>>,
     alert_reply: Mutex<Option<Value>>,
+    sandbox: AtomicBool,
 }
 
 impl FakeFlowClient {
@@ -63,6 +65,11 @@ impl FakeFlowClient {
     /// Answer every alert with `reply` instead of success.
     pub fn alert_reply(&self, reply: Value) {
         *self.alert_reply.lock() = Some(reply);
+    }
+
+    /// Answer as in analyzer mode.
+    pub fn set_sandbox(&self) {
+        self.sandbox.store(true, Ordering::Relaxed);
     }
 
     /// Every `/api/v1` call made, in order.
@@ -108,6 +115,10 @@ impl FlowClient for FakeFlowClient {
             Some(queue) => queue.front().cloned().unwrap_or(Value::Null),
             None => json!({"status": "error", "error": UNSCRIPTED, "code": 500}),
         }
+    }
+
+    fn in_sandbox(&self) -> bool {
+        self.sandbox.load(Ordering::Relaxed)
     }
 
     async fn telegram(&self, message: &str) -> Value {

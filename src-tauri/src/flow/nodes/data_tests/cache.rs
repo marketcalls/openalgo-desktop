@@ -40,6 +40,10 @@ impl Gated {
 
 #[async_trait]
 impl FlowClient for Gated {
+    fn in_sandbox(&self) -> bool {
+        false
+    }
+
     async fn api(&self, _: ApiCall) -> Value {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.entered.notify_one();
