@@ -3,7 +3,7 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## 1.0.17
+## 2.0.0
 
 **If you trade BSE futures or options at Shoonya or Zebu, read this before you
 update.** Until now OpenAlgo sent an order for a Sensex future, such as
