@@ -22,8 +22,8 @@
 //!   stored (web `_decrypt_or_plain`, for values saved before encryption).
 //! - Each value is split on `:::` (OpenAlgo's multi-part key convention) and
 //!   every part of at least 8 characters is a pattern; a value that is a
-//!   JSON object (the ChatGPT plan's sign-in record) gives each of its
-//!   string members too.
+//!   JSON object (the ChatGPT plan's sign-in record) gives each string in
+//!   it too, those of the objects inside it included, its `email` not.
 //! - Values travel as [`Secret`]; nothing here logs, formats or returns
 //!   one, and [`Held`]'s `Debug` prints kinds and counts only.
 //!
@@ -140,12 +140,24 @@ impl Held {
         }
     }
 
-    /// A value, and when it is a JSON object, each string member of it.
+    /// A value, and when it is a JSON object, the strings in it.
     fn add_with_members(&mut self, kind: Kind, value: &str) {
         self.add(kind, value);
         if let Ok(serde_json::Value::Object(members)) = serde_json::from_str(value) {
-            for member in members.values().filter_map(serde_json::Value::as_str) {
-                self.add(kind, member);
+            self.add_strings(kind, &members);
+        }
+    }
+
+    /// The strings of an object and of the objects inside it (the ChatGPT
+    /// sign-in keeps its tokens in one). A list holds names, not secrets
+    /// (that sign-in's scopes), and an email address is what a trader signs
+    /// an indicator with: neither is a pattern.
+    fn add_strings(&mut self, kind: Kind, members: &serde_json::Map<String, serde_json::Value>) {
+        for (name, member) in members {
+            match member {
+                serde_json::Value::String(text) if name != "email" => self.add(kind, text),
+                serde_json::Value::Object(inner) => self.add_strings(kind, inner),
+                _ => {}
             }
         }
     }

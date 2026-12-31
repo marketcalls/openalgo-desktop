@@ -1,246 +1,372 @@
-//! The plan's credential: the auth record the device flow produces (the
-//! web's LiteLLM `Authenticator._build_auth_record`), kept in the vault
-//! under `oauth:chatgpt` as canonical JSON, and nowhere else (no token
-//! file: decision 10 of the 1.0.4 plan).
+//! The plan's sign-in as it is kept: one `ag_secret` row,
+//! `oauth:chatgpt_plan` (the web's `SECRET_NAME`), sealed with the app's
+//! data key and bound to that name. No token is written anywhere else.
 //!
-//! The record is `{access_token, refresh_token, id_token, expires_at,
-//! account_id}`. `expires_at` is the access token's own `exp` claim and
-//! `account_id` the `chatgpt_account_id` of the id token (else of the access
-//! token), both read by a local decode, never a network call. The JSON is
-//! written with sorted keys and no spaces (the web's `_canonical`), so an
-//! unchanged credential compares equal and the vault skips the rewrite.
+//! The row holds the client id OpenAI issued to this install, the verified
+//! account and, while signed in, the tokens. A sign-out drops the tokens and
+//! keeps the rest, so the next sign-in reuses the registration and has to be
+//! the same account.
 
+use super::oauth::{FIRST_CLIENT_ID, MAX_TEXT, PLAN_SCOPE};
+use super::words::{self, Refused};
 use crate::agent::models::secrets;
+use crate::agent::settings::store as settings;
+use crate::error::Result;
 use crate::security::{Secret, SecurityManager};
-use base64::Engine;
+use crate::state::AppState;
 use rusqlite::Connection;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
-/// The vault row (the web's `SECRET_NAME`).
-pub const SECRET_NAME: &str = "oauth:chatgpt";
+pub const SECRET_NAME: &str = "oauth:chatgpt_plan";
+/// The row of the sign-in the app used up to 1.0.17, made with another
+/// program's client id. It cannot be carried over.
+const OLD_SECRET_NAME: &str = "oauth:chatgpt";
+/// This install's `ext_agent_host_id`, made once.
+const HOST_ID: &str = "chatgpt_host_id";
+/// `true` from the update that removed the old sign-in to the next one.
+const RECONNECT_REQUIRED: &str = "chatgpt_reconnect_required";
 
-/// The claim the account id lives under (LiteLLM's `OPENAI_AUTH_CLAIM_KEY`).
-const AUTH_CLAIM: &str = "https://api.openai.com/auth";
-
-/// The plan's sign-in, as stored.
-#[derive(Default)]
-pub struct AuthRecord {
-    pub access_token: Option<Secret>,
-    pub refresh_token: Option<Secret>,
-    pub id_token: Option<Secret>,
+/// The tokens of a sign-in.
+#[derive(Clone)]
+pub struct Tokens {
+    pub access: Secret,
+    /// Empty when OpenAI sent none, which it may for a sign-in without plan
+    /// usage.
+    pub refresh: Secret,
+    pub id: Secret,
+    pub scopes: Vec<String>,
     /// Unix seconds the access token stops being accepted.
-    pub expires_at: Option<f64>,
-    pub account_id: Option<String>,
+    pub expires_at: f64,
+    /// Unix seconds before which OpenAI refuses a renewal.
+    pub earliest_refresh_at: Option<f64>,
 }
 
-impl std::fmt::Debug for AuthRecord {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthRecord")
-            .field(
-                "access_token",
-                &self.access_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field(
-                "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("expires_at", &self.expires_at)
-            .finish_non_exhaustive()
-    }
-}
-
-/// A token's claims, decoded without verifying it (LiteLLM's
-/// `_decode_jwt_claims`): empty for anything that is not a JWT.
-pub fn claims(token: &str) -> Map<String, Value> {
-    let Some(payload) = token.split('.').nth(1) else {
-        return Map::new();
-    };
-    let Ok(bytes) =
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('='))
-    else {
-        return Map::new();
-    };
-    match serde_json::from_slice::<Value>(&bytes) {
-        Ok(Value::Object(m)) => m,
-        _ => Map::new(),
-    }
-}
-
-/// The `exp` claim (LiteLLM's `_get_expires_at`: a number, truncated).
-pub fn expiry_claim(token: &str) -> Option<f64> {
-    claims(token)
-        .get("exp")
-        .and_then(Value::as_f64)
-        .map(f64::trunc)
-}
-
-/// The account id inside a token (LiteLLM's `_extract_account_id`).
-pub fn account_claim(token: &str) -> Option<String> {
-    claims(token)
-        .get(AUTH_CLAIM)
-        .and_then(|a| a.get("chatgpt_account_id"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn present(s: &Option<Secret>) -> Option<&str> {
-    s.as_ref().map(|s| s.expose()).filter(|s| !s.is_empty())
-}
-
-impl AuthRecord {
-    /// The record for freshly exchanged tokens (the web's
-    /// `_build_auth_record`).
-    pub fn from_tokens(access: Secret, refresh: Option<Secret>, id: Secret) -> AuthRecord {
-        let expires_at = expiry_claim(access.expose());
-        let account_id = account_claim(id.expose()).or_else(|| account_claim(access.expose()));
-        AuthRecord {
-            access_token: Some(access),
-            refresh_token: refresh.filter(|r| !r.is_empty()),
-            id_token: Some(id),
-            expires_at,
-            account_id,
-        }
+impl Tokens {
+    pub fn plan_allowed(&self) -> bool {
+        self.scopes.iter().any(|s| s == PLAN_SCOPE)
     }
 
-    pub fn access(&self) -> Option<&str> {
-        present(&self.access_token)
-    }
-
-    pub fn refresh(&self) -> Option<&str> {
-        present(&self.refresh_token)
-    }
-
-    /// When the access token expires: the stored time, else its own claim;
-    /// `None` when neither says.
-    pub fn expiry(&self) -> Option<f64> {
-        self.expires_at
-            .or_else(|| self.access().and_then(expiry_claim))
-    }
-
-    /// Whether the access token is unusable `skew` seconds from `now`. An
-    /// expiry that cannot be established counts as expired. The web's own
-    /// check uses no skew (`_access_token_expired`); a renewal uses
-    /// [`super::refresh::SKEW_SECONDS`] (D-025).
-    pub fn access_expired(&self, now: f64, skew: f64) -> bool {
-        match self.expiry() {
-            Some(at) => now >= at - skew,
-            None => true,
-        }
-    }
-
-    /// Whether the record can still authenticate a call (the web's
-    /// `_has_credential`): a refresh token alone is enough, else an access
-    /// token that has not expired.
-    pub fn has_credential(&self, now: f64) -> bool {
-        self.refresh().is_some() || (self.access().is_some() && !self.access_expired(now, 0.0))
-    }
-
-    /// The identifier shown for the credential: over the refresh token (it
-    /// survives a renewal), else the access token. Never the vault row's
-    /// own fingerprint, which is over the whole JSON.
-    pub fn fingerprint(&self) -> String {
-        match self.refresh().or(self.access()) {
-            Some(t) => secrets::fingerprint(t),
-            None => "...????".into(),
-        }
-    }
-
-    /// The canonical JSON (sorted keys, compact), as the vault stores it.
-    pub fn canonical(&self) -> Secret {
-        let text = |s: &Option<Secret>| -> Value {
-            s.as_ref()
-                .map(|s| Value::String(s.expose().to_string()))
-                .unwrap_or(Value::Null)
-        };
-        let expires = match self.expires_at {
-            Some(f) if f.fract() == 0.0 && f.abs() < 9.0e15 => Value::from(f as i64),
-            Some(f) => serde_json::Number::from_f64(f)
-                .map(Value::Number)
-                .unwrap_or(Value::Null),
-            None => Value::Null,
-        };
-        // Sorted by key, as Python's `sort_keys=True` writes them.
-        let mut m = Map::new();
-        m.insert("access_token".into(), text(&self.access_token));
-        m.insert(
-            "account_id".into(),
-            self.account_id
-                .clone()
-                .map(Value::String)
-                .unwrap_or(Value::Null),
-        );
-        m.insert("expires_at".into(), expires);
-        m.insert("id_token".into(), text(&self.id_token));
-        m.insert("refresh_token".into(), text(&self.refresh_token));
-        Secret::new(Value::Object(m).to_string())
-    }
-
-    /// A stored record, read leniently: a field of the wrong type is absent.
-    pub fn parse(json: &str) -> Option<AuthRecord> {
-        let Ok(Value::Object(m)) = serde_json::from_str::<Value>(json) else {
+    /// The token part of a token endpoint's answer. A renewal may leave out
+    /// what has not changed (`previous`); a first exchange may leave out the
+    /// scopes when the callback named them (`callback_scopes`).
+    pub fn from_reply(
+        body: &Map<String, Value>,
+        previous: Option<&Tokens>,
+        callback_scopes: Option<&str>,
+        now: f64,
+    ) -> Option<Tokens> {
+        let text = |name: &str| present(body.get(name)?.as_str()?);
+        let absent_or_text =
+            |name: &str| body.get(name).is_none_or(|v| v.is_null() || v.is_string());
+        if !text("token_type")?.eq_ignore_ascii_case("bearer")
+            || !absent_or_text("scope")
+            || !absent_or_text("id_token")
+        {
             return None;
+        }
+        let lifetime = body.get("expires_in")?.as_f64()?;
+        if !(lifetime > 0.0 && lifetime <= 86_400.0) {
+            return None;
+        }
+        let scopes = split_scopes(body.get("scope").and_then(Value::as_str))
+            .or_else(|| split_scopes(callback_scopes))
+            .or_else(|| previous.map(|p| p.scopes.clone()))?;
+        let id = text("id_token")
+            .map(Secret::new)
+            .or_else(|| previous.map(|p| p.id.clone()))?;
+        let tokens = Tokens {
+            access: Secret::new(text("access_token")?),
+            refresh: Secret::new(text("refresh_token").unwrap_or_default()),
+            id,
+            scopes,
+            expires_at: now + lifetime,
+            earliest_refresh_at: body.get("earliest_refresh_at").and_then(Value::as_f64),
         };
-        let text = |k: &str| {
-            m.get(k)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(Secret::new)
+        tokens.complete().then_some(tokens)
+    }
+
+    /// A plan's sign-in is of no use without the token that renews it.
+    fn complete(&self) -> bool {
+        !self.plan_allowed() || !self.refresh.is_empty()
+    }
+
+    fn to_json(&self) -> Value {
+        let mut m = json!({
+            "access": self.access.expose(),
+            "expires_at": self.expires_at,
+            "id": self.id.expose(),
+            "refresh": self.refresh.expose(),
+            "scopes": self.scopes,
+        });
+        if let Some(at) = self.earliest_refresh_at {
+            m["earliest_refresh_at"] = json!(at);
+        }
+        m
+    }
+
+    fn from_json(v: &Value) -> Option<Tokens> {
+        let text = |name: &str| present(v.get(name)?.as_str()?).map(Secret::new);
+        let tokens = Tokens {
+            access: text("access")?,
+            refresh: Secret::new(v.get("refresh")?.as_str()?),
+            id: text("id")?,
+            scopes: scope_list(v.get("scopes")?)?,
+            expires_at: v.get("expires_at")?.as_f64()?,
+            earliest_refresh_at: v.get("earliest_refresh_at").and_then(Value::as_f64),
         };
-        Some(AuthRecord {
-            access_token: text("access_token"),
-            refresh_token: text("refresh_token"),
-            id_token: text("id_token"),
-            expires_at: m.get("expires_at").and_then(Value::as_f64),
-            account_id: m
-                .get("account_id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
+        tokens.complete().then_some(tokens)
+    }
+}
+
+fn present(s: &str) -> Option<String> {
+    (!s.is_empty() && s.len() <= MAX_TEXT).then(|| s.to_string())
+}
+
+/// Scopes as OpenAI writes them, one space-separated text.
+pub fn split_scopes(text: Option<&str>) -> Option<Vec<String>> {
+    let scopes: Vec<String> = text?.split_whitespace().map(str::to_string).collect();
+    (!scopes.is_empty()).then_some(scopes)
+}
+
+/// Scopes as a list of texts.
+pub fn scope_list(v: &Value) -> Option<Vec<String>> {
+    v.as_array()?
+        .iter()
+        .map(|s| s.as_str().filter(|s| !s.is_empty() && s.len() <= 256))
+        .map(|s| s.map(str::to_string))
+        .collect()
+}
+
+/// A client id OpenAI issued: never the one a first sign-in starts with.
+pub fn issued_client_id(id: &str) -> bool {
+    id != FIRST_CLIENT_ID
+        && (1..=256).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.~:-".contains(&b))
+}
+
+/// The saved sign-in. No `Debug`: it holds the account and the tokens.
+#[derive(Clone)]
+pub struct Record {
+    pub client_id: String,
+    /// The verified ID token's `sub`.
+    pub subject: String,
+    pub email: Option<String>,
+    pub host_id: String,
+    /// Brought from another computer with the sign-in tool.
+    pub transferred: bool,
+    /// None after a sign-out, or once OpenAI ended the sign-in.
+    pub tokens: Option<Tokens>,
+}
+
+impl Record {
+    /// Which registration and account this is.
+    pub fn owner(&self) -> (String, String) {
+        (self.client_id.clone(), self.subject.clone())
+    }
+
+    fn to_json(&self) -> Secret {
+        let mut m = json!({
+            "client_id": self.client_id,
+            "host_id": self.host_id,
+            "subject": self.subject,
+        });
+        if let Some(email) = &self.email {
+            m["email"] = json!(email);
+        }
+        if self.transferred {
+            m["transferred"] = json!(true);
+        }
+        if let Some(tokens) = &self.tokens {
+            m["tokens"] = tokens.to_json();
+        }
+        Secret::new(m.to_string())
+    }
+
+    fn parse(text: &Secret) -> Option<Record> {
+        let v: Value = serde_json::from_str(text.expose()).ok()?;
+        let field = |name: &str| present(v.get(name)?.as_str()?);
+        let tokens = match v.get("tokens") {
+            None | Some(Value::Null) => None,
+            Some(t) => Some(Tokens::from_json(t)?),
+        };
+        Some(Record {
+            client_id: field("client_id").filter(|id| issued_client_id(id))?,
+            subject: field("subject")?,
+            email: field("email"),
+            host_id: field("host_id")?,
+            transferred: v.get("transferred").and_then(Value::as_bool) == Some(true),
+            tokens,
         })
     }
 }
 
-/// The stored sign-in, or `None` (none stored, the keys are locked, or the
-/// row does not hold a record). Errors are logged by kind, never quoted.
-pub fn load(conn: &Connection, security: &SecurityManager) -> Option<AuthRecord> {
-    let stored = secrets::get(conn, security, SECRET_NAME)?;
-    let record = AuthRecord::parse(stored.expose());
-    if record.is_none() {
-        tracing::error!("The stored ChatGPT subscription sign-in is not a record");
-    }
-    record
+/// What the row holds.
+#[derive(Clone)]
+pub enum Stored {
+    Nothing,
+    /// A row that does not open or is not a sign-in.
+    Unreadable,
+    Saved(Box<Record>),
 }
 
-/// Store the sign-in and read it back: a write that did not land is a
-/// failure, never a reported success (the web's `_write_record` check).
-pub fn store(
-    conn: &Connection,
-    security: &SecurityManager,
-    record: &AuthRecord,
-) -> Result<(), &'static str> {
-    let text = record.canonical();
-    secrets::set(conn, security, SECRET_NAME, text.expose())?;
-    match secrets::get(conn, security, SECRET_NAME) {
-        Some(back) if back.expose() == text.expose() => Ok(()),
-        _ => {
-            tracing::error!(
-                "The ChatGPT subscription sign-in did not read back after it was stored"
-            );
-            Err("Could not store the secret")
+impl Stored {
+    pub fn record(self) -> Option<Record> {
+        match self {
+            Stored::Saved(r) => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// The tokens a plan request may use, or why there are none.
+    pub fn plan_tokens(&self) -> std::result::Result<(&Record, &Tokens), Refused> {
+        let record: &Record = match self {
+            Stored::Nothing => return Err(words::SIGN_IN),
+            Stored::Unreadable => return Err(words::UNREADABLE),
+            Stored::Saved(r) => r,
+        };
+        match &record.tokens {
+            None => Err(words::SIGN_IN),
+            Some(t) if !t.plan_allowed() => Err(words::CONSENT),
+            Some(t) => Ok((record, t)),
         }
     }
 }
 
-/// Whether a sign-in row exists (the status's `stored_in_database`); no
-/// decryption.
-pub fn is_stored(conn: &Connection) -> bool {
-    secrets::describe(conn, &[SECRET_NAME.to_string()])
-        .map(|m| m.get(SECRET_NAME).is_some_and(|s| s.has_value))
-        .unwrap_or(false)
+/// The saved sign-in. An error is a database that did not answer, which is
+/// not the same as "nothing saved".
+pub fn load(conn: &Connection, security: &SecurityManager) -> Result<Stored> {
+    let name = [SECRET_NAME.to_string()];
+    let exists = secrets::describe(conn, &name)?
+        .get(SECRET_NAME)
+        .is_some_and(|s| s.has_value);
+    if !exists {
+        return Ok(Stored::Nothing);
+    }
+    let read = secrets::get(conn, security, SECRET_NAME).and_then(|text| Record::parse(&text));
+    Ok(match read {
+        Some(record) => Stored::Saved(Box::new(record)),
+        None => {
+            tracing::error!("The saved ChatGPT sign-in could not be read");
+            Stored::Unreadable
+        }
+    })
 }
 
-/// Remove the sign-in; true when a row went.
-pub fn delete(conn: &Connection) -> crate::error::Result<bool> {
-    secrets::delete(conn, SECRET_NAME)
+pub fn save(app: &AppState, record: &Record) -> bool {
+    let saved = app.sqlite.conn().is_ok_and(|conn| {
+        secrets::set(&conn, &app.security, SECRET_NAME, record.to_json().expose()).is_ok()
+    });
+    if !saved {
+        tracing::error!("The ChatGPT sign-in could not be saved");
+    }
+    saved
+}
+
+/// Remove the row; true when none is left.
+pub fn delete(app: &AppState) -> bool {
+    let gone = app
+        .sqlite
+        .conn()
+        .and_then(|conn| secrets::delete(&conn, SECRET_NAME));
+    if gone.is_err() {
+        tracing::error!("The saved ChatGPT sign-in could not be removed");
+    }
+    gone.is_ok()
+}
+
+fn is_host_id(text: &str) -> bool {
+    text.strip_prefix("urn:uuid:")
+        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id))
+}
+
+/// This install's host id, made on first use and then kept.
+pub fn host_id(conn: &Connection) -> Result<String> {
+    if let Some(id) = settings::read_all(conn)?.remove(HOST_ID) {
+        if is_host_id(&id) {
+            return Ok(id);
+        }
+    }
+    let id = format!("urn:uuid:{}", uuid::Uuid::new_v4());
+    settings::write_all(conn, &[(HOST_ID, id.clone())])?;
+    Ok(id)
+}
+
+/// Whether the update removed an old sign-in and no new one was made since.
+pub fn reconnect_required(conn: &Connection) -> Result<bool> {
+    let flag = settings::read_all(conn)?.remove(RECONNECT_REQUIRED);
+    Ok(flag.as_deref() == Some("true"))
+}
+
+/// A new sign-in was made: the notice about the old one has done its work.
+pub fn reconnected(conn: &Connection) -> Result<()> {
+    if reconnect_required(conn)? {
+        settings::write_all(conn, &[(RECONNECT_REQUIRED, "false".to_string())])?;
+    }
+    Ok(())
+}
+
+/// Migration `122_chatgpt_plan_sign_in`: the sign-in made with another
+/// program's client id goes, and a trader who had one is asked to sign in
+/// once more. Their `chatgpt/` models stay. (It runs inside the migration's
+/// own transaction, which `settings::write_all` cannot.)
+pub fn migrate(conn: &Connection) -> Result<()> {
+    if secrets::delete(conn, OLD_SECRET_NAME)? {
+        conn.execute(
+            "INSERT INTO ag_setting (key, value) VALUES (?1, 'true')
+             ON CONFLICT(key) DO UPDATE SET value = 'true'",
+            [RECONNECT_REQUIRED],
+        )?;
+    }
+    Ok(())
+}
+
+/// The fields an answer about the sign-in shows. Never a token.
+pub fn describe(stored: &Stored, now: f64) -> Map<String, Value> {
+    let record = match stored {
+        Stored::Saved(r) => Some(&**r),
+        _ => None,
+    };
+    let tokens = record.and_then(|r| r.tokens.as_ref());
+    let ready = stored.plan_tokens();
+    let expires_at = tokens.map(|t| t.expires_at);
+    let fields = json!({
+        "provider": super::models::PROVIDER,
+        "authorised": ready.is_ok(),
+        "signed_in": tokens.is_some(),
+        "account_saved": record.is_some(),
+        "plan_usage_allowed": tokens.is_some_and(Tokens::plan_allowed),
+        "email": record.and_then(|r| r.email.as_deref()),
+        "fingerprint": record.map(|r| secrets::fingerprint(&r.client_id)),
+        "transferred": record.is_some_and(|r| r.transferred),
+        "access_token_expires_at": expires_at,
+        "access_token_expired": expires_at.is_some_and(|at| at <= now),
+        "message": ready.err().map_or("", |r| r.message),
+    });
+    match fields {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    }
+}
+
+/// What the saved sign-in means for the next one.
+pub struct Returning {
+    pub owner: Option<(String, String)>,
+    pub email: Option<String>,
+    pub ask_consent: bool,
+}
+
+impl Returning {
+    pub fn of(stored: Stored) -> Returning {
+        let record = stored.record();
+        Returning {
+            owner: record.as_ref().map(Record::owner),
+            ask_consent: record
+                .as_ref()
+                .and_then(|r| r.tokens.as_ref())
+                .is_some_and(|t| !t.plan_allowed()),
+            email: record.and_then(|r| r.email),
+        }
+    }
 }

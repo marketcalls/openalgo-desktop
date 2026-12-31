@@ -108,7 +108,7 @@ pub(crate) fn refused(r: Refusal) -> Response {
 }
 
 /// The web's 429 for these routes: JSON, never the app-wide redirect.
-fn rate_limited(retry_after: u64) -> Response {
+pub(crate) fn rate_limited(retry_after: u64) -> Response {
     let mut r = json_response(
         StatusCode::TOO_MANY_REQUESTS,
         json!({

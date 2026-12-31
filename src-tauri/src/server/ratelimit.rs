@@ -8,7 +8,7 @@
 //! | ApiKeyFail   | 10 per minute   | failed API-key checks; over it the key is not even tried |
 //! | StrategyWebhook | 100 per minute | `/strategy/webhook/<token>` per caller address |
 //! | FlowWebhook  | 100 per minute  | `/flow/webhook/<token>[/<symbol>]` per caller address, and per token |
-//! | WebhookFail  | 10 per minute   | failed strategy, Chartink and Flow webhook authentications per caller |
+//! | WebhookFail  | 10 per minute   | failed strategy, Chartink and Flow webhook authentications, and wrong ChatGPT import codes, per caller |
 //!
 //! Sign-in to OpenAlgo itself also has a failure budget per source
 //! ([`LoginBackoff`]), whatever name is typed. Callers behind a tunnel share

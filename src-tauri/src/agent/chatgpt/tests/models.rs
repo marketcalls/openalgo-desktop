@@ -1,4 +1,5 @@
-//! The plan-model supplement (the web's `test_agent_chatgpt_models.py`).
+//! The models a plan offers: OpenAI's list, and ours when it does not
+//! answer (the web's `test_agent_chatgpt_models.py`).
 //!
 //! LiteLLM 1.106.6 ships every model the supplement used to add, so the
 //! real list is empty and these guards would run on nothing. As on the web
@@ -6,9 +7,12 @@
 //! holds, so the guards keep running against the shape the next one will
 //! have.
 
+use super::*;
 use crate::agent::catalog::{self, load, Entry};
-use crate::agent::chatgpt::models::{entry, register, register_from, PROVIDER, SUPPLEMENTAL};
-use std::collections::HashMap;
+use crate::agent::chatgpt::models::{
+    catalog_answer, entry, parse, plan_models, register, register_from, PlanModel, PROVIDER,
+    SUPPLEMENTAL,
+};
 
 /// The provider listing the catalogue keeps.
 type Listing = Vec<(String, Vec<String>)>;
@@ -191,4 +195,144 @@ fn the_refused_models_are_not_offered() {
             refused
         );
     }
+}
+
+const MODELS: &str = "/v1/models";
+
+fn live() -> Value {
+    json!({"models": [
+        {"slug": "gpt-5.4", "display_name": "GPT-5.4", "visibility": "list"},
+        {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide"},
+        {"slug": "gpt-new", "visibility": "list"},
+    ]})
+}
+
+fn slugs(models: &[PlanModel]) -> Vec<&str> {
+    models.iter().map(|m| m.slug.as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_signed_in_plan_offers_openais_own_list_and_keeps_it_a_while() {
+    let t = ctx();
+    let issuer = Issuer::start(&t).await;
+    issuer.signed_in(&t, 3600);
+    issuer.fake.script(MODELS, vec![Answer::json(200, live())]);
+    for _ in 0..3 {
+        let offered = plan_models(&t.ctx).await;
+        assert_eq!((offered.source, offered.message), ("live", ""));
+        assert_eq!(slugs(&offered.models), ["gpt-5.4", "gpt-new"]);
+    }
+    let asked = issuer.fake.seen_at(MODELS);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].header("authorization"),
+        Some("Bearer access-saved")
+    );
+
+    let answer = catalog_answer(&t.ctx).await;
+    let rows = answer["data"].as_array().unwrap();
+    assert_eq!(answer["source"], "live");
+    assert_eq!(rows[0]["id"], "chatgpt/gpt-5.4");
+    assert_eq!(rows[0]["display_name"], "GPT-5.4");
+    assert!(rows[0]["max_input_tokens"].as_u64().is_some(), "known here");
+    assert_eq!(rows[1]["qualified_id"], "chatgpt/gpt-new");
+    assert_eq!(rows[1]["display_name"], "gpt-new");
+    for unknown in [
+        "max_input_tokens",
+        "supports_vision",
+        "input_price_per_million",
+    ] {
+        assert_eq!(rows[1][unknown], Value::Null, "{unknown}");
+    }
+
+    // Another sign-in, another list.
+    issuer.plan.sign_out(&t.ctx, false).await.unwrap();
+    issuer.signed_in(&t, 3600);
+    plan_models(&t.ctx).await;
+    assert_eq!(issuer.fake.seen_at(MODELS).len(), 2);
+}
+
+#[tokio::test]
+async fn a_list_that_does_not_answer_is_ours_with_the_reason_and_not_asked_again_at_once() {
+    let t = ctx();
+    let issuer = Issuer::start(&t).await;
+    issuer.signed_in(&t, 3600);
+    for (status, body, why) in [
+        (403, json!({}), "Check plan usage"),
+        (401, json!({}), "Check plan usage"),
+        (500, json!({}), "could not fetch"),
+        (302, json!({}), "could not fetch"),
+        (200, json!({"data": []}), "unexpected form"),
+        (200, json!("models"), "unexpected form"),
+    ] {
+        issuer.fake.script(MODELS, vec![Answer::json(status, body)]);
+        let before = issuer.fake.seen_at(MODELS).len();
+        for _ in 0..2 {
+            let offered = plan_models(&t.ctx).await;
+            assert_eq!(offered.source, "fallback");
+            assert!(offered.message.contains(why), "{}", offered.message);
+            assert!(slugs(&offered.models).contains(&"gpt-5.4"));
+        }
+        assert_eq!(issuer.fake.seen_at(MODELS).len() - before, 1);
+        issuer.plan.model_lists.clear();
+    }
+}
+
+#[tokio::test]
+async fn without_a_sign_in_ours_is_shown_and_nothing_is_asked() {
+    let t = ctx();
+    let issuer = Issuer::start(&t).await;
+    let offered = plan_models(&t.ctx).await;
+    assert_eq!((offered.source, offered.message), ("fallback", ""));
+    assert!(offered.models.len() >= 10);
+    assert!(issuer.fake.seen().is_empty());
+}
+
+/// A list still on its way when the plan is disconnected answers whoever
+/// asked, and is not kept.
+#[tokio::test]
+async fn a_list_read_across_a_disconnect_is_not_kept() {
+    let t = ctx();
+    let issuer = Issuer::start(&t).await;
+    issuer.signed_in(&t, 3600);
+    let slow = Answer::json(200, live()).after(Duration::from_millis(150));
+    issuer.fake.script(MODELS, vec![slow]);
+    let app = t.ctx.clone();
+    let reading = tokio::spawn(async move { plan_models(&app).await.source });
+    until("the list", || !issuer.fake.seen_at(MODELS).is_empty()).await;
+    issuer.plan.model_lists.clear();
+    assert_eq!(reading.await.unwrap(), "live");
+    plan_models(&t.ctx).await;
+    assert_eq!(issuer.fake.seen_at(MODELS).len(), 2, "asked again");
+}
+
+#[test]
+fn only_listed_usable_names_are_offered_once() {
+    let row = |slug: Value| json!({"slug": slug, "visibility": "list"});
+    let mut rows: Vec<Value> = [
+        "a/b",
+        "",
+        "-x",
+        "sp ace",
+        "ok",
+        "ok",
+        "x".repeat(129).as_str(),
+    ]
+    .into_iter()
+    .map(|s| row(json!(s)))
+    .collect();
+    rows.extend([row(Value::Null), json!("text"), json!({"slug": "unlisted"})]);
+    let mut named = row(json!("named"));
+    named["display_name"] = json!("line\nbreak");
+    rows.push(named);
+    let body = json!({ "models": rows });
+    let models = parse(body.as_object().unwrap()).unwrap();
+    assert_eq!(slugs(&models), ["ok", "named"]);
+    assert_eq!(
+        models[1].display_name, "named",
+        "a name that cannot be shown"
+    );
+    let many: Vec<Value> = (0..300).map(|n| row(json!(format!("m{n}")))).collect();
+    let body = json!({ "models": many });
+    assert_eq!(parse(body.as_object().unwrap()).unwrap().len(), 200);
 }

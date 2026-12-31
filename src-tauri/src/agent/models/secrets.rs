@@ -1,7 +1,7 @@
 //! The Agent's keys in `ag_secret` (the web's `agent_db` secret functions):
 //! provider keys (`provider:{kind}`), per-model overrides (`model:{id}`),
 //! and the rows other parts store here (`websearch:{provider}`,
-//! `oauth:chatgpt`, `voice:openai`).
+//! `oauth:chatgpt_plan`, `voice:openai`).
 //!
 //! Each value is sealed with the app's data key (KEY-01,
 //! `messaging::sealed`), bound to its row by name, so a ciphertext copied

@@ -2568,9 +2568,19 @@ fn through_ours(mut r: Request<Body>) -> Request<Body> {
     r
 }
 
+/// The ChatGPT sign-in tool's upload (the server build's import route).
+fn import_upload(code: &str) -> Request<Body> {
+    let body = json!({"code": code, "record": {}});
+    let length = body.to_string().len();
+    let mut r = post_json(crate::server::routes::agent::chatgpt::IMPORT_PATH, body);
+    r.headers_mut()
+        .insert(header::CONTENT_LENGTH, length.into());
+    r
+}
+
 /// Availability guarantees (security review S-02, S-03), one table across
-/// every surface: `/api/v1`, the strategy and Chartink webhooks, `/mcp`,
-/// Socket.IO, the feed's `authenticate`, `/auth/login`, device sign-in's
+/// every surface: `/api/v1`, the strategy and Chartink webhooks, the server
+/// build's ChatGPT import, `/mcp`, Socket.IO, the feed's `authenticate`, `/auth/login`, device sign-in's
 /// refresh, a device's Bearer token on `/api/v1` and on chart sync's and
 /// the watchlists' device reads. After hostile
 /// traffic from strangers on the network (IPv4 devices, and an IPv6 device
@@ -2699,6 +2709,12 @@ async fn availability_guarantees_hold_on_every_surface() {
                 json!({}),
             )))
             .await;
+        // Guessed import codes, from everywhere (the server build).
+        if crate::edition::SERVER {
+            let guess = || import_upload("ABCDE-ABCDE-ABCDE-ABCDE");
+            let _ = h.send(tunnelled(guess())).await;
+            let _ = h.send(from_peer(guess(), strangers_v4[2])).await;
+        }
         // Invented device refresh tokens through the built-in tunnel and
         // from a stranger on the network.
         let _ = h
@@ -2841,6 +2857,13 @@ async fn availability_guarantees_hold_on_every_surface() {
                 ),
             ),
         ];
+        // A trader's own import code; the empty sign-in it brings is then
+        // refused as one (400), not the caller.
+        if crate::edition::SERVER {
+            let made = crate::agent::chatgpt::service::import_code(h.ctx()).unwrap();
+            let code = made["data"]["code"].as_str().unwrap();
+            surfaces.push(("chatgpt import", import_upload(code)));
+        }
         // A session's state read: never through a tunnel, where a device's
         // token is the only way in (`Access::SessionOrDevice`).
         if name != "the tunnel" {
@@ -2872,6 +2895,9 @@ async fn availability_guarantees_hold_on_every_surface() {
                 || surface.ends_with("with a device token")
             {
                 assert_eq!(s, StatusCode::OK, "{} on {}", name, surface);
+            }
+            if surface == "chatgpt import" {
+                assert_eq!(s, StatusCode::BAD_REQUEST, "{} on {}", name, surface);
             }
         }
         if *this_computer {

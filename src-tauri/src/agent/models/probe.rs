@@ -176,7 +176,8 @@ async fn send(app: &Arc<AppState>, model: &ResolvedModel, limit: Duration) -> Re
 }
 
 /// The provider's own words: the `error.message` of a JSON error body when
-/// there is one, else the body, else the error as genai reports it.
+/// there is one, else the body, else the error as genai reports it. A
+/// ChatGPT plan's usage error is told as the web tells it.
 fn provider_text(e: &genai::Error) -> String {
     // A streamed request's refusal arrives wrapped in the stream's error.
     if let genai::Error::WebStream { error, .. } = e {
@@ -185,6 +186,10 @@ fn provider_text(e: &genai::Error) -> String {
         }
     }
     let failure = crate::agent::run::errors::read_genai_error(e);
+    // Only the code of a plan's usage error names it.
+    if let Some(sentence) = crate::agent::chatgpt::words::plan_error(&failure.text) {
+        return sentence.to_string();
+    }
     let parsed: Option<Value> = serde_json::from_str(failure.text.trim()).ok();
     let from_json = parsed.as_ref().and_then(|v| {
         v.pointer("/error/message")

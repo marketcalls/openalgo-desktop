@@ -1,21 +1,25 @@
 //! The one sign-in this app runs at a time (the web's `start_login`,
-//! `cancel_login`, `login_status`, `forget` and the poll thread).
+//! `cancel_login`, `login_status` and its sign-in thread).
 //!
-//! A start makes one bounded request for a code and returns it at once; the
-//! fifteen-minute poll runs as a task the app owns, so no request handler
-//! ever waits on it. A second start while one is pending returns the one
-//! in flight (its code may already be half typed); `force` replaces it.
-//! A start that is still asking for its code holds a claim, so a double
-//! click asks once. A replaced poll can never overwrite the newer sign-in's
-//! snapshot: every write names the flight it belongs to.
+//! A start opens the callback listener and returns OpenAI's page at once; a
+//! task the app owns waits for the browser, up to fifteen minutes, then
+//! exchanges the code. A second start while one is pending returns the one
+//! in flight; `force` replaces it. A start still opening its listener holds a
+//! claim, so a double click opens one. A replaced sign-in can never
+//! overwrite the newer one's snapshot: every write names its flight.
 //!
-//! The poll stops when the trader cancels or signs the plan out, and when
-//! the app signs out, locks, resets or quits ([`SignIn::stop`], through
-//! the Agent's `stop_all`). The code is shown on the trader's screen and
-//! written to no log line.
+//! The listener closes with the first valid callback, when the trader
+//! cancels or signs the plan out, and when the app signs out, locks, resets
+//! or quits ([`SignIn::stop`]).
 
-use super::flow::{self, Device, Ended, Flow};
-use super::record::{self, AuthRecord};
+use super::callback::{Callback, Listener};
+use super::custody::{Approved, Began, Custody, SignOut};
+use super::models::PlanModelLists;
+use super::oauth::{self, Endpoints};
+use super::record::{self, issued_client_id, Returning, Tokens};
+use super::transfer::{ImportCode, Upload};
+use super::words::{self, Refused};
+use crate::security::Secret;
 use crate::state::AppState;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -23,15 +27,12 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// How long a cancel waits for the poll to finish (the web's
-/// `_CANCEL_JOIN_SECONDS`).
-const CANCEL_WAIT: Duration = Duration::from_secs(20);
-
-pub const AUTHORISED: &str = "ChatGPT subscription authorised.";
-pub const NOT_SAVED: &str =
-    "The sign-in was approved but could not be saved in OpenAlgo's data. Try again.";
-pub const UNEXPECTED: &str = "The sign-in failed unexpectedly. Try again.";
-pub const CANCELLED: &str = "Sign-in cancelled.";
+/// How long OpenAI's page may take the trader.
+pub const LIFETIME: Duration = Duration::from_secs(15 * 60);
+/// How long a cancel waits for the sign-in to stop.
+const CANCEL_WAIT: Duration = Duration::from_secs(5);
+/// The longest authorization code read.
+const MAX_CODE: usize = 4096;
 
 /// Where a sign-in is. `Pending` is the only state that is not final.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +46,7 @@ pub enum LoginState {
 }
 
 impl LoginState {
-    pub fn as_str(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             LoginState::Idle => "idle",
             LoginState::Pending => "pending",
@@ -57,83 +58,89 @@ impl LoginState {
     }
 }
 
-/// A snapshot of the sign-in (the web's `LoginStatus`). The code is blank
-/// in every state but `Pending`.
-#[derive(Clone, PartialEq)]
+/// A snapshot of the sign-in, without the page it opened (that address
+/// carries the state and the nonce).
+#[derive(Debug, Clone, PartialEq)]
 pub struct LoginStatus {
     pub state: LoginState,
-    pub user_code: String,
-    pub verification_url: String,
+    /// Names this sign-in; empty when there is none.
+    pub flow_id: String,
     /// Unix seconds.
     pub started_at: Option<f64>,
     pub expires_at: Option<f64>,
-    pub message: String,
-}
-
-impl std::fmt::Debug for LoginStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LoginStatus")
-            .field("state", &self.state)
-            .field("started_at", &self.started_at)
-            .field("expires_at", &self.expires_at)
-            .finish_non_exhaustive()
-    }
+    pub message: &'static str,
 }
 
 impl LoginStatus {
-    pub fn idle() -> LoginStatus {
+    fn idle() -> LoginStatus {
         LoginStatus {
             state: LoginState::Idle,
-            user_code: String::new(),
-            verification_url: String::new(),
+            flow_id: String::new(),
             started_at: None,
             expires_at: None,
-            message: String::new(),
+            message: "",
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
             "state": self.state.as_str(),
-            "user_code": self.user_code,
-            "verification_url": self.verification_url,
+            "flow_id": self.flow_id,
             "started_at": self.started_at,
             "expires_at": self.expires_at,
             "message": self.message,
         })
     }
-
-    fn end(&mut self, state: LoginState, message: &str) {
-        self.state = state;
-        self.user_code.clear();
-        self.message = message.to_string();
-    }
 }
 
-/// One running poll.
+/// A started sign-in: what to show, and the page to open.
+pub struct Started {
+    pub login: LoginStatus,
+    /// None while another start is still opening its listener.
+    pub page: Option<Secret>,
+    pub reused: bool,
+}
+
+/// One running sign-in.
 #[derive(Clone)]
 struct Flight {
-    id: u64,
-    /// Set to stop the poll.
+    id: String,
+    /// Set to stop it.
     cancel: CancellationToken,
-    /// Set by the poll when it has finished, however it finished.
+    /// Set when it has finished, however it finished.
     done: CancellationToken,
+    page: Secret,
 }
 
 struct Inner {
     login: LoginStatus,
-    /// A start is asking for its code.
+    /// A start is opening its listener.
     claimed: bool,
     flight: Option<Flight>,
-    next: u64,
+    /// The client id OpenAI issued to a first sign-in that then failed: the
+    /// next try uses it rather than registering once more.
+    issued: Option<String>,
 }
 
-/// The plan's sign-in.
+/// What a flight needs to finish.
+struct Attempt {
+    client_id: Option<String>,
+    host_id: String,
+    began_with: Option<(String, String)>,
+    began: Began,
+    state: Secret,
+    nonce: Secret,
+    verifier: Secret,
+    redirect_uri: String,
+}
+
+/// The plan's sign-in and everything it keeps in memory.
 pub struct SignIn {
-    pub(super) flow: Flow,
+    pub custody: Arc<Custody>,
+    pub import_code: ImportCode,
+    pub model_lists: PlanModelLists,
+    lifetime: Duration,
     inner: Mutex<Inner>,
-    /// One renewal at a time: a rotated refresh token must not be spent twice.
-    pub(super) renewal: tokio::sync::Mutex<()>,
 }
 
 /// Seconds since the epoch on the app's clock.
@@ -141,266 +148,408 @@ pub fn unix(app: &AppState) -> f64 {
     app.now().timestamp_millis() as f64 / 1000.0
 }
 
-/// Releases a start's claim on every path out.
+/// Releases a start's claim on every path out. A start whose page went away
+/// before its listener opened leaves nothing pending.
 struct Claim<'a>(&'a SignIn);
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        self.0.inner.lock().claimed = false;
+        let mut g = self.0.inner.lock();
+        g.claimed = false;
+        if g.flight.is_none() && g.login.state == LoginState::Pending {
+            g.login = LoginStatus::idle();
+        }
     }
 }
 
 impl SignIn {
-    pub fn new(flow: Flow) -> SignIn {
+    pub fn new(endpoints: Endpoints, lifetime: Duration) -> SignIn {
         SignIn {
-            flow,
+            custody: Arc::new(Custody::new(endpoints)),
+            import_code: ImportCode::default(),
+            model_lists: PlanModelLists::default(),
+            lifetime,
             inner: Mutex::new(Inner {
                 login: LoginStatus::idle(),
                 claimed: false,
                 flight: None,
-                next: 0,
+                issued: None,
             }),
-            renewal: tokio::sync::Mutex::new(()),
         }
     }
 
-    /// The snapshot now: a copy, no database, no network (what the panel
-    /// polls).
+    /// The snapshot now: a copy, no database and no network.
     pub fn snapshot(&self) -> LoginStatus {
         self.inner.lock().login.clone()
     }
 
-    /// Claim a start, or answer the snapshot a start must hand back: one
-    /// already asking for a code, or (without `force`) a pending sign-in.
-    /// `Err(None)` asks the caller to stop the running poll first.
-    fn claim(&self, force: bool) -> Result<(), Option<LoginStatus>> {
+    /// Claim a start, or answer what a start must hand back: one already
+    /// opening, or (without `force`) a pending sign-in. `Err(None)` asks the
+    /// caller to stop the running one first.
+    fn claim(&self, force: bool) -> Result<Claim<'_>, Option<Started>> {
         let mut g = self.inner.lock();
+        let again = |g: &Inner, page| Started {
+            login: g.login.clone(),
+            page,
+            reused: true,
+        };
         if g.claimed {
-            return Err(Some(g.login.clone()));
+            return Err(Some(again(&g, None)));
         }
-        let running = g.flight.is_some() && g.login.state == LoginState::Pending;
-        if running {
-            return Err((!force).then(|| g.login.clone()));
+        if let Some(f) = g
+            .flight
+            .as_ref()
+            .filter(|_| g.login.state == LoginState::Pending)
+        {
+            let page = f.page.clone();
+            return Err((!force).then(|| again(&g, Some(page))));
         }
         g.claimed = true;
-        g.login.state = LoginState::Pending;
-        g.login.user_code.clear();
-        g.login.message = flow::REQUESTING.to_string();
-        Ok(())
+        g.login = LoginStatus {
+            state: LoginState::Pending,
+            message: words::PREPARING,
+            ..LoginStatus::idle()
+        };
+        drop(g);
+        Ok(Claim(self))
     }
 
-    /// Start a sign-in and return the code to show, or the failed snapshot
-    /// when no code could be had (the route's 502).
+    /// Start a sign-in: the page to open, at once, with no request sent.
     pub async fn start(
         self: &Arc<Self>,
         app: &Arc<AppState>,
         force: bool,
-    ) -> Result<LoginStatus, LoginStatus> {
-        match self.claim(force) {
-            Ok(()) => {}
-            Err(Some(snapshot)) => return Ok(snapshot),
+    ) -> Result<Started, Refused> {
+        let _claim = match self.claim(force) {
+            Ok(claim) => claim,
+            Err(Some(running)) => return Ok(running),
             Err(None) => {
                 self.cancel().await;
-                if let Err(Some(snapshot)) = self.claim(false) {
-                    return Ok(snapshot);
+                match self.claim(false) {
+                    Ok(claim) => claim,
+                    Err(running) => return running.ok_or(words::UNEXPECTED),
                 }
             }
-        }
-        let _claim = Claim(self);
-        let started = unix(app);
-        let device = match flow::request_code(&self.flow.endpoints).await {
-            Ok(d) => d,
-            Err(message) => {
-                let mut g = self.inner.lock();
-                g.login = LoginStatus {
-                    state: LoginState::Failed,
-                    user_code: String::new(),
-                    verification_url: self.flow.endpoints.verify.clone(),
-                    started_at: Some(started),
-                    expires_at: None,
-                    message: message.to_string(),
-                };
-                return Err(g.login.clone());
-            }
         };
-        let (snapshot, flight) = self.publish(started, &device);
-        let task = self.clone();
-        let weak = Arc::downgrade(app);
-        app.spawn(async move { task.poll(weak, flight, device).await });
-        tracing::info!(
-            "ChatGPT subscription sign-in started; waiting up to {} s for approval",
-            self.flow.lifetime.as_secs()
-        );
-        Ok(snapshot)
+        match self.open(app).await {
+            Ok(started) => Ok(started),
+            Err(refused) => {
+                let mut g = self.inner.lock();
+                g.login.state = LoginState::Failed;
+                g.login.message = refused.message;
+                Err(refused)
+            }
+        }
     }
 
-    /// The code is out: show it and register its poll.
-    fn publish(&self, started: f64, device: &Device) -> (LoginStatus, Flight) {
-        let mut g = self.inner.lock();
-        g.next += 1;
+    async fn open(self: &Arc<Self>, app: &Arc<AppState>) -> Result<Started, Refused> {
+        let began = Began::now(app);
+        let custody = self.custody.clone();
+        let (returning, host_id) = app
+            .blocking(move |c| {
+                let returning = Returning::of(custody.stored(c)?);
+                Ok((returning, record::host_id(&c.sqlite.conn()?)?))
+            })
+            .await
+            .map_err(|e| {
+                tracing::error!("The ChatGPT sign-in could not be prepared: {}", e);
+                words::READ_FAILED
+            })?;
+        let listener = Listener::open().await?;
+        let issued = self.inner.lock().issued.clone();
+        let attempt = Attempt {
+            client_id: returning.owner.as_ref().map(|o| o.0.clone()).or(issued),
+            host_id,
+            began_with: returning.owner,
+            began,
+            state: oauth::random_text(32),
+            nonce: oauth::random_text(32),
+            verifier: oauth::random_text(64),
+            redirect_uri: listener.redirect_uri(),
+        };
+        let page = oauth::page_url(
+            &self.custody.endpoints,
+            &oauth::PageRequest {
+                client_id: attempt.client_id.as_deref(),
+                host_id: &attempt.host_id,
+                login_hint: returning.email.as_deref(),
+                ask_consent: returning.ask_consent,
+                redirect_uri: &attempt.redirect_uri,
+                state: &attempt.state,
+                nonce: &attempt.nonce,
+                verifier: &attempt.verifier,
+            },
+        );
+        let (login, flight) = self.publish(unix(app), page.clone());
+        if !began.is_current(app) {
+            // The app signed out while the listener opened, when `stop` had
+            // nothing to stop yet.
+            self.stop();
+            return Err(words::READ_FAILED);
+        }
+        let (me, weak) = (self.clone(), Arc::downgrade(app));
+        app.spawn(async move { me.run(weak, flight, listener, attempt).await });
+        tracing::info!("Sign in with ChatGPT started; waiting for the browser");
+        Ok(Started {
+            login,
+            page: Some(page),
+            reused: false,
+        })
+    }
+
+    fn publish(&self, started: f64, page: Secret) -> (LoginStatus, Flight) {
         let flight = Flight {
-            id: g.next,
+            id: uuid::Uuid::new_v4().simple().to_string(),
             cancel: CancellationToken::new(),
             done: CancellationToken::new(),
+            page,
         };
+        let mut g = self.inner.lock();
         g.login = LoginStatus {
             state: LoginState::Pending,
-            user_code: device.user_code.expose().to_string(),
-            verification_url: self.flow.endpoints.verify.clone(),
+            flow_id: flight.id.clone(),
             started_at: Some(started),
-            expires_at: Some(started + self.flow.lifetime.as_secs_f64()),
-            message: String::new(),
+            expires_at: Some(started + self.lifetime.as_secs_f64()),
+            message: "",
         };
         g.flight = Some(flight.clone());
         (g.login.clone(), flight)
     }
 
-    /// The poll: wait for approval, keep the credential, say how it ended.
-    async fn poll(self: Arc<Self>, app: Weak<AppState>, flight: Flight, device: Device) {
+    /// Wait for the browser, finish the sign-in, say how it ended.
+    async fn run(
+        self: Arc<Self>,
+        app: Weak<AppState>,
+        flight: Flight,
+        listener: Listener,
+        attempt: Attempt,
+    ) {
         let _done = flight.done.clone().drop_guard();
-        let outcome = tokio::select! {
+        // The listener belongs to this wait alone: it closes with it.
+        let callback = tokio::select! {
             biased;
-            _ = flight.cancel.cancelled() => None,
-            r = flow::await_approval(&self.flow, &device) => Some(r),
+            _ = flight.cancel.cancelled() => return,
+            _ = tokio::time::sleep(self.lifetime) => None,
+            c = listener.wait(&attempt.state) => Some(c),
         };
-        let ending = match outcome {
-            None => None,
-            Some(Err(Ended::Expired)) => {
-                tracing::info!("The ChatGPT subscription sign-in code expired unapproved");
-                Some((LoginState::Expired, flow::EXPIRED))
+        let ending = match callback {
+            None => {
+                tracing::info!("Sign in with ChatGPT expired unanswered");
+                (LoginState::Expired, words::EXPIRED)
             }
-            Some(Err(Ended::Failed(message))) => Some((LoginState::Failed, message)),
-            // Approved after a cancel: nothing is kept.
-            Some(Ok(_)) if flight.cancel.is_cancelled() => None,
-            Some(Ok(tokens)) => Some(self.keep(&app, tokens).await),
+            Some(callback) => match self.finish(&app, &flight, callback, attempt).await {
+                None => return,
+                Some(Ok(true)) => {
+                    tracing::info!("Sign in with ChatGPT finished; plan usage allowed");
+                    (LoginState::Authorised, "")
+                }
+                Some(Ok(false)) => {
+                    tracing::info!("Sign in with ChatGPT finished without plan usage");
+                    (LoginState::Failed, words::CONSENT.message)
+                }
+                Some(Err(refused)) => {
+                    tracing::warn!("Sign in with ChatGPT did not finish: {}", refused.message);
+                    (LoginState::Failed, refused.message)
+                }
+            },
         };
-        if let Some((state, message)) = ending {
-            self.end_if_current(flight.id, state, message);
-        }
-        self.retire(flight.id);
+        self.end(&flight.id, ending.0, ending.1);
     }
 
-    /// Store an approved sign-in (and read it back).
-    async fn keep(&self, app: &Weak<AppState>, tokens: flow::Tokens) -> (LoginState, &'static str) {
-        let Some(app) = app.upgrade() else {
-            return (LoginState::Failed, NOT_SAVED);
+    /// The code for tokens, then the tokens into the vault. `None` when it
+    /// was cancelled on the way. Saving is never cut short: from there on a
+    /// cancel finds the sign-in made, and leaves it.
+    async fn finish(
+        &self,
+        app: &Weak<AppState>,
+        flight: &Flight,
+        callback: Callback,
+        attempt: Attempt,
+    ) -> Option<Result<bool, Refused>> {
+        let app = app.upgrade()?;
+        let approved = tokio::select! {
+            biased;
+            _ = flight.cancel.cancelled() => return None,
+            r = self.approve(&app, callback, attempt) => r,
         };
-        let record = AuthRecord::from_tokens(tokens.access, tokens.refresh, tokens.id);
-        let stored = app
-            .blocking(move |c| {
-                let conn = c.sqlite.conn()?;
-                Ok(record::store(&conn, &c.security, &record).is_ok())
-            })
+        let approved = match approved {
+            Ok(a) => a,
+            Err(refused) => return Some(Err(refused)),
+        };
+        let cancel = flight.cancel.clone();
+        let kept = self
+            .custody
+            .commit(&app, approved, move || cancel.is_cancelled())
             .await;
-        match stored {
-            Ok(true) => {
-                tracing::info!("ChatGPT subscription authorised");
-                (LoginState::Authorised, AUTHORISED)
+        if kept.is_ok() {
+            self.inner.lock().issued = None;
+            self.model_lists.clear();
+        } else if flight.cancel.is_cancelled() {
+            return None;
+        }
+        Some(kept)
+    }
+
+    /// Exchange the code and verify whose account it is.
+    async fn approve(
+        &self,
+        app: &Arc<AppState>,
+        callback: Callback,
+        attempt: Attempt,
+    ) -> Result<Approved, Refused> {
+        let client_id = self.client_id_of(&callback, &attempt)?;
+        let code = callback
+            .code
+            .filter(|c| !c.is_empty() && c.len() <= MAX_CODE)
+            .ok_or(words::INCOMPLETE)?;
+        let endpoints = &self.custody.endpoints;
+        let keys = oauth::signing_keys(endpoints).await?;
+        let (verifier, uri) = (&attempt.verifier, attempt.redirect_uri.as_str());
+        let reply = oauth::exchange_code(endpoints, &client_id, &code, verifier, uri).await?;
+        if reply.status != 200 {
+            tracing::error!("ChatGPT refused the sign-in's code (HTTP {})", reply.status);
+            return Err(words::EXCHANGE_FAILED);
+        }
+        let scope = callback.scope.as_deref();
+        let tokens =
+            Tokens::from_reply(&reply.body, None, scope, unix(app)).ok_or(words::INCOMPLETE)?;
+        let nonce = Some(attempt.nonce.expose());
+        let identity = self
+            .custody
+            .verify(app, &keys, tokens.id.expose(), &client_id, nonce, true)
+            .ok_or(words::UNVERIFIED)?;
+        Ok(Approved {
+            client_id,
+            host_id: attempt.host_id,
+            identity,
+            tokens,
+            began_with: attempt.began_with,
+            began: attempt.began,
+        })
+    }
+
+    /// The client id the exchange uses: the one this sign-in began with, or
+    /// the one OpenAI issued to a first sign-in. Another one than it began
+    /// with is refused.
+    fn client_id_of(&self, callback: &Callback, attempt: &Attempt) -> Result<String, Refused> {
+        let issued = callback.client_id.as_deref();
+        let usable = issued.filter(|id| issued_client_id(id));
+        if attempt.client_id.is_none() {
+            if let Some(id) = usable {
+                self.inner.lock().issued = Some(id.to_string());
             }
-            Ok(false) => (LoginState::Failed, NOT_SAVED),
-            Err(_) => {
-                tracing::error!("The ChatGPT subscription sign-in could not be stored");
-                (LoginState::Failed, UNEXPECTED)
+        }
+        if callback.denied {
+            return Err(words::NOT_APPROVED);
+        }
+        match &attempt.client_id {
+            None => usable
+                .map(str::to_string)
+                .ok_or(words::REGISTRATION_INCOMPLETE),
+            Some(ours) if issued.is_none_or(|id| id == ours) => Ok(ours.clone()),
+            Some(_) => {
+                if attempt.began_with.is_none() {
+                    self.inner.lock().issued = None;
+                }
+                Err(words::REGISTRATION_MISMATCH)
             }
         }
     }
 
     /// End the sign-in, but only if it is still this flight's.
-    fn end_if_current(&self, id: u64, state: LoginState, message: &str) {
+    fn end(&self, flight: &str, state: LoginState, message: &'static str) {
         let mut g = self.inner.lock();
-        if g.flight.as_ref().map(|f| f.id) == Some(id) {
-            g.login.end(state, message);
-        }
-    }
-
-    fn retire(&self, id: u64) {
-        let mut g = self.inner.lock();
-        if g.flight.as_ref().map(|f| f.id) == Some(id) {
+        if g.flight.as_ref().is_some_and(|f| f.id == flight) {
             g.flight = None;
+            g.login.state = state;
+            g.login.message = message;
         }
     }
 
-    /// Stop a sign-in in flight and wait (up to 20 s) for its poll to end;
-    /// true when a running one stopped. A sign-in that was approved in the
-    /// meantime stays authorised.
+    /// Stop a sign-in in flight and wait for its listener to close; true
+    /// when a pending one stopped. One that was finished in the meantime
+    /// stays finished.
     pub async fn cancel(&self) -> bool {
-        let flight = self.inner.lock().flight.clone();
-        let Some(f) = flight.filter(|f| !f.done.is_cancelled()) else {
+        let Some(flight) = self.inner.lock().flight.clone() else {
             return false;
         };
-        f.cancel.cancel();
-        let stopped = tokio::time::timeout(CANCEL_WAIT, f.done.cancelled())
+        flight.cancel.cancel();
+        if tokio::time::timeout(CANCEL_WAIT, flight.done.cancelled())
             .await
-            .is_ok();
-        if !stopped {
+            .is_err()
+        {
             tracing::warn!("The ChatGPT sign-in did not stop within the cancel wait");
         }
-        let mut g = self.inner.lock();
-        if g.flight.as_ref().map(|x| x.id) == Some(f.id) {
-            g.flight = None;
+        let pending = self
+            .inner
+            .lock()
+            .flight
+            .as_ref()
+            .is_some_and(|f| f.id == flight.id);
+        self.end(&flight.id, LoginState::Cancelled, words::CANCELLED);
+        if pending {
+            tracing::info!("Sign in with ChatGPT cancelled");
         }
-        if g.login.state == LoginState::Pending {
-            g.login.end(LoginState::Cancelled, CANCELLED);
-            tracing::info!("ChatGPT subscription sign-in cancelled");
-        }
-        stopped
+        pending
     }
 
-    /// The app signs out, locks, resets or quits: the poll stops now,
-    /// without waiting, and keeps nothing it receives afterwards.
+    /// The app signs out, locks, resets or quits: the listener closes now,
+    /// without waiting, and nothing of the sign-in stays in memory.
     pub fn stop(&self) {
-        let mut g = self.inner.lock();
-        if let Some(f) = g.flight.take() {
+        let flight = self.inner.lock().flight.clone();
+        if let Some(f) = flight {
             f.cancel.cancel();
+            self.end(&f.id, LoginState::Cancelled, words::CANCELLED);
         }
-        if g.login.state == LoginState::Pending && !g.claimed {
-            g.login.end(LoginState::Cancelled, CANCELLED);
-        }
+        self.inner.lock().issued = None;
+        self.import_code.drop_code();
+        self.model_lists.clear();
+        self.custody.forget_memory();
     }
 
-    /// Sign the plan out: stop a sign-in in flight, delete the stored
-    /// credential, and describe no sign-in at all. True when one was
-    /// removed. Registered `chatgpt/` models are left alone.
-    pub async fn forget(&self, app: &Arc<AppState>) -> crate::error::Result<bool> {
+    /// Sign the plan out ([`Custody::sign_out`]), in a task of its own: a
+    /// page that closes half way must not leave a revoked sign-in stored.
+    pub async fn sign_out(
+        self: &Arc<Self>,
+        app: &Arc<AppState>,
+        account: bool,
+    ) -> Result<SignOut, Refused> {
         self.cancel().await;
-        let removed = app.blocking(|c| record::delete(&*c.sqlite.conn()?)).await?;
-        self.inner.lock().login = LoginStatus::idle();
-        if removed {
-            tracing::info!("ChatGPT subscription signed out");
+        let (me, ctx) = (self.clone(), app.clone());
+        let result = owned(app, async move { me.custody.sign_out(&ctx, account).await }).await?;
+        self.model_lists.clear();
+        let mut g = self.inner.lock();
+        if account {
+            g.issued = None;
         }
-        Ok(removed)
+        if g.login.state != LoginState::Pending {
+            g.login = LoginStatus::idle();
+        }
+        Ok(result)
+    }
+
+    /// Keep a sign-in made on another computer ([`Custody::import`]), in a
+    /// task of its own: its refresh token may be spent on the way.
+    pub async fn import(
+        self: &Arc<Self>,
+        app: &Arc<AppState>,
+        upload: Upload,
+    ) -> Result<(), Refused> {
+        let (me, ctx) = (self.clone(), app.clone());
+        owned(app, async move { me.custody.import(&ctx, upload).await }).await?;
+        self.model_lists.clear();
+        Ok(())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::security::Secret;
-
-    fn device(code: &str) -> Device {
-        Device {
-            device_auth_id: Secret::new("dev"),
-            user_code: Secret::new(code),
-            interval: None,
-        }
-    }
-
-    /// A poll that was replaced (a forced restart) cannot end the newer
-    /// sign-in, nor drop its handle.
-    #[test]
-    fn a_replaced_poll_cannot_overwrite_the_newer_sign_in() {
-        let s = SignIn::new(Flow::default());
-        let (_, old) = s.publish(1.0, &device("OLD-1"));
-        let (_, new) = s.publish(2.0, &device("NEW-2"));
-        s.end_if_current(old.id, LoginState::Expired, flow::EXPIRED);
-        s.retire(old.id);
-        let now = s.snapshot();
-        assert_eq!(
-            (now.state, now.user_code.as_str()),
-            (LoginState::Pending, "NEW-2")
-        );
-        assert!(s.inner.lock().flight.is_some());
-        s.end_if_current(new.id, LoginState::Authorised, AUTHORISED);
-        assert_eq!(s.snapshot().state, LoginState::Authorised);
-    }
+/// Run `work` to its end in a task the app owns, whoever stops waiting.
+async fn owned<T: Send + 'static>(
+    app: &Arc<AppState>,
+    work: impl std::future::Future<Output = Result<T, Refused>> + Send + 'static,
+) -> Result<T, Refused> {
+    let (tell, told) = tokio::sync::oneshot::channel();
+    app.spawn(async move {
+        let _ = tell.send(work.await);
+    });
+    told.await.unwrap_or(Err(words::UNEXPECTED))
 }

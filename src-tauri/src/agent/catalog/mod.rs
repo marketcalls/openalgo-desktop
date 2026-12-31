@@ -390,10 +390,24 @@ pub fn providers_answer() -> Value {
     }))
 }
 
-/// `GET /agent/api/catalog/models?provider=&chat_only=`: an unknown
-/// provider answers with no models, not an error; only the word `false`
-/// turns `chat_only` off.
-pub fn models_answer(
+/// `GET /agent/api/catalog/models?provider=&chat_only=`: the ChatGPT plan's
+/// models are OpenAI's own list for the signed-in plan, every other
+/// provider's are the catalogue's.
+pub async fn provider_models(
+    app: &Arc<crate::state::AppState>,
+    provider: Option<&str>,
+    chat_only: Option<&str>,
+) -> Result<Value, crate::agent::reply::Refusal> {
+    use crate::agent::chatgpt::models::{catalog_answer, PROVIDER};
+    if provider.is_some_and(|p| p.trim().eq_ignore_ascii_case(PROVIDER)) {
+        return Ok(catalog_answer(app).await);
+    }
+    models_answer(provider, chat_only)
+}
+
+/// The catalogue's models of one provider: an unknown provider answers with
+/// no models, not an error; only the word `false` turns `chat_only` off.
+fn models_answer(
     provider: Option<&str>,
     chat_only: Option<&str>,
 ) -> Result<Value, crate::agent::reply::Refusal> {

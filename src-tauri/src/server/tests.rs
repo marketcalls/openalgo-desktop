@@ -882,11 +882,18 @@ async fn a_completed_sign_in_stamps_the_password_check() {
 
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
-    let public: Vec<String> = routes::table()
+    let mut public: Vec<String> = routes::table()
         .into_iter()
         .filter(|s| !matches!(s.access, Access::User | Access::UserJson))
         .map(|s| format!("{} {}", s.method, s.path))
         .collect();
+    // The server build alone takes the ChatGPT sign-in tool's upload: its
+    // one-use import code, which the signed-in trader made, is the
+    // credential.
+    const IMPORT: &str = "POST /agent/api/chatgpt/import";
+    let import = public.iter().any(|r| r == IMPORT);
+    assert_eq!(import, crate::edition::SERVER);
+    public.retain(|r| r != IMPORT);
     assert_eq!(
         public,
         vec![

@@ -1,86 +1,98 @@
-//! The ChatGPT Plus or Pro plan as a second billing path (the web's
-//! `services/agent/chatgpt_oauth.py` and `chatgpt_models.py`, and what its
-//! LiteLLM `chatgpt` provider does for them).
+//! The ChatGPT plan as a second billing path (the web's
+//! `services/agent/chatgpt_oauth.py`, `chatgpt_plan.py`, `chatgpt_models.py`
+//! and `chatgpt_transfer.py`).
 //!
-//! A model registered as `chatgpt/<name>` runs on the trader's plan, signed
-//! in once through OpenAI's device flow, and its turns report tokens and no
-//! cost; the same model as `openai/<name>` spends API credits. The prefix
-//! of the resolved row is the only thing that decides which (D-026).
+//! A model registered as `chatgpt/<name>` runs on the trader's ChatGPT plan,
+//! signed in through OpenAI's own page ("Sign in with ChatGPT", with plan
+//! usage), and its turns report tokens and no cost; the same model as
+//! `openai/<name>` spends API credits. The prefix of the resolved row is the
+//! only thing that decides which (D-026).
 //!
-//! - `flow`: the device flow's and the renewal's requests.
-//! - `signin`: the one sign-in at a time, its snapshot and its poll task.
-//! - `record`: the credential in the vault (`oauth:chatgpt`), canonical
-//!   JSON, no token file (decision 10).
-//! - `refresh`: the per-request credential, renewed 60 s early (D-025).
-//! - `codex`: the request a plan turn sends, as LiteLLM sends it.
-//! - `models`: the plan models the catalogue lacks.
+//! - `oauth`: OpenAI's page and the requests for keys, tokens, revocation.
+//! - `identity`: the checks an ID token has to pass.
+//! - `callback`: the listener the browser comes back to.
+//! - `signin`: the one sign-in at a time.
+//! - `custody`: the tokens in use: renewal, sign-out, import.
+//! - `record`: the saved sign-in (`oauth:chatgpt_plan`) and its migration.
+//! - `transfer`: a sign-in made on another computer (the server build).
+//! - `models`: the models the plan offers.
+//! - `request`: the request a plan turn sends.
+//! - `words`: what a trader reads.
 //! - `service`: what the `/agent/api/chatgpt/*` routes answer.
 //!
 //! [`ChatGptPlan`] is installed as the Agent's [`PlanSignIn`]: the setup
 //! gate, the model resolver and the model test ask it, and none of those
 //! questions touches the network or starts a sign-in.
 
-pub mod codex;
-pub mod flow;
-pub mod models;
-pub mod record;
-pub mod refresh;
-pub mod service;
-pub mod signin;
+mod callback;
+mod custody;
+mod identity;
+pub(crate) mod models;
+mod oauth;
+pub(crate) mod record;
+pub(crate) mod request;
+pub(crate) mod service;
+mod signin;
+mod transfer;
+pub(crate) mod words;
+
+/// The name the run's model client shapes a request by.
+pub(crate) use request as codex;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use oauth::Endpoints;
 
-use crate::agent::contract::model::ProviderCredentials;
-use crate::agent::plan::{PlanSignIn, NOT_SIGNED_IN};
+use crate::agent::contract::model::{ModelError, ProviderAuth, ProviderCredentials};
+use crate::agent::plan::PlanSignIn;
 use crate::state::AppState;
-use signin::{unix, SignIn};
-use std::sync::Arc;
+use signin::SignIn;
+use std::sync::{Arc, Weak};
 
 /// The plan's sign-in, as the Agent sees it.
 pub struct ChatGptPlan {
     sign_in: Arc<SignIn>,
 }
 
-impl ChatGptPlan {
-    pub fn new(flow: flow::Flow) -> ChatGptPlan {
+impl Default for ChatGptPlan {
+    fn default() -> Self {
         ChatGptPlan {
-            sign_in: Arc::new(SignIn::new(flow)),
+            sign_in: Arc::new(SignIn::new(oauth::Endpoints::default(), signin::LIFETIME)),
         }
     }
 }
 
-impl Default for ChatGptPlan {
-    fn default() -> Self {
-        ChatGptPlan::new(flow::Flow::default())
+#[cfg(test)]
+impl ChatGptPlan {
+    /// A plan whose sign-in goes to a test's own server.
+    pub(crate) fn at(endpoints: Endpoints, lifetime: std::time::Duration) -> ChatGptPlan {
+        ChatGptPlan {
+            sign_in: Arc::new(SignIn::new(endpoints, lifetime)),
+        }
     }
-}
-
-/// The stored credential can authenticate a request now (a refresh token,
-/// or an unexpired access token). A database read, no network.
-fn usable(app: &AppState) -> bool {
-    app.sqlite
-        .conn()
-        .ok()
-        .and_then(|c| record::load(&c, &app.security))
-        .is_some_and(|r| r.has_credential(unix(app)))
 }
 
 impl PlanSignIn for ChatGptPlan {
     fn is_authorised(&self, app: &AppState) -> bool {
-        usable(app)
+        self.ensure_ready(app).is_ok()
     }
 
+    /// A database read, no network: an access token that expired is renewed
+    /// by the request that needs it.
     fn ensure_ready(&self, app: &AppState) -> Result<(), String> {
-        if usable(app) {
-            Ok(())
-        } else {
-            Err(NOT_SIGNED_IN.into())
+        let stored = self.sign_in.custody.stored(app).map_err(|e| {
+            tracing::error!("The ChatGPT sign-in could not be read: {}", e);
+            words::READ_FAILED.message.to_string()
+        })?;
+        match stored.plan_tokens() {
+            Ok(_) => Ok(()),
+            Err(refused) => Err(refused.message.to_string()),
         }
     }
 
     fn credentials(&self, app: &Arc<AppState>) -> Arc<dyn ProviderCredentials> {
-        Arc::new(refresh::PlanCredentials {
+        Arc::new(PlanCredentials {
             app: Arc::downgrade(app),
             sign_in: self.sign_in.clone(),
         })
@@ -91,9 +103,29 @@ impl PlanSignIn for ChatGptPlan {
     }
 }
 
+/// What each plan request authenticates with, asked for request by request:
+/// a turn that outlives its access token goes on with a renewed one.
+struct PlanCredentials {
+    app: Weak<AppState>,
+    sign_in: Arc<SignIn>,
+}
+
+#[async_trait::async_trait]
+impl ProviderCredentials for PlanCredentials {
+    async fn fetch(&self) -> Result<ProviderAuth, ModelError> {
+        let refused = |r: words::Refused| ModelError::MissingCredential(r.message.into());
+        let app = self.app.upgrade().ok_or(refused(words::READ_FAILED))?;
+        let access = self.sign_in.custody.access(&app).await.map_err(refused)?;
+        Ok(ProviderAuth {
+            key: Some(access),
+            headers: vec![("User-Agent".into(), "OpenAlgo".into())],
+        })
+    }
+}
+
 /// The installed plan's sign-in, when the installed plan is this one (a
 /// test may install another).
-pub fn sign_in_of(app: &AppState) -> Option<Arc<SignIn>> {
+fn sign_in_of(app: &AppState) -> Option<Arc<SignIn>> {
     let plan = app.agent.plan();
     let any: &dyn std::any::Any = &*plan;
     any.downcast_ref::<ChatGptPlan>().map(|p| p.sign_in.clone())

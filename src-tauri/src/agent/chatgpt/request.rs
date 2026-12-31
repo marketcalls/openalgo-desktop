@@ -1,133 +1,35 @@
-//! A plan turn's request, exactly as a web plan turn sends it (decision 10
-//! of the 1.0.4 plan).
+//! A plan turn's request, exactly as a web plan turn sends it.
 //!
 //! On the web, agno calls LiteLLM with the run's messages and tools,
-//! LiteLLM's Responses bridge turns them into a Responses request, and its
-//! `chatgpt` provider (`ChatGPTResponsesAPIConfig`) rewrites that for the
-//! Codex backend: its default instructions in front of the system prompt,
-//! `store` false, `stream` true, `reasoning.encrypted_content` included,
-//! every key outside its allowed list dropped, and its own headers
-//! (`originator`, a user agent, the `ChatGPT-Account-Id`, a session id).
-//! `scripts/agent/capture_codex_request.py` records that request against a
-//! local server (`tests/fixtures/agent/codex_request.json`) and the tests
+//! LiteLLM's Responses bridge turns them into a Responses request, and
+//! `chatgpt_plan.py` holds that to OpenAI's rules for plan usage: `store`
+//! false, `stream` true, the system prompt as `instructions`, function
+//! tools only and none of the fields a plan does not support.
+//! `scripts/agent/capture_plan_request.py` records that request against a
+//! local server (`tests/fixtures/agent/plan_request.json`) and the tests
 //! here hold the desktop's to it.
 //!
 //! The desktop sends it through genai's Responses adapter: the options keep
-//! nothing genai would add outside the allowed list, and the body LiteLLM
-//! would send goes in `extra_body`, which genai merges last, key by key.
-//! The bearer token and these headers come per request from the plan's
-//! credential ([`super::refresh::PlanCredentials`]).
+//! nothing genai would add to the body, which goes in
+//! `extra_body`, which genai merges last, key by key. The bearer token comes
+//! per request from the plan's credential ([`super::PlanCredentials`]).
+//!
+//! The Agent has no audio to send, which the web refuses here: a message's
+//! parts are text and images, and anything else is left out.
 
 use crate::agent::contract::model::ResolvedModel;
 use genai::chat::{
     ChatMessage, ChatOptions, ChatRequest, ChatRole, ContentPart, ReasoningEffort, ToolName,
 };
 use serde_json::{json, Map, Value};
-use std::sync::LazyLock;
-
-/// LiteLLM's `DEFAULT_ORIGINATOR`.
-pub const ORIGINATOR: &str = "codex_cli_rs";
-
-/// The LiteLLM the plan request was recorded from: its version is the user
-/// agent's. The web pins 1.110.1 since 5a5a60bfc, recorded in the web's
-/// locked environment (1.106.6 could not make a request there: its
-/// Responses path imported a module that needs a newer `mcp` than the
-/// web's 1.30.0). Against 1.104.0 only the user agent's version changed;
-/// the body, the other headers and the default instructions are the same.
-pub const LITELLM_VERSION: &str = "1.110.1";
-
-/// The keys the provider lets through (its `allowed_keys`).
-pub const ALLOWED_KEYS: &[&str] = &[
-    "model",
-    "input",
-    "instructions",
-    "stream",
-    "store",
-    "include",
-    "tools",
-    "tool_choice",
-    "reasoning",
-    "previous_response_id",
-    "truncation",
-];
-
-/// LiteLLM's `CHATGPT_DEFAULT_INSTRUCTIONS`, verbatim.
-pub static DEFAULT_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
-    serde_json::from_str::<Value>(include_str!("codex_instructions.json"))
-        .ok()
-        .and_then(|v| v["instructions"].as_str().map(str::to_string))
-        .unwrap_or_default()
-});
-
-/// Python's `platform.system()` names.
-fn os_type() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "Darwin",
-        "linux" => "Linux",
-        "windows" => "Windows",
-        "freebsd" => "FreeBSD",
-        _ => "Unknown",
-    }
-}
-
-/// Python's `platform.machine()` names.
-fn machine() -> &'static str {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "arm64",
-        ("windows", "x86_64") => "AMD64",
-        ("windows", "aarch64") => "ARM64",
-        (_, arch) => arch,
-    }
-}
-
-/// LiteLLM's `_safe_header_value`: printable ASCII, anything else `_`.
-fn safe_header(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| if (' '..='~').contains(&c) { c } else { '_' })
-        .collect()
-}
-
-/// LiteLLM's `get_chatgpt_user_agent` for a process with no terminal:
-/// `codex_cli_rs/<litellm version> (<os> <release>; <arch>) unknown`.
-pub static USER_AGENT: LazyLock<String> = LazyLock::new(|| {
-    let release = sysinfo::System::kernel_version()
-        .filter(|r| !r.trim().is_empty())
-        .unwrap_or_else(|| "0".into());
-    safe_header(&format!(
-        "{}/{} ({} {}; {}) unknown",
-        ORIGINATOR,
-        LITELLM_VERSION,
-        os_type(),
-        release.trim(),
-        machine()
-    ))
-});
-
-/// The headers a plan request carries besides its bearer token (LiteLLM's
-/// `get_chatgpt_default_headers`): a fresh session id per request, as
-/// LiteLLM takes its per-call id, and the account when it is known.
-pub fn headers(account_id: Option<&str>) -> Vec<(String, String)> {
-    let mut h = vec![
-        ("accept".to_string(), "text/event-stream".to_string()),
-        ("originator".to_string(), ORIGINATOR.to_string()),
-        ("user-agent".to_string(), USER_AGENT.clone()),
-        ("session_id".to_string(), uuid::Uuid::new_v4().to_string()),
-    ];
-    if let Some(a) = account_id.filter(|a| !a.is_empty()) {
-        h.push(("ChatGPT-Account-Id".to_string(), safe_header(a)));
-    }
-    h
-}
 
 /// A plan model (D-026: the resolved row's `chatgpt/` id decides).
-pub fn is_plan(model: &ResolvedModel) -> bool {
+fn is_plan(model: &ResolvedModel) -> bool {
     crate::agent::providers::is_subscription(&model.catalog_id)
 }
 
 /// The request and options for one model call: unchanged for any model but
-/// a plan's; for a plan's, LiteLLM's body and nothing genai would add
-/// outside the allowed keys.
+/// a plan's; for a plan's, the web's body and nothing genai would add to it.
 pub fn shape(
     model: &ResolvedModel,
     request: ChatRequest,
@@ -152,7 +54,7 @@ pub fn shape(
     options.prompt_cache_key = None;
     options.cache_control = None;
     options.tool_choice = None;
-    // No `summary` and no genai-added `include`: what LiteLLM sends.
+    // No `summary` and no genai-added `include`.
     options.capture_reasoning_content = Some(false);
     if effort.is_none() {
         // An effort with no keyword: genai then adds no `reasoning` and does
@@ -163,17 +65,16 @@ pub fn shape(
     (request, options)
 }
 
-/// The body LiteLLM sends for this request (the bridge's
-/// `transform_request`, then the provider's rewrite).
-pub fn body(model_name: &str, request: &ChatRequest, effort: Option<&str>) -> Value {
+/// The body of a plan request (the bridge's `transform_request`, then the
+/// web's `enforce`).
+fn body(model_name: &str, request: &ChatRequest, effort: Option<&str>) -> Value {
     let (input, system) = input_items(request);
     let mut b = Map::new();
     b.insert("model".into(), json!(model_name));
     b.insert("input".into(), Value::Array(input));
-    b.insert(
-        "instructions".into(),
-        json!(instructions(system.as_deref())),
-    );
+    if let Some(s) = system {
+        b.insert("instructions".into(), json!(s));
+    }
     if let Some(e) = effort {
         b.insert("reasoning".into(), json!({"effort": e}));
     }
@@ -184,19 +85,7 @@ pub fn body(model_name: &str, request: &ChatRequest, effort: Option<&str>) -> Va
         b.insert("tools".into(), Value::Array(tools));
     }
     b.insert("store".into(), json!(false));
-    b.insert("include".into(), json!(["reasoning.encrypted_content"]));
     Value::Object(b)
-}
-
-/// The provider's instructions: its default, then the run's own system
-/// prompt after a blank line, unless the default is already in it.
-pub fn instructions(system: Option<&str>) -> String {
-    let base = DEFAULT_INSTRUCTIONS.as_str();
-    match system.filter(|s| !s.is_empty()) {
-        Some(s) if s.contains(base) => s.to_string(),
-        Some(s) => format!("{}\n\n{}", base, s),
-        None => base.to_string(),
-    }
 }
 
 fn input_text(text: &str) -> Value {
@@ -224,7 +113,8 @@ fn content_parts(msg: &ChatMessage, output: bool) -> Vec<Value> {
 
 /// The conversation as Responses input items, and the system prompt (the
 /// run's, then any leading system messages, joined with a space as the
-/// bridge joins them).
+/// bridge joins them). A later system message becomes a developer one: a
+/// plan takes no system-role item.
 fn input_items(request: &ChatRequest) -> (Vec<Value>, Option<String>) {
     let mut system = request.system.clone().filter(|s| !s.is_empty());
     let mut items = Vec::new();
@@ -241,7 +131,7 @@ fn input_items(request: &ChatRequest) -> (Vec<Value>, Option<String>) {
                         None => t,
                     });
                 }
-                _ => items.push(json!({"type": "message", "role": "system",
+                _ => items.push(json!({"type": "message", "role": "developer",
                                        "content": content_parts(msg, false)})),
             },
             ChatRole::User => items.push(json!({"type": "message", "role": "user",
