@@ -8,9 +8,9 @@ use crate::agent::mcp::client::McpClient;
 use crate::agent::mcp::errors::Kind;
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::testing::{
-    assert_trader_safe, reply_raw, respond, spec, FakeClock, FakeServer, Handler, Seam,
+    assert_trader_safe, reply_raw, respond, spec, FakeClock, FakeServer, Handler, Keyless, Seam,
 };
-use crate::agent::mcp::transport::{Clock, Failure, Timeouts, Transport};
+use crate::agent::mcp::transport::{Clock, Failure, Header, Timeouts, Transport};
 use crate::agent::mcp::wire::Reply;
 use serde_json::{Map, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -55,7 +55,7 @@ impl Transport for Slow {
     async fn post(
         &self,
         url: &str,
-        headers: &[(&'static str, String)],
+        headers: &[Header<'_>],
         body: Vec<u8>,
         timeouts: Timeouts,
     ) -> Result<Reply, Failure> {
@@ -78,7 +78,7 @@ fn slow(
     spec: McpServerSpec,
     method: &'static str,
     seconds: u64,
-) -> (McpClient, Arc<FakeServer>, Arc<FakeClock>) {
+) -> (Keyless, Arc<FakeServer>, Arc<FakeClock>) {
     let server = Arc::new(FakeServer::default());
     let clock = Arc::new(FakeClock::default());
     let transport = Slow {
@@ -88,7 +88,7 @@ fn slow(
         takes: Duration::from_secs(seconds),
     };
     let client = McpClient::new(Arc::new(spec), Arc::new(transport), clock.clone());
-    (client, server, clock)
+    (Keyless(client), server, clock)
 }
 
 /// A server whose tool calls may take two minutes, as one the trader adds.

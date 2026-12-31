@@ -1,7 +1,8 @@
-//! The prompt section that teaches the model what each external data
-//! server is for (the web's `services/agent/mcp/prompt.py`): generated from
-//! the registry, and added only to a run offered the external data tools,
-//! so a surface is never taught a tool it does not have.
+//! The prompt section that teaches the model what each connector is for
+//! (the web's `services/agent/mcp/prompt.py`): generated from the ones that
+//! are on, and added only to a run offered the external data tools, so a
+//! surface is never taught a tool it does not have. The web's lines about
+//! approvals, `sql` and `show_media` are for tools the desktop does not have.
 
 use super::registry::McpServerSpec;
 use crate::agent::contract::policy::SectionSource;
@@ -22,23 +23,39 @@ const RULES: &str = "- The broker tools come first for live quotes, intraday can
   chains, funds, positions and orders. Use these servers for what the broker
   does not give.
 - Each server below is the publisher's own data, not a website about it. When
-  the operator names that publisher or asks for a figure it publishes (market
-  breadth, gainers and losers, a 52-week high or low, a corporate action, an
-  index valuation), call the server. Never answer those from web search or
-  web research, which restate the same numbers second hand; keep web search for
-  news, commentary and events.
+  the operator asks for data its line names, call the server. Never answer
+  those from web search or web research, which restate the same numbers second
+  hand; keep web search for news, commentary and events.
+- A server holds only what its line names, not everything its publisher puts
+  out. For anything else, do not call it or list its tools to look: answer from
+  the broker tools, or from web search when you have it.
 - Pass the server key exactly. When unsure of a tool's name or arguments, call
   list_mcp_tools first, with tool set for one tool's full arguments. Cached.
 - If a server fails, say the source is unavailable right now and answer from
   the broker tools where you can. Do not retry it more than once.";
 
 fn server_line(spec: &McpServerSpec) -> String {
-    let mut line = format!("- {} ({}): use for {}.", spec.key, spec.title, spec.use_for);
+    let mut line = format!("- {} ({})", spec.key, spec.title);
+    let (use_for, description) = (sentence(&spec.use_for), sentence(&spec.description));
+    if !use_for.is_empty() {
+        line.push_str(&format!(": use for {}", use_for));
+    } else if !description.is_empty() {
+        line.push_str(&format!(": {}", description));
+    }
     if !spec.caveats.is_empty() {
         line.push(' ');
-        line.push_str(&spec.caveats);
+        line.push_str(&sentence(&spec.caveats));
     }
     line
+}
+
+/// `text` on one line, ending in exactly one full stop; empty stays empty.
+fn sentence(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.trim_end_matches([' ', '.']) {
+        "" => String::new(),
+        text => format!("{}.", text),
+    }
 }
 
 /// The section for the servers offered on a surface, or `None` when there
@@ -71,8 +88,8 @@ pub fn mcp_prompt_section(servers: &[Arc<McpServerSpec>]) -> Option<PromptSectio
 }
 
 /// The EXTERNAL DATA section, on a run whose external data switch is on
-/// (the run's capability: the trader's setting and a server registered for
-/// the surface).
+/// (the run's capability: the trader's setting and a connector on for the
+/// surface).
 pub struct ExternalDataSection;
 
 impl SectionSource for ExternalDataSection {
@@ -85,7 +102,7 @@ impl SectionSource for ExternalDataSection {
         if !caps.mcp_enabled {
             return Vec::new();
         }
-        mcp_prompt_section(&app.agent.mcp().for_surface(surface))
+        mcp_prompt_section(&app.agent.mcp().for_surface(app, surface))
             .into_iter()
             .collect()
     }

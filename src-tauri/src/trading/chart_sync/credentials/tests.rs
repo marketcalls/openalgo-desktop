@@ -66,6 +66,22 @@ fn a_chatgpt_sign_ins_tokens_are_found_inside_its_record() {
     }
 }
 
+/// A connector's header value is searched for whole and without its scheme:
+/// a trader pastes the key alone into an indicator.
+#[test]
+fn a_connectors_key_is_found_with_and_without_its_scheme() {
+    use crate::agent::mcp::headers::secret_name;
+    let t = ctx();
+    let (key, header) = (value("connector"), secret_name("acme", "Authorization"));
+    let sent = format!("Bearer {}", key);
+    let conn = t.ctx.sqlite.conn().unwrap();
+    crate::agent::models::secrets::set(&conn, &t.ctx.security, &header, &sent).unwrap();
+    drop(conn);
+    let found = found(&held(&t.ctx).unwrap());
+    assert_eq!(found.get(&key), Some(&Kind::ServerSecret));
+    assert_eq!(found.get(&sent), Some(&Kind::ServerSecret));
+}
+
 /// One credential in every store the reader reads, each written with its
 /// own store's sealing (so a reader that bound a value to another row
 /// would fail here).

@@ -533,6 +533,7 @@ const CACHES: &[(&str, usize, &str)] = &[
         1,
         "families::xts::session::MarketSessions",
     ),
+    ("agent/mcp/mod.rs", 1, "ExternalData.saved"),
     ("trading/instrument.rs", 1, "FactsCache"),
     (
         "trading/chart_sync/mod.rs",

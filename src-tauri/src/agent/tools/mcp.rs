@@ -1,4 +1,4 @@
-//! External data over MCP: one toolkit for every registered server (the
+//! External data over MCP: one toolkit for every connector switched on (the
 //! web's `services/agent/tools/mcp.py`, toolkit `mcp`).
 //!
 //! Two tools, whatever the number of servers: `list_mcp_tools` returns a
@@ -14,6 +14,10 @@
 //! `trust="third-party"`. The tools are read-only and need no approval; no
 //! OpenAlgo key or broker credential ever goes to a server.
 //!
+//! Every operation asks for its connector again (`ExternalData::open`): one
+//! the trader changed, switched off or deleted while the turn runs is sent
+//! nothing more.
+//!
 //! A long answer is paged ([`paging`]); the full text is kept five minutes
 //! so page two needs no second call, and page one always calls, so a live
 //! snapshot is never served from memory.
@@ -27,8 +31,8 @@ use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
     AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
-use crate::agent::mcp::client::McpClient;
-use crate::agent::mcp::errors::{self, Kind, McpError};
+use crate::agent::mcp::client::{tool_name, ToolList};
+use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::tools::service::py_repr;
@@ -62,7 +66,7 @@ pub const GROUP: ToolGroup = ToolGroup {
 };
 
 fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    let servers = ctx.app.agent.mcp().for_surface(ctx.surface);
+    let servers = ctx.app.agent.mcp().for_surface(&ctx.app, ctx.surface);
     [
         ("list_mcp_tools", Which::List),
         ("call_mcp_tool", Which::Call),
@@ -301,17 +305,18 @@ impl McpTool {
         ))
     }
 
-    /// A transport for the server, or its failure as the model reads it.
-    fn client(
+    /// The tools the server offers now, or its failure as the model reads it.
+    async fn offered(
         &self,
         ctx: &ToolCtx,
         spec: &Arc<McpServerSpec>,
         mcp_tool: Option<&str>,
-    ) -> Result<Arc<McpClient>, ToolOutcome> {
-        ctx.app.agent.mcp().client(spec).ok_or_else(|| {
-            let e = errors::unreachable(spec, "no transport");
-            failure(self.spec.name, spec, &e, mcp_tool)
-        })
+    ) -> Result<ToolList, ToolOutcome> {
+        let listed = match ctx.app.agent.mcp().open(&ctx.app, spec).await {
+            Ok((client, credentials)) => client.list_tools(&credentials).await,
+            Err(e) => Err(e),
+        };
+        listed.map_err(|e| failure(self.spec.name, spec, &e, mcp_tool))
     }
 
     async fn list(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
@@ -321,26 +326,16 @@ impl McpTool {
             Err(r) => return r,
         };
         let wanted = as_text(args.get("tool")).trim().to_string();
-        let client = match self.client(ctx, &spec, None) {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        let tools = match client.list_tools(false).await {
+        let tools = match self.offered(ctx, &spec, None).await {
             Ok(t) => t,
-            Err(e) => return failure(tool, &spec, &e, None),
-        };
-        let name_of = |t: &Map<String, Value>| {
-            t.get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
+            Err(r) => return r,
         };
         let labels = [("server", Some(spec.key.as_str())), ("trust", Some(TRUST))];
         if wanted.is_empty() {
             let rows: Vec<Row> = tools
                 .iter()
                 .map(|t| Row {
-                    name: name_of(t),
+                    name: tool_name(t).to_string(),
                     summary: catalogue::summary(t.get("description")),
                     arguments: catalogue::argument_types(t.get("inputSchema")),
                     required: catalogue::compact_schema(t.get("inputSchema")).required,
@@ -356,9 +351,9 @@ impl McpTool {
             };
             return wrapped(tool, &payload, &labels);
         }
-        let Some(found) = tools.iter().find(|t| name_of(t) == wanted) else {
-            let mut names: Vec<String> = tools.iter().map(name_of).collect();
-            names.sort();
+        let Some(found) = tools.iter().find(|t| tool_name(t) == wanted) else {
+            let mut names: Vec<&str> = tools.iter().map(tool_name).collect();
+            names.sort_unstable();
             let shown: String = wanted.chars().take(80).collect();
             return ToolOutcome::invalid_argument(
                 "tool",
@@ -375,7 +370,7 @@ impl McpTool {
             server: &spec.key,
             title: &spec.title,
             tool: OneTool {
-                name: name_of(found),
+                name: tool_name(found).to_string(),
                 description: catalogue::description(found.get("description")),
                 input_schema: catalogue::compact_schema(found.get("inputSchema")),
             },

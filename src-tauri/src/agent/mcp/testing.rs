@@ -1,14 +1,18 @@
 //! A scripted MCP server behind the transport seam and a clock moved by
 //! hand (the web's `FakeServer` and `FakeClock` in `test_agent_mcp.py`).
-//! Production registers no server, so tests register these stand-ins.
+//! Tests install stand-in connectors, or keep the saved ones and answer for
+//! them all ([`answer_for_all`]); nothing here reaches a network.
 
-use super::registry::McpServerSpec;
-use super::transport::{Clock, Failure, Timeouts, Transport};
+use super::client::{McpClient, ServerCheck, ToolList, ToolResult};
+use super::errors::McpError;
+use super::headers::Credentials;
+use super::registry::{Connector, McpServerSpec, Source};
+use super::transport::{Clock, Failure, Header, Timeouts, Transport};
 use super::wire::Reply;
-use super::{Connector, ExternalData};
+use super::{Dialer, ExternalData};
 use async_trait::async_trait;
 use parking_lot::Mutex;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -212,7 +216,7 @@ impl Transport for Seam {
     async fn post(
         &self,
         url: &str,
-        headers: &[(&'static str, String)],
+        headers: &[Header<'_>],
         body: Vec<u8>,
         timeouts: Timeouts,
     ) -> Result<Reply, Failure> {
@@ -220,7 +224,7 @@ impl Transport for Seam {
             url: url.into(),
             headers: headers
                 .iter()
-                .map(|(k, v)| (k.to_string(), v.clone()))
+                .map(|h| (h.name.to_string(), h.value.to_string()))
                 .collect(),
             payload: serde_json::from_slice(&body).unwrap_or(Value::Null),
             timeouts,
@@ -259,17 +263,72 @@ pub fn demo_servers() -> Vec<McpServerSpec> {
     vec![spec("demo_eod"), live]
 }
 
-/// Register `servers` on `hub`, every one served by `server` on `clock`.
+fn dialer(server: &Arc<FakeServer>) -> Dialer {
+    let server = server.clone();
+    Arc::new(move |_: &McpServerSpec| Some(Arc::new(Seam(server.clone())) as Arc<dyn Transport>))
+}
+
+/// Make `servers` the only connectors of `hub`, each switched on and served
+/// by `server` on `clock`.
 pub fn install(
     hub: &ExternalData,
     servers: Vec<McpServerSpec>,
     server: &Arc<FakeServer>,
     clock: &Arc<FakeClock>,
 ) {
-    let s = server.clone();
-    let connector: Connector =
-        Arc::new(
-            move |_spec: &McpServerSpec| Some(Arc::new(Seam(s.clone())) as Arc<dyn Transport>),
-        );
-    hub.install(servers, connector, clock.clone());
+    let connectors = servers
+        .into_iter()
+        .map(|spec| Connector {
+            spec: Arc::new(spec),
+            source: Source::Builtin,
+            enabled: true,
+            row: None,
+        })
+        .collect();
+    hub.install(Some(connectors), dialer(server), clock.clone());
+}
+
+/// Keep the saved connectors of `hub`, every one answered by `server`.
+pub fn answer_for_all(hub: &ExternalData, server: &Arc<FakeServer>, clock: &Arc<FakeClock>) {
+    hub.install(None, dialer(server), clock.clone());
+}
+
+/// A client whose operations send no header of the connector's own.
+pub struct Keyless(pub McpClient);
+
+impl std::ops::Deref for Keyless {
+    type Target = McpClient;
+
+    fn deref(&self) -> &McpClient {
+        &self.0
+    }
+}
+
+impl Keyless {
+    pub async fn list_tools(&self, refresh: bool) -> Result<ToolList, McpError> {
+        let listed = self.0.list(&Credentials::default(), refresh).await?;
+        Ok(listed.offered.clone())
+    }
+
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<ToolResult, McpError> {
+        self.0
+            .call_tool(&Credentials::default(), name, arguments)
+            .await
+    }
+
+    pub async fn check(&self) -> ServerCheck {
+        self.0.check(&Credentials::default()).await
+    }
+}
+
+/// What a passing connection test found: the tools offered and the
+/// server's name.
+pub fn found(check: &ServerCheck) -> (usize, &str) {
+    let answered = check.result.as_ref().expect("the test passed");
+    let name = answered.server_info.get("name").and_then(Value::as_str);
+    (answered.tools.offered.len(), name.unwrap_or_default())
 }

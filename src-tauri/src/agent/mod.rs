@@ -35,8 +35,8 @@
 //!   before anything streams.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
-//! - `mcp/`: the external data servers the Agent reads over MCP (none is
-//!   registered today) and the EXTERNAL DATA prompt section.
+//! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
+//!   trader's own) and the EXTERNAL DATA prompt section.
 //! - `skills/`: the authoring guidance the Agent reads on demand and the
 //!   SKILLS prompt section.
 //! - `settings/`, `providers/`, `catalog/`, `models/`, `resolver`, `plan`,

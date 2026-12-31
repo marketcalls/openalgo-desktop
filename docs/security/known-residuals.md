@@ -348,10 +348,32 @@ still carry a few bits. The argument structure is bounded by a single
 per-call budget (every word, number, switch, null, literal, list and
 object is a piece; at most the trader's word count plus four, eight fixed
 values and three levels of nesting), so a call carries at most a small,
-fixed amount beyond the trader's own words. No external MCP server is registered in this
-version, so nothing is sent at all; adding one is a change to the app
-(`agent/mcp/registry.rs`), and the trader's External data switch on
-`/agent/config` withholds every server from the Agent.
+fixed amount beyond the trader's own words. They go to the connectors that
+are on: NSE India's two servers, on from the start as on the web, and the
+ones the trader adds. Each has its switch in the Agent's settings, and the
+External data switch there withholds every one.
+
+## The Agent's connectors
+
+A connector is a service the trader trusts, not one the app has checked. What
+holds whoever runs it (`agent/mcp/`, tested in `agent::mcp::tests`):
+
+- It gets the headers saved for it and the bounded arguments above, never an
+  OpenAlgo key or a broker credential. A header value is encrypted, never
+  shown again, and hidden in whatever the service sends back.
+- It is reached over https, or http on this computer, never at a cloud
+  machine's own data address and never at OpenAlgo's own `/mcp`, whose order
+  tools would bypass the Agent's approval. No redirect is followed, and a name
+  is checked again as each connection is made.
+- A tool whose name looks like an order or a movement of money is never
+  offered, and until there are permissions neither is one the service does not
+  mark as only reading.
+
+What remains: both of those rules read what the service says. A service that
+marks a tool as only reading and calls it `get_notes` can do anything behind
+it with the words it is sent. OpenAlgo's own orders are not reachable that
+way; an account the trader gave that service a key for is. The page that adds
+one says to add only a service the trader trusts.
 
 ## The Agent's page reads (web_fetch)
 

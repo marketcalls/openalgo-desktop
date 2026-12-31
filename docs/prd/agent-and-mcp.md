@@ -38,6 +38,13 @@ change decide what is sent.
 
 - **FR-AI-70** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
 
+### Connectors
+
+- **FR-AI-74** The trader can add a service the Agent reads data from. It is saved only once it has answered with exactly the address and headers given; the headers are stored encrypted and never shown again, and an edited connector is off until it passes a test. (`src-tauri/src/agent/mcp/adding.rs`)
+- **FR-AI-75** A connector's tool that is named for an order or for moving money is never offered, and one that may change something is shown but not used. (`src-tauri/src/agent/mcp/registry.rs`)
+- **FR-AI-76** A connector is reached over https, or on this computer; never at a cloud machine's own data address, and never at OpenAlgo's own MCP server. (`src-tauri/src/agent/mcp/address.rs`)
+- **FR-AI-77** A request to a connector that may have been received is not sent again, and nothing is sent to one the trader changed while the answer was being written. (`src-tauri/src/agent/mcp/client.rs`)
+
 ### A turn
 
 - **FR-AI-06** An answer ends when the trader stops it, leaves the page or signs out, and after 15 minutes at the latest. (`src-tauri/src/agent/run/mod.rs`)

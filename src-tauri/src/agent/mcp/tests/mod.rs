@@ -1,29 +1,35 @@
 //! External data (the web's `test/test_agent_mcp.py`): the client against a
 //! scripted server behind the transport seam ([`client`]), what may be sent
-//! twice ([`once`]), the toolkit, the
-//! switch, the prompt section, the registry and the taint boundary
-//! ([`toolkit`]), and the real HTTP transport against a local fake MCP
-//! server built from rmcp's own model types ([`http`]). Nothing here
-//! touches the network.
+//! twice ([`once`]), the toolkit, the switch, the prompt section and the
+//! taint boundary ([`toolkit`]), and the real HTTP transport against a local
+//! fake MCP server built from rmcp's own model types ([`http`]).
+//!
+//! The connectors themselves (the web's `test_agent_mcp_connectors.py` and
+//! `test_agent_mcp_tool_names.py`): the rules on names, addresses, headers,
+//! modules and a server's own words ([`rules`]), and saving, testing,
+//! switching and using them ([`connectors`]). Nothing here touches the
+//! network.
 
 mod client;
+mod connectors;
 mod http;
 mod once;
+mod rules;
 mod toolkit;
 
 use super::client::McpClient;
 use super::registry::McpServerSpec;
-use super::testing::{FakeClock, FakeServer, Seam};
+use super::testing::{FakeClock, FakeServer, Keyless, Seam};
 use std::sync::Arc;
 
 /// A client for `spec` on a fresh scripted server and clock.
-pub(super) fn client_for(spec: McpServerSpec) -> (Arc<McpClient>, Arc<FakeServer>, Arc<FakeClock>) {
+pub(super) fn client_for(spec: McpServerSpec) -> (Keyless, Arc<FakeServer>, Arc<FakeClock>) {
     let server = Arc::new(FakeServer::default());
     let clock = Arc::new(FakeClock::default());
-    let client = Arc::new(McpClient::new(
+    let client = McpClient::new(
         Arc::new(spec),
         Arc::new(Seam(server.clone())),
         clock.clone(),
-    ));
-    (client, server, clock)
+    );
+    (Keyless(client), server, clock)
 }

@@ -75,3 +75,41 @@ Not carried: the chat page's banner that asks to sign in again
 (`ChatGptSignInAgainBanner.tsx`, with the chat page), and the web's
 `scripts/chatgpt_plan_probe.py` and `chatgpt-plan-models` skill, which make real
 requests on a developer's plan.
+
+## Connectors (#2567, #2594, #2693, #2698)
+
+Carried from `services/agent/mcp/` (`store.py`, `adding.py`, `manage.py`,
+`modules.py`, `registry.py`, `tool_names.py`, `server_info.py`, `client.py`,
+`prompt.py`) and the connector routes of `blueprints/agent.py` to
+`src-tauri/src/agent/mcp/`: the list, what a server says of itself, adding one
+in two steps, the headers it sends, its switch and its test. The rules on tool
+names are held to the web's own two lists of names, and to every name NSE's
+servers list (`tests/fixtures/agent/nse_tool_names.json`). A request that may
+have arrived is never sent again (#2693).
+
+**NSE India's two servers are back and on from the start**, as on the web. The
+desktop took them out on 2026-10-09 because they stalled; a server that stalls
+is now paused, and its switch and the External data switch are the trader's.
+
+Not carried yet, so not shown: the permission for each tool (allow, ask, block)
+with its approval card, signing in to a connector in the browser, `sql`,
+pictures and views a tool returns, and modules other than NSE India's.
+
+Different from the web:
+
+- **Only a tool that says it only reads is offered** from a connector the trader
+  added, and only when its name agrees. The web lets the trader allow the rest
+  one by one; here they are listed as not used yet. An order's or money's name is
+  never offered on either.
+- **A connector is saved only after it answered.** The web's older route also
+  saves one untested and switched off.
+- **What is sent is bounded**: arguments are built from the trader's own words and
+  what the tool's schema lists (`agent/mcp/taint.rs`), as before.
+- **A name is checked again as each connection is made**, not only when it is
+  saved, by the rule every model address goes through.
+- **A connection that fails is explained for the trader's own service** ("its
+  address may be wrong"), not as somebody else's fault.
+- The list of connectors is kept in memory between changes
+  (`docs/port/no-keychain.md`), because an answer is prepared where the database
+  may not be waited for. A list that cannot be read switches every connector off,
+  as on the web.

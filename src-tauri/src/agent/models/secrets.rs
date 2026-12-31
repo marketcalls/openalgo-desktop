@@ -1,7 +1,8 @@
 //! The Agent's keys in `ag_secret` (the web's `agent_db` secret functions):
 //! provider keys (`provider:{kind}`), per-model overrides (`model:{id}`),
 //! and the rows other parts store here (`websearch:{provider}`,
-//! `oauth:chatgpt_plan`, `voice:openai`).
+//! `oauth:chatgpt_plan`, `voice:openai`, a connector's
+//! `mcp:{key}:header:{name}`).
 //!
 //! Each value is sealed with the app's data key (KEY-01,
 //! `messaging::sealed`), bound to its row by name, so a ciphertext copied
@@ -232,7 +233,8 @@ pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
 /// sealed it. A model that ran on one of them (or on the ChatGPT sign-in)
 /// can no longer pass its test, so its test result and default status go
 /// too, and the setup gate asks for a key again rather than letting the
-/// first message fail. A keyless model (a local server) keeps both.
+/// first message fail. A keyless model (a local server) keeps both. The
+/// same goes for a connector that sends a key.
 pub fn wipe(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "UPDATE ag_provider_model
@@ -244,5 +246,6 @@ pub fn wipe(conn: &Connection) -> Result<()> {
                             OR s.name = 'provider:' || ag_provider_model.provider_kind);
          DELETE FROM ag_secret;",
     )?;
+    crate::agent::mcp::store::forget_values(conn)?;
     Ok(())
 }

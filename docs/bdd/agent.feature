@@ -204,6 +204,88 @@ Feature: The Agent and the chart Assistant
       | /agent/config/voice   | Voice                |
       | /agent/config/nothing | Models               |
 
+  # Source: src-tauri/src/agent/mcp/adding.rs
+  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "a_connector_is_saved_only_once_it_answered"
+  # Test: src-tauri/src/server/tests/agent_external.rs "a_connector_is_added_edited_switched_and_deleted"
+  @FR-AI-74
+  Scenario: Adding a service of the trader's own
+    Given a service that answers only with the trader's key
+    When the trader adds its address with that key as a header
+    Then OpenAlgo tests it first and saves it switched on
+    And the page shows that a value is saved for the header, and not the value
+
+  # Source: src-tauri/src/agent/mcp/adding.rs
+  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "a_connector_is_saved_only_once_it_answered"
+  @FR-AI-74
+  Scenario: A service that refuses the key
+    When the trader adds its address with a wrong key
+    Then the trader is told that the service refused the key
+    And nothing is saved
+
+  # Source: src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "an_edited_connector_is_off_until_it_passes_a_test"
+  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "a_test_that_finished_after_an_edit_is_not_recorded"
+  @FR-AI-74
+  Scenario: Editing a connector
+    Given a connector that is on
+    When the trader changes its address or a header
+    Then it is off
+    And it can be switched on again only after a test with the new settings passed
+
+  # Source: src-tauri/src/agent/mcp/registry.rs
+  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "the_page_says_which_tools_the_agent_may_use"
+  # Test: src-tauri/src/agent/mcp/tests/rules.rs "a_tool_that_may_act_waits_and_the_servers_word_opens_nothing"
+  @FR-AI-75
+  Scenario Outline: Which tools of an added service the Agent may use
+    Given an added service that lists a tool named "<tool>" and marks it <mark>
+    When the trader opens the connector's page
+    Then the tool is shown as <shown>
+
+    Examples:
+      | tool         | mark                | shown                 |
+      | search_notes | as only reading     | used by the Agent     |
+      | save_note    | as changing things  | not used yet          |
+      | place_order  | as only reading     | never offered         |
+
+  # Source: src-tauri/src/agent/mcp/address.rs
+  # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
+  # Test: src-tauri/src/agent/mcp/tests/rules.rs "openalgos_own_mcp_server_is_refused"
+  @FR-AI-76
+  Scenario Outline: An address a connector may not have
+    When the trader adds a connector at <address>
+    Then it is refused with the reason
+    And nothing is sent
+
+    Examples:
+      | address                                          |
+      | http:// on another computer                      |
+      | 169.254.169.254                                  |
+      | OpenAlgo's own /mcp                              |
+      | an address with a key in it                      |
+
+  # Source: src-tauri/src/agent/mcp/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/once.rs "a_tool_call_that_may_have_reached_the_server_is_never_sent_again"
+  @FR-AI-77
+  Scenario: A service that does not answer in time
+    Given the Agent sent a request to a connector
+    When no answer comes back in time
+    Then the request is not sent a second time
+    And the Agent says that the service may still be working on it
+
+  # Source: src-tauri/src/agent/mcp/mod.rs
+  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "a_turn_stops_using_a_connector_that_changed"
+  @FR-AI-77
+  Scenario Outline: A connector changed while the Agent is answering
+    Given an answer that is being written with a connector on
+    When the trader <change> it
+    Then the Agent sends nothing more to it in that answer
+
+    Examples:
+      | change       |
+      | edits        |
+      | switches off |
+      | deletes      |
+
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"
   @FR-AI-07

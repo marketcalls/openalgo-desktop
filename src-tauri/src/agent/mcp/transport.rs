@@ -6,8 +6,9 @@
 //! resolved through the guarded resolver that never hands out a link-local
 //! address) with the server's connect timeout; each request carries its own
 //! limit for a read and is bounded by what is left of its call's deadline.
-//! One per registered server, built when the server is first used. No OpenAlgo key or broker
-//! credential is ever sent.
+//! One per connector, built when it is first used. No OpenAlgo key or
+//! broker credential is ever sent: a connector gets only the headers saved
+//! for it.
 
 use super::wire::Reply;
 use async_trait::async_trait;
@@ -61,13 +62,32 @@ pub enum Failure {
     Unreachable(String),
 }
 
+impl Failure {
+    /// A request that could not even be written.
+    fn unsendable(detail: &str) -> Failure {
+        Failure::NotSent {
+            timed_out: false,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// One header of a request. A `secret` value is marked for the HTTP client,
+/// which then leaves it out of anything it prints.
+#[derive(Clone, Copy)]
+pub struct Header<'a> {
+    pub name: &'a str,
+    pub value: &'a str,
+    pub secret: bool,
+}
+
 /// One POST of one JSON-RPC message.
 #[async_trait]
 pub trait Transport: Send + Sync {
     async fn post(
         &self,
         url: &str,
-        headers: &[(&'static str, String)],
+        headers: &[Header<'_>],
         body: Vec<u8>,
         timeouts: Timeouts,
     ) -> Result<Reply, Failure>;
@@ -122,13 +142,16 @@ impl Transport for HttpTransport {
     async fn post(
         &self,
         url: &str,
-        headers: &[(&'static str, String)],
+        headers: &[Header<'_>],
         body: Vec<u8>,
         timeouts: Timeouts,
     ) -> Result<Reply, Failure> {
         let mut request = self.client.post(url).timeout(timeouts.total).body(body);
-        for (name, value) in headers {
-            request = request.header(*name, value);
+        for header in headers {
+            let mut value = reqwest_agent::header::HeaderValue::from_str(header.value)
+                .map_err(|_| Failure::unsendable("a header value cannot be sent"))?;
+            value.set_sensitive(header.secret);
+            request = request.header(header.name, value);
         }
         // A connection that is not made ends at the shorter connect timeout,
         // as not sent; what this limit ends may have gone out.

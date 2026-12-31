@@ -35,7 +35,7 @@ pub fn proxied_https(ext: &axum::http::Extensions) -> bool {
 }
 
 /// The configured public host (`host_server`), lower case.
-fn tunnel_host(cfg: &crate::config::ServerConfig) -> Option<String> {
+pub(crate) fn tunnel_host(cfg: &crate::config::ServerConfig) -> Option<String> {
     cfg.host_server
         .as_deref()
         .and_then(|h| url::Url::parse(h).ok())

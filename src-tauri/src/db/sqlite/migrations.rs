@@ -151,6 +151,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "122_chatgpt_plan_sign_in",
         crate::agent::chatgpt::record::migrate,
     ),
+    (
+        "123_agent_mcp_connectors",
+        crate::agent::mcp::store::migrate,
+    ),
 ];
 
 /// Run all database migrations

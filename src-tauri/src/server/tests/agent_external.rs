@@ -1,11 +1,12 @@
-//! The external data routes against the web's `get_mcp_servers` and
-//! `test_mcp_servers`: the paths, the envelopes, the refusals, and a
-//! connection test against stand-in servers behind the transport seam.
+//! The connector routes over HTTP: the paths, who may call them, the
+//! envelopes and status codes, and a connector added, edited, switched and
+//! deleted. What each operation does is tested in `agent::mcp::tests`.
 
 use super::*;
-use crate::agent::mcp::testing::{
-    demo_servers, install, reply_raw, respond, FakeClock, FakeServer, Seen,
-};
+use crate::agent::mcp::testing::{answer_for_all, reply_raw, respond, FakeClock, FakeServer, Seen};
+
+const SERVERS: &str = "/agent/api/mcp/servers";
+const ACME: &str = "/agent/api/mcp/servers/acme";
 
 fn call(method: Method, path: &str, body: Option<&str>, cookie: &str, csrf: &str) -> Request<Body> {
     let r = Request::builder()
@@ -21,142 +22,239 @@ fn call(method: Method, path: &str, body: Option<&str>, cookie: &str, csrf: &str
     with_session(r, cookie, Some(csrf))
 }
 
+/// The app with every connector answered by one stand-in server.
+fn answered() -> (H, Arc<FakeServer>) {
+    let h = H::new();
+    let server = Arc::new(FakeServer::default());
+    answer_for_all(
+        h.ctx().agent.mcp(),
+        &server,
+        &Arc::new(FakeClock::default()),
+    );
+    (h, server)
+}
+
 #[tokio::test]
-async fn the_external_data_routes_answer_as_the_web() {
+async fn every_connector_route_needs_the_signed_in_trader() {
+    let (h, server) = answered();
+    let routes = [
+        (Method::GET, "/agent/api/mcp".to_string()),
+        (Method::POST, "/agent/api/mcp/test".to_string()),
+        (Method::POST, "/agent/api/mcp/probe".to_string()),
+        (Method::POST, SERVERS.to_string()),
+        (Method::PUT, ACME.to_string()),
+        (Method::PATCH, ACME.to_string()),
+        (Method::DELETE, ACME.to_string()),
+        (Method::PUT, format!("{}/auth", ACME)),
+        (Method::GET, format!("{}/icon", ACME)),
+    ];
     let table = routes::table();
-    for (method, path) in [
-        (Method::GET, "/agent/api/mcp"),
-        (Method::POST, "/agent/api/mcp/test"),
-    ] {
+    for (method, path) in routes {
+        let pattern = path.replace("/acme", "/{key}");
         assert!(
-            table.iter().any(|r| r.method == method && r.path == path),
+            table
+                .iter()
+                .any(|r| r.method == method && r.path == pattern),
             "{} {}",
             method,
             path
         );
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(&path)
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = h.json(request).await;
+        assert!(
+            matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+            "{} {}: {}",
+            method,
+            path,
+            status
+        );
     }
-    let h = H::new();
-    let (s, _) = h.json(get("/agent/api/mcp")).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (c, t) = h.session(true);
-    // Nothing registered: the switch, on by default, and no server.
-    let (s, v) = h
-        .json(call(Method::GET, "/agent/api/mcp", None, &c, &t))
-        .await;
-    assert_eq!(
-        (s, v),
-        (
-            StatusCode::OK,
-            json!({"status": "success", "enabled": true, "servers": []})
-        )
-    );
-    for (body, status, message) in [
-        (
-            Some("[1]"),
-            StatusCode::BAD_REQUEST,
-            Some("The request body must be a JSON object"),
-        ),
-        (
-            Some(r#"{"server": "nope"}"#),
-            StatusCode::BAD_REQUEST,
-            Some("Unknown external data server"),
-        ),
-        (
-            Some(r#"{"server": 5}"#),
-            StatusCode::BAD_REQUEST,
-            Some("Unknown external data server"),
-        ),
-        (Some("{}"), StatusCode::OK, None),
-        (None, StatusCode::OK, None),
-    ] {
-        let (s, v) = h
-            .json(call(Method::POST, "/agent/api/mcp/test", body, &c, &t))
-            .await;
-        assert_eq!(s, status, "{:?}", body);
-        match message {
-            Some(m) => assert_eq!(v, json!({"status": "error", "message": m})),
-            None => assert_eq!(v, json!({"status": "success", "results": []})),
-        }
-    }
+    assert!(server.seen.lock().is_empty());
 }
 
 #[tokio::test]
-async fn a_connection_test_reports_each_server_in_a_200() {
-    let h = H::new();
+async fn the_listing_has_the_switch_the_connectors_and_the_modules() {
+    let (h, server) = answered();
     let (c, t) = h.session(true);
-    let server = Arc::new(FakeServer::default());
+    let (s, v) = h
+        .json(call(Method::GET, "/agent/api/mcp", None, &c, &t))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        (&v["status"], &v["enabled"], &v["max_custom"]),
+        (&json!("success"), &json!(true), &json!(20))
+    );
+    let nse = &v["servers"][0];
+    assert_eq!(
+        (&nse["key"], &nse["source"], &nse["module_slug"]),
+        (&json!("nse_bhavcopy"), &json!("builtin"), &json!("nse"))
+    );
+    assert_eq!(nse["server_info"], Value::Null);
+    let module = &v["modules"][0];
+    assert_eq!(module["keys"], json!(["nse_bhavcopy", "nse_cm_market"]));
+    assert_eq!(module["hosts"], json!(["mcp.nseindia.in"]));
+    assert!(server.seen.lock().is_empty(), "listing contacts no server");
+}
+
+#[tokio::test]
+async fn the_connection_test_answers_a_200_whatever_it_found() {
+    let (h, server) = answered();
+    let (c, t) = h.session(true);
     server.on(
         "initialize",
         respond(|server: &FakeServer, seen: &Seen| {
-            if seen.url.contains("demo_live") {
-                return Ok(reply_raw(503, &[], "down"));
+            if seen.url.contains("bhavcopy") {
+                return server.default_reply(seen);
             }
-            server.default_reply(seen)
+            Ok(reply_raw(503, &[], "down"))
         }),
     );
-    install(
-        h.ctx().agent.mcp(),
-        demo_servers(),
-        &server,
-        &Arc::new(FakeClock::default()),
-    );
-    let (_, v) = h
-        .json(call(Method::GET, "/agent/api/mcp", None, &c, &t))
+    let bad = |message: &str| json!({"status": "error", "message": message});
+    let gone = bad(crate::agent::mcp::store::GONE);
+    for (body, status, answer) in [
+        (
+            "[1]",
+            StatusCode::BAD_REQUEST,
+            bad("The request body must be a JSON object"),
+        ),
+        (r#"{"server": "nope"}"#, StatusCode::NOT_FOUND, gone),
+        (
+            r#"{"server": 5}"#,
+            StatusCode::BAD_REQUEST,
+            bad("Unknown connector"),
+        ),
+    ] {
+        let (s, v) = h
+            .json(call(
+                Method::POST,
+                "/agent/api/mcp/test",
+                Some(body),
+                &c,
+                &t,
+            ))
+            .await;
+        assert_eq!((s, v), (status, answer), "{}", body);
+    }
+    for body in [None, Some("{}")] {
+        let (s, v) = h
+            .json(call(Method::POST, "/agent/api/mcp/test", body, &c, &t))
+            .await;
+        assert_eq!(s, StatusCode::OK);
+        let ok: Vec<(&Value, &Value)> = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (&r["key"], &r["ok"]))
+            .collect();
+        assert_eq!(
+            ok,
+            [
+                (&json!("nse_bhavcopy"), &json!(true)),
+                (&json!("nse_cm_market"), &json!(false))
+            ]
+        );
+    }
+}
+
+/// A connector from adding to deleting, as the page asks for it.
+#[tokio::test]
+async fn a_connector_is_added_edited_switched_and_deleted() {
+    let (h, server) = answered();
+    let (c, t) = h.session(true);
+    let value = ["acme", "fake", "value", "0001"].join("-");
+    let ask = |method: Method, path: &str, body: Value| {
+        call(method, path, Some(&body.to_string()), &c, &t)
+    };
+    let address = json!({"url": "https://192.0.2.10/mcp"});
+    let (s, v) = h
+        .json(ask(Method::POST, "/agent/api/mcp/probe", address))
         .await;
     assert_eq!(
-        v["servers"][0],
-        json!({"key": "demo_eod", "title": "Demo end-of-day data", "description": "Stand-in server for tests.", "url": "https://example.invalid/demo_eod/mcp"})
+        (s, &v["data"]["detected"]),
+        (StatusCode::OK, &json!("none"))
     );
-    let (s, v) = h
-        .json(call(
-            Method::POST,
-            "/agent/api/mcp/test",
-            Some(r#"{"server": "DEMO_LIVE"}"#),
-            &c,
-            &t,
-        ))
+
+    let form = json!({"title": "Acme", "url": "https://192.0.2.10/mcp", "auth_method": "header",
+                      "headers": {"X-Acme-Key": value}});
+    let (s, v) = h.json(ask(Method::POST, SERVERS, form.clone())).await;
+    assert_eq!(
+        (s, &v["data"]["key"]),
+        (StatusCode::CREATED, &json!("acme"))
+    );
+    assert_eq!(v["data"]["enabled"], true);
+    assert!(!v.to_string().contains(&value));
+    assert!(server
+        .seen
+        .lock()
+        .iter()
+        .any(|s| s.method() == "tools/list" && s.headers.get("X-Acme-Key") == Some(&value)));
+
+    let auth = format!("{}/auth", ACME);
+    let keep = json!({"auth_method": "header", "headers": {"X-Acme-Key": true}});
+    let (s, v) = h.json(ask(Method::PUT, &auth, keep)).await;
+    assert_eq!((s, &v["data"]["enabled"]), (StatusCode::OK, &json!(true)));
+
+    let (s, v) = h.json(ask(Method::PUT, ACME, form)).await;
+    assert_eq!((s, &v["data"]["enabled"]), (StatusCode::OK, &json!(false)));
+    let on = json!({"enabled": true});
+    let (s, _) = h.json(ask(Method::PATCH, ACME, on.clone())).await;
+    assert_eq!(s, StatusCode::CONFLICT, "it has to pass a test first");
+    let named = json!({"server": "acme"});
+    let (s, _) = h
+        .json(ask(Method::POST, "/agent/api/mcp/test", named))
         .await;
     assert_eq!(s, StatusCode::OK);
-    let results = v["results"].as_array().unwrap();
-    assert_eq!(results.len(), 1);
-    assert_eq!(
-        (results[0]["key"].clone(), results[0]["ok"].clone()),
-        (json!("demo_live"), json!(false))
+    let (s, v) = h.json(ask(Method::PATCH, ACME, on)).await;
+    assert_eq!((s, &v["data"]["enabled"]), (StatusCode::OK, &json!(true)));
+
+    let (s, v) = h.json(call(Method::DELETE, ACME, None, &c, &t)).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({"status": "success"})));
+    let (s, _) = h.json(call(Method::DELETE, ACME, None, &c, &t)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// The icon a server sent is served so that it can only be an image.
+#[tokio::test]
+async fn a_connectors_icon_can_only_be_an_image() {
+    let (h, server) = answered();
+    let (c, t) = h.session(true);
+    let icon = format!("{}/icon", ACME);
+    let (s, _) = h.json(call(Method::GET, &icon, None, &c, &t)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    server.on(
+        "initialize",
+        respond(|server: &FakeServer, seen: &Seen| {
+            let info = json!({"name": "acme", "icons": [{"src": "data:image/png;base64,iVBORw0KGgppbWFnZQ=="}]});
+            let session = server.default_reply(seen)?;
+            let id = session.headers.get("mcp-session-id").cloned().unwrap_or_default();
+            Ok(server.reply(
+                &seen.payload["id"],
+                json!({"serverInfo": info}),
+                &[("mcp-session-id", &id)],
+            ))
+        }),
     );
-    let (_, v) = h
-        .json(call(
-            Method::POST,
-            "/agent/api/mcp/test",
-            Some("{}"),
-            &c,
-            &t,
-        ))
+    let form = r#"{"title": "Acme", "url": "https://192.0.2.10/mcp", "auth_method": "none"}"#;
+    let (s, _) = h
+        .json(call(Method::POST, SERVERS, Some(form), &c, &t))
         .await;
-    let first = &v["results"][0];
-    assert_eq!(first["ok"], true);
-    assert_eq!(first["tool_count"], 2);
-    assert_eq!(first["server_name"], "fake-server");
-    assert_eq!(
-        first["message"],
-        "Demo end-of-day data answered and offers 2 tools."
-    );
-    let mut keys: Vec<&str> = first
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    keys.sort_unstable();
-    assert_eq!(
-        keys,
-        [
-            "key",
-            "latency_ms",
-            "message",
-            "ok",
-            "server_name",
-            "title",
-            "tool_count"
-        ]
-    );
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, headers, image) = h.send(call(Method::GET, &icon, None, &c, &t)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(image.starts_with(b"\x89PNG"));
+    for (name, value) in [
+        (header::CONTENT_TYPE, "image/png"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        ),
+    ] {
+        assert_eq!(headers[&name], value, "{}", name);
+    }
 }

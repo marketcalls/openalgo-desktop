@@ -23,7 +23,9 @@
 //! - Each value is split on `:::` (OpenAlgo's multi-part key convention) and
 //!   every part of at least 8 characters is a pattern; a value that is a
 //!   JSON object (the ChatGPT plan's sign-in record) gives each string in
-//!   it too, those of the objects inside it included, its `email` not.
+//!   it too, those of the objects inside it included, its `email` not; a
+//!   header value with its scheme (`Bearer <key>`, an Agent connector's)
+//!   gives the key alone too.
 //! - Values travel as [`Secret`]; nothing here logs, formats or returns
 //!   one, and [`Held`]'s `Debug` prints kinds and counts only.
 //!
@@ -39,7 +41,7 @@
 //! | `broker_token` | `auth`: the session and feed tokens of every row |
 //! | `telegram` | `bot_config.token` |
 //! | `alert_channel` | `alert_channels.webhook_url` (Slack, Discord) |
-//! | `server_secret` | `users.totp_secret`; the ngrok authtoken; every Agent secret (provider keys, the ChatGPT sign-in); Flow webhook tokens and secrets; Chartink and legacy strategy webhook ids |
+//! | `server_secret` | `users.totp_secret`; the ngrok authtoken; every Agent secret (provider keys, the ChatGPT sign-in, connectors' headers); Flow webhook tokens and secrets; Chartink and legacy strategy webhook ids |
 //!
 //! Not searched, each with its reason in `credentials/tests.rs`, which also
 //! holds this list against `key_vault::drop_encrypted_values`: the data key
@@ -140,9 +142,13 @@ impl Held {
         }
     }
 
-    /// A value, and when it is a JSON object, the strings in it.
+    /// A value, the credential in it when it starts with a scheme, and the
+    /// strings in it when it is a JSON object.
     fn add_with_members(&mut self, kind: Kind, value: &str) {
         self.add(kind, value);
+        if let Some((_, credential)) = crate::agent::mcp::headers::after_scheme(value) {
+            self.add(kind, credential);
+        }
         if let Ok(serde_json::Value::Object(members)) = serde_json::from_str(value) {
             self.add_strings(kind, &members);
         }

@@ -6,6 +6,7 @@
 
 use crate::agent::mcp::client::McpClient;
 use crate::agent::mcp::registry::McpServerSpec;
+use crate::agent::mcp::testing::{found, Keyless};
 use crate::agent::mcp::transport::{HttpTransport, SystemClock};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -156,11 +157,11 @@ async fn fake() -> Fake {
     Fake { port, seen, task }
 }
 
-fn client(port: u16, path: &str, read: Duration) -> McpClient {
+fn client(port: u16, path: &str, read: Duration) -> Keyless {
     client_of(port, path, read, Duration::from_secs(25))
 }
 
-fn client_of(port: u16, path: &str, read: Duration, call: Duration) -> McpClient {
+fn client_of(port: u16, path: &str, read: Duration, call: Duration) -> Keyless {
     let mut spec = McpServerSpec::new(
         "local",
         "Local data",
@@ -172,11 +173,11 @@ fn client_of(port: u16, path: &str, read: Duration, call: Duration) -> McpClient
     spec.call_deadline = call;
     spec.max_retries = 0;
     let transport = HttpTransport::new(spec.connect_timeout).unwrap();
-    McpClient::new(
+    Keyless(McpClient::new(
         Arc::new(spec),
         Arc::new(transport),
         Arc::new(SystemClock::default()),
-    )
+    ))
 }
 
 #[tokio::test]
@@ -184,11 +185,7 @@ async fn the_real_transport_speaks_to_an_mcp_server() {
     let f = fake().await;
     let c = client(f.port, "/mcp", Duration::from_secs(10));
     let check = c.check().await;
-    assert!(check.ok, "{:?}", check);
-    assert_eq!(
-        (check.tool_count, check.server_name.as_str()),
-        (1, "rmcp-fake")
-    );
+    assert_eq!(found(&check), (1, "rmcp-fake"));
     let tools = c.list_tools(false).await.unwrap();
     assert!(tools[0]["description"]
         .as_str()
