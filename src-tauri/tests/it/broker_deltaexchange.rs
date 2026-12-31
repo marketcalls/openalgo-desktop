@@ -1555,6 +1555,12 @@ async fn api_basket_legs_and_splits_carry_a_fraction_of_a_coin() {
         200,
         r#"{"success":true,"result":{"id":7400,"product_id":1600}}"#,
     );
+    m.on(
+        "GET",
+        "/v2/tickers/BTC_INR",
+        200,
+        fixture("ticker_btcusd.json"),
+    );
     let s = serve(&m).await;
     let app = app::App::new(&s).await;
     let sent = |from: usize| -> Vec<Value> {
@@ -1583,11 +1589,13 @@ async fn api_basket_legs_and_splits_carry_a_fraction_of_a_coin() {
     // All of it is traded: the web sends the two whole ones and stops.
     assert_eq!(sent(1), [json!(1.0), json!(1.0), json!(0.5)]);
 
+    // The sandbox takes the same leg; a split there is in whole coins.
     app.ctx.sqlite.set_analyze_mode(true).unwrap();
     let (_, body) = app.post("/api/v1/basketorder", basket).await;
-    assert_eq!(body["results"][0]["status"], "error", "{}", body);
+    assert_eq!(body["results"][0]["status"], "success", "{}", body);
     let (status, body) = app.post("/api/v1/splitorder", split).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{}", body);
+    assert_eq!(body["message"], "A split order takes a whole quantity");
     assert_eq!(
         m.calls("POST", "/v2/orders").len(),
         4,
@@ -1672,8 +1680,14 @@ async fn api_books_report_exact_crypto_sizes_like_the_web() {
 }
 
 #[tokio::test]
-async fn api_keeps_every_other_exchange_whole_and_the_sandbox_whole() {
+async fn api_keeps_every_other_exchange_whole_and_the_sandbox_takes_a_fraction() {
     let m = Mock::default();
+    m.on(
+        "GET",
+        "/v2/tickers/BTC_INR",
+        200,
+        fixture("ticker_btcusd.json"),
+    );
     let s = serve(&m).await;
     let app = app::App::new(&s).await;
     // Non-crypto exchanges refuse a fraction at validation, as before.
@@ -1687,14 +1701,23 @@ async fn api_keeps_every_other_exchange_whole_and_the_sandbox_whole() {
         "{}",
         body
     );
-    // The sandbox carries whole units: a fractional crypto order is refused.
+    // The sandbox takes the coin in the lots the exchange trades it in.
     app.ctx.sqlite.set_analyze_mode(true).unwrap();
     let (status, body) = app
         .post("/api/v1/placeorder", place_body("BTCINR", json!(0.0005)))
         .await;
+    assert_eq!(status, StatusCode::OK, "{}", body);
+    let held = app.ctx.sandbox.open_position("BTCINR", "CRYPTO", "NRML");
+    assert_eq!(json!(held.await.unwrap().quantity), json!(0.0005));
+    let (status, body) = app
+        .post("/api/v1/placeorder", place_body("BTCINR", json!(0.00005)))
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{}", body);
-    assert!(body["message"].as_str().unwrap().contains("whole-number"));
-    assert!(m.all().is_empty());
+    assert_eq!(
+        body["message"],
+        "Quantity must be in multiples of lot size 0.0001"
+    );
+    assert!(m.calls("POST", "/v2/orders").is_empty());
     app.shutdown().await;
 }
 
