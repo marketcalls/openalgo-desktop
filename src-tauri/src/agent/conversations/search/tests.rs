@@ -160,7 +160,10 @@ fn another_users_chats_are_never_searched() {
         "chat",
         &[("user", "NIFTY levels")],
     );
-    assert_eq!(found(&c, "nifty"), [("Mine".into(), "NIFTY levels".into())]);
+    assert_eq!(
+        found(&c, "nifty"),
+        [("Mine".to_string(), "NIFTY levels".to_string())]
+    );
 }
 
 #[test]
@@ -276,7 +279,7 @@ async fn a_chat_opened_through_an_older_message_includes_it() {
     assert_eq!(first(&v), "Question 2");
     let second = v["messages"][0]["id"].as_i64().unwrap() - 1;
     let (s, v) = get(&h, &format!("/{}?through={}", id, second)).await;
-    assert_eq!((s, first(&v)), (StatusCode::OK, "Question 1".into()));
+    assert_eq!((s, first(&v)), (StatusCode::OK, json!("Question 1")));
     let (s, v) = get(&h, &format!("/{}?through=first", id)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(v["message"], "through must be a message id");

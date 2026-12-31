@@ -7,10 +7,13 @@ use crate::agent::contract::model::{ModelError, ModelResolver, ResolvedModel};
 use crate::agent::models::store::{self as models, NewModel};
 use std::sync::Mutex;
 
+/// The model each run asked for, in order.
+type Ids = Arc<Mutex<Vec<Option<i64>>>>;
+
 /// Answers the fake model and keeps which one each run asked for.
 struct Asked {
     model: ResolvedModel,
-    ids: Arc<Mutex<Vec<Option<i64>>>>,
+    ids: Ids,
 }
 
 #[async_trait]
@@ -28,9 +31,9 @@ impl ModelResolver for Asked {
     }
 }
 
-async fn asked(script: Vec<Reply>) -> (Harness, Arc<Mutex<Vec<Option<i64>>>>) {
+async fn asked(script: Vec<Reply>) -> (Harness, Ids) {
     let h = harness(script).await;
-    let ids = Arc::new(Mutex::new(vec![]));
+    let ids = Ids::default();
     h.ctx().agent.set_resolver(Arc::new(Asked {
         model: fake_model(&h.fake.endpoint(), genai::adapter::AdapterKind::OpenAI),
         ids: ids.clone(),
