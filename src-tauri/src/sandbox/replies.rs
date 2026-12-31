@@ -4,6 +4,7 @@
 //! with `serde_json` and the status code it gets alongside (200 for every
 //! `Ok`, [`super::SandboxError::http_status`] for every `Err`).
 
+use crate::quantity::Quantity;
 use serde::Serialize;
 
 pub const SUCCESS: &str = "success";
@@ -114,15 +115,15 @@ pub struct OrderbookRow {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: f64,
     pub trigger_price: f64,
     pub pricetype: String,
     pub product: String,
     pub order_status: String,
     pub average_price: f64,
-    pub filled_quantity: i64,
-    pub pending_quantity: i64,
+    pub filled_quantity: Quantity,
+    pub pending_quantity: Quantity,
     pub rejection_reason: String,
     pub timestamp: String,
     pub strategy: String,
@@ -160,15 +161,15 @@ pub struct OrderStatusData {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: f64,
     pub trigger_price: f64,
     pub price_type: String,
     pub product: String,
     pub order_status: String,
     pub average_price: f64,
-    pub filled_quantity: i64,
-    pub pending_quantity: i64,
+    pub filled_quantity: Quantity,
+    pub pending_quantity: Quantity,
     pub timestamp: String,
     pub strategy: String,
 }
@@ -188,7 +189,7 @@ pub struct TradebookRow {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: f64,
     pub price: f64,
     pub trade_value: f64,
@@ -210,7 +211,7 @@ pub struct PositionbookRow {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: f64,
     pub ltp: f64,
     pub pnl: f64,
@@ -243,7 +244,7 @@ pub struct PositionbookReply {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct OpenPositionReply {
     pub status: &'static str,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub mode: &'static str,
 }
 
@@ -253,7 +254,7 @@ pub struct PnlSymbolRow {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub pnl: f64,
     pub unrealized_pnl: f64,
     pub today_realized_pnl: f64,
@@ -277,7 +278,7 @@ pub struct HoldingRowOut {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: f64,
     pub ltp: f64,
     pub pnl: f64,
@@ -346,7 +347,7 @@ pub struct GttReply {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct GttLegOut {
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: f64,
     pub pricetype: String,
     pub product: String,
@@ -440,7 +441,7 @@ pub struct MyPnlPosition {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: f64,
     pub ltp: f64,
     pub unrealized_pnl: f64,
@@ -455,7 +456,7 @@ pub struct MyPnlHolding {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: f64,
     pub ltp: f64,
     pub unrealized_pnl: f64,
@@ -469,7 +470,7 @@ pub struct MyPnlTrade {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: f64,
     pub product: String,
     pub charges: f64,

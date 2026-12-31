@@ -13,6 +13,7 @@
 
 use super::charges::Charges;
 use super::types::{dec_from_db, Action, OrderStatus, PriceType, Product};
+use crate::quantity::Quantity;
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use rust_decimal::Decimal;
@@ -361,7 +362,13 @@ pub(crate) fn opt_dec_col(row: &Row, name: &str) -> rusqlite::Result<Option<Deci
 }
 
 /// `(quantity, price, trigger_price, price_type, action)` of an order.
-pub type OrderTerms = (i64, Option<Decimal>, Option<Decimal>, PriceType, Action);
+pub type OrderTerms = (
+    Quantity,
+    Option<Decimal>,
+    Option<Decimal>,
+    PriceType,
+    Action,
+);
 
 /// One `sandbox_orders` row.
 #[derive(Debug, Clone, PartialEq)]
@@ -373,15 +380,15 @@ pub struct OrderRow {
     pub symbol: String,
     pub exchange: String,
     pub action: Action,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
     pub price_type: PriceType,
     pub product: Product,
     pub order_status: OrderStatus,
     pub average_price: Option<Decimal>,
-    pub filled_quantity: i64,
-    pub pending_quantity: i64,
+    pub filled_quantity: Quantity,
+    pub pending_quantity: Quantity,
     pub rejection_reason: Option<String>,
     pub margin_blocked: Decimal,
     pub gtt_leg_id: Option<i64>,
@@ -465,7 +472,7 @@ pub struct TradeRow {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: Decimal,
     pub product: String,
     pub strategy: Option<String>,
@@ -517,7 +524,7 @@ pub struct PositionRow {
     pub symbol: String,
     pub exchange: String,
     pub product: Product,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: Decimal,
     pub ltp: Option<Decimal>,
     pub pnl: Decimal,
@@ -568,7 +575,7 @@ pub struct HoldingRow {
     pub user_id: String,
     pub symbol: String,
     pub exchange: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub average_price: Decimal,
     pub ltp: Option<Decimal>,
     pub pnl: Decimal,
@@ -769,13 +776,16 @@ mod tests {
                     [],
                     TradeRow::from_row,
                 )?;
-                assert_eq!((trade.quantity, trade.contract_value), (10, None));
+                assert_eq!((trade.quantity, trade.contract_value), (10.into(), None));
                 let position = c.query_row(
                     &format!("SELECT {} FROM sandbox_positions", PositionRow::COLUMNS),
                     [],
                     PositionRow::from_row,
                 )?;
-                assert_eq!((position.quantity, position.contract_value), (5, None));
+                assert_eq!(
+                    (position.quantity, position.contract_value),
+                    (5.into(), None)
+                );
                 assert_eq!(position.updated_at, "2026-01-03 00:00:00");
                 for table in ["sandbox_trades", "sandbox_positions"] {
                     let have = columns(c, table);

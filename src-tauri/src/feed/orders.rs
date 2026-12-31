@@ -6,6 +6,7 @@
 //! receiver from the relay's bounded broadcast channel.
 
 use crate::events::{Event, EventBus, Lane, OrderUpdate, Subscriber, Topic};
+use crate::quantity::Quantity;
 use serde::Serialize;
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -70,14 +71,14 @@ struct OrderUpdateFrame<'a> {
     symbol: &'a str,
     exchange: &'a str,
     action: &'a str,
-    quantity: i64,
+    quantity: Quantity,
     price: f64,
     trigger_price: f64,
     pricetype: &'a str,
     product: &'a str,
     order_status: &'a str,
-    filled_quantity: i64,
-    pending_quantity: i64,
+    filled_quantity: Quantity,
+    pending_quantity: Quantity,
     average_price: f64,
     rejection_reason: &'a str,
 }

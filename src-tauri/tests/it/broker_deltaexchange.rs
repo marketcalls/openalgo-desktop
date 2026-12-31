@@ -1809,11 +1809,11 @@ async fn sandbox_held(app: &app::App, symbol: &str) -> i64 {
         .quantity
 }
 
-/// The sandbox carries whole units: holding 6 contracts there, a target of
-/// 0.5 is refused and the position stays 6 (it used to be read as 0 and
-/// closed the position). A whole target still trades.
+/// The perpetual trades in whole contracts: holding 6 of them in the sandbox,
+/// a target of 0.5 is refused by its lot and the position stays 6 (it used to
+/// be read as 0 and closed the position). A whole target still trades.
 #[tokio::test]
-async fn sandbox_smart_order_refuses_a_fractional_crypto_target() {
+async fn sandbox_smart_order_refuses_a_target_that_is_not_whole_lots() {
     let m = Mock::default();
     m.on(
         "GET",
@@ -1837,13 +1837,9 @@ async fn sandbox_smart_order_refuses_a_fractional_crypto_target() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{}", body);
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("whole-number position size"),
-        "{}",
-        body
+    assert_eq!(
+        body["message"],
+        "Quantity must be in multiples of lot size 1"
     );
     assert_eq!(sandbox_held(&app, "BTCUSDFUT").await, 6, "untouched");
 
@@ -1860,10 +1856,11 @@ async fn sandbox_smart_order_refuses_a_fractional_crypto_target() {
 }
 
 /// In the sandbox a fractional CRYPTO GTT used to become a GTT for 0 with
-/// nothing blocked. It is refused, placed or modified; a whole one is
-/// placed and keeps its quantity when a fractional modify is refused.
+/// nothing blocked. One that is no number of lots is refused, placed or
+/// modified; a whole one is placed and keeps its quantity when such a modify
+/// is refused.
 #[tokio::test]
-async fn sandbox_gtt_refuses_a_fractional_crypto_quantity() {
+async fn sandbox_gtt_refuses_a_quantity_that_is_not_whole_lots() {
     let fake = Mock::default();
     fake.on(
         "GET",

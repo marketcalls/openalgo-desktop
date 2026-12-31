@@ -290,7 +290,7 @@ impl Sandbox {
             .iter()
             .find(|p| p.symbol == symbol && p.exchange == exchange && p.product.as_str() == product)
             .map(|p| p.quantity)
-            .unwrap_or(0);
+            .unwrap_or_default();
         let target = req.position_size;
         let original_qty = req.quantity;
         let (action, quantity) = if target == 0 && current == 0 && original_qty != 0 {
@@ -506,7 +506,7 @@ impl Sandbox {
             .iter()
             .find(|p| p.symbol == symbol && p.exchange == exchange && p.product.as_str() == product)
             .map(|p| p.quantity)
-            .unwrap_or(0);
+            .unwrap_or_default();
         Ok(OpenPositionReply {
             status: SUCCESS,
             quantity,

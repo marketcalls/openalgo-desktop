@@ -12,6 +12,7 @@ use super::types::{float, shown_price, OrderStatus};
 use crate::events::{
     ClosingOrder, Event, EventBus, GttKind, Mode, OrderMeta, OrderUpdate, TriggeredOrder,
 };
+use crate::quantity::Quantity;
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -67,10 +68,10 @@ pub fn order_update(order: &OrderRow, status: OrderStatus, rejection_reason: &st
     let (filled, pending, avg) = match status {
         OrderStatus::Complete => (
             order.quantity,
-            0,
+            Quantity::ZERO,
             float(order.average_price.unwrap_or(Decimal::ZERO)),
         ),
-        _ => (0, 0, 0.0),
+        _ => (Quantity::ZERO, Quantity::ZERO, 0.0),
     };
     Event::OrderUpdate(OrderUpdate {
         mode: "analyze".to_string(),
@@ -123,7 +124,7 @@ pub fn fill_events(order: &OrderRow, tradeid: &str, price: Decimal) -> [Event; 2
         product: order.product.as_str().to_string(),
         order_status: "complete".to_string(),
         filled_quantity: order.quantity,
-        pending_quantity: 0,
+        pending_quantity: Quantity::ZERO,
         average_price: float(price),
         rejection_reason: String::new(),
         session_generation: 0,
@@ -145,7 +146,7 @@ pub fn squared_off(order: &OrderRow) -> Event {
         product: order.product.as_str().to_string(),
         orders: vec![ClosingOrder {
             orderid: order.orderid.clone(),
-            quantity: order.quantity as f64,
+            quantity: order.quantity.as_f64(),
         }],
     }
 }

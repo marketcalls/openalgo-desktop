@@ -49,9 +49,9 @@ async fn entry_says(a: &App, run: i64, status: &str, filled: i64) {
     let update = OrderUpdate {
         orderid: id.clone(),
         action: "SELL".into(),
-        quantity: 65,
+        quantity: 65.into(),
         order_status: status.into(),
-        filled_quantity: filled,
+        filled_quantity: filled.into(),
         average_price: 100.0,
         ..Default::default()
     };
@@ -87,9 +87,9 @@ async fn a_strategy_is_named_from_its_entry_until_it_is_flat() {
     let filled = OrderUpdate {
         orderid: id.clone(),
         action: "BUY".into(),
-        quantity: 65,
+        quantity: 65.into(),
         order_status: "complete".into(),
-        filled_quantity: 65,
+        filled_quantity: 65.into(),
         average_price: 90.0,
         ..Default::default()
     };

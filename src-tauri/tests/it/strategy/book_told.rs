@@ -185,9 +185,9 @@ async fn an_entry_that_was_found_and_its_exit_are_one_leg() {
         exchange: "NFO".into(),
         product: "NRML".into(),
         action: "BUY".into(),
-        quantity: 65,
+        quantity: 65.into(),
         order_status: "complete".into(),
-        filled_quantity: 65,
+        filled_quantity: 65.into(),
         average_price: 90.0,
         ..Default::default()
     }));

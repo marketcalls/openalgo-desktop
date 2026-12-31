@@ -3,14 +3,15 @@
 //! whole, and the margin the order holds moves with them; a change that is
 //! refused leaves the order and the funds as they were.
 
-use super::{get_by_orderid, given, ModifyRequest};
+use super::{get_by_orderid, given, not_whole_lots, ModifyRequest};
+use crate::quantity::{quantity_rule, Quantity};
 use crate::sandbox::config::SandboxConfig;
 use crate::sandbox::core::{blocking, Core};
 use crate::sandbox::db::OrderRow;
 use crate::sandbox::placement::undeliverable;
 use crate::sandbox::replies::OrderMessage;
 use crate::sandbox::types::{
-    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, CRYPTO, LOT_SIZE_EXCHANGES,
+    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, CRYPTO,
 };
 use crate::sandbox::{funds, holdings, positions, stop_triggers};
 use rusqlite::{params, Connection};
@@ -63,15 +64,12 @@ fn with_new_terms(core: &Core, order: &OrderRow, m: &ModifyRequest) -> SbResult<
     let refuse = |message: String| Err(SandboxError::bad_request(message));
     if let Some(quantity) = m.quantity {
         if quantity <= 0 {
-            return refuse("Quantity must be positive".to_string());
+            return refuse(quantity_rule(&order.exchange));
         }
-        if LOT_SIZE_EXCHANGES.contains(&order.exchange.as_str()) {
-            if let Some(meta) = core.symbol(&order.symbol, &order.exchange) {
-                let lot = if meta.lotsize > 0 { meta.lotsize } else { 1 };
-                if quantity % lot != 0 {
-                    return refuse(format!("Quantity must be in multiples of lot size {lot}"));
-                }
-            }
+        let instrument = core.symbol(&order.symbol, &order.exchange);
+        let refusal = instrument.and_then(|i| not_whole_lots(quantity, &order.exchange, &i));
+        if let Some(refusal) = refusal {
+            return refuse(refusal);
         }
         changed.quantity = quantity;
         changed.pending_quantity = quantity;
@@ -124,11 +122,11 @@ fn apply(tx: &Connection, core: &Core, order: &OrderRow, changed: OrderRow) -> S
         &order.exchange,
         order.product.as_str(),
     )?
-    .map_or(0, |p| p.quantity);
+    .map_or(Quantity::ZERO, |p| p.quantity);
     let delivers = order.product == Product::Cnc && order.action == Action::Sell;
     if delivers && changed.quantity != order.quantity {
         let held = holdings::get(tx, &order.user_id, &order.symbol, &order.exchange)?
-            .map_or(0, |h| h.quantity.max(0));
+            .map_or(Quantity::ZERO, |h| h.quantity.max(Quantity::ZERO));
         if let Some(reason) = undeliverable(&order.symbol, changed.quantity, position, held) {
             return Err(unchanged(&reason));
         }

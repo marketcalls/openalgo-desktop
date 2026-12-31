@@ -13,7 +13,7 @@ fn update(orderid: &str, symbol: &str, status: &str) -> OrderUpdate {
         symbol: symbol.into(),
         exchange: "NSE".into(),
         order_status: status.into(),
-        filled_quantity: 10,
+        filled_quantity: 10.into(),
         average_price: 812.5,
         ..Default::default()
     }

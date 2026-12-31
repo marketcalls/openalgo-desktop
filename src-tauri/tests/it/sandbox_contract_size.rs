@@ -102,7 +102,7 @@ async fn held(
 ) -> (i64, Decimal, Option<Decimal>) {
     let row = env.sb.position_row(symbol, exchange, product).await;
     let row = row.unwrap().unwrap();
-    (row.quantity, row.margin_blocked, row.contract_value)
+    (row.quantity.whole(), row.margin_blocked, row.contract_value)
 }
 
 async fn assert_books(env: &Env, used: &str, realized: &str) {
@@ -338,7 +338,7 @@ async fn an_order_in_a_contract_the_broker_dropped_keeps_its_terms_and_its_margi
     broker.drop_from_list(PERPETUAL);
 
     let more = ModifyRequest {
-        quantity: Some(40),
+        quantity: Some(40.into()),
         ..ModifyRequest::default()
     };
     let refused = env.sb.modify_order(&entry, more).await.unwrap_err();

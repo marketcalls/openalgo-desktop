@@ -19,6 +19,7 @@ use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::safety::risk::{modify_args, ExistingOrder, Verdict};
 use crate::agent::safety::{guard, previews};
 use crate::agent::tools::order_vocab::split_exchange_prefix;
+use crate::quantity::Quantity;
 use crate::services::order_service::SmartDecision;
 use serde_json::{json, Map, Value};
 use std::time::Instant;
@@ -57,7 +58,7 @@ pub(super) struct CheckedOrder {
     /// Symbol, exchange and product.
     pub names: (String, String, String),
     /// The position the check sized the order from.
-    pub held: i64,
+    pub held: Quantity,
     /// The target position and the quantity asked for.
     pub sizes: (i64, i64),
     /// The side the model asked for (used only for a new position).
@@ -134,7 +135,7 @@ async fn price_and_funds(
 /// The guard's view of a new order of `quantity` units.
 fn guard_args(
     order: &Map<String, Value>,
-    quantity: i64,
+    quantity: Quantity,
     ltp: Value,
     funds: Value,
 ) -> Map<String, Value> {
@@ -162,7 +163,7 @@ pub(super) async fn place_order(
     let verdict = guard::check_order(
         &ctx.app,
         &session(ctx),
-        guard_args(&order, quantity, ltp, funds),
+        guard_args(&order, quantity.into(), ltp, funds),
         reads::analyzer_mode(ctx),
         ctx.approved_at,
     )
@@ -207,7 +208,7 @@ fn text(order: &Map<String, Value>, key: &str) -> String {
 
 /// The position the approval card showed for this order in this run, if
 /// it showed one.
-async fn shown_on_card(ctx: &ToolCtx, key: String) -> Result<Option<i64>, Unplanned> {
+async fn shown_on_card(ctx: &ToolCtx, key: String) -> Result<Option<Quantity>, Unplanned> {
     let (user, run) = (ctx.user_id.clone(), ctx.run_id.clone());
     ctx.app
         .blocking(move |c| previews::shown(&*c.sqlite.conn()?, &user, &run, &key, c.now()))
@@ -506,7 +507,7 @@ pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
             product,
         } => {
             let held = reads::open_position_quantity(ctx, symbol, exchange, product).await;
-            if held == Some(0) {
+            if held == Some(Quantity::ZERO) {
                 return Sent::NothingToClose {
                     symbol: symbol.clone(),
                     exchange: exchange.clone(),
@@ -519,7 +520,11 @@ pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
                 ("exchange", json!(exchange)),
                 (
                     "action",
-                    json!(if held.unwrap_or(0) > 0 { "SELL" } else { "BUY" }),
+                    json!(if held.unwrap_or_default() > 0 {
+                        "SELL"
+                    } else {
+                        "BUY"
+                    }),
                 ),
                 ("quantity", json!(0)),
                 ("position_size", json!(0)),

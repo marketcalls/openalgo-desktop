@@ -23,7 +23,7 @@ async fn open_orders(env: &Env) -> Vec<(String, String, i64)> {
         .orders
         .iter()
         .filter(|o| o.order_status == "open" || o.order_status == "trigger pending")
-        .map(|o| (o.orderid.clone(), o.action.clone(), o.quantity))
+        .map(|o| (o.orderid.clone(), o.action.clone(), o.quantity.whole()))
         .collect()
 }
 
@@ -131,7 +131,7 @@ async fn margin_blocked_at_fill_is_kept_across_a_restart() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((p.quantity, p.margin_blocked), (-10, d("190")));
+    assert_eq!((p.quantity, p.margin_blocked), ((-10).into(), d("190")));
     assert_eq!(env.used().await, d("190"));
     env.assert_margin_consistent().await;
     env.shutdown().await;

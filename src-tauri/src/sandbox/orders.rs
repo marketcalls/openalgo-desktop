@@ -13,8 +13,9 @@ use super::replies::{
 };
 use super::types::{
     dec_to_db, shown_price, Action, OrderStatus, PriceType, Product, SandboxError, SbResult,
-    SymbolKey, LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
+    SymbolKey, SymbolMeta, LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
 };
+use crate::quantity::Quantity;
 use crate::strategy::book::{TaggedOrder, NO_STRATEGY};
 use chrono::{NaiveDateTime, Timelike};
 use rand::Rng;
@@ -33,7 +34,7 @@ pub struct OrderRequest {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     /// `None` or zero means "not given".
     pub price: Option<Decimal>,
     /// `None` or zero means "not given".
@@ -46,7 +47,7 @@ pub struct OrderRequest {
 /// Fields a modify may change (web `sandbox_modify_order`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModifyRequest {
-    pub quantity: Option<i64>,
+    pub quantity: Option<Quantity>,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
 }
@@ -58,8 +59,8 @@ pub struct SmartOrderRequest {
     pub exchange: String,
     pub product: String,
     pub action: String,
-    pub quantity: i64,
-    pub position_size: i64,
+    pub quantity: Quantity,
+    pub position_size: Quantity,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
     /// Defaults to MARKET when empty.
@@ -148,7 +149,7 @@ pub(crate) struct Normalized {
     pub symbol: String,
     pub exchange: String,
     pub action: Action,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
     pub price_type: PriceType,
@@ -159,6 +160,22 @@ pub(crate) struct Normalized {
 /// The refusal of an order for an instrument the broker does not list.
 pub(super) fn not_listed(symbol: &str, exchange: &str) -> String {
     format!("Symbol {symbol} not found on {exchange}")
+}
+
+/// Why `quantity` of an instrument is no number of lots, where the exchange
+/// trades in lots.
+pub(super) fn not_whole_lots(
+    quantity: Quantity,
+    exchange: &str,
+    instrument: &SymbolMeta,
+) -> Option<String> {
+    (LOT_SIZE_EXCHANGES.contains(&exchange) && !quantity.is_whole_lots(instrument.lotsize))
+        .then(|| lots_rule(instrument))
+}
+
+pub(super) fn lots_rule(instrument: &SymbolMeta) -> String {
+    let lot = instrument.lotsize.normalize();
+    format!("Quantity must be in multiples of lot size {lot}")
 }
 
 pub(super) fn normalize(core: &Core, req: &OrderRequest) -> SbResult<Normalized> {
@@ -178,13 +195,8 @@ pub(super) fn normalize(core: &Core, req: &OrderRequest) -> SbResult<Normalized>
         return Err(SandboxError::bad_request(not_listed(&symbol, &exchange)));
     };
     let quantity = req.quantity;
-    if LOT_SIZE_EXCHANGES.contains(&exchange.as_str()) {
-        let lot = if meta.lotsize > 0 { meta.lotsize } else { 1 };
-        if quantity % lot != 0 {
-            return Err(SandboxError::bad_request(format!(
-                "Quantity must be in multiples of lot size {lot}"
-            )));
-        }
+    if let Some(refusal) = not_whole_lots(quantity, &exchange, &meta) {
+        return Err(SandboxError::bad_request(refusal));
     }
     Ok(Normalized {
         symbol,
@@ -314,7 +326,7 @@ pub(super) struct NewOrder<'a> {
     pub(super) n: &'a Normalized,
     pub(super) price: Option<Decimal>,
     pub(super) status: OrderStatus,
-    pub(super) pending_quantity: i64,
+    pub(super) pending_quantity: Quantity,
     pub(super) rejection_reason: Option<&'a str>,
     pub(super) margin: Decimal,
     pub(super) gtt_leg_id: Option<i64>,
@@ -602,7 +614,7 @@ mod tests {
             symbol: "SBIN".into(),
             exchange: exchange.into(),
             action: action.into(),
-            quantity: 1,
+            quantity: 1.into(),
             price: None,
             trigger_price: None,
             price_type: pt.into(),
@@ -637,7 +649,7 @@ mod tests {
         );
         assert_eq!(
             validate(&OrderRequest {
-                quantity: 0,
+                quantity: Quantity::ZERO,
                 ..req("BUY", "MARKET", "MIS", "NSE")
             })
             .unwrap_err(),

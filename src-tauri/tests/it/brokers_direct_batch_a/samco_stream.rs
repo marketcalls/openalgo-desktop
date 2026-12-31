@@ -190,7 +190,10 @@ async fn a_samco_fill_reaches_the_bus_the_page_the_stream_and_the_reconciler() {
     let u = order_update(&events).unwrap();
     assert_eq!((u.mode.as_str(), u.broker.as_str()), ("live", "samco"));
     assert_eq!(u.order_status, "complete");
-    assert_eq!((u.filled_quantity, u.pending_quantity), (10, 0));
+    assert_eq!(
+        (u.filled_quantity, u.pending_quantity),
+        (10.into(), 0.into())
+    );
     assert_eq!(u.average_price, 812.45);
     assert_eq!((u.symbol.as_str(), u.exchange.as_str()), ("SBIN", "NSE"));
 

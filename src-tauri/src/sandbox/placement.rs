@@ -19,6 +19,7 @@ use super::quotes::{quote_is_old, quote_looks_stale, Quote};
 use super::replies::OrderPlaced;
 use super::stop_triggers;
 use super::types::{Action, OrderStatus, PriceType, Product, SandboxError, SbResult, SymbolKey};
+use crate::quantity::Quantity;
 use chrono::{NaiveDateTime, NaiveTime};
 use rusqlite::Connection;
 use rust_decimal::Decimal;
@@ -30,7 +31,7 @@ fn mis_gate(
     cfg: &SandboxConfig,
     n: &Normalized,
     now: NaiveDateTime,
-    position_qty: i64,
+    position_qty: Quantity,
 ) -> Result<(), SandboxError> {
     if n.product != Product::Mis {
         return Ok(());
@@ -56,22 +57,22 @@ fn mis_gate(
 
 /// Pre-placement reads made under the position lock.
 struct Context {
-    position_qty: i64,
+    position_qty: Quantity,
     position_ltp: Option<Decimal>,
-    holdings_qty: i64,
+    holdings_qty: Quantity,
 }
 
 fn read_context(conn: &Connection, user: &str, n: &Normalized) -> rusqlite::Result<Context> {
     let pos = positions::get(conn, user, &n.symbol, &n.exchange, n.product.as_str())?;
     let holdings_qty = if n.action == Action::Sell && n.product == Product::Cnc {
         super::holdings::get(conn, user, &n.symbol, &n.exchange)?
-            .map(|h| h.quantity.max(0))
-            .unwrap_or(0)
+            .map(|h| h.quantity.max(Quantity::ZERO))
+            .unwrap_or_default()
     } else {
-        0
+        Quantity::ZERO
     };
     Ok(Context {
-        position_qty: pos.as_ref().map(|p| p.quantity).unwrap_or(0),
+        position_qty: pos.as_ref().map(|p| p.quantity).unwrap_or_default(),
         position_ltp: pos.and_then(|p| p.ltp).filter(|l| *l > Decimal::ZERO),
         holdings_qty,
     })
@@ -83,9 +84,9 @@ fn read_context(conn: &Connection, user: &str, n: &Normalized) -> rusqlite::Resu
 /// negative until settlement takes the shares out of the holdings.
 pub(super) fn undeliverable(
     symbol: &str,
-    quantity: i64,
-    position: i64,
-    holdings: i64,
+    quantity: Quantity,
+    position: Quantity,
+    holdings: Quantity,
 ) -> Option<String> {
     let total = position + holdings;
     if total <= 0 {
@@ -298,7 +299,7 @@ async fn record_order(core: &Arc<Core>, p: NewPlacement) -> SbResult<OrderRow> {
                         n: &n,
                         price: stored_price,
                         status: OrderStatus::Rejected,
-                        pending_quantity: 0,
+                        pending_quantity: Quantity::ZERO,
                         rejection_reason: Some(reason),
                         margin: Decimal::ZERO,
                         gtt_leg_id: None,

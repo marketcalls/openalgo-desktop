@@ -11,6 +11,7 @@
 
 use crate::agent::conversations::store::stamp;
 use crate::error::Result;
+use crate::quantity::Quantity;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -39,7 +40,7 @@ pub fn record(
     user: &str,
     run_id: &str,
     order_key: &str,
-    held: i64,
+    held: Quantity,
     now: DateTime<Utc>,
 ) -> Result<()> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
@@ -65,7 +66,7 @@ pub fn shown(
     run_id: &str,
     order_key: &str,
     now: DateTime<Utc>,
-) -> Result<Option<i64>> {
+) -> Result<Option<Quantity>> {
     Ok(conn
         .query_row(
             "SELECT held FROM ag_order_preview
@@ -85,15 +86,31 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         let t0 = Utc::now();
-        record(&c, "trader", "run-1", "SBIN|NSE|MIS|-500|0|BUY", 500, t0).unwrap();
+        record(
+            &c,
+            "trader",
+            "run-1",
+            "SBIN|NSE|MIS|-500|0|BUY",
+            500.into(),
+            t0,
+        )
+        .unwrap();
         assert_eq!(
             shown(&c, "trader", "run-1", "SBIN|NSE|MIS|-500|0|BUY", t0).unwrap(),
-            Some(500)
+            Some(500.into())
         );
-        record(&c, "trader", "run-1", "SBIN|NSE|MIS|-500|0|BUY", 400, t0).unwrap();
+        record(
+            &c,
+            "trader",
+            "run-1",
+            "SBIN|NSE|MIS|-500|0|BUY",
+            400.into(),
+            t0,
+        )
+        .unwrap();
         assert_eq!(
             shown(&c, "trader", "run-1", "SBIN|NSE|MIS|-500|0|BUY", t0).unwrap(),
-            Some(400)
+            Some(400.into())
         );
         assert_eq!(
             shown(&c, "trader", "run-2", "SBIN|NSE|MIS|-500|0|BUY", t0).unwrap(),
@@ -108,7 +125,7 @@ mod tests {
             shown(&c, "trader", "run-1", "SBIN|NSE|MIS|-500|0|BUY", later).unwrap(),
             None
         );
-        record(&c, "trader", "run-3", "k", 1, later).unwrap();
+        record(&c, "trader", "run-3", "k", 1.into(), later).unwrap();
         let rows: i64 = c
             .query_row("SELECT COUNT(*) FROM ag_order_preview", [], |r| r.get(0))
             .unwrap();

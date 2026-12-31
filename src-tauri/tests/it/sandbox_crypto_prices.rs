@@ -191,7 +191,7 @@ async fn a_crypto_gtt_fires_at_its_own_trigger() {
         exchange: "CRYPTO".into(),
         action: "BUY".into(),
         product: "NRML".into(),
-        quantity: 10,
+        quantity: 10.into(),
         pricetype: "LIMIT".into(),
         price: Some(d("0.0851")),
         triggerprice_tg: Some(d("0.0849")),

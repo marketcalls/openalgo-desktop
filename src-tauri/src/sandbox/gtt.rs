@@ -18,11 +18,13 @@ use super::config::{OcoMarginMode, SandboxConfig};
 use super::core::{blocking, Core, EngineCmd};
 use super::events::{gtt_expired, Outbox};
 use super::funds;
+use super::orders::lots_rule;
 use super::replies::{GttEntry, GttLegOut, GttOrderbookReply, GttReply, ANALYZE, SUCCESS};
 use super::types::{
     dec_from_f64, dec_to_db, money, rupees, shown_price, Action, Product, SandboxError, SbResult,
-    SymbolKey,
+    SymbolKey, CRYPTO,
 };
+use crate::quantity::Quantity;
 use chrono::{Duration, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::Decimal;
@@ -45,7 +47,7 @@ pub struct GttRequest {
     pub exchange: String,
     pub action: String,
     pub product: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     /// Defaults to LIMIT.
     pub pricetype: String,
     pub price: Option<Decimal>,
@@ -67,7 +69,7 @@ pub struct LegSpec {
     /// `below` (stoploss role, fires on a fall) or `above` (target role).
     pub direction: &'static str,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: Decimal,
     pub pricetype: String,
 }
@@ -232,7 +234,7 @@ pub struct LegRow {
     pub trigger_price: Decimal,
     pub trigger_direction: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: Decimal,
     pub pricetype: String,
     pub product: String,
@@ -335,8 +337,13 @@ fn leg_margin(
     leg: &LegSpec,
     last_price: Decimal,
 ) -> SbResult<Decimal> {
-    if core.symbol(symbol, exchange).is_none() {
+    let Some(instrument) = core.symbol(symbol, exchange) else {
         return Err(SandboxError::bad_request("Symbol not found"));
+    };
+    // The order of a crypto GTT would be refused for this when it fires.
+    let in_lots = leg.quantity > 0 && leg.quantity.is_whole_lots(instrument.lotsize);
+    if exchange == CRYPTO && !in_lots {
+        return Err(SandboxError::bad_request(lots_rule(&instrument)));
     }
     let product = Product::parse(product).unwrap_or(Product::Cnc);
     let action = Action::parse(&leg.action).unwrap_or(Action::Buy);
@@ -906,7 +913,7 @@ mod tests {
         GttRequest {
             trigger_type: "SINGLE".into(),
             action: action.into(),
-            quantity: 10,
+            quantity: 10.into(),
             price: Some(dec!(100)),
             triggerprice_sl: sl,
             triggerprice_tg: tg,
@@ -1019,7 +1026,7 @@ mod tests {
         let legs = build_legs(&GttRequest {
             trigger_type: "OCO".into(),
             action: "SELL".into(),
-            quantity: 10,
+            quantity: 10.into(),
             price: Some(dec!(100)),
             triggerprice_sl: Some(dec!(95)),
             stoploss: Some(dec!(94)),

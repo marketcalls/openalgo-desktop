@@ -31,6 +31,7 @@ use super::holdings;
 use super::positions;
 use super::session;
 use super::types::{dec_to_db, Product, SandboxError, SbResult};
+use crate::quantity::Quantity;
 use chrono::Duration;
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::Decimal;
@@ -108,7 +109,7 @@ pub(crate) fn settle_stale_mis(
                 Ok(funds::prior_session_release(f, margin, pnl))
             })?;
         }
-        p.quantity = 0;
+        p.quantity = Quantity::ZERO;
         p.margin_blocked = Decimal::ZERO;
         p.pnl = pnl;
         p.accumulated_realized_pnl += pnl;

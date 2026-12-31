@@ -21,6 +21,7 @@ use super::positions;
 use super::quotes::{quote_is_old, quote_looks_stale, Quote};
 use super::stop_triggers;
 use super::types::{dec_to_db, Action, OrderStatus, PriceType, SbResult, SymbolKey};
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -268,7 +269,7 @@ fn size_and_margin(
         Ok(sizes) => sizes,
         Err(reason) => return Ok(Err(reason.to_string())),
     };
-    let needed = sizes.margin_needed(cfg, order, position.map_or(0, |p| p.quantity));
+    let needed = sizes.margin_needed(cfg, order, position.map_or(Quantity::ZERO, |p| p.quantity));
     let shortfall = needed - order.margin_blocked;
     if shortfall > Decimal::ZERO {
         let blocked = funds::apply(tx, &order.user_id, cfg.starting_capital, now_s, |f| {
@@ -572,15 +573,15 @@ mod tests {
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
             action,
-            quantity: 1,
+            quantity: 1.into(),
             price,
             trigger_price: trig,
             price_type: pt,
             product: super::super::types::Product::Mis,
             order_status: status,
             average_price: None,
-            filled_quantity: 0,
-            pending_quantity: 1,
+            filled_quantity: 0.into(),
+            pending_quantity: 1.into(),
             rejection_reason: None,
             margin_blocked: Decimal::ZERO,
             gtt_leg_id: None,

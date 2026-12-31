@@ -14,6 +14,7 @@ use super::db::{OrderRow, PositionRow, TradeRow};
 use super::positions;
 use super::types::{dec_to_db, CRYPTO};
 use super::Sandbox;
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection, Transaction};
 use rust_decimal::Decimal;
 
@@ -119,7 +120,7 @@ impl FillSizes {
         &self,
         cfg: &SandboxConfig,
         order: &OrderRow,
-        position_qty: i64,
+        position_qty: Quantity,
     ) -> Decimal {
         let needed = positions::margin_needed_at_fill(cfg, order, position_qty, self.traded());
         if self.listed.is_none() && needed > Decimal::ZERO {

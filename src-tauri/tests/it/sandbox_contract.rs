@@ -315,7 +315,7 @@ async fn orderstatus_modify_cancel_fixtures() {
         .modify_order(
             &lim2,
             ModifyRequest {
-                quantity: Some(2),
+                quantity: Some(2.into()),
                 price: Some(d("957.5")),
                 trigger_price: None,
             },
@@ -326,13 +326,13 @@ async fn orderstatus_modify_cancel_fixtures() {
     assert_eq!(m.message, "Order modified successfully");
     let after = env.sb.order_status(&lim2).await.unwrap();
     check_ok("orderstatus/after_modify.json", &after);
-    assert_eq!((after.data.quantity, after.data.price), (2, 957.5));
+    assert_eq!((after.data.quantity, after.data.price), (2.into(), 957.5));
     let m = env
         .sb
         .modify_order(
             &sl,
             ModifyRequest {
-                quantity: Some(1),
+                quantity: Some(1.into()),
                 price: Some(d("1261.1")),
                 trigger_price: Some(d("1249.4")),
             },
@@ -345,7 +345,7 @@ async fn orderstatus_modify_cancel_fixtures() {
         .modify_order(
             &market,
             ModifyRequest {
-                quantity: Some(5),
+                quantity: Some(5.into()),
                 ..Default::default()
             },
         )
@@ -380,7 +380,7 @@ async fn orderstatus_modify_cancel_fixtures() {
         .modify_order(
             &lim_sell,
             ModifyRequest {
-                quantity: Some(2),
+                quantity: Some(2.into()),
                 ..Default::default()
             },
         )
@@ -576,8 +576,8 @@ async fn smart_order_fixtures() {
         exchange: "NSE".into(),
         product: "MIS".into(),
         action: action.into(),
-        quantity: qty,
-        position_size: size,
+        quantity: qty.into(),
+        position_size: size.into(),
         strategy: "fixtures".into(),
         ..Default::default()
     };
@@ -648,7 +648,7 @@ async fn gtt_fixtures() {
         exchange: "NSE".into(),
         action: "BUY".into(),
         product: "CNC".into(),
-        quantity: 1,
+        quantity: 1.into(),
         pricetype: "LIMIT".into(),
         price: Some(d("858.7")),
         triggerprice_sl: Some(d("858.7")),
@@ -700,7 +700,7 @@ async fn gtt_fixtures() {
     }
 
     let mut m = single.clone();
-    m.quantity = 2;
+    m.quantity = 2.into();
     m.price = Some(d("839.6"));
     m.triggerprice_sl = Some(d("839.6"));
     check_ok(

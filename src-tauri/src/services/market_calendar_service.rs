@@ -401,7 +401,7 @@ mod tests {
                 .position_row("RELIANCE27OCT261400CE", "NFO", "NRML")
                 .await
                 .unwrap()
-                .map(|p| p.quantity)
+                .map(|p| p.quantity.whole())
         };
 
         t.clock.set(at("2026-10-27 15:34:59"));

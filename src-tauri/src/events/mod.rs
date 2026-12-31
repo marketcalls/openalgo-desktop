@@ -7,6 +7,7 @@
 pub mod bus;
 pub mod subscribers;
 
+use crate::quantity::Quantity;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -156,14 +157,14 @@ pub struct OrderUpdate {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: f64,
     pub trigger_price: f64,
     pub pricetype: String,
     pub product: String,
     pub order_status: String,
-    pub filled_quantity: i64,
-    pub pending_quantity: i64,
+    pub filled_quantity: Quantity,
+    pub pending_quantity: Quantity,
     pub average_price: f64,
     pub rejection_reason: String,
     /// The broker refused a cancel or a change of this order, shows that as
@@ -240,7 +241,7 @@ pub enum Event {
         symbol: String,
         exchange: String,
         action: String,
-        quantity: i64,
+        quantity: Quantity,
         pricetype: String,
         product: String,
         orderid: String,

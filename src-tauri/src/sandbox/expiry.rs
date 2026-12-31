@@ -12,6 +12,7 @@ use super::funds;
 use super::positions::{claim_for_settlement, get_by_id, list_open, realized_pnl, save};
 use crate::brokers::common::underlying::extract_underlying;
 use crate::db::sqlite::market_calendar::SessionWindow;
+use crate::quantity::Quantity;
 use crate::services::contract_session::{
     terms_session_window, ContractTerms, EXPIRY_DAY_RULE_EXCHANGES,
 };
@@ -215,7 +216,7 @@ pub(crate) fn settle_expired(
         return Ok(false);
     }
     let total = p.accumulated_realized_pnl + close_pnl;
-    p.quantity = 0;
+    p.quantity = Quantity::ZERO;
     p.ltp = Some(settle);
     p.pnl = total;
     p.accumulated_realized_pnl = total;

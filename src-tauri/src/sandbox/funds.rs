@@ -27,6 +27,7 @@
 use super::config::SandboxConfig;
 use super::db::dec_col;
 use super::types::{dec_to_db, is_future, is_option, rupees, Action, Product, MARGIN_DP};
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -455,7 +456,7 @@ pub fn blocks_margin(symbol: &str, exchange: &str, product: Product, action: Act
 /// Notional value of `quantity` contracts at `price`: `|qty| x price x
 /// contract value`. The contract value is 1 except for crypto contracts.
 /// Used for every margin and for the trade book's trade value.
-pub fn notional(quantity: i64, price: Decimal, contract_value: Decimal) -> Decimal {
+pub fn notional(quantity: Quantity, price: Decimal, contract_value: Decimal) -> Decimal {
     Decimal::from(quantity.abs()) * price * contract_value
 }
 

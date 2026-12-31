@@ -18,6 +18,7 @@ use super::types::{
     dec_to_db, Action, PriceType, Product, SandboxError, SbResult, SymbolKey, AVG_DIGITS, AVG_DP,
     CRYPTO, MARGIN_DP, PCT_DP,
 };
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::HashMap;
@@ -143,7 +144,11 @@ pub fn save(conn: &Connection, p: &PositionRow) -> rusqlite::Result<()> {
 /// Claim a position row for settlement if it still holds `quantity` (web
 /// `claim_position_for_settlement`). Inside the engine's transactions this is
 /// a re-check; it is kept so settlement never acts on a row that moved.
-pub fn claim_for_settlement(conn: &Connection, id: i64, quantity: i64) -> rusqlite::Result<bool> {
+pub fn claim_for_settlement(
+    conn: &Connection,
+    id: i64,
+    quantity: Quantity,
+) -> rusqlite::Result<bool> {
     let n = conn.execute(
         "UPDATE sandbox_positions SET quantity = quantity WHERE id = ?1 AND quantity = ?2",
         params![id, quantity],
@@ -157,9 +162,9 @@ pub fn claim_for_settlement(conn: &Connection, id: i64, quantity: i64) -> rusqli
 
 /// Realized P&L of closing `close_qty` of a position of sign `old_qty`.
 pub fn realized_pnl(
-    old_qty: i64,
+    old_qty: Quantity,
     avg: Decimal,
-    close_qty: i64,
+    close_qty: Quantity,
     price: Decimal,
     cv: Decimal,
 ) -> Decimal {
@@ -172,12 +177,12 @@ pub fn realized_pnl(
 }
 
 /// Unrealized P&L of an open position at `ltp`.
-pub fn unrealized_pnl(qty: i64, avg: Decimal, ltp: Decimal, cv: Decimal) -> Decimal {
+pub fn unrealized_pnl(qty: Quantity, avg: Decimal, ltp: Decimal, cv: Decimal) -> Decimal {
     (ltp - avg) * Decimal::from(qty) * cv
 }
 
 /// Directional P&L percentage at `ltp`.
-pub fn pnl_percent(qty: i64, avg: Decimal, ltp: Decimal) -> Decimal {
+pub fn pnl_percent(qty: Quantity, avg: Decimal, ltp: Decimal) -> Decimal {
     if avg <= Decimal::ZERO {
         return Decimal::ZERO;
     }
@@ -205,17 +210,17 @@ pub fn margin_price(order: &OrderRow) -> Decimal {
 pub fn margin_needed_at_fill(
     cfg: &SandboxConfig,
     order: &OrderRow,
-    position_qty: i64,
+    position_qty: Quantity,
     cv: Decimal,
 ) -> Decimal {
     if !funds::blocks_margin(&order.symbol, &order.exchange, order.product, order.action) {
         return Decimal::ZERO;
     }
-    let signed = order.action.sign() * order.quantity;
+    let signed = order.action.signed(order.quantity);
     let opening = if position_qty == 0 || position_qty.signum() == signed.signum() {
         signed.abs()
     } else {
-        (signed.abs() - position_qty.abs()).max(0)
+        (signed.abs() - position_qty.abs()).max(Quantity::ZERO)
     };
     if opening == 0 {
         return Decimal::ZERO;
@@ -247,7 +252,7 @@ pub struct FillEffect {
 /// contract size `size`.
 fn new_position(
     order: &OrderRow,
-    signed: i64,
+    signed: Quantity,
     price: Decimal,
     (margin, size): (Decimal, Option<Decimal>),
     now: &str,
@@ -293,7 +298,7 @@ fn net_fill(
     sizes: &FillSizes,
     opened: Decimal,
 ) -> (Decimal, Decimal) {
-    let signed = order.action.sign() * order.quantity;
+    let signed = order.action.signed(order.quantity);
     let mut realized = Decimal::ZERO;
     let old = p.quantity;
     let fin = old + signed;
@@ -390,7 +395,7 @@ pub(crate) fn apply_fill(
     now: &str,
 ) -> rusqlite::Result<FillEffect> {
     let user = &order.user_id;
-    let signed = order.action.sign() * order.quantity;
+    let signed = order.action.signed(order.quantity);
     let existing = get(
         conn,
         user,
@@ -711,7 +716,7 @@ pub(super) async fn close_is_pending(
     Ok(read.is_some_and(|(pos, _, exits)| in_orders(&exits) >= pos.quantity.abs()))
 }
 
-fn in_orders(exits: &[OrderRow]) -> i64 {
+fn in_orders(exits: &[OrderRow]) -> Quantity {
     exits.iter().map(|o| o.quantity).sum()
 }
 
@@ -749,7 +754,7 @@ async fn close_outcome(
     core: &Arc<Core>,
     (symbol, exchange, product): (&str, &str, &str),
     id: String,
-    covered: i64,
+    covered: Quantity,
 ) -> SbResult<CloseOutcome> {
     let (s, e, p) = (
         symbol.to_string(),
@@ -841,13 +846,19 @@ mod tests {
 
     #[test]
     fn pnl_formulas() {
-        assert_eq!(realized_pnl(10, dec!(100), 4, dec!(110), dec!(1)), dec!(40));
         assert_eq!(
-            realized_pnl(-10, dec!(100), 4, dec!(110), dec!(1)),
+            realized_pnl(10.into(), dec!(100), 4.into(), dec!(110), dec!(1)),
+            dec!(40)
+        );
+        assert_eq!(
+            realized_pnl((-10).into(), dec!(100), 4.into(), dec!(110), dec!(1)),
             dec!(-40)
         );
-        assert_eq!(unrealized_pnl(-10, dec!(100), dec!(90), dec!(1)), dec!(100));
-        assert_eq!(pnl_percent(-10, dec!(100), dec!(90)), dec!(10));
-        assert_eq!(pnl_percent(10, dec!(0), dec!(90)), dec!(0));
+        assert_eq!(
+            unrealized_pnl((-10).into(), dec!(100), dec!(90), dec!(1)),
+            dec!(100)
+        );
+        assert_eq!(pnl_percent((-10).into(), dec!(100), dec!(90)), dec!(10));
+        assert_eq!(pnl_percent(10.into(), dec!(0), dec!(90)), dec!(0));
     }
 }

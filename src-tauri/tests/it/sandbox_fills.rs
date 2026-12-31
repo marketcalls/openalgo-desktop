@@ -701,7 +701,7 @@ fn open_orders(
         .orders
         .iter()
         .filter(|o| o.order_status == "open" || o.order_status == "trigger pending")
-        .map(|o| (o.orderid.clone(), o.action.clone(), o.quantity))
+        .map(|o| (o.orderid.clone(), o.action.clone(), o.quantity.whole()))
         .collect()
 }
 

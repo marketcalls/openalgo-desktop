@@ -2,6 +2,7 @@
 //! strings, the error type every public call returns, decimal helpers and the
 //! symbol-master view the engine needs.
 
+use crate::quantity::Quantity;
 use chrono::{NaiveDate, NaiveTime};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
@@ -45,6 +46,14 @@ impl Action {
         match self {
             Action::Buy => 1,
             Action::Sell => -1,
+        }
+    }
+
+    /// What `quantity` of this side adds to a position.
+    pub fn signed(&self, quantity: Quantity) -> Quantity {
+        match self {
+            Action::Buy => quantity,
+            Action::Sell => -quantity,
         }
     }
 }
@@ -214,7 +223,8 @@ impl SymbolKey {
 /// What the engine needs from the symbol master for one instrument.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SymbolMeta {
-    pub lotsize: i64,
+    /// One lot, which on a crypto exchange can be a fraction of a coin.
+    pub lotsize: Decimal,
     /// Multiplier for P&L (1 for everything except a few crypto contracts).
     pub contract_value: Decimal,
     /// Contract expiry from the master (`DD-MMM-YY`), used when the symbol
@@ -233,7 +243,7 @@ pub struct SymbolMeta {
 impl Default for SymbolMeta {
     fn default() -> Self {
         Self {
-            lotsize: 1,
+            lotsize: Decimal::ONE,
             contract_value: Decimal::ONE,
             expiry: None,
             underlying: None,
@@ -265,7 +275,7 @@ impl StaticSymbols {
             symbol,
             exchange,
             SymbolMeta {
-                lotsize,
+                lotsize: lotsize.into(),
                 ..SymbolMeta::default()
             },
         );
@@ -441,16 +451,10 @@ pub fn money(d: Decimal) -> f64 {
 /// `SandboxPrice`, openalgo#2908).
 pub fn shown_price(price: Decimal, exchange: &str) -> f64 {
     if exchange == CRYPTO {
-        nearest_float(price)
+        float(price)
     } else {
         money(price)
     }
-}
-
-/// The float nearest to `d`, read from its text: `to_f64` can miss it by the
-/// last digit.
-pub(crate) fn nearest_float(d: Decimal) -> f64 {
-    d.to_string().parse().unwrap_or(0.0)
 }
 
 /// A percentage as the web serialises it (DECIMAL(10,4)).
@@ -458,9 +462,10 @@ pub fn pct(d: Decimal) -> f64 {
     d.round_dp(PCT_DP).to_f64().unwrap_or(0.0)
 }
 
-/// An unrounded decimal as a float (totals the web computes in Python).
+/// An unrounded decimal as the float nearest to it (totals the web computes in
+/// Python). Read from its text: `to_f64` can miss by the last digit.
 pub fn float(d: Decimal) -> f64 {
-    d.to_f64().unwrap_or(0.0)
+    d.to_string().parse().unwrap_or(0.0)
 }
 
 /// Money in a trader-facing message: rupees with two decimals.

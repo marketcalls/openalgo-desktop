@@ -20,7 +20,7 @@ fn exit(orderid: &str) -> Event {
         symbol: "NIFTY26JAN27FUT".into(),
         exchange: "NFO".into(),
         action: "SELL".into(),
-        quantity: 75,
+        quantity: 75.into(),
         pricetype: "MARKET".into(),
         product: "NRML".into(),
         orderid: orderid.into(),
@@ -33,8 +33,8 @@ fn sold(orderid: &str) -> Event {
         orderid: orderid.into(),
         action: "SELL".into(),
         order_status: "complete".into(),
-        quantity: 75,
-        filled_quantity: 75,
+        quantity: 75.into(),
+        filled_quantity: 75.into(),
         average_price: 110.0,
         ..Default::default()
     })

@@ -2022,7 +2022,7 @@ async fn order_events_reach_the_log_subscriber_without_the_api_key() {
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         action: "BUY".into(),
-        quantity: 1,
+        quantity: 1.into(),
         pricetype: "MARKET".into(),
         product: "MIS".into(),
         orderid: "1".into(),

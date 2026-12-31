@@ -61,7 +61,7 @@ async fn change(env: &Env, orderid: &str, m: ModifyRequest) -> SbResult<()> {
 
 fn quantity(q: i64) -> ModifyRequest {
     ModifyRequest {
-        quantity: Some(q),
+        quantity: Some(q.into()),
         ..ModifyRequest::default()
     }
 }
@@ -77,7 +77,7 @@ fn price(p: &str) -> ModifyRequest {
 async fn held(env: &Env, (symbol, exchange, product): (&str, &str, &str)) -> (i64, Decimal) {
     let row = env.sb.position_row(symbol, exchange, product).await;
     let row = row.unwrap().unwrap();
-    (row.quantity, row.margin_blocked)
+    (row.quantity.whole(), row.margin_blocked)
 }
 
 /// Used margin is exactly this, and no money appeared or went missing.
@@ -141,7 +141,7 @@ async fn orders_gtts_and_positions_are_counted_together() {
             exchange: "NSE".into(),
             action: "BUY".into(),
             product: "CNC".into(),
-            quantity: 10,
+            quantity: 10.into(),
             pricetype: "LIMIT".into(),
             price: Some(d("90")),
             triggerprice_sl: Some(d("90")),
@@ -346,7 +346,7 @@ async fn a_delivery_sale_cannot_be_raised_past_the_shares_held() {
     };
     change(&env, &resting, both).await.unwrap();
     let row = env.sb.order_row(&resting).await.unwrap().unwrap();
-    assert_eq!((row.quantity, row.price), (100, Some(d("112"))));
+    assert_eq!((row.quantity, row.price), (100.into(), Some(d("112"))));
     assert_books(&env, "10000", "0").await;
     env.shutdown().await;
 }

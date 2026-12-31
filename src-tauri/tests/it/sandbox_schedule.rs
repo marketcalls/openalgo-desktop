@@ -397,7 +397,7 @@ async fn t1_at_midnight_moves_yesterdays_cnc_and_leaves_todays() {
     let row = &h.data.holdings[0];
     assert_eq!(
         (row.symbol.as_str(), row.quantity, row.average_price),
-        ("SBIN", 10, 800.0)
+        ("SBIN", 10.into(), 800.0)
     );
     assert_eq!(row.settlement_date, "2026-10-06");
     assert_eq!(env.used().await, d("0"), "the margin became the holding");
@@ -597,7 +597,7 @@ async fn expiry_day_book(env: &Env) {
 }
 
 async fn open_qty(env: &Env, symbol: &str) -> i64 {
-    env.qty(symbol, "NFO", "NRML").await
+    env.qty(symbol, "NFO", "NRML").await.whole()
 }
 
 /// openalgo#2727, from 7 December 2026: on an index expiry day the expiring
@@ -680,7 +680,7 @@ async fn the_expiring_index_contracts_orders_end_and_its_book_settles_at_1530() 
         book.data
             .iter()
             .find(|p| p.symbol == symbol)
-            .map(|p| p.quantity)
+            .map(|p| p.quantity.whole())
     };
     assert_eq!(qty_in_book("NIFTY27OCT2625000CE"), Some(0));
     assert_eq!(qty_in_book("RELIANCE27OCT261400CE"), Some(500));

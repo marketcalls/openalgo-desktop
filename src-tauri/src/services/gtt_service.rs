@@ -16,7 +16,8 @@ use crate::brokers::common::outcome::PlaceOutcome;
 use crate::brokers::types::{GttLeg, GttOrder, GttRequest, GttResponse, GttTriggerType, QuoteKey};
 use crate::error::AppError;
 use crate::events::{Event, GttKind};
-use crate::sandbox::types::dec_from_f64;
+use crate::quantity::{quantity_rule, Quantity};
+use crate::sandbox::types::{dec_from_f64, CRYPTO};
 use crate::services::latency_probe::broker_call;
 use crate::state::AppState;
 use serde_json::{json, Value};
@@ -28,10 +29,10 @@ fn opt_dec(v: &Value, k: &str) -> Option<rust_decimal::Decimal> {
         .map(dec_from_f64)
 }
 
-// No GTT carries a fractional size: the sandbox's and every broker's GTT
-// take whole units (Delta, the CRYPTO venue, has none). A fractional CRYPTO
-// quantity is refused, as `placeorder` refuses it where it cannot be
-// carried, never truncated to a GTT for 0.
+// No broker's GTT carries a fractional size (Delta, the CRYPTO venue, has no
+// GTT). A fractional CRYPTO quantity is refused there, as `placeorder` refuses
+// it where it cannot be carried, never truncated to a GTT for 0. The sandbox's
+// CRYPTO GTT takes it.
 
 /// The quantity of a GTT, or the refusal of one no broker takes (API-02,
 /// PROD-TR-05): below 1 (a blank or unreadable one reads as 0), or above a
@@ -52,9 +53,24 @@ fn gtt_quantity(req: &Value) -> Result<i64, Reply> {
     Ok(quantity)
 }
 
+/// The quantity of a sandbox GTT: [`gtt_quantity`], and on CRYPTO it can be a
+/// fraction, whose lots the sandbox checks.
+fn sandbox_gtt_quantity(req: &Value) -> Result<Quantity, Reply> {
+    if s(req, "exchange") != CRYPTO {
+        return gtt_quantity(req).map(Quantity::from);
+    }
+    let refused = |message: String| Err(Reply::error(400, message));
+    match Quantity::field(req, "quantity") {
+        None => refused(quantity_rule(CRYPTO)),
+        Some(quantity) if quantity <= 0 => refused(GTT_QUANTITY_NOT_POSITIVE.into()),
+        Some(quantity) if quantity > MAX_BROKER_QUANTITY => refused(QUANTITY_TOO_LARGE.into()),
+        Some(quantity) => Ok(quantity),
+    }
+}
+
 /// The sandbox request for a loaded GTT body.
 pub fn sandbox_gtt(req: &Value) -> Result<crate::sandbox::GttRequest, Reply> {
-    let quantity = gtt_quantity(req)?;
+    let quantity = sandbox_gtt_quantity(req)?;
     Ok(crate::sandbox::GttRequest {
         trigger_type: s(req, "trigger_type"),
         symbol: s(req, "symbol"),
@@ -755,14 +771,16 @@ Check the GTT list before placing it again.";
         assert_eq!(live_row(&g)["parent_order_id"], json!("DRV-7"));
     }
 
-    /// A fractional CRYPTO quantity is refused by both conversions, never
-    /// truncated to a GTT for 0.
+    /// A fractional CRYPTO quantity is refused for a broker, never truncated
+    /// to a GTT for 0, and the sandbox takes it as it is.
     #[test]
-    fn a_fractional_quantity_makes_no_gtt() {
+    fn a_fractional_quantity_makes_no_broker_gtt() {
         let req = json!({"trigger_type": "SINGLE", "symbol": "BTCUSDFUT", "exchange": "CRYPTO",
             "action": "BUY", "product": "NRML", "quantity": 0.5, "pricetype": "LIMIT",
             "price": 60000.0, "triggerprice_sl": 59000.0, "trigger_price": 59000.0});
-        let refused = sandbox_gtt(&req).unwrap_err();
+        assert_eq!(sandbox_gtt(&req).unwrap().quantity.to_string(), "0.5");
+        let indian = json!({"exchange": "NSE", "quantity": 0.5});
+        let refused = sandbox_gtt(&indian).unwrap_err();
         assert_eq!(
             (refused.status, refused.message()),
             (400, FRACTIONAL_REFUSED.to_string())

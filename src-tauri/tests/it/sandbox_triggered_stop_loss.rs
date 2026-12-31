@@ -92,12 +92,15 @@ async fn a_triggered_stop_takes_a_new_price_and_fills_there() {
     let env = Env::at(T);
     let stop = resting_past_trigger(&env).await;
     let m = ModifyRequest {
-        quantity: Some(20),
+        quantity: Some(20.into()),
         ..terms("100.0012", "98")
     };
     env.sb.modify_order(&stop, m).await.unwrap();
     let row = env.sb.order_row(&stop).await.unwrap().unwrap();
-    assert_eq!((row.quantity, row.trigger_price), (20, Some(d("100"))));
+    assert_eq!(
+        (row.quantity, row.trigger_price),
+        (20.into(), Some(d("100")))
+    );
 
     tick(&env, "99").await;
     assert_eq!(fill_price(&env, &stop).await, None);

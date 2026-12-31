@@ -73,6 +73,7 @@ pub mod headless;
 pub mod historify;
 pub mod mcp;
 pub mod messaging;
+pub mod quantity;
 pub mod risk;
 pub mod sandbox;
 pub mod scalping;
