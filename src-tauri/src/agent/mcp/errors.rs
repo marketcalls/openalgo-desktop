@@ -20,6 +20,10 @@ pub enum Kind {
     Paused(Duration),
     /// Connected, but no answer in time (`timed_out`).
     TimedOut,
+    /// The server took a tool call and its answer did not come in time
+    /// (`no_answer`). It may still be running it, so it is never sent again,
+    /// and a slow tool says nothing about whether the server is up.
+    NoAnswer,
     /// The server ran the tool and reported failure, or refused its name or
     /// arguments (`tool_error`); the server's own words, third-party text.
     Tool(String),
@@ -34,6 +38,9 @@ pub struct McpError {
     pub kind: Kind,
     pub message: String,
     pub detail: String,
+    /// A tool call failed after the server may have received it, so it may
+    /// have run, and must not simply be sent again.
+    pub may_have_run: bool,
 }
 
 impl std::fmt::Display for McpError {
@@ -49,15 +56,17 @@ impl McpError {
             Kind::Unavailable => "unavailable",
             Kind::Paused(_) => "paused",
             Kind::TimedOut => "timed_out",
+            Kind::NoAnswer => "no_answer",
             Kind::Tool(_) => "tool_error",
             Kind::Protocol(_) => "protocol_error",
         }
     }
 
-    /// A 4xx other than 404 (a firewall's 403, say): every call would be
-    /// answered the same way. A 404 is how a server says a session expired.
+    /// A redirect, or a 4xx other than 404 (a firewall's 403, say): every
+    /// call would be answered the same way. A 404 is how a server says a
+    /// session expired.
     pub fn is_refusal(&self) -> bool {
-        matches!(self.kind, Kind::Protocol(s) if (400..500).contains(&s) && s != 404)
+        matches!(self.kind, Kind::Protocol(s) if (300..500).contains(&s) && s != 404)
     }
 
     /// An outage, which counts toward the circuit breaker: the server did
@@ -90,6 +99,49 @@ pub fn unreachable(spec: &McpServerSpec, detail: &str) -> McpError {
             side(spec)
         ),
         detail: detail.into(),
+        may_have_run: false,
+    }
+}
+
+/// A tool call the server took and never answered.
+pub fn unanswered(spec: &McpServerSpec, detail: &str) -> McpError {
+    McpError {
+        kind: Kind::NoAnswer,
+        message: format!(
+            "{} took the request and did not answer within {} seconds. It may still be running it, so OpenAlgo did not send it again.",
+            spec.title,
+            spec.call_deadline.as_secs()
+        ),
+        detail: detail.into(),
+        may_have_run: true,
+    }
+}
+
+/// A tool call that failed after it may have reached the server.
+pub fn lost(spec: &McpServerSpec, detail: &str) -> McpError {
+    McpError {
+        kind: Kind::Unavailable,
+        message: format!(
+            "{} failed after it received the request, so it may have run it anyway. OpenAlgo did not send it again. {}",
+            spec.title,
+            side(spec)
+        ),
+        detail: detail.into(),
+        may_have_run: true,
+    }
+}
+
+/// A redirect, which is never followed.
+pub fn redirected(spec: &McpServerSpec, status: u16) -> McpError {
+    McpError {
+        kind: Kind::Protocol(status),
+        message: format!(
+            "{} tried to send this platform to a different address, which OpenAlgo never follows. {} Try again later.",
+            spec.title,
+            side(spec)
+        ),
+        detail: format!("HTTP {} redirect not followed", status),
+        may_have_run: false,
     }
 }
 
@@ -101,6 +153,7 @@ pub fn slow_down(spec: &McpServerSpec) -> McpError {
             spec.title
         ),
         detail: "HTTP 429".into(),
+        may_have_run: false,
     }
 }
 
@@ -113,6 +166,7 @@ pub fn timed_out(spec: &McpServerSpec, detail: &str) -> McpError {
             side(spec)
         ),
         detail: detail.into(),
+        may_have_run: false,
     }
 }
 
@@ -126,6 +180,7 @@ pub fn paused(spec: &McpServerSpec, retry_after: Duration) -> McpError {
             side(spec)
         ),
         detail: "circuit open".into(),
+        may_have_run: false,
     }
 }
 
@@ -134,6 +189,7 @@ pub fn tool_error(message: String, text: String) -> McpError {
         kind: Kind::Tool(text),
         message,
         detail: "tool reported an error".into(),
+        may_have_run: false,
     }
 }
 
@@ -145,5 +201,6 @@ pub fn protocol(spec: &McpServerSpec, what: &str, detail: &str, status: u16) -> 
             spec.title, what
         ),
         detail: if detail.is_empty() { what.into() } else { detail.into() },
+        may_have_run: false,
     }
 }

@@ -17,6 +17,10 @@ use std::time::Duration;
 /// deprecated, and stdio would start a process per server.
 pub const TRANSPORT_STREAMABLE_HTTP: &str = "streamable-http";
 
+/// The longest a tool listing, a session start or a connection test takes,
+/// however long a tool call may (the web's `LIST_DEADLINE_S`).
+const LIST_DEADLINE: Duration = Duration::from_secs(25);
+
 /// One external MCP server.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpServerSpec {
@@ -38,11 +42,16 @@ pub struct McpServerSpec {
     pub transport: String,
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
-    /// One tool call's budget, re-initialisation and retry included.
+    /// One tool call's budget, its session start included. The call waits
+    /// for its answer until this runs out, however long the server is
+    /// silent; everything else has [`Self::list_deadline`].
     pub call_deadline: Duration,
-    /// Extra attempts after a timeout, a failed connection or a 5xx.
+    /// Extra attempts after a timeout, a failed connection or a 5xx. A tool
+    /// call outside `reviewed_read_tools` is sent again only when it never
+    /// left this computer, because the server could run it twice.
     pub max_retries: u32,
-    /// Consecutive failed calls that pause the server.
+    /// Consecutive failed operations that pause the server. A listing, a
+    /// session start or a reviewed read that times out pauses it at once.
     pub breaker_threshold: u32,
     pub breaker_cooldown: Duration,
     pub tools_cache_ttl: Duration,
@@ -52,6 +61,10 @@ pub struct McpServerSpec {
     pub allow_tools: Vec<String>,
     /// Tools never offered.
     pub deny_tools: Vec<String>,
+    /// Tools a review found only to read. **Only a review sets this**, never
+    /// a server's own word: a call to one of these is sent again after a
+    /// timeout, a lost connection or a 5xx.
+    pub reviewed_read_tools: Vec<String>,
     pub surfaces: Surfaces,
 }
 
@@ -77,6 +90,7 @@ impl McpServerSpec {
             negative_cache_ttl: Duration::from_secs(30),
             allow_tools: Vec::new(),
             deny_tools: Vec::new(),
+            reviewed_read_tools: Vec::new(),
             surfaces: Surfaces::ALL,
         }
     }
@@ -148,6 +162,12 @@ impl McpServerSpec {
             return Err(format!("MCP server {:?} names no surface", self.key));
         }
         Ok(())
+    }
+
+    /// How long a tool listing, a session start or a connection test may
+    /// take in all.
+    pub fn list_deadline(&self) -> Duration {
+        LIST_DEADLINE.min(self.call_deadline)
     }
 
     /// Whether the allowlist and denylist let a tool through: deny wins, an

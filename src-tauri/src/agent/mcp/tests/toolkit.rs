@@ -378,6 +378,22 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         .contains("Do not call this server again this turn."));
 }
 
+/// The server may be running it: the model is told not to call it again.
+#[tokio::test]
+async fn a_call_without_an_answer_is_not_to_be_made_again() {
+    let s = setup();
+    s.server.on(
+        "tools/call",
+        respond(|_, _| Err(Failure::TimedOut("slow".into()))),
+    );
+    let args = json!({"server": "demo_eod", "tool": "get_market_mood"});
+    let p = payload(&s.call("call_mcp_tool", args, ASKED).await);
+    assert_eq!(p["error"], json!("no_answer"));
+    let next = p["next_step"].as_str().unwrap();
+    assert!(next.starts_with("Do not call this tool again"), "{}", next);
+    assert_eq!(s.server.count("tools/call"), 1);
+}
+
 #[tokio::test]
 async fn a_tool_error_keeps_the_server_words_inside_the_wrapper() {
     let s = setup();

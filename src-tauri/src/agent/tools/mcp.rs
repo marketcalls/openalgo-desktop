@@ -45,6 +45,11 @@ pub const MAX_ARGUMENT_CHARS: usize = 4000;
 
 const TRUST: &str = "third-party";
 
+/// What the model is told to do after a server failed.
+const UNAVAILABLE: &str = "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.";
+/// And after a call that the server may have run (the web's `_MAY_HAVE_RUN`).
+const MAY_HAVE_RUN: &str = "Do not call this tool again: the server may still be running it, or may have run it, and a second call could do it twice. Tell the operator the request was sent and no answer came back in time, so they can check the service for its result before asking again.";
+
 /// The toolkit (web `ToolkitSpec` `mcp`): every surface, each server
 /// narrowing its own; only when the run's external data switch is on.
 pub const GROUP: ToolGroup = ToolGroup {
@@ -201,7 +206,11 @@ fn failure(tool: &str, spec: &McpServerSpec, e: &McpError, mcp_tool: Option<&str
         server: &spec.key,
         error: e.code(),
         message: e.message.clone(),
-        next_step: "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.",
+        next_step: if e.may_have_run {
+            MAY_HAVE_RUN
+        } else {
+            UNAVAILABLE
+        },
         retry_after_seconds: match e.kind {
             Kind::Paused(after) => Some(after.as_secs() + 1),
             _ => None,

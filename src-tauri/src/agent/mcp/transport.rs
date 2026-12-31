@@ -4,9 +4,9 @@
 //! [`HttpTransport`] is the Agent's own HTTP client rules
 //! (`run::client::client_rules`: rustls on ring, no redirect followed, names
 //! resolved through the guarded resolver that never hands out a link-local
-//! address) with the server's connect and read timeouts; each request is
-//! bounded by what is left of its call's deadline. One per registered
-//! server, built when the server is first used. No OpenAlgo key or broker
+//! address) with the server's connect timeout; each request carries its own
+//! limit for a read and is bounded by what is left of its call's deadline.
+//! One per registered server, built when the server is first used. No OpenAlgo key or broker
 //! credential is ever sent.
 
 use super::wire::Reply;
@@ -48,12 +48,16 @@ pub struct Timeouts {
     pub total: Duration,
 }
 
-/// Why no reply came back.
+/// Why no reply came back. The first is the only one after which the server
+/// has provably not received the request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// Connected, or connecting, past a limit.
+    /// Never left this computer: a refused connection, a failed lookup or
+    /// handshake, or (`timed_out`) a connection that took too long.
+    NotSent { timed_out: bool, detail: String },
+    /// No answer within a limit.
     TimedOut(String),
-    /// The connection failed.
+    /// The connection failed after the request may have gone out.
     Unreachable(String),
 }
 
@@ -75,13 +79,12 @@ pub struct HttpTransport {
 }
 
 impl HttpTransport {
-    /// A client for one server, with its connect and read timeouts.
-    pub fn new(connect: Duration, read: Duration) -> Result<HttpTransport, String> {
+    /// A client for one server, with its connect timeout.
+    pub fn new(connect: Duration) -> Result<HttpTransport, String> {
         let client = crate::agent::run::client::client_rules(
             crate::agent::providers::egress::GuardedResolver::system(),
         )?
         .connect_timeout(connect)
-        .read_timeout(read)
         .pool_idle_timeout(Duration::from_secs(90))
         .build()
         .map_err(|e| format!("The external data client could not be built: {}", e))?;
@@ -90,15 +93,27 @@ impl HttpTransport {
 }
 
 fn failure(e: &reqwest_agent::Error) -> Failure {
-    let detail = if e.is_connect() {
-        "connect error"
-    } else {
-        "transport error"
-    };
+    if e.is_connect() {
+        return Failure::NotSent {
+            timed_out: e.is_timeout(),
+            detail: "connect error".into(),
+        };
+    }
     if e.is_timeout() {
         Failure::TimedOut("timeout".into())
     } else {
-        Failure::Unreachable(detail.into())
+        Failure::Unreachable("transport error".into())
+    }
+}
+
+/// `step` within `limit`; past it the request has gone out unanswered.
+async fn within<T>(
+    limit: Duration,
+    step: impl std::future::Future<Output = Result<T, reqwest_agent::Error>>,
+) -> Result<T, Failure> {
+    match tokio::time::timeout(limit, step).await {
+        Ok(done) => done.map_err(|e| failure(&e)),
+        Err(_) => Err(Failure::TimedOut("read timeout".into())),
     }
 }
 
@@ -115,7 +130,9 @@ impl Transport for HttpTransport {
         for (name, value) in headers {
             request = request.header(*name, value);
         }
-        let mut response = request.send().await.map_err(|e| failure(&e))?;
+        // A connection that is not made ends at the shorter connect timeout,
+        // as not sent; what this limit ends may have gone out.
+        let mut response = within(timeouts.read, request.send()).await?;
         let status = response.status().as_u16();
         let headers: HashMap<String, String> = response
             .headers()
@@ -127,7 +144,7 @@ impl Transport for HttpTransport {
         let cap = MAX_RESPONSE_CHARS * 4;
         let mut bytes: Vec<u8> = Vec::new();
         let mut oversized = false;
-        while let Some(chunk) = response.chunk().await.map_err(|e| failure(&e))? {
+        while let Some(chunk) = within(timeouts.read, response.chunk()).await? {
             bytes.extend_from_slice(&chunk);
             if bytes.len() > cap {
                 oversized = true;

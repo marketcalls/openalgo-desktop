@@ -1,5 +1,6 @@
 //! External data (the web's `test/test_agent_mcp.py`): the client against a
-//! scripted server behind the transport seam ([`client`]), the toolkit, the
+//! scripted server behind the transport seam ([`client`]), what may be sent
+//! twice ([`once`]), the toolkit, the
 //! switch, the prompt section, the registry and the taint boundary
 //! ([`toolkit`]), and the real HTTP transport against a local fake MCP
 //! server built from rmcp's own model types ([`http`]). Nothing here
@@ -7,6 +8,7 @@
 
 mod client;
 mod http;
+mod once;
 mod toolkit;
 
 use super::client::McpClient;

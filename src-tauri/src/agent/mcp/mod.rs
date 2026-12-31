@@ -121,7 +121,7 @@ impl Default for ExternalData {
 }
 
 fn http(spec: &McpServerSpec) -> Option<Arc<dyn Transport>> {
-    match HttpTransport::new(spec.connect_timeout, spec.read_timeout) {
+    match HttpTransport::new(spec.connect_timeout) {
         Ok(t) => Some(Arc::new(t)),
         Err(e) => {
             tracing::error!("External data server {} cannot be reached: {}", spec.key, e);
