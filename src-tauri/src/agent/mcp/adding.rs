@@ -178,6 +178,7 @@ fn unsaved(key: &str, title: &str, url: &str, header_names: Vec<String>) -> Arc<
         use_for: String::new(),
         enabled: false,
         header_names,
+        auth_method: None,
         config_rev: 0,
         tested_rev: None,
         last_test_ok: None,

@@ -41,6 +41,12 @@ vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({
   InstructionsRow: stub('instructions row'),
   ReasoningRow: stub('reasoning row'),
 }))
+vi.mock('@/components/agent/config/McpPanel', () => ({ McpPanel: stub('connectors panel') }))
+vi.mock('@/components/agent/config/McpConnectorPage', () => ({
+  McpConnectorPage: ({ kind, name }: { kind: string; name: string }) => (
+    <p>{`the page of ${kind} ${name}`}</p>
+  ),
+}))
 vi.mock('@/components/agent/config/TradingRow', () => ({ TradingRow: stub('trading row') }))
 vi.mock('@/components/agent/config/TradingSafetyRows', () => ({
   KillSwitchRow: stub('kill switch row'),
@@ -57,16 +63,10 @@ function open(path: string) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route
-            path="/agent/config/:section?"
-            element={
-              <>
-                <AgentConfig />
-                <Address />
-              </>
-            }
-          />
+          <Route path="/agent/config/:section?" element={<AgentConfig />} />
+          <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
         </Routes>
+        <Address />
       </MemoryRouter>
     </QueryClientProvider>
   )
@@ -98,7 +98,7 @@ describe('AgentConfig', () => {
     const names = within(sectionList())
       .getAllByRole('link')
       .map((link) => link.getAttribute('href')?.split('/').pop())
-    expect(names).toEqual(['models', 'behaviour', 'trading', 'web-search', 'voice'])
+    expect(names).toEqual(['models', 'behaviour', 'trading', 'connectors', 'web-search', 'voice'])
   })
 
   it('opens a section from the list at its own address', async () => {
@@ -129,6 +129,16 @@ describe('AgentConfig', () => {
     expect(within(sectionList()).getByRole('link', { current: 'page' })).toHaveTextContent(
       /^Behaviour and limits/
     )
+  })
+
+  it("opens a connector's own page inside the Connectors section", async () => {
+    open('/agent/config/connectors/custom/acme')
+
+    expect(screen.getByText('the page of custom acme')).toBeInTheDocument()
+    const current = within(sectionList()).getByRole('link', { current: 'page' })
+    expect(current).toHaveTextContent(/^Connectors/)
+    await userEvent.click(current)
+    expect(screen.getByText('connectors panel')).toBeInTheDocument()
   })
 
   it('opens the ChatGPT plan in place, one row at a time', async () => {

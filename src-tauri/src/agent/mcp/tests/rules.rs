@@ -142,6 +142,7 @@ fn row(url: &str) -> Row {
         use_for: "research".into(),
         enabled: true,
         header_names: Vec::new(),
+        auth_method: None,
         config_rev: 0,
         tested_rev: Some(0),
         last_test_ok: Some(true),

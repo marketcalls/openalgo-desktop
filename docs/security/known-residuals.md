@@ -351,7 +351,7 @@ values and three levels of nesting), so a call carries at most a small,
 fixed amount beyond the trader's own words. They go to the connectors that
 are on: NSE India's two servers, on from the start as on the web, and the
 ones the trader adds. Each has its switch in the Agent's settings, and the
-External data switch there withholds every one.
+connectors switch there withholds every one.
 
 ## The Agent's connectors
 

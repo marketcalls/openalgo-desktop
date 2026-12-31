@@ -235,6 +235,7 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/agent/mcp/store.rs
   # Test: src-tauri/src/agent/mcp/tests/connectors.rs "a_saved_key_never_moves_to_another_server"
   # Test: src-tauri/src/agent/mcp/tests/connectors.rs "a_new_path_on_the_same_server_keeps_the_key"
+  # Test: src/components/agent/config/McpPanel.test.tsx "asks for a saved key again before it saves an address on another server"
   @FR-AI-74
   Scenario: Moving a connector to another server
     Given a connector with a saved key
@@ -245,6 +246,7 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/agent/mcp/registry.rs
   # Test: src-tauri/src/agent/mcp/tests/connectors.rs "the_page_says_which_tools_the_agent_may_use"
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "a_tool_that_may_act_waits_and_the_servers_word_opens_nothing"
+  # Test: src/components/agent/config/McpPanel.test.tsx "says which tools the agent can use and which it cannot yet"
   @FR-AI-75
   Scenario Outline: Which tools of an added service the Agent may use
     Given an added service that lists a tool named "<tool>" and marks it <mark>

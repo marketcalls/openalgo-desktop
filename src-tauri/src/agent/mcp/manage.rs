@@ -13,7 +13,7 @@ use super::errors;
 use super::modules::{self, Module};
 use super::registry::{hint, Connector, McpServerSpec, Source, ToolUse};
 use super::server_info::{self, icon_of, website_host};
-use super::store::{self, Tested, MAX_CUSTOM};
+use super::store::{self, AuthMethod, Tested, MAX_CUSTOM};
 use super::{address, credentials_for};
 use crate::agent::conversations::store::iso;
 use crate::agent::reply::Refusal;
@@ -106,6 +106,7 @@ fn connector_json(app: &AppState, connector: &Connector) -> Value {
         "status_message": status_message,
         "vendor": module.map(|m| &m.vendor),
         "module_slug": module.map(|m| &m.slug),
+        "auth_method": custom.and_then(|r| r.auth_method).map(AuthMethod::as_str),
         "headers": store::header_states(app, &spec.key, &spec.header_names),
         "tools": tools,
         "unavailable_tools": unavailable,

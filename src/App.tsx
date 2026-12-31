@@ -328,6 +328,7 @@ function App() {
                     viewport. */}
                 <Route path="/agent" element={<AgentIndex />} />
                 <Route path="/agent/config/:section?" element={<AgentConfig />} />
+                <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />
                 <Route path="/historify/charts/:symbol" element={<HistorifyCharts />} />

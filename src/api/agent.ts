@@ -266,7 +266,7 @@ export interface AgentSettings {
   allow_bulk_destructive: boolean
   kill_switch: boolean
   kill_switch_file: string
-  /** External data (MCP) switch. On by default: the servers are read-only. */
+  /** The connectors (MCP) switch. On by default: the servers that ship are read-only. */
   mcp_enabled: boolean
 }
 
@@ -967,59 +967,6 @@ export async function updateSettings(values: AgentSettingsUpdate): Promise<Agent
     values
   )
   return response.data.data
-}
-
-// -----------------------------------------------------------------------------
-// External data (MCP)
-//
-// The switch itself is `mcp_enabled` on AgentSettings and is written through
-// updateSettings. These two calls add the registered servers and a real
-// connection test, which the settings payload cannot carry.
-// -----------------------------------------------------------------------------
-
-/** One registered external data server, read from the server registry. */
-export interface McpServer {
-  key: string
-  title: string
-  description: string
-  url: string
-}
-
-export interface McpServersResponse {
-  enabled: boolean
-  servers: McpServer[]
-}
-
-/** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
-export interface McpServerCheck {
-  key: string
-  title: string
-  ok: boolean
-  latency_ms: number
-  tool_count: number
-  /** A sentence written for the operator. */
-  message: string
-  server_name: string
-}
-
-export async function getMcpServers(): Promise<McpServersResponse> {
-  const response = await webClient.get<McpServersResponse>(`${AGENT_API_BASE}/mcp`)
-  return response.data
-}
-
-/**
- * Test the connection to every registered server, or to one.
- *
- * Each test starts a fresh session and lists the server's tools. A server that
- * is down answers `ok: false` with the reason, so the operator can tell an
- * outage on the provider's side from a problem on this instance.
- */
-export async function testMcpServers(server?: string): Promise<McpServerCheck[]> {
-  const response = await webClient.post<{ results: McpServerCheck[] }>(
-    `${AGENT_API_BASE}/mcp/test`,
-    server ? { server } : {}
-  )
-  return response.data.results
 }
 
 /**

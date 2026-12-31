@@ -36,6 +36,8 @@ import {
 import { InstructionsRow, ReasoningRow } from '@/components/agent/config/AgentBehaviourRows'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
+import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
+import { McpPanel } from '@/components/agent/config/McpPanel'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
@@ -170,7 +172,19 @@ function VoiceSection() {
   )
 }
 
-function SectionBody({ slug }: { slug: ConfigSectionSlug }) {
+/** A connector's own page, when the address names one: `/agent/config/connectors/<kind>/<name>`. */
+interface ConnectorAddress {
+  kind: string
+  name: string
+}
+
+function SectionBody({
+  slug,
+  connector,
+}: {
+  slug: ConfigSectionSlug
+  connector: ConnectorAddress | null
+}) {
   switch (slug) {
     case 'models':
       return <ModelsSection />
@@ -189,6 +203,14 @@ function SectionBody({ slug }: { slug: ConfigSectionSlug }) {
           <KillSwitchRow />
           <OrderLimitsRow />
         </SettingsGroup>
+      )
+    case 'connectors':
+      return connector ? (
+        <div className="p-3 md:p-4">
+          <McpConnectorPage kind={connector.kind} name={connector.name} />
+        </div>
+      ) : (
+        <McpPanel />
       )
     case 'web-search':
       return <WebSearchSection />
@@ -238,8 +260,9 @@ function SectionList({ open }: { open: ConfigSection }) {
 }
 
 export default function AgentConfig() {
-  const { section: asked } = useParams()
-  const open = sectionAt(asked)
+  const { section: asked, kind, name } = useParams()
+  const connector = kind && name ? { kind, name } : null
+  const open = sectionAt(connector ? 'connectors' : asked)
   if (open === null) return <Navigate to="/agent/config" replace />
 
   return (
@@ -261,7 +284,7 @@ export default function AgentConfig() {
             {/* Full width: groups are panels on hairlines, edge to edge. */}
             <div className={cn('w-full pb-8', !open.wide && 'space-y-6')}>
               <Section name={open.title}>
-                <SectionBody slug={open.slug} />
+                <SectionBody slug={open.slug} connector={connector} />
               </Section>
             </div>
           </div>

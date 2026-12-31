@@ -26,6 +26,7 @@ export const CONFIG_SECTIONS = [
     hint: 'Orders from the agent and their limits',
     wide: false,
   },
+  { slug: 'connectors', title: 'Connectors', hint: 'Tools from MCP servers', wide: false },
   { slug: 'web-search', title: 'Web search', hint: 'Search and page reading', wide: false },
   { slug: 'voice', title: 'Voice', hint: 'Talk to the agent', wide: false },
 ] as const

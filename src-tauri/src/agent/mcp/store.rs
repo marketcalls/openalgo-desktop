@@ -55,6 +55,12 @@ impl AuthMethod {
             AuthMethod::None => "none",
         }
     }
+
+    fn named(name: &str) -> Option<AuthMethod> {
+        [AuthMethod::Header, AuthMethod::None]
+            .into_iter()
+            .find(|method| method.as_str() == name)
+    }
 }
 
 /// One connector as it was saved at one moment: its row and that row's
@@ -79,6 +85,8 @@ pub struct Row {
     pub use_for: String,
     pub enabled: bool,
     pub header_names: Vec<String>,
+    /// How it proves who it is; none for a module's server.
+    pub auth_method: Option<AuthMethod>,
     pub config_rev: i64,
     pub tested_rev: Option<i64>,
     pub last_test_ok: Option<bool>,
@@ -136,8 +144,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 }
 
 const COLUMNS: &str =
-    "id, key, source, title, url, description, use_for, enabled, header_names, config_rev,
-    tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
+    "id, key, source, title, url, description, use_for, enabled, header_names, auth_method,
+    config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     let text = |name: &str| -> rusqlite::Result<String> {
@@ -156,6 +164,7 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         use_for: text("use_for")?,
         enabled: r.get("enabled")?,
         header_names: serde_json::from_str(&text("header_names")?).unwrap_or_default(),
+        auth_method: AuthMethod::named(&text("auth_method")?),
         config_rev: r.get("config_rev")?,
         tested_rev: r.get("tested_rev")?,
         last_test_ok: r.get("last_test_ok")?,

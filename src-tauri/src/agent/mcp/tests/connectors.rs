@@ -561,6 +561,21 @@ async fn new_headers_are_saved_only_once_the_server_took_them() {
     assert_eq!(d.change_auth("acme", none).await.unwrap_err().status, 400);
 }
 
+#[tokio::test]
+async fn the_page_is_told_how_a_connector_signs_in() {
+    let d = desk();
+    d.with_acme().await;
+    assert_eq!(d.shown("acme")["auth_method"], "header");
+    let without = json!({"auth_method": "none", "headers": {}});
+    d.change_auth("acme", without).await.unwrap();
+    let shown = d.shown("acme");
+    assert_eq!(
+        (&shown["auth_method"], &shown["headers"]),
+        (&json!("none"), &json!([]))
+    );
+    assert_eq!(d.shown("nse_bhavcopy")["auth_method"], Value::Null);
+}
+
 /// A key was given for one server: an edit that keeps it stays there.
 #[tokio::test]
 async fn a_saved_key_never_moves_to_another_server() {

@@ -1,0 +1,523 @@
+/**
+ * Wire contract for the MCP connector routes under `/agent/api/mcp`.
+ *
+ * The types in this file are the exact JSON the backend sends and accepts for
+ * the Connectors section of /agent/config. Every route is session
+ * authenticated and CSRF checked. A failure answers
+ * `{status: 'error', message}`, where `message` is a sentence for the trader.
+ *
+ * | Call                | Route                                        | Body                | Answer                          |
+ * | ------------------- | -------------------------------------------- | ------------------- | ------------------------------- |
+ * | getMcpConnectors    | GET    /agent/api/mcp                        |                     | McpConnectorsListing, flat      |
+ * | probeMcpServer      | POST   /agent/api/mcp/probe                  | `{url}`             | `{data: McpProbe}`; 422 when it is not an MCP server; saves nothing |
+ * | addMcpConnector     | POST   /agent/api/mcp/servers                | McpConnectorAdd     | `{data: McpConnector}`, tested and on; 422 with nothing saved |
+ * | changeMcpSignIn     | PUT    /agent/api/mcp/servers/<key>/auth     | McpSignInChange     | `{data: McpConnector}`; 422 with nothing changed |
+ * | updateMcpConnector  | PUT    /agent/api/mcp/servers/<key>          | McpConnectorEdit    | `{data: McpConnector}`; 409 for builtin rows |
+ * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | `{enabled}`         | `{data: McpConnector}`          |
+ * | deleteMcpConnector  | DELETE /agent/api/mcp/servers/<key>          |                     | `{}`; 409 for builtin rows      |
+ * | testMcpConnector    | POST   /agent/api/mcp/test                   | `{server}`          | `{results: McpConnectorCheck[]}` |
+ * | connectorIconPath   | GET    /agent/api/mcp/servers/<key>/icon     |                     | the icon a custom server sent, sandboxed |
+ *
+ * The global switch is `mcp_enabled` on the agent settings, written through
+ * `updateSettings` in `./agent`.
+ *
+ * Desktop: the web's per-tool permissions, its browser sign-in and
+ * Auto-connect for a connector, a connector's own views and its reviewed
+ * vendor modules (with their logos and keys) are not here yet. `offered` on a
+ * tool stands in for the permission until then: a connector the trader added
+ * offers the agent only the tools its server marks as only reading.
+ *
+ * Security invariants of this contract:
+ *
+ * - A header value travels only from the browser to the server: in an add, an
+ *   edit or a change of sign-in. No answer carries one. A listing names each
+ *   header, says whether a value is saved, and may carry the server's
+ *   display-safe fingerprint.
+ * - In an edit, a header value of `true` keeps the saved value; a saved header
+ *   left out of the map is deleted with its value. A saved value is never
+ *   kept for an address on another server: the server refuses such an edit.
+ * - What the agent may call comes from the server. A server's own
+ *   `readOnlyHint` and `destructiveHint` are shown as labels. A trading action
+ *   is never in `tools`, only in `unavailable_tools`.
+ * - A custom server's icon is fetched only from OpenAlgo's icon route.
+ * - A custom server's own name, description and website are plain text; its
+ *   website is a link only when it is https.
+ */
+
+import { agentQueryKeys } from './agent'
+import { webClient } from './client'
+
+/** Built in (NSE), or one the trader added. */
+export type McpConnectorSource = 'builtin' | 'custom'
+
+/** `unavailable` while its last call or its last test failed. */
+export type McpConnectorStatus = 'available' | 'unavailable'
+
+export interface McpConnectorTool {
+  name: string
+  /** The manifest's or the server's display title, else "". */
+  title: string
+  description: string
+  /** The server's own `readOnlyHint` from the last test. A label only; null when it said nothing. */
+  read_only_hint: boolean | null
+  /** The server's own `destructiveHint`: true labels the tool as one that deletes or overwrites. */
+  destructive_hint: boolean | null
+  /** Which list it is shown in. */
+  group: 'read' | 'write'
+  /** Desktop: whether the agent may call it now. */
+  offered: boolean
+}
+
+/** A tool the server lists that reads as an order or money action: never offered or called. */
+export interface McpUnavailableTool {
+  name: string
+  title: string
+}
+
+/** What a custom server said about itself at its last passing test. Plain text, never markup. */
+export interface McpServerInfo {
+  name: string
+  title: string
+  version: string
+  description: string
+  /** https only; null otherwise. */
+  website_url: string | null
+  website_host: string | null
+  /** An icon is served at `connectorIconPath(key)`. */
+  has_icon: boolean
+}
+
+/** How a custom connector proves who it is. */
+export type McpAuthMethod = 'header' | 'none'
+
+/** One header a connector sends. Never carries the value. */
+export interface McpSavedHeader {
+  name: string
+  /** True when a value is stored for it. */
+  set: boolean
+  /** Display safe, never the value; null when none is stored or the server sends none. */
+  fingerprint: string | null
+  /** Never present. Declared so nothing can put a value on a saved header. */
+  value?: never
+}
+
+export interface McpConnector {
+  /** The name the model uses for the server. Immutable. */
+  key: string
+  source: McpConnectorSource
+  /** Plain-text name, shown as is. */
+  title: string
+  description: string
+  /** When the model should use it. Custom rows carry what the trader typed. */
+  use_for: string
+  url: string
+  /** The host name of `url`. */
+  host: string
+  enabled: boolean
+  status: McpConnectorStatus
+  /** The sentence shown while unavailable, or null. */
+  status_message: string | null
+  /** Builtin rows: the data owner, such as NSE. */
+  vendor: string | null
+  /** Builtin rows: the module's slug, which names its page. */
+  module_slug: string | null
+  /** Custom rows: every header sent. */
+  headers: McpSavedHeader[]
+  /** Builtin rows: the reviewed tools. Custom rows: the tools the last test listed, trading actions left out. */
+  tools: McpConnectorTool[]
+  /** Tools the last test listed that read as a trading or money action. */
+  unavailable_tools: McpUnavailableTool[]
+  /** Null before the first test. */
+  last_test_ok: boolean | null
+  /** ISO 8601, or null before the first test. */
+  last_tested_at: string | null
+  last_test_message: string | null
+  /** The last test passed against the current URL and headers, so the row may be switched on. */
+  test_current: boolean
+  /** Custom rows: how it signs in. Null for builtin rows. */
+  auth_method: McpAuthMethod | null
+  /** Custom rows: what its server said about itself. Null for builtin rows. */
+  server_info: McpServerInfo | null
+}
+
+export interface McpModuleHighlight {
+  title: string
+  text: string
+}
+
+/** A bundled connector module, for its card and page. Plain text only. */
+export interface McpModule {
+  slug: string
+  /** The connector's name; the vendor's when the manifest gives none. */
+  name: string
+  vendor: string
+  summary: string
+  description: string
+  highlights: McpModuleHighlight[]
+  category: string | null
+  /** https only. */
+  homepage: string | null
+  version: string
+  terms_url: string | null
+  privacy_url: string | null
+  data_disclaimer: string | null
+  /** Its servers' keys, in manifest order. */
+  keys: string[]
+  hosts: string[]
+}
+
+export interface McpConnectorsListing {
+  /** The global switch, `mcp_enabled`. */
+  enabled: boolean
+  /** Builtin rows first, then custom rows. */
+  servers: McpConnector[]
+  modules: McpModule[]
+  /** The most custom connectors the server keeps. */
+  max_custom: number
+}
+
+/** What an address offers, before anything is saved. */
+export interface McpProbe {
+  url: string
+  host: string
+  /** `header` when the server refused a call without a credential. */
+  detected: McpAuthMethod
+  /** Desktop: it asked for a sign-in in the browser, which OpenAlgo cannot do for a connector yet. */
+  browser_sign_in: boolean
+  /** The server's own name, else its host. */
+  name: string
+}
+
+/** A new custom connector, tested before it is saved. */
+export interface McpConnectorAdd {
+  url: string
+  title: string
+  description?: string
+  use_for?: string
+  /** Header name to value. With `header`, one of them carries the key. */
+  headers: Record<string, string>
+  auth_method: McpAuthMethod
+}
+
+/** A new way for a custom connector to sign in, kept only once it works. */
+export interface McpSignInChange {
+  auth_method: McpAuthMethod
+  /** Header name to a new value, or `true` to keep the saved one. */
+  headers: Record<string, string | true>
+}
+
+/** An edit of a custom connector. Clears its test, so it has to pass again before it can be switched on. */
+export interface McpConnectorEdit {
+  title: string
+  url: string
+  description: string
+  use_for: string
+  /** Header name to a new value, or `true` to keep the saved one. A saved header left out is deleted. */
+  headers: Record<string, string | true>
+}
+
+export interface McpConnectorPatch {
+  /** Switching a custom row on is refused unless `test_current`. */
+  enabled: boolean
+}
+
+/** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
+export interface McpConnectorCheck {
+  key: string
+  ok: boolean
+  /** A sentence for the trader, with any header value redacted. */
+  message: string
+}
+
+/** The model-facing key rule, `^[a-z][a-z0-9_]{1,31}$`. */
+const MCP_KEY_PATTERN = /^[a-z][a-z0-9_]{1,31}$/
+
+const MAX_CUSTOM_CONNECTORS = 20
+
+/** A module slug, as the module validator accepts it. */
+const MODULE_SLUG = /^[a-z][a-z0-9]{1,23}$/
+
+const MCP_BASE = '/agent/api/mcp'
+
+function serverUrl(key: string): string {
+  return `${MCP_BASE}/servers/${encodeURIComponent(key)}`
+}
+
+/** The icon route for a custom connector key, or null for anything that is not one. */
+export function connectorIconPath(key: string | null | undefined): string | null {
+  return key && MCP_KEY_PATTERN.test(key) ? `${MCP_BASE}/servers/${key}/icon` : null
+}
+
+export type ConnectorPageKind = 'module' | 'custom'
+
+/** A connector's page in Agent settings: its module's page, or its own for a custom one. */
+export function connectorPagePath(
+  connector: Pick<McpConnector, 'source' | 'key' | 'module_slug'>
+): string {
+  if (connector.source !== 'custom' && connector.module_slug)
+    return `/agent/config/connectors/module/${connector.module_slug}`
+  return `/agent/config/connectors/custom/${connector.key}`
+}
+
+type Raw = Record<string, unknown>
+
+function record(value: unknown): Raw {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : {}
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
+function booleanOrNull(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null
+}
+
+function normalizeTool(value: unknown): McpConnectorTool | null {
+  const raw = record(value)
+  const name = text(raw.name)
+  if (!name) return null
+  return {
+    name,
+    title: text(raw.title),
+    description: text(raw.description),
+    read_only_hint: booleanOrNull(raw.read_only_hint),
+    destructive_hint: booleanOrNull(raw.destructive_hint),
+    group: raw.group === 'read' ? 'read' : 'write',
+    offered: raw.offered === true,
+  }
+}
+
+function normalizeUnavailable(value: unknown): McpUnavailableTool[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const raw = record(entry)
+    const name = text(raw.name)
+    return name ? [{ name, title: text(raw.title) }] : []
+  })
+}
+
+/** An https address with no user name or password in it, else null. */
+function httpsLink(value: string | null | undefined): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+function normalizeServerInfo(value: unknown): McpServerInfo | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = record(value)
+  const website = httpsLink(textOrNull(raw.website_url))
+  return {
+    name: text(raw.name),
+    title: text(raw.title),
+    version: text(raw.version),
+    description: text(raw.description),
+    website_url: website,
+    website_host: website ? (textOrNull(raw.website_host) ?? new URL(website).hostname) : null,
+    has_icon: raw.has_icon === true,
+  }
+}
+
+function normalizeAuthMethod(value: unknown): McpAuthMethod | null {
+  return value === 'header' || value === 'none' ? value : null
+}
+
+function normalizeTools(value: unknown): McpConnectorTool[] {
+  return Array.isArray(value)
+    ? value.map(normalizeTool).filter((tool): tool is McpConnectorTool => tool !== null)
+    : []
+}
+
+function normalizeHeaders(value: unknown): McpSavedHeader[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const header = record(entry)
+    const name = text(header.name)
+    if (!name) return []
+    return [{ name, set: header.set === true, fingerprint: textOrNull(header.fingerprint) }]
+  })
+}
+
+export function normalizeConnector(value: unknown): McpConnector | null {
+  const raw = record(value)
+  const key = text(raw.key)
+  if (!key) return null
+  const source = raw.source === 'builtin' ? 'builtin' : 'custom'
+  return {
+    key,
+    source,
+    title: text(raw.title) || key,
+    description: text(raw.description),
+    use_for: text(raw.use_for),
+    url: text(raw.url),
+    host: text(raw.host),
+    enabled: raw.enabled === true,
+    status: raw.status === 'unavailable' ? 'unavailable' : 'available',
+    status_message: textOrNull(raw.status_message),
+    vendor: textOrNull(raw.vendor),
+    module_slug: source === 'custom' ? null : textOrNull(raw.module_slug),
+    headers: normalizeHeaders(raw.headers),
+    tools: normalizeTools(raw.tools),
+    unavailable_tools: normalizeUnavailable(raw.unavailable_tools),
+    last_test_ok: booleanOrNull(raw.last_test_ok),
+    last_tested_at: textOrNull(raw.last_tested_at),
+    last_test_message: textOrNull(raw.last_test_message),
+    test_current: raw.test_current === true,
+    auth_method: source === 'custom' ? normalizeAuthMethod(raw.auth_method) : null,
+    server_info: source === 'custom' ? normalizeServerInfo(raw.server_info) : null,
+  }
+}
+
+function normalizeHighlights(value: unknown): McpModuleHighlight[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const item = record(entry)
+    const title = text(item.title)
+    return title ? [{ title, text: text(item.text) }] : []
+  })
+}
+
+function normalizeModule(value: unknown): McpModule | null {
+  const raw = record(value)
+  const slug = text(raw.slug)
+  if (!MODULE_SLUG.test(slug)) return null
+  return {
+    slug,
+    name: text(raw.name) || text(raw.vendor) || slug,
+    vendor: text(raw.vendor),
+    summary: text(raw.summary),
+    description: text(raw.description),
+    highlights: normalizeHighlights(raw.highlights),
+    category: textOrNull(raw.category),
+    homepage: httpsLink(textOrNull(raw.homepage)),
+    version: text(raw.version),
+    terms_url: httpsLink(textOrNull(raw.terms_url)),
+    privacy_url: httpsLink(textOrNull(raw.privacy_url)),
+    data_disclaimer: textOrNull(raw.data_disclaimer),
+    keys: strings(raw.keys),
+    hosts: strings(raw.hosts),
+  }
+}
+
+const SOURCE_ORDER: Record<McpConnectorSource, number> = { builtin: 0, custom: 1 }
+
+export async function getMcpConnectors(): Promise<McpConnectorsListing> {
+  const response = await webClient.get<Raw>(MCP_BASE)
+  const listing = record(response.data)
+  const servers = (Array.isArray(listing.servers) ? listing.servers : [])
+    .map(normalizeConnector)
+    .filter((connector): connector is McpConnector => connector !== null)
+    .map((connector, index) => ({ connector, index }))
+    .sort(
+      (a, b) =>
+        SOURCE_ORDER[a.connector.source] - SOURCE_ORDER[b.connector.source] || a.index - b.index
+    )
+    .map(({ connector }) => connector)
+  const maxCustom = listing.max_custom
+  const modules = (Array.isArray(listing.modules) ? listing.modules : [])
+    .map(normalizeModule)
+    .filter((module): module is McpModule => module !== null)
+  return {
+    enabled: listing.enabled === true,
+    servers,
+    modules,
+    max_custom:
+      typeof maxCustom === 'number' && Number.isInteger(maxCustom) && maxCustom >= 0
+        ? maxCustom
+        : MAX_CUSTOM_CONNECTORS,
+  }
+}
+
+function connectorFrom(body: unknown): McpConnector | null {
+  return normalizeConnector(record(body).data)
+}
+
+/** What an address offers. Saves nothing. */
+export async function probeMcpServer(url: string): Promise<McpProbe> {
+  const response = await webClient.post(`${MCP_BASE}/probe`, { url })
+  const raw = record(record(response.data).data)
+  return {
+    url: text(raw.url),
+    host: text(raw.host),
+    detected: normalizeAuthMethod(raw.detected) ?? 'none',
+    browser_sign_in: raw.browser_sign_in === true,
+    name: text(raw.name) || text(raw.host),
+  }
+}
+
+/** Add a connector that signs in with a key or not at all: tested first, then saved on. */
+export async function addMcpConnector(body: McpConnectorAdd): Promise<McpConnector | null> {
+  const response = await webClient.post(`${MCP_BASE}/servers`, body)
+  return connectorFrom(response.data)
+}
+
+/** Change how a custom connector signs in, once the new way works. */
+export async function changeMcpSignIn(
+  key: string,
+  body: McpSignInChange
+): Promise<McpConnector | null> {
+  const response = await webClient.put(`${serverUrl(key)}/auth`, body)
+  return connectorFrom(response.data)
+}
+
+export async function updateMcpConnector(
+  key: string,
+  body: McpConnectorEdit
+): Promise<McpConnector | null> {
+  const response = await webClient.put(serverUrl(key), body)
+  return connectorFrom(response.data)
+}
+
+export async function patchMcpConnector(
+  key: string,
+  body: McpConnectorPatch
+): Promise<McpConnector | null> {
+  const response = await webClient.patch(serverUrl(key), body)
+  return connectorFrom(response.data)
+}
+
+export async function deleteMcpConnector(key: string): Promise<void> {
+  await webClient.delete(serverUrl(key))
+}
+
+function normalizeCheck(value: unknown): McpConnectorCheck | null {
+  const raw = record(value)
+  const key = text(raw.key)
+  return key ? { key, ok: raw.ok === true, message: text(raw.message) } : null
+}
+
+/** Test one connector. Records the result on its row. */
+export async function testMcpConnector(key: string): Promise<McpConnectorCheck[]> {
+  const response = await webClient.post<Raw>(`${MCP_BASE}/test`, { server: key })
+  const results = record(response.data).results
+  return (Array.isArray(results) ? results : [])
+    .map(normalizeCheck)
+    .filter((check): check is McpConnectorCheck => check !== null)
+}
+
+/** The server's own sentence for a failed call, else `fallback`; never a transport error or status code. */
+export function mcpErrorMessage(error: unknown, fallback: string): string {
+  const message = (error as { response?: { data?: { message?: unknown } } } | null | undefined)
+    ?.response?.data?.message
+  return typeof message === 'string' && message.trim() ? message : fallback
+}
+
+export const mcpQueryKeys = {
+  list: () => agentQueryKeys.mcp(),
+  probe: (url: string) => [...agentQueryKeys.all, 'mcp-probe', url] as const,
+}

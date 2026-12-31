@@ -45,6 +45,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/admin/timings",
     "/agent",
     "/agent/config/:section?",
+    "/agent/config/connectors/:kind/:name",
     "/alerts",
     "/analyzer",
     "/apikey",
@@ -153,7 +154,26 @@ const AGENT_CONFIG: &str = "/agent/config/:section?";
 /// Any other name there is the app's 404 page, as on the web, whose route
 /// names its sections one by one (`blueprints/react_app.py`,
 /// `react_agent_config_section`).
-const AGENT_CONFIG_SECTIONS: &[&str] = &["models", "behaviour", "trading", "web-search", "voice"];
+const AGENT_CONFIG_SECTIONS: &[&str] = &[
+    "models",
+    "behaviour",
+    "trading",
+    "connectors",
+    "web-search",
+    "voice",
+];
+
+/// One connector's page: a module's by its slug, or one the trader added by
+/// its key (the web's `react_agent_connector`).
+const AGENT_CONNECTOR: &str = "/agent/config/connectors/:kind/:name";
+
+fn is_connector_name(name: &str) -> bool {
+    (2..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
 
 /// Whether one segment of an address fits the same segment of `route`.
 fn segment_fits(route: &str, pattern: &str, segment: &str) -> bool {
@@ -162,6 +182,12 @@ fn segment_fits(route: &str, pattern: &str, segment: &str) -> bool {
     }
     if route == AGENT_CONFIG {
         return AGENT_CONFIG_SECTIONS.contains(&segment);
+    }
+    if route == AGENT_CONNECTOR {
+        return match pattern {
+            ":kind" => matches!(segment, "module" | "custom"),
+            _ => is_connector_name(segment),
+        };
     }
     !segment.is_empty()
         && (!WHOLE_NUMBER_ROUTES.contains(&route) || segment.bytes().all(|c| c.is_ascii_digit()))
@@ -352,6 +378,29 @@ mod tests {
         assert!(is_spa_route("/agent/config/"));
         assert!(!is_spa_route("/agent/config/nothing"));
         assert!(!is_spa_route("/agent/config/models/more"));
+    }
+
+    /// marketcalls/openalgo#2594, `react_agent_connector`.
+    #[test]
+    fn a_connectors_page_is_served_by_its_kind_and_name() {
+        for page in ["module/nse", "custom/acme_notes_2", "custom/acme/"] {
+            let page = format!("/agent/config/connectors/{page}");
+            assert!(is_spa_route(&page), "{page}");
+        }
+        let long = format!("custom/{}", "a".repeat(33));
+        for page in [
+            "module",
+            "other/nse",
+            "custom/Acme",
+            "custom/a",
+            "custom/2nd",
+            "custom/a.b",
+            "custom/acme/more",
+            &long,
+        ] {
+            let page = format!("/agent/config/connectors/{page}");
+            assert!(!is_spa_route(&page), "{page}");
+        }
     }
 
     /// Every page the frontend router knows is served here, and nothing

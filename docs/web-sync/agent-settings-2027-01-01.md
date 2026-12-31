@@ -9,8 +9,8 @@ records what is carried, and where the desktop does otherwise and why.
 The settings are a list of sections beside the open one, each at
 `/agent/config/<section>`, with the web's names, addresses and order. A section
 appears once what it holds is built, so the desktop's list is shorter for now:
-Models, Behaviour and limits, Trading, Web search and Voice. Engines, Usage,
-Chat apps, Connectors and Move your agent join with their parts.
+Models, Behaviour and limits, Trading, Connectors, Web search and Voice. Engines,
+Usage, Chat apps and Move your agent join with their parts.
 
 An address that names no section shown opens Models, and the server answers it
 with 404 as the web's does (`src-tauri/src/server/spa.rs`, whose list a test
@@ -89,25 +89,36 @@ have arrived is never sent again (#2693).
 
 **NSE India's two servers are back and on from the start**, as on the web. The
 desktop took them out on 2026-10-09 because they stalled; a server that stalls
-is now paused, and its switch and the External data switch are the trader's.
+is now paused, and its switch and the connectors switch are the trader's.
+
+The pages are the web's (`src/components/agent/config/Mcp*.tsx`, `mcp*.ts`,
+`src/api/agentMcp.ts`), at the web's addresses: the cards, one connector's page
+at `/agent/config/connectors/<module or custom>/<name>`, and the dialog that adds
+one in two steps, with a pasted configuration read in the page.
 
 Not carried yet, so not shown: the permission for each tool (allow, ask, block)
-with its approval card, signing in to a connector in the browser, `sql`,
-pictures and views a tool returns, and modules other than NSE India's.
+with its approval card, signing in to a connector in the browser or with a
+client of the trader's own, `sql`, pictures and views a tool returns, modules
+other than NSE India's with their logos and "Reviewed" marks, and "Try in chat",
+which writes into the chat page's message box.
 
 Different from the web:
 
 - **Only a tool that says it only reads is offered** from a connector the trader
   added, and only when its name agrees. The web lets the trader allow the rest
-  one by one; here they are listed as not used yet. An order's or money's name is
-  never offered on either.
+  one by one; here they are listed as not used yet, on a **Tools** tab that
+  stands where the web has Permissions. An order's or money's name is never
+  offered on either.
+- **A service that asks for a browser sign-in** is said to, and can be added with
+  a key if it gives one out.
 - **A connector is saved only after it answered.** The web's older route also
   saves one untested and switched off.
 - **A saved header value stays with the server it was given for.** An edit to
   another scheme, host or port that keeps one is refused and asks for the value
   again; a new path on the same server keeps it. The web moves the saved value to
   the new address and sends it there with the next test
-  (`mcp/store.py`, `update_custom`).
+  (`mcp/store.py`, `update_custom`). The Configuration tab says so before it is
+  sent (`mcpServerMove.ts`).
 - **A connector is its row, not only its key.** The web starts every row at
   revision 0, so one deleted and added again under the same key could take a test
   or a call still running for the old one as its own. Here both have to match.
