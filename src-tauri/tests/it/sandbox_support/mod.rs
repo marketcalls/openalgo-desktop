@@ -20,6 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const USER: &str = "testuser";
+/// A crypto contract of one coin, in whole lots (web `sandbox_ledger.COIN`).
+pub const COIN: &str = "LEDGERCOINUSDFUT";
 
 pub fn d(s: &str) -> Decimal {
     Decimal::from_str(s).unwrap()
@@ -55,6 +57,7 @@ pub fn symbols() -> StaticSymbols {
             ..SymbolMeta::default()
         },
     );
+    s.insert(COIN, "CRYPTO", SymbolMeta::default());
     // A CoinDCX option: settled at 08:00 UTC on its expiry day.
     s.insert(
         "BTC27OCT26100000CE",

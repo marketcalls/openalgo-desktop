@@ -8,7 +8,7 @@
 //! itself.
 
 use super::db::OrderRow;
-use super::types::{float, money, OrderStatus};
+use super::types::{float, shown_price, OrderStatus};
 use crate::events::{
     ClosingOrder, Event, EventBus, GttKind, Mode, OrderMeta, OrderUpdate, TriggeredOrder,
 };
@@ -80,8 +80,8 @@ pub fn order_update(order: &OrderRow, status: OrderStatus, rejection_reason: &st
         exchange: order.exchange.clone(),
         action: order.action.as_str().to_string(),
         quantity: order.quantity,
-        price: money(order.price.unwrap_or(Decimal::ZERO)),
-        trigger_price: money(order.trigger_price.unwrap_or(Decimal::ZERO)),
+        price: shown_price(order.price.unwrap_or_default(), &order.exchange),
+        trigger_price: shown_price(order.trigger_price.unwrap_or_default(), &order.exchange),
         pricetype: order.price_type.as_str().to_string(),
         product: order.product.as_str().to_string(),
         order_status: status.as_str().to_string(),
@@ -118,7 +118,7 @@ pub fn fill_events(order: &OrderRow, tradeid: &str, price: Decimal) -> [Event; 2
         action: order.action.as_str().to_string(),
         quantity: order.quantity,
         price: float(price),
-        trigger_price: money(order.trigger_price.unwrap_or(Decimal::ZERO)),
+        trigger_price: shown_price(order.trigger_price.unwrap_or_default(), &order.exchange),
         pricetype: order.price_type.as_str().to_string(),
         product: order.product.as_str().to_string(),
         order_status: "complete".to_string(),

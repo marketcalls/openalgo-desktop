@@ -12,8 +12,8 @@ use super::replies::{
     OrderStatusReply, OrderbookData, OrderbookReply, OrderbookRow, ANALYZE, SUCCESS,
 };
 use super::types::{
-    dec_to_db, money, Action, OrderStatus, PriceType, Product, SandboxError, SbResult, SymbolKey,
-    LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
+    dec_to_db, shown_price, Action, OrderStatus, PriceType, Product, SandboxError, SbResult,
+    SymbolKey, LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
 };
 use crate::strategy::book::{TaggedOrder, NO_STRATEGY};
 use chrono::{NaiveDateTime, Timelike};
@@ -546,12 +546,12 @@ pub fn orderbook_reply(orders: &[OrderRow]) -> OrderbookReply {
             exchange: o.exchange.clone(),
             action: o.action.as_str().to_string(),
             quantity: o.quantity,
-            price: money(o.price.unwrap_or(Decimal::ZERO)),
-            trigger_price: money(o.trigger_price.unwrap_or(Decimal::ZERO)),
+            price: shown_price(o.price.unwrap_or_default(), &o.exchange),
+            trigger_price: shown_price(o.trigger_price.unwrap_or_default(), &o.exchange),
             pricetype: o.price_type.as_str().to_string(),
             product: o.product.as_str().to_string(),
             order_status: api_order_status(o.order_status).to_string(),
-            average_price: money(o.average_price.unwrap_or(Decimal::ZERO)),
+            average_price: shown_price(o.average_price.unwrap_or_default(), &o.exchange),
             filled_quantity: o.filled_quantity,
             pending_quantity: o.pending_quantity,
             rejection_reason: o.rejection_reason.clone().unwrap_or_default(),
@@ -578,12 +578,12 @@ pub fn order_status_reply(o: &OrderRow) -> OrderStatusReply {
             exchange: o.exchange.clone(),
             action: o.action.as_str().to_string(),
             quantity: o.quantity,
-            price: money(o.price.unwrap_or(Decimal::ZERO)),
-            trigger_price: money(o.trigger_price.unwrap_or(Decimal::ZERO)),
+            price: shown_price(o.price.unwrap_or_default(), &o.exchange),
+            trigger_price: shown_price(o.trigger_price.unwrap_or_default(), &o.exchange),
             price_type: o.price_type.as_str().to_string(),
             product: o.product.as_str().to_string(),
             order_status: api_order_status(o.order_status).to_string(),
-            average_price: money(o.average_price.unwrap_or(Decimal::ZERO)),
+            average_price: shown_price(o.average_price.unwrap_or_default(), &o.exchange),
             filled_quantity: o.filled_quantity,
             pending_quantity: o.pending_quantity,
             timestamp: display_seconds(&o.order_timestamp),

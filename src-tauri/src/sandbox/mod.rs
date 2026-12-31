@@ -477,8 +477,8 @@ impl Sandbox {
         .await
     }
 
-    /// An order's limit and trigger price as they were placed, not rounded
-    /// to two decimals as the replies carry them.
+    /// An order's limit and trigger price as they were placed. The replies
+    /// carry an Indian price rounded to two decimals.
     pub async fn order_prices(&self, orderid: &str) -> SbResult<(Decimal, Decimal)> {
         let orderid = orderid.to_string();
         blocking(self.core(), move |c| {

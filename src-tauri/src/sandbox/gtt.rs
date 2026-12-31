@@ -20,7 +20,8 @@ use super::events::{gtt_expired, Outbox};
 use super::funds;
 use super::replies::{GttEntry, GttLegOut, GttOrderbookReply, GttReply, ANALYZE, SUCCESS};
 use super::types::{
-    dec_from_f64, dec_to_db, money, rupees, Action, Product, SandboxError, SbResult, SymbolKey,
+    dec_from_f64, dec_to_db, money, rupees, shown_price, Action, Product, SandboxError, SbResult,
+    SymbolKey,
 };
 use chrono::{Duration, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -685,14 +686,17 @@ pub(crate) async fn list(core: &Arc<Core>, status: Option<String>) -> SbResult<G
                     status: g.gtt_status.clone(),
                     symbol: g.symbol.clone(),
                     exchange: g.exchange.clone(),
-                    trigger_prices: legs.iter().map(|l| money(l.trigger_price)).collect(),
-                    last_price: money(g.last_price),
+                    trigger_prices: legs
+                        .iter()
+                        .map(|l| shown_price(l.trigger_price, &g.exchange))
+                        .collect(),
+                    last_price: shown_price(g.last_price, &g.exchange),
                     legs: legs
                         .iter()
                         .map(|l| GttLegOut {
                             action: l.action.clone(),
                             quantity: l.quantity,
-                            price: money(l.price),
+                            price: shown_price(l.price, &g.exchange),
                             pricetype: l.pricetype.clone(),
                             product: l.product.clone(),
                             triggered_order_id: l.triggered_order_id.clone(),

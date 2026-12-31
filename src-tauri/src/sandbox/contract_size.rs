@@ -12,12 +12,10 @@ use super::config::SandboxConfig;
 use super::core::Core;
 use super::db::{OrderRow, PositionRow, TradeRow};
 use super::positions;
-use super::types::dec_to_db;
+use super::types::{dec_to_db, CRYPTO};
 use super::Sandbox;
 use rusqlite::{params, Connection, Transaction};
 use rust_decimal::Decimal;
-
-const CRYPTO: &str = "CRYPTO";
 
 /// Schema 4. The columns start empty: a row from before gets its size from
 /// the broker's list ([`Sandbox::keep_contract_sizes`]).

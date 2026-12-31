@@ -15,8 +15,8 @@ use super::locks::PositionKey;
 use super::replies::OrderMessage;
 use super::session;
 use super::types::{
-    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, SymbolKey, AVG_DP, MARGIN_DP,
-    PCT_DP,
+    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, SymbolKey, AVG_DIGITS, AVG_DP,
+    CRYPTO, MARGIN_DP, PCT_DP,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -272,6 +272,17 @@ fn new_position(
     }
 }
 
+/// An average as a position keeps it: to eight places, and on a crypto
+/// exchange to fifteen digits, since a coin's whole price can lie behind the
+/// eighth place.
+fn average(price: Decimal, exchange: &str) -> Decimal {
+    if exchange == CRYPTO {
+        price.round_sf(AVG_DIGITS).unwrap_or(price)
+    } else {
+        price.round_dp(AVG_DP)
+    }
+}
+
 /// Nets a fill into an existing position (reopen, full close, add, reduce
 /// or reverse; see `apply_fill`). Answers the realized P&L and the margin
 /// the closed part gives up; `opened` is what the rest takes.
@@ -306,7 +317,7 @@ fn net_fill(
         let total_qty = Decimal::from(old.abs() + signed.abs());
         let value =
             Decimal::from(old.abs()) * p.average_price + Decimal::from(signed.abs()) * price;
-        p.average_price = (value / total_qty).round_dp(AVG_DP);
+        p.average_price = average(value / total_qty, &p.exchange);
     }
     // Reopened or reversed: the average and the size start again with this
     // fill.

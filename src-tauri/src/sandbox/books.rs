@@ -9,7 +9,7 @@ use super::funds;
 use super::replies::{
     PositionbookReply, PositionbookRow, TradebookReply, TradebookRow, ANALYZE, SUCCESS,
 };
-use super::types::{float, money, pct};
+use super::types::{float, money, pct, shown_price};
 use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
 
@@ -40,7 +40,7 @@ pub(crate) fn positionbook_reply(core: &Core, rows: &[PositionRow]) -> Positionb
             } else {
                 Decimal::ZERO
             };
-            (pc, money(p.average_price))
+            (pc, shown_price(p.average_price, &p.exchange))
         } else {
             (Decimal::ZERO, 0.0)
         };
@@ -50,7 +50,7 @@ pub(crate) fn positionbook_reply(core: &Core, rows: &[PositionRow]) -> Positionb
             product: p.product.as_str().to_string(),
             quantity: p.quantity,
             average_price: avg,
-            ltp: money(p.ltp.unwrap_or(Decimal::ZERO)),
+            ltp: shown_price(p.ltp.unwrap_or_default(), &p.exchange),
             pnl: money(pos_total),
             pnlpercent: pct(pct_v),
             unrealized_pnl: money(unrealized),
@@ -97,7 +97,7 @@ pub(crate) fn tradebook_reply(core: &Core, trades: &[TradeRow]) -> TradebookRepl
     let data = trades
         .iter()
         .map(|t| {
-            let price = money(t.price);
+            let price = shown_price(t.price, &t.exchange);
             let size =
                 traded_size(t).unwrap_or_else(|| core.contract_value(&t.symbol, &t.exchange));
             TradebookRow {

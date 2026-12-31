@@ -10,7 +10,7 @@ use crate::sandbox::db::OrderRow;
 use crate::sandbox::placement::undeliverable;
 use crate::sandbox::replies::OrderMessage;
 use crate::sandbox::types::{
-    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, LOT_SIZE_EXCHANGES,
+    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, CRYPTO, LOT_SIZE_EXCHANGES,
 };
 use crate::sandbox::{funds, holdings, positions, stop_triggers};
 use rusqlite::{params, Connection};
@@ -92,7 +92,7 @@ fn with_new_terms(core: &Core, order: &OrderRow, m: &ModifyRequest) -> SbResult<
         }
         if kind != PriceType::Sl || order.awaits_trigger() {
             changed.trigger_price = Some(trigger);
-        } else if !same_as_reported(order.trigger_price, trigger) {
+        } else if !same_as_reported(order, trigger) {
             return refuse(ALREADY_TRIGGERED.to_string());
         }
     }
@@ -100,9 +100,11 @@ fn with_new_terms(core: &Core, order: &OrderRow, m: &ModifyRequest) -> SbResult<
 }
 
 /// Whether a client that sends `trigger` sends back what it was shown: the
-/// books report a price to two decimals.
-fn same_as_reported(kept: Option<Decimal>, trigger: Decimal) -> bool {
-    kept.is_some_and(|kept| kept == trigger || kept.round_dp(2) == trigger.round_dp(2))
+/// books report a crypto price in full and any other to two decimals.
+fn same_as_reported(order: &OrderRow, trigger: Decimal) -> bool {
+    order.trigger_price.is_some_and(|kept| {
+        kept == trigger || (order.exchange != CRYPTO && kept.round_dp(2) == trigger.round_dp(2))
+    })
 }
 
 /// Write the new terms and move the reservation to what the order needs with

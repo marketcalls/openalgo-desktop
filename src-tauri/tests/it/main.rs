@@ -270,6 +270,7 @@ mod sandbox_charges;
 mod sandbox_concurrency;
 mod sandbox_contract;
 mod sandbox_contract_size;
+mod sandbox_crypto_prices;
 mod sandbox_engine;
 mod sandbox_feed_queue;
 mod sandbox_fills;

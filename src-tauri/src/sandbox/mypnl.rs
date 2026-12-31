@@ -11,7 +11,7 @@ use super::replies::{
     MyPnlDaily, MyPnlData, MyPnlHolding, MyPnlPosition, MyPnlReply, MyPnlSummary, MyPnlTrade,
     SUCCESS,
 };
-use super::types::{float, money, pct, SandboxError};
+use super::types::{float, money, pct, shown_price, SandboxError};
 use rusqlite::Connection;
 use rust_decimal::Decimal;
 
@@ -55,8 +55,8 @@ fn position_rows(rows: &[PositionRow]) -> (Vec<MyPnlPosition>, Decimal) {
                 exchange: p.exchange.clone(),
                 product: p.product.as_str().to_string(),
                 quantity: p.quantity,
-                average_price: money(p.average_price),
-                ltp: money(p.ltp.unwrap_or(Decimal::ZERO)),
+                average_price: shown_price(p.average_price, &p.exchange),
+                ltp: shown_price(p.ltp.unwrap_or_default(), &p.exchange),
                 unrealized_pnl: money(unrealized),
                 today_realized_pnl: money(p.today_realized_pnl),
                 all_time_realized_pnl: money(p.accumulated_realized_pnl),
