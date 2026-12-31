@@ -719,7 +719,7 @@ cosign verify \
 
 A good signature prints the verified claims; anything else is an error.
 The release notes list each image's digest. Tags: `2.0.0` (a release),
-`1.0` (the newest 1.0.x) and `latest` (the newest release), which move when
+`2.0` (the newest 2.0.x) and `latest` (the newest release), which move when
 a release is published, and `edge` (the newest build of the main branch, for
 testing only).
 
