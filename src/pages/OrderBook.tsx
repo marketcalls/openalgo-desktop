@@ -47,6 +47,7 @@ import { senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrat
 import { BookStaleNote } from '@/components/desktop/BookStaleNote'
 import { OrderPriceNote } from '@/components/desktop/OrderPriceNote'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
+import { earlierDay } from '@/components/trading/dock/format'
 import GttTab from '@/components/trading/GttTab'
 import {
   AlertDialog,
@@ -933,7 +934,7 @@ export default function OrderBook() {
                           CLEAR_FADE
                         )}
                       >
-                        {formatTime(order.timestamp)}
+                        {`${earlierDay(order.timestamp)}${formatTime(order.timestamp)}`}
                       </TableCell>
                       <TableCell
                         className={cn(

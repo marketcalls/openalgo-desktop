@@ -31,7 +31,7 @@ import { csvFileName } from '@/lib/csvFileName'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { onModeChange } from '@/stores/themeStore'
+import { onModeChange, useThemeStore } from '@/stores/themeStore'
 import type { GttOrder } from '@/types/trading'
 import { showToast } from '@/utils/toast'
 import { SideTag, TABLE, TD, TH, TH_NUM } from './dock/cells'
@@ -130,6 +130,8 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
   const [modifyOpen, setModifyOpen] = useState(false)
   const [modifyingGtt, setModifyingGtt] = useState<GttOrder | null>(null)
   const [modifyForm, setModifyForm] = useState<ModifyForm | null>(null)
+  const analyzer = useThemeStore((state) => state.appMode === 'analyzer')
+  const fractional = analyzer && modifyingGtt?.exchange === 'CRYPTO'
   const [isSavingModify, setIsSavingModify] = useState(false)
 
   // Read through a ref so the dock's callback is not a dependency of the
@@ -640,13 +642,16 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
                       <Input
                         id={`${fieldId}-qty`}
                         type="number"
-                        step="1"
+                        step={fractional ? 'any' : '1'}
                         className={FIELD_INPUT}
                         value={modifyForm.quantity}
                         onChange={(e) =>
                           setModifyForm({
                             ...modifyForm,
-                            quantity: parseInt(e.target.value, 10) || 0,
+                            quantity:
+                              (fractional
+                                ? parseFloat(e.target.value)
+                                : parseInt(e.target.value, 10)) || 0,
                           })
                         }
                       />
