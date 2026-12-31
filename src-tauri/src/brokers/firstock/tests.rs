@@ -370,6 +370,64 @@ fn unsubscribe_retires_only_its_instrument_from_a_batch() {
     assert_eq!(f.cached(), 0);
 }
 
+/// web test_a_closed_option_chain_is_dropped_in_one_message
+/// (openalgo#3009): a run of releases is one frame. The manager hands a run
+/// over whole (`subscription_bursts_reach_the_feed_as_one_run`).
+#[test]
+fn a_closed_option_chain_is_dropped_in_one_message() {
+    use crate::brokers::common::streaming::BrokerFeed;
+    let mut f = FirstockFeed::new(WS_URL, "AB1234", "jk");
+    let chain: Vec<FeedSubscription> = (0..100)
+        .map(|n| sub(&format!("S{n}"), "NFO", &n.to_string(), FeedMode::Quote))
+        .collect();
+    f.subscribe_frames(&chain);
+    let tokens: Vec<String> = (0..100).map(|n| format!("NFO:{n}")).collect();
+    match &f.unsubscribe_frames(&chain)[..] {
+        [Message::Text(t)] => assert_eq!(
+            serde_json::from_str::<Value>(t).unwrap(),
+            json!({"action": "unsubscribe", "tokens": tokens.join("|")})
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// web test_a_tick_goes_to_every_mode_of_its_own_scrip_only: the same token
+/// on another exchange is another instrument.
+#[test]
+fn a_tick_goes_to_its_own_scrip_only() {
+    use crate::brokers::common::streaming::BrokerFeed;
+    let mut f = FirstockFeed::new(WS_URL, "AB1234", "jk");
+    f.subscribe_frames(&[
+        sub("S1", "NFO", "1", FeedMode::Quote),
+        sub("S2", "NFO", "2", FeedMode::Quote),
+        sub("S1", "BFO", "1", FeedMode::Quote),
+    ]);
+    let frame = json!({
+        "NFO:1": {"i_last_traded_price": 12345}, "NFO:9": {"i_last_traded_price": 1},
+    });
+    match &f.parse_text(&frame.to_string())[..] {
+        [FeedEvent::Tick(t)] => {
+            assert_eq!(
+                (t.exchange.as_str(), t.symbol.as_str(), t.ltp),
+                ("NFO", "S1", 123.45)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// web test_a_refused_login_is_not_retried: only a 401 asks for a new
+/// login. Any other refused upgrade passes, so the feed connects again.
+#[test]
+fn only_a_refused_login_ends_the_reconnecting() {
+    use crate::brokers::common::streaming::BrokerFeed;
+    let f = FirstockFeed::new(WS_URL, "AB1234", "jk");
+    assert!(f.is_auth_failure(Some(401)));
+    for passing in [Some(403), Some(429), Some(502), None] {
+        assert!(!f.is_auth_failure(passing), "{passing:?}");
+    }
+}
+
 /// Audit FB-01 (web `firstock_websocket.py::_on_message`, which queues every
 /// subscription until `{"status":"success"}`): the feed waits for Firstock's
 /// answer to the address's credentials, and that answer is what lets the

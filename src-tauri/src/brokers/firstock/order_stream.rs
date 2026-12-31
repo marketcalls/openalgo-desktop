@@ -150,6 +150,10 @@ impl BrokerFeed for FirstockOrderFeed {
         streaming::request(&self.url)
     }
 
+    fn is_auth_failure(&self, http_status: Option<u16>) -> bool {
+        streaming::login_refused(http_status)
+    }
+
     fn awaits_auth_ack(&self) -> bool {
         true
     }

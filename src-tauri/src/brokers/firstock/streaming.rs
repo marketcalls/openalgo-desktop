@@ -73,6 +73,13 @@ pub(super) fn request(address: &str) -> Result<WsRequest> {
         .map_err(|_| AppError::Internal("Firstock feed address is invalid".into()))
 }
 
+/// Whether the upgrade was refused for its login. As on the web only 401 is:
+/// Firstock takes no other token until the next login. Any other refusal
+/// passes, and the feed connects again.
+pub(super) fn login_refused(http_status: Option<u16>) -> bool {
+    http_status == Some(401)
+}
+
 /// Firstock's answer to the credentials of the address; `None` for any other
 /// frame. `feed` says what the connection is for.
 pub(super) fn sign_in_answer(frame: &Map<String, Value>, feed: &str) -> Option<FeedEvent> {
@@ -376,6 +383,10 @@ impl BrokerFeed for FirstockFeed {
     fn on_connected(&mut self) -> Vec<Message> {
         self.snapshots.clear();
         Vec::new()
+    }
+
+    fn is_auth_failure(&self, http_status: Option<u16>) -> bool {
+        login_refused(http_status)
     }
 
     /// Firstock ignores a subscribe sent before it has accepted the

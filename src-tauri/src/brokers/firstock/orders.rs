@@ -340,3 +340,6 @@ pub async fn calculate_margin(
         total_charges: None,
     })
 }
+
+#[cfg(test)]
+mod tests;
