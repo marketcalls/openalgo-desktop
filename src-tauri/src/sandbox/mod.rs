@@ -83,6 +83,7 @@
 //! [`Sandbox::run_due_jobs`], [`Sandbox::catch_up`],
 //! [`Sandbox::square_off_now`], [`Sandbox::t1_settlement`].
 
+mod books;
 pub mod catch_up;
 pub mod charge_manager;
 pub mod charges;
@@ -394,8 +395,8 @@ impl Sandbox {
         blocking(self.core(), |c| {
             let since = ts(c.session_start());
             let rows =
-                c.db.with_conn(|conn| positions::trades_since(conn, c.user(), &since))?;
-            Ok(positions::tradebook_reply(c, &rows))
+                c.db.with_conn(|conn| books::trades_since(conn, c.user(), &since))?;
+            Ok(books::tradebook_reply(c, &rows))
         })
         .await
     }
@@ -403,7 +404,7 @@ impl Sandbox {
     /// `positionbook`: the session's positions marked to market.
     pub async fn positionbook(&self) -> SbResult<PositionbookReply> {
         let (rows, _) = positions::open_positions(self.core(), true).await?;
-        Ok(positions::positionbook_reply(self.core(), &rows))
+        Ok(books::positionbook_reply(self.core(), &rows))
     }
 
     /// `holdings`.

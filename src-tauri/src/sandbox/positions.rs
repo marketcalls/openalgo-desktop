@@ -1,24 +1,21 @@
-//! Positions: fill netting, the session-filtered position book with MTM,
-//! closing a position and the trade book (web
-//! `sandbox/position_manager.py`, `execution_engine._update_position`).
-//! Expired contracts are settled in `expiry`.
+//! Positions: fill netting, the session's positions with MTM, and closing a
+//! position (web `sandbox/position_manager.py`,
+//! `execution_engine._update_position`). The books' replies are built in
+//! `books`; expired contracts are settled in `expiry`.
 
-use super::clock::{display_seconds, parse_ts, ts};
+use super::clock::{parse_ts, ts};
 use super::config::SandboxConfig;
 use super::core::{blocking, Core};
-use super::db::{OrderRow, PositionRow, TradeRow};
+use super::db::{OrderRow, PositionRow};
 use super::events::SQUARE_OFF;
 use super::expiry::{is_contract_expired_now, settle_expired};
 use super::funds;
 use super::locks::PositionKey;
-use super::replies::{
-    OrderMessage, PositionbookReply, PositionbookRow, TradebookReply, TradebookRow, ANALYZE,
-    SUCCESS,
-};
+use super::replies::OrderMessage;
 use super::session;
 use super::types::{
-    dec_to_db, float, money, pct, Action, PriceType, Product, SandboxError, SbResult, SymbolKey,
-    AVG_DP, MARGIN_DP, PCT_DP,
+    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, SymbolKey, AVG_DP, MARGIN_DP,
+    PCT_DP,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -591,61 +588,6 @@ pub(crate) async fn open_positions(
     Ok((rows, cfg))
 }
 
-/// Build the web position book from session rows.
-pub(crate) fn positionbook_reply(core: &Core, rows: &[PositionRow]) -> PositionbookReply {
-    let mut data = Vec::with_capacity(rows.len());
-    let mut total_unrealized = Decimal::ZERO;
-    let mut total_today_realized = Decimal::ZERO;
-    let mut total_pnl_today = Decimal::ZERO;
-    for p in rows {
-        let unrealized = p.pnl;
-        let today = p.today_realized_pnl;
-        let pos_total = if p.quantity != 0 {
-            total_unrealized += unrealized;
-            today + unrealized
-        } else {
-            today
-        };
-        total_today_realized += today;
-        total_pnl_today += pos_total;
-        let cv = core.contract_value(&p.symbol, &p.exchange);
-        let (pct_v, avg) = if p.quantity != 0 {
-            let investment = funds::notional(p.quantity, p.average_price, cv).abs();
-            let pc = if investment > Decimal::ZERO {
-                pos_total / investment * Decimal::ONE_HUNDRED
-            } else {
-                Decimal::ZERO
-            };
-            (pc, money(p.average_price))
-        } else {
-            (Decimal::ZERO, 0.0)
-        };
-        data.push(PositionbookRow {
-            symbol: p.symbol.clone(),
-            exchange: p.exchange.clone(),
-            product: p.product.as_str().to_string(),
-            quantity: p.quantity,
-            average_price: avg,
-            ltp: money(p.ltp.unwrap_or(Decimal::ZERO)),
-            pnl: money(pos_total),
-            pnlpercent: pct(pct_v),
-            unrealized_pnl: money(unrealized),
-            today_realized_pnl: money(today),
-            total_pnl_today: money(pos_total),
-            lot_size: float(cv),
-        });
-    }
-    PositionbookReply {
-        status: SUCCESS,
-        data,
-        total_pnl: money(total_pnl_today),
-        total_unrealized_pnl: money(total_unrealized),
-        total_today_realized_pnl: money(total_today_realized),
-        total_pnl_today: money(total_pnl_today),
-        mode: ANALYZE,
-    }
-}
-
 /// How a request to close a position ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseOutcome {
@@ -866,51 +808,6 @@ pub(crate) async fn close_position_outcome(
         outcome,
         placed: true,
     })
-}
-
-// ---------------------------------------------------------------------------
-// Trade book
-// ---------------------------------------------------------------------------
-
-pub fn trades_since(conn: &Connection, user: &str, since: &str) -> rusqlite::Result<Vec<TradeRow>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM sandbox_trades WHERE user_id = ?1 AND trade_timestamp >= ?2
-         ORDER BY trade_timestamp DESC, id DESC",
-        TradeRow::COLUMNS
-    ))?;
-    let rows = stmt.query_map(params![user, since], TradeRow::from_row)?;
-    rows.collect()
-}
-
-/// The trade book. Trade value is the trade's notional, contract value
-/// included.
-pub(crate) fn tradebook_reply(core: &Core, trades: &[TradeRow]) -> TradebookReply {
-    let data = trades
-        .iter()
-        .map(|t| {
-            let price = money(t.price);
-            let cv = core.contract_value(&t.symbol, &t.exchange);
-            TradebookRow {
-                tradeid: t.tradeid.clone(),
-                orderid: t.orderid.clone(),
-                symbol: t.symbol.clone(),
-                exchange: t.exchange.clone(),
-                action: t.action.clone(),
-                quantity: t.quantity,
-                average_price: price,
-                price,
-                trade_value: money(funds::notional(t.quantity, t.price, cv)),
-                product: t.product.clone(),
-                strategy: t.strategy.clone().unwrap_or_default(),
-                timestamp: display_seconds(&t.trade_timestamp),
-            }
-        })
-        .collect();
-    TradebookReply {
-        status: SUCCESS,
-        data,
-        mode: ANALYZE,
-    }
 }
 
 #[cfg(test)]
