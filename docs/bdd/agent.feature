@@ -251,6 +251,33 @@ Feature: The Agent and the chart Assistant
       | on       | shown     |
       | off      | not shown |
 
+  # Source: src-tauri/src/agent/conversations/search.rs
+  # Test: src-tauri/src/agent/conversations/search/tests.rs "questions_and_answers_are_found_newest_first_whatever_their_case"
+  # Test: src-tauri/src/agent/conversations/search/tests.rs "a_chat_opened_through_an_older_message_includes_it"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "opens another chat far enough back to show the message found"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "opens its chat, at its address, with the message in view"
+  @FR-AI-69
+  Scenario: Find an old answer
+    Given the trader asked about "BANKNIFTY" in a conversation last month
+    When they type "banknifty" in the search above the conversations
+    Then the question and its answer are listed, each with its conversation, who wrote it and when
+    And choosing one opens that conversation with the message in view
+
+  # Source: src-tauri/src/agent/conversations/search.rs
+  # Test: src-tauri/src/agent/conversations/search/tests.rs "a_search_that_could_not_be_made_says_so"
+  # Test: src/components/agent/ChatSearch.test.tsx "says when nothing contains the text"
+  # Test: src/components/agent/ChatSearch.test.tsx "says when the search failed, and not that nothing was found"
+  @FR-AI-69
+  Scenario Outline: A search that lists nothing
+    Given the trader searches their conversations for "straddle"
+    When <what happened>
+    Then the list says <shown>
+
+    Examples:
+      | what happened                         | shown                                                |
+      | no message contains it                | "No messages contain "straddle""                     |
+      | the conversations could not be read   | "Could not search your chats. Try again in a moment." |
+
   # Source: src/components/agent/Composer.tsx
   # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a text file when the model cannot see"
   # Test: src-tauri/src/agent/chat/tests.rs "bodies_are_bounded_and_images_need_a_model_that_sees"

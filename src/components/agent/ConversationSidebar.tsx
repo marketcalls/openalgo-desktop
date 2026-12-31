@@ -41,6 +41,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Trash2,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -67,8 +68,11 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { formatRelative } from '@/lib/agent/relativeTime'
+import { SEARCH_ARIA_KEYS, SEARCH_KEYS, useSearchShortcut } from '@/lib/agent/searchShortcut'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
+import { ChatSearch, ChatSearchBox, SEARCH_LABEL } from './ChatSearch'
 import { WorkingDots } from './WorkingDots'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
@@ -82,11 +86,6 @@ const CONVERSATIONS_KEY = [...agentQueryKeys.all, 'conversations'] as const
 
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 5
-
-const MINUTE = 60
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
-const WEEK = 7 * DAY
 
 /**
  * Read the remembered collapsed state.
@@ -110,25 +109,6 @@ function readCollapsed(): boolean {
   } catch {
     return false
   }
-}
-
-/**
- * How long ago something happened, in the shortest honest form.
- *
- * @param iso - An explicit-offset UTC timestamp, as every agent route emits.
- * @returns A short relative label, or an empty string for an unreadable value.
- */
-export function formatRelative(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const then = new Date(iso).getTime()
-  if (!Number.isFinite(then)) return ''
-  // Negative when the server clock is a little ahead, which reads as just now.
-  const seconds = Math.round((Date.now() - then) / 1000)
-  if (seconds < MINUTE) return 'just now'
-  if (seconds < HOUR) return `${Math.round(seconds / MINUTE)}m ago`
-  if (seconds < DAY) return `${Math.round(seconds / HOUR)}h ago`
-  if (seconds < WEEK) return `${Math.round(seconds / DAY)}d ago`
-  return new Date(then).toLocaleDateString()
 }
 
 /**
@@ -160,8 +140,18 @@ export interface ConversationSidebarProps {
   answering?: boolean
   /** Clear the thread and start fresh. Must not create a conversation row. */
   onNewChat: () => void
-  /** Load a stored conversation, with its messages already hydrated. */
-  onSelect: (id: number, messages: AgentMessage[], conversation: Conversation) => void
+  /**
+   * Load a stored conversation, with its messages already hydrated. `focus` is
+   * the stored message a search result opened it on.
+   */
+  onSelect: (
+    id: number,
+    messages: AgentMessage[],
+    conversation: Conversation,
+    focus?: number
+  ) => void
+  /** Bring a message of the chat on screen into view; false when it is not there. */
+  onFocusMessage?: (messageId: number) => boolean
   className?: string
 }
 
@@ -193,6 +183,7 @@ export function ConversationSidebar({
   answering = false,
   onNewChat,
   onSelect,
+  onFocusMessage,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -201,6 +192,7 @@ export function ConversationSidebar({
   const [openError, setOpenError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+  const [query, setQuery] = useState('')
 
   useEffect(() => {
     try {
@@ -238,16 +230,17 @@ export function ConversationSidebar({
   const openToken = useRef(0)
 
   const handleOpen = useCallback(
-    async (id: number) => {
-      if (busy || id === activeId) return
+    async (id: number, focus?: number) => {
+      if (busy || (id === activeId && focus === undefined)) return
       const token = openToken.current + 1
       openToken.current = token
       setOpeningId(id)
       setOpenError(null)
       try {
-        const detail = await getConversation(id)
+        const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages, detail.openRequests), detail.conversation)
+        const loaded = hydrateMessages(detail.messages, detail.openRequests)
+        onSelect(id, loaded, detail.conversation, focus)
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -293,6 +286,41 @@ export function ConversationSidebar({
     },
   })
 
+  const searchBox = useRef<HTMLInputElement | null>(null)
+  const focusSearchOnExpand = useRef(false)
+  const searchRef = useCallback((node: HTMLInputElement | null) => {
+    searchBox.current = node
+    if (node && focusSearchOnExpand.current) {
+      focusSearchOnExpand.current = false
+      node.focus()
+    }
+  }, [])
+  const openSearch = useCallback(() => {
+    const box = searchBox.current
+    if (box) {
+      box.focus()
+      box.select()
+      return
+    }
+    focusSearchOnExpand.current = true
+    setCollapsed(false)
+  }, [])
+  useSearchShortcut(openSearch)
+
+  /**
+   * Open a found message. One of the chat on screen is only brought into view,
+   * unless the page does not have it: it is older than the messages loaded, or
+   * was written since and has no stored id yet. The chat is then read again.
+   */
+  const openFound = useCallback(
+    (id: number, messageId: number) => {
+      setQuery('')
+      if (id === activeId && onFocusMessage?.(messageId)) return
+      void handleOpen(id, messageId)
+    },
+    [activeId, handleOpen, onFocusMessage]
+  )
+
   if (collapsed) {
     return (
       <div
@@ -310,6 +338,17 @@ export function ConversationSidebar({
           title="Show conversations"
         >
           <PanelLeftOpen className="h-4 w-4" aria-hidden />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={openSearch}
+          aria-label={SEARCH_LABEL}
+          aria-keyshortcuts={SEARCH_ARIA_KEYS}
+          title={`${SEARCH_LABEL} (${SEARCH_KEYS})`}
+        >
+          <Search className="h-4 w-4" aria-hidden />
         </Button>
         <Button
           type="button"
@@ -355,6 +394,16 @@ export function ConversationSidebar({
         </Button>
       </div>
 
+      <ChatSearchBox
+        query={query}
+        onQuery={setQuery}
+        onClear={() => {
+          setQuery('')
+          searchBox.current?.focus()
+        }}
+        inputRef={searchRef}
+      />
+
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5">
         <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           Conversations
@@ -364,7 +413,7 @@ export function ConversationSidebar({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <ChatSearch query={query} surface={surface} busy={busy} onOpen={openFound}>
         {isLoadingList ? (
           <div className="space-y-1.5 px-0.5 pt-1">
             {Array.from({ length: SKELETON_ROWS }, (_, index) => (
@@ -475,7 +524,7 @@ export function ConversationSidebar({
             })}
           </ul>
         )}
-      </div>
+      </ChatSearch>
 
       {(openError || deleteError) && (
         <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] leading-relaxed text-destructive">

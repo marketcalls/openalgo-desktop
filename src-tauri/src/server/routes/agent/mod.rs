@@ -74,6 +74,9 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/conversations", Method::POST, || {
             post(conversations::create).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
+        spec("/agent/api/conversations/search", Method::GET, || {
+            get(conversations::search)
+        }),
         spec("/agent/api/conversations/{id}", Method::GET, || {
             get(conversations::get_one)
         }),

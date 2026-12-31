@@ -406,6 +406,24 @@ pub fn list_messages(conn: &Connection, conversation_id: i64, limit: i64) -> Res
     Ok(rows)
 }
 
+/// How many of a conversation's newest messages reach back to `message_id`,
+/// as a search result opens it: `usual` when it is among those, and never
+/// more than `most`.
+pub fn rows_back_to(
+    conn: &Connection,
+    conversation_id: i64,
+    message_id: i64,
+    usual: i64,
+    most: i64,
+) -> Result<i64> {
+    let since: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM ag_message WHERE conversation_id = ?1 AND id >= ?2",
+        params![conversation_id, message_id],
+        |r| r.get(0),
+    )?;
+    Ok(since.max(usual).min(most))
+}
+
 /// The newest message of a role (the resume's original question).
 pub fn last_message_of_role(
     conn: &Connection,

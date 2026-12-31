@@ -1340,22 +1340,70 @@ export async function createConversation(
 }
 
 /**
- * One conversation and its messages, oldest first.
+ * One conversation and its newest messages, oldest first.
  *
  * A conversation belonging to somebody else answers 404, not 403, so a rejected
  * id says nothing about whether the row exists.
+ *
+ * @param through - An older message to reach back to, as a search result
+ *   opens the chat on it.
  */
-export async function getConversation(id: number): Promise<ConversationDetail> {
+export async function getConversation(id: number, through?: number): Promise<ConversationDetail> {
   const response = await webClient.get<{
     data: Conversation
     messages: ChatMessage[]
     open_requests?: OpenRequest[]
-  }>(`${AGENT_API_BASE}/conversations/${id}`)
+  }>(
+    `${AGENT_API_BASE}/conversations/${id}`,
+    through === undefined ? undefined : { params: { through } }
+  )
   return {
     conversation: response.data.data,
     messages: response.data.messages ?? [],
     openRequests: response.data.open_requests ?? [],
   }
+}
+
+/** A question or answer in a past chat that contains the text searched for. */
+export interface MessageHit {
+  conversation_id: number
+  message_id: number
+  role: 'user' | 'assistant'
+  created_at: string
+  /** A line of the message around the match. */
+  snippet: string
+  /** Where the match is in `snippet`; a length of 0 marks none. */
+  match_start: number
+  match_length: number
+  title: string | null
+  bot_id: number | null
+  surface: AgentSurface
+}
+
+/** The fewest characters a search looks for; the server finds nothing for fewer. */
+export const SEARCH_MIN_CHARS = 2
+
+export interface SearchMessagesParams {
+  q: string
+  surface?: AgentSurface | readonly AgentSurface[]
+  /** Clamped server side to between 1 and 100. Defaults to 40. */
+  limit?: number
+}
+
+/** Questions and answers in the signed-in user's chats that contain `q`, newest first. */
+export async function searchMessages(
+  params: SearchMessagesParams,
+  signal?: AbortSignal
+): Promise<MessageHit[]> {
+  const query = {
+    ...params,
+    ...(Array.isArray(params.surface) ? { surface: params.surface.join(',') } : {}),
+  }
+  const response = await webClient.get<{ data: MessageHit[] }>(
+    `${AGENT_API_BASE}/conversations/search`,
+    { params: query, signal }
+  )
+  return response.data.data ?? []
 }
 
 export interface TruncateResult {
@@ -1463,6 +1511,7 @@ export const agentQueryKeys = {
   conversations: (params: ListConversationsParams = {}) =>
     [...agentQueryKeys.all, 'conversations', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
+  search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
 }
 
 /**

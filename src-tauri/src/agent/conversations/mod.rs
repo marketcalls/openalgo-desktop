@@ -4,9 +4,11 @@
 //!
 //! - [`store`]: the tables and their SQL (migrations `097_agent_core` and
 //!   `117_agent_chat_identity`).
+//! - [`search`]: finding a question or an answer in past chats.
 //! - The functions here are what the routes call: each reads its query or
 //!   body, runs the store on the blocking pool and answers the web's shape.
 
+pub mod search;
 pub mod store;
 
 use crate::agent::chat::{self, Caller};
@@ -19,6 +21,10 @@ use std::sync::Arc;
 /// Messages a conversation answers with, newest kept (the web's
 /// `list_messages` limit).
 pub const MAX_MESSAGES: i64 = 500;
+
+/// The most messages it answers with when the page asks for an older one (the
+/// web's `MAX_MESSAGES_THROUGH`).
+pub const MAX_MESSAGES_THROUGH: i64 = 5000;
 
 /// The surfaces a conversation may belong to.
 pub const SURFACES: [&str; 3] = ["chat", "chart", "voice"];
@@ -34,14 +40,9 @@ fn failed(what: &'static str) -> impl Fn(crate::error::AppError) -> Refusal {
     }
 }
 
-/// `GET /agent/api/conversations?surface=chat,voice&limit=100`.
-pub async fn list(
-    app: &Arc<AppState>,
-    user: &str,
-    surface: Option<&str>,
-    limit: Option<&str>,
-) -> Result<Value, Refusal> {
-    let surfaces: Vec<String> = surface
+/// The surfaces a listing names, `chat,voice`; every one when it names none.
+fn surfaces_of(asked: Option<&str>) -> Result<Vec<String>, Refusal> {
+    let surfaces: Vec<String> = asked
         .unwrap_or("")
         .split(',')
         .map(str::trim)
@@ -51,14 +52,28 @@ pub async fn list(
     if surfaces.iter().any(|s| !SURFACES.contains(&s.as_str())) {
         return Err(surface_error());
     }
-    let limit = match limit {
-        None => 100,
-        Some(raw) => raw
-            .trim()
-            .parse::<i64>()
-            .map_err(|_| Refusal::bad_request("limit must be a whole number"))?
-            .clamp(1, 200),
+    Ok(surfaces)
+}
+
+fn limit_of(asked: Option<&str>, usual: i64, most: i64) -> Result<i64, Refusal> {
+    let Some(raw) = asked else {
+        return Ok(usual);
     };
+    raw.trim()
+        .parse::<i64>()
+        .map(|n| n.clamp(1, most))
+        .map_err(|_| Refusal::bad_request("limit must be a whole number"))
+}
+
+/// `GET /agent/api/conversations?surface=chat,voice&limit=100`.
+pub async fn list(
+    app: &Arc<AppState>,
+    user: &str,
+    surface: Option<&str>,
+    limit: Option<&str>,
+) -> Result<Value, Refusal> {
+    let surfaces = surfaces_of(surface)?;
+    let limit = limit_of(limit, 100, 200)?;
     let user = user.to_string();
     let rows = app
         .blocking(move |ctx| {
@@ -76,6 +91,28 @@ pub async fn list(
         .map(|c| shown(c, running.contains(&c.id)))
         .collect();
     Ok(json!({"status": "success", "data": rows}))
+}
+
+/// `GET /agent/api/conversations/search?q=nifty&surface=chat,voice&limit=40`:
+/// the questions and answers that contain `q`, newest first. A search that
+/// could not be made says so (the web answers with nothing found).
+pub async fn search(
+    app: &Arc<AppState>,
+    user: &str,
+    asked: &str,
+    surface: Option<&str>,
+    limit: Option<&str>,
+) -> Result<Value, Refusal> {
+    let surfaces = surfaces_of(surface)?;
+    let limit = limit_of(limit, search::LIMIT, search::MAX_LIMIT)?;
+    let (user, asked) = (user.to_string(), asked.to_string());
+    let hits = app
+        .blocking(move |ctx| search::search(&*ctx.sqlite.conn()?, &user, &asked, &surfaces, limit))
+        .await
+        .map_err(failed(
+            "Could not search your chats. Try again in a moment.",
+        ))?;
+    Ok(json!({"status": "success", "data": hits}))
 }
 
 /// A conversation as the page reads it: whether it is answering now.
@@ -118,20 +155,38 @@ pub async fn create(
     Ok(json!({"status": "success", "data": row.to_json()}))
 }
 
-/// `GET /agent/api/conversations/{id}`: the conversation and its messages,
-/// oldest first, whether an answer is being written that they do not have
+fn message_id_of(asked: Option<&str>) -> Result<Option<i64>, Refusal> {
+    let Some(raw) = asked.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    Some(raw)
+        .filter(|raw| raw.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|raw| raw.parse().ok())
+        .map(Some)
+        .ok_or_else(|| Refusal::bad_request("through must be a message id"))
+}
+
+/// `GET /agent/api/conversations/{id}?through=17`: the conversation and its
+/// messages, oldest first and back to message `through` when one is named
+/// (as a search result opens it), whether an answer is being written that they do not have
 /// yet, and the approvals that still wait (`open_requests`).
 ///
 /// An answer stored while this reads is read again (the web's
 /// `read_settled`), so a page neither misses it nor follows it and draws
 /// it twice.
-pub async fn get(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refusal> {
+pub async fn get(
+    app: &Arc<AppState>,
+    user: &str,
+    id: i64,
+    through: Option<&str>,
+) -> Result<Value, Refusal> {
+    let through = message_id_of(through)?;
     let runs = app.agent.runs();
     let was_running = runs.is_running(id);
-    let mut read = read_one(app, user, id).await?;
+    let mut read = read_one(app, user, id, through).await?;
     let running = was_running && runs.is_running(id);
     if was_running && !running {
-        read = read_one(app, user, id).await?;
+        read = read_one(app, user, id, through).await?;
     }
     let (conv, messages, waiting) = read;
     Ok(json!({
@@ -144,14 +199,23 @@ pub async fn get(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refu
 
 type Read = (store::Conversation, Vec<store::Message>, Vec<Value>);
 
-async fn read_one(app: &Arc<AppState>, user: &str, id: i64) -> Result<Read, Refusal> {
+async fn read_one(
+    app: &Arc<AppState>,
+    user: &str,
+    id: i64,
+    through: Option<i64>,
+) -> Result<Read, Refusal> {
     let (user, now) = (user.to_string(), app.now());
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
         let Some(conv) = store::get_conversation(&conn, id, &user)? else {
             return Ok(None);
         };
-        let messages = store::list_messages(&conn, id, MAX_MESSAGES)?;
+        let rows = match through {
+            Some(m) => store::rows_back_to(&conn, id, m, MAX_MESSAGES, MAX_MESSAGES_THROUGH)?,
+            None => MAX_MESSAGES,
+        };
+        let messages = store::list_messages(&conn, id, rows)?;
         let waiting = store::open_approvals(&conn, id, now)?;
         Ok(Some((conv, messages, waiting)))
     })

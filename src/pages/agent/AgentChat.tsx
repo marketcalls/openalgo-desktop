@@ -83,7 +83,7 @@ import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
-import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { cn } from '@/lib/utils'
 
@@ -305,6 +305,21 @@ export default function AgentChat() {
 
   usePinNewestQuestion(threadRef, messages)
 
+  /** The stored message a search result opened, until it has been brought into view. */
+  const [foundMessage, setFoundMessage] = useState<number | null>(null)
+  const clearFound = useCallback(() => setFoundMessage(null), [])
+  useFocusMessage(threadRef, messages, foundMessage, clearFound)
+
+  /** False for a message this page does not have, or not under its stored id. */
+  const handleFocusMessage = useCallback(
+    (messageId: number) => {
+      if (!messages.some((message) => message.id === `stored-${messageId}`)) return false
+      setFoundMessage(messageId)
+      return true
+    },
+    [messages]
+  )
+
   /**
    * The web-search switch as the last sent turn had it.
    *
@@ -433,11 +448,12 @@ export default function AgentChat() {
   )
 
   const handleSelectConversation = useCallback(
-    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+    (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
       showConversation(id, loaded, conversation)
-      navigate(`/agent/c/${id}`)
+      setFoundMessage(focus ?? null)
+      if (id !== routeId) navigate(`/agent/c/${id}`)
     },
-    [navigate, showConversation]
+    [navigate, routeId, showConversation]
   )
 
   /** An empty thread; nothing is stored until it is asked something. */
@@ -512,6 +528,7 @@ export default function AgentChat() {
         answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
+        onFocusMessage={handleFocusMessage}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

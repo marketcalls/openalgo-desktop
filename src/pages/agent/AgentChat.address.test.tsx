@@ -8,8 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, Conversation } from '@/api/agent'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatMessage, Conversation, MessageHit } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import AgentChat from './AgentChat'
 
@@ -51,6 +51,22 @@ function turns(id: number): ChatMessage[] {
   ]
 }
 
+/** A chat's question, as a search finds it. */
+function found(id: number, messageId = id * 10): MessageHit {
+  return {
+    conversation_id: id,
+    message_id: messageId,
+    role: 'user',
+    created_at: '2026-12-04T09:00:00+00:00',
+    snippet: `Question in chat ${id}`,
+    match_start: 0,
+    match_length: 8,
+    title: `Found ${id}`,
+    bot_id: null,
+    surface: 'chat',
+  }
+}
+
 const api = vi.hoisted(() => ({
   opened: [] as number[],
   /** Every stream asked for, and what it was asked. */
@@ -81,6 +97,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => Object.values(stored),
+  searchMessages: async () => [found(42), found(41), { ...found(41, 405), title: 'Older 41' }],
   truncateConversation: async () => {
     await api.truncating
     return { removed: 2, runs_forgotten: 1 }
@@ -307,5 +324,57 @@ describe('AgentChat asking a question again', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled())
     expect(screen.getByText('Answer in chat 41')).toBeInTheDocument()
     expect(api.streams).toEqual([])
+  })
+})
+
+describe('a message found by a search', () => {
+  /** The ids of the messages brought into view, in order. */
+  let shown: Array<string | undefined> = []
+  const search = async (row: string) => {
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search chats' }), 'question')
+    await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${row}`) }))
+  }
+
+  beforeEach(() => {
+    shown = []
+    vi.spyOn(window.HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      shown.push(this.dataset.messageId)
+    })
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('opens its chat, at its address, with the message in view', async () => {
+    renderAt('/agent/c/41')
+    await screen.findByText('Answer in chat 41')
+
+    await search('Found 42')
+
+    expect(await screen.findByText('Answer in chat 42')).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent('/agent/c/42'))
+    await waitFor(() => expect(shown).toEqual(['stored-420']))
+  })
+
+  it('is brought into view in the chat on screen, which is not read again', async () => {
+    renderAt('/agent', '/agent/c/41')
+    await screen.findByText('Answer in chat 41')
+
+    await search('Found 41')
+
+    await waitFor(() => expect(shown).toEqual(['stored-410']))
+    expect(api.opened).toEqual([41])
+    await userEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent$/))
+  })
+
+  it('has the chat on screen read again when the page does not have it', async () => {
+    renderAt('/agent/c/41')
+    await screen.findByText('Answer in chat 41')
+
+    await search('Older 41')
+
+    await waitFor(() => expect(api.opened).toEqual([41, 41]))
+    expect(await screen.findByText('Answer in chat 41')).toBeInTheDocument()
   })
 })
