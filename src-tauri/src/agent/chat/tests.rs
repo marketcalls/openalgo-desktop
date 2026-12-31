@@ -747,7 +747,7 @@ async fn a_long_turn_is_cut_off() {
 
 #[tokio::test]
 async fn bodies_are_bounded_and_images_need_a_model_that_sees() {
-    let h = harness(vec![]).await;
+    let h = harness(vec![Reply::Text(vec!["One."])]).await;
     let mut big = h.request(
         "POST",
         "/agent/api/chat/stream",
@@ -758,10 +758,9 @@ async fn bodies_are_bounded_and_images_need_a_model_that_sees() {
     let (s, b) = h.call(big).await;
     assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{}", b);
     assert!(b.contains("The request body may be at most 12 MB"));
-    let png = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        b"\x89PNG\r\n\x1a\nxxxx",
-    );
+    let encoded =
+        |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    let png = encoded(b"\x89PNG\r\n\x1a\nxxxx");
     let (s, v) = h
         .json(
             "POST",
@@ -775,6 +774,13 @@ async fn bodies_are_bounded_and_images_need_a_model_that_sees() {
         v["message"],
         "Fake GPT cannot read images. Remove the image, or choose a model that supports vision."
     );
+    // A text file needs no model that sees (web openalgo#2612).
+    let file = json!([{"name": "trades.csv", "data": encoded(b"symbol,qty\nSBIN,1")}]);
+    let ask = json!({"message": "How many?", "attachments": file});
+    let (s, _, raw) = h.chat("/agent/api/chat/stream", ask).await;
+    assert_eq!(s, StatusCode::OK, "{}", raw);
+    let sent = h.fake.sent()[0]["messages"][1]["content"].to_string();
+    assert!(sent.contains("SBIN,1"), "{}", sent);
 }
 
 /// Each step of a long test must finish in time, or the test says where
