@@ -33,6 +33,7 @@
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
 //!   and its stored state; `stream/`: its frames as SSE; `reply`: a refusal
 //!   before anything streams.
+//! - `events`: what the pages update on instead of asking again and again.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the external data servers the Agent reads over MCP (none is
@@ -64,6 +65,7 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub mod events;
 pub mod indicators;
 pub mod mcp;
 pub mod models;
@@ -280,15 +282,24 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: end a browser session's answers with it from now on, close
+/// At startup: end a browser session's answers with it from now on, tell the
+/// pages when an answer starts or ends, close
 /// runs a quit left `running` (they never finished, so they are not
 /// history), then sweep expired approvals once a minute, telling the
 /// approval hook each one will never resume. The task is owned by the app
 /// and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
-    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
     let me = Arc::downgrade(app);
+    runs.on_change({
+        let me = me.clone();
+        move |conversation, running| {
+            if let Some(app) = me.upgrade() {
+                events::turn_changed(&app, conversation, running);
+            }
+        }
+    });
+    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();

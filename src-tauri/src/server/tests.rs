@@ -275,6 +275,8 @@ mod agent_config;
 mod agent_chatgpt_search;
 // D-006: the Agent's audit trail, read.
 mod agent_audit;
+// What the Agent's pages update on (services/agent/events.py).
+mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
 // Flow's workflow routes (blueprints/flow.py).

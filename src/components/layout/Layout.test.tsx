@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,15 @@ import { Layout } from './Layout'
 vi.mock('./AppChrome', () => ({
   AppChrome: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
+
+vi.mock('@/components/socket/SocketProvider', () => ({
+  SocketProvider: ({ children }: { children: ReactNode }) => (
+    <div data-testid="socket">{children}</div>
+  ),
+}))
+vi.mock('@/components/agent/AgentEvents', () => ({ AgentEvents: () => <i>agent events</i> }))
+vi.mock('@/components/desktop/ModeSync', () => ({ ModeSync: () => null }))
+vi.mock('@/components/desktop/UpdateNotice', () => ({ UpdateNotice: () => null }))
 
 // Desktop: a signed-in trader with no broker logged in lands on Select
 // Broker directly; one who is not signed in lands on the sign-in page.
@@ -54,5 +63,19 @@ describe('app layout guards', () => {
     })
     at(path, full)
     expect(screen.getByText('select broker page')).toBeInTheDocument()
+  })
+})
+
+describe('the Agent on every page', () => {
+  it.each([
+    ['/dashboard', false],
+    ['/charts', true],
+  ])('is heard of on %s, over the one connection', (path, full) => {
+    useAuthStore.setState({
+      user: { username: 'trader', broker: 'zerodha', isLoggedIn: true, loginTime: null },
+      isAuthenticated: true,
+    })
+    at(path, full)
+    expect(within(screen.getByTestId('socket')).getAllByText('agent events')).toHaveLength(1)
   })
 })

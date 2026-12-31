@@ -15,6 +15,7 @@ use crate::agent::contract::frames::{sse, DoneReason, ErrorKind, Frame};
 use axum::body::Bytes;
 use parking_lot::Mutex;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -69,6 +70,8 @@ pub struct LiveTurn {
     /// Whether it goes on when nobody follows it.
     goes_on: bool,
     cancel: CancellationToken,
+    /// Whether the pages were last told that it is being written.
+    told_running: AtomicBool,
     tape: Mutex<Tape>,
     /// Moves on every change of the tape.
     news: watch::Sender<()>,
@@ -93,6 +96,7 @@ impl LiveTurn {
             started_by: session.to_string(),
             goes_on,
             cancel: CancellationToken::new(),
+            told_running: AtomicBool::new(false),
             tape: Mutex::new(Tape {
                 frames: Vec::new(),
                 bytes: 0,
@@ -169,6 +173,11 @@ impl LiveTurn {
     /// the next question need not wait for the model.
     pub fn is_settling(&self) -> bool {
         self.cancel.is_cancelled() || self.tape.lock().phase >= Phase::Ending
+    }
+
+    /// Whether this is news to the pages, who are told each change once.
+    pub(super) fn turns_to(&self, running: bool) -> bool {
+        self.told_running.swap(running, Ordering::SeqCst) != running
     }
 
     /// Whether anything was written (a chat only held for an edit was not

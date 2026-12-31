@@ -16,6 +16,9 @@
 //! - An entry lives as long as its [`Answering`] guard, which the run's task
 //!   holds and drops on every exit path. After its end the tape stays for
 //!   [`KEPT_FOR`], so a page that asks just then misses nothing.
+//! - Who asked to be told ([`LiveTurns::on_change`]: the pages, by an event)
+//!   hears once that an answer started and once that it ended. A chat only
+//!   held for an edit is not answering, and nobody hears of it.
 //!
 //! Bounded: a running answer holds a stream slot
 //! ([`crate::agent::stream::MAX_CONCURRENT_STREAMS`]), and the tapes kept
@@ -25,7 +28,7 @@
 use super::tape::{Follower, LiveTurn};
 use parking_lot::Mutex;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{timeout_at, Instant};
@@ -72,9 +75,13 @@ struct Inner {
     turns: Vec<Arc<LiveTurn>>,
 }
 
+/// Told that a chat started (`true`) or ended answering.
+type Told = Box<dyn Fn(i64, bool) + Send + Sync>;
+
 #[derive(Default)]
 pub struct LiveTurns {
     inner: Mutex<Inner>,
+    told: OnceLock<Told>,
     /// How many answers still have their guard, published on every change so
     /// a waiter learns of it without polling.
     live: watch::Sender<usize>,
@@ -90,6 +97,11 @@ impl Answering {
     pub fn turn(&self) -> &Arc<LiveTurn> {
         &self.turn
     }
+
+    /// The run starts: the chat is answering from here.
+    pub fn started(&self) {
+        self.turns.tell(&self.turn, true);
+    }
 }
 
 impl Drop for Answering {
@@ -98,6 +110,8 @@ impl Drop for Answering {
         let mut inner = self.turns.inner.lock();
         inner.trim(Instant::now());
         self.turns.publish(&inner);
+        drop(inner);
+        self.turns.tell(&self.turn, false);
     }
 }
 
@@ -130,6 +144,20 @@ impl Inner {
 }
 
 impl LiveTurns {
+    /// Tell `told` of every answer that starts or ends, once, at startup. It
+    /// is called with no lock of the registry held.
+    pub fn on_change(&self, told: impl Fn(i64, bool) + Send + Sync + 'static) {
+        if self.told.set(Box::new(told)).is_err() {
+            tracing::warn!("The Agent's answers are already reported somewhere");
+        }
+    }
+
+    fn tell(&self, turn: &LiveTurn, running: bool) {
+        if let Some(told) = self.told.get().filter(|_| turn.turns_to(running)) {
+            told(turn.conversation, running);
+        }
+    }
+
     fn publish(&self, inner: &Inner) {
         self.live
             .send_replace(inner.turns.iter().filter(|t| !t.is_over()).count());
@@ -193,6 +221,7 @@ impl LiveTurns {
     pub fn stored(&self, turn: &LiveTurn) {
         turn.stored();
         self.publish(&self.inner.lock());
+        self.tell(turn, false);
     }
 
     /// Follow a chat's answer from frame `after` on: the running one, or

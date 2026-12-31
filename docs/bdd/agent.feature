@@ -139,6 +139,16 @@ Feature: The Agent and the chart Assistant
     Then it shows the same conversation, and the answer goes on
     And nothing is drawn on the chart twice
 
+  # Source: src-tauri/src/agent/events.rs
+  # Test: src-tauri/src/server/tests/agent_events.rs "an_answer_is_announced_to_every_page_when_it_starts_and_ends"
+  # Test: src/lib/agent/pageEvents.test.tsx "reads the chat lists again when a turn starts or ends, leaving the open chat alone"
+  @FR-AI-64
+  Scenario: Two windows show the list of conversations
+    Given the trader has the Agent open in two windows
+    When they ask a question in one of them
+    Then the list in the other marks that conversation with "Answering"
+    And the mark goes when the answer ends
+
   # Source: src-tauri/src/session/web.rs
   # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_answer_ends_with_its_session_whatever_ends_it"
   # Test: src-tauri/src/agent/chat/tests/session_end.rs "a_question_of_a_session_that_ended_meanwhile_asks_no_model"

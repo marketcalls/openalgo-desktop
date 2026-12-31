@@ -232,6 +232,7 @@ fn launch(
         user_message_id,
         start,
     };
+    held.answering.started();
     app.spawn(async move {
         run::drive(spec, client, FrameOut::new(turn)).await;
         drop(held);

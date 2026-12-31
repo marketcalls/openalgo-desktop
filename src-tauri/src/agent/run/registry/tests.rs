@@ -230,3 +230,50 @@ async fn a_waiter_learns_when_the_last_answer_ends() {
     drop(guard);
     waiter.await.unwrap();
 }
+
+/// What the pages are told, in order.
+fn told_by(reg: &Arc<LiveTurns>) -> Arc<Mutex<Vec<(i64, bool)>>> {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    reg.on_change({
+        let (told, reg) = (told.clone(), Arc::downgrade(reg));
+        move |conversation, running| {
+            // It may ask the registry: no lock is held while it is told.
+            let now = reg.upgrade().map(|r| r.is_running(conversation));
+            assert_eq!(now, Some(running));
+            told.lock().push((conversation, running));
+        }
+    });
+    told
+}
+
+/// The web's `test_a_turn_is_announced_when_it_starts_and_once_when_it_ends`.
+#[tokio::test]
+async fn an_answer_is_told_when_it_starts_and_once_when_it_ends() {
+    let reg = reg();
+    let told = told_by(&reg);
+    let a = ask(&reg, 41, "r1", true).await.unwrap();
+    a.started();
+    write(&a, "x");
+    reg.stored(a.turn());
+    drop(a);
+    assert_eq!(*told.lock(), [(41, true), (41, false)]);
+}
+
+/// The web's `test_a_turn_that_ends_without_an_answer_is_announced_as_ended`.
+#[tokio::test]
+async fn an_answer_that_was_never_stored_is_told_as_ended() {
+    let reg = reg();
+    let told = told_by(&reg);
+    let a = ask(&reg, 42, "r1", true).await.unwrap();
+    a.started();
+    drop(a);
+    assert_eq!(*told.lock(), [(42, true), (42, false)]);
+}
+
+#[tokio::test]
+async fn a_chat_only_held_for_an_edit_is_told_to_nobody() {
+    let reg = reg();
+    let told = told_by(&reg);
+    drop(ask(&reg, 1, "", true).await.unwrap());
+    assert!(told.lock().is_empty());
+}
