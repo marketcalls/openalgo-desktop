@@ -3,6 +3,59 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.17
+
+**If you trade BSE futures or options at Shoonya or Zebu, read this before you
+update.** Until now OpenAlgo sent an order for a Sensex future, such as
+SENSEX28JAN27FUT, to the **Sensex 50** future, at these two brokers only. Its
+price and lot size (75) were those of Sensex 50 too. From this version on the
+name means the Sensex future. Update in this order:
+
+1. Stop every strategy, Flow, script and scalping stop that trades a Sensex
+   future at Shoonya or Zebu.
+2. Look in your broker's own app for positions in Sensex and Sensex 50 futures,
+   and close there what you do not want. In sandbox mode, close positions in
+   Sensex futures in OpenAlgo.
+3. Update OpenAlgo. It downloads the contract list again by itself.
+4. Set up what you want to trade under its right name: SENSEX28JAN27FUT for
+   Sensex, SENSEX5028JAN27FUT for Sensex 50.
+
+**If you leave a strategy running across the update, its exit can open a
+position in the Sensex future and leave the Sensex 50 one open.**
+
+### Brokers
+
+- **Shoonya and Zebu: BSE futures and options have their full names**
+  (openalgo#3001 for Shoonya; Zebu had the same fault). Sensex 50 was listed as
+  SENSEX, M&M as M, BAJAJ-AUTO as BAJAJ, NAM-INDIA as NAM and GVT&D as GVT, and
+  360ONE had no name at all. The Sensex 50 option SENSEX28JAN2728400PE is now
+  SENSEX5028JAN2728400PE, and M28JAN27FUT is M&M28JAN27FUT. Orders for options
+  and for these stocks did go to the right contract.
+  - OpenAlgo moves these to the new name for you: in sandbox mode your
+    positions, open orders, trades and GTT orders, and the positions and orders
+    each strategy's book holds, so you can still close them. Where you hold a
+    contract under both names, the old row stays as it is and the app log says
+    so. **Sensex futures are not moved**, because that name belongs to the
+    Sensex future.
+  - Change these yourself: symbols in your watchlists, chart alerts, Flow
+    workflow nodes and Chartink mappings; scalping stops and the scalping list
+    (set the stop again); Strategy module strategies and OpenScript deployments
+    (close a position a run holds under the old name from the Positions page);
+    Action Center orders waiting under the old name (reject them and place them
+    again); and Historify, where the stored candles stay under the old name (add
+    the new one and download again).
+  - In sandbox mode a Sensex 50 option at these brokers now pays BSE's rate for
+    Sensex 50, as at the others.
+- **Shoonya and Flattrade: shares have their real tick size** (openalgo#3001).
+  It was a hundred times too small, such as 0.001 instead of 0.1 for RELIANCE
+  on NSE. At Flattrade it holds from the next contract download.
+- **Shoonya: currency charts above one minute show the real price**
+  (openalgo#3001). USDINR was drawn at 9,390,000 instead of 93.90.
+- **Shoonya: 2m, 45m and 3h charts open again** (openalgo#3001). Shoonya also
+  sends bars from outside market hours, and one of them was enough to refuse
+  the whole chart. Such bars are left out now, and a trade right after the
+  close counts in the last bar of the day.
+
 ## 1.0.16
 
 **If you trade commodities or currency at Fyers, read this before you
