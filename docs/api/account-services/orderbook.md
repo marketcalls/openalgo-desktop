@@ -133,8 +133,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 | exchange | string | Exchange code |
 | action | string | BUY or SELL |
 | quantity | number | Order quantity (fractional only on CRYPTO) |
-| price | number | Limit price, two decimals; 0 for MARKET orders |
-| trigger_price | number | Trigger price, two decimals |
+| price | number | Limit price, two decimals (in full on CRYPTO in analyzer mode); 0 for MARKET orders |
+| trigger_price | number | Trigger price, two decimals (in full on CRYPTO in analyzer mode) |
 | pricetype | string | MARKET, LIMIT, SL or SL-M |
 | product | string | MIS, CNC or NRML |
 | order_status | string | `open`, `trigger pending`, `complete`, `cancelled`, `rejected` (other broker states in lowercase). An SL or SL-M order waiting for its trigger price is `open` in analyzer mode and on brokers such as Zerodha, Upstox and Kotak; some brokers report it as `trigger pending`. Treat both as working |
@@ -154,7 +154,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 
 ## Analyzer Mode
 
-The sandbox lists its own orders, newest first, with the extra fields above and `"mode": "analyze"`. An SL or SL-M order waiting for its trigger price is reported as `open`, as Zerodha's order book reports it; the sandbox holds it apart until its trigger trades, and the order-update stream over WebSocket reports it as `trigger pending`. See [Sandbox mode](../../user/sandbox.md).
+The sandbox lists its own orders, newest first, with the extra fields above and `"mode": "analyze"`: every order placed since 03:00 IST, and every order from an earlier day that is still open, which still holds margin and which Cancel All cancels. An SL or SL-M order waiting for its trigger price is reported as `open`, as Zerodha's order book reports it; the sandbox holds it apart until its trigger trades, and the order-update stream over WebSocket reports it as `trigger pending`. See [Sandbox mode](../../user/sandbox.md).
 
 ## Errors
 

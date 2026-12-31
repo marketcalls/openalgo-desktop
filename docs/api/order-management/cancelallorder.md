@@ -117,7 +117,7 @@ In live mode, `failed_cancellations` lists the ids of the orders the broker did 
 
 ## Analyzer Mode
 
-With analyzer mode on, the sandbox cancels every `open` and `trigger pending` order placed since the 03:00 IST session start, releases their margin, and the answer carries `"mode": "analyze"`. With nothing to cancel it answers `No open orders to cancel` with two empty lists. See [Sandbox mode](../../user/sandbox.md).
+With analyzer mode on, the sandbox cancels every `open` and `trigger pending` order, whatever day it was placed, releases their margin, and the answer carries `"mode": "analyze"`. With nothing to cancel it answers `No open orders to cancel` with two empty lists. See [Sandbox mode](../../user/sandbox.md).
 
 ## Errors
 

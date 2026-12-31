@@ -62,7 +62,7 @@ Feature: GTT orders
   # Test: src-tauri/tests/it/order_quantity_safety.rs "an_oversize_gtt_is_refused_on_every_exchange_and_from_the_page"
   @FR-ORD-15 @FR-ORD-16
   Scenario: A GTT size is never cut to fit
-    When a client places a GTT for 0.5, or for more than 2,147,483,647
+    When a client places a live GTT for 0.5, or any GTT for more than 2,147,483,647
     Then it is refused, on the crypto exchange too
     And changing the size on the GTT page follows the same rule
 

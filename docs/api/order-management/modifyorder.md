@@ -119,7 +119,9 @@ With analyzer mode on, the sandbox changes its own order and the answer carries 
 - Only an `open` or `trigger pending` order can be changed.
 - The sandbox changes the quantity, price and trigger price. It keeps the order's price type, product and side.
 - A price on a MARKET or SL-M order, or a trigger price on a MARKET or LIMIT order, is refused. A price or trigger price of 0 means "leave it as it is".
-- If the change makes the order bigger, the extra margin is checked when the order fills; an order the funds cannot carry then is rejected with the insufficient-funds reason.
+- The margin moves with the order: what the new quantity and price need is blocked, and what they no longer need is given back. A change the funds cannot carry is refused and the order stays as it was.
+- Once the trigger of an SL order was touched it is a limit order: its price and quantity can be changed, its trigger cannot.
+- A CNC sale cannot be raised past the shares in the position and the holdings.
 
 See [Sandbox mode](../../user/sandbox.md).
 
@@ -153,10 +155,11 @@ In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
 |------|-----------|------|
 | 404 | `Order 99999999999999 not found` | No sandbox order has that id |
 | 400 | `Cannot modify order in complete status` | The order has filled (likewise `cancelled`, `rejected`) |
-| 400 | `Quantity must be in multiples of lot size 65` | F&O quantity not a lot multiple |
+| 400 | `Quantity must be in multiples of lot size 65` | F&O or CRYPTO quantity not a multiple of the lot (`... lot size 0.001` for a coin traded in thousandths) |
 | 400 | `MARKET orders do not accept a price` | A price on an order type that has none |
 | 400 | `LIMIT orders do not accept a trigger_price` | A trigger price on an order type that has none |
-| 400 | `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity |
+| 400 | `Insufficient funds. Required: ..., Available: ..., Shortage: .... The order is unchanged.` | Sandbox funds cannot cover the change |
+| 400 | `This stop loss has already triggered and is now a limit order, so its trigger price cannot be changed. ...` | A new trigger price on an SL order whose trigger was touched |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
 
@@ -169,7 +172,6 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## In the desktop
 
-- In the desktop, a fractional CRYPTO quantity is accepted only for a live order; analyzer mode refuses it, because the sandbox counts whole units.
 - In the desktop, a quantity above 2147483647 is refused before anything is sent; the web passed it on.
 - A change the broker pacer cannot send within 10 seconds is answered 429, as on the web; the desktop always bounds the wait, the web only on a multi-threaded server.
 - If the order mode (Auto or Semi-Auto) cannot be read, a live change is refused with 503 and nothing is sent, as on the web (openalgo#2702).

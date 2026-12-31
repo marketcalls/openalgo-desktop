@@ -116,7 +116,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/modifygttorder \
 | symbol | Symbol of the GTT; cannot change | Mandatory | - |
 | action | `BUY` or `SELL`; cannot change | Mandatory | - |
 | product | `CNC` or `NRML` (MIS is refused) | Mandatory | - |
-| quantity | New quantity, a positive whole number (a lot multiple for F&O) | Mandatory | - |
+| quantity | New quantity, a positive whole number (a lot multiple for F&O); on CRYPTO in analyzer mode, any multiple of the lot | Mandatory | - |
 | pricetype | `LIMIT` or `MARKET` | Optional | LIMIT |
 | price | SINGLE: the new limit price; 0 for MARKET. OCO: not used, send 0 | Mandatory | - |
 | triggerprice_sl | SINGLE: the trigger when below the last price. OCO: the stop-loss leg's trigger | Conditional | 0 |

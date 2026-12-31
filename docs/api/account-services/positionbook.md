@@ -64,6 +64,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/positionbook \
       "exchange": "NSE",
       "lot_size": 1.0,
       "ltp": 1167.7,
+      "message": "",
       "pnl": 0.0,
       "pnlpercent": 0.0,
       "product": "MIS",
@@ -71,7 +72,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/positionbook \
       "symbol": "RELIANCE",
       "today_realized_pnl": 0.0,
       "total_pnl_today": 0.0,
-      "unrealized_pnl": 0.0
+      "unrealized_pnl": 0.0,
+      "waiting": false
     }
   ],
   "mode": "analyze",
@@ -107,10 +109,12 @@ curl -X POST http://127.0.0.1:5000/api/v1/positionbook \
 | product | string | MIS, CNC or NRML |
 | quantity | number | Net quantity: positive long, negative short, 0 closed today (fractional only on CRYPTO) |
 | average_price | string (live), number (analyzer) | Average entry price; live, a string with two decimals |
-| ltp | number | Last traded price, two decimals |
+| ltp | number | Last traded price, two decimals (in full on CRYPTO in analyzer mode) |
 | pnl | number | Profit or loss, two decimals |
 | average_price_basis | string | Present only when `average_price` and `pnl` are not measured from what the position cost. See [When the Entry Price Is Not Available](#when-the-entry-price-is-not-available) |
-| lot_size | number | Analyzer mode, and CRYPTO rows on Delta Exchange: the contract size (0.001 for BTCUSD.P) |
+| lot_size | number or null | Analyzer mode, and CRYPTO rows on Delta Exchange: the contract size (0.001 for BTCUSD.P). `null` in analyzer mode when it is not known |
+| waiting | boolean | Analyzer mode only: the position is open, but the logged-in broker does not offer the instrument, so it has no price |
+| message | string | Analyzer mode only: what keeps an open position from being closed, else empty |
 | pnlpercent, unrealized_pnl, today_realized_pnl, total_pnl_today | number | Analyzer mode only |
 
 ## Analyzer Mode

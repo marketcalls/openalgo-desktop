@@ -58,9 +58,8 @@ reference.
 ```
 
 Send it to `http://127.0.0.1:5000/api/v1/placeorder`. Quantities must be whole
-numbers, except crypto orders going to the live broker. In the desktop a
-fractional crypto quantity in analyzer mode is refused with "Fractional
-quantities are not supported in OpenAlgo Desktop yet."
+numbers, except on crypto; in analyzer mode a crypto quantity must be a
+multiple of the contract's lot.
 
 ## Finding the right symbol
 

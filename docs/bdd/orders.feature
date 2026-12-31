@@ -302,13 +302,16 @@ Feature: Placing, changing and cancelling orders
     And a basket leg of 0.0005 BTC reaches the exchange as 0.0005
 
   # Source: src-tauri/src/services/order_service.rs
-  # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_keeps_every_other_exchange_whole_and_the_sandbox_whole"
-  # Test: src-tauri/tests/it/broker_deltaexchange.rs "sandbox_smart_order_refuses_a_fractional_crypto_target"
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_keeps_every_other_exchange_whole_and_the_sandbox_takes_a_fraction"
+  # Test: src-tauri/tests/it/sandbox_fractional_orders.rs "an_order_for_a_fraction_goes_through_and_is_announced"
+  # Test: src-tauri/tests/it/sandbox_fractional_orders.rs "a_split_takes_whole_coins_only"
   @FR-ORD-16
-  Scenario: Sandbox mode takes whole units only
+  Scenario: Sandbox mode takes a fraction of a coin in lots
     Given the app is in analyzer mode
-    When a client sends a crypto order with a fractional size
-    Then it is refused and nothing is placed
+    When a client sends a crypto order for 0.0005 of a coin traded in lots of 0.0001
+    Then the sandbox holds 0.0005
+    And an order for 0.00005 is refused, naming the lot
+    And a split order of a fractional total is refused
 
   # Source: src/components/trading/PlaceOrderDialog.tsx
   # Test: src/components/trading/PlaceOrderDialog.test.tsx "shows the product a crypto order is sent with, and sends the one picked"

@@ -156,7 +156,7 @@ The trigger sits above the last price, so it goes in `triggerprice_tg`. `price` 
 | symbol | OpenAlgo symbol (`SBIN`, `NIFTY27OCT26FUT`, `NIFTY06OCT2622400CE`) | Mandatory | - |
 | action | `BUY` or `SELL` (lowercase is accepted). For an OCO it applies to both legs | Mandatory | - |
 | product | `CNC` (equity delivery) or `NRML` (F&O carried overnight). MIS is refused: a GTT can wait for days | Mandatory | - |
-| quantity | Positive whole number | Mandatory | - |
+| quantity | Positive number. Whole numbers only, except on CRYPTO in analyzer mode | Mandatory | - |
 | pricetype | `LIMIT` or `MARKET` | Optional | LIMIT |
 | price | SINGLE: the limit price of the order placed; send 0 for MARKET. OCO: not used, send 0 | Mandatory | - |
 | triggerprice_sl | SINGLE: the trigger, when it sits below the last price. OCO: the stop-loss leg's trigger | Conditional | 0 |
@@ -228,6 +228,7 @@ In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
 | HTTP | `message` | When |
 |------|-----------|------|
 | 400 | `Symbol not found` | The symbol is not in the master contract |
+| 400 | `Quantity must be in multiples of lot size 0.01` | A CRYPTO quantity that is no multiple of the lot, whose order would be refused when the GTT fires |
 | 400 | `Insufficient funds. Required: ₹1059.10` | Sandbox funds cannot cover the reservation |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
@@ -291,7 +292,7 @@ The `stoploss` and `target` limit prices are not used: each Upstox rule fires at
 
 - In the desktop, when the broker's last price cannot be read the answer is 400 with a message naming the broker; the web answers 502 ("Failed to fetch last_price from Zerodha quotes", likewise Upstox).
 - In the desktop, a Fyers GTT carries the tag `openalgo`; the web sends the strategy name (letters and digits, up to 20) as the Fyers order tag.
-- In the desktop, use whole-number quantities for a GTT: a fractional CRYPTO quantity is cut down to a whole number in analyzer mode (no live broker with GTT trades CRYPTO).
+- In the desktop, a GTT for a fractional CRYPTO quantity is refused live (no live broker with GTT trades CRYPTO).
 - If OpenAlgo cannot read whether the order mode is Semi-Auto, the GTT is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 - In the desktop, a Pocketful GTT that Pocketful answers with a server error, with a success that carries no id, or with an answer that says neither success nor failure is reported as unknown (502, "Check the GTT list before placing it again"), and an Action Center approval of it stays unconfirmed instead of rejected; the web reports a server error as a refusal. A GTT that never reached Pocketful (the connection did not open) is refused with 400 and says it was not placed; the web cannot tell it from a lost answer.
 - In the desktop, Pocketful's own refusal answers 400 whatever HTTP status Pocketful gave it, like every broker's refusal here; the web passes Pocketful's status on (401, 500).

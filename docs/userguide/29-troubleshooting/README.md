@@ -187,7 +187,9 @@ the data folder's free disk space if Historify or the logs grow quickly.
 | An order is in the Action Center | Semi-Auto is on. See [22 - Action Center](../22-action-center/README.md) |
 | An option tool says open interest did not come back | Your broker answered without OI for some options; see [31 - Tools](../31-tools/README.md#when-open-interest-is-missing) |
 | Sandbox orders do not fill | No broker connected, or no recent price for the symbol: see [Sandbox mode](../../user/sandbox.md) |
-| "Fractional quantities are not supported in OpenAlgo Desktop yet" | Use a whole-number quantity. Only crypto orders to the live broker may be fractional |
+| "Fractional quantities are not supported in OpenAlgo Desktop yet" | Use a whole-number quantity: a live GTT takes no fraction |
+| "Quantity must be in multiples of lot size 0.01" in analyzer mode | The coin trades in steps of 0.01: use 0.01, 0.02 and so on |
+| "The size of this contract is not known" under a sandbox position | See [Limits of the simulation](../../user/sandbox.md#limits-of-the-simulation): it closes once the contract is listed again, or a sandbox reset removes it |
 | The app will not start: "OpenAlgo could not open your data" | [OpenAlgo could not open your data](../../user/troubleshooting.md#openalgo-could-not-open-your-data) |
 | An update failed | [Updating OpenAlgo Desktop](../../user/updating.md#if-an-update-fails) |
 

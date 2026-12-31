@@ -87,14 +87,11 @@ which decides. Always send the prices the table names.
   refused before anything is sent ("Quantity is larger than any exchange
   accepts."). Brokers take a 32-bit quantity; the web passes a larger number
   on to the broker.
-- In the desktop, fractional `CRYPTO` quantities work only for a single order
-  (`placeorder`, `modifyorder`) sent to Delta Exchange in live mode. Smart,
-  basket and split orders, and every order in analyzer mode, take whole
-  numbers only and refuse a fraction ("Fractional quantities are not supported
-  in OpenAlgo Desktop yet. Use a whole-number quantity."). The web passes the
-  fraction to the broker on all of them, and its analyzer mode cuts the
-  fraction off (1.5 becomes 1); the desktop refuses rather than change your
-  quantity. See [crypto-symbol-format.md](crypto-symbol-format.md).
+- A fractional `CRYPTO` quantity goes to the exchange exactly, as a single,
+  smart or basket order and as the last order of a split. In analyzer mode it
+  must be a multiple of the contract's lot ("Quantity must be in multiples of
+  lot size 0.01"), and a split order takes a whole quantity. A live GTT takes
+  whole numbers only. See [crypto-symbol-format.md](crypto-symbol-format.md).
 
 ## Where the lists are narrower
 

@@ -116,12 +116,9 @@ reduce-only orders on is left out of the list.
 - Futures and options are counted in whole contracts. A fraction is refused
   ("Fractional quantity (...) not allowed for derivative contracts.").
 - Spot takes a fractional size, for example `0.0005` BTC.
-- In the desktop, a fractional size works only for `placeorder` and
-  `modifyorder` sent to Delta in live mode. Smart, basket and split orders,
-  and every order in analyzer mode, take whole numbers only and answer
-  "Fractional quantities are not supported in OpenAlgo Desktop yet. Use a
-  whole-number quantity." OpenAlgo web passes the fraction on in live mode and
-  cuts it off in analyzer mode.
+- Single, smart, basket and split orders carry a fractional size in live mode.
+  In analyzer mode a size must be a multiple of `lotsize` ("Quantity must be in
+  multiples of lot size 0.0001"), and a split order takes a whole quantity.
 
 ### Lot size and contract value
 
@@ -151,13 +148,14 @@ to know:
 - Crypto trades around the clock: there is no MIS square-off for `CRYPTO`, and
   weekends count as trading days for a crypto book.
 - Margin is the notional value divided by the sandbox's futures leverage
-  (Sandbox settings, not the Leverage page). In the desktop the notional
-  includes the contract value, the same multiplier P&L uses; the web leaves it
-  out of margin and so blocks far more margin than the position needs.
+  (Sandbox settings, not the Leverage page). The notional includes the contract
+  value, the same multiplier P&L uses.
 - Sandbox capital is in rupees and crypto prices are mostly in US dollars. The
   sandbox does not convert: a margin or P&L of 60 (dollars) is booked as 60
   against the rupee capital, in the desktop and on the web.
-- Quantities are whole numbers only (see Quantity above).
+- Quantities are multiples of `lotsize`, a fraction of a coin included (see
+  Quantity above).
+- Prices are kept and shown in full, not at two decimals.
 
 See [docs/user/sandbox.md](../user/sandbox.md) for analyzer mode in general.
 
