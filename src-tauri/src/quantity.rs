@@ -95,7 +95,7 @@ impl Quantity {
 }
 
 fn decimal(text: &str) -> Option<Decimal> {
-    text.parse()
+    text.parse::<Decimal>()
         .or_else(|_| Decimal::from_scientific(text))
         .ok()
 }

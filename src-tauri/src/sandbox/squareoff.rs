@@ -25,6 +25,7 @@ use super::holdings;
 use super::orders;
 use super::positions;
 use super::replies::{JobStatus, SquareOffStatus};
+use super::stop_triggers;
 use super::types::{dec_to_db, PriceType, Product, SandboxError, SbResult, SymbolKey};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Weekday};
 use rusqlite::{params, Connection};
