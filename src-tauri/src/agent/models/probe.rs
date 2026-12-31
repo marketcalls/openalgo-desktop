@@ -6,8 +6,8 @@
 //! stream passes a key the provider then rejects).
 //!
 //! A failure keeps the provider's own words, because "invalid API key" and
-//! "model not found" need different fixes; only the key itself is taken out
-//! of them, and they are capped at 2,000 characters. The outcome is recorded
+//! "model not found" need different fixes; only the key the request was sent
+//! with is taken out of them, and they are capped at 2,000 characters. The outcome is recorded
 //! on the row: a first pass makes an enabled model the default when none is,
 //! a failing default hands the default on.
 
@@ -15,14 +15,17 @@ use super::secrets;
 use super::service::model_json;
 use super::store::{self, NOT_FOUND};
 use super::success;
-use crate::agent::contract::model::ResolvedModel;
+use crate::agent::contract::model::{ModelError, ProviderAuth, ProviderCredentials, ResolvedModel};
 use crate::agent::providers::validate_provider_config;
 use crate::agent::reply::Refusal;
 use crate::agent::resolver::resolve_row;
 use crate::agent::run::client::StreamOpenError;
+use crate::security::Secret;
 use crate::state::AppState;
+use async_trait::async_trait;
 use futures_util::StreamExt;
 use genai::chat::ChatRequest;
+use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -113,16 +116,18 @@ pub async fn test_within(app: &Arc<AppState>, id: i64, limit: Duration) -> Resul
         .blocking(move |c| Ok(prepare(&ctx, c, id)))
         .await
         .map_err(internal)??;
-    let model = match prepared {
+    let mut model = match prepared {
         Prepared::Answered(body) => return Ok(body),
         Prepared::Ready(model) => model,
     };
+    let sent = Arc::new(SentKey::new(model.credentials.clone()));
+    model.credentials = sent.clone();
     let started = Instant::now();
     let outcome = send(app, &model, limit).await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match outcome {
         Ok(()) => (true, PASSED.to_string()),
-        Err(text) => (false, clean(&model, text).await),
+        Err(text) => (false, clean(sent.key().as_ref(), text)),
     };
     if !ok {
         tracing::warn!(
@@ -209,15 +214,65 @@ fn provider_text(e: &genai::Error) -> String {
         })
 }
 
-/// The key taken out of the provider's words (it may quote the one it
-/// refused), secret-shaped text too, and the length capped.
-async fn clean(model: &ResolvedModel, text: String) -> String {
+/// A model's credentials, keeping the key the test was sent with. By the time
+/// the provider answers, the stored key may be another, or the model may have
+/// moved to a server this one's key is not read for.
+struct SentKey {
+    credentials: Arc<dyn ProviderCredentials>,
+    sent: Mutex<Option<Secret>>,
+}
+
+impl SentKey {
+    fn new(credentials: Arc<dyn ProviderCredentials>) -> SentKey {
+        SentKey {
+            credentials,
+            sent: Mutex::new(None),
+        }
+    }
+
+    /// The key that was sent; none when nothing was, or the model has none.
+    fn key(&self) -> Option<Secret> {
+        self.sent.lock().clone()
+    }
+}
+
+#[async_trait]
+impl ProviderCredentials for SentKey {
+    async fn fetch(&self) -> Result<ProviderAuth, ModelError> {
+        let auth = self.credentials.fetch().await?;
+        *self.sent.lock() = auth.key.clone();
+        Ok(auth)
+    }
+}
+
+/// The shortest key that is cut out of a message. A shorter one is found in
+/// ordinary words, and what is left around it would give it away.
+const MIN_CUT: usize = 8;
+
+/// What is shown for a message that quotes a key too short to cut out.
+const QUOTES_KEY: &str =
+    "The provider refused the request. Its message is not shown, because the API key is in it.";
+
+/// The key taken out of the provider's words (it may quote the one it was
+/// sent), as it is and as JSON writes it, secret-shaped text too, and the
+/// length capped.
+fn clean(key: Option<&Secret>, text: String) -> String {
     let mut text = text;
-    if let Ok(auth) = model.credentials.fetch().await {
-        if let Some(key) = auth.key.as_ref().filter(|k| k.len() >= 8) {
-            text = text.replace(key.expose(), "[redacted]");
+    if let Some(key) = key.filter(|k| !k.expose().is_empty()) {
+        let written = Value::from(key.expose()).to_string();
+        let inner = written.strip_prefix('"').and_then(|w| w.strip_suffix('"'));
+        let escaped = Secret::new(inner.unwrap_or_default());
+        for form in [&escaped, key] {
+            if form.len() >= MIN_CUT {
+                text = text.replace(form.expose(), "[redacted]");
+            } else if text.contains(form.expose()) {
+                return QUOTES_KEY.into();
+            }
         }
     }
     let text = crate::agent::redact::redact_text(&text);
     text.chars().take(MAX_TEST_ERROR_CHARS).collect()
 }
+
+#[cfg(test)]
+mod tests;
