@@ -7,6 +7,7 @@ use crate::agent::models::{secrets, service};
 use crate::security::Unlocked;
 use crate::state::testing::TestCtx;
 use serde_json::{json, Value};
+use std::result::Result;
 
 const ONE: &str = "https://one.example/v1";
 const TWO: &str = "https://two.example/v1";
