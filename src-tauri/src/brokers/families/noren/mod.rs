@@ -25,6 +25,8 @@ pub mod orders;
 mod slm_tests;
 pub mod streaming;
 #[cfg(test)]
+pub(crate) mod testkit;
+#[cfg(test)]
 mod tests;
 pub mod transport;
 pub mod zip;
