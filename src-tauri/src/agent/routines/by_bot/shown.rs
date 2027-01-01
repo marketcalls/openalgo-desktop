@@ -1,0 +1,205 @@
+//! What a call about automations is shown as: to the trader on its card, and
+//! to the bot in its answer.
+
+use super::{Action, By, Done, Request, Told, NOTHING};
+use crate::agent::bots::store as bots;
+use crate::agent::contract::tool::Card;
+use crate::agent::reordering::visible;
+use crate::agent::routines::ahead;
+use crate::agent::routines::openings::ist_label;
+use crate::agent::routines::running::trading_day;
+use crate::agent::routines::store::{self, Routine};
+use crate::error::Result;
+use crate::state::AppState;
+use chrono::{DateTime, Utc};
+use rusqlite::Connection;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+/// How many next runs the bot is told.
+const NEXT_TOLD: usize = 3;
+const OTHERS_NOTE: &str =
+    "Another bot's routine can be paused, resumed or deleted from here, never changed.";
+
+pub(super) fn busiest_day(routine: &Routine) -> usize {
+    let schedule = routine.fields.schedule.as_ref();
+    schedule.map_or(0, |schedule| schedule.busiest_day())
+}
+
+/// When it runs, in words.
+fn when(routine: &Routine) -> String {
+    let schedule = routine.fields.schedule.as_ref();
+    schedule.map(|s| s.describe()).unwrap_or_default()
+}
+
+/// What the trader's card shows of a call: the automation as it is stored
+/// once they approve, and what of it changes.
+pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> Result<Card> {
+    let Some(routine) = done.about() else {
+        return Ok(unread(request.routine));
+    };
+    let fields = &routine.fields;
+    let names = bot_names(tx, by.user())?;
+    let of = |routine: &Routine| {
+        json!({
+            "name": visible(&routine.fields.name),
+            "when": when(routine),
+            "task": visible(&routine.fields.task),
+            "ai_runs_per_day": routine.fields.ai_runs_per_day,
+        })
+    };
+    let mut args = match of(routine) {
+        Value::Object(args) => args,
+        _ => Map::new(),
+    };
+    let number = done.before.as_ref().map_or(0, |before| before.id);
+    args.insert("action".into(), json!(request.action.as_str()));
+    args.insert("routine".into(), json!(number));
+    args.insert("bot".into(), json!(names.get(&routine.owner.bot)));
+    args.insert(
+        "offers_orders".into(),
+        json!(fields.options.trading_enabled),
+    );
+    args.insert("web_search".into(), json!(fields.options.web_search));
+    if let (Action::Change, Some(before)) = (request.action, &done.before) {
+        args.insert("before".into(), of(before));
+    }
+    Ok(Card {
+        args,
+        unshown: Vec::new(),
+    })
+}
+
+/// The card of a call about an automation that is not there, or not theirs.
+pub fn unread(number: i64) -> Card {
+    let mut args = Map::new();
+    args.insert("routine".into(), json!(number));
+    Card {
+        args,
+        unshown: vec!["routine".into()],
+    }
+}
+
+/// What the bot and the chat are told of a change. Reads the market calendar,
+/// so no connection may be held.
+pub(super) fn told(
+    app: &AppState,
+    action: Action,
+    done: &Done,
+    used_today: i64,
+    now: DateTime<Utc>,
+) -> Told {
+    let Some(routine) = done.about() else {
+        return Told {
+            reply: NOTHING.into(),
+            notice: None,
+        };
+    };
+    let name = visible(&routine.fields.name);
+    if action == Action::Delete {
+        return Told {
+            reply: format!("Deleted routine #{}.", routine.id),
+            notice: Some(format!("Deleted the automation {}.", name)),
+        };
+    }
+    let open = |day| trading_day(app, day);
+    let next = ahead::next_runs(routine, used_today, NEXT_TOLD, now, &open);
+    let next: Vec<String> = next.into_iter().map(ist_label).collect();
+    let (line, often) = (line(routine), often(routine));
+    let ahead = match next.is_empty() {
+        true => " It has no time ahead.".to_string(),
+        false => format!(" Next: {}.", next.join(", ")),
+    };
+    let (reply, did) = match action {
+        Action::Create => (
+            format!(
+                "Made {}.{}{} The trader can change it on the Automations page.",
+                line, ahead, often
+            ),
+            "Made",
+        ),
+        Action::Pause => (format!("Now {}.", line), "Paused"),
+        Action::Resume => (format!("Now {}.{}{}", line, ahead, often), "Resumed"),
+        _ => (format!("Now {}.{}{}", line, ahead, often), "Changed"),
+    };
+    Told {
+        reply,
+        notice: Some(format!(
+            "{} the automation {}: {}.",
+            did,
+            name,
+            when(routine)
+        )),
+    }
+}
+
+/// How often it runs the AI, where its schedule asks for more than its limit.
+fn often(routine: &Routine) -> String {
+    let (times, limit) = (busiest_day(routine), routine.fields.ai_runs_per_day);
+    if i64::try_from(times).unwrap_or(i64::MAX) <= limit {
+        return String::new();
+    }
+    format!(
+        " It comes due up to {} times a day and starts at most {} AI runs a day, so the rest of each day's runs are skipped.",
+        times, limit
+    )
+}
+
+/// An automation in one line for the bot.
+fn line(routine: &Routine) -> String {
+    let state = if routine.fields.enabled {
+        "on"
+    } else {
+        "paused"
+    };
+    let offers = match routine.fields.options.trading_enabled {
+        true => ", may offer orders",
+        false => "",
+    };
+    format!(
+        "#{} {} ({}{}): {}",
+        routine.id,
+        visible(&routine.fields.name),
+        state,
+        offers,
+        when(routine)
+    )
+}
+
+/// What each bot of the trader's is called; the built-in one under none.
+pub(super) fn bot_names(conn: &Connection, user: &str) -> Result<BTreeMap<Option<i64>, String>> {
+    let builtin = bots::get(conn, None, user)?;
+    let all = builtin.into_iter().chain(bots::list(conn, user)?);
+    Ok(all.map(|bot| (bot.id, bot.name)).collect())
+}
+
+/// Every automation of the trader's, those of the chat's bot first.
+pub(super) fn list(conn: &Connection, by: &By) -> Result<String> {
+    let found = store::of_user(conn, by.user())?;
+    if found.is_empty() {
+        return Ok("The trader has no routines.".into());
+    }
+    let (names, here) = (bot_names(conn, by.user())?, by.asker.owner.bot);
+    let mut by_bot: BTreeMap<(bool, Option<i64>), Vec<String>> = BTreeMap::new();
+    for routine in &found {
+        let of = routine.owner.bot;
+        by_bot
+            .entry((of != here, of))
+            .or_default()
+            .push(line(routine));
+    }
+    let others = by_bot.keys().any(|(other, _)| *other);
+    let mut lines = Vec::new();
+    for ((other, of), listed) in by_bot {
+        let name = names.get(&of).map_or("A removed bot", String::as_str);
+        lines.push(match other {
+            true => format!("{}'s:", name),
+            false => format!("{} (this chat's bot):", name),
+        });
+        lines.extend(listed);
+    }
+    if others {
+        lines.push(OTHERS_NOTE.into());
+    }
+    Ok(lines.join("\n"))
+}

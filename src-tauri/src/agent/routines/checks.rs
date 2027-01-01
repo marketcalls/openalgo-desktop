@@ -9,6 +9,7 @@ use super::limits;
 use super::schedule::{parsed, Said, Schedule};
 use super::store::{Fields, Options, ReportPlace, ReportTo, Routine, Trigger};
 use crate::agent::also_send::SendTo;
+use crate::agent::bots::memory::text::mask;
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
@@ -70,7 +71,8 @@ fn text(raw: Option<&Value>, field: &str, limit: usize) -> Said<String> {
             field, limit
         ));
     }
-    Ok(text.to_string())
+    // A key in it would reach the model with every run.
+    Ok(mask(text))
 }
 
 fn switch(raw: &Value, field: &str) -> Said<bool> {

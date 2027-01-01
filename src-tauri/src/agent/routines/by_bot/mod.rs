@@ -1,0 +1,451 @@
+//! What a bot does with automations when the trader asks it to in a chat (the
+//! web's `services/agent/tools/routines.py`).
+//!
+//! SECURITY: **a bot gives itself nothing more.** An automation it makes is
+//! offered no order tools, and searches the web only where its chat does; no
+//! call turns either on. A call that would have one run more often or more
+//! times a day, that changes what one that may offer orders does, that
+//! resumes such a one or that deletes any waits for the trader, on a card that
+//! shows the automation as it will be stored. So does every call in a chat
+//! that has read text from outside ([`lasting`]). Another bot's automations
+//! are listed, paused, resumed and deleted from here, never made or changed.
+//! In an answer OpenAlgo started itself nothing of this happens at all.
+//!
+//! The card comes from the call carried out and taken back ([`question`]), so
+//! it shows what is stored and not what the model says of it. Its mark names
+//! that change whole, and [`carry_out`] lets through no other.
+
+mod shown;
+
+#[cfg(test)]
+mod tests;
+
+pub use shown::unread;
+
+use super::checks::{self, Asked};
+use super::schedule::Said;
+use super::store::{self, Routine};
+use super::{limits, service};
+use crate::agent::bots::lasting::{self, legible, Asker};
+use crate::agent::bots::memory::text::mask as masked;
+use crate::agent::contract::tool::{Asked as Question, Card, ToolCtx};
+use crate::agent::events;
+use crate::db::sqlite::write_transaction;
+use crate::error::Result;
+use crate::state::AppState;
+use chrono::{DateTime, Utc};
+use rusqlite::Connection;
+use serde_json::{json, Map, Value};
+use shown::{bot_names, busiest_day};
+use std::sync::Arc;
+
+/// The toolkit.
+pub const TOOLKIT: &str = "routines";
+
+/// What a call may set. What an automation is allowed is not among them.
+const MAY_SET: [&str; 7] = [
+    "name",
+    "task",
+    "schedule",
+    "event",
+    "ai_runs_per_day",
+    "kind",
+    "check",
+];
+
+/// How much of what the trader typed is kept for a run's web searches.
+const SEARCH_WORDS_CHARS: usize = 4000;
+
+const ONLY_WHEN_ASKED: &str = "Routines change only when the trader asks in a chat.";
+const NOT_STORED: &str = "The routines could not be read or stored. Try again.";
+const NOTHING: &str = "Nothing to change: give a name, a task, a schedule or an event.";
+const PAGE_IS_SET: &str = "A routine's page is set when it is made: make a new routine.";
+const ONE_TRIGGER: &str = "Give a schedule or an event, not both.";
+const ASK_FIRST: &str = "The trader approves this first. Make the call again and they are asked.";
+const MOVED_ON: &str = "What the trader approved has changed since, so nothing was changed. Make the call again: they are asked about it as it is now.";
+
+/// Why the trader is asked about a call, as its card tells them.
+const DELETES: &str = "OpenAlgo always asks before an automation is deleted.";
+const MAY_OFFER: &str = "It may offer you orders, so OpenAlgo asks first.";
+const RUNS_AGAIN: &str = "The bot asks you before it resumes this.";
+const MORE: &str = "It would run more often, or more times a day, than you set.";
+
+/// What a call does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    List,
+    Create,
+    Change,
+    Pause,
+    Resume,
+    Delete,
+}
+
+impl Action {
+    /// Those `routine_manage` takes, as it is told of one it does not know.
+    pub const NAMES: &str = "list, create, change, pause, resume";
+
+    pub fn parse(name: &str) -> Option<Action> {
+        Some(match name {
+            "list" => Action::List,
+            "create" => Action::Create,
+            "change" => Action::Change,
+            "pause" => Action::Pause,
+            "resume" => Action::Resume,
+            _ => return None,
+        })
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Action::List => "list",
+            Action::Create => "create",
+            Action::Change => "change",
+            Action::Pause => "pause",
+            Action::Resume => "resume",
+            Action::Delete => "delete",
+        }
+    }
+
+    /// What was not done, where it was refused.
+    fn refused(self) -> &'static str {
+        match self {
+            Action::List => "Not read.",
+            Action::Create => "Not made.",
+            Action::Delete => "Not deleted.",
+            _ => "Not changed.",
+        }
+    }
+}
+
+/// What a call asks for.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub action: Action,
+    /// Its number; 0 for none.
+    pub routine: i64,
+    /// The fields it sets, as [`checks`] reads them.
+    pub values: Map<String, Value>,
+    /// It came by the tool whose every call the trader approves.
+    pub by_card: bool,
+}
+
+/// Who calls, and with what.
+#[derive(Debug, Clone)]
+pub struct By {
+    asker: Asker,
+    /// What the trader typed in the chat, and nothing a model wrote.
+    typed: String,
+    web_search: bool,
+}
+
+/// What the bot reads of a call, and what the chat shows of one that changed
+/// something.
+pub struct Told {
+    pub reply: String,
+    pub notice: Option<String>,
+}
+
+impl By {
+    /// None in an answer OpenAlgo started itself: nobody there asked for it.
+    pub fn of(ctx: &ToolCtx, approved: Option<&str>) -> Said<By> {
+        if ctx.unattended.is_some() {
+            return Err(ONLY_WHEN_ASKED.into());
+        }
+        let typed = [ctx.operator_message.text(), ctx.operator_history.clone()];
+        let typed: Vec<&str> = typed
+            .iter()
+            .map(|said| said.trim())
+            .filter(|said| !said.is_empty())
+            .collect();
+        Ok(By {
+            asker: Asker::of(ctx, approved),
+            typed: masked(&typed.join("\n"))
+                .chars()
+                .take(SEARCH_WORDS_CHARS)
+                .collect(),
+            web_search: ctx.caps.web_search_enabled,
+        })
+    }
+
+    fn user(&self) -> &str {
+        &self.asker.owner.user
+    }
+}
+
+/// What a call came to: the automation before it and after it.
+struct Done {
+    before: Option<Routine>,
+    after: Option<Routine>,
+}
+
+impl Done {
+    /// The automation the call was about.
+    fn about(&self) -> Option<&Routine> {
+        self.after.as_ref().or(self.before.as_ref())
+    }
+
+    /// Why the change itself waits for the trader, whatever the chat has read.
+    fn why(&self, request: &Request) -> Option<&'static str> {
+        if request.action == Action::Delete {
+            return Some(DELETES);
+        }
+        let after = self.after.as_ref()?;
+        let offers = after.fields.options.trading_enabled;
+        if request.by_card {
+            return Some(if offers { MAY_OFFER } else { RUNS_AGAIN });
+        }
+        let (limit, times) = match &self.before {
+            Some(before) => (before.fields.ai_runs_per_day, busiest_day(before)),
+            None => (limits::USUAL, usize::MAX),
+        };
+        if after.fields.ai_runs_per_day > limit || busiest_day(after) > times {
+            return Some(MORE);
+        }
+        let task = |routine: &Routine| routine.fields.task.clone();
+        let rewritten = self.before.as_ref().map(task) != Some(task(after));
+        (offers && rewritten).then_some(MAY_OFFER)
+    }
+}
+
+/// What a call sets, its schedule in the form it is stored in. That is read at
+/// `at`: "in 30 minutes" is so many after the trader was asked, not after they
+/// approved.
+fn fixed(values: &Map<String, Value>, at: DateTime<Utc>) -> Said<Map<String, Value>> {
+    let mut values = values.clone();
+    values.retain(|field, _| MAY_SET.contains(&field.as_str()));
+    if let Some(words) = values.get("schedule").filter(|words| !words.is_null()) {
+        let schedule = checks::schedule_of(Some(words), at)?;
+        values.insert("schedule".into(), schedule.to_json());
+    }
+    Ok(values)
+}
+
+/// The automation a call names, where the bot may do that to it.
+fn named(tx: &Connection, by: &By, request: &Request) -> Result<Said<Routine>> {
+    let found = match request.routine {
+        number if number > 0 => store::get(tx, number, by.user())?,
+        _ => None,
+    };
+    let number = request.routine;
+    let Some(routine) = found else {
+        return Ok(Err(format!(
+            "No routine #{} of yours. List them first.",
+            number
+        )));
+    };
+    let offers = routine.fields.options.trading_enabled;
+    let resumes = request.action == Action::Resume;
+    if routine.owner.bot != by.asker.owner.bot && request.action != Action::Delete {
+        let whose = bot_names(tx, by.user())?.remove(&routine.owner.bot);
+        let whose = whose.unwrap_or_else(|| "another bot".into());
+        if resumes && offers {
+            return Ok(Err(format!(
+                "Routine #{} is {}'s and may offer orders, so only the trader resumes it: on the Automations page, or in a chat with {}.",
+                number, whose, whose
+            )));
+        }
+        let only_switch = request.values.is_empty();
+        if !matches!(request.action, Action::Pause | Action::Resume) || !only_switch {
+            return Ok(Err(format!(
+                "Routine #{} is {}'s: from this chat it can only be paused, resumed or deleted. Change it on the Automations page or in a chat with {}.",
+                number, whose, whose
+            )));
+        }
+    }
+    if resumes && offers && !request.by_card {
+        return Ok(Err(format!(
+            "Routine #{} may offer orders, so the trader approves its resume: call routine_resume with its number, or they resume it on the Automations page.",
+            number
+        )));
+    }
+    Ok(Ok(routine))
+}
+
+/// Do what a call asks for, in the caller's transaction; or why not. `at` is
+/// when its words about time were said.
+fn apply(
+    tx: &Connection,
+    by: &By,
+    request: &Request,
+    at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Said<Done>> {
+    let mut values = match fixed(&request.values, at) {
+        Ok(values) => values,
+        Err(why) => return Ok(Err(why)),
+    };
+    if request.action == Action::Create {
+        return make(tx, by, values, now);
+    }
+    let before = match named(tx, by, request)? {
+        Ok(before) => before,
+        Err(why) => return Ok(Err(why)),
+    };
+    if request.action == Action::Delete {
+        service::remove(tx, &before, now)?;
+        return Ok(Ok(Done {
+            before: Some(before),
+            after: None,
+        }));
+    }
+    match request.action {
+        Action::Pause => values.insert("enabled".into(), json!(false)),
+        Action::Resume => values.insert("enabled".into(), json!(true)),
+        _ => None,
+    };
+    if values.contains_key("check") {
+        return Ok(Err(PAGE_IS_SET.into()));
+    }
+    if values.is_empty() {
+        return Ok(Err(NOTHING.into()));
+    }
+    if let Err(why) = readable(&values) {
+        return Ok(Err(why));
+    }
+    let asked = by.asked(values);
+    let after = service::change(tx, before.clone(), &asked, false, now)?;
+    Ok(after.map(|after| Done {
+        before: Some(before),
+        after: Some(after),
+    }))
+}
+
+/// Whether the trader can read all a bot wrote.
+fn readable(values: &Map<String, Value>) -> Said<()> {
+    let written = ["name", "task"].map(|field| values.get(field).and_then(Value::as_str));
+    let written: Vec<String> = written.into_iter().flatten().map(str::to_string).collect();
+    legible(&written).map_err(|refused| refused.0)
+}
+
+fn make(
+    tx: &Connection,
+    by: &By,
+    mut values: Map<String, Value>,
+    now: DateTime<Utc>,
+) -> Result<Said<Done>> {
+    if values.contains_key("schedule") && values.contains_key("event") {
+        return Ok(Err(ONE_TRIGGER.into()));
+    }
+    let trigger = if values.contains_key("event") {
+        "event"
+    } else {
+        "schedule"
+    };
+    values.insert("trigger".into(), json!(trigger));
+    values.insert(
+        "options".into(),
+        json!({"web_search": by.web_search, "trading_enabled": false}),
+    );
+    if let Err(why) = readable(&values) {
+        return Ok(Err(why));
+    }
+    let made = service::make(tx, &by.asker.owner, &by.asked(values), now)?;
+    Ok(made.map(|after| Done {
+        before: None,
+        after: Some(after),
+    }))
+}
+
+impl By {
+    fn asked(&self, values: Map<String, Value>) -> Asked {
+        Asked {
+            values,
+            words: Some(self.typed.clone()),
+            to: None,
+        }
+    }
+}
+
+/// Names one card, and when it was made ([`fixed`]).
+fn mark(card: &Card, at: DateTime<Utc>) -> String {
+    format!("{} {}", at.to_rfc3339(), lasting::mark(&card.args))
+}
+
+/// When the card with this mark was made.
+fn made_at(mark: &str) -> Option<DateTime<Utc>> {
+    let (at, _) = mark.split_once(' ')?;
+    let at = DateTime::parse_from_rfc3339(at).ok()?;
+    Some(at.with_timezone(&Utc))
+}
+
+/// What the trader is asked before a call; none for one that is made as it
+/// comes, changes nothing or is refused (the call itself says why). The call
+/// is carried out and taken back, so the card is what it comes to.
+pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Question> {
+    if request.action == Action::List {
+        return None;
+    }
+    let asked = app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        let tx = write_transaction(&conn)?;
+        let (now, outside) = (ctx.now(), by.asker.why(&tx));
+        let Ok(done) = apply(&tx, &by, &request, now, now)? else {
+            return Ok(None);
+        };
+        let Some(reason) = outside.map(|why| why.reason()).or(done.why(&request)) else {
+            return Ok(None);
+        };
+        let card = shown::card(&tx, &by, &request, &done)?;
+        tx.rollback()?;
+        let mark = mark(&card, now);
+        Ok(Some(Question { card, mark, reason }))
+    });
+    asked.await.unwrap_or_else(|e| {
+        // Nothing to show, and nothing is stored: the call asks for the
+        // approval itself.
+        tracing::error!("A change to an automation could not be read: {}", e);
+        None
+    })
+}
+
+/// Carry a call out, or say why not. One that waits for the trader is stored
+/// with their approval of exactly this change, and with no other.
+pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<Told> {
+    let action = request.action;
+    let done = app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        if action == Action::List {
+            return shown::list(&conn, &by).map(|reply| {
+                Ok(Told {
+                    reply,
+                    notice: None,
+                })
+            });
+        }
+        let now = ctx.now();
+        let approved = by.asker.approved.clone();
+        let at = approved.as_deref().and_then(made_at).unwrap_or(now);
+        let tx = write_transaction(&conn)?;
+        let asks = by.asker.why(&tx).is_some();
+        let done = match apply(&tx, &by, &request, at, now)? {
+            Ok(done) => done,
+            Err(why) => return Ok(Err(why)),
+        };
+        match approved {
+            Some(approved) if approved != mark(&shown::card(&tx, &by, &request, &done)?, at) => {
+                return Ok(Err(MOVED_ON.into()))
+            }
+            None if asks || done.why(&request).is_some() => return Ok(Err(ASK_FIRST.into())),
+            _ => {}
+        }
+        let used_today = match &done.after {
+            Some(after) => limits::used_today(&tx, after.id, now)?,
+            None => 0,
+        };
+        tx.commit()?;
+        drop(conn);
+        Ok(Ok(shown::told(ctx, action, &done, used_today, now)))
+    });
+    let done = done.await.unwrap_or_else(|e| {
+        tracing::error!("An automation a bot was asked for was not stored: {}", e);
+        Err(NOT_STORED.into())
+    });
+    if done.is_ok() && action != Action::List {
+        events::routines_changed(app);
+        if action == Action::Delete {
+            events::inbox_changed(app);
+        }
+    }
+    done.map_err(|why| format!("{} {}", action.refused(), why))
+}

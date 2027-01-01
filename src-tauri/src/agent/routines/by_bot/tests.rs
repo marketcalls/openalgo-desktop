@@ -1,0 +1,428 @@
+//! What a bot may do with automations, and when the trader is asked first:
+//! the cases of the web's `test/test_agent_routines.py` (`TestToolkit`) that
+//! need no model.
+
+use super::*;
+use crate::agent::bots::lasting::remember_outside;
+use crate::agent::bots::store::Owner;
+use crate::agent::bots::{self, Bot};
+use crate::agent::conversations::store::create_conversation;
+use crate::agent::routines::schedule::from_ist;
+use crate::brokers::BrokerRegistry;
+use crate::db::sqlite::DbConn;
+use crate::state::testing::{build, TestCtx};
+use chrono::{Duration, NaiveDate};
+
+const USER: &str = "trader";
+
+struct Bench {
+    t: TestCtx,
+    chat: i64,
+    /// Another bot of the trader's.
+    other: i64,
+}
+
+/// Friday 9 October 2026 at 09:00 in India, in a chat with the built-in bot.
+fn bench() -> Bench {
+    let nine = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+    let t = build(
+        BrokerRegistry::new(),
+        from_ist(nine.and_hms_opt(9, 0, 0).unwrap()),
+    );
+    let (chat, other) = {
+        let conn = t.ctx.sqlite.conn().unwrap();
+        let chat = create_conversation(&conn, USER, None, "chat", t.ctx.now()).unwrap();
+        let desk = Bot {
+            name: "Desk".into(),
+            ..Bot::blank()
+        };
+        let desk = bots::store::insert(&conn, USER, desk, t.ctx.now()).unwrap();
+        (chat.id, desk.id.unwrap())
+    };
+    Bench { t, chat, other }
+}
+
+fn request(action: Action, routine: i64, values: Value) -> Request {
+    Request {
+        action,
+        routine,
+        values: values.as_object().unwrap().clone(),
+        by_card: false,
+    }
+}
+
+fn create(values: Value) -> Request {
+    let mut all = json!({"name": "Open", "task": "Look at NIFTY.", "schedule": "daily at 9:20"});
+    for (field, value) in values.as_object().unwrap() {
+        all[field] = value.clone();
+    }
+    request(Action::Create, 0, all)
+}
+
+fn by_card(action: Action, routine: i64) -> Request {
+    Request {
+        by_card: true,
+        ..request(action, routine, json!({}))
+    }
+}
+
+impl Bench {
+    fn conn(&self) -> DbConn {
+        self.t.ctx.sqlite.conn().unwrap()
+    }
+
+    fn by(&self, approved: Option<&str>) -> By {
+        By {
+            asker: Asker {
+                owner: Owner {
+                    user: USER.into(),
+                    bot: None,
+                },
+                conversation: Some(self.chat),
+                outside: false,
+                uploaded_skill: false,
+                unattended: false,
+                approved: approved.map(str::to_string),
+            },
+            typed: "every morning look at nifty".into(),
+            web_search: false,
+        }
+    }
+
+    async fn asks(&self, request: &Request) -> Option<Question> {
+        question(&self.t.ctx, self.by(None), request.clone()).await
+    }
+
+    async fn call(&self, request: &Request, approved: Option<&str>) -> Said<Told> {
+        carry_out(&self.t.ctx, self.by(approved), request.clone()).await
+    }
+
+    /// A call that waits for nobody, and what it came to.
+    async fn done(&self, request: Request) -> Routine {
+        assert!(self.asks(&request).await.is_none(), "{:?}", request);
+        let told = self.call(&request, None).await;
+        assert!(told.is_ok(), "{:?}", told.err());
+        self.all().pop().unwrap()
+    }
+
+    /// A call the trader is asked about: refused without them, then made with
+    /// their approval. The card they saw.
+    async fn approved(&self, request: Request, reason: &str) -> Card {
+        let before = self.all();
+        let asked = self.asks(&request).await.expect("the trader is asked");
+        assert_eq!(asked.reason, reason);
+        assert_eq!(self.all(), before, "asking changes nothing");
+        let alone = self.call(&request, None).await.err();
+        assert!(alone.unwrap().ends_with(ASK_FIRST));
+        assert_eq!(self.all(), before);
+        let told = self.call(&request, Some(&asked.mark)).await;
+        assert!(told.is_ok(), "{:?}", told.err());
+        assert_ne!(self.all(), before);
+        asked.card
+    }
+
+    fn all(&self) -> Vec<Routine> {
+        store::of_user(&self.conn(), USER).unwrap()
+    }
+
+    /// The trader lets it offer orders, on the page.
+    fn offers_orders(&self, id: i64) {
+        let sql = "UPDATE ag_routine SET options = json_set(options, '$.trading_enabled', json('true')) WHERE id = ?1";
+        self.conn().execute(sql, [id]).unwrap();
+    }
+
+    fn move_to(&self, id: i64, bot: i64) {
+        let sql = "UPDATE ag_routine SET bot_id = ?2 WHERE id = ?1";
+        self.conn().execute(sql, [id, bot]).unwrap();
+    }
+}
+
+/// Made as asked: no order tools, the web only where the chat has it, and no
+/// word of the bot's among those its searches may use.
+#[tokio::test]
+async fn one_is_made_with_nothing_the_trader_did_not_give() {
+    let b = bench();
+    let request = create(json!({}));
+    assert!(b.asks(&request).await.is_none());
+    let told = b
+        .call(&request, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let made = b.all().pop().unwrap();
+    assert!(!made.fields.options.trading_enabled && !made.fields.options.web_search);
+    assert_eq!(made.fields.search_words, "every morning look at nifty");
+    assert_eq!(made.fields.ai_runs_per_day, limits::USUAL);
+    assert!(made.undo.is_none(), "the page has nothing to undo");
+    let reply = format!(
+        "Made #{} Open (on): {}. Next: 09:20 IST on Fri 9 Oct",
+        made.id,
+        made.fields.schedule.as_ref().unwrap().describe()
+    );
+    assert!(told.reply.starts_with(&reply), "{}", told.reply);
+    let notice = told.notice.unwrap();
+    assert!(
+        notice.starts_with("Made the automation Open: "),
+        "{}",
+        notice
+    );
+    let on = By {
+        web_search: true,
+        ..b.by(None)
+    };
+    carry_out(&b.t.ctx, on, create(json!({})))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(b.all().pop().unwrap().fields.options.web_search);
+}
+
+/// What the tool has no argument for is not taken from it either.
+#[tokio::test]
+async fn a_call_names_no_switch_of_it() {
+    let b = bench();
+    let wanted = json!({"options": {"trading_enabled": true, "web_search": true}});
+    let made = b.done(create(wanted.clone())).await;
+    assert!(!made.fields.options.trading_enabled && !made.fields.options.web_search);
+    let change = request(Action::Change, made.id, wanted);
+    let _ = b.call(&change, None).await;
+    let options = b.all().pop().unwrap().fields.options;
+    assert!(!options.trading_enabled && !options.web_search);
+}
+
+#[tokio::test]
+async fn it_changes_pauses_and_resumes_its_own() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    let change = json!({"name": "Close", "schedule": "daily at 15:20"});
+    let made = b.done(request(Action::Change, id, change)).await;
+    assert_eq!(
+        (made.fields.name.as_str(), made.fields.enabled),
+        ("Close", true)
+    );
+    assert!(
+        !b.done(request(Action::Pause, id, json!({})))
+            .await
+            .fields
+            .enabled
+    );
+    assert!(
+        b.done(request(Action::Resume, id, json!({})))
+            .await
+            .fields
+            .enabled
+    );
+    for (call, why) in [
+        (request(Action::Change, id, json!({})), NOTHING),
+        (
+            request(Action::Change, 99, json!({"name": "X"})),
+            "No routine #99 of yours. List them first.",
+        ),
+        (
+            create(json!({"event": {"on": "order_filled"}})),
+            ONE_TRIGGER,
+        ),
+        (create(json!({"schedule": "in 1 year"})), ""),
+    ] {
+        assert!(b.asks(&call).await.is_none(), "{:?}", call);
+        let refused = b.call(&call, None).await.err().unwrap();
+        assert!(
+            refused.ends_with(why) && refused.starts_with("Not "),
+            "{}",
+            refused
+        );
+    }
+}
+
+/// A page can ask for anything in the bot's name: in a chat that has read one
+/// every change waits, and the approval is for the change the card showed.
+#[tokio::test]
+async fn a_chat_that_read_outside_text_asks_first() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    remember_outside(&b.conn(), b.chat).unwrap();
+    let outside = crate::agent::bots::lasting::Why::OutsideText.reason();
+    let card = b.approved(create(json!({"name": "Two"})), outside).await;
+    assert_eq!(card.args["action"], "create");
+    assert_eq!(card.args["routine"], 0);
+    assert_eq!(
+        (&card.args["name"], &card.args["task"]),
+        (&json!("Two"), &json!("Look at NIFTY."))
+    );
+    assert_eq!(card.args["offers_orders"], false);
+    for action in [Action::Pause, Action::Resume] {
+        let card = b.approved(request(action, id, json!({})), outside).await;
+        assert_eq!(card.args["name"], "Open");
+    }
+    let change = request(Action::Change, id, json!({"task": "Look at SBIN."}));
+    let asked = b.asks(&change).await.unwrap();
+    assert_eq!(asked.card.args["before"]["task"], "Look at NIFTY.");
+    assert_eq!(asked.card.args["task"], "Look at SBIN.");
+    // The approval of one change lets no other through.
+    let other = request(Action::Change, id, json!({"task": "Sell all."}));
+    let refused = b.call(&other, Some(&asked.mark)).await.err().unwrap();
+    assert!(refused.ends_with(MOVED_ON), "{}", refused);
+    // Nor this one, once the automation is not what the card showed.
+    b.conn()
+        .execute("UPDATE ag_routine SET name = 'Renamed' WHERE id = ?1", [id])
+        .unwrap();
+    let refused = b.call(&change, Some(&asked.mark)).await.err().unwrap();
+    assert!(refused.ends_with(MOVED_ON), "{}", refused);
+    // A read asks nobody.
+    assert!(b.asks(&request(Action::List, 0, json!({}))).await.is_none());
+}
+
+/// More runs, or more AI runs a day, than the trader set waits for them, and
+/// fewer does not.
+#[tokio::test]
+async fn it_gives_itself_no_more_runs() {
+    let b = bench();
+    b.approved(create(json!({"ai_runs_per_day": 25})), MORE)
+        .await;
+    let id = b.done(create(json!({"ai_runs_per_day": 10}))).await.id;
+    b.approved(
+        request(Action::Change, id, json!({"ai_runs_per_day": 11})),
+        MORE,
+    )
+    .await;
+    b.approved(
+        request(Action::Change, id, json!({"schedule": "every 15m"})),
+        MORE,
+    )
+    .await;
+    b.done(request(
+        Action::Change,
+        id,
+        json!({"schedule": "every 30m", "ai_runs_per_day": 5}),
+    ))
+    .await;
+}
+
+/// One that may offer orders is resumed, and given another task, only with
+/// the trader's approval; every order of it waits all the same.
+#[tokio::test]
+async fn one_that_may_offer_orders_waits_for_the_trader() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    b.offers_orders(id);
+    b.approved(
+        request(Action::Change, id, json!({"task": "Buy SBIN."})),
+        MAY_OFFER,
+    )
+    .await;
+    b.done(request(Action::Change, id, json!({"name": "Renamed"})))
+        .await;
+    b.done(request(Action::Pause, id, json!({}))).await;
+    let resume = request(Action::Resume, id, json!({}));
+    assert!(b.asks(&resume).await.is_none());
+    let refused = b.call(&resume, None).await.err().unwrap();
+    assert!(refused.contains("call routine_resume"), "{}", refused);
+    let card = b.approved(by_card(Action::Resume, id), MAY_OFFER).await;
+    assert_eq!(card.args["offers_orders"], true);
+    assert!(b.all().pop().unwrap().fields.enabled);
+}
+
+#[tokio::test]
+async fn a_delete_always_waits_for_the_trader() {
+    let b = bench();
+    let (id, theirs) = (
+        b.done(create(json!({}))).await.id,
+        b.done(create(json!({}))).await.id,
+    );
+    b.move_to(theirs, b.other);
+    for (id, bot) in [(id, "OpenAlgo"), (theirs, "Desk")] {
+        let card = b.approved(by_card(Action::Delete, id), DELETES).await;
+        assert_eq!(
+            (&card.args["routine"], &card.args["name"]),
+            (&json!(id), &json!("Open"))
+        );
+        assert_eq!(card.args["bot"], bot);
+    }
+    assert!(b.all().is_empty());
+    assert!(b.asks(&by_card(Action::Delete, id)).await.is_none());
+    assert_eq!(
+        unread(id).unshown,
+        ["routine"],
+        "its card cannot be approved"
+    );
+}
+
+/// Another bot's are listed, paused and resumed from here, never changed.
+#[tokio::test]
+async fn another_bots_is_only_switched() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    b.move_to(id, b.other);
+    b.done(request(Action::Pause, id, json!({}))).await;
+    b.done(request(Action::Resume, id, json!({}))).await;
+    for call in [
+        request(Action::Change, id, json!({"name": "Mine"})),
+        request(Action::Resume, id, json!({"task": "Mine."})),
+    ] {
+        let refused = b.call(&call, None).await.err().unwrap();
+        assert!(refused.contains("is Desk's: from this chat"), "{}", refused);
+    }
+    b.offers_orders(id);
+    for call in [
+        request(Action::Resume, id, json!({})),
+        by_card(Action::Resume, id),
+    ] {
+        let refused = b.call(&call, None).await.err().unwrap();
+        assert!(
+            refused.contains("only the trader resumes it"),
+            "{}",
+            refused
+        );
+    }
+    b.done(create(json!({"name": "Here"}))).await;
+    let list = b.call(&request(Action::List, 0, json!({})), None).await;
+    let list = list.unwrap_or_else(|e| panic!("{e}")).reply;
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines[0], "OpenAlgo (this chat's bot):");
+    assert!(lines[1].contains(" Here (on): "));
+    assert_eq!(lines[2], "Desk's:");
+    assert!(
+        lines[3].contains(" Open (on, may offer orders): "),
+        "{}",
+        list
+    );
+    assert_eq!(lines.len(), 5, "and what may be done with another bot's");
+}
+
+/// "in 30 minutes" is so long after the trader was asked, however long they
+/// take; approved after that time, it is not made.
+#[tokio::test]
+async fn a_time_in_words_is_the_one_on_the_card() {
+    let b = bench();
+    remember_outside(&b.conn(), b.chat).unwrap();
+    let soon = create(json!({"schedule": "in 30m"}));
+    let asked = b.asks(&soon).await.unwrap();
+    assert_eq!(
+        asked.card.args["when"],
+        "Once, at 09:30 IST on Fri 9 Oct 2026"
+    );
+    b.t.clock.advance(Duration::minutes(20));
+    b.call(&soon, Some(&asked.mark))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let made = b.all().pop().unwrap();
+    assert_eq!(
+        made.fields.schedule.unwrap().describe(),
+        "Once, at 09:30 IST on Fri 9 Oct 2026"
+    );
+    b.t.clock.advance(Duration::minutes(20));
+    let late = b.call(&soon, Some(&asked.mark)).await.err().unwrap();
+    assert!(late.contains("That time has passed"), "{}", late);
+}
+
+/// A card shows all of what a bot wrote, and a key in it is not kept.
+#[tokio::test]
+async fn what_it_writes_can_be_read_and_holds_no_key() {
+    let b = bench();
+    let hidden = create(json!({"task": "Look at\u{200b}NIFTY."}));
+    let refused = b.call(&hidden, None).await.err().unwrap();
+    assert!(refused.contains("invisible character"), "{}", refused);
+    let key = "sk-ABCDEFGHIJKLMNOPQRST";
+    let made = b
+        .done(create(json!({"task": format!("Use {} to look.", key)})))
+        .await;
+    assert!(!made.fields.task.contains(key), "{}", made.fields.task);
+}

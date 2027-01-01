@@ -18,6 +18,7 @@
 //! whether the run has the order tools at all.
 
 pub mod ahead;
+pub mod by_bot;
 pub mod changes;
 pub mod checks;
 pub mod limits;

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod attachments;
+mod bot_routines;
 mod bots;
 mod cards;
 mod check_backs;
