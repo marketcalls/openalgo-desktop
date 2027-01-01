@@ -427,12 +427,14 @@ fn run_id_of(named: &str) -> Result<String, Refusal> {
     Ok(run_id.to_string())
 }
 
-/// `POST /agent/api/chat/confirm`, and an approval given in the Inbox:
-/// resume a paused run with the trader's decisions.
+/// `POST /agent/api/chat/confirm`, and an approval given in the Inbox or from
+/// a chat app, which says what it is for (`only`): resume a paused run with
+/// the trader's decisions.
 pub async fn resume(
     app: &Arc<AppState>,
     caller: &Caller,
     body: Map<String, Value>,
+    only: Option<approval::Only>,
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
@@ -493,6 +495,7 @@ pub async fn resume(
         run_id: run_id.clone(),
         user: caller.user.clone(),
         conversation_id,
+        only,
     };
     let (paused, messages) = approval::claim(app, of, &decisions).await?;
     // Answered here, so a spoken yes can no longer approve it.

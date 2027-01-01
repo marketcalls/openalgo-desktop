@@ -7,17 +7,25 @@
 //!   opened. One sent while that chat answers waits in the chat's own list
 //!   ([`crate::agent::follow_ups`]), like one sent from the page, and its
 //!   answer goes back to the app ([`waiting_started`]).
+//! - **A message after a report that asks** answers that question, in the chat
+//!   the report is in ([`super::questions`]).
 //! - **The words are the account's own**, stored as if typed on the page. What
 //!   they quote or forward never gets here (each app's own reading).
+//! - **A request for the trader's approval** is sent with its buttons, and a
+//!   press of one answers it, in `deciding`.
 //! - **Who reaches a bot is asked again before everything**: when a message is
 //!   taken, when one that waited starts, and before each message of an answer
 //!   goes out ([`Turn::goes_on`]). Unpaired, paused or signed out, nothing
 //!   more is sent.
 
+mod deciding;
 mod reading;
+
+pub(crate) use deciding::{press, Pressed};
 
 use super::messenger::{self, leaves, tell};
 use super::pairing;
+use super::questions::{self, Answered};
 use super::store::{self, Account, Pairing};
 use crate::agent::bots;
 use crate::agent::chat::{Caller, Refusal};
@@ -53,9 +61,6 @@ const FAILED: &str = "OpenAlgo could not answer this message. Try again in a mom
 /// Nothing here can be told from it but that OpenAlgo runs.
 const SIGNED_OUT: &str =
     "Nobody is signed in to OpenAlgo, so no bot answers. Sign in to OpenAlgo and send it again.";
-/// A request with its details in OpenAlgo only.
-const WAITS_IN_OPENALGO: &str =
-    "Your bot asks for your approval. The request waits for you in OpenAlgo.";
 const NOT_HERE_ANY_MORE: &str =
     "This came from a chat app that is paused or no longer paired. Send it again from here.";
 
@@ -155,17 +160,28 @@ async fn ask(
         Reached::Paused(pairing) => return Ok(Some(paused_here(app, &pairing).await)),
         Reached::Bots(pairing, session) => (pairing, session),
     };
+    let turn = Turn {
+        account: account.clone(),
+        pairing: pairing.id,
+        user: pairing.user.clone(),
+        session,
+    };
+    let answers = (pairing.tie(), pairing.bot, pairing.trading);
+    match questions::answer(app, &turn.caller(), answers, words).await? {
+        Answered::Nothing => {}
+        Answered::NotOpen => return Ok(Some(questions::NOT_OPEN.into())),
+        Answered::Given(given) => {
+            let Some(frames) = given.frames else {
+                return Ok(Some(QUEUED.into()));
+            };
+            turn.follow(app, frames);
+            return Ok(None);
+        }
+    }
     let (sender, title, now) = (account.clone(), title_of(words), app.now());
     let opened = app.blocking(move |c| chat_for(&*c.sqlite.conn()?, &sender, &title, now));
     let Some(conversation) = opened.await.map_err(failed)?.transpose()? else {
         return Ok(None);
-    };
-    let turn = Turn {
-        account: account.clone(),
-        pairing: pairing.id,
-        user: pairing.user,
-        session,
-        conversation,
     };
     let body = json!({
         "message": words,
@@ -184,7 +200,7 @@ async fn ask(
     }
 }
 
-fn failed(e: crate::error::AppError) -> Refusal {
+pub(super) fn failed(e: crate::error::AppError) -> Refusal {
     tracing::error!("A message from a chat app was not answered: {}", e);
     Refusal::new(500, FAILED, None)
 }
@@ -263,12 +279,7 @@ pub(crate) async fn may_start(
 }
 
 /// A message that waited has started: its answer goes to the app it came from.
-pub(crate) async fn waiting_started(
-    app: &Arc<AppState>,
-    caller: &Caller,
-    conversation: i64,
-    frames: Follower,
-) {
+pub(crate) async fn waiting_started(app: &Arc<AppState>, caller: &Caller, frames: Follower) {
     let Some(account) = &caller.app else {
         return;
     };
@@ -278,7 +289,6 @@ pub(crate) async fn waiting_started(
             pairing: pairing.id,
             user: caller.user.clone(),
             session: caller.session.clone(),
-            conversation,
         }
         .follow(app, frames),
         Ok(None) => {}
@@ -304,7 +314,6 @@ pub(super) struct Turn {
     pairing: i64,
     user: String,
     session: String,
-    conversation: i64,
 }
 
 impl Turn {
@@ -346,7 +355,7 @@ impl Turn {
     async fn say(&self, app: &Arc<AppState>, said: Said) {
         match said {
             Said::Words(text) => self.send(app, &text).await,
-            Said::Asks => self.send(app, WAITS_IN_OPENALGO).await,
+            Said::Asks { run_id, level } => self.offer(app, &run_id, level.as_deref()).await,
         };
     }
 

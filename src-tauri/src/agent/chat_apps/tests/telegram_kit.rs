@@ -57,11 +57,17 @@ impl Fake {
         of.map(|(_, body)| body.clone()).collect()
     }
 
+    /// What was asked with `method`, once that was `n` times.
+    pub async fn asked(&self, method: &str, n: usize) -> Vec<Value> {
+        let mut arrived = self.arrived.subscribe();
+        let asked = arrived.wait_for(|_| self.of(method).len() >= n);
+        within(&format!("{} {}", method, n), asked).await.unwrap();
+        self.of(method)
+    }
+
     /// The words of the first `n` messages sent, once they are.
     pub async fn told(&self, n: usize) -> Vec<String> {
-        let mut arrived = self.arrived.subscribe();
-        let sent = arrived.wait_for(|_| self.of("sendMessage").len() >= n);
-        within(&format!("message {}", n), sent).await.unwrap();
+        self.asked("sendMessage", n).await;
         self.texts()
     }
 
@@ -83,6 +89,14 @@ pub(crate) fn message(from: i64, chat: i64, text: &str) -> Value {
         "chat": {"id": chat, "type": kind},
         "from": {"id": from, "first_name": "Asha", "username": "trader"},
     }})
+}
+
+/// What the button `label` of a sent message carries; none when it has none.
+pub(crate) fn button(message: &Value, label: &str) -> Option<String> {
+    let rows = message["reply_markup"]["inline_keyboard"].as_array()?;
+    let mut buttons = rows.iter().flat_map(|row| row.as_array().unwrap());
+    let named = buttons.find(|b| b["text"] == label)?;
+    Some(named["callback_data"].as_str().unwrap().to_string())
 }
 
 /// A pressed button, as Telegram hands it to the bot.

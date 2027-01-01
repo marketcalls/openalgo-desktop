@@ -64,7 +64,7 @@ fn asked_with(t: &Telegram, request: usize) -> (String, Vec<String>) {
 }
 
 /// Make a bot of the trader's.
-fn a_bot(t: &Telegram, name: &str) -> i64 {
+pub(super) fn a_bot(t: &Telegram, name: &str) -> i64 {
     let conn = t.h.ctx().sqlite.conn().unwrap();
     conn.query_row(
         "INSERT INTO ag_bot (user_id, name, position, created_at, updated_at)

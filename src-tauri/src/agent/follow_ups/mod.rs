@@ -557,7 +557,7 @@ async fn start_waiting(app: &Arc<AppState>, conversation: i64) -> bool {
         };
         match started {
             Ok(Streaming { frames, .. }) => {
-                bridge::waiting_started(app, &next.caller, conversation, frames).await;
+                bridge::waiting_started(app, &next.caller, frames).await;
                 events::queue_changed(app, conversation);
                 return true;
             }

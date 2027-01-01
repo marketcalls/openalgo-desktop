@@ -11,6 +11,10 @@
 //! - `commands`: what an account tells OpenAlgo with a command, and the reply.
 //! - `bots`: which bot an app talks to.
 //! - `bridge`: a message on its way to a bot, and the answer on its way back.
+//! - `card`: a request for the trader's approval as an app shows it; `held`:
+//!   the ones that were sent, under the tokens of their buttons.
+//! - `questions`: the question of a report that was sent to an app, which the
+//!   next message from there answers.
 //! - `messenger`: how an app is written to; `telegram`: that one.
 //!
 //! Nothing is answered while nobody is signed in to OpenAlgo: a code is taken,
@@ -20,12 +24,15 @@
 
 pub(crate) mod bots;
 pub(crate) mod bridge;
+mod card;
 pub mod codes;
 pub(crate) mod commands;
+mod held;
 pub(crate) mod messenger;
 pub mod pairing;
+pub(crate) mod questions;
 pub mod store;
-mod telegram;
+pub(crate) mod telegram;
 
 use crate::agent::also_send::deliver::Lanes;
 use crate::agent::prompts::PromptSection;
@@ -40,6 +47,10 @@ pub struct ChatApps {
     /// How often the paired accounts are answered: apart from the strangers,
     /// who could spend a limit they shared.
     replies: ReplyLimiter,
+    /// The requests sent with buttons.
+    cards: held::Cards,
+    /// The questions of the reports that were sent.
+    questions: questions::Questions,
 }
 
 impl ChatApps {
@@ -61,6 +72,8 @@ impl ChatApps {
     /// start or an account reset.
     pub fn forget(&self) {
         self.codes.forget();
+        self.cards.forget();
+        self.questions.forget();
     }
 }
 

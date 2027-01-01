@@ -3,7 +3,8 @@
 //! without link previews, through the bot that already runs. What is sent
 //! stops when that is stopped.
 
-use super::messenger::Messenger;
+use super::bridge;
+use super::messenger::{leaves, Messenger};
 use super::store::Account;
 use crate::messaging::telegram::api::BotApi;
 use crate::messaging::telegram::TelegramService;
@@ -17,6 +18,10 @@ use std::time::Duration;
 pub(super) const MESSAGE_CHARS: usize = 4000;
 /// How long a message waits when Telegram asks for a pause.
 const LONGEST_PAUSE_SECS: u64 = 30;
+/// What the buttons of a request carry before its token (the web's
+/// `APPROVE_PREFIX` and `DENY_PREFIX`).
+const APPROVE: &str = "agent:ok:";
+const DENY: &str = "agent:no:";
 const WORKING_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) struct Telegram {
@@ -63,10 +68,71 @@ impl Telegram {
     }
 }
 
+/// A pressed Approve or Deny of a request.
+pub(crate) struct Press {
+    token: String,
+    approve: bool,
+    /// The message the button is under, and what it says.
+    message: i64,
+    shown: String,
+}
+
+impl Press {
+    /// What a button's `data` says; none for one of the bot's other buttons.
+    pub(crate) fn of(data: &str, message: &Value) -> Option<Press> {
+        let of = |answer| data.strip_prefix(answer);
+        let (token, approve) = match (of(APPROVE), of(DENY)) {
+            (Some(token), _) => (token, true),
+            (_, Some(token)) => (token, false),
+            _ => return None,
+        };
+        Some(Press {
+            token: token.into(),
+            approve,
+            message: message["message_id"].as_i64().unwrap_or_default(),
+            shown: message["text"].as_str().unwrap_or_default().into(),
+        })
+    }
+
+    /// Take it, and say what came of it: below the request once that is over,
+    /// whose buttons go, else in a message of its own.
+    pub(crate) async fn take(self, app: &Arc<AppState>, account: &Account) {
+        let Some(said) = bridge::press(app, account, &self.token, self.approve).await else {
+            return;
+        };
+        let Some(text) = leaves(app, &said.text).await else {
+            return;
+        };
+        let Some(way) = Telegram::to(app, account).await else {
+            return;
+        };
+        if said.waits || self.shown.is_empty() {
+            way.send(&text).await;
+            return;
+        }
+        let mut over = way.message(&format!("{}\n\n{}", self.shown, text));
+        over["message_id"] = json!(self.message);
+        if let Err(e) = way.api.call("editMessageText", over).await {
+            tracing::warn!("A request in Telegram was not marked as answered: {}", e);
+        }
+    }
+}
+
 #[async_trait]
 impl Messenger for Telegram {
     async fn send(&self, message: &str) -> bool {
         self.send_message(self.message(message)).await
+    }
+
+    async fn ask(&self, text: &str, token: &str, can_approve: bool) -> bool {
+        let button = |label: &str, answer: &str| json!({"text": label, "callback_data": format!("{}{}", answer, token)});
+        let mut row = vec![button("Deny", DENY)];
+        if can_approve {
+            row.insert(0, button("Approve", APPROVE));
+        }
+        let mut message = self.message(text);
+        message["reply_markup"] = json!({"inline_keyboard": [row]});
+        self.send_message(message).await
     }
 
     async fn working(&self) {

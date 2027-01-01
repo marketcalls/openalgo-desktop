@@ -24,7 +24,14 @@ fn tool() -> Value {
 }
 
 fn asks() -> Value {
-    json!({"type": "confirm", "run_id": "r", "session_id": "s"})
+    json!({"type": "confirm", "run_id": "r", "session_id": "s", "level": "Ask first"})
+}
+
+fn asked() -> Said {
+    Said::Asks {
+        run_id: "r".into(),
+        level: Some("Ask first".into()),
+    }
 }
 
 #[test]
@@ -52,10 +59,10 @@ fn a_heartbeat_and_what_cannot_be_read_say_nothing() {
 #[test]
 fn the_words_before_a_request_are_sent_first() {
     let (said, rest) = read(vec![token("I will buy one."), asks()]);
-    assert_eq!(said, [Said::Words("I will buy one.".into()), Said::Asks]);
+    assert_eq!(said, [Said::Words("I will buy one.".into()), asked()]);
     assert_eq!(rest, None);
     let (said, rest) = read(vec![asks()]);
-    assert_eq!((said, rest), (vec![Said::Asks], None));
+    assert_eq!((said, rest), (vec![asked()], None));
 }
 
 #[test]

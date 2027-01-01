@@ -16,6 +16,10 @@ pub(super) trait Messenger: Send + Sync {
     /// Send one of the messages [`laid_out`] made; whether the app took it.
     async fn send(&self, message: &str) -> bool;
 
+    /// Send a request with its buttons, which carry `token`: Deny, and Approve
+    /// when it may be approved here. Whether the app took it.
+    async fn ask(&self, text: &str, token: &str, can_approve: bool) -> bool;
+
     /// Show for the next few seconds that the bot is at work.
     async fn working(&self);
 }

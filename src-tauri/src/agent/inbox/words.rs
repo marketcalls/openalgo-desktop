@@ -43,7 +43,7 @@ pub fn subject_of(opening: &str) -> String {
 }
 
 /// What a call does: `order`, `connector` or `confirmation` (a save).
-fn call_kind(tool: &str) -> &'static str {
+pub(crate) fn call_kind(tool: &str) -> &'static str {
     if MUTATING_TOOLS.contains(&tool) {
         "order"
     } else if tool == CONNECTOR_TOOL {
@@ -71,7 +71,7 @@ fn or(value: String, missing: &str) -> String {
 }
 
 /// One sentence on what approving a call does.
-fn call_summary(tool: &str, args: &Map<String, Value>) -> String {
+pub(crate) fn call_summary(tool: &str, args: &Map<String, Value>) -> String {
     match call_kind(tool) {
         "order" => order_summary(tool, args),
         "connector" => format!(

@@ -14,7 +14,11 @@ const DRAWN: &str = "This answer also has a chart or view, which shows in OpenAl
 pub(super) enum Said {
     Words(String),
     /// The answer waits for the trader's approval.
-    Asks,
+    Asks {
+        run_id: String,
+        /// The chat's approval level in words.
+        level: Option<String>,
+    },
 }
 
 /// An answer, gathered as it comes.
@@ -82,9 +86,9 @@ impl Reading {
             Frame::Done { reason } => self.cancelled = reason == DoneReason::Cancelled,
             // What follows is a new answer, to a message sent from the page.
             Frame::Steered { .. } => return self.so_far(),
-            Frame::Confirm { .. } => {
+            Frame::Confirm { run_id, level, .. } => {
                 let mut said = self.so_far();
-                said.push(Said::Asks);
+                said.push(Said::Asks { run_id, level });
                 self.told = true;
                 return said;
             }

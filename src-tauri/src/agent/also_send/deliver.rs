@@ -11,6 +11,7 @@
 
 use super::layout::{laid_out, Answer};
 use super::SendTo;
+use crate::agent::chat_apps::questions::{self, Question};
 use crate::agent::leaving::masked;
 use crate::messaging::channels::lane::Lane;
 use crate::messaging::channels::webhook::post_to_saved;
@@ -39,6 +40,12 @@ const BROKE: &str = "It could not be sent; OpenAlgo's log says why.";
 #[async_trait]
 pub trait Keeper: Send + Sync {
     async fn sent(&self, app: &Arc<AppState>, row: i64, channel: ChannelName, outcome: &str);
+
+    /// Whether the question of `row` is still on its way to its chat, and so to
+    /// the Inbox.
+    async fn question_comes(&self, _app: &Arc<AppState>, _row: i64) -> bool {
+        false
+    }
 }
 
 /// An answer on its way out.
@@ -50,6 +57,10 @@ pub struct Outgoing {
     pub keeper: &'static dyn Keeper,
     /// The keeper's row.
     pub row: i64,
+    /// What it asks the trader, by the name its item has in the Inbox
+    /// (`request_id`). Their next message in a chat app it went to answers it
+    /// ([`questions`]).
+    pub question: Option<String>,
 }
 
 /// Each channel's queue, made on first use.
@@ -74,18 +85,27 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
         to,
         keeper,
         row,
+        question,
     } = out;
     if to.is_empty() {
         return;
     }
     let session = app_session(app);
+    let question = question.map(|name| Question { name, keeper, row });
     // Masked now, while the account it may name is the one connected.
     let laid = app.blocking(move |ctx| {
         let answer = Answer::new(&heading, &text).masked(|text| masked(ctx, text));
-        let texts = to.channels().iter();
-        Ok(texts
-            .map(|channel| (*channel, laid_out(*channel, &answer)))
-            .collect::<Vec<_>>())
+        let answered_there = answer.clone().ending(questions::ANSWER_HERE);
+        let mut texts = Vec::new();
+        for channel in to.channels() {
+            let asked = match &question {
+                Some(question) => questions::asked(ctx, *channel, question)?,
+                None => None,
+            };
+            let answer = asked.as_ref().map_or(&answer, |_| &answered_there);
+            texts.push((*channel, laid_out(*channel, answer), asked));
+        }
+        Ok(texts)
     });
     let laid = match laid.await {
         Ok(laid) => laid,
@@ -94,7 +114,7 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
             return;
         }
     };
-    for (channel, text) in laid {
+    for (channel, text, asked) in laid {
         let session = session.clone();
         let job = move |app: Arc<AppState>| {
             async move {
@@ -103,6 +123,9 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
                 } else {
                     SIGNED_OUT.into()
                 };
+                if let Some(asked) = asked.filter(|_| outcome == DELIVERED) {
+                    questions::hold(&app, asked);
+                }
                 ended(&app, keeper, row, channel, &outcome).await;
             }
             .boxed()

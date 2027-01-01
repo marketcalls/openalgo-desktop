@@ -23,6 +23,7 @@ use super::texts::{
     format_pnl_funds, format_positions_full, format_quote, format_short, format_tradebook_full,
     HELP_TEXT, RULE,
 };
+use crate::agent::chat_apps::telegram::Press;
 use crate::messaging::openalgo::{is_success, OpenAlgoClient};
 use crate::messaging::ReplyClass;
 use crate::state::AppState;
@@ -826,6 +827,10 @@ impl Bot {
             .to_string();
         if let Some(command) = agent_chat::pressed(&data) {
             self.on_agent_button(ctx, command, mid, chat, &from).await;
+            return;
+        }
+        if let Some(press) = Press::of(&data, &q["message"]) {
+            Self::on_agent_answer(ctx, press, chat, &from).await;
             return;
         }
         let linked = Self::user(ctx, from.id).is_some();

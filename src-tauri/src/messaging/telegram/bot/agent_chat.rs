@@ -12,6 +12,7 @@ use crate::agent::chat_apps::commands::{self, Command, Said, MOST_BUTTONS};
 use crate::agent::chat_apps::messenger::leaves;
 use crate::agent::chat_apps::pairing;
 use crate::agent::chat_apps::store::Account;
+use crate::agent::chat_apps::telegram::Press;
 use crate::messaging::channels::ChannelName;
 use crate::messaging::ReplyClass;
 use crate::state::AppState;
@@ -178,6 +179,17 @@ impl Bot {
         if let Some(text) = said_here(ctx, &said).await {
             self.edit(chat, message, &text, false, None).await;
         }
+    }
+
+    /// An Approve or Deny was pressed. It is taken in a task of its own, as
+    /// the bot's other messages do not wait for what it sets going.
+    pub(super) async fn on_agent_answer(ctx: &Arc<AppState>, press: Press, chat: i64, from: &From) {
+        let account = account_of(chat, from);
+        if chat != from.id || !Self::may_answer(ctx, &account, false).await {
+            return;
+        }
+        let app = ctx.clone();
+        ctx.spawn(async move { press.take(&app, &account).await });
     }
 }
 

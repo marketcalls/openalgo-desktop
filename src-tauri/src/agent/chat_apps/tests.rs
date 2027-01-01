@@ -2,5 +2,7 @@
 //! account and what ends it. Nothing here reaches a real one.
 
 mod bridge;
+mod deciding;
 mod pairing;
+mod questions;
 pub(crate) mod telegram_kit;

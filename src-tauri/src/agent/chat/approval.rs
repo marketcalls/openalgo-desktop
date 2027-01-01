@@ -6,6 +6,7 @@
 
 use super::build::internal;
 use super::{paused_state, Caller, Refusal};
+use crate::agent::chat_apps::store::{self as chat_apps, Account, Tie};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::conversations::store::{self, Claim};
@@ -15,6 +16,7 @@ use crate::agent::unattended::ties;
 use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
 use genai::chat::ChatMessage;
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -132,6 +134,11 @@ fn take(ctx: &AppState, key: &ApprovalOf, decisions: &Decisions) -> crate::error
             }));
         }
     };
+    if let Some(only) = &key.only {
+        if let Some(why) = only.refused(&tx, &key.run_id)? {
+            return Ok(Found::Refused(why));
+        }
+    }
     let Some(state) = paused_state(&row.pending) else {
         return Ok(Found::Refused(nothing_waiting()));
     };
@@ -184,6 +191,40 @@ pub struct ApprovalOf {
     pub run_id: String,
     pub user: String,
     pub conversation_id: i64,
+    /// Where it was not given in its chat.
+    pub only: Option<Only>,
+}
+
+/// What an approval that was not given in its chat is for. A run that goes on
+/// and asks again keeps its id, so the run alone does not say which request
+/// was read.
+#[derive(Clone)]
+pub struct Only {
+    /// The item of the Inbox that was answered.
+    pub item: i64,
+    /// The account that pressed it in a chat app, and its pairing when the
+    /// request was sent there.
+    pub pressed: Option<(Account, Tie)>,
+}
+
+/// What a press is told whose pairing has changed since the request was sent.
+pub const SENT_BEFORE: &str = "This request was sent before the chat app was changed in OpenAlgo, so it is not answered here. Answer it in OpenAlgo.";
+
+impl Only {
+    /// Why it cannot be given, in the transaction that claims its run.
+    ///
+    /// SECURITY: read with the claim, so a press either comes before the
+    /// trader unpairs the app, pauses it or turns its trading off, or does
+    /// nothing.
+    fn refused(&self, tx: &Connection, run_id: &str) -> crate::error::Result<Option<Refusal>> {
+        if let Some((account, tie)) = &self.pressed {
+            let pairing = chat_apps::of_account(tx, account)?;
+            if pairing.map(|p| p.tie()) != Some(*tie) {
+                return Ok(Some(expired(SENT_BEFORE)));
+            }
+        }
+        Ok(inbox::store::ended(tx, self.item, run_id)?.map(answered_before))
+    }
 }
 
 /// Claim the paused run for this resume (one approval resumes it once)

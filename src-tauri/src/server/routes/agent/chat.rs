@@ -55,7 +55,7 @@ pub async fn confirm(
     Caller(c): StreamCaller,
     AgentBody(body): AgentBody,
 ) -> Response {
-    streamed(service::resume(&ctx, &c, body).await)
+    streamed(service::resume(&ctx, &c, body, None).await)
 }
 
 /// `POST /agent/api/conversations/{id}/live`: the answer being written
