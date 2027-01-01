@@ -390,7 +390,7 @@ async fn a_line_is_masked_and_cut() {
         "{}",
         line
     );
-    assert!(line.contains(&format!("note={}...", &note[..ARG_CHARS])));
+    assert!(line.contains(&format!("note={}...", "x".repeat(ARG_CHARS))));
 }
 
 #[tokio::test]
