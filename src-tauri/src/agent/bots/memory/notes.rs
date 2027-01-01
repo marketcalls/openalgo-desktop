@@ -1,24 +1,25 @@
 //! What one request makes of a memory. Nothing here reads a database or a
 //! clock: the memory, the day and the chat are arguments.
 
+use super::imported::FROM_FILE;
 use super::text::{clean, filled_lines, first_chars, lines, one_spaced, quoted, Phrase};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
 use crate::agent::bots::lasting;
 use chrono::NaiveDate;
 use serde::Serialize;
 
-const MAX_ENTRY_CHARS: usize = 1_000;
-const MAX_ARCHIVE_BYTES: usize = 200_000;
+pub const MAX_ENTRY_CHARS: usize = 1_000;
+pub const MAX_ARCHIVE_BYTES: usize = 200_000;
 /// Phrases one bot can be told to forget, and how long one may be.
 const MAX_FORGOTTEN: usize = 100;
 const MAX_FORGOTTEN_CHARS: usize = 100;
 /// Characters of a chat's title an entry names it by.
 const TITLE_CHARS: usize = 80;
 
-const SEP: &str = " \u{b7} ";
-const FROM_CHAT: &str = "from chat \"";
+pub(super) const SEP: &str = " \u{b7} ";
+pub(super) const FROM_CHAT: &str = "from chat \"";
 /// The source of an entry a noticing pass kept.
-const NOTICED: &str = "noticed";
+pub(super) const NOTICED: &str = "noticed";
 /// A chat without a name, or whose name is not told.
 const UNTITLED: &str = "Untitled";
 
@@ -143,13 +144,13 @@ fn is_day(text: &str) -> bool {
 
 /// The day at the start of `text`, when a separator follows it, and where
 /// the rest begins.
-fn leading_day(text: &str) -> Option<(&str, usize)> {
+pub(super) fn leading_day(text: &str) -> Option<(&str, usize)> {
     let day = text.get(..10).filter(|d| is_day(d))?;
     text[10..].starts_with(SEP).then_some((day, 10 + SEP.len()))
 }
 
 /// Whether the line is a dated entry rather than one written by hand.
-fn is_entry(line: &str) -> bool {
+pub(super) fn is_entry(line: &str) -> bool {
     line.strip_prefix("- ")
         .map(|rest| rest.strip_prefix("~~").unwrap_or(rest))
         .is_some_and(|rest| leading_day(rest).is_some())
@@ -206,7 +207,7 @@ fn fact(line: &str) -> String {
     }
     if fields
         .first()
-        .is_some_and(|f| f.starts_with(FROM_CHAT) || *f == NOTICED)
+        .is_some_and(|f| f.starts_with(FROM_CHAT) || f.starts_with(FROM_FILE) || *f == NOTICED)
     {
         fields.remove(0);
     }
@@ -230,11 +231,15 @@ pub fn fact_of(line: &str) -> String {
     }
 }
 
-/// Whether two facts say the same, apart from spacing and a closing full
+/// A fact as it is compared: without spacing that differs and a closing full
 /// stop.
+pub fn fact_key(fact: &str) -> String {
+    one_spaced(fact).trim_end_matches('.').to_string()
+}
+
+/// Whether two facts say the same.
 pub fn same_fact(left: &str, right: &str) -> bool {
-    let plain = |text: &str| one_spaced(text).trim_end_matches('.').to_string();
-    plain(left) == plain(right)
+    fact_key(left) == fact_key(right)
 }
 
 /// A chat's name as an entry or a passage gives it: one line that neither
@@ -291,12 +296,12 @@ fn entry_line(
     parts.join(SEP)
 }
 
-fn fits(lines: &[String]) -> bool {
+pub fn fits(lines: &[String]) -> bool {
     lines.len() <= MAX_LINES && joined_bytes(lines) <= MAX_BYTES
 }
 
 /// The size of the lines with a line break between each two.
-fn joined_bytes(lines: &[String]) -> usize {
+pub fn joined_bytes(lines: &[String]) -> usize {
     lines.iter().map(String::len).sum::<usize>() + lines.len().saturating_sub(1)
 }
 

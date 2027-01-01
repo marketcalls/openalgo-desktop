@@ -16,8 +16,8 @@
 //! trader's approval of each one. Nor does it answer for a card a call asks
 //! for itself ([`super::lasting`]).
 //!
-//! SECURITY: nor does it answer for a save that a page, a file, a connector or
-//! an uploaded skill may have asked for. Where a note waits for the trader
+//! SECURITY: nor does it answer for a save that a page, a file, a connector, an
+//! uploaded skill or an imported bot's own notes may have asked for. Where a note waits for the trader
 //! ([`Asker::why`], the one test of both), the card of a save comes up at
 //! every level. The web lets that save through.
 //!
@@ -88,7 +88,7 @@ impl Level {
     fn hint(self) -> &'static str {
         match self {
             Level::Ask => "Asks you before it saves an OpenScript or a flow. Reading runs without asking.",
-            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. It also asks before it saves or remembers anything once the chat has read something from outside OpenAlgo, such as a web page or a file, and always while the bot uses a skill you uploaded.",
+            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. It also asks before it saves or remembers anything once the chat has read something from outside OpenAlgo, such as a web page or a file, and always while the bot uses a skill you uploaded or holds something from a file you imported.",
         }
     }
 }

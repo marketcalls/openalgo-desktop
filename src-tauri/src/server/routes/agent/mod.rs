@@ -7,7 +7,7 @@
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
 //! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
 //! the external data routes ([`external`]), what the answers used
-//! ([`usage`]), and two desktop additions: the audit trail's read route
+//! ([`usage`]), the Agent as a file ([`transfer`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
 //! for the approval card), and the reads a card in an answer makes
 //! ([`views`]).
@@ -34,6 +34,7 @@ pub mod levels;
 pub mod long_chats;
 pub mod orders;
 pub mod skills;
+pub mod transfer;
 pub mod usage;
 pub mod views;
 pub mod voice;
@@ -70,6 +71,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(bot_journal::table());
     routes.extend(levels::table());
     routes.extend(skills::table());
+    routes.extend(transfer::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());
@@ -168,11 +170,12 @@ pub const STREAM: u8 = 1;
 pub const TEST: u8 = 2;
 /// The reads a card makes.
 pub const VIEWS: u8 = 3;
+/// Reading a file for an import, and importing it.
+pub const TRANSFER: u8 = 4;
 
 /// The signed-in caller of a route, counted against one of the Agent's
-/// rate limits first (`LIMIT`: [`API`], [`STREAM`], [`TEST`] or [`VIEWS`]).
-/// Match it as
-/// `Caller(c): ApiCaller`.
+/// rate limits first (`LIMIT`: [`API`], [`STREAM`], [`TEST`], [`VIEWS`] or
+/// [`TRANSFER`]). Match it as `Caller(c): ApiCaller`.
 pub struct Caller<const LIMIT: u8>(pub crate::agent::chat::Caller);
 
 /// An ordinary route's caller (240 a minute, shared by all of them).
@@ -183,6 +186,8 @@ pub type StreamCaller = Caller<STREAM>;
 pub type TestCaller = Caller<TEST>;
 /// The caller of a card's read (300 a minute).
 pub type ViewCaller = Caller<VIEWS>;
+/// The caller of an import or its review (20 a minute).
+pub type TransferCaller = Caller<TRANSFER>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -198,6 +203,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
             STREAM => Bucket::AgentStream,
             TEST => Bucket::AgentTest,
             VIEWS => Bucket::AgentViews,
+            TRANSFER => Bucket::AgentTransfer,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();

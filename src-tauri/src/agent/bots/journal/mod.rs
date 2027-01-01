@@ -6,21 +6,23 @@
 //! its model calls spent. It is read from the audit trail, the chats and the
 //! usage ledger and never written: deleting a chat takes its answers out and
 //! leaves its calls and its spend, as it leaves them in the trail and in the
-//! month's usage.
+//! month's usage. The calls a file brought stand among them, each marked as
+//! imported ([`crate::agent::transfer`]).
 
-mod store;
+pub(in crate::agent) mod store;
 #[cfg(test)]
 mod tests;
 
 use super::memory::service::today;
 use super::memory::text::{clean, first_chars};
-use super::notice::store::{OUTSIDE_TEXT, UPLOADED_SKILL};
+use super::notice::store::{FROM_FILE, OUTSIDE_TEXT, UPLOADED_SKILL};
 use super::service::{of_bot, Kept};
 use super::store::{self as bots, Owner};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::reply::Refusal;
 use crate::agent::safety::approval::{BY_LEVEL, UNNAMED_TOOL};
 use crate::agent::safety::audit::Phase;
+use crate::agent::transfer::store::{imported_calls, Imported};
 use crate::clock::ist_offset;
 use crate::error::Result;
 use crate::state::AppState;
@@ -97,16 +99,20 @@ fn read(
         .filter_map(|bot| bot.id)
         .collect();
     // One more than is shown, to say when there is more.
-    let mut calls = store::calls(&*app.logs.conn()?, owner, &bots, &span, most + 1)?;
+    let calls = store::calls(&*app.logs.conn()?, owner, &bots, &span, most + 1)?;
+    let brought = imported_calls(conn, owner, &span.from, &span.until, most + 1)?;
     let mut replies = store::replies(conn, owner, &span, most + 1)?;
-    let more_calls = calls.len() > most;
     let more_replies = replies.len() > most;
-    calls.truncate(most);
     replies.truncate(most);
     let chats: HashSet<i64> = calls.iter().filter_map(|call| call.chat).collect();
     let chats: Vec<i64> = chats.into_iter().collect();
     let titles = store::titles(conn, &owner.user, &chats)?;
-    let calls: Vec<Value> = calls.iter().map(|call| call_json(call, &titles)).collect();
+    let own = calls.iter().map(|c| (c.at.as_str(), call_json(c, &titles)));
+    let theirs = brought.iter().map(|c| (c.at.as_str(), imported_json(c)));
+    let mut all: Vec<(&str, Value)> = own.chain(theirs).collect();
+    all.sort_by_key(|(at, _)| *at);
+    let more_calls = all.len() > most;
+    let calls: Vec<Value> = all.into_iter().take(most).map(|(_, call)| call).collect();
     Ok(json!({
         "day": day.to_string(),
         "previous": day.pred_opt().map(|d| d.to_string()),
@@ -121,14 +127,10 @@ fn read(
 
 fn call_json(call: &Call, titles: &HashMap<i64, Option<String>>) -> Value {
     let title = call.chat.and_then(|chat| titles.get(&chat));
-    let tool = match call.tool.as_str() {
-        UNNAMED_TOOL => "approval",
-        named => named,
-    };
     json!({
         "id": call.id,
         "at": iso(&call.at),
-        "tool": tool,
+        "tool": tool_name(call),
         "line": args_line(call),
         "outcome": outcome(call),
         "paper": call.paper,
@@ -136,12 +138,38 @@ fn call_json(call: &Call, titles: &HashMap<i64, Option<String>>) -> Value {
         "conversation_id": call.chat.filter(|_| title.is_some()),
         "chat": title,
         "chat_deleted": call.chat.is_some() && title.is_none(),
+        "imported": false,
+    })
+}
+
+/// The tool as the page names it.
+pub(in crate::agent) fn tool_name(call: &Call) -> &str {
+    match call.tool.as_str() {
+        UNNAMED_TOOL => "approval",
+        named => named,
+    }
+}
+
+/// A call from a file: its chat is a name there and no chat here.
+fn imported_json(row: &Imported) -> Value {
+    json!({
+        "id": row.id,
+        "at": iso(&row.at),
+        "tool": row.call.tool,
+        "line": row.call.line,
+        "outcome": row.call.outcome,
+        "paper": row.call.sandbox,
+        "order_ids": row.call.order_ids,
+        "conversation_id": null,
+        "chat": row.call.chat,
+        "chat_deleted": false,
+        "imported": true,
     })
 }
 
 /// What happened, as the page words it. An order whose answer was lost is
 /// neither done nor failed: it may be at the broker.
-fn outcome(call: &Call) -> &'static str {
+pub(in crate::agent) fn outcome(call: &Call) -> &'static str {
     if call.phase == Phase::Decision.as_str() {
         return match (call.verdict.as_deref(), call.ok) {
             (Some("decision:abandoned"), _) => "unanswered",
@@ -155,6 +183,7 @@ fn outcome(call: &Call) -> &'static str {
         (Some("unknown"), _) => "unknown",
         (Some(OUTSIDE_TEXT), _) => "kept_nothing",
         (Some(UPLOADED_SKILL), _) => "kept_nothing_skill",
+        (Some(FROM_FILE), _) => "kept_nothing_file",
         (_, true) => "done",
         (_, false) => "failed",
     }
@@ -162,7 +191,7 @@ fn outcome(call: &Call) -> &'static str {
 
 /// What a call was made with, an order's fields first, the empty ones left
 /// out.
-fn args_line(call: &Call) -> String {
+pub(in crate::agent) fn args_line(call: &Call) -> String {
     // A decision keeps what was decided on beside the call's id.
     let args = match call.args.get("arguments") {
         Some(args) if call.phase == Phase::Decision.as_str() => args,
@@ -192,7 +221,7 @@ fn cut(text: &str, most: usize) -> String {
     format!("{}{}", kept, more)
 }
 
-fn order_ids(ids: &Value) -> Vec<String> {
+pub(in crate::agent) fn order_ids(ids: &Value) -> Vec<String> {
     let text = |id: &Value| id.as_str().map_or_else(|| id.to_string(), str::to_string);
     ids.as_array().into_iter().flatten().map(text).collect()
 }

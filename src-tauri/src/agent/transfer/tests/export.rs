@@ -1,0 +1,424 @@
+//! The file an export writes, beside the one the web's exporter wrote from
+//! the same agent.
+
+use super::*;
+use crate::agent::bots::learned_skills::{store as skills, Rules};
+use crate::agent::bots::memory::store::{self as notes, Actor, Change};
+use crate::agent::conversations::store as chats;
+use crate::agent::mcp::store::{self as connectors, AuthMethod, Draft, Tested};
+use crate::agent::models::secrets;
+use crate::agent::safety::audit::{self, Entry, Phase};
+use crate::agent::settings::store::write_all;
+use crate::agent::skills::{store as packs, uploads};
+use chrono::{DateTime, TimeZone, Utc};
+use std::collections::BTreeMap;
+
+/// The saved key the made-up trader typed into a chat.
+const SAVED_KEY: &str = "planted-vault-value-3344";
+const SKILL: &str = "---\nname: swing-scan\ndescription: Use when scanning for swings\n---\n\nHigher lows. See levels.md.\n";
+const LEVELS: &str = "# Levels\n\nMark yesterday's high and low.\n";
+const LOOKS_LIKE_A_KEY: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// 1 July 2026, 04:30 UTC and `seconds`.
+fn at(seconds: u32, micros: u32) -> DateTime<Utc> {
+    let day = Utc.with_ymd_and_hms(2026, 7, 1, 4, 30, 0).unwrap();
+    day + chrono::Duration::seconds(seconds.into()) + chrono::Duration::microseconds(micros.into())
+}
+
+fn by(actor: Actor, summary: &str) -> Change {
+    Change {
+        actor,
+        summary: summary.into(),
+        conversation_id: None,
+    }
+}
+
+fn remembers(h: &Harness, bot: Option<i64>, state: State) {
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let change = by(Actor::Person, "Edited by you");
+    notes::write(&conn, &of(bot), &state, &change, at(17, 0)).unwrap();
+}
+
+fn learns(h: &Harness, bot: Option<i64>, name: &str, body: &str, earlier: i64) {
+    let rules = Rules {
+        description: "Use when planning a trade".into(),
+        body: body.into(),
+    };
+    let change = match earlier {
+        0 => by(Actor::Person, "Written by you"),
+        _ => by(Actor::Bot, "Added the stop"),
+    };
+    let conn = h.ctx().sqlite.conn().unwrap();
+    skills::write(
+        &conn,
+        &of(bot),
+        name,
+        Some(&rules),
+        earlier,
+        &change,
+        at(17, 0),
+    )
+    .unwrap();
+}
+
+fn chat(h: &Harness, bot: Option<i64>, title: &str, said: [(&str, &str, Option<Value>); 2]) -> i64 {
+    let new = chats::NewConversation {
+        user: USER.into(),
+        title: Some(title.into()),
+        surface: "chat".into(),
+        bot_id: bot,
+    };
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let id = chats::insert_conversation(&conn, &new, at(15, 250_000))
+        .unwrap()
+        .id;
+    for (role, text, tools) in said {
+        let now = at(16, 0);
+        chats::add_message(&conn, id, role, text, tools.as_ref(), None, now).unwrap();
+    }
+    id
+}
+
+fn connector(h: &Harness, key: &str, title: &str, url: &str, signs_in: bool) {
+    let header = (
+        "Authorization".to_string(),
+        "Bearer planted-header-77aa".into(),
+    );
+    let draft = Draft {
+        key: key.into(),
+        title: title.into(),
+        url: url.into(),
+        description: "Prices and news".into(),
+        use_for: "Use for news of a company".into(),
+        headers: signs_in.then_some(header).into_iter().collect(),
+        auth_method: if signs_in {
+            AuthMethod::Header
+        } else {
+            AuthMethod::None
+        },
+    };
+    connectors::create(h.ctx(), &draft, &Tested::default()).unwrap();
+    if !signs_in {
+        connectors::set_enabled(h.ctx(), key, false).unwrap();
+    }
+}
+
+/// A call of the bot's answers, a minute after the one before.
+fn called(h: &Harness, minute: u32, chat: i64, entry: Entry) {
+    let back = h.ctx().now();
+    h.t.clock
+        .set(at(0, 0) + chrono::Duration::minutes(minute.into()));
+    let entry = Entry {
+        conversation_id: Some(chat),
+        sandbox_only: Some(true),
+        ..entry
+    };
+    audit::write(h.ctx(), entry).unwrap();
+    h.t.clock.set(back);
+}
+
+/// The agent the web's file was made from, in this app's store. What only
+/// the web has (a routine and a price watch) is left out.
+fn seeded(h: &Harness) -> i64 {
+    let app = h.ctx();
+    let conn = app.sqlite.conn().unwrap();
+    secrets::set(&conn, &app.security, "provider:openai", SAVED_KEY).unwrap();
+    connector(
+        h,
+        "alpha",
+        "Alpha data",
+        "https://mcp.example.com/sse?api_key=planted-url-key-5566&region=in",
+        true,
+    );
+    connector(
+        h,
+        "beta_news",
+        "Beta news",
+        "https://news.example.com/mcp",
+        false,
+    );
+    let pack = BTreeMap::from([
+        ("SKILL.md".to_string(), SKILL.as_bytes().to_vec()),
+        ("levels.md".to_string(), LEVELS.as_bytes().to_vec()),
+    ]);
+    let pack = uploads::checked_files(pack, str::to_string).unwrap();
+    assert!(packs::add(&conn, &pack, app.now()).unwrap());
+    let look = Bot {
+        description: Some("Weekly options".into()),
+        color: Some("teal".into()),
+        face_color: Some("black".into()),
+        shape: Some("hexagon".into()),
+        automations_on: true,
+        ..Bot::default()
+    };
+    let desk = Bot {
+        name: "Options desk".into(),
+        instructions: Some(format!(
+            "Keep answers short.\nMy key is {}.",
+            LOOKS_LIKE_A_KEY
+        )),
+        toolkits: Some(vec!["market".into()]),
+        connectors: Some(vec!["alpha".into()]),
+        skills: Some(vec!["swing-scan".into()]),
+        may_trade: true,
+        sandbox: true,
+        ..look.clone()
+    };
+    let plain = Bot {
+        name: "Research".into(),
+        description: Some("Reads, never trades “anything”".into()),
+        ..look
+    };
+    let desk = bots::insert(&conn, USER, desk, app.now()).unwrap().id;
+    bots::insert(&conn, USER, plain, app.now()).unwrap();
+    write_all(&conn, &[("max_order_value", "50000.00".into())]).unwrap();
+    drop(conn);
+    remembers(
+        h,
+        desk,
+        State {
+            notes: [
+                "- 2026-06-01 · from chat \"Morning\" · prefers weekly expiries",
+                "- 2026-06-02 · keeps the stop at 1% of capital · until 2099-01-01",
+                "Always answer in English",
+                "- 2020-11-01 · trades BANKNIFTY on Thursdays · until 2020-11-02",
+                "- ~~2020-11-03 · risks 2% a trade~~ · superseded 2020-11-04",
+                "- 2026-06-03 · my account number ends 4411",
+            ]
+            .join("\n"),
+            archive: "- 2020-10-01 · liked FINNIFTY once · moved 2020-11-01".into(),
+            forgotten: "account number".into(),
+            revision: 0,
+        },
+    );
+    remembers(
+        h,
+        None,
+        State {
+            notes: "- 2026-06-04 · trades NIFTY only".into(),
+            ..State::default()
+        },
+    );
+    learns(h, desk, "trade-plan", "- Size first", 0);
+    learns(h, desk, "trade-plan", "- Size first\n- Then the stop", 1);
+    learns(h, None, "morning-scan", "- Scan the gainers", 0);
+    let step = json!([{
+        "id": "c1", "name": "get_quote",
+        "args": {"api_key": "planted-tool-arg-1212", "symbol": "NIFTY"},
+        "ok": true, "result": {"ltp": 24500.05},
+    }]);
+    let typed = format!("My saved key is {}. Weekly or monthly?", SAVED_KEY);
+    let morning = chat(
+        h,
+        desk,
+        "Morning",
+        [
+            ("user", &typed, None),
+            ("assistant", "Noted, weekly expiries.", Some(step)),
+        ],
+    );
+    chat(
+        h,
+        None,
+        "First look",
+        [
+            ("user", "What moved today?", None),
+            ("assistant", "Banks led — see the gainers.", None),
+        ],
+    );
+    called(
+        h,
+        1,
+        morning,
+        Entry {
+            args: Some(json!({
+                "action": "BUY", "quantity": 75, "symbol": "NIFTY28JUL26FUT", "exchange": "NFO",
+                "product": "NRML", "pricetype": "MARKET",
+            })),
+            ok: Some(true),
+            order_ids: Some(vec!["2607010001".into()]),
+            ..Entry::new(Phase::Result, "place_order")
+        },
+    );
+    called(
+        h,
+        2,
+        morning,
+        Entry {
+            args: Some(json!({"order_id": "2607010001"})),
+            ok: Some(false),
+            ..Entry::new(Phase::Result, "cancel_order")
+        },
+    );
+    desk.unwrap()
+}
+
+/// A skill's history with the rules before and after each change read from
+/// their JSON text: the web sorts its fields, the desktop does not.
+fn told(mut skills: Value) -> Value {
+    for skill in skills.as_array_mut().unwrap() {
+        for change in skill["history"].as_array_mut().unwrap() {
+            for version in ["before", "after"] {
+                let read = change[version]
+                    .as_str()
+                    .map(|t| serde_json::from_str(t).unwrap());
+                change[version] = read.unwrap_or(Value::Null);
+            }
+        }
+    }
+    skills
+}
+
+#[tokio::test]
+async fn a_file_is_written_as_the_web_writes_it() {
+    let h = desk().await;
+    seeded(&h);
+    let (headers, ours) = exported(&h, "?chats=1").await;
+    assert_eq!(headers["content-type"], "application/zip");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"openalgo-agent-2026-10-09.zip\""
+    );
+    let (ours, webs) = (unzipped(&ours), unzipped(WEB_EXPORT));
+    let names = |parts: &[(String, String)]| -> Vec<String> {
+        parts.iter().map(|(path, _)| path.clone()).collect()
+    };
+    assert_eq!(names(&ours), names(&webs));
+    for ((path, ours), (_, webs)) in ours.iter().zip(&webs) {
+        let values = || -> (Value, Value) {
+            (
+                serde_json::from_str(ours).unwrap(),
+                serde_json::from_str(webs).unwrap(),
+            )
+        };
+        match path.as_str() {
+            "manifest.json" => {
+                let (ours, mut webs) = values();
+                // No automations here yet, and another moment and maker.
+                webs["counts"]["routines"] = json!(0);
+                webs["counts"]["watches"] = json!(0);
+                webs["openalgo_version"] = json!(env!("CARGO_PKG_VERSION"));
+                webs["exported_at"] = json!("2026-10-09T04:30:00+00:00");
+                assert_eq!(ours, webs);
+            }
+            "bots/bot-1/routines.json" | "bots/bot-1/watches.json" => assert_eq!(ours, "[]"),
+            "settings.json" => {
+                let (ours, mut webs) = values();
+                // Of the engines and of the web's chat, which are not here.
+                let listed = webs["settings"].as_object_mut().unwrap();
+                listed.retain(|key, _| {
+                    !["engine_retest", "color_user_bubbles"].contains(&key.as_str())
+                });
+                assert_eq!(ours, webs);
+            }
+            "connectors.json" => {
+                let (mut ours, mut webs) = values();
+                let listed = ours["connectors"].as_array_mut().unwrap();
+                listed.retain(|connector| connector["source"] == "custom");
+                // A level per tool is the web's alone.
+                for connector in webs["connectors"].as_array_mut().unwrap() {
+                    connector["default_permission"] = Value::Null;
+                }
+                assert_eq!(ours, webs);
+            }
+            path if path.ends_with("/skills.json") => {
+                let (ours, webs) = values();
+                assert_eq!(told(ours), told(webs));
+            }
+            path => assert_eq!(ours, webs, "{}", path),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_export_says_what_it_would_hold() {
+    let h = desk().await;
+    let desk = seeded(&h);
+    let (status, all) = h.json("GET", &format!("{}/summary", API), None).await;
+    assert_eq!(status, StatusCode::OK, "{}", all);
+    let all = &all["data"];
+    assert_eq!((&all["bots"], &all["uploaded"]), (&json!(3), &json!(1)));
+    assert_eq!(all["connectors"], 2);
+    assert_eq!(all["chats"]["chats"], 2);
+    assert_eq!(all["chats"]["messages"], 4);
+    assert_eq!(all.get("bot_chats"), None);
+    let one = format!("{}/summary?bot={}", API, desk);
+    let (_, one) = h.json("GET", &one, None).await;
+    assert_eq!(one["data"]["bot_chats"]["chats"], 1);
+    for unknown in ["999", "teleport", "-1"] {
+        for route in ["summary", "export"] {
+            let path = format!("{}/{}?bot={}", API, route, unknown);
+            let (status, body) = h.json("GET", &path, None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body["message"], "Bot not found");
+        }
+    }
+}
+
+/// One bot's file holds that bot with what it uses, and nothing that is the
+/// whole Agent's.
+#[tokio::test]
+async fn one_bot_goes_alone_with_what_it_uses() {
+    let h = desk().await;
+    let desk = seeded(&h);
+    let (headers, file) = exported(&h, &format!("?bot={}&memory=0", desk)).await;
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"openalgo-bot-options-desk-2026-10-09.zip\""
+    );
+    let names: Vec<String> = unzipped(&file).into_iter().map(|(path, _)| path).collect();
+    assert_eq!(
+        names,
+        [
+            "manifest.json",
+            "bots/bot-0/bot.json",
+            "bots/bot-0/skills.json",
+            "bots/bot-0/routines.json",
+            "bots/bot-0/watches.json",
+            "connectors.json",
+            "skills/swing-scan/SKILL.md",
+            "skills/swing-scan/levels.md",
+        ]
+    );
+    let listed = part(&file, "connectors.json");
+    let listed: Vec<&Value> = listed["connectors"].as_array().unwrap().iter().collect();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["key"], "alpha");
+    let (_, builtin) = exported(&h, "?bot=builtin").await;
+    assert_eq!(part(&builtin, "manifest.json")["counts"]["bots"], 1);
+    assert_eq!(part(&builtin, "bots/builtin/bot.json")["builtin"], true);
+}
+
+/// More than a file may hold is cut at its oldest end, and what an import
+/// would refuse is not written.
+#[tokio::test]
+async fn what_is_too_long_for_a_file_is_cut_so_it_can_be_read_again() {
+    let h = desk().await;
+    let long = "x".repeat(3_000);
+    remembers(
+        &h,
+        None,
+        State {
+            notes: format!("- 2026-06-04 · {}", long),
+            ..State::default()
+        },
+    );
+    chat(
+        &h,
+        None,
+        "Long",
+        [
+            ("user", "hello", None),
+            ("assistant", &"y".repeat(200_001), None),
+        ],
+    );
+    let (_, file) = exported(&h, "?chats=1").await;
+    let notes = part(&file, "bots/builtin/memory.json");
+    assert_eq!(notes["notes"].as_array().unwrap().len(), 3);
+    let chats = part(&file, "bots/builtin/chats.json");
+    let text = chats[0]["messages"][1]["content"].as_str().unwrap();
+    assert_eq!(text.chars().count(), 200_000);
+    let review = reviewed(&h, &file, &json!({})).await;
+    assert_eq!(review["bots"][0]["counts"]["facts"]["added"], 3);
+}

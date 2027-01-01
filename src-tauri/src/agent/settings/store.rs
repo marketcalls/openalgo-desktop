@@ -23,6 +23,13 @@ pub fn read_all(conn: &Connection) -> Result<HashMap<String, String>> {
 /// shared, and an unchanged save must not take the write lock per key).
 pub fn write_all(conn: &Connection, rows: &[(&str, String)]) -> Result<()> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
+    write_all_in(&tx, rows)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// [`write_all`] in the caller's own transaction.
+pub fn write_all_in(tx: &Connection, rows: &[(&str, String)]) -> Result<()> {
     for (key, text) in rows {
         let stored: Option<Option<String>> = tx
             .query_row(
@@ -40,7 +47,6 @@ pub fn write_all(conn: &Connection, rows: &[(&str, String)]) -> Result<()> {
             params![key, text],
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 

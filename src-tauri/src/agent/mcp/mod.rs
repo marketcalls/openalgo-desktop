@@ -20,6 +20,7 @@
 //! What is shown:
 //! - [`manage`] and [`adding`]: the settings page's operations, answered by
 //!   `server::routes::agent::external`.
+//! - [`imported`]: one that came in a file, saved off.
 //! - [`server_info`]: what a server says about itself, cleaned.
 //! - [`prompt`]: the EXTERNAL DATA prompt section.
 //!
@@ -34,6 +35,7 @@ pub mod address;
 pub mod client;
 pub mod errors;
 pub mod headers;
+pub mod imported;
 pub mod manage;
 pub mod modules;
 pub mod prompt;

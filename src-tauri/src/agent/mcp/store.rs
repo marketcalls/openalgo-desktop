@@ -185,7 +185,8 @@ pub fn read(app: &AppState) -> Option<Vec<Row>> {
         .ok()
 }
 
-fn rows(conn: &Connection) -> Result<Vec<Row>> {
+/// [`read`] in an open transaction.
+pub fn rows(conn: &Connection) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {} FROM ag_mcp_server ORDER BY id",
         COLUMNS
@@ -208,11 +209,15 @@ fn find(conn: &Connection, key: &str) -> rusqlite::Result<Option<Row>> {
 /// The keys connectors hold now, a module's servers and the reserved names
 /// among them.
 pub fn taken_keys(app: &AppState) -> Vec<String> {
+    keys_beside(&read(app).unwrap_or_default())
+}
+
+/// [`taken_keys`] when `saved` are the connectors there are.
+pub fn keys_beside(saved: &[Row]) -> Vec<String> {
     let shipped = modules::all()
         .iter()
         .flat_map(|m| m.servers.iter().map(|s| s.key.clone()));
-    let saved = read(app).unwrap_or_default().into_iter().map(|r| r.key);
-    shipped.chain(saved).collect()
+    shipped.chain(saved.iter().map(|r| r.key.clone())).collect()
 }
 
 /// A connector's header values, or why there are none to send.
