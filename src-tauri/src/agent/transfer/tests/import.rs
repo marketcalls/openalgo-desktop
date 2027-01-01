@@ -14,6 +14,7 @@ fn asker(bot: Option<i64>) -> Asker {
         conversation: None,
         outside: false,
         uploaded_skill: false,
+        unattended: false,
         approved: None,
     }
 }
