@@ -142,7 +142,7 @@ fn shown(c: &store::Conversation, running: bool) -> Value {
 
 /// What a chat of a bot other than the built-in one is told on a surface
 /// that is the built-in bot's (the web's `TRADING_PANEL_BOT`).
-pub const TRADING_PANEL_BOT: &str = "The agent panel on the Trading page is the OpenAlgo bot. Open this chat on the Agent page to ask its own bot.";
+pub const TRADING_PANEL_BOT: &str = "The agent panel on the Charts page is the OpenAlgo bot. Open this chat on the Agent page to ask its own bot.";
 
 /// `POST /agent/api/conversations` `{surface, title, bot_id}` (201).
 pub async fn create(

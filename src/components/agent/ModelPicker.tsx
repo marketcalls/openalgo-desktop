@@ -68,6 +68,42 @@ function effortLabel(effort: ReasoningEffort): string {
 /** The radio value of the follow row; no model id is ever this. */
 const FOLLOW = 'follow'
 
+/** What a chat with no model of its own runs on. */
+export interface FollowModel {
+  /** The bot whose model it is. */
+  botName: string
+  /**
+   * The bot's own model, else, while no model is the default, the one last
+   * picked; null for the configured default.
+   */
+  modelId: number | null
+}
+
+const DEFAULT_MODEL_TITLE = 'Follows the default model set in Agent settings'
+
+/** The trigger's tooltip: whose model this is, or the plan it bills. */
+function triggerTitle(
+  onPlan: boolean,
+  value: number | null,
+  follow: FollowModel | undefined,
+  scope: 'chat' | 'bot'
+): string | undefined {
+  if (onPlan) {
+    return 'The next turn runs on your ChatGPT Plus or Pro plan rather than on API credits.'
+  }
+  if (follow) return value === null ? `Uses ${follow.botName}'s model` : "This chat's own model"
+  if (scope === 'chat') return undefined
+  return value === null ? DEFAULT_MODEL_TITLE : "This bot's own model, whatever the default is"
+}
+
+/** What the trigger is called: the model, its plan and, where there is one, the effort. */
+function triggerLabel(label: string, onPlan: boolean, effort: ReasoningEffort | null): string {
+  const model = onPlan ? `Model ${label}, on your ChatGPT plan` : `Model ${label}`
+  return effort === null
+    ? `${model}. Change it.`
+    : `${model}, reasoning ${effortLabel(effort)}. Change either.`
+}
+
 export interface ModelPickerProps {
   /** The chat's own model, or null to run on the configured default (or on `follow`'s). */
   value: number | null
@@ -78,8 +114,12 @@ export interface ModelPickerProps {
    */
   effort?: ReasoningEffort
   onEffortChange?: (effort: ReasoningEffort) => void
-  /** What a null value runs on: the model last picked while none is the default. */
-  follow?: { modelId: number | null }
+  /** What a null value runs on; the configured default when absent. */
+  follow?: FollowModel
+  /** What a pick sets: this chat's model or the bot's. */
+  scope?: 'chat' | 'bot'
+  /** `pill` stands beside the composer; `row` sits flat at the end of a settings row. */
+  variant?: 'pill' | 'row'
   disabled?: boolean
   className?: string
 }
@@ -103,6 +143,8 @@ export function ModelPicker({
   effort = 'off',
   onEffortChange,
   follow,
+  scope = 'chat',
+  variant = 'pill',
   disabled = false,
   className,
 }: ModelPickerProps) {
@@ -156,8 +198,10 @@ export function ModelPicker({
       >
         <DropdownMenuRadioItem value={FOLLOW} className="text-xs">
           <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="shrink-0">Use the default model</span>
-            <span className="ml-auto truncate text-[10px] text-muted-foreground">
+            <span className="truncate">
+              {follow ? `Use ${follow.botName}'s model` : 'Use the default model'}
+            </span>
+            <span className="ml-auto max-w-[50%] shrink-0 truncate text-[10px] text-muted-foreground">
               {followed?.display_name || followed?.model_name}
             </span>
           </span>
@@ -227,21 +271,22 @@ export function ModelPicker({
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
           type="button"
-          variant="outline"
+          variant={variant === 'row' ? 'ghost' : 'outline'}
           size="sm"
-          className={cn('h-8 w-auto gap-1.5 px-2.5 text-xs font-normal', className)}
-          aria-label={
-            selectedOnPlan
-              ? `Model ${selectedLabel}, on your ChatGPT plan, reasoning ${effortLabel(effort)}. Change either.`
-              : `Model ${selectedLabel}, reasoning ${effortLabel(effort)}. Change either.`
-          }
-          title={
-            selectedOnPlan
-              ? 'The next turn runs on your ChatGPT Plus or Pro plan rather than on API credits.'
-              : undefined
-          }
+          className={cn(
+            'w-auto gap-1.5 font-normal',
+            variant === 'row'
+              ? 'h-7 min-w-0 px-1.5 text-[13px] text-muted-foreground'
+              : 'h-8 px-2.5 text-xs',
+            className
+          )}
+          aria-label={triggerLabel(selectedLabel, selectedOnPlan, onEffortChange ? effort : null)}
+          title={triggerTitle(selectedOnPlan, value, follow, scope)}
         >
           <span className="max-w-[12rem] truncate">{selectedLabel}</span>
+          {scope === 'bot' && value === null && selected !== null && (
+            <span className="shrink-0 opacity-80">(default)</span>
+          )}
           {/* On the trigger, not only in the menu. This is the last thing shown
               before a question is sent, and it is the only place the billing
               path of the turn about to run is visible. */}

@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
+import { builtinBot } from '@/test/botFixtures'
 import AgentChat from './AgentChat'
 
 function modelRow(id: number, name: string, isDefault = false): AgentModel {
@@ -83,6 +84,7 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => api.models,
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => api.chats,
@@ -179,7 +181,7 @@ describe('AgentChat with a default model', () => {
     await picker('Terra')
     await ask('hello')
 
-    await pick('Terra', /^Use the default model/)
+    await pick('Terra', /^Use OpenAlgo's model/)
     await picker('Luna')
     await ask('again')
 
@@ -266,7 +268,7 @@ describe('AgentChat with no default model', () => {
     open()
     await picker('Terra')
     await userEvent.click(await picker('Terra'))
-    const follow = /^Use the default model/
+    const follow = /^Use OpenAlgo's model/
     expect(await screen.findByRole('menuitemradio', { name: follow })).toHaveTextContent('Terra')
     await userEvent.keyboard('{Escape}')
     await ask('hello')
