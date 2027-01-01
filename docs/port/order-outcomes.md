@@ -764,7 +764,7 @@ named.
 | definedge | non-success body on a non-5xx | success without an id, unreadable answer | none |
 | deltaexchange | `success: false` on a non-5xx, 403 IP block, spent quota | success without an id, undecodable `result` | none |
 | dhan | error body on a non-5xx | 2xx without `orderId` | none |
-| firstock | failure body on a non-5xx, plain-text rate limit (not on 5xx, 408, 499 or 3xx) | success without `orderNumber` (tested) | constant |
+| firstock | failure body on a non-5xx, plain-text rate limit (not on 5xx, 408, 499 or 3xx) | success without `orderNumber` (tested); an OCO (GTT) also on any answer that says neither yes nor no, a plain-text rate limit included, and it is never sent again | constant |
 | fivepaisa | `Status` non-zero, error answers on a non-5xx | success with no or zero `BrokerOrderID` (tested) | constant |
 | fyers | error envelope on a non-5xx, exit-all included | success without an id | constant |
 | groww | readable refusal on a 2xx or 4xx (not 429) | 5xx, unreadable 2xx, success without an id | per order, not read back |

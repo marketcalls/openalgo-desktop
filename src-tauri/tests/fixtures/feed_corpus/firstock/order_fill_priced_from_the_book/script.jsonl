@@ -1,0 +1,8 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe_orders"}, "reply": {"type": "subscribe_orders", "status": "success", "message": "Subscribed to order updates"}}
+{"step": "push", "socket": "orders", "frame": "frames/login_ok.json"}
+{"step": "push", "socket": "orders", "frame": "frames/order_ack.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_ack.json"}
+{"step": "push", "socket": "orders", "frame": "frames/order_complete.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_complete.json"}
+{"step": "push", "socket": "orders", "frame": "frames/not_in_the_book.json"}
+{"step": "receive", "client": "a", "frame": "expected/not_in_the_book.json"}

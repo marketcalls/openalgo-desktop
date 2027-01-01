@@ -1,0 +1,30 @@
+{
+  "broker": "firstock",
+  "summary": "A market order whose completed update has no fill quantity and no average price: both are read from the order book, once, so the fill is not booked at the order's own price of 0. An order the book does not hold goes out as it came.",
+  "scenarios": [
+    "order-complete"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE-EQ",
+      "brexchange": "NSE"
+    }
+  ],
+  "provenance": {
+    "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+    "method": "web-script",
+    "sources": [
+      "broker/firstock/streaming/firstock_order_adapter.py::FirstockOrderUpdateAdapter.normalize",
+      "broker/firstock/streaming/firstock_order_adapter.py::FirstockOrderUpdateAdapter._fill_from_order_book",
+      "subscribers/wsproxy_subscriber.py::on_order_update"
+    ],
+    "notes": [
+      "The frame is the documented sample's (45-websocket-order-update-feed-v2.md, in the web's test_firstock_order_adapter.py), with the Noren fill fields (fillshares, avgprc, trgprc) the web reads when they are there. An accepted and a margin-rejected order were seen live by the web on 2026-12-31; a fill was not.",
+      "The order book is the glue's ORDER_BOOK (scripts/feed_corpus/web_adapters/firstock.py) and the case module's order_book()."
+    ]
+  },
+  "deviations": []
+}

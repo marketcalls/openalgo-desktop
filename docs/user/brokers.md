@@ -168,6 +168,14 @@ Notes:
   static IP registered with Samco.
 - **Angel One and Tradejini** need no API secret; Broker Configuration does
   not ask for one.
+- **Firstock**: 1, 5, 15 and 30 second candles go back two market days. Firstock
+  has no 4 hour candles: charts build them from shorter ones, and
+  `/api/v1/history` refuses `4h`. Do not add up the volume of 1 second candles: a
+  second without a trade repeats the candle before it, volume included. A GTT at
+  Firstock is an OCO, a stop-loss and a target together. Firstock does not share
+  its list of OCO orders, so the **GTT** tab cannot show them: see them in the
+  Firstock app. Keep the trigger ID you get when you place one: the API needs it
+  to change or cancel the order.
 - **Nubra** replaces its market data service on 31 December 2026. Quotes,
   market depth, charts and live prices need OpenAlgo 1.0.15 or later from that
   day; 1.0.14 and earlier use the old service. An index has no market depth. 1 second candles go back about five trading

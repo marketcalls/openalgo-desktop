@@ -281,13 +281,7 @@ fn firstock_route(leaf: &str, body: &Value) -> Response {
         "limit" => pick("limit"),
         "getQuote" => pick("quote"),
         "getMultiQuotes" => pick("multiquotes"),
-        "timePriceSeries" => {
-            if body["interval"] == "1d" {
-                pick("history_day")
-            } else {
-                pick("history_minute")
-            }
-        }
+        "timePriceSeries" => pick("history_minute"),
         "indexList" => pick("index_list"),
         "basketMargin" => pick("basket_margin"),
         "placeOrder" | "modifyOrder" => pick("place_ok"),
@@ -1948,9 +1942,9 @@ async fn firstock_quotes_history_and_master() {
         .await
         .unwrap();
     let calls = fake.calls("/timePriceSeries");
-    assert_eq!(calls.len(), 2, "1m is fetched one day at a time");
+    assert_eq!(calls.len(), 1, "30 days of 1m fit in a request");
     assert_eq!(calls[0].jdata["startTime"], "00:00:00 01-10-2026");
-    assert_eq!(calls[0].jdata["endTime"], "23:59:59 01-10-2026");
+    assert_eq!(calls[0].jdata["endTime"], "23:59:59 02-10-2026");
     assert_eq!(calls[0].jdata["interval"], "1mi");
     assert_eq!(h.len(), 2);
     let rows = b.download_master_contract(&auth).await.unwrap();
@@ -2057,9 +2051,15 @@ async fn firstock_index_rows_survive_a_failed_index_list() {
     let rows = b.download_master_contract(&auth).await.unwrap();
     assert!(!rows.iter().any(|r| r.token == "26009"));
     // ...but the service's download, the first after a sign-in included,
-    // hands over the index rows of the stored table, and those are kept.
-    assert_eq!(b.carries_stored(), Some("INDEX"));
-    let stored = firstock::master_contract::parse_index_list(&all["index_list"]);
+    // hands over the stored rows of the shares' type, and the indices among
+    // them are kept.
+    assert_eq!(b.carries_stored(), Some("EQ"));
+    let mut stored = firstock::master_contract::parse_index_list(&all["index_list"]);
+    let mut gone = stored[0].clone();
+    gone.symbol = "GONE".into();
+    gone.exchange = "NSE".into();
+    gone.token = "990001".into();
+    stored.push(gone);
     let m = b.download_master_carrying(&auth, stored).await.unwrap();
     let bank: Vec<_> = m
         .rows
@@ -2074,4 +2074,5 @@ async fn firstock_index_rows_survive_a_failed_index_list() {
             .count(),
         1
     );
+    assert!(!m.rows.iter().any(|r| r.symbol == "GONE"));
 }

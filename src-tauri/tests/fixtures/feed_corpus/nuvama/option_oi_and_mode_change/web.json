@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
   "adapter": "nuvama",
   "inputs_sha256": "3d1f5845b2196a4dd0998d9146c4284cabc024c932c936ae91dcf1e549b8a5bd",
   "instruments": [

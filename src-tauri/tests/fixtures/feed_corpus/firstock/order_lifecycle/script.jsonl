@@ -1,0 +1,16 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe_orders"}, "reply": {"type": "subscribe_orders", "status": "success", "message": "Subscribed to order updates"}}
+{"step": "upstream_connected", "socket": "orders", "connection": 1, "path": "/V2/ws?userId=AB1234&jKey=jk&source=developer-api"}
+{"step": "push", "socket": "orders", "frame": "frames/login_ok.json"}
+{"step": "push", "socket": "orders", "frame": "frames/order_ack.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_ack.json"}
+{"step": "push", "socket": "orders", "frame": "frames/position.json", "note": "No order: nothing is sent for it."}
+{"step": "push", "socket": "orders", "frame": "frames/order_partial.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_partial.json"}
+{"step": "push", "socket": "orders", "frame": "frames/order_complete.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_complete.json"}
+{"step": "push", "socket": "orders", "frame": "frames/stop_pending.json"}
+{"step": "receive", "client": "a", "frame": "expected/stop_pending.json"}
+{"step": "push", "socket": "orders", "frame": "frames/stop_cancelled.json"}
+{"step": "receive", "client": "a", "frame": "expected/stop_cancelled.json"}
+{"step": "push", "socket": "orders", "frame": "frames/order_rejected.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_rejected.json"}

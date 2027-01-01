@@ -80,9 +80,9 @@ funds ([Account](account.md)), what a strategy decides to trade
 ### GTT orders
 
 - **FR-ORD-32** A GTT is SINGLE or OCO, for CNC or NRML only; an OCO needs both triggers and both limit prices. (`src-tauri/src/services/schemas.rs`)
-- **FR-ORD-33** Live GTT orders work with eight brokers; at any other broker the request is refused with status 501. (`src-tauri/src/services/gtt_service.rs`)
+- **FR-ORD-33** Live GTT orders work with nine brokers; at any other broker the request is refused with status 501. A kind of GTT the broker does not have is refused before anything is sent (Firstock: SINGLE; IndMoney, Pocketful: OCO). (`src-tauri/src/services/gtt_service.rs`)
 - **FR-ORD-34** A GTT placement with no definite answer is never reported as refused, and an approval of it stays unconfirmed. (`src-tauri/src/services/gtt_service.rs`)
-- **FR-ORD-35** The GTT book lists the active triggers, and with `status=all` the finished ones after them. (`src-tauri/src/services/gtt_service.rs`)
+- **FR-ORD-35** The GTT book lists the active triggers, and with `status=all` the finished ones after them. A broker that lists none (Firstock) answers 501 and says where to look, never an empty book. (`src-tauri/src/services/gtt_service.rs`)
 
 ## Limits and defaults
 
@@ -100,7 +100,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 | An order matched by its details | Placed at most 60 seconds earlier by the broker's clock |
 | Release of an absent sandbox order | 4 reads over at least 20 seconds |
 | Automatic release of an absent live order | After 10 minutes, and only with no such order or trade and an unchanged position |
-| Live GTT brokers | Angel One, Dhan, Fyers, IndMoney, Pocketful, Rupeezy, Upstox, Zerodha |
+| Live GTT brokers | Angel One, Dhan, Firstock (OCO only, no GTT book), Fyers, IndMoney, Pocketful, Rupeezy, Upstox, Zerodha |
 
 The order tag is read back from Zerodha, Angel One and Kotak Securities.
 

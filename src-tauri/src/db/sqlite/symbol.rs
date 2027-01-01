@@ -157,6 +157,20 @@ pub fn forget_cut_bse_names(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `116_firstock_types_are_eq`: a master Firstock's parser stored
+/// before web openalgo#3009 types its NSE BE series `BE` and its indices
+/// `INDEX`, which a search for `EQ` misses. Only the type was wrong, so the
+/// rows are corrected where they are and need no download.
+pub fn correct_firstock_types(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE symtoken SET instrumenttype = 'EQ'
+         WHERE instrumenttype IN ('BE', 'INDEX')
+           AND EXISTS (SELECT 1 FROM symtoken_owner WHERE broker = 'firstock')",
+        [],
+    )?;
+    Ok(())
+}
+
 /// The stored master's owner; `None` when unknown (nothing stored since the
 /// owner table was added).
 pub fn owner(conn: &Connection) -> Result<Option<MasterOwner>> {
@@ -309,8 +323,8 @@ pub fn load_symbols(conn: &Connection) -> Result<Vec<SymbolInfo>> {
 }
 
 /// The stored rows of one instrument type, in master order: what a broker
-/// carries into a download when part of it fails (Firstock's index rows,
-/// web `get_existing_index_rows`). Empty when there is no table.
+/// carries into a download when part of it fails (the XTS family's index
+/// rows, web `get_existing_index_rows`). Empty when there is no table.
 pub fn load_by_instrument_type(conn: &Connection, itype: &str) -> Result<Vec<SymbolInfo>> {
     if !table_exists(conn)? {
         return Ok(Vec::new());
@@ -618,6 +632,39 @@ mod tests {
             forget_cut_bse_names(&conn).unwrap();
             assert_eq!(needed(&conn), downloads, "{broker}");
             assert_eq!(count_symbols(&conn).unwrap(), 1);
+        }
+    }
+
+    /// Migration 116: Firstock's stored shares and indices take the type the
+    /// new parser gives them, its contracts keep theirs, and another broker's
+    /// master is not touched. No download is needed for it.
+    #[test]
+    fn a_stored_firstock_master_is_corrected_in_place() {
+        for (broker, corrected) in [("firstock", true), ("shoonya", false)] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            crate::db::sqlite::migrations::run_migrations(&conn).unwrap();
+            let typed = |symbol: &str, exchange: &str, itype: &str| {
+                let mut row = sym(symbol, symbol, exchange, symbol);
+                row.instrument_type = itype.into();
+                row
+            };
+            let rows = [
+                typed("SBIN", "NSE", "EQ"),
+                typed("ABAN", "NSE", "BE"),
+                typed("NIFTY", "NSE_INDEX", "INDEX"),
+                typed("NIFTY27JAN26FUT", "NFO", "FUT"),
+            ];
+            store_symbols(&mut conn, broker, Utc::now(), &rows).unwrap();
+            correct_firstock_types(&conn).unwrap();
+            let count = |itype| load_by_instrument_type(&conn, itype).unwrap().len();
+            let types = ["EQ", "BE", "INDEX", "FUT"].map(count);
+            let expected = if corrected {
+                [3, 0, 0, 1]
+            } else {
+                [1, 1, 1, 1]
+            };
+            assert_eq!(types, expected, "{broker}");
+            assert_eq!(owner(&conn).unwrap().unwrap().broker, broker);
         }
     }
 }

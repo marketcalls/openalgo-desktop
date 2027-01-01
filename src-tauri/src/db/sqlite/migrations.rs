@@ -147,6 +147,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "112_forget_cut_bse_names",
         super::symbol::forget_cut_bse_names,
     ),
+    (
+        "116_firstock_types_are_eq",
+        super::symbol::correct_firstock_types,
+    ),
 ];
 
 /// Run all database migrations

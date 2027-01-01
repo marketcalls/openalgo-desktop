@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
   "adapter": "iifl",
   "inputs_sha256": "4be5f086a54d3ba95f3a95159f1ac6074c0bc4fa4b2edb83d1a1f78f6c28c050",
   "instruments": [

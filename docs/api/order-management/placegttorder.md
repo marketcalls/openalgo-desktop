@@ -221,6 +221,7 @@ Validation errors on this endpoint carry `message` as a string that spells out a
 | 400 | `Could not fetch the last price from Zerodha to place the GTT. Try again.` | The broker needs the last price for the GTT and it could not be read (Zerodha; Upstox for an OCO) |
 | 501 | `GTT orders are not supported for broker 'shoonya' yet` | Your broker has no GTT in OpenAlgo (see Notes) |
 | 502 | `Pocketful did not answer, so the GTT may or may not have been created. Check the GTT list before placing it again.` | The GTT was sent and no clear answer came back (Pocketful). It may exist: check the [GTT order book](./gttorderbook.md) before placing it again |
+| 502 | `Firstock did not give a clear answer, so the OCO order may or may not have been placed. Check it in the Firstock app before trying again.` | The OCO order was sent and no clear answer came back (Firstock). It may exist |
 | 500 | `Failed to place GTT due to internal error` | The broker call failed without a readable answer |
 
 In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
@@ -234,7 +235,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## Notes
 
-- Live GTT works with Zerodha, Upstox, Angel One, Fyers, Dhan, IndMoney, Pocketful and Rupeezy, as on the web. With any other broker, live GTT answers 501; analyzer mode works with every broker.
+- Live GTT works with Zerodha, Upstox, Angel One, Fyers, Dhan, Firstock (OCO only), IndMoney, Pocketful and Rupeezy, as on the web. With any other broker, live GTT answers 501; analyzer mode works with every broker.
 - You do not send the last price: OpenAlgo reads it from your broker where the broker's GTT needs it.
 - Some brokers take only LIMIT orders in a GTT. There a MARKET request is sent as a LIMIT with a price protection band around its trigger, each leg of an OCO around its own, because the trigger is where the price is when the order goes out.
 - A GTT's order, once placed, is an ordinary order: it appears in the [order book](../account-services/orderbook.md). A trigger that fires does not mean its order fills, above all when a MARKET request was sent as a protected LIMIT.
@@ -250,6 +251,15 @@ Angel One has no OCO rule. OpenAlgo places an OCO as two independent rules, the 
 - If the second rule cannot be created, OpenAlgo cancels the first, so no half OCO is left. After any error, check the [GTT order book](./gttorderbook.md): a connection that drops during that cancel can still leave the first rule active.
 - A modify or a cancel changes the two rules one after the other. If it fails after the first, the error names the leg that failed (modify) or the rule already cancelled (cancel); check both rules in the GTT order book before trying again.
 - The GTT order book shows the two rules as two SINGLE rows, because Angel One does not keep them as a pair.
+
+### Firstock: OCO only, and no order book
+
+Firstock takes a stop-loss and a target together and has no single trigger, so `trigger_type=SINGLE` is refused before anything is sent: `Firstock supports only OCO triggers, a stop-loss and a target together. Choose OCO and set both, or place a stop-loss order.`
+
+- Keep the `trigger_id` of the answer. Firstock does not share its list of OCO orders, so the [GTT order book](./gttorderbook.md) answers 501 and OpenAlgo cannot look the id up later. See your OCO orders in the Firstock app.
+- Both legs are limit orders. A `MARKET` request goes out with each leg priced with Market Price Protection from its own trigger; it is refused when the symbol's tick size is not known.
+- A modify sends both legs again.
+- A create, modify or cancel that gets no clear answer is never sent again: the answer is 502 and says to check it in the Firstock app before trying again.
 
 ### IndMoney: single rules on NSE, NFO and MCX
 
@@ -292,6 +302,7 @@ The `stoploss` and `target` limit prices are not used: each Upstox rule fires at
 - In the desktop, when the broker's last price cannot be read the answer is 400 with a message naming the broker; the web answers 502 ("Failed to fetch last_price from Zerodha quotes", likewise Upstox).
 - In the desktop, a Fyers GTT carries the tag `openalgo`; the web sends the strategy name (letters and digits, up to 20) as the Fyers order tag.
 - In the desktop, use whole-number quantities for a GTT: a fractional CRYPTO quantity is cut down to a whole number in analyzer mode (no live broker with GTT trades CRYPTO).
+- In the desktop, Firstock's own refusal answers 400 whatever HTTP status Firstock gave it; the web passes Firstock's status on (for example 403). An OCO order that never reached Firstock (the connection did not open) is refused with 400 and says it was not placed, where the web answers its 502; a success status with an answer that says neither success nor failure answers 502, where the web calls it a refusal.
 - If OpenAlgo cannot read whether the order mode is Semi-Auto, the GTT is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 - In the desktop, a Pocketful GTT that Pocketful answers with a server error, with a success that carries no id, or with an answer that says neither success nor failure is reported as unknown (502, "Check the GTT list before placing it again"), and an Action Center approval of it stays unconfirmed instead of rejected; the web reports a server error as a refusal. A GTT that never reached Pocketful (the connection did not open) is refused with 400 and says it was not placed; the web cannot tell it from a lost answer.
 - In the desktop, Pocketful's own refusal answers 400 whatever HTTP status Pocketful gave it, like every broker's refusal here; the web passes Pocketful's status on (401, 500).
