@@ -247,7 +247,7 @@ async fn a_reset_clears_the_records() {
     env.shutdown().await;
 }
 
-/// A `sandbox.db` as version 1.0.17 left it: no table for touched stops.
+/// A `sandbox.db` as version 1.0.16 left it: no table for touched stops.
 fn as_the_earlier_version_left_it(env: &Env) {
     edit(
         env,

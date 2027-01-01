@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 pub const SECRET_NAME: &str = "oauth:chatgpt_plan";
-/// The row of the sign-in the app used up to 1.0.17, made with another
+/// The row of the sign-in the app used up to 1.0.16, made with another
 /// program's client id. It cannot be carried over.
 const OLD_SECRET_NAME: &str = "oauth:chatgpt";
 /// This install's `ext_agent_host_id`, made once.
