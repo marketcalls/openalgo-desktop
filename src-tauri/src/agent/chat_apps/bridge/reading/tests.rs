@@ -103,6 +103,25 @@ fn what_is_drawn_is_named() {
     }
 }
 
+/// The web's `test_a_drawn_view_is_sent_as_text` and its neighbours: a view of
+/// what was read comes as lines after the words, and is not one to look up in
+/// OpenAlgo.
+#[test]
+fn a_view_of_what_was_read_comes_as_text() {
+    let view = json!({"type": "viz", "kind": "data_view", "title": "Funds", "spec": {
+        "table": {
+            "columns": [{"key": "name", "label": "Name"}, {"key": "cash", "label": "Cash"}],
+            "rows": [["Available", 1234567.5]],
+        },
+    }});
+    let (said, rest) = read(vec![token("Here it is."), view.clone()]);
+    assert!(said.is_empty());
+    let table = "Funds\nName | Cash\nAvailable | 12,34,567.5";
+    assert_eq!(rest, Some(format!("Here it is.\n\n{table}")));
+    let (_, rest) = read(vec![view, json!({"type": "viz", "kind": "candles"})]);
+    assert_eq!(rest, Some(format!("{table}\n\n{DRAWN}")));
+}
+
 #[test]
 fn an_answer_that_fails_says_why_and_a_stopped_one_says_what_it_had() {
     let done = |reason: &str| json!({"type": "done", "reason": reason});

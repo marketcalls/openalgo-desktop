@@ -2,6 +2,8 @@
 //! `chat_bridge.Reading`).
 
 use crate::agent::contract::frames::{CardQuestion, DoneReason, Frame};
+use crate::agent::contract::viz::DATA_VIEW_KIND;
+use crate::agent::data::text::of_view;
 use crate::agent::run::recorder::{break_after_step, SIGN_IN_CARD};
 use crate::agent::switches::{chat_app_line, SETTING_CARD};
 use bytes::Bytes;
@@ -29,6 +31,8 @@ pub(super) struct Reading {
     step_since_text: bool,
     questions: Vec<String>,
     settings: Vec<String>,
+    /// The views of what it read, as text.
+    views: Vec<String>,
     drawn: bool,
     error: Option<String>,
     /// Something went to the app already.
@@ -80,6 +84,9 @@ impl Reading {
                 let line = chat_app_line(&spec).filter(|line| !self.settings.contains(line));
                 self.settings.extend(line);
             }
+            Frame::Viz {
+                kind, spec, title, ..
+            } if kind == DATA_VIEW_KIND => self.views.push(of_view(&spec, &title)),
             Frame::Viz { kind, .. } => self.drawn |= kind != SIGN_IN_CARD,
             Frame::Ui { .. } => self.drawn = true,
             Frame::Error { message, .. } => self.error = Some(message),
@@ -113,6 +120,7 @@ impl Reading {
         let mut parts = vec![self.text.trim().to_string()];
         parts.extend(self.questions);
         parts.extend(self.settings);
+        parts.extend(self.views);
         parts.extend(self.drawn.then(|| DRAWN.to_string()));
         parts.extend(self.error);
         parts.retain(|part| !part.is_empty());

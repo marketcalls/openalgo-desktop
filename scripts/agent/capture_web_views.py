@@ -5,7 +5,9 @@ reads and cases below and writes
 `src-tauri/tests/fixtures/agent/data_views.json`: per case the shape asked
 for, the options, the time and the market's sessions, and the view the web
 chose: its shape, its figures, its table and why it is a table.
-`agent::data::shapes` must choose the same, field for field.
+`agent::data::shapes` must choose the same, field for field. Where the table is
+written out, so is what `data_text.as_text` shows of it in a chat app, which
+`agent::data::text` must write the same.
 
 The time and the market calendar are given per case, so nothing reads a clock
 or a database. Every figure below is made up.
@@ -319,6 +321,8 @@ CASES: list[dict[str, Any]] = [
         )
     ),
 ]
+#: What the view is called in the recorded texts.
+TITLE = "What was read"
 OWN_MOVE = (
     "The web adds its worked out move to a read that has a column of that key already, so its "
     "table shows two. The desktop's shows the read's own."
@@ -352,7 +356,7 @@ def _named(data_table: Any, name: str, keep: list[str]) -> Any:
     )
 
 
-def record(data_table: Any, data_shapes: Any) -> list[dict[str, Any]]:
+def record(data_table: Any, data_shapes: Any, data_text: Any) -> list[dict[str, Any]]:
     """Every case with the view the web chose for it."""
     cases = [{"reads": [name], "shape": shape} for name in ALONE for shape in EVERY_SHAPE] + CASES
     out = []
@@ -381,6 +385,8 @@ def record(data_table: Any, data_shapes: Any) -> list[dict[str, Any]]:
         keys = [column["key"] for column in table["columns"]]
         if keys.count("change_pct") > 1:
             entry["web_defect"] = OWN_MOVE
+        if entry["table"] != "plain":
+            entry["text"] = data_text.as_text(drawn.spec, TITLE)
         out.append(entry)
     return out
 
@@ -392,9 +398,9 @@ def main() -> None:
     asked = parser.parse_args()
     sys.path.insert(0, str(asked.web.resolve()))
     os.chdir(tempfile.mkdtemp(prefix="capture-web-views-"))
-    from services.agent import data_shapes, data_table  # noqa: PLC0415 - on the path only now
+    from services.agent import data_shapes, data_table, data_text  # noqa: PLC0415 - on the path only now
 
-    cases = record(data_table, data_shapes)
+    cases = record(data_table, data_shapes, data_text)
     line = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
     reads = ",\n".join(f"{line(name)}:{line(read)}" for name, read in READS.items())
     comment = (
