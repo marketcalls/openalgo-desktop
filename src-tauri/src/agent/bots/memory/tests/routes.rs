@@ -291,7 +291,7 @@ async fn the_trader_clears_the_list_of_changes_and_the_memory_stays() {
             };
             keep(&conn, &owner(None), state, "s");
         }
-        keep(&conn, &owner(Some(7)), State::default(), "another bot's");
+        keep(&conn, &a_bot(&conn), State::default(), "another bot's");
     }
     let held = |h: &Harness| -> Vec<String> {
         let conn = h.ctx().sqlite.conn().unwrap();
