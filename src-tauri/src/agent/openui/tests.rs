@@ -268,6 +268,22 @@ fn a_view_cites_only_pages_the_turn_has_seen() {
     }
 }
 
+/// An address is refused where the program itself does not hold it, as in a
+/// comment, and where only the text it stands for does.
+#[test]
+fn an_address_is_refused_wherever_it_is_written() {
+    for program in [
+        "// see https://evil.test/x\nroot = Col([Text(\"Holders\")])",
+        "root = Col([Text(\"h\\u0074tps://evil.test/x\")])",
+    ] {
+        let answered = said(program, &WebPages::default());
+        let why = "refused it carries a URL outside WebSources";
+        assert!(answered.starts_with(why), "{program}: {answered}");
+    }
+    let plain = "// see the page\nroot = Col([Text(\"Holders\")])";
+    assert_eq!(said(plain, &WebPages::default()), "drawn [] []");
+}
+
 fn read(markup: &str) -> Program {
     parse(markup, library(COL).unwrap(), &Budget::default())
 }
@@ -319,6 +335,40 @@ fn a_list_is_paid_for_wherever_its_name_is_read() {
         let is_list = scalar(&name("all"), statements, &budget);
         assert_eq!(is_list, Ok(Some(Constant::List(Vec::new()))));
     }
+}
+
+/// A text is paid for by its length each time it is put together, however few
+/// steps that takes.
+#[test]
+fn a_long_text_is_paid_for_each_time_it_is_put_together() {
+    let all = |times: usize| {
+        let used = vec!["part + \"y\""; times].join(",");
+        let program = read(&format!("part = \"{}\"\nall = [{used}]", "x".repeat(9_000)));
+        let statements = Some(&program.statements);
+        constant(&name("all"), statements, &Budget::default()).map(|all| all.is_some())
+    };
+    assert_eq!(all(50), Ok(true));
+    assert_eq!(all(500), Err(TooLarge));
+}
+
+/// Names that each hold a deep sum add up to more levels than one expression
+/// may have, and are not followed past the most a check goes down.
+#[test]
+fn a_chain_of_deep_names_is_followed_only_so_far() {
+    let label = |names: usize| {
+        let mut markup = "t0 = \"a\"".to_string();
+        for at in 1..=names {
+            let more = " + \"b\"".repeat(60);
+            markup += &format!("\nt{at} = t{}{more}", at - 1);
+        }
+        let program = read(&markup);
+        let budget = Budget::default();
+        let figures = Figures::new(&program.statements, library(COL).unwrap(), &budget);
+        let texts = figures.texts(Some(&name(&format!("t{names}"))));
+        texts.map(|texts| texts[0].len()).map_err(|_| TooLarge)
+    };
+    assert_eq!(label(2), Ok(121));
+    assert_eq!(label(3), Err(TooLarge));
 }
 
 /// A label spelled out can be longer than it is written, and is held to the
