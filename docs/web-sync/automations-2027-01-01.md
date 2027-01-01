@@ -61,12 +61,13 @@ names stay free for them.
 
 ## Events
 
-- **An order of the Agent, a bot, an automation or an AI program starts
-  nothing.** The desktop writes down who placed an order when it is placed and
-  goes by that, also after a restart and for a late update. An order it wrote
-  nothing down of, one placed in the broker's own app for one, starts nothing,
-  and so does an order placed while a call of the Agent or an AI program was
-  under way. The web goes by the strategy name and the Agent's own records.
+- **An order of the Agent, a bot or an automation starts nothing.** The desktop
+  writes down who placed an order when it is placed and goes by that, also after
+  a restart and for a late update. An order it wrote nothing down of, one placed
+  in the broker's own app for one, starts nothing, and so does an order placed
+  while an order call of the Agent or a tool of a connector was under way. The
+  web goes by the strategy name and the Agent's own records. An order that the
+  trader's own AI client places over MCP is the trader's, here as there.
 - What happened before an automation was made or turned on does not start it.
 
 ## The webhook address
@@ -117,12 +118,8 @@ Each of these is in the web at `59a10bb48` and worth a look there:
 2. A secret in a plain-text call reaches the model. `_scrubbed_text` in
    `services/agent/routine_triggers.py` takes out the addresses of automations
    only, and in JSON and forms a key goes only by the name it stands under.
-3. An order an AI client places over MCP starts an event automation. Its
-   strategy is "python mcp" or what the client calls it, and
-   `services/agent/routine_calls.py` `_a_bots_strategy` knows the Agent's own.
-   With an automation such a client acts on, that is a loop.
-4. A replaced webhook address still has the runs it started: `set_routine_webhook`
+3. A replaced webhook address still has the runs it started: `set_routine_webhook`
    in `database/agent_db.py` changes the digest and leaves a run that waits.
-5. The tabs of the page Automations name a panel that is not there
+4. The tabs of the page Automations name a panel that is not there
    (`aria-controls`; `AutomationsPage.tsx` "Show as", `AutomationEditor.tsx`
    "Started by"). `aria-controls={undefined}` on each tab ends the finding.

@@ -3582,11 +3582,11 @@ Feature: The Agent and the chart Assistant
     Then the automation <result>
 
     Examples:
-      | whose                          | result       |
-      | of the trader's own strategy   | runs         |
-      | the trader approved for a bot  | does not run |
-      | of an AI program over MCP      | does not run |
-      | placed in the broker's own app | does not run |
+      | whose                                  | result       |
+      | of the trader's own strategy           | runs         |
+      | the trader approved for a bot          | does not run |
+      | placed while a tool of a connector ran | does not run |
+      | placed in the broker's own app         | does not run |
 
   # Source: src-tauri/src/agent/routines/webhooks/mod.rs
   # Test: src-tauri/src/server/tests/agent_webhook.rs "the_address_is_shown_once_and_only_its_digest_is_kept"
