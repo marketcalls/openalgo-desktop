@@ -34,6 +34,11 @@ async fn ask_by(
     .await
 }
 
+/// Follow from the start, by a session that is signed in.
+fn follow(reg: &LiveTurns, conversation: i64, session: &str) -> Option<Follower> {
+    reg.follow(conversation, 0, session, &|| true).unwrap()
+}
+
 fn write(a: &Answering, text: &str) {
     a.turn().push(&Frame::Token { delta: text.into() });
 }
@@ -47,9 +52,21 @@ async fn only_a_session_that_reads_an_answer_can_stop_it() {
     let token = a.turn().cancel_token();
     assert!(!reg.cancel("r1", "b"));
     assert!(!token.is_cancelled());
-    let _reads = reg.follow(1, 0, "b").unwrap();
+    let _reads = follow(&reg, 1, "b").unwrap();
     assert!(reg.cancel("r1", "b"));
     assert!(token.is_cancelled());
+}
+
+/// Its request was let in, and then it was signed out.
+#[tokio::test]
+async fn a_session_that_ended_meanwhile_follows_nothing() {
+    let reg = reg();
+    let a = ask(&reg, 1, "r1", true).await.unwrap();
+    write(&a, "one");
+    let refused = reg.follow(1, 0, "b", &|| false);
+    assert_eq!(refused.err(), Some(SignedOut));
+    assert!(!reg.cancel("r1", "b"), "it is not one of its pages");
+    assert!(follow(&reg, 1, "b").is_some());
 }
 
 /// The web's `live_turns.begin`; a question for a chat that answers goes the
@@ -114,8 +131,8 @@ async fn every_answer_stops_at_sign_out_and_no_tape_is_left() {
     drop(ended);
     assert_eq!(reg.stop_all(), 2);
     assert!(a.turn().cancel_token().is_cancelled() && b.turn().cancel_token().is_cancelled());
-    assert!(reg.follow(3, 0, "a").is_none(), "an ended tape is dropped");
-    assert!(reg.follow(1, 0, "a").is_none());
+    assert!(follow(&reg, 3, "a").is_none(), "an ended tape is dropped");
+    assert!(follow(&reg, 1, "a").is_none());
     drop((a, b));
     assert_eq!(reg.tapes(), 0);
 }
@@ -152,7 +169,7 @@ async fn a_session_that_ends_takes_its_own_answers_and_no_others() {
     let ended = ask(&reg, 3, "r3", true).await.unwrap();
     write(&ended, "x");
     drop(ended);
-    let mut follows = reg.follow(2, 0, "a").unwrap();
+    let mut follows = follow(&reg, 2, "a").unwrap();
     reg.sessions_ended(&["a".into()]);
     assert!(mine.turn().cancel_token().is_cancelled());
     assert!(!theirs.turn().cancel_token().is_cancelled());
@@ -173,9 +190,9 @@ async fn an_ended_answer_can_be_read_for_two_minutes() {
     reg.stored(a.turn());
     assert!(!reg.is_running(1) && reg.running_ids().is_empty());
     drop(a);
-    assert!(reg.follow(1, 0, "a").is_some());
+    assert!(follow(&reg, 1, "a").is_some());
     tokio::time::advance(KEPT_FOR).await;
-    assert!(reg.follow(1, 0, "a").is_none());
+    assert!(follow(&reg, 1, "a").is_none());
     reg.sweep();
     assert_eq!(reg.tapes(), 0);
 }
@@ -188,8 +205,8 @@ async fn ended_answers_are_kept_within_a_count_and_a_size() {
         write(&a, "x");
     }
     assert_eq!(reg.tapes(), MAX_KEPT);
-    assert!(reg.follow(0, 0, "a").is_none(), "the oldest went");
-    assert!(reg.follow(MAX_KEPT as i64 + 4, 0, "a").is_some());
+    assert!(follow(&reg, 0, "a").is_none(), "the oldest went");
+    assert!(follow(&reg, MAX_KEPT as i64 + 4, "a").is_some());
     let big = "x".repeat(MAX_KEPT_BYTES / 3);
     for i in 100..104 {
         let a = ask(&reg, i, "r", true).await.unwrap();
@@ -208,7 +225,7 @@ async fn a_deleted_chat_stops_its_answer_and_keeps_no_tape() {
     assert!(a.turn().cancel_token().is_cancelled());
     assert!(!b.turn().cancel_token().is_cancelled());
     drop(a);
-    assert!(reg.follow(1, 0, "a").is_none());
+    assert!(follow(&reg, 1, "a").is_none());
 }
 
 #[tokio::test]
