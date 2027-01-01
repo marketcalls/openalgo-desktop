@@ -35,7 +35,7 @@ fn request(arguments: Value) -> Map<String, Value> {
     object(json!({"server": "acme", "tool": "save_note", "arguments": arguments}))
 }
 
-fn note() -> Map<String, Value> {
+pub(super) fn note() -> Map<String, Value> {
     request(json!({"text": "Watch SBIN above 820", "tags": ["swing"]}))
 }
 
@@ -45,19 +45,19 @@ fn offered(d: &Desk) -> Option<Arc<dyn AgentTool>> {
     tools.into_iter().find(|t| t.spec().name == ACTION)
 }
 
-async fn asked(d: &Desk, args: &Map<String, Value>) -> Option<Asked> {
+pub(super) async fn asked(d: &Desk, args: &Map<String, Value>) -> Option<Asked> {
     offered(d).unwrap().asks(&turn(d), args).await
 }
 
 /// The trader approves the card: the turn goes on with its tools built anew.
-async fn approve(d: &Desk, args: &Map<String, Value>, asked: &Asked) -> ToolOutcome {
+pub(super) async fn approve(d: &Desk, args: &Map<String, Value>, asked: &Asked) -> ToolOutcome {
     let tool = offered(d).unwrap();
     tool.call_approved(&turn(d), args.clone(), &asked.mark)
         .await
 }
 
 /// What the connector was asked to do, as it arrived.
-fn sent(server: &FakeServer) -> Vec<Value> {
+pub(super) fn sent(server: &FakeServer) -> Vec<Value> {
     let seen = server.seen.lock();
     let calls = seen.iter().filter(|s| s.method() == "tools/call");
     calls.map(|s| s.payload["params"].clone()).collect()

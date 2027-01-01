@@ -29,13 +29,16 @@
 mod action;
 mod call;
 mod paging;
+mod sign_in;
 
 use super::specs::web_or_log;
 use crate::agent::contract::tool::{
     AgentTool, Asked, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::mcp::catalogue;
+use crate::agent::mcp::client::McpClient;
 use crate::agent::mcp::errors::{Kind, McpError};
+use crate::agent::mcp::headers::Credentials;
 use crate::agent::mcp::listing::{tool_name, Listed, Tool};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::prompts::untrusted::THIRD_PARTY;
@@ -201,7 +204,7 @@ struct Unavailable<'a> {
     status: Option<&'static str>,
     error: &'static str,
     message: String,
-    next_step: &'static str,
+    next_step: Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
 }
@@ -219,17 +222,23 @@ struct ToolFailed<'a> {
 
 /// A server that could not be reached or understood: the client's trader
 /// sentence, never a status code. Our own words, so no trust label.
-fn failure(tool: &str, spec: &McpServerSpec, e: &McpError, mcp_tool: Option<&str>) -> ToolOutcome {
+fn failure(
+    ctx: &ToolCtx,
+    tool: &str,
+    spec: &McpServerSpec,
+    e: &McpError,
+    mcp_tool: Option<&str>,
+) -> ToolOutcome {
     let payload = Unavailable {
         ok: false,
         server: &spec.key,
         status: (e.may_have_run && tool == ACTION).then_some("unknown"),
         error: e.code(),
         message: e.message.clone(),
-        next_step: if e.may_have_run {
-            MAY_HAVE_RUN
-        } else {
-            UNAVAILABLE
+        next_step: match e.kind {
+            _ if e.may_have_run => MAY_HAVE_RUN.into(),
+            Kind::SignIn { expired } => sign_in::next_step(ctx, spec, expired).into(),
+            _ => UNAVAILABLE.into(),
         },
         retry_after_seconds: match e.kind {
             Kind::Paused(after) => Some(after.as_secs() + 1),
@@ -337,11 +346,11 @@ impl McpTool {
         mcp_tool: Option<&str>,
         fresh: bool,
     ) -> Result<Arc<Listed>, ToolOutcome> {
-        let listed = match ctx.app.agent.mcp().open(&ctx.app, spec).await {
-            Ok((client, credentials)) => client.list(&credentials, fresh).await,
-            Err(e) => Err(e),
+        let list = move |client: Arc<McpClient>, sent: Arc<Credentials>| async move {
+            client.list(&sent, fresh).await
         };
-        listed.map_err(|e| failure(self.spec.name, spec, &e, mcp_tool))
+        let listed = ctx.app.agent.mcp().ask(&ctx.app, spec, list).await;
+        listed.map_err(|e| failure(ctx, self.spec.name, spec, &e, mcp_tool))
     }
 
     async fn list(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {

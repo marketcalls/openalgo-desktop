@@ -9,7 +9,7 @@ import { gapSentence, type PasteGap } from './mcpPaste'
  * A controlled input mirrors its value into the `value` attribute, so this one
  * is uncontrolled and only fills the property once, on mount.
  */
-function SecretInput({
+export function SecretInput({
   initial,
   onValue,
   ...props

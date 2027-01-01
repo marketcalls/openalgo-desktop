@@ -25,14 +25,14 @@
 //! questions touches the network or starts a sign-in.
 
 mod callback;
-mod custody;
+pub(crate) mod custody;
 mod identity;
 pub(crate) mod models;
-mod oauth;
+pub(crate) mod oauth;
 pub(crate) mod record;
 pub(crate) mod request;
 pub(crate) mod service;
-mod signin;
+pub(crate) mod signin;
 mod transfer;
 pub(crate) mod words;
 

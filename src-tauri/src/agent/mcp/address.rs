@@ -83,7 +83,7 @@ impl OwnServer {
 }
 
 /// This computer by name, or by a loopback, unspecified or own address.
-fn is_this_computer(url: &Url) -> bool {
+pub(super) fn is_this_computer(url: &Url) -> bool {
     base_url::host_class(url) == Some(HostClass::Loopback)
         || number_of(url).map(unwrap_v4).is_some_and(|ip| {
             ip.is_unspecified() || crate::server::addr::own_addresses_cached().contains(&ip)
@@ -171,7 +171,7 @@ fn number_of(url: &Url) -> Option<IpAddr> {
 }
 
 /// Link-local, multicast or reserved (240.0.0.0/4).
-fn never_dialled(ip: IpAddr) -> bool {
+pub(super) fn never_dialled(ip: IpAddr) -> bool {
     is_refused(ip)
         || match unwrap_v4(ip) {
             IpAddr::V4(ip) => ip.is_multicast() || ip.octets()[0] >= 240,

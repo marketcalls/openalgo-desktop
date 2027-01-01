@@ -530,7 +530,12 @@ async fn the_section_is_generated_from_the_registry() {
     let mut servers = demo_servers();
     servers[1].caveats = "Values are 15 minutes late.".into();
     let servers: Vec<Arc<McpServerSpec>> = servers.into_iter().map(Arc::new).collect();
-    let section = mcp_prompt_section(&servers).unwrap();
+    let signed_in = |waits: bool| servers.iter().map(move |s| (s.clone(), waits));
+    let waiting = mcp_prompt_section(&signed_in(true).collect::<Vec<_>>()).unwrap();
+    assert!(waiting.body.contains(
+        "in tests. It needs the operator to sign in first and answers nothing until then;"
+    ));
+    let section = mcp_prompt_section(&signed_in(false).collect::<Vec<_>>()).unwrap();
     assert_eq!(
         (section.key.as_str(), section.title.as_str(), section.order),
         ("mcp", "EXTERNAL DATA (MCP)", 22)
@@ -552,7 +557,10 @@ async fn the_section_is_generated_from_the_registry() {
     let s = setup();
     let app = &s.t.ctx;
     install(app.agent.mcp(), vec![chart_only], &s.server, &s.clock);
-    let offered = |surface| mcp_prompt_section(&app.agent.mcp().for_surface(app, surface));
+    let offered = |surface| {
+        let on = app.agent.mcp().for_surface(app, surface).into_iter();
+        mcp_prompt_section(&on.map(|s| (s, false)).collect::<Vec<_>>())
+    };
     assert!(offered(Surface::Chat).is_none());
     assert!(offered(Surface::Chart).is_some());
 }

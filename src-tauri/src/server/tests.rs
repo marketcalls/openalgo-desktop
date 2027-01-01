@@ -279,6 +279,8 @@ mod agent_audit;
 mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
+// Signing in to a connector (the sign-in part of blueprints/agent.py).
+mod agent_connector_sign_in;
 // What a card in an answer reads (blueprints/agent_views.py).
 mod agent_views;
 // Flow's workflow routes (blueprints/flow.py).
@@ -959,6 +961,10 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
+            // The browser comes back from a connector's sign-in: the
+            // sign-in's state, the computer or session it began in, one use
+            // (agent::mcp::oauth::flow).
+            "GET /agent/mcp/oauth/callback",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",

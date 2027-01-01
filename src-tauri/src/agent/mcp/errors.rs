@@ -30,7 +30,10 @@ pub enum Kind {
     /// The server turned the request away for want of a credential it
     /// accepts (HTTP 401 or 403), `sign_in` when it named a browser sign-in
     /// (`protocol_error`).
-    Refused { sign_in: bool },
+    Refused { sign_in: bool, status: u16 },
+    /// The trader has to sign in to the connector first, or again when
+    /// `expired` (`sign_in_needed`). Nothing was sent.
+    SignIn { expired: bool },
     /// The connector was edited, switched off or deleted while the message
     /// was running, so nothing was sent (`changed`).
     Changed,
@@ -69,6 +72,7 @@ impl McpError {
             Kind::NoAnswer => "no_answer",
             Kind::Tool(_) => "tool_error",
             Kind::Refused { .. } | Kind::Protocol(_) => "protocol_error",
+            Kind::SignIn { .. } => "sign_in_needed",
             Kind::Changed => "changed",
             Kind::Stopped => "stopped",
         }
@@ -247,12 +251,17 @@ pub fn tool_error(message: String, text: String) -> McpError {
 }
 
 /// The server wants a credential it accepts.
-pub fn refused(spec: &McpServerSpec, sign_in: bool, detail: &str) -> McpError {
+pub fn refused(spec: &McpServerSpec, sign_in: bool, status: u16, detail: &str) -> McpError {
     let message = if !spec.added {
         return McpError {
-            kind: Kind::Refused { sign_in },
+            kind: Kind::Refused { sign_in, status },
             ..protocol(spec, "refused the request", detail, 0)
         };
+    } else if spec.signs_in {
+        format!(
+            "{} turned away the access of your sign-in. Sign in again with an account that may use it.",
+            spec.title
+        )
     } else if !spec.header_names.is_empty() {
         format!(
             "{} refused the connection with the key it was sent. Check the key and try again.",
@@ -260,7 +269,7 @@ pub fn refused(spec: &McpServerSpec, sign_in: bool, detail: &str) -> McpError {
         )
     } else if sign_in {
         format!(
-            "{} asks for a sign-in in the browser, which OpenAlgo cannot do for a connector yet. Use a key if the service offers one.",
+            "{} asks you to sign in. Choose Sign in (OAuth) on its Configuration tab.",
             spec.title
         )
     } else {
@@ -270,7 +279,7 @@ pub fn refused(spec: &McpServerSpec, sign_in: bool, detail: &str) -> McpError {
         )
     };
     McpError {
-        kind: Kind::Refused { sign_in },
+        kind: Kind::Refused { sign_in, status },
         message,
         detail: detail.into(),
         may_have_run: false,
@@ -309,6 +318,39 @@ pub fn key_unreadable(spec: &McpServerSpec) -> McpError {
             spec.title
         ),
         detail: "saved header value unreadable".into(),
+        may_have_run: false,
+    }
+}
+
+/// The connector has no sign-in now: none was made yet, or it `expired`.
+pub fn sign_in(spec: &McpServerSpec, expired: bool) -> McpError {
+    let message = match expired {
+        true => format!(
+            "The sign-in to {} has ended, so nothing was sent to it. Reconnect it to go on.",
+            spec.title
+        ),
+        false => format!(
+            "{} asks you to sign in first, so nothing was sent to it.",
+            spec.title
+        ),
+    };
+    McpError {
+        kind: Kind::SignIn { expired },
+        message,
+        detail: "no sign-in".into(),
+        may_have_run: false,
+    }
+}
+
+/// The access of a sign-in ended and its service did not renew it now.
+pub fn not_renewed(spec: &McpServerSpec) -> McpError {
+    McpError {
+        kind: Kind::Unavailable,
+        message: format!(
+            "The sign-in to {} could not be renewed just now, so nothing was sent to it. Try again in a moment.",
+            spec.title
+        ),
+        detail: "sign-in not renewed".into(),
         may_have_run: false,
     }
 }

@@ -34,7 +34,15 @@ import { McpConfiguration } from './McpConfiguration'
 import { ConnectorBadgeView } from './McpConnectorCard'
 import { McpOverview, type ServerActions, ServerOutcome, useServerActions } from './McpOverview'
 import { McpPermissions } from './McpPermissions'
-import { CONNECTORS_PATH, type ConnectorEntry, entryAt, entryBadge } from './mcpConnectors'
+import { McpSignInButton, McpSignInProgress } from './McpSignIn'
+import {
+  CONNECTORS_PATH,
+  type ConnectorEntry,
+  entryAt,
+  entryBadge,
+  signInNeeded,
+} from './mcpConnectors'
+import { type McpSignIn, useMcpSignIn } from './useMcpSignIn'
 
 const TABS = ['overview', 'configuration', 'permissions'] as const
 type Tab = (typeof TABS)[number]
@@ -83,8 +91,8 @@ function RemoveDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Remove {connector.title}?</AlertDialogTitle>
           <AlertDialogDescription>
-            The agent stops using it on the next message. The header values saved for it are deleted
-            with it.
+            The agent stops using it on the next message. The header values and the sign-in saved
+            for it are deleted with it.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error ? <p className="text-sm text-loss">{error}</p> : null}
@@ -183,7 +191,15 @@ function AddAction({ switching }: { switching: EntrySwitch }) {
   )
 }
 
-function Header({ entry, actions }: { entry: ConnectorEntry; actions: ServerActions }) {
+function Header({
+  entry,
+  actions,
+  signIn,
+}: {
+  entry: ConnectorEntry
+  actions: ServerActions
+  signIn: McpSignIn
+}) {
   const first = entry.servers[0] as McpConnector
   const custom = entry.kind === 'custom' ? first : null
   const [removing, setRemoving] = useState(false)
@@ -201,6 +217,9 @@ function Header({ entry, actions }: { entry: ConnectorEntry; actions: ServerActi
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {custom && signInNeeded(custom) ? (
+            <McpSignInButton connector={custom} signIn={signIn} />
+          ) : null}
           {entry.added ? null : <AddAction switching={switching} />}
           <MoreActions
             entry={entry}
@@ -211,6 +230,7 @@ function Header({ entry, actions }: { entry: ConnectorEntry; actions: ServerActi
         </div>
       </div>
       <ServerOutcome actions={actions} />
+      <McpSignInProgress title={entry.title} signIn={signIn} />
       {switching.error ? (
         <p role="alert" className="text-sm text-loss">
           {switching.error}
@@ -228,11 +248,12 @@ function Loaded({ entry }: { entry: ConnectorEntry }) {
   const tab = tabOf(params.get('tab'))
   const first = entry.servers[0] as McpConnector
   const actions = useServerActions(first)
+  const signIn = useMcpSignIn(entry.title, () => undefined)
   const openTab = (next: string) =>
     setParams(next === 'overview' ? {} : { tab: next }, { replace: true })
   return (
     <div className="space-y-6">
-      <Header entry={entry} actions={actions} />
+      <Header entry={entry} actions={actions} signIn={signIn} />
       <Tabs value={tab} onValueChange={openTab}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
@@ -243,7 +264,7 @@ function Loaded({ entry }: { entry: ConnectorEntry }) {
           <McpOverview entry={entry} />
         </TabsContent>
         <TabsContent value="configuration" className="pt-4">
-          <McpConfiguration servers={entry.servers} />
+          <McpConfiguration servers={entry.servers} signIn={signIn} />
         </TabsContent>
         <TabsContent value="permissions" className="pt-4">
           <McpPermissions servers={entry.servers} />

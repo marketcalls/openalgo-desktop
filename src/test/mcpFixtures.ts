@@ -55,6 +55,7 @@ export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConn
     last_test_message: null,
     test_current: false,
     auth_method: null,
+    sign_in: null,
     server_info: null,
     ...overrides,
   }
@@ -94,6 +95,7 @@ export function customConnector(overrides: Partial<McpConnector> = {}): McpConne
     last_test_message: null,
     test_current: false,
     auth_method: 'header',
+    sign_in: null,
     server_info: null,
     ...overrides,
   }

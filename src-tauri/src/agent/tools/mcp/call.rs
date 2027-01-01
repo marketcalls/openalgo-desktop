@@ -8,8 +8,9 @@ use super::{
 };
 use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::mcp::client::{tool_text, ToolResult};
+use crate::agent::mcp::client::{tool_text, McpClient, ToolResult};
 use crate::agent::mcp::errors::McpError;
+use crate::agent::mcp::headers::Credentials;
 use crate::agent::mcp::listing::{tool_name, Listed};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
@@ -180,13 +181,13 @@ async fn fetch(
             return Ok((text, 0));
         }
     }
-    let answered = match hub.open(&ctx.app, spec).await {
-        Ok((client, credentials)) => client.call_tool(&credentials, name, sent).await,
-        Err(e) => Err(e),
+    let call = move |client: Arc<McpClient>, credentials: Arc<Credentials>| async move {
+        client.call_tool(&credentials, name, sent).await
     };
-    answered
+    hub.ask(&ctx.app, spec, call)
+        .await
         .map(|result| kept(ctx, key, result))
-        .map_err(|e| failed("call_mcp_tool", spec, name, &e))
+        .map_err(|e| failed(ctx, "call_mcp_tool", spec, name, &e))
 }
 
 /// An answer's text and how long it took, kept for its later pages.
@@ -201,10 +202,16 @@ fn kept(ctx: &ToolCtx, key: String, result: ToolResult) -> (Arc<String>, u64) {
 }
 
 /// A call that brought no answer, as the model reads it.
-fn failed(tool: &str, spec: &McpServerSpec, name: &str, e: &McpError) -> ToolOutcome {
+fn failed(
+    ctx: &ToolCtx,
+    tool: &str,
+    spec: &McpServerSpec,
+    name: &str,
+    e: &McpError,
+) -> ToolOutcome {
     match tool_text(e) {
         Some(server_text) => tool_failed(tool, spec, name, e, server_text),
-        None => failure(tool, spec, e, Some(name)),
+        None => failure(ctx, tool, spec, e, Some(name)),
     }
 }
 
@@ -223,7 +230,7 @@ pub(super) fn finished(
             let (text, elapsed_ms) = kept(ctx, answer_key(spec, name, sent), result);
             respond(tool, spec, name, &text, 1, elapsed_ms)
         }
-        Err(e) => failed(tool, spec, name, &e),
+        Err(e) => failed(ctx, tool, spec, name, &e),
     }
 }
 

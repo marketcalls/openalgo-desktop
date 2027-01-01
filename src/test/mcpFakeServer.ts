@@ -42,7 +42,6 @@ export class FakeMcpServer {
   testOk = true
   /** What a probe of an address finds; `null` refuses it as not an MCP server. */
   probeFinds: McpAuthMethod | null = 'none'
-  probeBrowserSignIn = false
 
   constructor(rows: McpConnector[]) {
     this.rows = clone(rows)
@@ -65,7 +64,10 @@ export class FakeMcpServer {
       url,
       host: new URL(url).hostname,
       detected: this.probeFinds,
-      browser_sign_in: this.probeBrowserSignIn,
+      registration: this.probeFinds === 'oauth',
+      client_credentials: this.probeFinds === 'auto',
+      provider: null,
+      callback: null,
       name: 'Acme MCP',
     }
   }

@@ -1999,6 +1999,124 @@ Feature: The Agent and the chart Assistant
     Then nothing is sent
     But a request that is on its way ends, and the audit trail has what came of it
 
+  # Source: src-tauri/src/agent/mcp/oauth/flow.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_connector_is_signed_in_to_and_saved_once_it_answered"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "is signed in to first, and added once the trader connects"
+  @FR-AI-89
+  Scenario: Adding a connector the trader signs in to
+    Given a server that asks for a sign-in and names its service
+    When the trader adds it and signs in on the service's page
+    Then OpenAlgo shows which service signed them in and waits
+    And the connector is saved once the trader pressed Connect and its server answered
+
+  # Source: src-tauri/src/agent/mcp/oauth/flow.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "only_the_browser_this_sign_in_waits_for_is_taken"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "nobody_else_finishes_it_and_nobody_twice"
+  # Test: src-tauri/src/server/tests/agent_connector_sign_in.rs "a_stranger_at_the_callback_gets_one_plain_page"
+  @FR-AI-89
+  Scenario: Somebody else comes back in the trader's place
+    Given a sign-in to a connector that waits for the trader's browser
+    When an answer comes that is not this sign-in's, or from another address
+    Then it is turned away with one plain page
+    And the sign-in goes on waiting
+
+  # Source: src-tauri/src/agent/mcp/oauth/flow.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "from_another_computer_the_session_has_to_come_back"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_sign_in_from_elsewhere_needs_openalgo_at_its_https_address"
+  # Test: src-tauri/src/server/tests/proxy.rs "a_connector_sign_in_from_elsewhere_comes_back_with_its_session"
+  @FR-AI-89
+  Scenario: Signing in to a connector from another computer
+    Given OpenAlgo runs on a server and the trader uses it from another computer
+    When the trader signs in to a connector
+    Then it works at OpenAlgo's public https address, in the browser that is signed in to OpenAlgo
+    But at a plain http address the trader is told what is missing, and nothing is begun
+
+  # Source: src-tauri/src/agent/mcp/oauth/reach.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_service_cannot_lead_openalgo_astray"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_redirect_is_not_followed"
+  # Test: src-tauri/src/agent/mcp/oauth/reach.rs "a_name_that_leads_to_this_computer_or_its_network_is_not_dialled"
+  @FR-AI-89
+  Scenario: A server that leads the sign-in somewhere else
+    Given a connector on the internet
+    When it names a sign-in address on this computer, on the local network or without https
+    Then OpenAlgo does not contact that address
+    And the trader is told that the sign-in cannot be used
+
+  # Source: src-tauri/src/agent/mcp/oauth/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_client_id_and_secret_connect_at_once"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "the_traders_own_client_goes_only_to_its_service"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "takes a client ID and secret, and keeps no Authorization header with them"
+  @FR-AI-89
+  Scenario: A client ID and secret the trader made at the service
+    Given a service where the trader made a client ID and secret for OpenAlgo
+    When the trader enters both
+    Then the connector is connected without a page in the browser
+    And the secret is sent to that service only
+
+  # Source: src-tauri/src/agent/mcp/adding.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "how_a_connector_signs_in_is_changed_once_the_new_way_works"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "nothing_is_kept_of_a_sign_in_the_server_does_not_take"
+  @FR-AI-89
+  Scenario: A new way to sign in that does not work
+    Given a connector that works
+    When the trader changes how it signs in and its server does not answer to the new way
+    Then the connector stays as it was
+    And the access just given is ended at the service
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "access_about_to_end_is_renewed_once_for_everybody"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "access_turned_away_is_renewed_once"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_busy_service_is_asked_again_later"
+  @FR-AI-90
+  Scenario: Access that is about to end
+    Given a connector the trader signed in to
+    When its access is about to end and several answers use it at once
+    Then it is renewed one time and all of them go on
+    And a service that is only busy is asked again later
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs, src-tauri/src/agent/tools/mcp/sign_in.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_refused_renewal_ends_the_sign_in"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_renewal_without_an_answer_is_not_repeated"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "the_chat_shows_where_to_sign_in"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "reconnects a sign-in that stopped working"
+  @FR-AI-90
+  Scenario: A sign-in the service has ended
+    Given a connector whose service does not renew the sign-in any more
+    When the Agent wants to use it
+    Then nothing is sent to it
+    And the chat shows a card to sign in again
+    And the connector's page says since when and why
+
+  # Source: src-tauri/src/agent/mcp/oauth/record.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "access_stays_with_its_connector_and_its_address"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "no_token_is_logged"
+  @FR-AI-90
+  Scenario: Where a sign-in is sent
+    Given a connector the trader signed in to
+    When its address is changed
+    Then the sign-in is not sent to the new address
+    And no token is in the log or on a page
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_sign_out_during_a_renewal_wins"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_deleted_connector_takes_its_sign_in_with_it"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "signs out"
+  @FR-AI-90
+  Scenario: Signing out of a connector
+    Given a connector the trader signed in to
+    When the trader signs out of it or deletes it
+    Then OpenAlgo forgets the sign-in and ends it at the service
+    And a renewal that was under way is not kept
+
+  # Source: src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "an_approval_does_not_outlive_the_sign_in_it_was_given_under"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "an_approved_request_is_not_repeated_with_renewed_access"
+  @FR-AI-90
+  Scenario: An approval and another account
+    Given a request to a connector that waits for the trader's approval
+    When the trader signs in to the connector again, perhaps with another account
+    Then the approval given before sends nothing
+
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "openalgos_own_mcp_server_is_refused"

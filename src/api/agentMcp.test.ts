@@ -11,6 +11,7 @@ import {
   normalizeConnector,
   patchMcpConnector,
   probeMcpServer,
+  signInPageLink,
   testMcpConnector,
   updateMcpConnector,
 } from './agentMcp'
@@ -131,15 +132,25 @@ describe('connector routes', () => {
     client.post.mockResolvedValueOnce({
       data: {
         status: 'success',
-        data: { url: ADDRESS, host: 'mcp.acme.example', detected: 'header', browser_sign_in: true },
+        data: {
+          url: ADDRESS,
+          host: 'mcp.acme.example',
+          detected: 'oauth',
+          registration: true,
+          provider: 'accounts.acme.example',
+          callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
+        },
       },
     })
 
     expect(await probeMcpServer(ADDRESS)).toEqual({
       url: ADDRESS,
       host: 'mcp.acme.example',
-      detected: 'header',
-      browser_sign_in: true,
+      detected: 'oauth',
+      registration: true,
+      client_credentials: false,
+      provider: 'accounts.acme.example',
+      callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
       name: 'mcp.acme.example',
     })
     expect(client.post).toHaveBeenCalledWith('/agent/api/mcp/probe', { url: ADDRESS })
@@ -233,6 +244,35 @@ describe('normalizeConnector', () => {
     })
     expect(builtin?.auth_method).toBeNull()
     expect(builtin?.server_info).toBeNull()
+  })
+
+  it('takes a sign-in it does not know for one that is still to make', () => {
+    const at = (sign_in: unknown) => normalizeConnector({ key: 'acme', sign_in })?.sign_in
+    expect(at(null)).toBeNull()
+    expect(at({ state: 'signed_in', own_client: true })).toEqual({
+      state: 'signed_in',
+      ended_at: null,
+      own_client: true,
+    })
+    expect(at({ state: 'something new' })?.state).toBe('needs_sign_in')
+  })
+
+  it('opens a sign-in page only at https or on this computer', () => {
+    expect(signInPageLink('https://accounts.acme.example/authorize?state=1')).toBe(
+      'https://accounts.acme.example/authorize?state=1'
+    )
+    expect(signInPageLink('http://127.0.0.1:9000/authorize')).toBe(
+      'http://127.0.0.1:9000/authorize'
+    )
+    for (const refused of [
+      'http://accounts.acme.example/authorize',
+      'javascript:alert(1)',
+      'https://a:b@acme.example/',
+      'not an address',
+      '',
+      null,
+    ])
+      expect(signInPageLink(refused)).toBeNull()
   })
 
   it('drops a website that is not a plain https address', () => {

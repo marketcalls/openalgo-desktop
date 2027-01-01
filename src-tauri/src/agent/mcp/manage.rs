@@ -9,9 +9,11 @@
 
 use super::adding::off_runtime;
 use super::client::{Evidence, ServerCheck};
-use super::errors;
+use super::errors::{self, Kind};
 use super::listing::tool_name;
 use super::modules::{self, Module};
+use super::oauth::record::Record;
+use super::oauth::tokens;
 use super::permissions::{self, saved_fingerprint};
 use super::registry::{Connector, McpServerSpec, Source};
 use super::saved_tools;
@@ -112,6 +114,7 @@ fn connector_json(app: &AppState, connector: &Connector) -> Value {
         "module_slug": module.map(|m| &m.slug),
         "auth_method": custom.and_then(|r| r.auth_method).map(AuthMethod::as_str),
         "headers": store::header_states(app, &spec.key, &spec.header_names),
+        "sign_in": spec.signs_in.then(|| sign_in_json(app, spec)),
         "default_permission": spec.permissions.default,
         "tools": connector.tools().iter().map(|tool| saved_tools::shown(connector, tool)).collect::<Vec<_>>(),
         "unavailable_tools": unavailable,
@@ -120,6 +123,36 @@ fn connector_json(app: &AppState, connector: &Connector) -> Value {
         "last_test_message": row.and_then(|r| r.last_test_message.as_ref()),
         "test_current": row.is_some_and(|r| r.test_current()),
         "server_info": custom.map(|r| server_info_json(&r.server_info)),
+    })
+}
+
+fn sign_in_of(app: &AppState, spec: &McpServerSpec) -> Option<Record> {
+    match store::sign_in(app, spec) {
+        store::SignedIn::Is(stored) => stored.record(),
+        store::SignedIn::Changed => None,
+    }
+}
+
+/// Whether nothing is sent to a connector before the trader signed in to it.
+pub fn needs_sign_in(app: &AppState, spec: &McpServerSpec) -> bool {
+    spec.signs_in && sign_in_of(app, spec).is_none_or(|record| record.tokens.is_none())
+}
+
+/// Where a connector's sign-in is. Never a token.
+fn sign_in_json(app: &AppState, spec: &McpServerSpec) -> Value {
+    let record = sign_in_of(app, spec);
+    let signed_in = record.as_ref().is_some_and(|r| r.tokens.is_some());
+    let ended = record.as_ref().and_then(|r| r.ended);
+    let at = ended.and_then(|(at, _)| chrono::DateTime::from_timestamp(at as i64, 0));
+    json!({
+        "state": match (signed_in, ended) {
+            (true, _) => "signed_in",
+            (false, Some(_)) => "expired",
+            (false, None) => "needs_sign_in",
+        },
+        "ended_at": at.map(|at| at.to_rfc3339()),
+        "reason": ended.map(|(_, why)| why.as_str()),
+        "own_client": record.as_ref().is_some_and(|r| r.client.own),
     })
 }
 
@@ -291,10 +324,28 @@ async fn check_now(app: &Arc<AppState>, spec: &Arc<McpServerSpec>) -> ServerChec
         .off_runtime(move |app| credentials_for(app, &wanted))
         .await
         .unwrap_or_else(|_| Err(errors::key_unreadable(spec)));
-    match (credentials, app.agent.mcp().client(spec)) {
-        (Ok(credentials), Some(client)) => client.check(&credentials).await,
-        (Err(e), _) => failed(e),
-        (Ok(_), None) => failed(errors::unreachable(spec, "no transport")),
+    let (credentials, client) = match (credentials, app.agent.mcp().client(spec)) {
+        (Ok(credentials), Some(client)) => (credentials, client),
+        (Err(e), _) => return failed(e),
+        (Ok(_), None) => return failed(errors::unreachable(spec, "no transport")),
+    };
+    if !spec.signs_in {
+        return client.check(&credentials).await;
+    }
+    let sent = match tokens::access(app, spec).await {
+        Ok(access) => access,
+        Err(e) => return failed(e),
+    };
+    let credentials = credentials.with_access(sent.clone());
+    let check = client.check(&credentials).await;
+    let kind = check.result.as_ref().err().map(|e| &e.kind);
+    if !matches!(kind, Some(Kind::Refused { status: 401, .. })) {
+        return check;
+    }
+    // Turned away: once more with renewed access.
+    match tokens::turned_away(app, spec, &sent).await {
+        Ok(access) => client.check(&credentials.with_access(access)).await,
+        Err(e) => failed(e),
     }
 }
 
@@ -328,10 +379,11 @@ pub fn patch(app: &AppState, key: &str, body: &Map<String, Value>) -> Refused<Va
     saved(app, key)
 }
 
-/// `DELETE /agent/api/mcp/servers/{key}`: a connector the trader added, the
-/// values saved for it and its client.
-pub fn delete(app: &AppState, key: &str) -> Refused<Value> {
-    store::delete(app, key)?;
+/// Delete a connector the trader added, the values saved for it and its
+/// client. Answers the sign-in it had, for the caller to end at its service
+/// ([`super::adding::delete`]).
+pub fn delete(app: &AppState, key: &str) -> Refused<Option<Record>> {
+    let left = store::delete(app, key)?;
     app.agent.mcp().forget(key);
-    Ok(json!({"status": "success"}))
+    Ok(left)
 }

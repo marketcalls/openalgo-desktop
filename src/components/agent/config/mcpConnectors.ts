@@ -98,8 +98,17 @@ export function matchesSearch(entry: ConnectorEntry, query: string): boolean {
   return words.every((word) => haystack.includes(word))
 }
 
+/** The sign-in a custom connector needs before it can answer, or null. */
+export function signInNeeded(connector: McpConnector): 'needs_sign_in' | 'expired' | null {
+  const state = connector.sign_in?.state
+  return state === 'needs_sign_in' || state === 'expired' ? state : null
+}
+
 /** The one badge on a card or a page header. */
 export function entryBadge(entry: ConnectorEntry): ConnectorBadge {
+  const needed = entry.servers.map(signInNeeded)
+  if (needed.includes('expired')) return { tone: 'attention', text: 'Sign-in expired' }
+  if (needed.includes('needs_sign_in')) return { tone: 'attention', text: 'Needs sign-in' }
   const on = entry.servers.filter((server) => server.enabled)
   if (on.length === 0) return { tone: 'muted', text: entry.added ? 'Off' : 'Not added' }
   if (on.some((server) => server.status === 'unavailable'))
@@ -109,6 +118,11 @@ export function entryBadge(entry: ConnectorEntry): ConnectorBadge {
 
 /** The sentence a connector's page shows about its connection. */
 export function connectionSentence(connector: McpConnector): string {
+  const needed = signInNeeded(connector)
+  if (needed === 'expired')
+    return `OpenAlgo lost access to ${connector.title}: its sign-in stopped working. Reconnect to use it again.`
+  if (needed === 'needs_sign_in')
+    return `${connector.title} needs you to sign in before the agent can use it.`
   if (!connector.enabled) {
     if (connector.source === 'custom' && !connector.test_current)
       return connector.last_test_ok === false && connector.last_test_message
@@ -128,6 +142,8 @@ export function connectionSentence(connector: McpConnector): string {
 
 /** How OpenAlgo proves who it is to these servers, in a few words. */
 export function authorizationText(servers: McpConnector[]): string {
+  if (servers.some((server) => server.auth_method === 'oauth')) return 'Your sign-in in the browser'
+  if (servers.some((server) => server.auth_method === 'auto')) return 'Its own client ID and secret'
   return servers.some((server) => server.auth_method === 'header')
     ? 'A key in a header'
     : 'No sign-in needed'

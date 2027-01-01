@@ -360,17 +360,4 @@ describe('a server that wants a key', () => {
     await waitFor(() => expect(onAdded).toHaveBeenCalled())
     expect(document.body.innerHTML).not.toContain(secret)
   })
-
-  it('says when the service wants a sign-in in the browser', async () => {
-    const user = userEvent.setup()
-    server.probeFinds = 'header'
-    server.probeBrowserSignIn = true
-    const dialog = renderDialog()
-
-    await lookAt(user, dialog)
-
-    expect(
-      within(dialog).getByText(/mcp\.acme\.example asks for a browser sign-in/)
-    ).toBeInTheDocument()
-  })
 })

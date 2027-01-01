@@ -243,7 +243,11 @@ impl McpClient {
                 Ok(tools)
             }
             Err(e) => {
-                state.failure = Some((e.clone(), self.clock.now() + self.spec.negative_cache_ttl));
+                // What is turned away now may be let in with renewed access.
+                if !(self.spec.signs_in && matches!(e.kind, Kind::Refused { .. })) {
+                    let until = self.clock.now() + self.spec.negative_cache_ttl;
+                    state.failure = Some((e.clone(), until));
+                }
                 Err(e)
             }
         }
@@ -802,7 +806,7 @@ impl McpClient {
                 let sign_in = reply
                     .header("www-authenticate")
                     .is_some_and(|c| c.to_ascii_lowercase().contains("resource_metadata"));
-                return Err(errors::refused(&self.spec, sign_in, &detail));
+                return Err(errors::refused(&self.spec, sign_in, reply.status, &detail));
             }
             return Err(errors::protocol(
                 &self.spec,

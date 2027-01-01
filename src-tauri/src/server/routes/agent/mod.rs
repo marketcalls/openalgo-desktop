@@ -6,13 +6,17 @@
 //! its summary and fresh start ([`long_chats`]), the configuration routes
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
 //! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
-//! the external data routes ([`external`]), what the answers used
+//! the connectors ([`external`]) and signing in to one
+//! ([`connector_sign_in`]), what the answers used
 //! ([`usage`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
 //! for the approval card), and the reads a card in an answer makes
 //! ([`views`]).
 //! Every route needs the signed-in user and carries the session's CSRF token
-//! on writes, like every page route; none is public.
+//! on writes, like every page route. Two are public and have a credential of
+//! their own: where the browser comes back to from a connector's sign-in
+//! ([`connector_sign_in`]), and the server build's upload of a ChatGPT
+//! sign-in.
 //!
 //! The handlers read the request, call one service in `crate::agent` and
 //! shape the reply. Limits as the web: 240 requests a minute across the
@@ -27,6 +31,7 @@ pub mod bots;
 pub mod chat;
 pub mod chatgpt;
 pub mod config;
+pub mod connector_sign_in;
 pub mod conversations;
 pub mod external;
 pub mod follow_ups;
@@ -75,6 +80,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(websearch::table());
     routes.extend(voice::table());
     routes.extend(external::table());
+    routes.extend(connector_sign_in::table());
     routes.extend(usage::table());
     routes.extend(follow_ups::table());
     routes.extend(long_chats::table());

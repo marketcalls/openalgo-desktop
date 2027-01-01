@@ -252,6 +252,8 @@ impl AgentModule {
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
+        // And one to a connector.
+        self.mcp.sign_ins().stop();
         self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {

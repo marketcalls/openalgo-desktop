@@ -158,7 +158,7 @@ fn move_to(d: &Desk, version: store::Version) -> Edit {
         description: row.description,
         use_for: row.use_for,
         headers: Vec::new(),
-        auth_method: None,
+        auth: None,
         proven: None,
     }
 }

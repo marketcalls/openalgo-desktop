@@ -11,6 +11,12 @@
  * | getMcpConnectors    | GET    /agent/api/mcp                        |                     | McpConnectorsListing, flat      |
  * | probeMcpServer      | POST   /agent/api/mcp/probe                  | `{url}`             | `{data: McpProbe}`; 422 when it is not an MCP server; saves nothing |
  * | addMcpConnector     | POST   /agent/api/mcp/servers                | McpConnectorAdd     | `{data: McpConnector}`, tested and on; 422 with nothing saved |
+ * | startNewMcpSignIn   | POST   /agent/api/mcp/sign-ins               | McpConnectorAdd     | `{data: McpSignInStatus}`; nothing saved yet |
+ * | startMcpSignIn      | POST   /agent/api/mcp/servers/<key>/sign-in  |                     | `{data: McpSignInStatus}`; 409 when the row cannot sign in |
+ * | getMcpSignIn        | GET    /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpSignInStatus}`; 404 for another session's sign-in |
+ * | finishMcpSignIn     | POST   /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpConnector}`; 409 or 422 with nothing saved |
+ * | cancelMcpSignIn     | DELETE /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpSignInStatus}`       |
+ * | signOutMcpConnector | POST   /agent/api/mcp/servers/<key>/sign-out |                     | `{data: McpConnector}`          |
  * | changeMcpSignIn     | PUT    /agent/api/mcp/servers/<key>/auth     | McpSignInChange     | `{data: McpConnector}`; 422 with nothing changed |
  * | updateMcpConnector  | PUT    /agent/api/mcp/servers/<key>          | McpConnectorEdit    | `{data: McpConnector}`; 409 for builtin rows |
  * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | McpConnectorPatch   | `{data: McpConnector}`          |
@@ -21,9 +27,11 @@
  * The global switch is `mcp_enabled` on the agent settings, written through
  * `updateSettings` in `./agent`.
  *
- * Desktop: the web's browser sign-in and Auto-connect for a connector, a
- * connector's own views and its reviewed vendor modules (with their logos and
- * keys) are not here yet.
+ * Desktop: a connector's own views and its reviewed vendor modules (with
+ * their logos and keys) are not here yet. One set of sign-in routes serves a
+ * connector that is saved and one being added; the trader confirms a sign-in
+ * here (`finishMcpSignIn`) and not on a page of the browser; OpenAlgo
+ * publishes no client document of its own.
  *
  * Security invariants of this contract:
  *
@@ -31,6 +39,9 @@
  *   edit or a change of sign-in. No answer carries one. A listing names each
  *   header, says whether a value is saved, and may carry the server's
  *   display-safe fingerprint.
+ * - A client secret travels the same one way. A sign-in's tokens never reach
+ *   this page: `sign_in` says only whether there is one.
+ * - A sign-in's page opens only when it is https, or on this computer.
  * - In an edit, a header value of `true` keeps the saved value; a saved header
  *   left out of the map is deleted with its value. A saved value is never
  *   kept for an address on another server: the server refuses such an edit.
@@ -125,7 +136,22 @@ export interface McpServerInfo {
 }
 
 /** How a custom connector proves who it is. */
-export type McpAuthMethod = 'header' | 'none'
+export type McpAuthMethod = 'oauth' | 'auto' | 'header' | 'none'
+
+/** Desktop: where a connector's sign-in is. Never a token. */
+export interface McpConnectorSignIn {
+  state: 'needs_sign_in' | 'signed_in' | 'expired'
+  /** When it stopped working, ISO 8601. */
+  ended_at: string | null
+  /** The trader's own OAuth client is saved for it. */
+  own_client: boolean
+}
+
+/** An OAuth client the trader created at the service. */
+export interface McpOwnClient {
+  id: string
+  secret?: string
+}
 
 /** One header a connector sends. Never carries the value. */
 export interface McpSavedHeader {
@@ -175,6 +201,8 @@ export interface McpConnector {
   test_current: boolean
   /** Custom rows: how it signs in. Null for builtin rows. */
   auth_method: McpAuthMethod | null
+  /** Its sign-in, for one that signs in with `oauth` or `auto`. */
+  sign_in: McpConnectorSignIn | null
   /** Custom rows: what its server said about itself. Null for builtin rows. */
   server_info: McpServerInfo | null
 }
@@ -219,10 +247,16 @@ export interface McpConnectorsListing {
 export interface McpProbe {
   url: string
   host: string
-  /** `header` when the server refused a call without a credential. */
+  /** `header` when the server refused a call and names no sign-in OpenAlgo can use. */
   detected: McpAuthMethod
-  /** Desktop: it asked for a sign-in in the browser, which OpenAlgo cannot do for a connector yet. */
-  browser_sign_in: boolean
+  /** OpenAlgo can register itself at its sign-in. */
+  registration: boolean
+  /** It gives apps their own access with a client ID and secret. */
+  client_credentials: boolean
+  /** The host the trader signs in at. */
+  provider: string | null
+  /** OpenAlgo's return address, which an OAuth client of the trader's has to name. */
+  callback: string | null
   /** The server's own name, else its host. */
   name: string
 }
@@ -236,6 +270,8 @@ export interface McpConnectorAdd {
   /** Header name to value. With `header`, one of them carries the key. */
   headers: Record<string, string>
   auth_method: McpAuthMethod
+  /** The trader's own OAuth client, or the one Auto-connect uses. */
+  client?: McpOwnClient
 }
 
 /** A new way for a custom connector to sign in, kept only once it works. */
@@ -243,6 +279,30 @@ export interface McpSignInChange {
   auth_method: McpAuthMethod
   /** Header name to a new value, or `true` to keep the saved one. */
   headers: Record<string, string | true>
+  client?: McpOwnClient
+}
+
+const SIGN_IN_STATES = [
+  'waiting',
+  'returned',
+  'finishing',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'expired',
+] as const
+
+export type McpSignInState = (typeof SIGN_IN_STATES)[number]
+
+/** One sign-in, for the session that started it. */
+export interface McpSignInStatus {
+  flow_id: string
+  state: McpSignInState
+  /** The page to open, while it waits for the browser. */
+  authorization_url: string | null
+  /** The host the trader signs in at. */
+  provider: string
+  message: string | null
 }
 
 /** An edit of a custom connector. Clears its test, so it has to pass again before it can be switched on. */
@@ -274,7 +334,7 @@ export interface McpConnectorCheck {
 }
 
 /** The model-facing key rule, `^[a-z][a-z0-9_]{1,31}$`. */
-const MCP_KEY_PATTERN = /^[a-z][a-z0-9_]{1,31}$/
+export const MCP_KEY_PATTERN = /^[a-z][a-z0-9_]{1,31}$/
 
 const MAX_CUSTOM_CONNECTORS = 20
 
@@ -380,6 +440,21 @@ function normalizeUnavailable(value: unknown): McpUnavailableTool[] {
   })
 }
 
+const LOOPBACK: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** A sign-in page that may be opened: https, or a service on this computer. */
+export function signInPageLink(value: string | null | undefined): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    const safe =
+      url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname))
+    return safe && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+}
+
 /** An https address with no user name or password in it, else null. */
 function httpsLink(value: string | null | undefined): string | null {
   if (!value) return null
@@ -407,7 +482,20 @@ function normalizeServerInfo(value: unknown): McpServerInfo | null {
 }
 
 function normalizeAuthMethod(value: unknown): McpAuthMethod | null {
-  return value === 'header' || value === 'none' ? value : null
+  return value === 'oauth' || value === 'auto' || value === 'header' || value === 'none'
+    ? value
+    : null
+}
+
+/** A sign-in that is not known to work is one to make. */
+function normalizeConnectorSignIn(value: unknown): McpConnectorSignIn | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = record(value)
+  return {
+    state: raw.state === 'signed_in' || raw.state === 'expired' ? raw.state : 'needs_sign_in',
+    ended_at: textOrNull(raw.ended_at),
+    own_client: raw.own_client === true,
+  }
 }
 
 function normalizeTools(value: unknown): McpConnectorTool[] {
@@ -453,6 +541,7 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     last_test_message: textOrNull(raw.last_test_message),
     test_current: raw.test_current === true,
     auth_method: source === 'custom' ? normalizeAuthMethod(raw.auth_method) : null,
+    sign_in: source === 'custom' ? normalizeConnectorSignIn(raw.sign_in) : null,
     server_info: source === 'custom' ? normalizeServerInfo(raw.server_info) : null,
   }
 }
@@ -529,7 +618,10 @@ export async function probeMcpServer(url: string): Promise<McpProbe> {
     url: text(raw.url),
     host: text(raw.host),
     detected: normalizeAuthMethod(raw.detected) ?? 'none',
-    browser_sign_in: raw.browser_sign_in === true,
+    registration: raw.registration === true,
+    client_credentials: raw.client_credentials === true,
+    provider: textOrNull(raw.provider),
+    callback: textOrNull(raw.callback),
     name: text(raw.name) || text(raw.host),
   }
 }
@@ -538,6 +630,48 @@ export async function probeMcpServer(url: string): Promise<McpProbe> {
 export async function addMcpConnector(body: McpConnectorAdd): Promise<McpConnector | null> {
   const response = await webClient.post(`${MCP_BASE}/servers`, body)
   return connectorFrom(response.data)
+}
+
+function signInFrom(body: unknown): McpSignInStatus {
+  const raw = record(record(body).data)
+  return {
+    flow_id: text(raw.flow_id),
+    state: SIGN_IN_STATES.find((state) => state === raw.state) ?? 'failed',
+    authorization_url: signInPageLink(textOrNull(raw.authorization_url)),
+    provider: text(raw.provider),
+    message: textOrNull(raw.message),
+  }
+}
+
+function signInUrl(flowId: string): string {
+  return `${MCP_BASE}/sign-ins/${encodeURIComponent(flowId)}`
+}
+
+/** Sign in to a connector before it is saved. Open `authorization_url` in a new tab. */
+export async function startNewMcpSignIn(body: McpConnectorAdd): Promise<McpSignInStatus> {
+  return signInFrom((await webClient.post(`${MCP_BASE}/sign-ins`, body)).data)
+}
+
+/** Sign in to a saved connector, or reconnect it. Auto-connect is done at once. */
+export async function startMcpSignIn(key: string): Promise<McpSignInStatus> {
+  return signInFrom((await webClient.post(`${serverUrl(key)}/sign-in`)).data)
+}
+
+export async function getMcpSignIn(flowId: string): Promise<McpSignInStatus> {
+  return signInFrom((await webClient.get(signInUrl(flowId))).data)
+}
+
+/** Connect once the browser came back: the sign-in is completed, tested and saved. */
+export async function finishMcpSignIn(flowId: string): Promise<McpConnector | null> {
+  return connectorFrom((await webClient.post(signInUrl(flowId))).data)
+}
+
+export async function cancelMcpSignIn(flowId: string): Promise<void> {
+  await webClient.delete(signInUrl(flowId))
+}
+
+export async function signOutMcpConnector(key: string): Promise<void> {
+  await webClient.post(`${serverUrl(key)}/sign-out`)
 }
 
 /** Change how a custom connector signs in, once the new way works. */
@@ -593,5 +727,6 @@ export function mcpErrorMessage(error: unknown, fallback: string): string {
 
 export const mcpQueryKeys = {
   list: () => agentQueryKeys.mcp(),
+  signIn: (flowId: string) => [...agentQueryKeys.all, 'mcp-sign-in', flowId] as const,
   probe: (url: string) => [...agentQueryKeys.all, 'mcp-probe', url] as const,
 }

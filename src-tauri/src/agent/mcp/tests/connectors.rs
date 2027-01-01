@@ -36,7 +36,7 @@ async fn nse_is_on_and_a_trader_who_switched_it_off_keeps_it_off() {
 async fn what_ships_with_openalgo_is_neither_edited_nor_deleted() {
     let d = desk();
     let edited = d.edit("nse_bhavcopy", acme()).await.unwrap_err();
-    let deleted = manage::delete(&d.t.ctx, "nse_bhavcopy").unwrap_err();
+    let deleted = manage::delete(&d.t.ctx, "nse_bhavcopy").err().unwrap();
     let signed = d.change_auth("nse_bhavcopy", acme()).await.unwrap_err();
     for refused in [edited, deleted, signed] {
         assert_eq!(refused.status, 409, "{}", refused.message());
@@ -105,8 +105,16 @@ async fn what_may_not_be_added_is_refused_before_anything_is_sent() {
     let port = d.t.ctx.server_config().http_port;
     let own = format!("http://127.0.0.1:{}/mcp", port);
     for (change, status, words) in [
-        (json!({"auth_method": "oauth"}), 409, "in the browser yet"),
-        (json!({"auth_method": "auto"}), 409, "in the browser yet"),
+        (
+            json!({"auth_method": "oauth", "headers": {}}),
+            409,
+            "Sign in to the service first",
+        ),
+        (
+            json!({"auth_method": "auto", "headers": {}}),
+            400,
+            "client secret",
+        ),
         (json!({"auth_method": null}), 400, "Choose how"),
         (json!({"headers": {}}), 400, "Enter the header"),
         (json!({"headers": {"Host": "x"}}), 400, "sets the Host"),
@@ -168,6 +176,7 @@ async fn at_most_twenty_are_kept() {
         use_for: String::new(),
         headers: Vec::new(),
         auth_method: AuthMethod::None,
+        sign_in: None,
     };
     for n in 0..store::MAX_CUSTOM {
         store::create(&d.t.ctx, &draft(n), &Tested::default()).unwrap();
@@ -194,31 +203,12 @@ async fn an_address_is_looked_at_without_saving_anything() {
     let probe = |url: &str| {
         let body = object(json!({"url": url}));
         let app = d.t.ctx.clone();
-        async move { adding::probe(&app, &body).await }
+        async move { adding::probe(&app, &body, None).await }
     };
     let open = probe(URL).await.unwrap();
     assert_eq!(
         (&open["detected"], &open["name"], &open["host"]),
         (&json!("none"), &json!("fake-server"), &json!("192.0.2.10"))
-    );
-
-    d.server
-        .on("initialize", respond(|_, _| Ok(reply_raw(401, &[], ""))));
-    let locked = probe(URL).await.unwrap();
-    assert_eq!(
-        (&locked["detected"], &locked["browser_sign_in"]),
-        (&json!("header"), &json!(false))
-    );
-
-    let challenge = r#"Bearer resource_metadata="https://192.0.2.10/.well-known""#;
-    d.server.on(
-        "initialize",
-        respond(move |_, _| Ok(reply_raw(401, &[("www-authenticate", challenge)], ""))),
-    );
-    let browser = probe(URL).await.unwrap();
-    assert_eq!(
-        (&browser["detected"], &browser["browser_sign_in"]),
-        (&json!("header"), &json!(true))
     );
 
     d.server.on(
@@ -320,7 +310,8 @@ async fn deleting_one_takes_its_values() {
     assert!(d.sealed().is_empty());
     assert_eq!(d.keys_on(), ["nse_bhavcopy", "nse_cm_market"]);
     assert_eq!(manage::require(&d.t.ctx, "acme").unwrap_err().status, 404);
-    assert_eq!(manage::delete(&d.t.ctx, "acme").unwrap_err().status, 404);
+    let again = manage::delete(&d.t.ctx, "acme").err().unwrap();
+    assert_eq!(again.status, 404);
 }
 
 /// A server may send the key back in a description, an answer or an error.
@@ -670,6 +661,7 @@ async fn a_name_taken_again_is_another_connector() {
                     use_for: String::new(),
                     headers: vec![(HEADER.into(), other_key().into())],
                     auth_method: AuthMethod::Header,
+                    sign_in: None,
                 };
                 let tested = Tested {
                     message: "Not reached yet.".into(),

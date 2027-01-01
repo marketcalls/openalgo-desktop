@@ -10,8 +10,10 @@
 //! and using them ([`connectors`]), what their tools may do without the
 //! trader ([`permissions`]), what the trader reads before allowing one
 //! ([`shown`]), the request sent after they approved it ([`action`]) and
-//! what stays of the settings when a connector is written again ([`kept`]); [`desk`] is what these share. Nothing here touches the
-//! network.
+//! what stays of the settings when a connector is written again ([`kept`]);
+//! [`desk`] is what these share. Signing in to one in the browser
+//! ([`sign_in`]) and the access in use ([`renewal`]) go through a service on
+//! this computer ([`service`]). Nothing here touches the network.
 
 mod action;
 mod client;
@@ -21,8 +23,11 @@ mod http;
 mod kept;
 mod once;
 mod permissions;
+mod renewal;
 mod rules;
+mod service;
 mod shown;
+mod sign_in;
 mod toolkit;
 
 use super::client::McpClient;

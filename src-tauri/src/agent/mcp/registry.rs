@@ -16,7 +16,7 @@
 
 use super::listing::{tool_name, Tool};
 use super::permissions::{self, Permission, Permissions, Standing};
-use super::store::{Row, Version};
+use super::store::{AuthMethod, Row, Version};
 use super::{modules, tool_names};
 use crate::agent::contract::tool::{Surface, Surfaces};
 use serde_json::{json, Value};
@@ -103,6 +103,8 @@ pub struct McpServerSpec {
     /// what its server marks as only reading can be allowed, and http to
     /// this computer is.
     pub added: bool,
+    /// It sends the access of a sign-in (`super::oauth`).
+    pub signs_in: bool,
     /// What each tool may do without the trader.
     pub permissions: Permissions,
     /// The headers sent with every request; their values are read for each
@@ -139,6 +141,7 @@ impl McpServerSpec {
             deny_tools: Vec::new(),
             reviewed_read_tools: Vec::new(),
             added: false,
+            signs_in: false,
             permissions: Permissions::default(),
             header_names: Vec::new(),
             version: Version::default(),
@@ -422,6 +425,7 @@ pub fn custom_spec(row: &Row) -> McpServerSpec {
         call_deadline: CUSTOM_CALL_DEADLINE,
         deny_tools: modules::hidden_at(&host),
         added: true,
+        signs_in: row.auth_method.is_some_and(AuthMethod::signs_in),
         permissions: row.permissions.clone(),
         header_names: row.header_names.clone(),
         version: row.version(),

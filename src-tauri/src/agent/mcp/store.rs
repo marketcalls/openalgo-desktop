@@ -26,6 +26,7 @@
 use super::address::same_server;
 use super::headers::{secret_name, Credentials, Given, Header};
 use super::modules;
+use super::oauth::record::{self, Record, Stored};
 use super::permissions::{all_accepted, Permission, Permissions};
 use super::registry::{Connector, McpServerSpec, Source};
 use super::saved_tools::with_accepted;
@@ -53,6 +54,10 @@ pub(super) const CHANGED: &str = "This connector was changed meanwhile. Try agai
 pub enum AuthMethod {
     Header,
     None,
+    /// The trader signs in to it in the browser.
+    Browser,
+    /// OpenAlgo's own access, for a client ID and secret.
+    Auto,
 }
 
 impl AuthMethod {
@@ -60,13 +65,25 @@ impl AuthMethod {
         match self {
             AuthMethod::Header => "header",
             AuthMethod::None => "none",
+            AuthMethod::Browser => "oauth",
+            AuthMethod::Auto => "auto",
         }
     }
 
+    /// Whether it sends access of a sign-in (`oauth`).
+    pub fn signs_in(self) -> bool {
+        matches!(self, AuthMethod::Browser | AuthMethod::Auto)
+    }
+
     fn named(name: &str) -> Option<AuthMethod> {
-        [AuthMethod::Header, AuthMethod::None]
-            .into_iter()
-            .find(|method| method.as_str() == name)
+        [
+            AuthMethod::Header,
+            AuthMethod::None,
+            AuthMethod::Browser,
+            AuthMethod::Auto,
+        ]
+        .into_iter()
+        .find(|method| method.as_str() == name)
     }
 }
 
@@ -299,6 +316,92 @@ pub fn credentials(app: &AppState, spec: &McpServerSpec) -> Keys {
     }
 }
 
+/// A connector's sign-in, or that the one saved now is another connector.
+pub enum SignedIn {
+    Changed,
+    Is(Stored),
+}
+
+/// The sign-in of the connector `spec` describes, as [`credentials`] reads
+/// its header values.
+pub fn sign_in(app: &AppState, spec: &McpServerSpec) -> SignedIn {
+    let Ok(conn) = app.sqlite.conn() else {
+        return SignedIn::Is(Stored::Unreadable);
+    };
+    let stored = record::load(&conn, &app.security, &spec.key, &spec.url);
+    match find(&conn, &spec.key) {
+        Err(_) => SignedIn::Is(Stored::Unreadable),
+        Ok(Some(row)) if row.version() == spec.version && row.url == spec.url => {
+            SignedIn::Is(stored)
+        }
+        Ok(_) => SignedIn::Changed,
+    }
+}
+
+fn save_record(
+    app: &AppState,
+    conn: &Connection,
+    key: &str,
+    record: &Record,
+) -> std::result::Result<Record, Failure> {
+    record::save(conn, &app.security, key, record)
+        .map_err(|_| Refusal::new(500, NOT_SAVED, None).into())
+}
+
+/// Put a sign-in the trader just made in place of the one the connector has,
+/// or only forget that one; it is answered. Another sign-in may be another
+/// account, so the connector's revision moves: an approval given for the one
+/// before is not sent for this one, and an answer still running ends there.
+pub fn put_sign_in(
+    app: &AppState,
+    key: &str,
+    version: Version,
+    sign_in: Option<&Record>,
+) -> std::result::Result<Option<Record>, Refusal> {
+    write(app, "sign in to", |conn| {
+        let row = custom(conn, key, "signed in to")?;
+        if row.version() != version {
+            return Err(Refusal::new(409, CHANGED, None).into());
+        }
+        let before = record::load(conn, &app.security, key, &row.url).record();
+        match sign_in {
+            Some(record) if record.url != row.url => {
+                return Err(Refusal::new(409, CHANGED, None).into())
+            }
+            Some(record) => {
+                save_record(app, conn, key, record)?;
+            }
+            None => record::forget(conn, key)?,
+        }
+        conn.execute(
+            "UPDATE ag_mcp_server
+                SET tested_rev = CASE WHEN tested_rev = config_rev THEN config_rev + 1 END,
+                    config_rev = config_rev + 1, updated_at = ?2
+              WHERE key = ?1",
+            params![key, stamp(app.now())],
+        )?;
+        Ok(before)
+    })
+}
+
+/// Save a renewed sign-in over the one it was renewed from; `None`, and
+/// nothing written, when that is not the one saved now. The same account
+/// goes on, so the connector's revision stays.
+pub fn replace_sign_in(
+    app: &AppState,
+    key: &str,
+    was: &Record,
+    now: &Record,
+) -> std::result::Result<Option<Record>, Refusal> {
+    write(app, "renew the sign-in of", |conn| {
+        match record::load(conn, &app.security, key, &was.url) {
+            Stored::Saved(saved) if saved.is(was) => save_record(app, conn, key, now).map(Some),
+            Stored::Unreadable => Err(Refusal::new(500, NOT_SAVED, None).into()),
+            _ => Ok(None),
+        }
+    })
+}
+
 /// Each header's name, whether a value is saved, and its fingerprint.
 /// Never a value.
 pub fn header_states(app: &AppState, key: &str, names: &[String]) -> Vec<Value> {
@@ -403,6 +506,8 @@ pub struct Draft {
     pub use_for: String,
     pub headers: Vec<(String, Secret)>,
     pub auth_method: AuthMethod,
+    /// Its sign-in, when it has one.
+    pub sign_in: Option<Record>,
 }
 
 fn taken(key: &str) -> Refusal {
@@ -486,6 +591,9 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
         )?;
         for header in &draft.headers {
             put_header(conn, &app.security, &draft.key, header)?;
+        }
+        if let Some(record) = &draft.sign_in {
+            save_record(app, conn, &draft.key, record)?;
         }
         write_test(app, conn, &draft.key, tested)?;
         Ok(())
@@ -649,8 +757,9 @@ pub struct Edit {
     pub description: String,
     pub use_for: String,
     pub headers: Vec<Header>,
-    /// A new way to prove who it is; none keeps the one it has.
-    pub auth_method: Option<AuthMethod>,
+    /// A new way to prove who it is, and the sign-in that goes with it; none
+    /// keeps the one it has.
+    pub auth: Option<(AuthMethod, Option<Record>)>,
     /// The new settings have already passed a test: the test, and whether
     /// the connector is on.
     pub proven: Option<Proven>,
@@ -694,6 +803,15 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
         replace_headers(app, conn, &row, &edit.headers)?;
         let names: Vec<&str> = edit.headers.iter().map(|h| h.name.as_str()).collect();
         let moved = edit.url != row.url;
+        match &edit.auth {
+            Some((_, Some(record))) => {
+                save_record(app, conn, key, record)?;
+            }
+            Some((_, None)) => record::forget(conn, key)?,
+            // What was given for one address is not for another.
+            None if moved => record::forget(conn, key)?,
+            None => {}
+        }
         conn.execute(
             "UPDATE ag_mcp_server
                 SET title = ?2, url = ?3, description = ?4, use_for = ?5, header_names = ?6,
@@ -711,7 +829,7 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
                 edit.description,
                 edit.use_for,
                 as_json(&names),
-                edit.auth_method.map(AuthMethod::as_str),
+                edit.auth.as_ref().map(|(method, _)| method.as_str()),
                 edit.proven.as_ref().is_some_and(|p| p.enabled),
                 row.config_rev + 1,
                 moved,
@@ -752,27 +870,30 @@ fn replace_headers(
     Ok(())
 }
 
-/// Delete a connector the trader added and every value saved for it.
-pub fn delete(app: &AppState, key: &str) -> std::result::Result<(), Refusal> {
+/// Delete a connector the trader added and every value saved for it. Answers
+/// the sign-in it had.
+pub fn delete(app: &AppState, key: &str) -> std::result::Result<Option<Record>, Refusal> {
     write(app, "delete", |conn| {
         let row = custom(conn, key, "deleted")?;
         for name in &row.header_names {
             secrets::delete(conn, &secret_name(&row.key, name))?;
         }
+        let left = record::load(conn, &app.security, key, &row.url).record();
+        record::forget(conn, key)?;
         conn.execute("DELETE FROM ag_mcp_server WHERE key = ?1", [key])?;
-        Ok(())
+        Ok(left)
     })
 }
 
 /// A fresh start or an account reset took every sealed value: a connector
-/// that sends one goes off and has to pass a test again once its values are
+/// that sends one or signs in goes off and has to pass a test again once its values are
 /// entered.
 pub fn forget_values(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE ag_mcp_server
             SET enabled = 0, config_rev = config_rev + 1, tested_rev = NULL, last_test_ok = NULL,
                 last_tested_at = NULL, last_test_message = NULL
-          WHERE COALESCE(header_names, '[]') <> '[]'",
+          WHERE COALESCE(header_names, '[]') <> '[]' OR auth_method IN ('oauth', 'auto')",
         [],
     )?;
     Ok(())

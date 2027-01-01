@@ -4,6 +4,7 @@
 //! surface is never taught a tool it does not have. The web's lines about
 //! `sql` and `show_media` are for tools the desktop does not have.
 
+use super::manage::needs_sign_in;
 use super::registry::McpServerSpec;
 use crate::agent::contract::policy::SectionSource;
 use crate::agent::contract::tool::{BotScope, Capabilities, Surface};
@@ -37,7 +38,12 @@ const RULES: &str = "- The broker tools come first for live quotes, intraday can
 /// How a tool that needs the trader is run (the web's `_APPROVAL_RULE`).
 const APPROVAL_RULE: &str = "- A tool list_mcp_tools marks approval_required runs only through request_mcp_action, with the same server, tool and arguments: the operator sees the exact arguments and approves or declines. call_mcp_tool refuses it. Say what the call will do before asking.";
 
-fn server_line(spec: &McpServerSpec) -> String {
+const NEEDS_SIGN_IN: &str = " It needs the operator to sign in first and answers nothing until then; a call shows them the sign-in.";
+
+/// A connector offered here, and whether it waits for the trader's sign-in.
+pub type Offered = (Arc<McpServerSpec>, bool);
+
+fn server_line((spec, needs_sign_in): &Offered) -> String {
     let mut line = format!("- {} ({})", spec.key, spec.title);
     let (use_for, description) = (sentence(&spec.use_for), sentence(&spec.description));
     if !use_for.is_empty() {
@@ -48,6 +54,9 @@ fn server_line(spec: &McpServerSpec) -> String {
     if !spec.caveats.is_empty() {
         line.push(' ');
         line.push_str(&sentence(&spec.caveats));
+    }
+    if *needs_sign_in {
+        line.push_str(NEEDS_SIGN_IN);
     }
     line
 }
@@ -63,25 +72,25 @@ fn sentence(text: &str) -> String {
 
 /// The section for the servers offered on a surface, or `None` when there
 /// are none.
-pub fn mcp_prompt_section(servers: &[Arc<McpServerSpec>]) -> Option<PromptSection> {
+pub fn mcp_prompt_section(servers: &[Offered]) -> Option<PromptSection> {
     if servers.is_empty() {
         return None;
     }
-    let asks = servers.iter().any(|s| s.may_ask());
+    let asks = servers.iter().any(|(s, _)| s.may_ask());
     let intro = if asks {
         "External data services, reached with list_mcp_tools, call_mcp_tool and request_mcp_action."
     } else {
         "Read-only data services, reached with list_mcp_tools and call_mcp_tool."
     };
     let mut lines = vec![intro.to_string()];
-    lines.extend(servers.iter().map(|s| server_line(s)));
+    lines.extend(servers.iter().map(server_line));
     lines.push(RULES.to_string());
     if asks {
         lines.push(APPROVAL_RULE.to_string());
     }
     let providers: BTreeSet<&str> = servers
         .iter()
-        .map(|s| s.provider.as_str())
+        .map(|(s, _)| s.provider.as_str())
         .filter(|p| !p.is_empty())
         .collect();
     if !providers.is_empty() {
@@ -114,8 +123,13 @@ impl SectionSource for ExternalDataSection {
         if !caps.mcp_enabled {
             return Vec::new();
         }
-        mcp_prompt_section(&app.agent.mcp().offered(app, surface, scope))
-            .into_iter()
-            .collect()
+        let offered = app.agent.mcp().offered(app, surface, scope).into_iter();
+        let offered: Vec<Offered> = offered
+            .map(|spec| {
+                let waits = needs_sign_in(app, &spec);
+                (spec, waits)
+            })
+            .collect();
+        mcp_prompt_section(&offered).into_iter().collect()
     }
 }

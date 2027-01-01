@@ -121,3 +121,57 @@ own calls take only what the trader typed or what it read from a tool
 For the web's maintainer: the sixteen-digit number on the card
 (`McpActionRequest.tsx`), a tool that changed between the card and Approve, and
 "did not go through" for an answer that was lost are gaps there.
+
+## Signing in to a connector (#2691, #2718)
+
+Carried from `services/agent/mcp/oauth.py`, `oauth_discovery.py`, `oauth_http.py`,
+`oauth_store.py` and `adding.py` to `src-tauri/src/agent/mcp/oauth/` and
+`adding.rs`, and from `McpSignIn.tsx` and `ConnectorSignInCard.tsx` to the files of
+the same names:
+discovery from the server's own refusal (RFC 9728, RFC 8414, OpenID
+configuration), PKCE with S256, a client registered for each sign-in (RFC 7591),
+the trader's own client, a client ID and secret (RFC 6749 section 4.4), renewal,
+revocation (RFC 7009), Reconnect and the card in the chat. No migration: the
+sign-in is one encrypted value of the connector's (`mcp:<key>:oauth`).
+
+Different from the web, each on purpose:
+
+- **Where the browser comes back to.** There is one address,
+  `GET /agent/mcp/oauth/callback` on OpenAlgo's own port, in both builds, since a
+  trader's own OAuth client has to name it at the service. The desktop opens the
+  page in the trader's browser, which has no OpenAlgo session, so the answer has to
+  come from this computer, at exactly `127.0.0.1:<port>`, with the `state` of a
+  sign-in that waits. In the server build, a browser on another computer comes back
+  to OpenAlgo's public https address (the `https` `host_server`) and has to bring
+  the OpenAlgo session that began the sign-in; over plain http, or at another
+  address than that one, the sign-in is refused with a sentence. A client ID and
+  secret need no browser and work everywhere.
+- **Connect is pressed in OpenAlgo.** The web asks on a page of its own in the
+  browser. Here the browser only says that the trader can go back, and OpenAlgo's
+  own page names the service and waits. The code is kept in memory until then, for
+  five minutes at most.
+- **One set of addresses for a sign-in under way**
+  (`/agent/api/mcp/sign-ins/{flow}`), for a saved connector and a new one. The web
+  has two.
+- **A new connector is not saved before it works.** On the web the trader can also
+  save it switched on and sign in later. Here nothing is saved until the trader pressed
+  Connect and the server answered, and the access is ended at the service when it
+  does not. Changing a saved connector to a sign-in in the browser does save first:
+  it is switched off until that sign-in is made.
+- **Every address is checked where it is dialled.** A name is looked up once, each
+  address it gives is checked, and the request goes to those; a redirect is not
+  followed, no proxy is used, and no more than 64 KiB is read. A connector on the
+  internet cannot name an address on this computer or its network.
+- **A refresh token is marked as spent, on disk, before it is sent.** One whose
+  renewal got no clear answer, also because OpenAlgo was closed, is not sent again:
+  a service that changes them with each use takes a second one for a thief and ends
+  every sign-in. The trader signs in again.
+- **A sign-in moves the connector's revision**, so an approval given before it is
+  not sent to what may be another account. A renewal does not.
+- **A request the trader approved is not repeated** with renewed access; only reads
+  are.
+- **A service's own words are not shown**, only its short error code.
+- **Not carried over:** signing in as a published client document
+  (`client_id_metadata_document`), which needs a public document route. A service
+  that takes only those asks the trader for a client ID instead. Nor the web's
+  `BroadcastChannel` between its two pages, which the desktop does not have.
