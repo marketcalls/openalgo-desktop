@@ -90,6 +90,7 @@ pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
 pub mod usage;
+pub mod views;
 pub mod voice;
 pub mod websearch;
 pub mod words;
@@ -128,6 +129,8 @@ pub struct AgentModule {
     mcp: mcp::ExternalData,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
+    /// The previous closes the charts are coloured against.
+    previous_closes: tools::price_reference::PreviousCloses,
 }
 
 impl Default for AgentModule {
@@ -152,7 +155,13 @@ impl AgentModule {
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
             spend_warned: usage::spend_cap::Warned::default(),
+            previous_closes: Default::default(),
         }
+    }
+
+    /// The previous closes the charts are coloured against.
+    pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
+        &self.previous_closes
     }
 
     /// The toolkits a run is built from.

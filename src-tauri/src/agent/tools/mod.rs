@@ -17,6 +17,7 @@
 
 pub mod account;
 pub mod answer;
+pub mod candles_card;
 pub mod chart;
 pub mod flow_gen;
 pub mod indicators;
@@ -24,6 +25,7 @@ pub mod instrument;
 pub mod live;
 pub mod market;
 pub mod mcp;
+pub mod near_month;
 pub mod numbers;
 pub mod openscript_gen;
 pub mod openui;
@@ -32,15 +34,18 @@ pub mod options;
 pub mod options_common;
 pub mod order_vocab;
 pub mod orders;
+pub mod price_reference;
 pub mod save_card;
 pub mod service;
 pub mod skills;
+pub mod snapshot_cards;
 #[cfg(test)]
 pub(crate) mod spec_contract;
 pub mod specs;
 pub mod symbols;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod trading_sessions;
 pub mod values;
 pub mod viz;
 pub mod websearch;

@@ -308,6 +308,30 @@ pub struct ToolCtx {
     pub cancel: CancellationToken,
 }
 
+impl ToolCtx {
+    /// The context of a read the page makes itself, outside any answer: it
+    /// can neither trade, search nor draw.
+    pub fn for_page(app: &Arc<AppState>, user: &str, api_key: Secret) -> ToolCtx {
+        ToolCtx {
+            app: app.clone(),
+            surface: Surface::Chat,
+            conversation_id: None,
+            run_id: String::new(),
+            session_id: String::new(),
+            approved_at: app.now(),
+            user_id: user.to_string(),
+            api_key,
+            caps: Capabilities::default(),
+            analyzer_mode: false,
+            operator_message: String::new(),
+            operator_history: String::new(),
+            chart_context: None,
+            viz: VizSink::none(),
+            cancel: CancellationToken::new(),
+        }
+    }
+}
+
 impl std::fmt::Debug for ToolCtx {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolCtx")

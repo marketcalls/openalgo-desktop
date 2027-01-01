@@ -13,7 +13,6 @@
 use super::PAYOFF_VIZ;
 use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::contract::viz::no_sink_message;
 use crate::agent::tools::account::{current_mode, looks_flat, CURRENCY};
 use crate::agent::tools::answer::{label, tool_answer};
 use crate::agent::tools::market::{data_of, master, IST};
@@ -531,7 +530,7 @@ pub async fn plot_payoff(
     {
         return Ok(tool_answer(
             TOOL,
-            &no_sink_message("payoff diagram"),
+            &ctx.viz.not_drawn("payoff diagram", &head.base),
             &notices,
             &[],
         ));

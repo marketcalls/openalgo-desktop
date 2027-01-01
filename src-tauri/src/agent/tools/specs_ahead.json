@@ -1,0 +1,342 @@
+{
+  "_comment": "Generated from the web by scripts/agent/capture_web_tools.py --ahead: tools the desktop carries from a later web commit than specs.json. Never edit by hand.",
+  "web_commit": "59a10bb48",
+  "tools": {
+    "get_quote": {
+      "description": "Fetch the latest quote for one instrument.\nUse this for a single symbol. For several at once use ``get_quotes``,\nwhich is one broker call instead of many.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, in capitals, exactly as the instrument is\nlisted. For example ``RELIANCE``, ``BANKNIFTY24APR24FUT`` or\n``NIFTY28MAR2420800CE``. A bare MCX, NFO, BFO or CDS underlying\nreads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol is listed on. One of NSE, BSE,\nNFO, BFO, CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or the quote-only\nindex codes NSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An\nindex such as NIFTY or SENSEX is quoted on an index code, never\non NSE or BSE."
+          },
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ]
+      },
+      "needs_approval": false
+    },
+    "get_quotes": {
+      "description": "Fetch the latest quote for several instruments in one call.\nPrefer this over repeated ``get_quote`` calls: it is a single broker\nrequest, which is faster and far less likely to be rate limited.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The instruments to quote, as a list of objects each\ncarrying a ``symbol`` and an ``exchange``, for example\n``[{\"symbol\": \"INFY\", \"exchange\": \"NSE\"}, {\"symbol\": \"NIFTY\",\n\"exchange\": \"NSE_INDEX\"}]``. Both fields are required on every\nentry; the exchange is not inherited from the entry before it.\nAt most 50 entries per call. A plain ``\"NSE:INFY\"`` string is\naccepted in place of an object, and so is one comma separated\nstring of them, such as ``\"NSE:INFY, NSE_INDEX:NIFTY\"``. A bare\nMCX, NFO, BFO or CDS underlying reads its near-month future."
+          },
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": [
+          "symbols"
+        ]
+      },
+      "needs_approval": false
+    },
+    "get_depth": {
+      "description": "Fetch the order book depth for one instrument.\nDepth is the resting bid and ask ladder, normally five levels a side,\nwith the total buy and sell quantity behind them. Use it to judge\nliquidity and the spread before sizing an order. An index has no order\nbook; quote it instead.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, in capitals, exactly as the instrument is\nlisted. For example ``SBIN`` or ``NIFTY28MAR2420800CE``. A bare\nMCX, NFO, BFO or CDS underlying reads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\nCDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index\nexchange is normally unavailable."
+          },
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ]
+      },
+      "needs_approval": false
+    },
+    "get_history": {
+      "description": "Fetch historical candles for one instrument.\nThe result is a summary of the whole range plus the most recent candles,\nnot the whole frame. The summary is computed over every candle in the range, so the\nhigh, the low and the volume are the real ones even when older candles\nwere dropped, and the result says how many were dropped.\n\nAsk for the range you actually need. A question about a trend over three\nmonths wants a daily interval, not a one-minute one.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, in capitals, exactly as the instrument is\nlisted. For example ``INFY``, ``NIFTY`` or\n``BANKNIFTY24APR24FUT``. A bare MCX, NFO, BFO or CDS underlying\nreads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\nCDS, BCD, MCX, NCDEX, NCO, CRYPTO, or an index code such as\nNSE_INDEX or BSE_INDEX for an index."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size. Call ``get_intervals`` for the ones this\nbroker accepts; they are drawn from ``1s`` to ``45s`` for\nseconds, ``1m`` to ``30m`` for minutes, ``1h`` to ``4h`` for\nhours, and ``D``, ``W``, ``M`` for daily, weekly and monthly.\nCase matters: ``1m`` is one minute and ``M`` is one month.\nDefaults to ``D``."
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day of the range, as ``YYYY-MM-DD``, for example\n``2026-01-15``. Inclusive, and interpreted in IST. Leave it out\nfor about the last 100 candles at ``interval`` up to\n``end_date``."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day of the range, as ``YYYY-MM-DD``. Inclusive, and\ninterpreted in IST. It must not be before ``start_date``.\nDefaults to today."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the candles come from. ``api`` (the default) asks the\nbroker. ``db`` reads the local Historify store, which only holds\nwhat the operator has already downloaded."
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Keep only the last this many trading sessions of the\nrange, 1 to 60. The last week of dates with ``sessions`` 1 is\nthe latest session that traded."
+          },
+          "display": {
+            "type": "boolean",
+            "description": "No chart when false."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ]
+      },
+      "needs_approval": false
+    },
+    "get_funds": {
+      "description": "Fetch the account's cash, collateral, used margin and P&L.\nUse this for any question about buying power, available balance, margin\nin use, or how much money is free.\n\nThe result carries a ``funds`` object typically holding\n``availablecash``, ``collateral``, ``m2munrealized`` (P&L on open\npositions), ``m2mrealized`` (P&L already booked) and ``utiliseddebits``\n(margin in use); a broker may add fields of its own. Every figure is in\nrupees and comes back exactly as the broker reported it, which may be a\nnumber or a numeric string. Present it as money without recalculating\nit.\n\nFigures reflect the platform's current mode. In analyzer mode these are\nsandbox balances rather than the live broker account, and the ``mode``\nfield in the result says which. Never present a sandbox balance as the\noperator's real money.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
+    "get_positions": {
+      "description": "Fetch every open intraday and carry position for the trading day.\nUse this for \"what am I holding\", \"what is my P&L\", \"am I long or short\nin X\", and before discussing any exit. Settled delivery stock is not\nhere; that is ``get_holdings``, and a question about everything the\noperator owns needs both.\n\nThe result carries ``count`` and a ``positions`` list whose rows\ntypically hold ``symbol``, ``exchange``, ``product``, ``quantity``,\n``average_price``, ``ltp`` and ``pnl``, money in rupees. A positive\nquantity is long, a negative one is short, and zero means the position\nwas opened and closed again today. A ``count`` of zero means the\noperator is flat, which is a real answer and not a failure.\n\nFigures reflect the platform's current mode; in analyzer mode these are\nsandbox positions, and the ``mode`` field says so.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
+    "get_holdings": {
+      "description": "Fetch the delivery portfolio: shares held beyond the trading day.\nUse this for \"what is in my portfolio\", long-term P&L, and any question\nabout stock held in the demat account. Holdings are settled delivery\nstock, separate from the day's open positions, which are\n``get_positions``. A question about everything the operator owns needs\nboth.\n\nThe result carries ``count``, a ``holdings`` list and a ``statistics``\nobject holding ``totalholdingvalue``, ``totalinvvalue``,\n``totalprofitandloss`` and ``totalpnlpercentage``. Each holding row\ntypically holds ``symbol``, ``exchange``, ``product``, ``quantity``,\n``pnl`` and ``pnlpercent``, money in rupees. A ``count`` of zero means\nthe portfolio is empty, which is a real answer and not a failure.\n\nFigures reflect the platform's current mode; in analyzer mode these are\nsandbox holdings, and the ``mode`` field says so.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
+    "get_orderbook": {
+      "description": "Fetch every order placed today, whatever state it ended in.\nIn analyzer mode it also lists orders from earlier days that are still open.\n\nUse this for \"what orders did I place\", \"is my order filled\", \"what was\nrejected\", and to find an order id before calling ``get_order_status``.\nIt covers completed, open, cancelled and rejected orders alike, so an\norder missing from here was never accepted.\n\nThe result carries ``count``, an ``orders`` list and a ``statistics``\nobject counting buy, sell, completed, open and rejected orders. Each\norder row typically holds ``orderid``, ``symbol``, ``exchange``,\n``action``, ``product``, ``quantity``, ``price``, ``trigger_price``,\n``pricetype``, ``order_status`` and ``timestamp``, money in rupees. A\n``count`` of zero means no orders were placed today, which is a real\nanswer and not a failure. A long book comes back as its first rows plus\na ``rows_omitted`` count; report the count honestly rather than implying\nyou saw every row.\n\nFigures reflect the platform's current mode; in analyzer mode this is\nthe sandbox order book, and the ``mode`` field says so.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "display": {
+            "type": "boolean",
+            "description": "No card when false."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
+    "show_instrument": {
+      "description": "Show a full instrument card for one symbol in the conversation.\nReach for this whenever the operator asks for a price, a quote, a last\ntraded price, or how something is doing, trading or moving. It is the\nright answer to \"what is RELIANCE at\", \"how is NIFTY doing today\" and\n\"give me a quote on SBIN\". Prefer it over ``get_quote``, whose card is\nthe bare quote.\n\nThe card carries the last traded price and the move against the previous\nclose, the day's open, high, low and volume, an intraday price and\nvolume chart, the 52 week high and low, the top of the order book on\nboth sides, and, when the operator holds this instrument, their own\nquantity, average price and unrealised profit or loss. Every figure is\nfetched here from the broker session, so none of it is yours to supply.\n\nIt carries no fundamentals, because this platform has no source for\nthem. There is no price/earnings ratio, market capitalisation, earnings\nper share or dividend yield anywhere in OpenAlgo. Do not add one from\nmemory in your reply: a remembered figure sitting beside broker data\nreads as though the broker returned it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, in capitals, exactly as the instrument is\nlisted. Equity is the base symbol (``RELIANCE``, ``SBIN``). A\nfuture is ``[base][expiry]FUT`` (``BANKNIFTY24APR24FUT``). An\noption is ``[base][expiry][strike][CE or PE]``\n(``NIFTY28MAR2420800CE``). An index is its plain name\n(``NIFTY``, ``SENSEX``). A bare MCX, NFO, BFO or CDS underlying\nreads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\nCDS, BCD, MCX, NCDEX, NCO, CRYPTO, or the quote-only index codes\nNSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An index such\nas NIFTY or SENSEX is quoted on an index code, never on NSE or\nBSE."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size for the intraday chart on the card, defaulting\nto ``5m``. Call ``get_intervals`` for the ones this broker\naccepts. Case matters: ``1m`` is one minute and ``M`` is one\nmonth. Use ``1m`` only when the question is about the last few\nminutes."
+          },
+          "days": {
+            "type": "integer",
+            "description": "How many recent trading sessions the intraday chart spans,\ndefaulting to 1, which is the latest session. At most 5. Ask for\nmore only when the question is about the last few days; a longer\nrange belongs on ``plot_price_chart`` with a daily interval."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ]
+      },
+      "needs_approval": false
+    },
+    "plot_price_chart": {
+      "description": "Draw a price chart of one instrument whenever a price, trend or range\nshould be seen, with a one line summary (open, close, high, low, change), so\nno ``get_history`` call is needed for the same range.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Symbol in capitals, such as INFY, NIFTY or BANKNIFTY24APR24FUT;\na bare MCX, NFO, BFO or CDS underlying reads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Its exchange, such as NSE, BSE, NFO, MCX, CDS, CRYPTO or\nNSE_INDEX."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size, D by default; ``get_intervals`` lists them (1m\nis a minute, M a month)."
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day, YYYY-MM-DD in IST; empty for about 100 candles."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day, YYYY-MM-DD in IST; today by default."
+          },
+          "chart_type": {
+            "type": "string",
+            "description": "candlestick (default), hollow-candle, bar, high-low, line,\nstep, area, baseline or heikin-ashi."
+          },
+          "indicators": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "At most six, such as [\"ema:20\", \"rsi:14\"] or\n[{\"id\": \"supertrend\", \"inputs\": {\"length\": 10}}]."
+          },
+          "source": {
+            "type": "string",
+            "description": "api (default) asks the broker; db reads the local Historify\nstore."
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Keep only the last this many trading sessions, 1 to 60; 1 is\nthe latest session that traded."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ]
+      },
+      "needs_approval": false
+    }
+  },
+  "toolkits": []
+}

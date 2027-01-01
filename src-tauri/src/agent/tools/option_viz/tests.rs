@@ -216,7 +216,7 @@ async fn no_priced_point_is_told_apart_from_a_missing_sink() {
     ctx.viz = VizSink::none();
     assert_eq!(
         deliver_premium(&ctx, &priced, &mut Vec::new()),
-        Delivered::NoSink
+        Delivered::Refused
     );
 }
 

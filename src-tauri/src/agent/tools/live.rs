@@ -18,12 +18,11 @@ use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::contract::viz::no_sink_message;
 use crate::agent::tools::account::{current_mode, CURRENCY};
 use crate::agent::tools::answer::{label, tool_answer};
 use crate::agent::tools::instrument::{depth_levels, normalise_quote, quote_move};
 use crate::agent::tools::market::candles::iso_ist;
-use crate::agent::tools::market::normalise::{symbol_pairs, Pair};
+use crate::agent::tools::market::normalise::{normalise_pair, symbol_pairs, Pair};
 use crate::agent::tools::market::{data_of, master, IST};
 use crate::agent::tools::numbers::{as_number, format_price, py_round};
 use crate::agent::tools::specs;
@@ -395,7 +394,13 @@ async fn stream_quotes(
     };
     let listed = master(&ctx.app);
     let symbols = symbols_argument(args.get("symbols"));
-    let (pairs, mut notices) = symbol_pairs(&listed, symbols.as_ref(), "symbols", limit, true)?;
+    let (pairs, mut notices) = symbol_pairs(
+        |symbol, exchange| normalise_pair(&listed, symbol, exchange),
+        symbols.as_ref(),
+        "symbols",
+        limit,
+        true,
+    )?;
     let (resolved, refused): (Vec<Pair>, Vec<Pair>) =
         pairs.into_iter().partition(|(s, e)| listed(s, e));
     let refused_rows: Vec<Value> = refused
@@ -451,7 +456,7 @@ async fn stream_quotes(
     {
         return Ok(tool_answer(
             "stream_quotes",
-            &no_sink_message("live quotes card"),
+            &ctx.viz.not_drawn("live quotes card", &title),
             &notices,
             &[],
         ));

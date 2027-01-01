@@ -32,12 +32,33 @@ pub fn fixture() -> &'static Value {
     &WEB
 }
 
+/// Every toolkit of the capture, then those only a later web commit has
+/// (`specs_ahead.json`).
+fn toolkits() -> impl Iterator<Item = &'static Value> {
+    [&fixture()["toolkits"], &specs::ahead()["toolkits"]]
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+}
+
 /// The web's entry for toolkit `key` (`market`, `orders`).
 pub fn toolkit(key: &str) -> &'static Value {
-    fixture()["toolkits"]
-        .as_array()
-        .and_then(|all| all.iter().find(|t| t["key"] == key))
+    toolkits()
+        .find(|t| t["key"] == key)
         .unwrap_or_else(|| panic!("the web has no toolkit {:?}", key))
+}
+
+/// The tools the web offers on `surface`, in the order the model sees them.
+fn tools_on(surface: Surface) -> Vec<&'static str> {
+    let strings = |v: &'static Value| v.as_array().into_iter().flatten().filter_map(Value::as_str);
+    let mut offered: Vec<&Value> = toolkits()
+        .filter(|t| strings(&t["surfaces"]).any(|s| s == surface.as_str()))
+        .collect();
+    offered.sort_by_key(|t| (t["order"].as_u64(), t["key"].as_str()));
+    offered
+        .into_iter()
+        .flat_map(|t| strings(&t["tools"]))
+        .collect()
 }
 
 /// The web's entry for tool `name`.
@@ -85,11 +106,17 @@ const SURFACES: [Surface; 3] = [Surface::Chat, Surface::Chart, Surface::Voice];
 /// One tool's spec equals the web's: name, description (with what
 /// `carried.json` carries onto the capture, `specs::carry`), the arguments
 /// as the model reads them (property order included) and the approval flag.
+/// A tool recorded from a later web commit equals that recording.
 pub fn assert_tool(spec: &ToolSpec) {
-    let web = tool(spec.name);
+    let newer = specs::ahead()["tools"].get(spec.name);
+    let web = newer.unwrap_or_else(|| tool(spec.name));
+    let description = web["description"].as_str().unwrap_or_default();
     assert_eq!(
         spec.description.as_ref(),
-        specs::carry(spec.name, web["description"].as_str().unwrap_or_default()),
+        match newer {
+            Some(_) => description.to_string(),
+            None => specs::carry(spec.name, description),
+        },
         "description of {}",
         spec.name
     );
@@ -206,10 +233,7 @@ mod tests {
                 .iter()
                 .map(|t| t.spec().name)
                 .collect();
-            let web: Vec<&str> = fixture()["surfaces"][surface.as_str()]
-                .as_array()
-                .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-                .unwrap_or_default()
+            let web: Vec<&str> = tools_on(surface)
                 .into_iter()
                 .filter(|n| ours.contains(n))
                 .collect();

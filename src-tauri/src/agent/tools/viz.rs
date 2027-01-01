@@ -30,21 +30,19 @@ use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::contract::viz::no_sink_message;
+use crate::agent::contract::viz::left_out_message;
 use crate::agent::tools::answer::{label, tool_answer, Label};
-use crate::agent::tools::market::candles::{
-    candle_columns, chart_bars, roll_up_candles, summarise_candles,
-};
-use crate::agent::tools::market::normalise::{
-    history_range, normalise_pair, normalise_source, plan_interval, today,
-};
-use crate::agent::tools::market::{data_of, master, BrokerIntervals, DEFAULT_HISTORY_BARS};
+use crate::agent::tools::candles_card::{candles_spec, Look};
+use crate::agent::tools::market::contract::normalise_contract;
+use crate::agent::tools::market::range::{Candles, ChartRange, RangeRead};
+use crate::agent::tools::market::{master, BrokerIntervals};
 use crate::agent::tools::numbers::{as_number, format_number, py_round};
 use crate::agent::tools::options::{
     index_underlying, normalise_exchange, normalise_expiry_argument, normalise_int,
     normalise_symbol, UNDERLYING_EXCHANGES,
 };
 use crate::agent::tools::service::{busy_message, unwrap, ServiceReply, SERVICE_TIMEOUT};
+use crate::agent::tools::snapshot_cards::mark_charted;
 use crate::agent::tools::specs;
 use crate::agent::tools::values::py_str;
 use crate::services::core::Reply;
@@ -57,9 +55,6 @@ use indicators::{chart_type, expiries, normalise_indicators, overlay_label};
 use serde_json::{json, Map, Value};
 use std::future::Future;
 use std::sync::Arc;
-
-/// Most bars one chart carries (newest kept, with a notice).
-pub const MAX_CHART_BARS: usize = 1500;
 
 /// Strikes each side of ATM on an open interest chart, and the most.
 pub const DEFAULT_OI_STRIKE_COUNT: i64 = 15;
@@ -168,20 +163,6 @@ fn deliver(
     ctx.viz.emit(tool, kind, safe, title, source)
 }
 
-/// The rows of a history response that are objects.
-pub(crate) fn history_records(response: Value) -> Vec<Map<String, Value>> {
-    match data_of(response) {
-        Value::Array(rows) => rows
-            .into_iter()
-            .filter_map(|r| match r {
-                Value::Object(m) => Some(m),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// An argument as the model sent it, or the web signature's default when
 /// it left the argument out (an explicit null is the model's, and reaches
 /// the normaliser as the web's `None` does).
@@ -194,138 +175,21 @@ fn field(value: &Value, key: &str) -> Value {
     value.get(key).cloned().unwrap_or(Value::Null)
 }
 
-/// A price chart's arguments, read and checked (the web's order).
-struct PriceChart {
-    symbol: String,
-    exchange: String,
-    notices: Vec<String>,
-    source: String,
-    /// The interval fetched from the broker.
-    fetched: String,
-    /// The interval charted: the roll-up target when daily candles are
-    /// rolled up, which is also what the default range is sized in.
-    interval: String,
-    rollup: Option<String>,
-    start: String,
-    end: String,
-    shape: &'static str,
-    overlays: Vec<Value>,
-}
-
-impl PriceChart {
-    async fn read(
-        ctx: &ToolCtx,
-        args: &Map<String, Value>,
-        intervals: &BrokerIntervals,
-    ) -> Result<PriceChart, ToolOutcome> {
-        let listed = master(&ctx.app);
-        let (symbol, exchange, mut notices) =
-            normalise_pair(&listed, args.get("symbol"), args.get("exchange"))?;
-        let source = normalise_source(args.get("source"))?;
-        let accepted = intervals.accepted(ctx).await;
-        let asked = arg_or(args, "interval", json!("D"));
-        let (fetched, interval_notice, rollup) =
-            plan_interval(Some(&asked), &source, accepted.as_deref())?;
-        notices.extend(interval_notice);
-        let interval = rollup.clone().unwrap_or_else(|| fetched.clone());
-        let (start, end) = history_range(
-            &interval,
-            args.get("start_date"),
-            args.get("end_date"),
-            DEFAULT_HISTORY_BARS,
-            today(&ctx.app),
-        )?;
-        Ok(PriceChart {
-            shape: chart_type(args.get("chart_type"))?,
-            overlays: normalise_indicators(args.get("indicators"))?,
-            symbol,
-            exchange,
-            notices,
-            source,
-            fetched,
-            interval,
-            rollup,
-            start,
-            end,
-        })
-    }
-
-    /// The history request.
-    fn request(&self) -> Map<String, Value> {
-        let mut payload = Map::new();
-        payload.insert("symbol".into(), json!(self.symbol));
-        payload.insert("exchange".into(), json!(self.exchange));
-        payload.insert("interval".into(), json!(self.fetched));
-        payload.insert("start_date".into(), json!(self.start));
-        payload.insert("end_date".into(), json!(self.end));
-        payload.insert("source".into(), json!(self.source));
-        payload
-    }
-
-    /// The bars to draw (rolled up when asked, newest
-    /// [`MAX_CHART_BARS`] kept with a notice) and the summary of the whole
-    /// range.
-    fn bars(&mut self, response: Value) -> (Vec<Map<String, Value>>, Map<String, Value>) {
-        let mut records = history_records(response);
-        let columns = candle_columns(records.first().unwrap_or(&Map::new()));
-        if let Some(target) = &self.rollup {
-            records = roll_up_candles(&records, &columns, target);
-        }
-        let summary = summarise_candles(&records, &columns);
-        let mut bars = chart_bars(&records, &columns);
-        let total = bars.len();
-        if total > MAX_CHART_BARS {
-            let omitted = total - MAX_CHART_BARS;
-            bars.drain(..omitted);
-            self.notices.push(format!(
-                "{} of {} bars were older than the {} the chart carries, so the chart starts later than the range asked for. The summary covers the whole range.",
-                omitted, total, MAX_CHART_BARS
-            ));
-        }
-        (bars, summary)
-    }
-
-    /// The `candles` spec.
-    fn spec(
-        &self,
-        bars: Vec<Map<String, Value>>,
-        summary: &Map<String, Value>,
-    ) -> Map<String, Value> {
-        let mut spec = Map::new();
-        spec.insert("symbol".into(), json!(self.symbol));
-        spec.insert("exchange".into(), json!(self.exchange));
-        spec.insert("interval".into(), json!(self.interval));
-        spec.insert("chart_type".into(), json!(self.shape));
-        spec.insert("start_date".into(), json!(self.start));
-        spec.insert("end_date".into(), json!(self.end));
-        spec.insert("source".into(), json!(self.source));
-        spec.insert("timezone".into(), json!(TIMEZONE));
-        spec.insert("bar_count".into(), json!(bars.len()));
-        spec.insert("bars".into(), json!(bars));
-        spec.insert("indicators".into(), json!(self.overlays));
-        spec.insert("summary".into(), json_safe(&Value::Object(summary.clone())));
-        if !self.notices.is_empty() {
-            spec.insert("notices".into(), json!(self.notices));
-        }
-        spec
-    }
-
-    /// The line the model reads once the chart is on screen.
-    fn message(&self, bar_count: usize, summary: &Map<String, Value>) -> String {
-        let overlay_text = if self.overlays.is_empty() {
-            String::new()
-        } else {
-            let names: Vec<String> = self.overlays.iter().map(overlay_label).collect();
-            format!(" with {}", names.join(", "))
-        };
-        let stat = |k: &str| format_number(summary.get(k).unwrap_or(&Value::Null));
-        format!(
-            "Drew a {} chart of {} on {} at {}{}, {} bars from {} to {}. Open {}, close {}, high {}, low {}, change {} percent. The operator can see it, so describe what it shows rather than listing bars.",
-            self.shape, self.symbol, self.exchange, self.interval, overlay_text, bar_count,
-            self.start, self.end, stat("first_open"), stat("last_close"), stat("highest_high"),
-            stat("lowest_low"), stat("change_percent")
-        )
-    }
+/// The line the model reads once a price chart is on screen.
+fn chart_drawn(span: &ChartRange, look: &Look<'_>, bars: usize, candles: &Candles) -> String {
+    let overlay_text = if look.indicators.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<String> = look.indicators.iter().map(overlay_label).collect();
+        format!(" with {}", names.join(", "))
+    };
+    let stat = |k: &str| format_number(candles.summary.get(k).unwrap_or(&Value::Null));
+    format!(
+        "Drew a {} chart of {} on {} at {}{}, {} bars from {} to {}. Open {}, close {}, high {}, low {}, change {} percent. The operator can see it, so describe what it shows rather than listing bars.",
+        look.chart_type, span.symbol, span.exchange, span.interval, overlay_text, bars,
+        span.start, span.end, stat("first_open"), stat("last_close"), stat("highest_high"),
+        stat("lowest_low"), stat("change_percent")
+    )
 }
 
 /// `plot_price_chart`: candles from `history_service`, drawn by the
@@ -336,34 +200,41 @@ async fn plot_price_chart(
     intervals: &BrokerIntervals,
 ) -> Result<ToolOutcome, ToolOutcome> {
     const TOOL: &str = "plot_price_chart";
-    let mut chart = PriceChart::read(ctx, args, intervals).await?;
-    let response = ctx
-        .service_read("history_service.get_history", "history", chart.request())
-        .await?;
-    let (bars, summary) = chart.bars(response);
-    let pair: [Label<'_>; 2] = [
-        label("symbol", &chart.symbol),
-        label("exchange", &chart.exchange),
-    ];
-    if bars.is_empty() {
+    let contract = normalise_contract(&ctx.app, args.get("symbol"), args.get("exchange"))?;
+    let (symbol, exchange) = (contract.symbol.clone(), contract.exchange.clone());
+    let pair: [Label<'_>; 2] = [label("symbol", &symbol), label("exchange", &exchange)];
+    if !ctx.viz.chart_room() {
+        let left_out = left_out_message("chart", &symbol);
+        return Ok(tool_answer(TOOL, &left_out, &contract.notices, &pair));
+    }
+    let read = RangeRead::plan(ctx, args, intervals, contract).await?;
+    let overlays = normalise_indicators(args.get("indicators"))?;
+    let look = Look {
+        chart_type: chart_type(args.get("chart_type"))?,
+        indicators: &overlays,
+    };
+    let candles = read.fetch(ctx).await?;
+    let span = &read.span;
+    let mut notices = read.notices.clone();
+    let Some(spec) = candles_spec(span, &candles, &read.daily(ctx), &look, &mut notices).await
+    else {
         let text = format!(
             "No candles came back for {} on {} at {} between {} and {}, so nothing was drawn. Check the dates against the trading calendar and confirm the interval is one this broker supports.",
-            chart.symbol, chart.exchange, chart.interval, chart.start, chart.end
+            symbol, exchange, span.interval, span.start, span.end
         );
         return Ok(tool_answer(TOOL, &text, &[], &pair));
+    };
+    let bars = spec
+        .get("bars")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if !deliver(ctx, TOOL, "candles", spec, &span.title(), "history_service") {
+        let refused = ctx.viz.not_drawn("chart", &symbol);
+        return Ok(tool_answer(TOOL, &refused, &[], &pair));
     }
-    let bar_count = bars.len();
-    let title = format!("{} {} {}", chart.symbol, chart.exchange, chart.interval);
-    let spec = chart.spec(bars, &summary);
-    if !deliver(ctx, TOOL, "candles", spec, &title, "history_service") {
-        return Ok(tool_answer(TOOL, &no_sink_message("chart"), &[], &pair));
-    }
-    Ok(tool_answer(
-        TOOL,
-        &chart.message(bar_count, &summary),
-        &chart.notices,
-        &pair,
-    ))
+    mark_charted(ctx, span);
+    let drawn = chart_drawn(span, &look, bars, &candles);
+    Ok(tool_answer(TOOL, &drawn, &notices, &pair))
 }
 
 /// The underlying, its exchange (an index moved onto its index exchange,
@@ -468,7 +339,7 @@ async fn plot_open_interest(
     if !deliver(ctx, TOOL, "plotly", spec, &title, "option_chain_service") {
         return Ok(tool_answer(
             TOOL,
-            &no_sink_message("chart"),
+            &ctx.viz.not_drawn("chart", &underlying),
             &[],
             &[label("underlying", &underlying)],
         ));
@@ -557,7 +428,7 @@ async fn plot_gamma_exposure(
     if !deliver(ctx, TOOL, "plotly", spec, &title, "gex_service") {
         return Ok(tool_answer(
             TOOL,
-            &no_sink_message("chart"),
+            &ctx.viz.not_drawn("chart", &underlying),
             &[],
             &[label("underlying", &underlying)],
         ));
@@ -698,7 +569,7 @@ async fn plot_volatility_surface(
     if !deliver(ctx, TOOL, "plotly", spec, &title, "vol_surface_service") {
         return Ok(tool_answer(
             TOOL,
-            &no_sink_message("chart"),
+            &ctx.viz.not_drawn("chart", &underlying),
             &[],
             &[label("underlying", &underlying)],
         ));

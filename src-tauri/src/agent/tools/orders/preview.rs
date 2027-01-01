@@ -6,14 +6,12 @@
 
 use super::plans::smart_order;
 use super::{reads, smart};
-use crate::agent::contract::tool::{Capabilities, Surface, ToolCtx};
-use crate::agent::contract::viz::VizSink;
+use crate::agent::contract::tool::ToolCtx;
 use crate::agent::safety::previews;
 use crate::services::apikey_service::ApiKeyService;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 /// `{held, target, action, quantity}` (and `message` when there is
 /// nothing to place); `held` is null when the position cannot be read,
@@ -34,23 +32,7 @@ pub async fn smart_order_preview(
         Ok(Some(key)) => key,
         Ok(None) | Err(_) => return json!({"held": null, "target": target}),
     };
-    let ctx = ToolCtx {
-        app: app.clone(),
-        surface: Surface::Chat,
-        conversation_id: None,
-        run_id: String::new(),
-        session_id: String::new(),
-        approved_at: app.now(),
-        user_id: user.to_string(),
-        api_key: key,
-        caps: Capabilities::default(),
-        analyzer_mode: false,
-        operator_message: String::new(),
-        operator_history: String::new(),
-        chart_context: None,
-        viz: VizSink::new(),
-        cancel: CancellationToken::new(),
-    };
+    let ctx = ToolCtx::for_page(app, user, key);
     let text = |k: &str| {
         order
             .get(k)

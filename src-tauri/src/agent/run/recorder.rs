@@ -3,15 +3,17 @@
 //!
 //! The prose is the token deltas; each tool call is one timeline entry;
 //! everything else beside the prose (notices, errors, a confirmation, up to
-//! four charts, the OpenUI markup, the last usage) goes in `notices`, in the
-//! order it happened, with the run id last so an edit can forget the run.
+//! four charts and eight data tool cards, the OpenUI markup, the last usage)
+//! goes in `notices`, in the order it happened, with the run id last so an
+//! edit can forget the run.
 
 use crate::agent::contract::frames::{Frame, Usage};
+use crate::agent::contract::viz::{counts_as_chart, MAX_TURN_CHARTS};
 use serde_json::{json, Map, Value};
 
-/// How many `viz` charts one stored turn keeps (a chart spec is a series,
-/// not a sentence).
-pub const MAX_STORED_VIZ: usize = 4;
+/// How many data tool cards one stored turn keeps (the web's
+/// `MAX_STORED_SNAPSHOTS`), beside its [`MAX_TURN_CHARTS`] charts.
+pub const MAX_STORED_SNAPSHOTS: usize = 8;
 
 #[derive(Debug, Default)]
 pub struct TurnRecorder {
@@ -19,6 +21,8 @@ pub struct TurnRecorder {
     tools: Vec<Map<String, Value>>,
     notices: Vec<Value>,
     viz: Vec<Value>,
+    charts: usize,
+    snapshots: usize,
     ui: String,
     usage: Option<Usage>,
     pub run_id: String,
@@ -70,8 +74,13 @@ impl TurnRecorder {
                 entry.insert("result".into(), result.clone());
                 entry.insert("duration".into(), json!(duration));
             }
-            Frame::Viz { .. } => {
-                if self.viz.len() < MAX_STORED_VIZ {
+            Frame::Viz { kind, .. } => {
+                let (kept, most) = match counts_as_chart(kind) {
+                    true => (&mut self.charts, MAX_TURN_CHARTS),
+                    false => (&mut self.snapshots, MAX_STORED_SNAPSHOTS),
+                };
+                if *kept < most {
+                    *kept += 1;
                     self.viz.push(frame.to_value());
                 }
             }
@@ -130,6 +139,31 @@ impl TurnRecorder {
 mod tests {
     use super::*;
     use crate::agent::contract::frames::{DoneReason, NoticeLevel, Usage, WireId};
+
+    /// The cards of the data tools have their own share, so they never push
+    /// a chart out of the stored answer.
+    #[test]
+    fn cards_and_charts_are_kept_apart() {
+        let drawn = |kind: &str| Frame::Viz {
+            kind: kind.into(),
+            spec: Map::new(),
+            title: String::new(),
+            source: String::new(),
+        };
+        let mut r = TurnRecorder::default();
+        for _ in 0..MAX_STORED_SNAPSHOTS + 2 {
+            r.observe(&drawn("snapshot"));
+        }
+        for _ in 0..MAX_TURN_CHARTS + 2 {
+            r.observe(&drawn("candles"));
+        }
+        let kept = r.sidecar().unwrap_or_default();
+        let of = |kind: &str| {
+            let entries = kept.as_array().into_iter().flatten();
+            entries.filter(|e| e["kind"] == kind).count()
+        };
+        assert_eq!((of("snapshot"), of("candles")), (8, 4));
+    }
 
     #[test]
     fn a_turn_is_folded_as_the_web_folds_it() {

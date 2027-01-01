@@ -153,10 +153,14 @@ async fn a_price_chart_leaves_its_bars_on_the_sink_and_one_line_for_the_model() 
             "exchange",
             "indicators",
             "interval",
+            "reference_close",
+            "reference_source",
+            "resolved",
             "source",
             "start_date",
             "summary",
             "symbol",
+            "tick_size",
             "timezone"
         ]
     );
@@ -168,6 +172,7 @@ async fn a_price_chart_leaves_its_bars_on_the_sink_and_one_line_for_the_model() 
     );
     assert_eq!(spec["bars"][0]["time"], 1_759_000_000);
     assert_eq!(spec["summary"]["last_close"], 130.0);
+    assert_eq!(spec["tick_size"], 0.05);
 }
 
 /// L-056: at most 1,500 bars, the newest, with a notice; the summary still
