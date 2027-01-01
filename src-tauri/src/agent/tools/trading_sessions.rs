@@ -56,7 +56,7 @@ pub fn last_sessions<T>(
 ) -> Vec<T> {
     let day_of = |item: &T| seconds_of(item).and_then(session_of);
     let days: BTreeSet<NaiveDate> = items.iter().filter_map(day_of).collect();
-    let Some(oldest) = days.iter().rev().take(count).last().copied() else {
+    let Some(oldest) = days.iter().nth(days.len().saturating_sub(count)).copied() else {
         return Vec::new();
     };
     items
