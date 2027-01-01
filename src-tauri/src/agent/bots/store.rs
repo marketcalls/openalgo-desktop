@@ -280,7 +280,11 @@ pub fn save(conn: &Connection, user: &str, bot: Bot, now: DateTime<Utc>) -> Resu
 
 /// Remove a bot with its history. Its chats and what they spent stay, under
 /// the built-in bot. False when there is no such bot.
-pub fn delete(conn: &Connection, id: i64, user: &str) -> Result<bool> {
+///
+/// An approval that waits in one of them ends here: it was asked for with
+/// this bot's switches, and the built-in bot may trade where this one may
+/// not, or Live where this one trades in the sandbox.
+pub fn delete(conn: &Connection, id: i64, user: &str, now: DateTime<Utc>) -> Result<bool> {
     let tx = write_transaction(conn)?;
     if tx.execute(
         "DELETE FROM ag_bot WHERE id = ?1 AND user_id = ?2",
@@ -289,6 +293,12 @@ pub fn delete(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     {
         return Ok(false);
     }
+    tx.execute(
+        "UPDATE ag_paused_run SET expires_at = ?3
+         WHERE state = 'paused' AND expires_at > ?3 AND conversation_id IN
+             (SELECT id FROM ag_conversation WHERE bot_id = ?1 AND user_id = ?2)",
+        params![id, user, stamp(now)],
+    )?;
     tx.execute(
         "UPDATE ag_conversation SET bot_id = NULL WHERE bot_id = ?1 AND user_id = ?2",
         params![id, user],

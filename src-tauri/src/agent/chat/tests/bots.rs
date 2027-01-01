@@ -278,6 +278,8 @@ async fn an_approved_order_goes_to_the_sandbox_when_its_bot_trades_there_or_did(
         .await;
         let (chat, waiting) = ask(h, json!({"bot_id": bot})).await;
         let case = (asked_there, answered_there);
+        let told = prompt_of(h, 0).contains("This bot trades in the sandbox.");
+        assert_eq!(told, asked_there, "{:?}", case);
         // The card says where the order goes, in the stream and when the
         // chat is opened again.
         let kept = chat_of(h, chat).await["messages"][1]["notices"].clone();
@@ -311,26 +313,56 @@ async fn an_approved_order_of_a_live_bot_goes_to_the_broker() {
     assert_eq!(in_the_sandbox(h).await, 0);
 }
 
-/// Deleting the bot moves its chat to the built-in one, which is Live: the
-/// order that waited still goes to the sandbox, and the chat's next
-/// question is the built-in bot's.
+/// Deleting the bot gives its chat to the built-in one, which trades, and
+/// Live: what waited there is no longer approved, whatever the bot could do
+/// when it asked or when it was deleted. The chat's next question is the
+/// built-in bot's.
 #[tokio::test]
-async fn a_waiting_sandbox_order_stays_one_when_its_bot_is_deleted() {
-    let live = live(vec![sbin(), said("Placed."), said("Hi.")]).await;
+async fn an_order_of_a_deleted_bot_is_not_placed() {
+    for changed in [
+        json!({}),
+        json!({"paper": true}),
+        json!({"may_trade": false}),
+    ] {
+        let live = live(vec![sbin(), said("Hi.")]).await;
+        let h = &live.h;
+        let bot = made(h, json!({"name": "Desk", "may_trade": true})).await;
+        let (chat, waiting) = ask(h, json!({"bot_id": bot})).await;
+        change(h, bot, changed.clone()).await;
+        let path = format!("/agent/api/bots/{}", bot);
+        let (s, _) = h.json("DELETE", &path, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(chat_of(h, chat).await["open_requests"], json!([]));
+        let confirm = Some(approval(&waiting));
+        let (s, v) = h.json("POST", "/agent/api/chat/confirm", confirm).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{}: {}", changed, v);
+        assert_eq!(live.at_the_broker(), [], "{}", changed);
+        assert_eq!(in_the_sandbox(h).await, 0, "{}", changed);
+        ask(h, json!({"conversation_id": chat})).await;
+        let next = prompt_of(h, 1);
+        assert!(next.contains("Analyzer mode is off.") && !next.contains("YOU ARE DESK"));
+    }
+}
+
+/// An answer still written while its bot is deleted can ask for an order in
+/// what is the built-in bot's chat by then.
+#[tokio::test]
+async fn an_order_is_not_placed_in_a_chat_that_became_another_bots() {
+    let live = live(vec![sbin()]).await;
     let h = &live.h;
-    let bot = made(h, json!({"name": "Desk", "may_trade": true, "paper": true})).await;
+    let bot = made(h, json!({"name": "Desk", "may_trade": true})).await;
     let (chat, waiting) = ask(h, json!({"bot_id": bot})).await;
-    assert!(prompt_of(h, 0).contains("This bot trades in the sandbox."));
-    let (s, _) = h
-        .json("DELETE", &format!("/agent/api/bots/{}", bot), None)
-        .await;
-    assert_eq!(s, StatusCode::OK);
-    approve(h, &waiting).await;
-    assert_eq!(live.at_the_broker(), []);
-    assert_eq!(in_the_sandbox(h).await, 1);
-    ask(h, json!({"conversation_id": chat})).await;
-    let next = prompt_of(h, 2);
-    assert!(next.contains("Analyzer mode is off.") && !next.contains("YOU ARE DESK"));
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let moved = conn.execute(
+        "UPDATE ag_conversation SET bot_id = NULL WHERE id = ?1",
+        [chat],
+    );
+    assert_eq!(moved.unwrap(), 1);
+    drop(conn);
+    let confirm = Some(approval(&waiting));
+    let (s, v) = h.json("POST", "/agent/api/chat/confirm", confirm).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+    assert_eq!((live.at_the_broker(), in_the_sandbox(h).await), (vec![], 0));
 }
 
 /// The card of a smart order shows what the order will do from the position

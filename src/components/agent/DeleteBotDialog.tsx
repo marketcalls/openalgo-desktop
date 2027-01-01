@@ -44,7 +44,10 @@ export function DeleteBotDialog({ bot, builtinName, onClose, onDeleted }: Delete
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {bot?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>Its chats stay, under {builtinName}.</AlertDialogDescription>
+          <AlertDialogDescription>
+            Its chats stay, under {builtinName}. An order that waits for your approval in them is
+            not placed.
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {remove.error ? (
           <p

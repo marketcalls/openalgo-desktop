@@ -370,9 +370,9 @@ fn deleting_a_bot_leaves_its_chats_and_their_spending_with_the_builtin_bot() {
     store::record(&conn, USER, desk.id, &told, at(1)).unwrap();
     store::record(&conn, USER, other.id, &told, at(1)).unwrap();
     let desk = desk.id.unwrap();
-    assert!(!store::delete(&conn, desk, "other").unwrap());
-    assert!(store::delete(&conn, desk, USER).unwrap());
-    assert!(!store::delete(&conn, desk, USER).unwrap());
+    assert!(!store::delete(&conn, desk, "other", at(2)).unwrap());
+    assert!(store::delete(&conn, desk, USER, at(2)).unwrap());
+    assert!(!store::delete(&conn, desk, USER, at(2)).unwrap());
     for table in ["ag_conversation", "ag_usage"] {
         let of: Vec<Option<i64>> = conn
             .prepare(&format!("SELECT bot_id FROM {} ORDER BY id", table))
@@ -390,7 +390,7 @@ fn deleting_a_bot_leaves_its_chats_and_their_spending_with_the_builtin_bot() {
     assert_eq!(store::changes(&conn, USER, other.id).unwrap().len(), 1);
     // The number of a deleted bot is never another's.
     let last = other.id.unwrap();
-    assert!(store::delete(&conn, last, USER).unwrap());
+    assert!(store::delete(&conn, last, USER, at(2)).unwrap());
     assert!(bot(&conn, "Next").id.unwrap() > last);
 }
 

@@ -173,7 +173,8 @@ pub async fn changes(
     Ok(json!({"status": "success", "data": found}))
 }
 
-/// `DELETE /agent/api/bots/{ref}`: its chats stay, with the built-in bot.
+/// `DELETE /agent/api/bots/{ref}`: its chats stay, with the built-in bot, and
+/// no order of its own waits in them any more.
 pub async fn delete(
     app: &Arc<AppState>,
     user: &str,
@@ -182,9 +183,9 @@ pub async fn delete(
     let Some(id) = of_ref(bot)? else {
         return Err(Refusal::new(409, BUILTIN_STAYS, None));
     };
-    let user = user.to_string();
+    let (user, now) = (user.to_string(), app.now());
     let removed = app
-        .blocking(move |ctx| store::delete(&*ctx.sqlite.conn()?, id, &user))
+        .blocking(move |ctx| store::delete(&*ctx.sqlite.conn()?, id, &user, now))
         .await
         .map_err(failed("Could not delete the bot"))?;
     if !removed {

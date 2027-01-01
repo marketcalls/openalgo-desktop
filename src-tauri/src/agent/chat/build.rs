@@ -270,7 +270,9 @@ struct Reads {
 /// The chart's Assistant is the built-in bot, so it answers in no other's
 /// chat; a spoken question in a bot's chat is answered by that bot. An
 /// approval of a run that was bound to the sandbox stays there, and one of a
-/// run that was not goes there when its bot trades there now.
+/// run that was not goes there when its bot trades there now. What a bot
+/// asked for that was deleted since is not approved: its chat is the
+/// built-in bot's now, which may trade where that one may not.
 fn bot_of(
     conn: &rusqlite::Connection,
     groups: &[ToolGroup],
@@ -281,10 +283,15 @@ fn bot_of(
         return Err(Refusal::bad_request(TRADING_PANEL_BOT));
     }
     bot.refuse_archived()?;
-    let bound = key.resuming
-        && store::paused_of(conn, &key.run_id, &key.caller.user)
+    let mut bound = false;
+    if key.resuming {
+        let paused = store::paused_of(conn, &key.run_id, &key.caller.user)
             .map_err(unreadable)?
-            .is_some_and(|(pending, _)| bound_to_sandbox(&pending));
+            .and_then(|(pending, _)| paused_state(&pending))
+            .filter(|p| p.bot_id == bot.id)
+            .ok_or_else(approval_expired)?;
+        bound = paused.sandbox_only;
+    }
     let scope = bot.scope(groups, bound);
     Ok((bot, scope))
 }
@@ -570,11 +577,14 @@ pub async fn last_user_row(app: &Arc<AppState>, conversation: i64) -> store::Mes
 }
 
 /// The answer when a resume finds the approval gone.
-pub const EXPIRED: &str =
-    "This approval expired after 10 minutes, so nothing was placed. Ask again.";
+pub const EXPIRED: &str = "This approval has expired, so nothing was placed. Ask again.";
 pub const ALREADY_ANSWERED: &str =
     "This approval was already answered, so nothing more was placed.";
 pub const NOTHING_WAITING: &str = "Nothing is waiting for your approval on this answer.";
+
+fn approval_expired() -> Refusal {
+    Refusal::new(409, EXPIRED, Some(json!({"kind": "expired"})))
+}
 
 /// Claim the paused run for this resume (one approval resumes it once)
 /// and load its messages.
@@ -615,7 +625,7 @@ pub async fn claim(
             Ok((state, messages))
         }
         Claim::NotFound => Err(refuse(NOTHING_WAITING, "input")),
-        Claim::Expired => Err(refuse(EXPIRED, "expired")),
+        Claim::Expired => Err(approval_expired()),
         Claim::AlreadyAnswered => Err(refuse(ALREADY_ANSWERED, "input")),
     }
 }

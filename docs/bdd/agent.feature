@@ -298,7 +298,6 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/agent/chat/build.rs
   # Test: src-tauri/src/agent/chat/tests/bots.rs "an_approved_order_goes_to_the_sandbox_when_its_bot_trades_there_or_did"
   # Test: src-tauri/src/agent/chat/tests/bots.rs "an_approved_order_of_a_live_bot_goes_to_the_broker"
-  # Test: src-tauri/src/agent/chat/tests/bots.rs "a_waiting_sandbox_order_stays_one_when_its_bot_is_deleted"
   # Test: src/components/agent/Message.approval.test.tsx "says an order goes to the sandbox when %s"
   @FR-AI-104
   Scenario Outline: The bot is changed while its order waits
@@ -313,7 +312,6 @@ Feature: The Agent and the chart Assistant
       | Live           | the bot was moved to the sandbox | the sandbox |
       | in the sandbox | nothing changed                  | the sandbox |
       | in the sandbox | the bot was moved to Live        | the sandbox |
-      | in the sandbox | the bot was deleted              | the sandbox |
 
   # Source: src-tauri/src/agent/bots/service.rs
   # Test: src-tauri/src/agent/chat/tests/bots.rs "an_archived_bot_answers_nothing_until_it_is_restored"
@@ -328,12 +326,15 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/bots/store.rs
   # Test: src-tauri/src/agent/bots/tests.rs "deleting_a_bot_leaves_its_chats_and_their_spending_with_the_builtin_bot"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_order_of_a_deleted_bot_is_not_placed"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_order_is_not_placed_in_a_chat_that_became_another_bots"
   # Test: src/pages/agent/AgentChat.bots.test.tsx "deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot"
   @FR-AI-105
   Scenario: A deleted bot
     Given a bot with chats
     When the trader deletes it and confirms
     Then its chats are listed under "OpenAlgo"
+    And an order that waited for approval in them can no longer be approved
     And what they cost stays in this month's spend
 
   # Source: src-tauri/src/agent/chat/build.rs
