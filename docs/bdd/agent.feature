@@ -1035,6 +1035,15 @@ Feature: The Agent and the chart Assistant
     Then the trader is asked first, and the card says that the bot holds text from a file
     And the imported note stands in its prompt as what a file says
 
+  # Source: src-tauri/src/agent/unattended/mod.rs
+  # Test: src-tauri/src/agent/transfer/tests/import.rs "a_message_openalgo_wrote_stays_its_own_in_a_file"
+  @FR-AI-233
+  Scenario: A chat with a check-back is moved
+    Given a file with a chat in which OpenAlgo wrote a message to start an answer
+    When the trader imports it
+    Then that message is not read as the trader's own words, whatever the file calls it
+    And it is told apart in the next export too
+
   # Source: src-tauri/src/agent/run/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "stop_ends_the_turn_server_side"
   # Test: src-tauri/src/agent/chat/tests.rs "a_listener_that_leaves_stops_a_spoken_answer"

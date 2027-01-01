@@ -216,6 +216,24 @@ position in the Sensex future and leave the Sensex 50 one open.**
   six messages it is one more paid call to your model.
 - API keys are masked before anything is kept.
 
+### Bots that come back by themselves, and the Inbox
+
+- **Ask a bot to look again later**: at 3 o'clock, when NIFTY is above a level, or
+  when an order has completed. It comes back to the same chat then. What waits
+  stands above the message box, where you can cancel it. **Every order it then
+  wants still waits for your approval.**
+- OpenAlgo has to be open and you have to be signed in. What came due while it was
+  closed starts late, and after 12 hours not at all. The Inbox says so.
+- **Inbox:** one page for everything that waits on you, from every bot: orders to
+  approve, questions, sign-ins, and what could not start, with the number beside
+  its name. You can approve, reject or answer there.
+- **Alerts:** a new group "Needs you" tells you on Telegram, WhatsApp, Slack or
+  Discord that a bot waits for you. It says what an order would do, so it is off
+  until you tick it on the Alerts page. What a bot says when it comes back can
+  also be sent to a channel you choose.
+- **An approval now also ends** when you switch between live and analyzer mode or
+  connect another broker account after it was asked. Ask the bot again.
+
 ### Move the Agent to another computer
 
 - **Save your Agent as one file and import it on another computer**, in the
