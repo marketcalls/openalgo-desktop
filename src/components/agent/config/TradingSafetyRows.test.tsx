@@ -25,6 +25,7 @@ const settings: AgentSettings = {
   kill_switch_file: '/data/agent_kill_switch',
   mcp_enabled: true,
   monthly_spend_limit_usd: '0',
+  memory_notice: false,
   show_usage: false,
 }
 

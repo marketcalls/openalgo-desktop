@@ -8,7 +8,7 @@ use crate::agent::contract::frames::{Billing, Usage};
 use crate::agent::conversations::store::{self as chats, NewConversation};
 use crate::agent::safety::approval::abandoned_entry;
 use crate::agent::safety::audit::{self, Entry};
-use crate::agent::usage::ledger::{self, Answer, Origin, Source};
+use crate::agent::usage::ledger::{self, Booking, Origin, Source};
 use crate::brokers::BrokerRegistry;
 use crate::state::testing::{build, TestCtx};
 use axum::http::StatusCode;
@@ -101,9 +101,10 @@ fn replied(t: &TestCtx, at: DateTime<Utc>, chat: i64, text: &str, tools: Value) 
 }
 
 fn spent(t: &TestCtx, at: DateTime<Utc>, chat: i64, cost: Option<f64>) {
-    let answer = Answer {
+    let answer = Booking {
+        kind: ledger::TURN,
         conversation_id: chat,
-        run_id: "r".into(),
+        run_id: Some("r".into()),
         user: USER.into(),
         origin: Origin::Asked(Source::You),
         usage: Usage {
@@ -147,8 +148,8 @@ fn paper_of(t: &TestCtx, id: i64) -> Option<bool> {
     audit::store::paper(&t.ctx.logs.conn().unwrap(), id).unwrap()
 }
 
-#[test]
-fn a_day_holds_its_calls_answers_and_spend() {
+#[tokio::test]
+async fn a_day_holds_its_calls_answers_and_spend() {
     let t = app();
     let desk = made(&t.ctx, USER, "Desk");
     let chat = chat(&t.ctx, USER, Some(desk));
@@ -197,8 +198,8 @@ fn a_day_holds_its_calls_answers_and_spend() {
     );
 }
 
-#[test]
-fn the_day_is_the_one_india_has() {
+#[tokio::test]
+async fn the_day_is_the_one_india_has() {
     let t = app();
     let next = day().succ_opt().unwrap();
     t.clock.set(ist(next, 12, 0));
@@ -230,8 +231,8 @@ fn the_day_is_the_one_india_has() {
 }
 
 /// No bot's day shows another bot's, and no trader's another trader's.
-#[test]
-fn each_bot_and_trader_sees_only_their_own() {
+#[tokio::test]
+async fn each_bot_and_trader_sees_only_their_own() {
     let t = app();
     let desk = made(&t.ctx, USER, "Desk");
     let swing = made(&t.ctx, USER, "Swing");
@@ -258,8 +259,8 @@ fn each_bot_and_trader_sees_only_their_own() {
     assert_eq!(count(&shown(&t, Some(theirs)), "calls"), 0);
 }
 
-#[test]
-fn a_deleted_chat_takes_its_answers_and_leaves_its_calls_and_spend() {
+#[tokio::test]
+async fn a_deleted_chat_takes_its_answers_and_leaves_its_calls_and_spend() {
     let t = app();
     let chat = chat(&t.ctx, USER, None);
     ordered(&t, ist(day(), 11, 0), chat);
@@ -287,8 +288,8 @@ fn a_deleted_chat_takes_its_answers_and_leaves_its_calls_and_spend() {
 
 /// As its chats and its spend: the built-in bot answers for them from then
 /// on.
-#[test]
-fn a_deleted_bots_day_is_the_builtin_bots() {
+#[tokio::test]
+async fn a_deleted_bots_day_is_the_builtin_bots() {
     let t = app();
     let desk = made(&t.ctx, USER, "Desk");
     let swing = made(&t.ctx, USER, "Swing");
@@ -309,8 +310,8 @@ fn a_deleted_bots_day_is_the_builtin_bots() {
     assert_eq!(count(&shown(&t, Some(swing)), "calls"), 1);
 }
 
-#[test]
-fn each_ending_of_a_call_reads_as_what_happened() {
+#[tokio::test]
+async fn each_ending_of_a_call_reads_as_what_happened() {
     let t = app();
     let chat = chat(&t.ctx, USER, None);
     let ended = |ok: bool, response: Value| Entry {
@@ -361,8 +362,8 @@ fn each_ending_of_a_call_reads_as_what_happened() {
 
 /// A key a model repeats in an answer, or hands to a tool, is not on the
 /// page.
-#[test]
-fn a_line_is_masked_and_cut() {
+#[tokio::test]
+async fn a_line_is_masked_and_cut() {
     let t = app();
     let chat = chat(&t.ctx, USER, None);
     let key = ["sk-", "a1B2c3D4e5F6g7H8", "i9J0k1L2m3N4o5P6"].concat();
@@ -392,8 +393,8 @@ fn a_line_is_masked_and_cut() {
     assert!(line.contains(&format!("note={}...", &note[..ARG_CHARS])));
 }
 
-#[test]
-fn a_long_day_says_there_is_more() {
+#[tokio::test]
+async fn a_long_day_says_there_is_more() {
     let t = app();
     let chat = chat(&t.ctx, USER, None);
     for minute in 0..3 {
@@ -419,8 +420,8 @@ fn a_long_day_says_there_is_more() {
 /// A call says where it ran: the sandbox when analyzer mode was on, when its
 /// bot trades there only, or when the answer says so. A row of no account
 /// says nothing, and so does one whose mode moved on the way.
-#[test]
-fn a_call_says_whether_it_ran_in_the_sandbox() {
+#[tokio::test]
+async fn a_call_says_whether_it_ran_in_the_sandbox() {
     let t = app();
     let chat = chat(&t.ctx, USER, None);
     let at = ist(day(), 10, 0);
@@ -458,8 +459,8 @@ fn a_call_says_whether_it_ran_in_the_sandbox() {
 
 /// The update on an app in use: what the trail already holds stays, and each
 /// row gets the owner and the bot of its chat.
-#[test]
-fn earlier_rows_get_their_owner_and_bot() {
+#[tokio::test]
+async fn earlier_rows_get_their_owner_and_bot() {
     let t = app();
     let desk = made(&t.ctx, USER, "Desk");
     let mine = chat(&t.ctx, USER, Some(desk));

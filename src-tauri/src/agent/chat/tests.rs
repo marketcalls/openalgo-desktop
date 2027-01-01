@@ -818,7 +818,7 @@ async fn bodies_are_bounded_and_images_need_a_model_that_sees() {
 
 /// Each step of a long test must finish in time, or the test says where
 /// it stopped instead of hanging.
-async fn within<T>(step: &str, fut: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn within<T>(step: &str, fut: impl std::future::Future<Output = T>) -> T {
     match tokio::time::timeout(std::time::Duration::from_secs(20), fut).await {
         Ok(v) => v,
         Err(_) => panic!("{} did not finish", step),

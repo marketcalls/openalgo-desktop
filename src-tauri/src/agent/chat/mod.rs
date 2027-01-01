@@ -18,6 +18,7 @@ pub mod operator_history;
 pub mod request;
 
 use crate::agent::attachments;
+use crate::agent::bots;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::tool::Surface;
 use crate::agent::run::output::FrameOut;
@@ -223,8 +224,10 @@ fn launch(
         history,
         client,
         bot_model: _,
+        model_id,
         notice,
     } = parts;
+    let noticed = bots::notice::Chat::of(&ctx, model_id);
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
@@ -245,9 +248,14 @@ fn launch(
             message,
         });
     }
+    let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
         run::drive(spec, client, FrameOut::new(turn)).await;
         drop(held);
+        // The chat is free: noticing holds up no question.
+        if let Some(chat) = noticed {
+            bots::notice::after_turn(&me, &caller, chat).await;
+        }
     });
     Streaming { frames, slot: None }
 }

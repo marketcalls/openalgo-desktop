@@ -33,6 +33,7 @@ export const OUTCOME_LABELS: Record<JournalOutcome, string> = {
   approved: 'You approved',
   declined: 'You declined',
   unanswered: 'You did not answer',
+  kept_nothing: 'Kept nothing: this chat has read text from outside OpenAlgo',
 }
 
 /** `Sandbox` or `Live`, or null when the call does not say. */

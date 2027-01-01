@@ -315,7 +315,7 @@ pub async fn set_model(
 /// go on, and bill, for a chat that is gone (web openalgo#2749).
 pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refusal> {
     let user = user.to_string();
-    let runs = app.agent.runs();
+    let (runs, noticing) = (app.agent.runs(), app.agent.noticing());
     let removed = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
@@ -326,6 +326,7 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
             let removed = store::delete_conversation(&conn, id, &user)?;
             // One that began between the stop and the delete.
             runs.stop(id);
+            noticing.stop(id);
             Ok(removed)
         })
         .await
@@ -348,6 +349,7 @@ pub async fn truncate(
     message_id: i64,
 ) -> Result<Value, Refusal> {
     let user = caller.user.clone();
+    let noticing = app.agent.noticing();
     let _held = chat::hold(app, caller, id, "", Surface::Chat).await?;
     let done = app
         .blocking(move |ctx| {
@@ -355,7 +357,9 @@ pub async fn truncate(
             if store::get_conversation(&conn, id, &user)?.is_none() {
                 return Ok(None);
             }
+            bots::notice::store::unread_from(&conn, id, message_id)?;
             let removed = store::truncate_from(&conn, id, message_id)?;
+            noticing.stop(id);
             let runs: Vec<String> = removed
                 .iter()
                 .filter_map(|m| m.notices.as_array())

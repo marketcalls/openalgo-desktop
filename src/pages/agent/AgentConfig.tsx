@@ -38,6 +38,7 @@ import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubsc
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
 import { McpPanel } from '@/components/agent/config/McpPanel'
+import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
@@ -196,6 +197,7 @@ function SectionBody({
         <SettingsGroup label="Behaviour and limits">
           <InstructionsRow />
           <ReasoningRow />
+          <MemoryNoticeRow />
           <ShowUsageRow />
           <SpendLimitRow />
         </SettingsGroup>

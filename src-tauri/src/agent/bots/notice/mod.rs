@@ -1,0 +1,174 @@
+//! Noticing (the web's `services/agent/memory_notice.py`): after every few
+//! messages of the trader's in a chat, a model reads them and lists the
+//! lasting facts they stated about themselves, such as how they trade, and
+//! the chat's bot keeps those in its memory, marked as noticed.
+//!
+//! It is off until the trader switches it on: it is a model call they did not
+//! ask for. Like every other it is booked ([`ledger::MEMORY`]) and held to
+//! the monthly spend limit.
+//!
+//! SECURITY: what a pass keeps is in every later chat with the bot, and no
+//! trader is there to approve it. So
+//!
+//! - a fact is kept only when its quote stands word for word in a message of
+//!   the trader's ([`read::verified`]), never on what the assistant said;
+//! - a chat that has read text from outside OpenAlgo is not read at all: a
+//!   page repeated in an answer could tell the model what to list. The
+//!   journal says so. Should it read one meanwhile, the write refuses
+//!   ([`lasting`](super::lasting));
+//! - a noticed fact is information, as every note is, and the trader sees it
+//!   in the bot's memory and in its journal, and can undo it.
+//!
+//! A pass begins once the answer is stored and the chat is free, so it holds
+//! up no question. It is offered no tool. It belongs to the browser session
+//! whose question it follows and ends with it ([`running`]).
+
+pub mod read;
+pub mod running;
+pub mod store;
+#[cfg(test)]
+mod tests;
+
+use super::memory::TOOLKIT;
+use super::store::Owner;
+use crate::agent::chat::Caller;
+use crate::agent::contract::model::ResolvedModel;
+use crate::agent::contract::outside::OutsideText;
+use crate::agent::contract::tool::ToolCtx;
+use crate::agent::run::once::ask_once;
+use crate::agent::usage::ledger::{self, Booking, Origin};
+use crate::agent::usage::spend_cap;
+use crate::state::AppState;
+use std::sync::Arc;
+use std::time::Duration;
+use store::{Found, Unread};
+use tokio_util::sync::CancellationToken;
+
+/// The longest a pass waits for its model.
+const NOTICE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The chat an answer ended in, whose bot may keep what was said.
+#[derive(Debug, Clone)]
+pub struct Chat {
+    pub id: i64,
+    pub owner: Owner,
+    /// The model the question or its chat names; none is the default one.
+    model_id: Option<i64>,
+    /// Whether the answer read text from outside.
+    outside: OutsideText,
+}
+
+impl Chat {
+    /// The chat of a run, none when its bot keeps no memory.
+    pub fn of(ctx: &ToolCtx, model_id: Option<i64>) -> Option<Chat> {
+        let id = ctx.conversation_id.filter(|_| ctx.scope.may_use(TOOLKIT))?;
+        Some(Chat {
+            id,
+            owner: Owner {
+                user: ctx.user_id.clone(),
+                bot: ctx.scope.bot_id,
+            },
+            model_id,
+            outside: ctx.outside.clone(),
+        })
+    }
+}
+
+/// After an answer: one pass over its chat, when noticing is on and the
+/// trader has said enough there since the last.
+pub async fn after_turn(app: &Arc<AppState>, caller: &Caller, chat: Chat) {
+    let signed_in = || crate::session::is_signed_in(app, &caller.session);
+    let passes = app.agent.noticing();
+    let Some(pass) = passes.claim(chat.id, &caller.session, &signed_in) else {
+        return;
+    };
+    tokio::select! {
+        biased;
+        _ = pass.stop().cancelled() => {}
+        _ = notice(app, &chat, pass.stop()) => {}
+    }
+}
+
+async fn notice(app: &Arc<AppState>, chat: &Chat, stop: &CancellationToken) {
+    let asked = chat.clone();
+    let found = app.blocking(move |ctx| store::unread(ctx, &asked)).await;
+    let unread = match found {
+        Ok(Found::Unread(unread)) => unread,
+        Ok(Found::Nothing) => return,
+        Err(e) => return failed(chat, &e),
+    };
+    let source = read::transcript(&unread.messages, read::MAX_SOURCE_CHARS);
+    let Some(answer) = ask(app, chat, source).await else {
+        return;
+    };
+    if let Err(e) = keep(app, chat, unread, answer, stop.clone()).await {
+        failed(chat, &e);
+    }
+}
+
+async fn keep(
+    app: &Arc<AppState>,
+    chat: &Chat,
+    unread: Unread,
+    answer: String,
+    stop: CancellationToken,
+) -> crate::error::Result<()> {
+    let chat = chat.clone();
+    let id = chat.id;
+    let kept = app
+        .blocking(move |ctx| store::keep(ctx, &chat, &unread, &read::parse(&answer), &stop))
+        .await?;
+    tracing::info!("Noticing kept {} fact(s) of conversation {}", kept, id);
+    Ok(())
+}
+
+fn failed(chat: &Chat, why: &dyn std::fmt::Display) {
+    tracing::error!("Noticing in conversation {} failed: {}", chat.id, why);
+}
+
+/// The model of a pass: the chat's, else the default one where the chat's is
+/// gone; none when there is none or the month's spend limit is reached.
+async fn model_of(app: &Arc<AppState>, chat: &Chat) -> Option<ResolvedModel> {
+    let resolver = app.agent.resolver();
+    let model = match resolver.resolve(app, chat.model_id).await {
+        Err(_) if chat.model_id.is_some() => resolver.resolve(app, None).await,
+        found => found,
+    };
+    let model = model.map_err(|e| skipped(chat, e.message())).ok()?;
+    spend_cap::allows(app, &model)
+        .await
+        .map_err(|refused| skipped(chat, refused.message()))
+        .ok()?;
+    Some(model)
+}
+
+fn skipped(chat: &Chat, why: &str) {
+    tracing::info!("Noticing in conversation {} was skipped: {}", chat.id, why);
+}
+
+/// What the model answers, and its call booked. None when it could not be
+/// asked, and the next answer asks again. One that took too long or gave no
+/// words has answered with nothing: asking about the same messages after
+/// every answer would cost the same each time.
+async fn ask(app: &Arc<AppState>, chat: &Chat, source: String) -> Option<String> {
+    let model = model_of(app, chat).await?;
+    let client = app.agent.client().map_err(|e| failed(chat, &e)).ok()?;
+    let asked = ask_once(&client, model, read::INSTRUCTIONS, source);
+    let Ok(said) = tokio::time::timeout(NOTICE_TIMEOUT, asked).await else {
+        skipped(chat, "the model took too long");
+        return Some(String::new());
+    };
+    let Some(usage) = said.usage else {
+        return Some(said.text).filter(|words| !words.is_empty());
+    };
+    let booking = Booking {
+        kind: ledger::MEMORY,
+        conversation_id: chat.id,
+        run_id: None,
+        user: chat.owner.user.clone(),
+        origin: Origin::Follows,
+        usage,
+    };
+    ledger::book_use(app, booking).await;
+    Some(said.text)
+}

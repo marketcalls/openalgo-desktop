@@ -56,6 +56,9 @@ pub const VOICE_AGENT_NAME: &str = "voice_agent_name";
 pub const MCP_ENABLED: &str = "mcp_enabled";
 /// US dollars API models may cost in one IST calendar month; 0 is no limit.
 pub const MONTHLY_SPEND_LIMIT_USD: &str = "monthly_spend_limit_usd";
+/// Whether a model reads what the trader says in chats and keeps the lasting
+/// facts they stated about themselves ([`crate::agent::bots::notice`]).
+pub const MEMORY_NOTICE: &str = "memory_notice";
 /// Whether a chat shows each answer's tokens and cost.
 pub const SHOW_USAGE: &str = "show_usage";
 
@@ -193,6 +196,7 @@ pub const FIELDS: &[Field] = &[
         0,
         None,
     ),
+    field(MEMORY_NOTICE, Kind::Bool, Shipped::Bool(false)),
     field(SHOW_USAGE, Kind::Bool, Shipped::Bool(false)),
 ];
 

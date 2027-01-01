@@ -222,7 +222,8 @@ fn broken(error: &genai::Error) -> bool {
     }
 }
 
-fn broke_off(end: &StreamEnd) -> bool {
+/// Whether the provider itself says it did not finish.
+pub(super) fn broke_off(end: &StreamEnd) -> bool {
     end.captured_stop_reason.as_ref().is_some_and(|reason| {
         BROKEN_OFF
             .iter()

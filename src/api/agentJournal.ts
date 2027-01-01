@@ -6,7 +6,8 @@ const AGENT_API_BASE = '/agent/api'
 /**
  * How a call in a bot's journal ended. It ran and succeeded or failed, the risk
  * guard refused it, or its answer was lost (`unknown`); or the trader answered
- * its approval, or never did (`unanswered`).
+ * its approval, or never did (`unanswered`). Noticing keeps nothing from a chat
+ * that has read text from outside (`kept_nothing`).
  */
 export type JournalOutcome =
   | 'done'
@@ -16,6 +17,7 @@ export type JournalOutcome =
   | 'approved'
   | 'declined'
   | 'unanswered'
+  | 'kept_nothing'
 
 /** A tool call that changes something, such as an order, or the trader's answer to one. */
 export interface JournalCall {

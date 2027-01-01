@@ -2,7 +2,7 @@
 //! `services/agent/journal.py`).
 //!
 //! The day's calls that change something, each with how it ended and whether
-//! it ran in the sandbox; the answers it gave, each cut to a line; and what
+//! it ran in the sandbox, and what noticing kept or passed over; the answers it gave, each cut to a line; and what
 //! its model calls spent. It is read from the audit trail, the chats and the
 //! usage ledger and never written: deleting a chat takes its answers out and
 //! leaves its calls and its spend, as it leaves them in the trail and in the
@@ -14,6 +14,7 @@ mod tests;
 
 use super::memory::service::today;
 use super::memory::text::{clean, first_chars};
+use super::notice::store::OUTSIDE_TEXT;
 use super::service::{of_bot, Kept};
 use super::store::{self as bots, Owner};
 use crate::agent::conversations::store::{iso, stamp};
@@ -149,6 +150,7 @@ fn outcome(call: &Call) -> &'static str {
     match (call.status.as_deref(), call.ok) {
         (Some("blocked"), _) => "blocked",
         (Some("unknown"), _) => "unknown",
+        (Some(OUTSIDE_TEXT), _) => "kept_nothing",
         (_, true) => "done",
         (_, false) => "failed",
     }

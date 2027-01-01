@@ -14,7 +14,7 @@ use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::NaiveDate;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -66,7 +66,7 @@ fn made_of(
     Ok(written.and_then(|w| w.effect.legible().map(|()| w)))
 }
 
-/// Make one change of the model's or of a noticing pass.
+/// Make one change of the model's.
 pub async fn update(
     app: &Arc<AppState>,
     asker: Asker,
@@ -92,8 +92,20 @@ fn update_now(
     request: &Request,
 ) -> Result<std::result::Result<Told, Refused>> {
     let tx = write_transaction(conn)?;
-    let before = store::read(&tx, &asker.owner)?;
-    let written = match made_of(app, &tx, asker, &before, request)? {
+    let told = update_in(app, &tx, asker, request)?;
+    tx.commit()?;
+    Ok(told)
+}
+
+/// Make one change in an open transaction; a refusal has changed nothing.
+pub fn update_in(
+    app: &AppState,
+    tx: &Transaction<'_>,
+    asker: &Asker,
+    request: &Request,
+) -> Result<std::result::Result<Told, Refused>> {
+    let before = store::read(tx, &asker.owner)?;
+    let written = match made_of(app, tx, asker, &before, request)? {
         Ok(written) => written,
         Err(refused) => return Ok(Err(refused)),
     };
@@ -103,7 +115,7 @@ fn update_now(
             notice: None,
         }));
     };
-    if let Err(refused) = asker.may_store(&tx, &mark(&written.effect)) {
+    if let Err(refused) = asker.may_store(tx, &mark(&written.effect)) {
         return Ok(Err(refused));
     }
     let told = Told {
@@ -116,11 +128,8 @@ fn update_now(
         conversation_id: asker.conversation,
     };
     Ok(
-        match store::write_in(&tx, &asker.owner, &state, &change, app.now())? {
-            Outcome::Saved(_) => {
-                tx.commit()?;
-                Ok(told)
-            }
+        match store::write_in(tx, &asker.owner, &state, &change, app.now())? {
+            Outcome::Saved(_) => Ok(told),
             Outcome::NoBot => Err(Refused::new(
                 "This bot was deleted, and its memory with it: tell the trader nothing was saved.",
             )),

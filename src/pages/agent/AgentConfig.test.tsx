@@ -41,6 +41,9 @@ vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({
   InstructionsRow: stub('instructions row'),
   ReasoningRow: stub('reasoning row'),
 }))
+vi.mock('@/components/agent/config/MemoryNoticeRow', () => ({
+  MemoryNoticeRow: stub('memory row'),
+}))
 vi.mock('@/components/agent/config/ShowUsageRow', () => ({
   ShowUsageRow: stub('show usage row'),
 }))
@@ -141,6 +144,7 @@ describe('AgentConfig', () => {
 
     expect(screen.getByText('instructions row')).toBeInTheDocument()
     expect(screen.getByText('reasoning row')).toBeInTheDocument()
+    expect(screen.getByText('memory row')).toBeInTheDocument()
     expect(screen.getByText('show usage row')).toBeInTheDocument()
     expect(screen.getByText('spend limit row')).toBeInTheDocument()
     expect(within(sectionList()).getByRole('link', { current: 'page' })).toHaveTextContent(

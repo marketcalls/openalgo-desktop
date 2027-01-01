@@ -282,6 +282,8 @@ export interface AgentSettings {
   mcp_enabled: boolean
   /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
   monthly_spend_limit_usd: string
+  /** Whether a model reads chats for lasting facts to keep in the bot's memory. Off by default. */
+  memory_notice: boolean
   /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
   show_usage: boolean
 }

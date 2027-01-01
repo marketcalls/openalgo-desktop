@@ -241,6 +241,8 @@ pub struct RunParts {
     pub client: Arc<ModelClient>,
     /// The bot's own model.
     pub bot_model: Option<i64>,
+    /// The model the question, its chat or its bot names.
+    pub model_id: Option<i64>,
     /// Shown before the answer: the spend limit is close.
     pub notice: Option<String>,
 }
@@ -377,12 +379,12 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
 async fn model_for(
     app: &Arc<AppState>,
     key: &Turnkey,
-    bot: &Bot,
+    model_id: Option<i64>,
 ) -> Result<(ResolvedModel, Option<String>), Refusal> {
     let model = app
         .agent
         .resolver()
-        .resolve(app, model_of_turn(&key.conversation, bot, key.model_id))
+        .resolve(app, model_id)
         .await
         .map_err(model_refusal)?;
     if key.require_vision && !model.capabilities.vision {
@@ -423,7 +425,8 @@ pub async fn run_parts(
         }
     };
     let r = reads(app, &key).await.map_err(failed)?;
-    let (model, notice) = model_for(app, &key, &r.bot).await?;
+    let model_id = model_of_turn(&key.conversation, &r.bot, key.model_id);
+    let (model, notice) = model_for(app, &key, model_id).await?;
     let client = app
         .agent
         .client()
@@ -498,6 +501,7 @@ pub async fn run_parts(
         tools,
         client,
         bot_model: r.bot.model_id,
+        model_id,
         notice,
     })
 }

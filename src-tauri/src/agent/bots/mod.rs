@@ -28,6 +28,7 @@ pub mod kept;
 pub mod lasting;
 pub mod learned_skills;
 pub mod memory;
+pub mod notice;
 pub mod service;
 pub mod store;
 #[cfg(test)]

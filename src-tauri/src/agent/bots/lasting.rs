@@ -6,7 +6,9 @@
 //! request, not a control (the web has no other). So once a chat has read
 //! such a text, every change asked for in it waits for the trader, on a card
 //! that shows what is stored and what goes. In a chat that has read nothing
-//! from outside, the bot saves as it is told to, as on the web.
+//! from outside, the bot saves as it is told to, as on the web. Where nobody
+//! is asked, in a noticing pass ([`super::notice`]), nothing is stored from a
+//! chat that has read such a text.
 //!
 //! What a chat has read is told by what already marks it: the label on a
 //! tool's answer (`untrusted::OUTSIDE_LABELS`), in the run being answered

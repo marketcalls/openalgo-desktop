@@ -18,7 +18,8 @@
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
 //! - `bots/`: the trader's bots and the built-in one: what each answers with
-//!   and may use, and its history (migration `127_agent_bots`).
+//!   and may use, and its history (migration `127_agent_bots`); what it
+//!   keeps of the chats: memory, learned skills, noticing and its journal.
 //! - `attachments`: files on a turn, the vision check's input.
 //! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
@@ -131,6 +132,8 @@ pub struct AgentModule {
     mcp: mcp::ExternalData,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
+    /// The noticing passes running now.
+    noticing: Arc<bots::notice::running::Passes>,
 }
 
 impl Default for AgentModule {
@@ -155,6 +158,7 @@ impl AgentModule {
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
             spend_warned: usage::spend_cap::Warned::default(),
+            noticing: Default::default(),
         }
     }
 
@@ -182,6 +186,11 @@ impl AgentModule {
     /// When the spend limit's warning was last given.
     pub(crate) fn spend_warned(&self) -> &usage::spend_cap::Warned {
         &self.spend_warned
+    }
+
+    /// The noticing passes running now.
+    pub fn noticing(&self) -> Arc<bots::notice::running::Passes> {
+        self.noticing.clone()
     }
 
     /// The longest a turn may run.
@@ -213,6 +222,7 @@ impl AgentModule {
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
+        self.noticing.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
@@ -313,7 +323,11 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
         }
     });
-    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
+    let noticing = app.agent.noticing();
+    app.sessions.on_ended(move |ids| {
+        noticing.sessions_ended(ids);
+        runs.sessions_ended(ids);
+    });
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
