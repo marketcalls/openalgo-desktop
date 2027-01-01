@@ -308,6 +308,7 @@ async fn a_view_reads_for_an_archived_bot_and_for_the_builtin_one_after_a_delete
     works(h, chat, &view, "15m").await;
     let (status, v) = read(h, chat, "positions", json!({})).await;
     assert_eq!((status, &v["data"]["mode"]), (200, &json!("live")), "{}", v);
+    assert_eq!(v["source"], "Positions");
     assert_eq!(h.fake.sent().len(), 2, "no view asks the model anything");
 }
 

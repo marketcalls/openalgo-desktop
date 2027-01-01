@@ -66,17 +66,24 @@ async fn a_card_reads_what_the_agents_own_tool_reads() {
     assert_eq!(answer.as_of, 1_791_520_200.0);
 }
 
-/// The account is read again each time, in the mode that is on then.
+/// The account is read again each time, in the mode that is on then, and the
+/// line under the view says when it was the sandbox's.
 #[tokio::test]
 async fn an_account_read_is_never_an_earlier_one() {
     let kit = Kit::new();
-    let mode = |r: Result<ViewAnswer, ViewRefused>| {
-        r.map(|a| a.data["mode"].clone())
-            .unwrap_or_else(|r| panic!("{:?}", r))
-    };
-    assert_eq!(mode(ask(&kit, "positions", json!({})).await), "live");
-    kit.analyzer(true);
-    assert_eq!(mode(ask(&kit, "positions", json!({})).await), "analyze");
+    for (analyzer, mode, source) in [
+        (false, "live", "Positions"),
+        (true, "analyze", "Positions (sandbox)"),
+        (false, "live", "Positions"),
+    ] {
+        kit.analyzer(analyzer);
+        let answer = ask(&kit, "positions", json!({})).await;
+        let answer = answer.unwrap_or_else(|r| panic!("{:?}", r));
+        assert_eq!(
+            (&answer.data["mode"], answer.source.as_str()),
+            (&json!(mode), source)
+        );
+    }
 }
 
 /// A card in the chat of a bot that trades in the sandbox reads the sandbox
@@ -90,6 +97,8 @@ async fn a_card_of_a_sandbox_bot_reads_the_sandbox() {
             let answer = ask_in(&kit, bot, name).await;
             let answer = answer.unwrap_or_else(|r| panic!("{}: {:?}", name, r));
             assert_eq!(answer.data["mode"], mode, "{}", name);
+            let says_so = answer.source.ends_with(" (sandbox)");
+            assert_eq!(says_so, paper, "{}: {}", name, answer.source);
             assert_eq!(kit.account_calls().is_empty(), paper, "{}", name);
         }
     }

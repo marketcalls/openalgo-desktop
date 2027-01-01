@@ -2715,6 +2715,16 @@ Feature: The Agent and the chart Assistant
     Then the total of the calls is shown
     And no total is shown for the puts
 
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_card_of_a_sandbox_bot_reads_the_sandbox"
+  # Test: src-tauri/src/agent/views/tests.rs "an_account_read_is_never_an_earlier_one"
+  @FR-AI-151
+  Scenario: A view of the sandbox's positions
+    Given a bot that trades in the sandbox while OpenAlgo is Live
+    When a view in its chat shows the open positions
+    Then the line under the view says "Positions (sandbox)"
+    And the same view in the chat of a bot that trades Live says "Positions"
+
   # Source: src-tauri/src/agent/openui/web_pages.rs
   # Test: src-tauri/src/agent/openui/tests.rs "a_view_cites_only_pages_the_turn_has_seen"
   # Test: src-tauri/src/agent/tools/openui/tests.rs "a_view_names_the_pages_this_turn_opened"
@@ -2769,6 +2779,14 @@ Feature: The Agent and the chart Assistant
     When the chat is opened again
     Then both are shown, each on its own, in the same order
 
+  # Source: src-tauri/src/agent/run/recorder.rs
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_and_a_question_in_one_answer_are_both_shown_and_kept"
+  @FR-AI-154
+  Scenario: A view and a question in one answer
+    Given an answer that draws a view and asks the trader which symbol to go on with
+    When the chat is opened again
+    Then the view is shown and the question still has its buttons
+
   # Source: src-tauri/src/agent/openui/budget.rs
   # Test: src-tauri/src/agent/openui/tests.rs "what_a_program_multiplies_is_refused_before_it_is_made"
   # Test: src-tauri/tests/it/agent_view_bounds.rs
@@ -2815,7 +2833,7 @@ Feature: The Agent and the chart Assistant
     Then it is not drawn, and the strike without a value is named
 
   # Source: src-tauri/src/agent/openui/check.rs
-  # Test: openui::tests::a_map_is_refused_and_named_to_no_model
+  # Test: src-tauri/src/agent/openui/tests.rs "a_map_is_refused_and_named_to_no_model"
   # Test: src/lib/agent/openuiLibrary.test.ts "has nothing left that only a map would need, and says what to draw instead"
   @FR-AI-157
   Scenario: The Agent asks for a map
@@ -2842,3 +2860,61 @@ Feature: The Agent and the chart Assistant
     When the app is built
     Then no map and no file of a country's borders is in it
     And a build that would hold one fails
+
+  # Source: src-tauri/src/agent/views/state.rs
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_above_a_summary_or_a_fresh_start_still_reads_and_keeps_picks"
+  @FR-AI-158
+  Scenario Outline: A view above a divider of the chat
+    Given a chat whose first answer drew a view
+    When the trader has <done>
+    Then the view still reads its figures
+    And a candle size picked in it is kept with that answer
+
+    Examples:
+      | done                                   |
+      | the earlier turns summarised           |
+      | started fresh in the same chat         |
+      | started fresh and taken the start back |
+
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_reads_for_an_archived_bot_and_for_the_builtin_one_after_a_delete"
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_reads_nothing_for_a_bot_that_cannot_be_read"
+  @FR-AI-158
+  Scenario Outline: A view in the chat of a bot that is put away
+    Given a view in the chat of a bot without account tools
+    When that bot <is>
+    Then the view reads the positions as <whom>
+
+    Examples:
+      | is             | whom                                                      |
+      | is archived    | that bot, which may not, and says that its tools are off  |
+      | is deleted     | the built-in bot, whose chat it is now                    |
+      | cannot be read | nobody, and no broker is asked                            |
+
+  # Source: src/lib/agent/viewActions.ts
+  # Test: src/pages/agent/AgentChat.views.test.tsx "waits in the box for the trader (the chat answers: %s)"
+  # Test: src/pages/agent/AgentChat.views.test.tsx "goes under a waiting message being edited, which stays taken back"
+  @FR-AI-159
+  Scenario Outline: A button of a view while the chat is busy
+    Given a view with a button that asks for more
+    And <busy>
+    When the trader presses the button
+    Then its words are in the message box, under what was there
+    And nothing is sent, goes into the answer or waits until the trader sends it
+
+    Examples:
+      | busy                                          |
+      | an answer is being written                    |
+      | a waiting message is being edited in the box  |
+
+  # Source: src/components/agent/viz/OpenUiViz.tsx
+  # Test: src/pages/agent/AgentChat.views.test.tsx "stays picked when a message is taken into the answer that drew it"
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_message_taken_in_keeps_the_pages_and_an_answer_after_it_does_not"
+  # Test: src-tauri/src/agent/run/recorder.rs "the_answer_after_a_message_taken_in_keeps_eight_views_of_its_own"
+  @FR-AI-159
+  Scenario: A message taken into an answer that drew a view
+    Given an answer that is still being written and has drawn a view
+    And a candle size the trader picked in it
+    When a message of the trader's is taken into the answer
+    Then the view stays above the message with the candle size picked
+    And the choice is kept with the answer that drew it

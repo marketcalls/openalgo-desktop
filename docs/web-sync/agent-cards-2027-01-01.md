@@ -32,9 +32,6 @@ taken out of the tool's own answer, and the card is refreshed through
   tool's own text, written for the model; the desktop keeps that for the log.
 - **The total P&L of a positions card** is shown only when every listed row has
   a P&L. The web adds up the rows it knows, which reads as the whole book's.
-- **The registry is shorter for now**: the eight reads of the cards (quote,
-  quotes, depth, candles, positions, holdings, order book, funds). The reads of
-  the interactive views join with them.
 
 ## The card of a switch that is off
 
@@ -161,8 +158,8 @@ What the desktop does instead:
 Looked at as well: the four OpenUI packages hold no flag and no other picture
 with borders. The icons a view may use include `flag`, `globe` and `map-pin`,
 which are line drawings without a country. Plotly is built with lines, bars,
-candles and surfaces only, so it has no map either. What cannot be checked is an outline the model draws by hand with `Svg`; the guide
-tells it not to.
+candles and surfaces only, so it has no map either. What cannot be checked is an
+outline the model draws by hand with `Svg`; the guide tells it not to.
 
 ## What a view may read (marketcalls/openalgo#2746, #2888)
 
@@ -223,3 +220,42 @@ Different on purpose:
 Not carried: a connector's tools in a view, and the sentence of the web's
 prompt that asks the model to draw on purpose, which the desktop's older chat
 section already says.
+
+## Views in a chat that goes on (#2598, #2604, #2610, #2821)
+
+How the views above meet the tool directory, messages sent into an answer,
+summaries, fresh starts, the quick model and bots
+([agent-chat](agent-chat-2027-01-01.md), [bots](bots-2027-01-01.md)).
+
+Different on purpose:
+
+- **What was picked in a view stays when a message is taken into the answer.**
+  The page then draws the views of the part written so far anew, under the
+  stored answer. On the web the candle size or expiry the trader had picked is
+  back at its first value, and is not stored. Here it goes over and is kept
+  (`OpenUiViz.tsx`). A fix for the web: `useKeptState` forgets a pick when the
+  view is unmounted while the answer is still being written.
+- **The line under a view says when the account was the sandbox's**, "Positions
+  (sandbox)". The web's line says "Positions" for both, and nothing else on a
+  view the Agent put together tells them apart, while a bot can trade in the
+  sandbox with OpenAlgo Live.
+
+As on the web:
+
+- `render_ui`, `read_ui_guide` and `show_data` are sent whole, never behind
+  `describe_tools` and `call_tool`; `call_tool` with one of their names draws
+  nothing and says that there is no such tool behind it.
+- An answer shows four `show_data` views and four charts, counted over the
+  messages taken into it. Of `render_ui` each stored part keeps its first
+  eight, so a message taken in begins a new count.
+- A page opened before a message was taken in may be cited after it. One of an
+  earlier answer has to be opened again.
+- The quick model keeps the view tools. It has no order tool.
+- A view above a summary or a fresh start reads and keeps picks as before. In
+  the chat of a deleted bot it reads as the built-in bot, in the mode OpenAlgo
+  is in: a view that read the sandbox for its bot reads the Live account then.
+
+With every question the model is sent 6,074 characters for views: 2,879 of the
+prompt and the three tools (`render_ui` 894, `read_ui_guide` 523, `show_data`
+1,778). Before this part it was 11,659, as the prompt held a whole reference. A
+guide is 43,000 or 44,000 characters and is read only in an answer that draws.

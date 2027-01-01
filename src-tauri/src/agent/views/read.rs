@@ -106,6 +106,13 @@ pub async fn read(
             state: RefusedState::TooLarge,
         });
     }
+    // Nothing else on a view says whose positions or P&L these are.
+    let is_sandbox = view.group.key == account::GROUP.key && data["mode"] == account::ANALYZE;
+    let source = if is_sandbox {
+        format!("{source} (sandbox)")
+    } else {
+        source
+    };
     Ok(ViewAnswer {
         data,
         source,
