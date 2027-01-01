@@ -40,6 +40,7 @@ import { AutomationPanel } from './AutomationPanel'
 import { BotAutomationsSwitch, PauseAllButton, PausedNotice } from './AutomationSwitches'
 import { AutomationsCalendar } from './AutomationsCalendar'
 import { LimitWarnings } from './LimitWarnings'
+import { WatchesAndCheckBacks } from './WatchesAndCheckBacks'
 
 const WIDE = '(min-width: 1024px)'
 const LOADING_ROWS = 3
@@ -174,6 +175,11 @@ export function AutomationsPage({
               onOpen={(routine) => setOpenId(routine.id)}
               onAdd={add}
               onChangeBot={onChangeBot}
+            />
+            <WatchesAndCheckBacks
+              bot={bot}
+              nameOf={(ref) => nameOf(bots, ref)}
+              onOpenChat={onOpenChat}
             />
             <div className="space-y-1 px-3 py-3 text-xs text-text-3 xl:px-4">
               <p>{EVERY_ORDER_WAITS}</p>

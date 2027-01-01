@@ -5,10 +5,15 @@
 //! bot is not archived. They are read in the transaction that claims a run,
 //! so what the trader has just paused does not start. A switch that cannot be
 //! read starts nothing.
+//!
+//! A bot's check-backs and watches obey the same two (the `automations_on!`
+//! of [`crate::agent::check_backs::store`]): one that came due meanwhile
+//! starts once both are on, and its lateness counts from then.
 
 use super::store;
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::{history, Bot, BUILTIN_REF};
+use crate::agent::check_backs::store::held_no_more;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
@@ -79,6 +84,7 @@ pub fn set_bot(tx: &Connection, owner: &Owner, on: bool, now: DateTime<Utc>) -> 
     bots::record(tx, &owner.user, owner.bot, &told, now)?;
     if on && !before.automations_on {
         store::due_from_now(tx, Some(owner), now)?;
+        held_no_more(tx, Some(owner), now)?;
     }
     Ok(true)
 }
@@ -88,6 +94,7 @@ pub fn set_bot(tx: &Connection, owner: &Owner, on: bool, now: DateTime<Utc>) -> 
 pub fn set_all_paused(tx: &Connection, paused: bool, now: DateTime<Utc>) -> Result<()> {
     if all_paused(tx)? && !paused {
         store::due_from_now(tx, None, now)?;
+        held_no_more(tx, None, now)?;
     }
     tx.execute(
         "INSERT INTO ag_setting (key, value) VALUES (?1, ?2)

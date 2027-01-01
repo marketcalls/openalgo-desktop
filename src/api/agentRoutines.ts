@@ -1,4 +1,11 @@
-import { agentQueryKeys, type BotRef, type ReportChannel, type SendPlaces } from './agent'
+import {
+  agentQueryKeys,
+  type BotRef,
+  type CheckBack,
+  type ReportChannel,
+  type SendPlaces,
+  type Watch,
+} from './agent'
 import { webClient } from './client'
 
 const AGENT_API_BASE = '/agent/api'
@@ -13,6 +20,10 @@ export const routineKeys = {
   calendar: (scope: RoutineScope, start: string, days: number) =>
     [...routines(), 'calendar', scope, start, days] as const,
   switches: (scope: RoutineScope) => [...routines(), 'switches', scope] as const,
+  activeWatches: () => [...agentQueryKeys.all, 'active-watches'] as const,
+  watchesOf: (scope: RoutineScope) => [...routineKeys.activeWatches(), scope] as const,
+  activeCheckBacks: () => [...agentQueryKeys.all, 'active-check-backs'] as const,
+  checkBacksOf: (scope: RoutineScope) => [...routineKeys.activeCheckBacks(), scope] as const,
   preview: (schedule: string) => [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
 }
 
@@ -359,6 +370,37 @@ export async function routineCalendar(
 export async function runRoutine(id: number): Promise<RoutineRun> {
   const response = await webClient.post<{ data: RoutineRun }>(
     `${AGENT_API_BASE}/routines/${id}/run`
+  )
+  return response.data.data
+}
+
+/** A bot's watches still on, watching or paused; every bot's for `all`. */
+export async function listBotWatches(scope: RoutineScope): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(`${AGENT_API_BASE}/bots/${scope}/watches`)
+  return response.data.data ?? []
+}
+
+/** A bot's check-backs still to come, waiting or paused; every bot's for `all`. */
+export async function listBotCheckBacks(scope: RoutineScope): Promise<CheckBack[]> {
+  const response = await webClient.get<{ data: CheckBack[] }>(
+    `${AGENT_API_BASE}/bots/${scope}/check-backs`
+  )
+  return response.data.data ?? []
+}
+
+/** Pause a watch, which is then not checked, or resume it. It still ends at its time. */
+export async function setWatchPaused(id: number, paused: boolean): Promise<Watch> {
+  const response = await webClient.patch<{ data: Watch }>(`${AGENT_API_BASE}/watches/${id}`, {
+    paused,
+  })
+  return response.data.data
+}
+
+/** Pause a check-back, or resume it; one that came due while paused starts once resumed. */
+export async function setCheckBackPaused(id: number, paused: boolean): Promise<CheckBack> {
+  const response = await webClient.patch<{ data: CheckBack }>(
+    `${AGENT_API_BASE}/check-backs/${id}`,
+    { paused }
   )
   return response.data.data
 }

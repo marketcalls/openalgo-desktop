@@ -9,11 +9,14 @@ use super::store::{self, NewWatch, Saw, Target, Watch, WatchedOrder};
 use super::{at_quit, section};
 use crate::agent::also_send::SetWith;
 use crate::agent::bots::lasting::has_read_outside;
+use crate::agent::chat::tests::harness;
 use crate::agent::check_backs::store::{self as check_backs, Bots};
 use crate::agent::conversations::store::delete_conversation;
+use crate::agent::routines::switches;
 use crate::events::OrderUpdate;
 use crate::quantity::Quantity;
 use crate::state::testing::{build, TestCtx};
+use axum::http::StatusCode;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -339,6 +342,10 @@ fn what_is_watched_is_read_by_kind_and_goes_with_its_chat() {
     assert_eq!((prices(), orders()), (vec![], vec![order]));
     conn.execute("UPDATE ag_builtin_bot SET automations_on = 1", [])
         .unwrap();
+    switches::set_all_paused(&conn, true, nine()).unwrap();
+    assert_eq!((prices(), orders()), (vec![], vec![order]));
+    switches::set_all_paused(&conn, false, nine()).unwrap();
+    assert_eq!((prices(), orders()), (vec![price], vec![order]));
     assert_eq!(
         ids(store::on(&conn, USER, Bots::Every).unwrap()),
         [price, order]
@@ -535,4 +542,22 @@ async fn a_price_is_kept_only_where_it_is_another() {
     assert!(j.prices.moved().is_empty());
     j.heard(24_420.0);
     assert_eq!(j.prices.moved(), [(two, 24_420.0)]);
+}
+
+/// The prices that are watched are read again as soon as a switch over them
+/// changes, not at the next quiet look.
+#[tokio::test]
+async fn a_switch_over_automations_is_told_at_once() {
+    let h = harness(vec![]).await;
+    for (method, path, body) in [
+        ("PUT", "automations/pause", json!({"paused": true})),
+        ("PATCH", "bots/builtin/automations", json!({"on": false})),
+    ] {
+        let path = format!("/agent/api/{}", path);
+        let (s, v) = h.json(method, &path, Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        let told = h.ctx().agent.watches().changed.notified();
+        let told = tokio::time::timeout(Wait::from_secs(5), told).await;
+        assert!(told.is_ok(), "{}", path);
+    }
 }
