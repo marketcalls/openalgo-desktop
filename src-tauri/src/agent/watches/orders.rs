@@ -176,7 +176,10 @@ async fn run(app: Weak<AppState>, watching: Arc<Watching>, quit: CancellationTok
         };
         let Some(app) = app.upgrade() else { return };
         let now = Seen::now(&app);
-        if now != seen && now.streams {
+        // A stream that went down tells nothing yet; the read is for when it
+        // is back. What ended while nobody was signed in is not waited for: a
+        // stream that never starts, or the sandbox's order, would not be told.
+        if now != seen && (now.streams || now.user != seen.user) {
             orders.unsure.store(true, Ordering::SeqCst);
         }
         seen = now;
@@ -324,12 +327,7 @@ async fn settle(app: &Arc<AppState>, user: &str) -> bool {
             return None;
         };
         let ended = orders.ending(order)?;
-        // The symbol as the order book had it: an update may leave it out.
-        let state = OrderState {
-            symbol: row.symbol.clone(),
-            exchange: row.exchange.clone(),
-            ..ended
-        };
+        let state = ended.of(&row.symbol, &row.exchange);
         let saw = Saw {
             price: state.price(),
             words: state.ended_words(&order.orderid),

@@ -604,7 +604,8 @@ async fn an_order_number_of_another_book_ends_nothing() {
 }
 
 /// An order that ended while nothing listened: at the next sign-in its book
-/// is read, and one it does not show goes on being watched.
+/// is read, whether or not the broker's stream is up by then, and one it does
+/// not show goes on being watched.
 #[tokio::test]
 async fn an_end_that_was_missed_is_read_from_the_book() {
     let mut d = desk(vec![says("Hi."), says("It is done.")]).await;
@@ -615,6 +616,9 @@ async fn an_end_that_was_missed_is_read_from_the_book() {
     d.h.ctx().sessions.clear();
     d.nothing_comes(1).await;
     d.book("cancelled");
+    d.h.ctx()
+        .runtime
+        .pretend_order_source(OrderSource::NotStarted);
     sign_in_again(&mut d.h);
     d.asked(2).await;
     assert!(d

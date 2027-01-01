@@ -47,6 +47,16 @@ fn status_of(text: &str) -> String {
 }
 
 impl OrderState {
+    /// The same order, with the symbol as the order book had it when the watch
+    /// was set: an update may leave it out.
+    pub fn of(self, symbol: &str, exchange: &str) -> OrderState {
+        OrderState {
+            symbol: symbol.to_string(),
+            exchange: exchange.to_string(),
+            ..self
+        }
+    }
+
     pub fn of_update(update: &OrderUpdate) -> OrderState {
         OrderState {
             status: status_of(&update.order_status),

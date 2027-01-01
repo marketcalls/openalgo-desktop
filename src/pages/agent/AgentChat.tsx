@@ -80,7 +80,7 @@ import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
-import { CheckBacks } from '@/components/agent/CheckBacks'
+import { ComesBack } from '@/components/agent/ComesBack'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -96,13 +96,11 @@ import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { botOf } from '@/lib/agent/builtinBot'
-import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { type FollowUp, newestTurn, serverStartedTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
-import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
@@ -535,9 +533,6 @@ export default function AgentChat() {
       ),
     [showConversation]
   )
-  const checkBacks = useCheckBacks(conversationId)
-  const watches = useWatches(conversationId)
-  const reportChannels = useReportChannels()
   const followUps = useFollowUps({
     conversationId,
     running,
@@ -883,22 +878,7 @@ export default function AgentChat() {
               </Alert>
             )}
             {showUsage && <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />}
-            <CheckBacks
-              items={checkBacks.items}
-              error={checkBacks.error}
-              botName={drawn.name}
-              onCancel={checkBacks.cancel}
-              channels={reportChannels.channels}
-              onSendTo={checkBacks.sendTo}
-            />
-            <Watches
-              items={watches.items}
-              error={watches.error}
-              botName={drawn.name}
-              onCancel={watches.cancel}
-              channels={reportChannels.channels}
-              onSendTo={watches.sendTo}
-            />
+            <ComesBack conversationId={conversationId} botName={drawn.name} />
             <QueuedMessages
               items={waiting.items}
               running={running}

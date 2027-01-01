@@ -65,8 +65,8 @@ const SAFE_KEY_NAMES: &[&str] = &[
 /// pure-hex string (every generated key here), and the published prefixes of
 /// the common services' keys, as the web lists them: AWS (`AKIA`, `ASIA`),
 /// Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`), GitHub (`ghp_` and
-/// kin, `github_pat_`), with a Telegram bot's token, which its address
-/// carries. A share is spared: `ASIANPAINT28MAR26FUT` has the
+/// kin, `github_pat_`), Stripe (`sk_live_`), with the tokens of a Telegram
+/// bot, which its address carries, a Slack app (`xapp-`) and a Discord bot. A share is spared: `ASIANPAINT28MAR26FUT` has the
 /// length and the letters of an `ASIA` key, so one starting `ASIANP` is not
 /// read as a key (the web hides that symbol).
 static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -79,11 +79,14 @@ static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\bAKIA[0-9A-Z]{16}\b",
         r"\bASIA(?:[0-9A-MO-Z][0-9A-Z]|N[0-9A-OQ-Z])[0-9A-Z]{14}\b",
         r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
+        r"\bxapp-[A-Za-z0-9\-]{10,}",
+        r"\bsk_(?:live|test)_[A-Za-z0-9]{16,}",
         r"\bAIza[0-9A-Za-z_\-]{35}",
         r"\bglpat-[A-Za-z0-9_\-]{20,}",
         r"\bgh[pousr]_[A-Za-z0-9]{20,}",
         r"\bgithub_pat_[A-Za-z0-9_]{20,}",
         r"[0-9]{8,10}:[A-Za-z0-9_\-]{34,}",
+        r"\b[A-Za-z0-9_\-]{23,28}\.[A-Za-z0-9_\-]{6,7}\.[A-Za-z0-9_\-]{27,40}",
     ]
     .iter()
     .filter_map(|p| Regex::new(p).ok())
@@ -364,6 +367,12 @@ mod tests {
             ("AKIA", "IOSFODNN7EXAMPLE"),
             ("ASIA", "IOSFODNN7EXAMPLE"),
             ("xoxb", "-1234567890-abcdefghij"),
+            ("xapp", "-1-A0123456789-abcdef"),
+            ("sk", "_live_abcdefghij1234567890"),
+            (
+                "MTIzNDU2Nzg5MDEyMzQ1Njc4",
+                ".Gh4x2z.abcdefghijklmnopqrstuvwxyz01",
+            ),
             ("AIza", "SyA1234567890abcdefghijklmnopqrstuv"),
             ("glpat", "-abcdefghij1234567890"),
             ("ghp", "_abcdefghij1234567890"),

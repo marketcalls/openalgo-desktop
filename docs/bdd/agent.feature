@@ -2969,3 +2969,433 @@ Feature: The Agent and the chart Assistant
     When the Agent draws open interest by strike
     Then that option has no bar
     And the answer has no total, no put-call ratio and no highest strike
+
+  # Source: src-tauri/src/agent/unattended/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "it_answers_with_no_page_and_its_message_is_openalgos"
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "its_note_is_never_the_traders_word"
+  # Test: src/components/agent/OpeningLine.test.tsx "folds what came from outside under it, without its tags"
+  @FR-AI-200
+  Scenario: A bot comes back with no page open
+    Given a bot set a check-back in a chat
+    And no page of OpenAlgo shows that chat
+    When its time comes
+    Then the bot's answer is in the chat
+    And what started it stands above the answer as OpenAlgo's line
+    And nothing in that line is taken for the trader's words
+
+  # Source: src-tauri/src/agent/unattended/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "it_has_the_order_tools_only_where_the_trader_had_them_on"
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "it_comes_back_with_the_switches_of_its_chat"
+  @FR-AI-200
+  Scenario Outline: It has the switches of the chat it was set in
+    Given the trader had trading <switch> when a check-back was set
+    When its time comes
+    Then the bot <may> ask for an order
+
+    Examples:
+      | switch | may    |
+      | on     | can    |
+      | off    | cannot |
+
+  # Source: src-tauri/src/agent/unattended/line.rs
+  # Test: src-tauri/src/agent/unattended/tests.rs "twenty_due_at_once_start_two_at_a_time_in_their_order"
+  # Test: src-tauri/src/agent/unattended/tests.rs "two_starts_are_apart_and_the_clock_looks_again_in_time"
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "the_traders_chats_and_openalgos_answers_take_no_place_of_each_other"
+  @FR-AI-201
+  Scenario: Twenty check-backs at 9:20
+    Given twenty check-backs of several chats due at 9:20
+    When it is 9:20
+    Then two are answered at once, three seconds apart, the earliest due first
+    And the next one starts as one of them ends
+    And the trader's own question is answered as at any other time
+
+  # Source: src-tauri/src/agent/unattended/line.rs
+  # Test: src-tauri/src/agent/unattended/tests.rs "what_waited_ten_minutes_is_skipped_and_says_so_once"
+  # Test: src-tauri/src/agent/unattended/tests.rs "work_whose_chat_stays_busy_is_tried_now_and_then_and_skipped_in_time"
+  # Test: src-tauri/src/agent/unattended/tests.rs "a_sleep_is_no_wait"
+  @FR-AI-201
+  Scenario Outline: What does not get its turn in time
+    Given a check-back that is due
+    When for ten minutes <something>
+    Then it <ends>
+
+    Examples:
+      | something                                    | ends                                     |
+      | two other answers of OpenAlgo's were written | is skipped, and the Inbox says it waited |
+      | its chat was answering or waited for a yes   | is skipped, and the Inbox says why       |
+      | the computer slept                           | starts when the computer is awake        |
+
+  # Source: src-tauri/src/agent/unattended/clock.rs
+  # Test: src-tauri/src/agent/unattended/tests.rs "two_looks_at_once_start_what_is_due_once"
+  # Test: src-tauri/src/agent/check_backs/tests.rs "one_claim_has_it"
+  @FR-AI-201
+  Scenario: Two things notice the same check-back
+    Given a check-back that is due
+    When the clock and a wake from sleep look for work at the same moment
+    Then one answer starts
+
+  # Source: src-tauri/src/agent/bots/lasting.rs
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "an_order_in_it_waits_for_the_trader_and_goes_on_as_what_it_was"
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "an_order_it_asks_for_waits_for_the_trader"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_asked_for_when_it_is_met_waits_for_the_trader"
+  @FR-AI-202
+  Scenario Outline: An order in an answer nobody asked for
+    Given a bot at Full access with trading on
+    And <something> brought it back to its chat
+    When it asks for an order
+    Then no order is placed
+    And the order waits for the trader in the Inbox and in the chat
+
+    Examples:
+      | something            |
+      | a check-back         |
+      | a price that was met |
+
+  # Source: src-tauri/src/agent/unattended/ties.rs
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "it_ends_with_the_last_browser_that_is_signed_in"
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "its_card_ends_with_the_last_session"
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "an_order_openalgo_asked_for_ends_with_the_sign_out"
+  @FR-AI-203
+  Scenario: The trader signs out while a bot works by itself
+    Given OpenAlgo started an answer, and an order of another one waits for approval
+    When the last signed-in browser signs out
+    Then the answer stops and sends nothing more
+    And the order can no longer be approved, and the Inbox says why
+
+  # Source: src-tauri/src/agent/unattended/ties.rs
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "a_card_ends_when_the_mode_or_the_account_is_another"
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "a_look_of_the_clock_ends_the_cards_that_hold_no_longer"
+  @FR-AI-203
+  Scenario Outline: What an approval was asked under
+    Given an order waits for approval in live mode on one broker account
+    When <change>
+    And the trader approves it
+    Then the order <result>
+
+    Examples:
+      | change                                     | result                        |
+      | OpenAlgo is switched to analyzer mode      | is not placed, and it is said |
+      | another account of the broker is connected | is not placed, and it is said |
+      | another broker is connected                | is not placed, and it is said |
+      | the same account is logged in again        | is placed                     |
+
+  # Source: src-tauri/src/agent/inbox/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "an_order_waits_in_the_inbox_and_a_yes_there_places_it"
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "an_answer_in_the_chat_settles_the_item"
+  # Test: src/components/agent/Inbox.test.tsx "draws an order as the chat does, and says where an approval sends it and when it expires"
+  @FR-AI-204
+  Scenario Outline: An order is answered in one place and gone from the other
+    Given a bot asked for an order
+    Then it waits in its chat and in the Inbox, with the same details
+    When the trader approves it in <place>
+    Then it is placed once
+    And nothing waits in <other>
+
+    Examples:
+      | place     | other     |
+      | the Inbox | the chat  |
+      | the chat  | the Inbox |
+
+  # Source: src-tauri/src/agent/inbox/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "a_sign_in_waits_until_it_is_made"
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "what_only_tells_is_dismissed"
+  # Test: src/components/agent/Inbox.test.tsx "links a sign-in to the connector's page, and to no other address"
+  @FR-AI-204
+  Scenario: A connector a bot could not use
+    Given a check-back's answer needed a connector that is not signed in
+    Then the Inbox shows it, with a link to that connector's page
+    When the trader signs in there
+    Then the item is gone
+
+  # Source: src-tauri/src/agent/chat/approval.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "many_answers_at_once_give_one_order"
+  # Test: src/components/agent/Inbox.test.tsx "approves only the item read when Approve is clicked twice fast, and arms the next after a pause"
+  # Test: src/components/agent/Inbox.test.tsx "approves nothing when the click that opened an item from the list lands again on Approve"
+  @FR-AI-205
+  Scenario: The trader approves twice
+    Given two orders wait in the Inbox
+    When the trader presses Approve twice, quickly
+    Then the first order is placed once
+    And the second still waits
+
+  # Source: src-tauri/src/agent/chat/approval.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "an_order_that_lacks_something_is_approved_nowhere"
+  # Test: src/components/agent/Inbox.test.tsx "never offers Approve on a call that lacks an argument"
+  @FR-AI-205
+  Scenario: An order without a quantity
+    Given a bot asked for an order and named no quantity
+    Then the Inbox says what it lacks and offers only Reject
+    And a yes sent in any other way is refused
+
+  # Source: src-tauri/src/agent/inbox/answering.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "an_answer_to_a_question_is_the_traders_next_message"
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "a_question_stays_until_it_is_answered"
+  # Test: src/components/agent/Inbox.test.tsx "answers a question with trading on when the turn that asked had it on"
+  @FR-AI-206
+  Scenario: A question is answered in the Inbox
+    Given a bot asked how many lots, in an answer that could not trade
+    When the trader writes "two" in the Inbox
+    Then "two" is their next message in that chat
+    And the answer to it cannot trade either
+
+  # Source: src-tauri/src/agent/inbox/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "the_trader_writing_on_passes_an_order_by"
+  @FR-AI-206
+  Scenario: The trader writes instead of answering
+    Given an order waits for approval in a chat
+    When the trader writes something else there
+    Then the order is not placed
+    And its item ends with "You wrote in the chat instead, so it was not run."
+
+  # Source: src-tauri/src/messaging/channels/needs_you.rs
+  # Test: src-tauri/src/agent/chat/tests/inbox.rs "only_an_answer_nobody_asked_for_pings_the_trader"
+  # Test: src-tauri/src/messaging/channels/needs_you.rs "the_alert_says_what_waits_and_where_to_answer"
+  # Test: src-tauri/src/messaging/channels/settings/tests.rs "with_nothing_saved_the_bots_receive_every_order_and_webhooks_nothing"
+  @FR-AI-207
+  Scenario Outline: What is told on the phone
+    Given the trader has ticked "Needs you" for <channels>
+    When <event>
+    Then <messages>
+
+    Examples:
+      | channels | event                                       | messages                            |
+      | Telegram | an order of a check-back waits for approval | Telegram says what waits, and where |
+      | Telegram | an order the trader asked for waits         | nothing is sent                     |
+      | nothing  | an order of a check-back waits for approval | nothing is sent                     |
+
+  # Source: src-tauri/src/agent/leaving.rs
+  # Test: src-tauri/src/agent/leaving.rs "what_reads_as_a_secret_does_not_leave_either"
+  # Test: src-tauri/src/agent/leaving.rs "an_account_id_does_not_leave_and_its_likes_stay"
+  # Test: src-tauri/src/agent/also_send/tests.rs "an_answer_leaves_without_keys_and_without_the_account"
+  @FR-AI-208
+  Scenario Outline: An account number on its way out
+    Given the broker account AB1234 is connected
+    When a bot's answer holds it written as <written>
+    Then no channel gets the number
+
+    Examples:
+      | written                                |
+      | AB1234                                 |
+      | AB**1234**, whose stars are not shown  |
+      | _AB1234_, in italics                   |
+      | AB1234 with an unseen character inside |
+
+  # Source: src-tauri/src/agent/leaving/named.rs
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "what_a_text_calls_a_secret_does_not_leave"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "a_headers_value_goes_to_the_end_of_its_line_or_its_quote"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "a_value_in_quotes_goes_up_to_the_quote_that_closes_it"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "a_sentence_that_tells_a_password_is_read_too"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "what_a_trader_wants_to_read_stays"
+  @FR-AI-208
+  Scenario Outline: What a text calls a password on its way out
+    When a bot's answer that also goes to Telegram says <said>
+    Then Telegram gets <sent>
+
+    Examples:
+      | said                           | sent                       |
+      | password: hunter22             | password: [redacted]       |
+      | password: "two words, a comma" | password: "[redacted]"     |
+      | Authorization: Basic abc==     | Authorization: [redacted]  |
+      | the MPIN is 1234               | the MPIN is [redacted]     |
+      | Your password is safe.         | Your password is safe.     |
+      | The token is 26000.            | The token is 26000.        |
+
+  # Source: src-tauri/src/agent/check_backs/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "the_bot_comes_back_once_and_is_told_what_for"
+  # Test: src-tauri/src/agent/check_backs/tests.rs "a_time_is_read_in_ist_and_the_next_one_without_a_day"
+  # Test: src/components/agent/CheckBacks.test.tsx "says when the bot comes back and what for, and cancels one"
+  @FR-AI-209
+  Scenario: Look again at 3 o'clock
+    Given the trader asked the bot to look at NIFTY again at 15:00
+    Then the check-back stands above the message box with its time and note
+    When it is 15:00 in India
+    Then the bot comes back to the chat, once, and is told what for
+
+  # Source: src-tauri/src/agent/check_backs/store.rs
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "what_was_dropped_or_paused_does_not_start"
+  # Test: src/components/agent/CheckBacks.test.tsx "says a paused check-back does not start, and where to resume it"
+  @FR-AI-209
+  Scenario Outline: A check-back that is not wanted
+    Given a check-back for 15:00
+    When it is <changed> before
+    Then nothing starts at 15:00
+
+    Examples:
+      | changed   |
+      | cancelled |
+      | paused    |
+
+  # Source: src-tauri/src/agent/check_backs/source.rs
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "what_was_due_while_nobody_was_there_is_started_late_or_missed"
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "what_broke_off_with_the_app_is_closed_and_said"
+  @FR-AI-210
+  Scenario Outline: The trader was signed out at its time
+    Given a check-back that came due while the trader was signed out
+    When they sign in <later>
+    Then <result>
+
+    Examples:
+      | later         | result                                              |
+      | 90 minutes on | the bot comes back and is told how late it is       |
+      | 13 hours on   | it is not started, and the Inbox says it was missed |
+
+  # Source: src-tauri/src/agent/check_backs/source.rs
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "a_start_that_is_refused_is_tried_for_an_hour_and_then_said"
+  # Test: src-tauri/src/agent/chat/tests/unattended.rs "it_says_why_it_did_not_start"
+  @FR-AI-211
+  Scenario: A bot without a model
+    Given the only model was removed
+    When two check-backs of one chat come due
+    Then each is tried again for an hour
+    And the Inbox has one item for the chat, which says that no model is set up
+    When a model is added and the bot comes back there
+    Then the item is gone
+
+  # Source: src-tauri/src/agent/also_send/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "its_answer_also_goes_where_the_trader_asked"
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "only_the_trader_sends_an_answer_out"
+  # Test: src/components/agent/CheckBacks.test.tsx "says where its answer also goes and changes it from the menu"
+  @FR-AI-212
+  Scenario Outline: Who chooses where an answer goes
+    Given Telegram is set up
+    When <who> names Telegram for a check-back
+    Then its answer <goes>
+
+    Examples:
+      | who                                           | goes                              |
+      | the trader, in the menu above the message box | also goes to Telegram             |
+      | the bot, as the trader asks for it            | also goes to Telegram             |
+      | the bot, after it read a web page in the chat | stays in the chat, and it says so |
+      | the bot, in an answer OpenAlgo started        | stays in the chat, and it says so |
+
+  # Source: src-tauri/src/agent/also_send/deliver.rs
+  # Test: src-tauri/src/agent/also_send/tests.rs "answers_wait_for_each_other_and_none_leaves_after_the_sign_out"
+  # Test: src-tauri/src/agent/also_send/tests.rs "a_channel_that_carries_nothing_says_what_to_do"
+  @FR-AI-212
+  Scenario: The trader signs out before an answer was sent
+    Given three answers wait to be sent to Slack
+    When the trader signs out
+    Then none of those still waiting is sent
+    And each row says "You signed out before this was sent."
+
+  # Source: src-tauri/src/agent/bots/lasting.rs
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "a_note_made_after_a_page_keeps_the_chat_marked_when_the_page_goes"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "a_note_and_a_brokers_words_keep_the_chat_marked"
+  @FR-AI-213
+  Scenario Outline: What a bot noted after a web page
+    Given a bot at Full access read a web page and then set <something>
+    When the trader edits the message above it, so the page is gone from the chat
+    And the bot comes back and the trader asks it to save a script
+    Then it still asks before it saves
+
+    Examples:
+      | something    |
+      | a check-back |
+      | a watch      |
+
+  # Source: src-tauri/src/agent/watches/prices.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "a_price_that_is_met_brings_the_bot_back_once"
+  # Test: src-tauri/src/agent/watches/tests.rs "a_price_that_was_there_for_a_moment_meets_the_watch"
+  # Test: src/components/agent/Watches.test.tsx "says what the bot watches for and stops one"
+  @FR-AI-214
+  Scenario: A price that was there for a moment
+    Given a bot watches NIFTY for 24,450 or above
+    When NIFTY trades at 24,449, then at 24,452.30, then at 24,440 within one second
+    Then the bot comes back to the chat once
+    And it is told that NIFTY was at 24,452.30
+
+  # Source: src-tauri/src/agent/watches/level.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "a_call_that_sets_nothing_says_why"
+  # Test: src-tauri/src/agent/watches/tests.rs "a_level_is_said_as_above_or_below_a_price"
+  @FR-AI-214
+  Scenario: The level is met already
+    Given NIFTY is at 24,500
+    When the bot asks to watch it for 24,450 or above
+    Then no watch is set, and the bot is told the price now
+
+  # Source: src-tauri/src/agent/watches/follower.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "a_quiet_instrument_is_asked_for_over_the_api"
+  # Test: src-tauri/src/agent/watches/tests.rs "a_quiet_instrument_is_asked_for"
+  @FR-AI-215
+  Scenario: An instrument the feed is silent on
+    Given a bot watches an instrument the feed sends nothing of
+    When fifteen seconds have passed
+    Then its price is asked for, and judged like one of the feed
+
+  # Source: src-tauri/src/agent/watches/notice.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "a_broker_that_is_gone_is_told_once"
+  @FR-AI-215
+  Scenario: The broker is logged out while bots watch prices
+    Given two watches on prices in an open market
+    When no broker is logged in for ten minutes
+    Then the Inbox has one item that says to log in
+    When the broker is logged in again
+    Then the item is gone and the prices are read
+
+  # Source: src-tauri/src/agent/watches/orders.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_that_ends_brings_the_bot_back_once"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_that_ends_while_its_watch_is_being_set_is_caught"
+  # Test: src-tauri/src/agent/watches/tests.rs "how_an_order_ended_is_said_in_one_line"
+  @FR-AI-216
+  Scenario Outline: A watched order ends
+    Given a bot watches a working order
+    When the order <ends>
+    Then the bot comes back once and is told "<told>"
+
+    Examples:
+      | ends                      | told                   |
+      | fills                     | complete: 50 filled at |
+      | is rejected by the broker | rejected:              |
+      | is cancelled              | cancelled              |
+
+  # Source: src-tauri/src/agent/watches/orders.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_end_that_was_missed_is_read_from_the_book"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_that_ended_while_its_watch_was_paused_is_told_when_it_goes_on"
+  @FR-AI-216
+  Scenario: An order ended while the trader was signed out
+    Given a bot watches a working order
+    And the order is cancelled while the trader is signed out
+    When they sign in and the order book is read
+    Then the bot comes back and is told that it was cancelled
+
+  # Source: src-tauri/src/agent/watches/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_is_not_watched_where_no_update_comes"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "a_sandbox_order_is_watched_without_a_brokers_stream"
+  @FR-AI-216
+  Scenario Outline: A broker that sends no order updates
+    Given the connected broker sends OpenAlgo no order updates
+    When the bot asks to watch an order of <book>
+    Then <result>
+
+    Examples:
+      | book        | result                                                    |
+      | the broker  | no watch is set, and the bot is told to use a check-back  |
+      | the sandbox | the watch is set, and the order's end brings the bot back |
+
+  # Source: src-tauri/src/agent/watches/orders.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_number_of_another_book_ends_nothing"
+  @FR-AI-217
+  Scenario: Two orders with the same number
+    Given a bot watches order 2504 of one broker account
+    When order 2504 of another account, or of the sandbox, completes
+    Then the watch goes on
+
+  # Source: src-tauri/src/agent/watches/store.rs
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "one_whose_time_is_over_starts_nothing"
+  # Test: src-tauri/src/agent/watches/tests.rs "only_one_that_is_on_and_in_time_fires"
+  # Test: src/components/agent/Watches.test.tsx "says when one ended unmet, with a way to clear it"
+  @FR-AI-218
+  Scenario: A watch whose time is over
+    Given a watch on a price that lasts until Friday
+    When the price is met on the Monday after
+    Then the bot does not come back
+    And the watch is shown as ended, with a way to clear it
+
+  # Source: src-tauri/src/services/lifecycle/quit.rs
+  # Test: src-tauri/src/agent/watches/tests.rs "the_bot_is_told_what_it_watches"
+  # Test: src-tauri/src/agent/check_backs/tests.rs "the_bot_is_told_what_it_set"
+  @FR-AI-219
+  Scenario: Quitting while bots wait
+    Given one check-back waits, and bots watch two prices and an order
+    When the trader quits OpenAlgo
+    Then the question before it names all of them

@@ -3,8 +3,9 @@
 //!
 //! A bot can quote anything it read, and Telegram, WhatsApp, Slack and
 //! Discord are outside OpenAlgo. So whatever it says passes here on its way
-//! out: every key shape is masked ([`redact_secrets`]), and so is the
-//! account of the broker that is connected. The chat keeps what was said.
+//! out: every key shape is masked ([`redact_secrets`]), and so are what a
+//! text calls a password or a token ([`named`]) and the account of
+//! the broker that is connected. The chat keeps what was said.
 //!
 //! SECURITY: a text is looked at twice, as it is written and as it is read
 //! once an app has drawn it. As written, neither `AB**1234**` nor `sk\-...`
@@ -12,10 +13,13 @@
 //! reads the message each of them is (the web looks once). Where the second
 //! look finds one, the plain words go out, masked, without the marks.
 
+mod named;
+
 use crate::agent::also_send::markdown::plain;
 use crate::agent::redact::{redact_secrets, REDACTED};
 use crate::agent::reordering;
 use crate::state::AppState;
+use named::without_named;
 use regex::RegexBuilder;
 
 /// The shortest account id that is looked for: a shorter one is part of too
@@ -30,7 +34,7 @@ pub fn masked(app: &AppState, text: &str) -> String {
 
 /// `text` without a key and without `account`, whichever way it is read.
 pub(super) fn without_secrets(text: &str, account: &str) -> String {
-    let mask = |text: &str| without_account(&redact_secrets(text), account);
+    let mask = |text: &str| without_account(&redact_secrets(&without_named(text)), account);
     let written = mask(text);
     let read = as_read(&written);
     let safe = mask(&read);
