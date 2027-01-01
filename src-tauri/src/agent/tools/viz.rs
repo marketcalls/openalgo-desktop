@@ -39,7 +39,7 @@ use crate::agent::tools::market::{master, BrokerIntervals};
 use crate::agent::tools::numbers::{as_number, format_number, py_round};
 use crate::agent::tools::options::{
     index_underlying, normalise_exchange, normalise_expiry_argument, normalise_int,
-    normalise_symbol, UNDERLYING_EXCHANGES,
+    normalise_symbol, open_interest_gap, UNDERLYING_EXCHANGES,
 };
 use crate::agent::tools::service::{busy_message, unwrap, ServiceReply, SERVICE_TIMEOUT};
 use crate::agent::tools::snapshot_cards::mark_charted;
@@ -264,13 +264,66 @@ fn expiry_label(expiry: &str) -> Label<'static> {
     ("expiry", (!expiry.is_empty()).then(|| expiry.to_string()))
 }
 
+/// The peaks, totals and PCR of an open interest chart. None of them is known
+/// unless every contract's open interest is (`complete`).
+fn open_interest_line(
+    strikes: &[Value],
+    call_oi: &[Option<f64>],
+    put_oi: &[Option<f64>],
+    complete: bool,
+) -> String {
+    let total = |v: &[Option<f64>]| -> f64 { v.iter().flatten().filter(|x| **x != 0.0).sum() };
+    let (call_total, put_total) = (total(call_oi), total(put_oi));
+    let ratio = if call_total != 0.0 {
+        json!(py_round(put_total / call_total, 2))
+    } else {
+        Value::Null
+    };
+    let said = |figure: Value| match complete {
+        true => format_number(&figure),
+        false => format_number(&Value::Null),
+    };
+    format!(
+        "Call OI peaks at {} and put OI at {}; total call OI {}, total put OI {}, PCR {}.",
+        said(peak(strikes, call_oi)),
+        said(peak(strikes, put_oi)),
+        said(json!(call_total)),
+        said(json!(put_total)),
+        said(ratio)
+    )
+}
+
+/// The two bar series by strike, calls then puts, with ATM and spot marked.
+fn open_interest_spec(
+    strikes: &[Value],
+    (call_oi, put_oi): (&[Option<f64>], &[Option<f64>]),
+    (atm, spot): (&Value, &Value),
+) -> Map<String, Value> {
+    let (shapes, annotations) = markers(atm, spot);
+    let mut layout = Map::new();
+    layout.insert("barmode".into(), json!("group"));
+    layout.insert("xaxis".into(), json!({"title": {"text": "Strike"}}));
+    layout.insert("yaxis".into(), json!({"title": {"text": "Open interest"}}));
+    layout.insert("shapes".into(), json!(shapes));
+    layout.insert("annotations".into(), json!(annotations));
+    layout.insert("legend".into(), json!({"orientation": "h"}));
+    plotly_spec(
+        vec![
+            json!({"type": "bar", "name": "Call OI", "x": strikes, "y": numbers(call_oi), "marker": {"color": CALL_COLOUR}}),
+            json!({"type": "bar", "name": "Put OI", "x": strikes, "y": numbers(put_oi), "marker": {"color": PUT_COLOUR}}),
+        ],
+        layout,
+        "2d",
+    )
+}
+
 /// `plot_open_interest`: call and put OI by strike from the option chain.
 async fn plot_open_interest(
     ctx: &ToolCtx,
     args: &Map<String, Value>,
 ) -> Result<ToolOutcome, ToolOutcome> {
     const TOOL: &str = "plot_open_interest";
-    let (underlying, exchange, notices) = option_target(ctx, args)?;
+    let (underlying, exchange, mut notices) = option_target(ctx, args)?;
     let expiry =
         normalise_expiry_argument(args.get("expiry_date"), &underlying, true, "expiry_date")?;
     let count = normalise_int(
@@ -290,13 +343,7 @@ async fn plot_open_interest(
     request.insert("expiry_date".into(), json!(expiry));
     request.insert("strike_count".into(), json!(count));
     request.insert("with_greeks".into(), json!(false));
-    let payload = ctx
-        .service_read(
-            "option_chain_service.get_option_chain",
-            "optionchain",
-            request,
-        )
-        .await?;
+    let payload = ctx.chain_read(request).await?;
 
     let rows = chain_rows(&payload);
     if rows.is_empty() {
@@ -317,24 +364,20 @@ async fn plot_open_interest(
             .collect()
     };
     let (call_oi, put_oi) = (oi("ce"), oi("pe"));
+    if call_oi.iter().chain(&put_oi).all(Option::is_none) {
+        return Ok(tool_answer(
+            TOOL,
+            &format!(
+                "The broker sent no open interest for any option of {} {}, so nothing was drawn. This is a gap in the data, not open interest of zero.",
+                underlying, expiry
+            ),
+            &notices,
+            &[label("underlying", &underlying), expiry_label(&expiry)],
+        ));
+    }
     let atm = field(&payload, "atm_strike");
     let spot = field(&payload, "underlying_ltp");
-    let (shapes, annotations) = markers(&atm, &spot);
-    let mut layout = Map::new();
-    layout.insert("barmode".into(), json!("group"));
-    layout.insert("xaxis".into(), json!({"title": {"text": "Strike"}}));
-    layout.insert("yaxis".into(), json!({"title": {"text": "Open interest"}}));
-    layout.insert("shapes".into(), json!(shapes));
-    layout.insert("annotations".into(), json!(annotations));
-    layout.insert("legend".into(), json!({"orientation": "h"}));
-    let spec = plotly_spec(
-        vec![
-            json!({"type": "bar", "name": "Call OI", "x": strikes, "y": numbers(&call_oi), "marker": {"color": CALL_COLOUR}}),
-            json!({"type": "bar", "name": "Put OI", "x": strikes, "y": numbers(&put_oi), "marker": {"color": PUT_COLOUR}}),
-        ],
-        layout,
-        "2d",
-    );
+    let spec = open_interest_spec(&strikes, (&call_oi, &put_oi), (&atm, &spot));
     let title = format!("{} {} open interest by strike", underlying, expiry);
     if !deliver(ctx, TOOL, "plotly", spec, &title, "option_chain_service") {
         return Ok(tool_answer(
@@ -345,19 +388,17 @@ async fn plot_open_interest(
         ));
     }
 
-    let total = |v: &[Option<f64>]| -> f64 { v.iter().flatten().filter(|x| **x != 0.0).sum() };
-    let (call_total, put_total) = (total(&call_oi), total(&put_oi));
-    let ratio = if call_total != 0.0 {
-        json!(py_round(put_total / call_total, 2))
-    } else {
-        Value::Null
-    };
+    let gap = open_interest_gap(&payload);
     let message = format!(
-        "Drew open interest by strike for {} {}: {} strikes, ATM {}, spot {}. Call OI peaks at {} and put OI at {}; total call OI {}, total put OI {}, PCR {}.",
-        underlying, expiry, rows.len(), format_number(&atm), format_number(&spot),
-        format_number(&peak(&strikes, &call_oi)), format_number(&peak(&strikes, &put_oi)),
-        format_number(&json!(call_total)), format_number(&json!(put_total)), format_number(&ratio)
+        "Drew open interest by strike for {} {}: {} strikes, ATM {}, spot {}. {}",
+        underlying,
+        expiry,
+        rows.len(),
+        format_number(&atm),
+        format_number(&spot),
+        open_interest_line(&strikes, &call_oi, &put_oi, gap.is_none())
     );
+    notices.extend(gap);
     Ok(tool_answer(
         TOOL,
         &message,

@@ -148,6 +148,45 @@ async fn the_chain_outvotes_a_bad_atm_pair_and_says_so() {
     assert_eq!(a.body["forward_source"], "strikes_around_atm");
 }
 
+/// The public answer has the web's zeros for what the broker did not send; a
+/// reader in this process that asks for the gaps has null there instead, and
+/// only there.
+#[tokio::test]
+async fn a_gap_is_a_zero_in_public_and_null_for_a_reader_that_asks() {
+    let h = nifty();
+    let unquoted = "NFO:NIFTY30OCT2624100PE";
+    h.mock.quotes.lock().remove(unquoted);
+    let mut a = option_chain_answer(
+        h.ctx(),
+        "NIFTY",
+        "NSE_INDEX",
+        "30OCT26",
+        Some(1),
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    a.oi_missing.insert("NIFTY30OCT2624000CE".into());
+    let public = a.body.clone();
+    assert_eq!(public["chain"][1]["ce"]["oi"], 0);
+    assert_eq!(public["chain"][2]["pe"]["oi"], 0);
+    assert_eq!(public["chain"][2]["pe"]["ltp"], 0);
+
+    let own = a.with_gaps();
+    let quoted = &own["chain"][1]["ce"];
+    assert_eq!(quoted["oi"], Value::Null);
+    assert_eq!(quoted["ltp"], 130);
+    let unread = &own["chain"][2]["pe"];
+    for field in ["ltp", "bid", "ask", "prev_close", "volume", "oi"] {
+        assert_eq!(unread[field], Value::Null, "{}", field);
+    }
+    assert_eq!(unread["symbol"], "NIFTY30OCT2624100PE");
+    assert_eq!(unread["lotsize"], public["chain"][2]["pe"]["lotsize"]);
+    assert_eq!(own["chain"][0], public["chain"][0]);
+    assert_eq!(own["underlying_ltp"], public["underlying_ltp"]);
+}
+
 #[tokio::test]
 async fn the_chain_names_no_forward_source_without_greeks() {
     let h = nifty();

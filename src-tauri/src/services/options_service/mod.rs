@@ -24,6 +24,7 @@ mod futures;
 mod greeks;
 mod greeks_answers;
 mod synthetic;
+pub(crate) use chain_answer::GapsAsNull;
 pub use chain_answer::{option_chain_answer, option_chain_structure, ChainAnswer};
 pub(crate) use expiry_cutoff::last_trade;
 pub use expiry_cutoff::{contract_cutoff, expiry_session_is_over};

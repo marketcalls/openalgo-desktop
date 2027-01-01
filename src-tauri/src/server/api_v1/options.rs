@@ -2,6 +2,7 @@
 
 use super::{load, send, Auth, Style};
 use crate::server::middleware::ClientIp;
+use crate::services::core::Reply;
 use crate::services::options_service as options;
 use crate::services::schemas;
 use crate::state::AppState;
@@ -41,34 +42,33 @@ pub async fn optionsymbol(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request)
     }
 }
 
-/// POST /api/v1/optionchain
+/// POST /api/v1/optionchain; the Agent's own reads have null for what the
+/// broker did not send ([`options::GapsAsNull`]), which only this process can
+/// ask for.
 pub async fn optionchain(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request) -> Response {
-    match load(
+    let gaps = req.extensions().get::<options::GapsAsNull>().is_some();
+    let chain = schemas::option_chain();
+    let v = match load(&ctx, ip, req, chain, VALIDATION, Auth::Broker).await {
+        Ok(v) => v,
+        Err(refused) => return *refused,
+    };
+    let answer = options::option_chain_answer(
         &ctx,
-        ip,
-        req,
-        schemas::option_chain(),
-        VALIDATION,
-        Auth::Broker,
+        &s(&v, "underlying"),
+        &s(&v, "exchange"),
+        &s(&v, "expiry_date"),
+        v.get("strike_count").and_then(Value::as_i64),
+        v.get("with_greeks")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        v.get("interest_rate").and_then(Value::as_f64),
     )
-    .await
-    {
-        Ok(v) => send(
-            options::option_chain(
-                &ctx,
-                &s(&v, "underlying"),
-                &s(&v, "exchange"),
-                &s(&v, "expiry_date"),
-                v.get("strike_count").and_then(Value::as_i64),
-                v.get("with_greeks")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                v.get("interest_rate").and_then(Value::as_f64),
-            )
-            .await,
-        ),
-        Err(r) => *r,
-    }
+    .await;
+    send(match answer {
+        Ok(chain) if gaps => Reply::ok(chain.with_gaps()),
+        Ok(chain) => Reply::ok(chain.body),
+        Err(refused) => refused,
+    })
 }
 
 /// POST /api/v1/syntheticfuture

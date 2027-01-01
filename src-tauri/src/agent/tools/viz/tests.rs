@@ -368,6 +368,53 @@ async fn open_interest_is_two_bar_series_and_one_line() {
     );
 }
 
+/// A bar the broker sent no open interest for is a gap, and nothing is worked
+/// out over the gap: a total that left a strike out would read as the whole.
+#[tokio::test]
+async fn open_interest_with_a_gap_has_no_total_and_no_ratio() {
+    let kit = Kit::new();
+    quoted_chain(&kit);
+    let args = json!({"underlying": "NIFTY", "exchange": "NSE_INDEX", "expiry_date": "27OCT26", "strike_count": 1});
+    let ctx = kit.ctx(Surface::Chat);
+    let whole = kit
+        .call_in(&GROUP, &ctx, "plot_open_interest", args.clone())
+        .await;
+    // Calls 70,000 + 80,000 + 90,000 and puts 90,000 + 80,000 + 70,000.
+    assert!(whole.text().contains("Call OI peaks at 24,600 and put OI at 24,400; total call OI 240,000, total put OI 240,000, PCR 1."), "{}", whole.text());
+    ctx.viz.drain();
+
+    let unquote = |symbol: &str| kit.mock.quotes.lock().remove(&format!("NFO:{}", symbol));
+    unquote("NIFTY27OCT2624500PE");
+    let gapped = kit
+        .call_in(&GROUP, &ctx, "plot_open_interest", args.clone())
+        .await;
+    assert!(gapped.text().contains("Call OI peaks at unknown and put OI at unknown; total call OI unknown, total put OI unknown, PCR unknown."), "{}", gapped.text());
+    assert!(
+        gapped
+            .text()
+            .contains("The broker sent no open interest for 1 of 6 options."),
+        "{}",
+        gapped.text()
+    );
+    let (_, spec, _, _) = only_viz(&ctx);
+    assert_eq!(spec["data"][0]["y"], json!([70000.0, 80000.0, 90000.0]));
+    assert_eq!(spec["data"][1]["y"], json!([90000.0, null, 70000.0]));
+
+    for strike in [24400, 24500, 24600] {
+        for right in ["CE", "PE"] {
+            unquote(&format!("NIFTY27OCT26{}{}", strike, right));
+        }
+    }
+    let none = kit.call_in(&GROUP, &ctx, "plot_open_interest", args).await;
+    assert!(
+        none.text()
+            .contains("This is a gap in the data, not open interest of zero."),
+        "{}",
+        none.text()
+    );
+    assert!(ctx.viz.drain().is_empty());
+}
+
 #[tokio::test]
 async fn a_strike_count_that_is_not_a_number_is_refused() {
     let kit = Kit::new();

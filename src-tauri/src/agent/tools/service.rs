@@ -15,6 +15,7 @@
 
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::mcp::dispatch::{self, Raw, Transport};
+use crate::services::options_service::GapsAsNull;
 use crate::services::order_service::ClosesPosition;
 use axum::body::Body;
 use axum::http::Request;
@@ -134,6 +135,21 @@ impl ToolCtx {
         unwrap(
             label,
             self.api_post(endpoint, payload, SERVICE_TIMEOUT).await,
+        )
+    }
+
+    /// The option chain, with null for what the broker did not send: the
+    /// public answer has the web's zero there, and a missing open interest
+    /// read as zero passes for a quiet strike.
+    pub async fn chain_read(&self, payload: Map<String, Value>) -> Result<Value, ToolOutcome> {
+        let req = dispatch::post_request(self.api_key.expose(), "optionchain", payload);
+        let marked = req.map(|mut req| {
+            req.extensions_mut().insert(GapsAsNull);
+            req
+        });
+        unwrap(
+            "option_chain_service.get_option_chain",
+            self.send(marked, SERVICE_TIMEOUT).await,
         )
     }
 }
