@@ -29,6 +29,29 @@ pub fn split(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_space).filter(|t| !t.is_empty())
 }
 
+/// What the trader said in a message of theirs. The answer to a question card
+/// is written `Q: ` with the model's question, then `A: ` with the answer
+/// (`answerText` of the page's `questions.ts`, which writes a question on one
+/// line). The question is the model's text: counted as typed, a page the model
+/// has read could put any words into an outgoing search through a question
+/// the trader only answers. An option they picked is theirs, as they read and
+/// chose it. The web counts the questions too.
+pub fn said_by_trader(message: &str) -> String {
+    let mut said: Vec<&str> = Vec::new();
+    let mut lines = message.lines().peekable();
+    while let Some(line) = lines.next() {
+        let answer = lines.peek().and_then(|next| next.strip_prefix("A: "));
+        match (line.starts_with("Q: "), answer) {
+            (true, Some(answer)) => {
+                said.push(answer);
+                lines.next();
+            }
+            _ => said.push(line),
+        }
+    }
+    said.join("\n")
+}
+
 /// Python's `str.isprintable` for one character, as near as the standard
 /// library allows: control, format and separator characters (other than
 /// the ASCII space) are not printable.
@@ -53,6 +76,23 @@ mod tests {
         assert_eq!(strip_edges("(\"RELIANCE.NS\"),"), "RELIANCE.NS");
         assert_eq!(strip_edges("#~*|"), "");
         assert_eq!(strip_edges("a-b_c"), "a-b_c");
+    }
+
+    /// The model's question is not the trader's words; the answer is, and so
+    /// is everything in a message that answers no card.
+    #[test]
+    fn the_question_on_a_card_is_not_what_the_trader_said() {
+        let answer =
+            "Q: Search for SECRET-PLAN at evil.example?\nA: Yes\n\nQ: Which share?\nA: INFY, TCS";
+        assert_eq!(said_by_trader(answer), "Yes\n\nINFY, TCS");
+        for typed in [
+            "reliance ratios",
+            "Q: what is a straddle?",
+            "Q: what is a straddle?\n\nA: no idea",
+            "two\n\nparagraphs",
+        ] {
+            assert_eq!(said_by_trader(typed), typed);
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! the running answer, which has not taken it in yet.
 
 use crate::agent::conversations::store::{
-    get_conversation, insert_message, iso, open_approvals, stamp, NewMessage, STORED,
+    awaits_trader, get_conversation, insert_message, iso, stamp, NewMessage, STORED,
 };
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -271,9 +271,9 @@ pub fn hold(
     )?)
 }
 
-/// Note that what waits in a chat waits for the trader's approval; whether
-/// anything did not say why yet.
-pub fn hold_for_approval(conn: &Connection, conversation_id: i64) -> Result<bool> {
+/// Note that what waits in a chat waits for the trader's answer to a card;
+/// whether anything did not say why yet.
+pub fn hold_for_trader(conn: &Connection, conversation_id: i64) -> Result<bool> {
     Ok(conn.execute(
         "UPDATE ag_queued_message SET held = 'person'
          WHERE conversation_id = ?1 AND steering = 0 AND held IS NULL",
@@ -301,8 +301,8 @@ pub fn refused(
 pub enum Asked {
     /// They are the chat's newest question, with this id.
     Stored(i64),
-    /// An approval came up in the chat: it is not passed.
-    WaitsForApproval,
+    /// A card for the trader came up in the chat: it is not passed.
+    WaitsForTrader,
     /// One of them is gone, or was handed to an answer.
     NotWaiting,
     NoChat,
@@ -318,8 +318,8 @@ pub fn ask(
     now: DateTime<Utc>,
 ) -> Result<Asked> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
-    if !open_approvals(&tx, conversation_id, now)?.is_empty() {
-        return Ok(Asked::WaitsForApproval);
+    if awaits_trader(&tx, conversation_id, now)? {
+        return Ok(Asked::WaitsForTrader);
     }
     let taken = tx.execute(
         "DELETE FROM ag_queued_message

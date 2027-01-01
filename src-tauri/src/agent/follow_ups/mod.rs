@@ -10,9 +10,9 @@
 //! and every order rule are the ones of that moment.
 //!
 //! - **An approval is never given here and never passed.** Nothing waiting
-//!   is asked while an approval is open in the chat, whoever asks for it;
-//!   that is checked before the start and again in the transaction that
-//!   stores the question.
+//!   is asked while an approval is open in the chat or its last answer asks
+//!   the trader something, whoever asks for it; that is checked before the
+//!   start and again in the transaction that stores the question.
 //! - **A message starts by itself only for the session that sent it**
 //!   ([`owners`]), while that is signed in. After a sign-out, a lock, the
 //!   daily boundary or a restart it stays in the list until the trader sends
@@ -388,11 +388,15 @@ async fn send_on(
     if !own(app, conversation, &ids, &caller.session) {
         return Err(chat::signed_out());
     }
-    let awaits_approval = awaits_approval(app, conversation).await?;
+    let now = app.now();
+    let awaits_trader = db(app, NOT_READ, move |c| {
+        conversations::awaits_trader(c, conversation, now)
+    })
+    .await?;
     let running = app.agent.runs().running(conversation);
     let now = match &running {
         Some(turn) => Situation::Answering(turn.steering().takes().filter(|_| !turn.is_settling())),
-        None if awaits_approval => Situation::WaitsForApproval,
+        None if awaits_trader => Situation::WaitsForTrader,
         None => Situation::Free,
     };
     let (goes_in, held) = match admit(choice, now, messages) {
@@ -417,14 +421,6 @@ async fn send_on(
         app.agent.runs().cancel(turn.run_id(), &caller.session);
     }
     Ok((false, held))
-}
-
-async fn awaits_approval(app: &Arc<AppState>, conversation: i64) -> Result<bool, Refusal> {
-    let now = app.now();
-    db(app, NOT_READ, move |c| {
-        Ok(!conversations::open_approvals(c, conversation, now)?.is_empty())
-    })
-    .await
 }
 
 /// Hand messages to the running answer as one; whether it takes them. They
@@ -535,12 +531,12 @@ struct Next {
 enum Found {
     Question(Next),
     Nothing,
-    /// An approval is open; whether the list says so only now.
-    WaitsForApproval(bool),
+    /// A card waits for the trader; whether the list says so only now.
+    WaitsForTrader(bool),
 }
 
 /// The chat's next question, its sender taken; none while it answers, while
-/// an approval is open in it, and when nobody signed in has sent any.
+/// a card in it waits for the trader, and when nobody signed in has sent any.
 async fn next(app: &Arc<AppState>, conversation: i64) -> Option<Next> {
     if app.agent.runs().is_running(conversation) {
         return None;
@@ -551,10 +547,10 @@ async fn next(app: &Arc<AppState>, conversation: i64) -> Option<Next> {
     }
     let now = app.now();
     let found = db(app, NOT_READ, move |c| {
-        if conversations::open_approvals(c, conversation, now)?.is_empty() {
+        if !conversations::awaits_trader(c, conversation, now)? {
             return question(c, conversation, &senders);
         }
-        store::hold_for_approval(c, conversation).map(Found::WaitsForApproval)
+        store::hold_for_trader(c, conversation).map(Found::WaitsForTrader)
     })
     .await
     .ok()?;
@@ -565,7 +561,7 @@ async fn next(app: &Arc<AppState>, conversation: i64) -> Option<Next> {
             .take(conversation, &next.ids, &next.caller.session)
             .then_some(next),
         Found::Nothing => None,
-        Found::WaitsForApproval(news) => {
+        Found::WaitsForTrader(news) => {
             if news {
                 events::queue_changed(app, conversation);
             }

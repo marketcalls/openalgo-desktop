@@ -1,7 +1,7 @@
 //! The model loop of one turn (agno's run loop): ask the model, stream its
 //! prose and reasoning, run the tools it asked for, and ask again until it
-//! answers without a tool call, a tool waits for approval, or the turn is
-//! stopped.
+//! answers without a tool call, asks the trader something, a tool waits for
+//! approval, or the turn is stopped.
 
 use super::calls::{BatchOutcome, Calls, PendingCall};
 use super::client::{ModelClient, StreamOpenError};
@@ -24,7 +24,7 @@ const BROKEN_OFF: [&str; 3] = ["abort", "error", "insufficient_system_resource"]
 /// How a turn's loop ended.
 #[derive(Debug)]
 pub enum LoopEnd {
-    /// The model answered without asking for a tool.
+    /// The model answered without asking for a tool, or asked the trader.
     Completed,
     /// Calls wait for the trader's approval.
     Paused(Vec<PendingCall>),
@@ -110,8 +110,9 @@ impl Turn<'_> {
         self.run(out).await
     }
 
-    /// Record a batch's answers; a batch that left calls pending ends the
-    /// loop there.
+    /// Record a batch's answers; a batch that left calls pending or asked
+    /// the trader something ends the loop there. What the trader sent in
+    /// meanwhile was not written for the question, so it waits in the chat.
     fn settle(&mut self, batch: BatchOutcome) -> Option<LoopEnd> {
         if !batch.responses.is_empty() {
             // A resumed batch answers the same assistant turn as the calls
@@ -130,7 +131,10 @@ impl Turn<'_> {
                     ))),
             }
         }
-        (!batch.pending.is_empty()).then_some(LoopEnd::Paused(batch.pending))
+        if batch.pending.is_empty() {
+            return batch.ended.then_some(LoopEnd::Completed);
+        }
+        Some(LoopEnd::Paused(batch.pending))
     }
 
     /// One model request, streamed: prose and reasoning go out as they

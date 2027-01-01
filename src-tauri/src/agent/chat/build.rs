@@ -513,7 +513,7 @@ pub async fn ask_waiting(
         .map_err(|e| internal("Agent waiting question", e))?;
     match asked {
         Asked::Stored(id) => Ok(id),
-        Asked::WaitsForApproval => Err(still_answering()),
+        Asked::WaitsForTrader => Err(still_answering()),
         Asked::NotWaiting => Err(Refusal::new(404, follow_ups::NO_LONGER_WAITING, None)),
         Asked::NoChat => Err(Refusal::new(404, CONVERSATION_GONE, None)),
     }

@@ -13,6 +13,7 @@
     "notice",
     "usage",
     "steered",
+    "question",
     "error",
     "done"
   ],
@@ -219,6 +220,20 @@
       {
         "name": "answer_id",
         "default": ""
+      }
+    ],
+    "question": [
+      {
+        "name": "id",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "questions",
+        "default": {
+          "required": true
+        }
       }
     ],
     "error": [
@@ -512,6 +527,33 @@
         "answer_id": 11
       },
       "sse": "data: {\"type\":\"steered\",\"content\":\"only the June expiry\",\"message_id\":12,\"answer_id\":11}\n\n"
+    },
+    {
+      "dict": {
+        "type": "question",
+        "id": "q_0123456789abcdef",
+        "questions": [
+          {
+            "question": "Which expiry?",
+            "header": "Expiry",
+            "multiSelect": true,
+            "options": [
+              {
+                "label": "Weekly",
+                "description": "This Tuesday"
+              },
+              {
+                "label": "Monthly"
+              }
+            ]
+          },
+          {
+            "question": "How many lots?",
+            "options": []
+          }
+        ]
+      },
+      "sse": "data: {\"type\":\"question\",\"id\":\"q_0123456789abcdef\",\"questions\":[{\"question\":\"Which expiry?\",\"header\":\"Expiry\",\"multiSelect\":true,\"options\":[{\"label\":\"Weekly\",\"description\":\"This Tuesday\"},{\"label\":\"Monthly\"}]},{\"question\":\"How many lots?\",\"options\":[]}]}\n\n"
     },
     {
       "dict": {

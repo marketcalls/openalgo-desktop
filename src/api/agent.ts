@@ -850,6 +850,7 @@ export type MessageNotice =
   | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
+  | { type: 'question'; id: string; questions: unknown[] }
   | ({ type: 'usage' } & Usage)
 
 export interface ChatMessage {

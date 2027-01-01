@@ -142,6 +142,32 @@ pub struct Usage {
     pub ttft_ms: Option<f64>,
 }
 
+/// One of the likely answers to a question.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// One question of a card the trader answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardQuestion {
+    pub question: String,
+    /// A word or two naming it, for its tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Several options may be picked; written only when it is so.
+    #[serde(
+        rename = "multiSelect",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub multi_select: bool,
+    #[serde(default)]
+    pub options: Vec<AnswerOption>,
+}
+
 /// Every frame on the wire, discriminated on `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -215,6 +241,14 @@ pub enum Frame {
         #[serde(default)]
         answer_id: WireId,
     },
+    /// What the model asked the trader with `ask_trader`; its answer ends
+    /// with it. The trader's next message answers it, so nothing waits for
+    /// an answer to this frame.
+    Question {
+        /// Names this card, for the page.
+        id: String,
+        questions: Vec<CardQuestion>,
+    },
     /// The run failed; only a done frame follows.
     Error {
         message: String,
@@ -244,6 +278,7 @@ impl Frame {
             Frame::Notice { .. } => "notice",
             Frame::Usage(_) => "usage",
             Frame::Steered { .. } => "steered",
+            Frame::Question { .. } => "question",
             Frame::Error { .. } => "error",
             Frame::Done { .. } => "done",
         }
@@ -425,6 +460,10 @@ mod tests {
                 message_id: WireId::default(),
                 answer_id: WireId::default(),
             },
+            Frame::Question {
+                id: String::new(),
+                questions: vec![],
+            },
             Frame::Error {
                 message: String::new(),
                 kind: ErrorKind::Internal,
@@ -466,6 +505,7 @@ mod tests {
                         ("tool_end", "ok") => Value::Bool(true),
                         ("notice", "level") => Value::String("info".into()),
                         ("start", "conversation_id") => Value::from(3),
+                        ("question", "questions") => Value::Array(vec![]),
                         _ => Value::String("x".into()),
                     };
                     obj.insert(name.into(), filler);

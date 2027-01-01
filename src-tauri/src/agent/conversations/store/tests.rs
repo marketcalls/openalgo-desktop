@@ -293,6 +293,31 @@ fn only_an_approval_that_still_waits_is_open() {
     assert!(open(t0()).is_empty(), "answered");
 }
 
+/// A chat waits for the trader while a card is open: an approval, or the
+/// question its last answer ends with. Whatever they say next answers it.
+#[test]
+fn a_chat_awaits_the_trader_until_their_next_message() {
+    let c = db();
+    paused(&c, "r1", t0());
+    let conv: i64 = c
+        .query_row("SELECT conversation_id FROM ag_paused_run", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let later = t0() + Duration::minutes(10);
+    assert!(awaits_trader(&c, conv, t0()).unwrap());
+    assert!(!awaits_trader(&c, conv, later).unwrap(), "expired");
+    let said = |role, notices: Value| {
+        add_message(&c, conv, role, "x", None, Some(&notices), later).unwrap();
+        awaits_trader(&c, conv, later).unwrap()
+    };
+    let asked = json!([{"type": "question", "id": "q_1", "questions": []}, {"type": "run"}]);
+    assert!(!said("assistant", json!([{"type": "notice"}])));
+    assert!(said("assistant", asked.clone()));
+    assert!(!said("user", json!([])));
+    assert!(said("assistant", asked));
+}
+
 /// The web's `_question_row` (D-004): a resume takes its run options from
 /// the question that opened the run, never from a message sent into its
 /// answer, and not from a later question either.

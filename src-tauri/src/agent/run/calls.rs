@@ -8,6 +8,11 @@
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
 //! once the batch is done.
+//!
+//! A question to the trader ends the answer with its batch
+//! ([`AgentTool::ends_answer`]). Nothing that needs approval is asked for
+//! beside one: the answer may change it. The web shows the approval card all
+//! the same and then refuses what the trader approved.
 
 use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
@@ -15,6 +20,7 @@ use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
 use crate::agent::redact::redact;
 use crate::agent::tool_guard::{self, read_arguments};
+use crate::agent::tools::ask;
 use futures_util::FutureExt;
 use genai::chat::{ToolCall, ToolResponse};
 use serde::{Deserialize, Serialize};
@@ -36,6 +42,8 @@ pub struct PendingCall {
 pub struct BatchOutcome {
     pub responses: Vec<ToolResponse>,
     pub pending: Vec<PendingCall>,
+    /// The trader was asked something, and the answer ends here.
+    pub ended: bool,
 }
 
 /// The rest of the run's tool-calling state.
@@ -61,6 +69,9 @@ impl Calls<'_> {
     /// Run or set aside every call of one model turn.
     pub async fn batch(&mut self, calls: Vec<ToolCall>, out: &mut FrameOut) -> BatchOutcome {
         let mut outcome = BatchOutcome::default();
+        let asks_trader = calls
+            .iter()
+            .any(|c| self.find(&c.fn_name).is_some_and(|t| t.ends_answer()));
         for (i, mut call) in calls.into_iter().enumerate() {
             if call.call_id.is_empty() {
                 call.call_id = format!("{}#{}", call.fn_name, self.made + i + 1);
@@ -89,27 +100,35 @@ impl Calls<'_> {
                 }
             };
             if tool.spec().needs_approval {
-                outcome.pending.push(pending(&call, &tool, args));
+                if asks_trader {
+                    let text = ask::alongside(&call.fn_name);
+                    outcome
+                        .responses
+                        .push(ToolResponse::new(&call.call_id, text));
+                } else {
+                    outcome.pending.push(pending(&call, &tool, args));
+                }
                 continue;
             }
-            let text = self.execute(&tool, &call.call_id, args, out).await;
+            let ran = self.execute(&tool, &call.call_id, args, out).await;
+            outcome.ended |= tool.ends_answer() && ran.is_ok();
             outcome
                 .responses
-                .push(ToolResponse::new(&call.call_id, text));
+                .push(ToolResponse::new(&call.call_id, ran.into_text()));
         }
         outcome
     }
 
     /// Run one tool with its frames: the arguments checked first, the
     /// result redacted for the screen, the run's renderings after a
-    /// success. Answers what the model reads.
+    /// success. What the model reads of it comes back.
     pub async fn execute(
         &self,
         tool: &Arc<dyn AgentTool>,
         call_id: &str,
         args: Map<String, Value>,
         out: &mut FrameOut,
-    ) -> String {
+    ) -> ToolOutcome {
         let spec = tool.spec();
         out.send(Frame::ToolStart {
             id: call_id.into(),
@@ -155,9 +174,7 @@ impl Calls<'_> {
                 out.send(frame);
             }
         }
-        match outcome {
-            ToolOutcome::Ok(t) | ToolOutcome::Retry(t) => t,
-        }
+        outcome
     }
 
     /// Apply the trader's decisions to a paused batch (keyed by tool call
@@ -194,7 +211,10 @@ impl Calls<'_> {
                     // run no longer has (trading switched off meanwhile) is
                     // not run.
                     let text = match self.find(&p.call.fn_name).cloned() {
-                        Some(tool) => self.execute(&tool, &p.call.call_id, p.args, out).await,
+                        Some(tool) => self
+                            .execute(&tool, &p.call.call_id, p.args, out)
+                            .await
+                            .into_text(),
                         None => tool_guard::UNKNOWN_TOOL.to_string(),
                     };
                     outcome

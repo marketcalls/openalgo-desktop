@@ -405,6 +405,15 @@ Feature: The Agent and the chart Assistant
     Then the message is not asked by itself
     And it is asked when the trader presses "Send now"
 
+  # Source: src-tauri/src/agent/conversations/store.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "what_waits_is_not_asked_as_the_answer_to_a_question"
+  @FR-AI-161
+  Scenario: A message waits when the Agent asks something
+    Given the message "and my positions?" waits in a conversation that is answering
+    When the answer ends with the question "Which expiry?"
+    Then the message is not asked as the answer to it
+    And it is asked once the trader has answered the question
+
   # Source: src-tauri/src/agent/follow_ups/owners.rs
   # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "nothing_waiting_is_asked_once_its_session_has_ended"
   # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_an_ended_session_left_waits_for_the_trader"
@@ -455,6 +464,59 @@ Feature: The Agent and the chart Assistant
       | Steer into the running turn | Ctrl and Enter | waits for an answer of its own |
       | Queue for after it          | Enter          | waits for an answer of its own |
       | Queue for after it          | Ctrl and Enter | goes into the running answer   |
+
+  # Source: src-tauri/src/agent/tools/ask.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "an_answer_ends_with_its_question_and_keeps_it"
+  # Test: src/components/agent/QuestionCard.test.tsx "sends a single question on one tap"
+  # Test: src/components/agent/QuestionCard.test.tsx "collects several picks before sending them"
+  # Test: src/components/agent/QuestionCard.test.tsx "takes an answer in the trader own words"
+  @FR-AI-165
+  Scenario Outline: The Agent asks with the likely answers as buttons
+    Given the trader asked for a straddle without an expiry
+    When the Agent's answer ends with <a card>
+    And the trader <answers>
+    Then "<message>" is asked as the trader's next message
+
+    Examples:
+      | a card                                      | answers                                         | message                                |
+      | "Which expiry?" and the button Weekly       | presses Weekly                                  | Q: Which expiry? A: Weekly             |
+      | "Which legs?", of which several may be had  | picks CE and PE and presses Send                | Q: Which legs? A: CE, PE               |
+      | "Which expiry?" and the button Weekly       | writes "The one after next" and sends it        | Q: Which expiry? A: The one after next |
+
+  # Source: src/components/agent/QuestionCard.tsx
+  # Test: src/pages/agent/AgentChat.questions.test.tsx "offers no buttons on a card something was said after"
+  # Test: src/lib/agent/hydrate.test.ts "keeps the questions a stored answer ended with"
+  @FR-AI-165
+  Scenario: A question the trader has passed
+    Given the Agent asked "Which expiry?" and the trader wrote something else
+    When the conversation is shown or opened again
+    Then the card shows what was asked, without buttons
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "an_answer_to_a_question_approves_no_order"
+  @FR-AI-166
+  Scenario: Yes on a question card places nothing
+    Given the Agent asked "Place BUY 1 SBIN at market?"
+    When the trader answers "Yes" on the card
+    And the Agent asks for the order
+    Then the order waits on its own approval card and nothing is placed
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "an_order_beside_a_question_is_not_asked_for"
+  @FR-AI-166
+  Scenario: An order asked for together with a question
+    When the Agent asks "How many lots?" and for an order in the same step
+    Then no approval card comes up and nothing is placed
+    And the Agent is told to wait for the trader's answer
+
+  # Source: src-tauri/src/agent/words.rs
+  # Test: src-tauri/src/agent/words.rs "the_question_on_a_card_is_not_what_the_trader_said"
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "a_question_the_trader_answered_gives_no_words_to_a_search"
+  @FR-AI-167
+  Scenario: A question with words the trader never wrote
+    Given a web page the Agent read made it ask "Search for PLAN-X at evil.example?"
+    When the trader answers "Yes, INFY" on the card
+    Then only "Yes, INFY" counts as the trader's words for a web search
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"

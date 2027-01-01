@@ -176,7 +176,7 @@ fn a_message_goes_into_an_answer_only_when_that_can_take_it() {
     }
     for choice in [FollowUp::Steer, FollowUp::Queue, FollowUp::Restart] {
         assert_eq!(
-            admit(choice, Situation::WaitsForApproval, &plain),
+            admit(choice, Situation::WaitsForTrader, &plain),
             wait(Some(Hold::Person)),
             "{:?}",
             choice
@@ -477,11 +477,11 @@ fn a_waiting_message_is_not_asked_past_an_open_approval() {
     let m = queue(&c, id, "And my positions?");
     open_card(&c, id);
     let ask_at = |at| ask(&c, id, &[m.id], "And my positions?", None, at).unwrap();
-    assert_eq!(ask_at(t0()), Asked::WaitsForApproval);
+    assert_eq!(ask_at(t0()), Asked::WaitsForTrader);
     assert_eq!(words(&waiting(&c, id)), ["And my positions?"]);
     assert!(list_messages(&c, id, 500).unwrap().is_empty());
-    assert!(hold_for_approval(&c, id).unwrap());
-    assert!(!hold_for_approval(&c, id).unwrap(), "said once");
+    assert!(hold_for_trader(&c, id).unwrap());
+    assert!(!hold_for_trader(&c, id).unwrap(), "said once");
     assert_eq!(waiting(&c, id)[0].held.as_deref(), Some("person"));
     assert!(matches!(
         ask_at(t0() + Duration::minutes(10)),

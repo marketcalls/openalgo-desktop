@@ -758,6 +758,26 @@ pub fn open_approvals(
     Ok(rows)
 }
 
+/// Whether the chat waits for the trader, so that no waiting message is
+/// asked past them: an approval is open in it, or its last word is a question
+/// of the model's (the web's `_answer_awaited`).
+pub fn awaits_trader(conn: &Connection, conversation_id: i64, now: DateTime<Utc>) -> Result<bool> {
+    if !open_approvals(conn, conversation_id, now)?.is_empty() {
+        return Ok(true);
+    }
+    let asked = conn
+        .query_row(
+            "SELECT role = 'assistant' AND EXISTS (
+                SELECT 1 FROM json_each(COALESCE(notices, '[]'))
+                WHERE json_extract(value, '$.type') = 'question')
+             FROM ag_message WHERE conversation_id = ?1 ORDER BY id DESC LIMIT 1",
+            [conversation_id],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?;
+    Ok(asked.unwrap_or(false))
+}
+
 /// The resume of a claimed run is over (it finished, failed or paused
 /// again, which [`save_paused`] records).
 pub fn release_paused(conn: &Connection, run_id: &str) -> Result<()> {

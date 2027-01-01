@@ -66,6 +66,7 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
+import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatModel } from '@/lib/agent/useChatModel'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
@@ -270,8 +271,11 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const { queue: waiting, onFollowUp } = followUps
   const { readAgain } = waiting
 
+  /** The web-search switch as the last sent turn had it, for an answer picked on a card. */
+  const lastWebSearch = useRef(true)
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
+      lastWebSearch.current = turn.webSearch
       taken.current = true
       setOpenError(null)
       turnAsked()
@@ -283,11 +287,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   )
   const handleFollowUp = useCallback(
     (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
       setOpenError(null)
       onFollowUp?.(text, turn, choice)
     },
     [onFollowUp]
   )
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
+  )
+  const handleAnswer = useCardAnswer(running, conversationId, sendAnswer)
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
     (decisions: Record<string, boolean>) => void confirm(decisions),
@@ -351,7 +361,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               </div>
             ) : (
               <div className="space-y-5 px-3 py-3">
-                {messages.map((message) => (
+                {messages.map((message, index) => (
                   <Fragment key={message.id}>
                     {message.at !== null && stamped.has(message.id) && (
                       <TimeStampLine at={message.at} />
@@ -361,6 +371,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                       busy={running}
                       showUsage={showUsage}
                       onConfirm={handleConfirm}
+                      onAnswer={index === messages.length - 1 ? handleAnswer : undefined}
                     />
                   </Fragment>
                 ))}

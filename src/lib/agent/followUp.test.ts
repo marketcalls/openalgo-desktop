@@ -42,15 +42,22 @@ describe('parseFollowUpDefault', () => {
 })
 
 describe('waitsOnTrader', () => {
-  const asked = { role: 'user', pending: null }
-  const answer = { role: 'assistant', pending: null }
-  const paused = { role: 'assistant', pending: { runId: 'r' } }
+  const asked = { role: 'user', pending: null, questions: [] }
+  const answer = { role: 'assistant', pending: null, questions: [] }
+  const paused = { role: 'assistant', pending: { runId: 'r' }, questions: [] }
+  const questioning = { role: 'assistant', pending: null, questions: [{ id: 'q_1' }] }
 
   it('is true while the newest answer holds an approval', () => {
     expect(waitsOnTrader([asked, answer])).toBe(false)
     expect(waitsOnTrader([asked, paused])).toBe(true)
     expect(waitsOnTrader([asked, paused, asked])).toBe(true)
     expect(waitsOnTrader([])).toBe(false)
+  })
+
+  it('is true at a question until the trader says something', () => {
+    expect(waitsOnTrader([asked, questioning])).toBe(true)
+    expect(waitsOnTrader([asked, questioning, asked])).toBe(false)
+    expect(waitsOnTrader([asked, questioning, asked, answer])).toBe(false)
   })
 
   it('ignores a card on an older answer', () => {

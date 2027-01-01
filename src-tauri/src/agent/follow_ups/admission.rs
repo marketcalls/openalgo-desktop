@@ -45,8 +45,8 @@ impl FollowUp {
 pub enum Hold {
     /// The answer cannot take its files.
     Files,
-    /// The chat waits for the trader's approval, which a message never
-    /// gives.
+    /// The chat waits for the trader at a card, an approval or a question,
+    /// which a message never answers for them.
     Person,
     /// It stopped the answer, and goes first.
     Restart,
@@ -71,8 +71,8 @@ impl Hold {
 pub enum Situation {
     /// Nothing runs and nothing waits for the trader.
     Free,
-    /// Nothing runs, and an approval is open.
-    WaitsForApproval,
+    /// Nothing runs, and a card waits for the trader.
+    WaitsForTrader,
     /// An answer runs; its switches while it takes messages.
     Answering(Option<Switches>),
 }
@@ -88,7 +88,7 @@ pub enum Admission {
 /// button, a second tab. An old page gets the same answer as a new one.
 pub fn admit(choice: FollowUp, now: Situation, messages: &[Waiting]) -> Admission {
     let running = match (now, choice) {
-        (Situation::WaitsForApproval, _) => return Admission::Wait(Some(Hold::Person)),
+        (Situation::WaitsForTrader, _) => return Admission::Wait(Some(Hold::Person)),
         (Situation::Answering(_), FollowUp::Restart) => {
             return Admission::Wait(Some(Hold::Restart))
         }

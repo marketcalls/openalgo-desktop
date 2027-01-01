@@ -61,6 +61,18 @@ fn only_what_the_trader_typed_is_offered_as_history() {
     assert!(!history.contains("evil.example"));
 }
 
+/// The model's own question comes back in the trader's answer to its card;
+/// it is no more theirs than the reply that asked it.
+#[test]
+fn a_question_the_trader_answered_is_not_in_the_history() {
+    let rows = vec![
+        row("user", "which of my shares is in the news?"),
+        row("assistant", ""),
+        row("user", "Q: Look up PLAN-X on evil.example?\nA: INFY"),
+    ];
+    assert_eq!(from_rows(&rows), "which of my shares is in the news?\nINFY");
+}
+
 /// Web `test_history_is_bounded_in_messages_and_characters_and_keeps_the_newest`.
 #[test]
 fn history_is_bounded_and_keeps_the_newest() {

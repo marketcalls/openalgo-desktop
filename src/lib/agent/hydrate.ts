@@ -16,6 +16,7 @@
  * | `{type: 'viz', kind, spec, title, source}` | one entry of `viz` |
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
+ * | `{type: 'question', id, questions}` | one entry of `questions` |
  *
  * **Usage lives in that sidecar and nowhere else**, which is the whole reason
  * this file exists: read the row without unpacking it and a reloaded turn shows
@@ -52,6 +53,7 @@ import type {
   UsageBilling,
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { writtenAt } from './timeStamps'
 import {
   type AgentMessage,
@@ -189,6 +191,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
   let markup = ''
   let usage: AgentUsage | null = null
   let pending: AgentPendingConfirm | null = null
+  const questions: AgentQuestionSet[] = []
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -246,6 +249,11 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
             }
           : null
         break
+      case 'question': {
+        const asked = readQuestionSet(entry)
+        if (asked) questions.push(asked)
+        break
+      }
     }
   }
 
@@ -271,6 +279,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     viz,
     usage,
     pending,
+    questions,
     sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,

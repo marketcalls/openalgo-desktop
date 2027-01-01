@@ -270,6 +270,20 @@ describe('hydrateMessages', () => {
     expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
   })
 
+  it('keeps the questions a stored answer ended with', () => {
+    const asked = { question: 'Which expiry?', options: [{ label: 'Weekly' }] }
+    const [message] = hydrateMessages([
+      storedMessage({
+        content: '',
+        notices: [
+          { type: 'question', id: 'q_1', questions: [asked] },
+          { type: 'question', id: 'q_2', questions: [] },
+        ],
+      }),
+    ])
+    expect(message.questions).toEqual([{ id: 'q_1', questions: [asked] }])
+  })
+
   it('survives a row whose sidecar is missing fields', () => {
     const [message] = hydrateMessages([
       storedMessage({

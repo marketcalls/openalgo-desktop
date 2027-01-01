@@ -33,6 +33,7 @@ function row(id: string, role: 'user' | 'assistant', content: string): AgentMess
     tools: [],
     attachments: [],
     notices: [],
+    questions: [],
   } as unknown as AgentMessage
 }
 

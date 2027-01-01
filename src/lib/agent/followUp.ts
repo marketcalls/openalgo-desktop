@@ -92,16 +92,20 @@ export function followUpSendLabel(followUp: FollowUp, name: string): string {
 interface WaitingTurn {
   role: string
   pending: unknown
+  questions: readonly unknown[]
 }
 
 /**
- * The chat waits on the trader: its newest answer holds an approval. A message
- * sent then waits too, and the server sends it only after the trader has
- * answered, so it never answers the card for them.
+ * The chat waits on the trader: its newest answer holds an approval or a
+ * question card. A message sent then waits too, and the server sends it only
+ * after the trader has answered, so it never answers the card for them.
  */
 export function waitsOnTrader(messages: readonly WaitingTurn[]): boolean {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === 'assistant') return messages[index].pending != null
+    const { role, pending, questions } = messages[index]
+    if (role !== 'assistant') continue
+    // Whatever the trader said after a question answered it.
+    return pending != null || (questions.length > 0 && index === messages.length - 1)
   }
   return false
 }

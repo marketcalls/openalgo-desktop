@@ -50,6 +50,7 @@ import {
   attachmentPayload,
 } from './attachments'
 import { shouldDraw, startDrawing } from './chartReplay'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import {
   type AgentChartCommand,
   type AgentFrame,
@@ -133,6 +134,8 @@ export interface AgentMessage {
   usage: AgentUsage | null
   /** Set when this turn paused for approval; null once it is decided. */
   pending: AgentPendingConfirm | null
+  /** What the model asked the trader, which ended the turn. */
+  questions: AgentQuestionSet[]
   /** A user message the running answer took in while it worked. */
   sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
@@ -174,6 +177,7 @@ export function createAgentMessage(
     notices: [],
     usage: null,
     pending: null,
+    questions: [],
     sentMidTurn: false,
     streaming: false,
     runId: null,
@@ -212,13 +216,15 @@ function answerSoFar(draft: AgentMessage, frame: SteeredFrame): AgentMessage | n
     draft.content.trim() !== '' ||
     draft.tools.length > 0 ||
     draft.viz.length > 0 ||
-    draft.notices.length > 0
+    draft.notices.length > 0 ||
+    draft.questions.length > 0
   if (!stored && !shown) return null
   return {
     ...draft,
     id: stored ?? createAgentMessage('assistant').id,
     tools: draft.tools.map((tool) => ({ ...tool })),
     notices: [...draft.notices],
+    questions: [...draft.questions],
     viz: draft.viz.map((item) => ({ ...item })),
     usage: null,
     pending: null,
@@ -244,6 +250,7 @@ function onSteeredFrame(
   draft.viz = []
   draft.tools = []
   draft.notices = []
+  draft.questions = []
   setMessages((prev) => withSteer(prev, draft.id, split))
 }
 
@@ -554,6 +561,12 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
           break
+        case 'question': {
+          const asked = readQuestionSet(frame)
+          if (asked) draft.questions = [...draft.questions, asked]
+          scheduleFlush()
+          break
+        }
         case 'steered':
           // In one commit, so the answer so far is never on screen twice.
           onSteeredFrame(frame, draft, setMessages)

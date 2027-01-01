@@ -2,9 +2,10 @@
 //! `_TurnRecorder`).
 //!
 //! The prose is the token deltas; each tool call is one timeline entry;
-//! everything else beside the prose (notices, errors, a confirmation, up to
-//! four charts, the OpenUI markup, the last usage) goes in `notices`, in the
-//! order it happened, with the run id last so an edit can forget the run.
+//! everything else beside the prose (notices, errors, a confirmation, the
+//! questions asked, up to four charts, the OpenUI markup, the last usage)
+//! goes in `notices`, in the order it happened, with the run id last so an
+//! edit can forget the run.
 
 use crate::agent::contract::frames::{Frame, Usage};
 use serde_json::{json, Map, Value};
@@ -76,7 +77,9 @@ impl TurnRecorder {
                 }
             }
             Frame::Usage(usage) => self.usage = Some(usage.clone()),
-            Frame::Notice { .. } | Frame::Error { .. } => self.notices.push(frame.to_value()),
+            Frame::Notice { .. } | Frame::Error { .. } | Frame::Question { .. } => {
+                self.notices.push(frame.to_value())
+            }
             Frame::Confirm { .. } => {
                 self.paused = true;
                 self.notices.push(frame.to_value());

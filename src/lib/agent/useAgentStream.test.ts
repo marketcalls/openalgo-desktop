@@ -313,6 +313,30 @@ describe('useAgentStream chart commands', () => {
   })
 })
 
+describe('useAgentStream questions', () => {
+  it('puts the questions that ended the turn on its answer', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 7 },
+      {
+        type: 'question',
+        id: 'q_1',
+        questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }],
+      },
+      { type: 'question', id: 'q_2', questions: [] },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('Sell my straddle')
+    })
+
+    expect(result.current.messages[1].questions).toEqual([
+      { id: 'q_1', questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }] },
+    ])
+  })
+})
+
 describe('useAgentStream steer', () => {
   const steered = (answerId: number | string): AgentFrame => ({
     type: 'steered',

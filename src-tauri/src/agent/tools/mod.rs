@@ -17,6 +17,7 @@
 
 pub mod account;
 pub mod answer;
+pub mod ask;
 pub mod chart;
 pub mod flow_gen;
 pub mod indicators;
@@ -62,6 +63,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     option_viz::GROUP,
     viz::GROUP,
     openui::GROUP,
+    // Order 48, chat and chart.
+    ask::GROUP,
     // Order 50, every surface, requires Trading.
     orders::GROUP,
     // Order 58, chat and chart.

@@ -25,11 +25,11 @@ async fn follow_up(h: &Harness, conv: i64, body: Value) -> Value {
     v
 }
 
-async fn steer(h: &Harness, conv: i64, message: &str) -> Value {
+pub(super) async fn steer(h: &Harness, conv: i64, message: &str) -> Value {
     follow_up(h, conv, json!({"message": message, "follow_up": "steer"})).await
 }
 
-async fn queue(h: &Harness, conv: i64, message: &str) -> Value {
+pub(super) async fn queue(h: &Harness, conv: i64, message: &str) -> Value {
     follow_up(h, conv, json!({"message": message})).await
 }
 
@@ -45,7 +45,7 @@ async fn waiting(h: &Harness, conv: i64) -> Vec<Value> {
     v["data"].as_array().cloned().unwrap()
 }
 
-fn rows(h: &Harness, conv: i64) -> Vec<follow_ups::store::Waiting> {
+pub(super) fn rows(h: &Harness, conv: i64) -> Vec<follow_ups::store::Waiting> {
     follow_ups::store::list(&h.ctx().sqlite.conn().unwrap(), conv).unwrap()
 }
 
@@ -58,7 +58,7 @@ fn stored(h: &Harness, conv: i64) -> Vec<(String, String)> {
         .collect()
 }
 
-fn asked(h: &Harness, conv: i64) -> Vec<String> {
+pub(super) fn asked(h: &Harness, conv: i64) -> Vec<String> {
     stored(h, conv)
         .into_iter()
         .filter(|(role, _)| role == "user")
@@ -98,7 +98,7 @@ fn stop(h: &Harness, run: &str) {
     assert!(h.ctx().agent.runs().cancel(run, h.browser_session()));
 }
 
-async fn until(step: &str, check: impl Fn() -> bool) {
+pub(super) async fn until(step: &str, check: impl Fn() -> bool) {
     within(step, async {
         while !check() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -108,7 +108,7 @@ async fn until(step: &str, check: impl Fn() -> bool) {
 }
 
 /// Wait until the chat has asked `n` questions and is free again.
-async fn answered(h: &Harness, conv: i64, n: usize) {
+pub(super) async fn answered(h: &Harness, conv: i64, n: usize) {
     until(&format!("{} questions to be answered", n), || {
         let rows = stored(h, conv);
         let open = h.ctx().agent.runs().is_running(conv);
@@ -120,7 +120,7 @@ async fn answered(h: &Harness, conv: i64, n: usize) {
 
 /// The chat's end was seen to, and nothing more came of it: a question that
 /// was wrongly started would be held or stored by then.
-async fn settled(h: &Harness) {
+pub(super) async fn settled(h: &Harness) {
     idle(h).await;
     for _ in 0..3 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;

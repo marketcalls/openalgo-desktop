@@ -66,6 +66,7 @@ import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { ExactTimeLine, useExactTime } from './MessageTime'
 import { OrderApproval } from './OrderApproval'
+import { QuestionCard } from './QuestionCard'
 import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
@@ -442,6 +443,11 @@ export interface MessageProps {
   onEdit?: (messageId: string, text: string) => void
   /** Ask the last question again. Offered on a turn that failed. */
   onRetry?: () => void
+  /**
+   * Answer this turn's questions with the trader's next message. Offered only
+   * on the newest message, so a card nothing has been said after.
+   */
+  onAnswer?: (text: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
@@ -459,6 +465,7 @@ export const Message = memo(function Message({
   onConfirm,
   onEdit,
   onRetry,
+  onAnswer,
   busy = false,
   showUsage = false,
   className,
@@ -550,6 +557,9 @@ export const Message = memo(function Message({
       )}
       {message.streaming && empty && <ThinkingIndicator />}
       <Notices notices={message.notices} />
+      {message.questions.map((set) => (
+        <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />
+      ))}
       {message.pending && onConfirm && (
         <PendingConfirm pending={message.pending} onConfirm={onConfirm} busy={busy} />
       )}

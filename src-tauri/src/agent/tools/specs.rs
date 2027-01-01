@@ -14,6 +14,12 @@
 //! capture is a hunk in `carried.json` (written by hand), applied here as
 //! the specs load and by the contract to the capture it compares with, so
 //! a re-capture never loses it and a capture's stamp stays true.
+//!
+//! A tool whose arguments changed too, or that is new on the web, is in
+//! `specs_ahead.json`: the same script records it alone from a later web
+//! commit (`--ahead`), and it stands in place of the older entry until a
+//! full capture has it. It is generated as well, so an argument the model is
+//! offered is always one the web offers.
 
 use crate::agent::contract::tool::ToolSpec;
 use serde::Deserialize;
@@ -45,6 +51,14 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
         })
 });
 
+/// The tools recorded from a later web commit than `specs.json`.
+static AHEAD: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("specs_ahead.json")).unwrap_or_else(|e| {
+        tracing::error!("The Agent's newer tool specs could not be read: {}", e);
+        Value::Null
+    })
+});
+
 static SPECS: LazyLock<Value> = LazyLock::new(|| {
     let mut specs = serde_json::from_str(include_str!("specs.json")).unwrap_or_else(|e| {
         tracing::error!("The Agent's tool specs could not be read: {}", e);
@@ -56,9 +70,19 @@ static SPECS: LazyLock<Value> = LazyLock::new(|| {
                 *text = carry(name, text);
             }
         }
+        if let Some(newer) = AHEAD.get("tools").and_then(Value::as_object) {
+            tools.extend(newer.clone());
+        }
     }
     specs
 });
+
+/// The captures taken ahead of the full one (the contract test reads its
+/// tools and toolkits first).
+#[cfg(test)]
+pub(super) fn ahead() -> &'static Value {
+    &AHEAD
+}
 
 /// `captured`, the capture's description of tool `name`, with the hunks
 /// `carried.json` holds for it.
@@ -136,7 +160,16 @@ mod tests {
             expected.push(name);
         }
         assert_eq!(expected.len(), 62);
-        assert_eq!(SPECS["tools"].as_object().map(|m| m.len()), Some(62));
+        let newer = ahead()["tools"].as_object();
+        let new_tools = newer
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .filter(|n| !expected.contains(&n.as_str()))
+            .count();
+        assert_eq!(
+            SPECS["tools"].as_object().map(|m| m.len()),
+            Some(62 + new_tools)
+        );
         assert!(web("validate_flow").is_some_and(|s| !s.needs_approval));
         assert!(web("save_flow").is_some_and(|s| s.needs_approval));
         assert_eq!(SPECS["web_commit"], fixture["web_commit"]);

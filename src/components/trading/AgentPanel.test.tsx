@@ -460,6 +460,33 @@ describe('AgentPanel while the chat answers', () => {
   })
 })
 
+describe('AgentPanel questions', () => {
+  it('sends the picked answer about the chart, with web search as it was', async () => {
+    const options = [{ label: 'Weekly' }, { label: 'Monthly' }]
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 's-1', conversation_id: 7 },
+      { type: 'question', id: 'q_1', questions: [{ question: 'Which expiry?', options }] },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Add to this message' }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Web search' }))
+    await userEvent.type(box(), 'Sell a straddle{Enter}')
+    const weekly = await screen.findByRole('button', { name: 'Weekly' })
+    replies = [{ type: 'token', delta: 'Weekly it is.' }]
+    await userEvent.click(weekly)
+
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body).toMatchObject({
+      message: 'Q: Which expiry?\nA: Weekly',
+      conversation_id: 7,
+      web_search: false,
+      chart_context: { symbol: 'RELIANCE' },
+    })
+    expect(await screen.findByRole('region', { name: 'Questions asked' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Weekly' })).toBeNull()
+  })
+})
+
 describe('AgentPanel suggestion chips', () => {
   it('fills the composer and sends nothing', async () => {
     wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)

@@ -84,6 +84,7 @@ import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatModel } from '@/lib/agent/useChatModel'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
@@ -485,6 +486,13 @@ export default function AgentChat() {
     [readAgain, send]
   )
 
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
+  )
+  const handleAnswer = useCardAnswer(running, conversationId, sendAnswer)
+  const answerable = !running || conversationId !== null
+
   const handleFollowUp = useCallback(
     (text: string, turn: ComposerTurn, choice: FollowUp) => {
       lastWebSearch.current = turn.webSearch
@@ -670,6 +678,11 @@ export default function AgentChat() {
                     onRetry={
                       message.role === 'assistant' && message.id === lastAssistantId
                         ? handleRetry
+                        : undefined
+                    }
+                    onAnswer={
+                      answerable && message.role === 'assistant' && index === messages.length - 1
+                        ? handleAnswer
                         : undefined
                     }
                     busy={running}
