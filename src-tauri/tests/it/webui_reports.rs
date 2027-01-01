@@ -239,27 +239,32 @@ fn logs_in_use_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<u3
     })
 }
 
-/// Wait until the Agent's own read of the logs database is over, which the
-/// app begins when it opens: on a busy runner it overlapped the refreshes
-/// and was counted as a second one of theirs. It ends by raising the floor
-/// of the conversation ids, put below every id here. Called before the
-/// test's first await, so the read has not begun.
+/// Wait until the Agent's own reads of the logs database are over, which the
+/// app begins when it opens: on a busy runner one overlapped the refreshes
+/// and was counted as a second one of theirs. The last of them gives the
+/// orders logged before the trail kept whose they are the owner of their
+/// chat, so one such order is put in and its owner waited for. Called before
+/// the test's first await, so the reads have not begun.
 async fn agent_started(h: &H) {
-    let conn = h.ctx.sqlite.conn().unwrap();
-    conn.execute("UPDATE ag_conversation_id_floor SET highest = -1", [])
-        .unwrap();
-    let raised = || {
-        let sql = "SELECT highest >= 0 FROM ag_conversation_id_floor";
+    let chat = "INSERT INTO ag_conversation (id, user_id, created_at, updated_at)
+         VALUES (1, 'trader', 't', 't')";
+    h.ctx.sqlite.conn().unwrap().execute(chat, []).unwrap();
+    let order = "INSERT INTO ag_audit (ts, phase, tool, conversation_id)
+         VALUES ('t', 'attempt', 'place_order', 1)";
+    h.ctx.logs.conn().unwrap().execute(order, []).unwrap();
+    let owned = || {
+        let conn = h.ctx.logs.conn().unwrap();
+        let sql = "SELECT user_id IS NOT NULL FROM ag_audit";
         conn.query_row(sql, [], |r| r.get::<_, bool>(0)).unwrap()
     };
     let wait = async {
-        while !raised() {
+        while !owned() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     };
     tokio::time::timeout(Duration::from_secs(60), wait)
         .await
-        .expect("the Agent's read at the start");
+        .expect("the Agent's reads at the start");
 }
 
 /// Four Traffic page refreshes at once share one computation of the
