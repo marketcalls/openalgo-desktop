@@ -56,6 +56,7 @@ import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { connectorRequest, isConnectorRequest } from '@/lib/agent/connectorRequest'
 import { failedActions } from '@/lib/agent/failedActions'
 import { isKeepTool, keepChange } from '@/lib/agent/keeps'
 import { type BotLook, BUILTIN_LOOK } from '@/lib/agent/mascot/look'
@@ -75,6 +76,7 @@ import {
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider } from './CompactionNote'
+import { ConnectorRequestCard } from './ConnectorRequestCard'
 import { KeepRequest } from './KeepRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
@@ -400,14 +402,16 @@ function PendingConfirm({
     pending.requirements.some(
       ({ tool_name, args, missing }) =>
         (isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])) ||
-        (isKeepTool(tool_name) && keepChange(tool_name, args ?? {}) === null)
+        (isKeepTool(tool_name) && keepChange(tool_name, args ?? {}) === null) ||
+        (isConnectorRequest(tool_name) && connectorRequest(args ?? {}) === null)
     )
 
   // The run was bound to the sandbox, or its bot was moved there since: the
   // server sends the order there either way.
   const toSandbox = pending.paper || sandboxBot
   const placesOrders = pending.requirements.some(
-    ({ tool_name }) => !isSaveTool(tool_name) && !isKeepTool(tool_name)
+    ({ tool_name }) =>
+      !isSaveTool(tool_name) && !isKeepTool(tool_name) && !isConnectorRequest(tool_name)
   )
 
   return (
@@ -434,6 +438,12 @@ function PendingConfirm({
             <KeepRequest
               key={requirement.id || requirement.tool_call_id}
               tool={requirement.tool_name}
+              args={requirement.args ?? {}}
+              reason={requirement.reason}
+            />
+          ) : isConnectorRequest(requirement.tool_name) ? (
+            <ConnectorRequestCard
+              key={requirement.id || requirement.tool_call_id}
               args={requirement.args ?? {}}
               reason={requirement.reason}
             />

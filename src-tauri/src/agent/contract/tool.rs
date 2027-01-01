@@ -283,8 +283,8 @@ impl Card {
     }
 }
 
-/// A change the trader is asked about before one call makes it, though its
-/// tool needs no approval by itself.
+/// What the trader is asked about before one call does it, drawn up by its
+/// tool: a change to what a bot keeps, a request to a connector.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Asked {
     /// The change as it will be made, not the model's words for it.
@@ -294,6 +294,10 @@ pub struct Asked {
     pub mark: String,
     /// Why the trader is asked, as the card tells them.
     pub reason: &'static str,
+    /// What the audit trail keeps of the decision, the secrets in it taken
+    /// out there. None of what a bot keeps: its own history tells that, and
+    /// goes with the bot.
+    pub on_record: Option<Map<String, Value>>,
 }
 
 /// One Agent tool.
@@ -307,8 +311,9 @@ pub trait AgentTool: Send + Sync {
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome;
 
     /// What the trader is asked before this call, of a tool whose spec asks
-    /// for nothing. Read when the call gets its turn, after what the calls
-    /// before it in the same step have read.
+    /// for nothing or that [draws every card itself](Self::draws_its_card).
+    /// Read when the call gets its turn, after what the calls before it in
+    /// the same step have read.
     ///
     /// It adds an approval and never takes one away
     /// ([`ToolSpec::needs_approval`]). Where it cannot tell, it asks; a call
@@ -332,6 +337,16 @@ pub trait AgentTool: Send + Sync {
     /// trader. The model is then sent the tool whole, as one that always asks
     /// (`agent::tools::directory`).
     fn may_ask(&self) -> bool {
+        false
+    }
+
+    /// Whether the trader is asked about this tool, which needs an approval,
+    /// only by the card of [`AgentTool::asks`]. A call it draws none for
+    /// cannot be made as it stands, and is answered at once with why.
+    ///
+    /// SECURITY: such a tool does nothing in [`AgentTool::call`], which runs
+    /// without an approval; it acts in [`AgentTool::call_approved`] alone.
+    fn draws_its_card(&self) -> bool {
         false
     }
 

@@ -614,6 +614,42 @@
       },
       "needs_approval": false
     },
+    "request_mcp_action": {
+      "description": "Ask the operator to approve one call to an external tool, then run it.\nFor a tool list_mcp_tools marks ``approval_required``: one that\nchanges something on the service, or one the operator set to ask\nfirst. The operator sees the server, the tool and these\nexact arguments before anything is sent, and may decline. Say what\nthe call will do before asking. Never use this for a trade: orders go\nonly through the order tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "A server key from the EXTERNAL DATA section of your\ninstructions."
+          },
+          "tool": {
+            "type": "string",
+            "description": "The tool's exact name from list_mcp_tools."
+          },
+          "arguments": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool's arguments as a JSON object. Omit for a tool\nthat takes none."
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ]
+      },
+      "needs_approval": true
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {

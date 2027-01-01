@@ -14,7 +14,7 @@
 //! a connector sends, and no per-tool argument rules: the server's own
 //! `inputSchema` is the contract, read live and cached.
 
-use super::client::{tool_name, Tool};
+use super::listing::{tool_name, Tool};
 use super::permissions::{self, Permission, Permissions, Standing};
 use super::store::{Row, Version};
 use super::{modules, tool_names};
@@ -239,6 +239,17 @@ impl McpServerSpec {
             && !tool_names::is_trading_action(tool)
             && !self.deny_tools.iter().any(|t| t == tool)
             && (self.allow_tools.is_empty() || self.allow_tools.iter().any(|t| t == tool))
+    }
+
+    /// Whether a call of one of its tools may need the trader: with a
+    /// connector they added, a tool it lists later does.
+    pub fn may_ask(&self) -> bool {
+        let asks = |p: &Permission| *p == Permission::Ask;
+        let acts = |name: &String| tool_names::is_named_for_action(name);
+        self.added
+            || asks(&self.permissions.default)
+            || self.permissions.own.values().any(asks)
+            || self.allow_tools.iter().any(acts)
     }
 
     /// What calling a tool does now, as its server lists it.

@@ -3,11 +3,14 @@
 //! and the page returned.
 
 use super::{
-    failure, paging, python_dumps_len, tool_failed, wrapped, Answer, McpTool, MAX_ARGUMENT_CHARS,
+    failure, paging, python_dumps_len, tool_failed, wrapped, Answer, McpTool, ACTION,
+    MAX_ARGUMENT_CHARS,
 };
 use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::mcp::client::{tool_name, tool_text};
+use crate::agent::mcp::client::{tool_text, ToolResult};
+use crate::agent::mcp::errors::McpError;
+use crate::agent::mcp::listing::{tool_name, Listed};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
 use crate::agent::prompts::untrusted::THIRD_PARTY;
@@ -17,7 +20,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// The `tool` argument: one plausible name.
-fn checked_tool(raw: Option<&Value>) -> Result<String, ToolOutcome> {
+pub(super) fn checked_tool(raw: Option<&Value>) -> Result<String, ToolOutcome> {
     let name = super::as_text(raw).trim().to_string();
     if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_whitespace) {
         return Err(ToolOutcome::invalid_argument(
@@ -30,7 +33,7 @@ fn checked_tool(raw: Option<&Value>) -> Result<String, ToolOutcome> {
 }
 
 /// The `arguments`: an object, a JSON string of one, or nothing.
-fn arguments(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
+pub(super) fn arguments(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
     let value = match raw {
         None | Some(Value::Null) => return Ok(Map::new()),
         Some(Value::String(s)) => {
@@ -56,14 +59,30 @@ fn arguments(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
             Some("For example {\"symbol\": \"SBIN\", \"months\": 3}, or omit it."),
         ));
     };
-    if python_dumps_len(&Value::Object(args.clone())) > MAX_ARGUMENT_CHARS {
-        return Err(ToolOutcome::invalid_argument(
+    Ok(args)
+}
+
+/// A call's arguments with those for the connector as the object they are,
+/// where the model sent a text of it.
+pub(super) fn read_out(args: &Map<String, Value>) -> Map<String, Value> {
+    let mut read = args.clone();
+    if let Ok(object) = arguments(args.get("arguments")) {
+        if args.contains_key("arguments") {
+            read.insert("arguments".into(), Value::Object(object));
+        }
+    }
+    read
+}
+
+/// The arguments of a call the Agent makes on its own are short.
+fn too_long(args: &Map<String, Value>) -> Option<ToolOutcome> {
+    (python_dumps_len(args) > MAX_ARGUMENT_CHARS).then(|| {
+        ToolOutcome::invalid_argument(
             "arguments",
             &format!("they exceed {} characters.", MAX_ARGUMENT_CHARS),
             Some("Pass only the arguments the tool lists."),
-        ));
-    }
-    Ok(args)
+        )
+    })
 }
 
 /// The `page`: a whole number from 1 (absent is 1).
@@ -165,25 +184,52 @@ async fn fetch(
         Ok((client, credentials)) => client.call_tool(&credentials, name, sent).await,
         Err(e) => Err(e),
     };
+    answered
+        .map(|result| kept(ctx, key, result))
+        .map_err(|e| failed("call_mcp_tool", spec, name, &e))
+}
+
+/// An answer's text and how long it took, kept for its later pages.
+fn kept(ctx: &ToolCtx, key: String, result: ToolResult) -> (Arc<String>, u64) {
+    let text = match (&result.structured, result.text.is_empty()) {
+        (Some(s), true) => s.to_string(),
+        _ => result.text,
+    };
+    let text = Arc::new(text);
+    ctx.app.agent.mcp().keep_answer(key, text.clone());
+    (text, result.elapsed_ms)
+}
+
+/// A call that brought no answer, as the model reads it.
+fn failed(tool: &str, spec: &McpServerSpec, name: &str, e: &McpError) -> ToolOutcome {
+    match tool_text(e) {
+        Some(server_text) => tool_failed(tool, spec, name, e, server_text),
+        None => failure(tool, spec, e, Some(name)),
+    }
+}
+
+/// What `tool` answers for one finished request: the first page of the
+/// answer, the others kept for `call_mcp_tool`, or why there is none.
+pub(super) fn finished(
+    tool: &str,
+    ctx: &ToolCtx,
+    spec: &McpServerSpec,
+    name: &str,
+    sent: &Map<String, Value>,
+    answered: Result<ToolResult, McpError>,
+) -> ToolOutcome {
     match answered {
         Ok(result) => {
-            let text = match (&result.structured, result.text.is_empty()) {
-                (Some(s), true) => s.to_string(),
-                _ => result.text,
-            };
-            let text = Arc::new(text);
-            hub.keep_answer(key, text.clone());
-            Ok((text, result.elapsed_ms))
+            let (text, elapsed_ms) = kept(ctx, answer_key(spec, name, sent), result);
+            respond(tool, spec, name, &text, 1, elapsed_ms)
         }
-        Err(e) => Err(match tool_text(&e) {
-            Some(server_text) => tool_failed(spec, name, &e, server_text),
-            None => failure("call_mcp_tool", spec, &e, Some(name)),
-        }),
+        Err(e) => failed(tool, spec, name, &e),
     }
 }
 
 /// One page of the answer, labelled third-party.
 fn respond(
+    tool: &str,
     spec: &McpServerSpec,
     name: &str,
     text: &str,
@@ -199,7 +245,8 @@ fn respond(
         );
     };
     tracing::info!(
-        "call_mcp_tool {}.{} page {}/{} chars={} elapsed_ms={}",
+        "{} {}.{} page {}/{} chars={} elapsed_ms={}",
+        tool,
         spec.key,
         name,
         page_number,
@@ -217,7 +264,7 @@ fn respond(
         content: current.content,
         note: (pages.len() > 1).then(|| {
             format!(
-                "Long answer: this is page {} of {}. Call again with the same arguments and page set to read more, only if the question needs it.",
+                "Long answer: this is page {} of {}. Call call_mcp_tool again with the same arguments and page set to read more, only if the question needs it.",
                 page_number,
                 pages.len()
             )
@@ -225,7 +272,7 @@ fn respond(
         truncated: truncated.then_some(true),
     };
     wrapped(
-        "call_mcp_tool",
+        tool,
         &payload,
         &[
             ("server", Some(spec.key.as_str())),
@@ -245,32 +292,76 @@ pub(super) async fn call(t: &McpTool, ctx: &ToolCtx, args: &Map<String, Value>) 
         Ok(c) => c,
         Err(r) => return r,
     };
-    let listed = match t.offered(ctx, &spec, Some(&name)).await {
+    let listed = match t.listed(ctx, &spec, Some(&name), false).await {
         Ok(l) => l,
         Err(r) => return r,
     };
-    let Some(found) = listed.iter().find(|x| tool_name(x) == name) else {
-        let mut names: Vec<&str> = listed.iter().map(tool_name).collect();
-        names.sort_unstable();
-        return ToolOutcome::invalid_argument(
-            "tool",
-            &format!(
-                "{} offers no tool named {}.",
-                spec.key,
-                py_repr(&Value::String(name.clone()))
-            ),
-            Some(&format!(
-                "Pick one of: {}. Call list_mcp_tools for their arguments.",
-                names.join(", ")
-            )),
-        );
+    if listed.asks(&name) {
+        return asks_first(ctx, &spec, &name, &given, page_number);
+    }
+    let Some(found) = listed.offered.iter().find(|x| tool_name(x) == name) else {
+        return no_such_tool(&spec, &name, &listed);
     };
+    if let Some(r) = too_long(&given) {
+        return r;
+    }
     let sent = match bounded(ctx, &spec, &name, found.get("inputSchema"), &given) {
         Ok(sent) => sent,
         Err(r) => return r,
     };
     match fetch(ctx, &spec, &name, &sent, page_number).await {
-        Ok((text, elapsed_ms)) => respond(&spec, &name, &text, page_number, elapsed_ms),
+        Ok((text, elapsed_ms)) => respond(
+            "call_mcp_tool",
+            &spec,
+            &name,
+            &text,
+            page_number,
+            elapsed_ms,
+        ),
         Err(r) => r,
     }
+}
+
+/// A tool that needs the trader: a later page of what an approved request
+/// answered is read from memory, and nothing is sent.
+fn asks_first(
+    ctx: &ToolCtx,
+    spec: &McpServerSpec,
+    name: &str,
+    given: &Map<String, Value>,
+    page_number: usize,
+) -> ToolOutcome {
+    let key = answer_key(spec, name, given);
+    let later = (page_number > 1).then(|| ctx.app.agent.mcp().answer(&key));
+    if let Some(text) = later.flatten() {
+        return respond("call_mcp_tool", spec, name, &text, page_number, 0);
+    }
+    ToolOutcome::invalid_argument(
+        "tool",
+        &format!(
+            "{} on {} runs only with the operator's approval.",
+            name, spec.key
+        ),
+        Some(&format!(
+            "Call {} with the same server, tool and arguments; the operator will see them and decide.",
+            ACTION
+        )),
+    )
+}
+
+pub(super) fn no_such_tool(spec: &McpServerSpec, name: &str, listed: &Listed) -> ToolOutcome {
+    let mut names: Vec<&str> = listed.told().map(tool_name).collect();
+    names.sort_unstable();
+    ToolOutcome::invalid_argument(
+        "tool",
+        &format!(
+            "{} offers no tool named {}.",
+            spec.key,
+            py_repr(&Value::String(name.to_string()))
+        ),
+        Some(&format!(
+            "Pick one of: {}. Call list_mcp_tools for their arguments.",
+            names.join(", ")
+        )),
+    )
 }

@@ -1925,6 +1925,80 @@ Feature: The Agent and the chart Assistant
     Then the first tool asks first until the trader allows it again
     And the blocked tool stays blocked, also when the new service lists it only later
 
+  # Source: src-tauri/src/agent/tools/mcp/action.rs, src/components/agent/ConnectorRequestCard.tsx
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "every_level_asks_and_what_is_approved_is_sent"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "the_card_shows_exactly_what_is_sent"
+  # Test: src/components/agent/ConnectorRequestCard.test.tsx "names the connector, the tool and why, and shows the exact text that is sent"
+  @FR-AI-87
+  Scenario: Approving a request to a connector
+    Given a connector whose tool "save_note" asks first
+    When the Agent wants to save a note with it
+    Then the answer waits, also at Full access, and a card shows the connector, the tool and the whole text that is sent
+    And nothing is sent until the trader approves it
+    And once approved exactly that text is sent
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "nothing_is_sent_once_what_was_approved_has_changed"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "an_approval_is_for_its_own_arguments"
+  @FR-AI-87
+  Scenario Outline: What was approved is no longer there
+    Given a card that waits for the trader's approval
+    When <change> and the trader approves the card
+    Then nothing is sent
+    And the Agent says that it is not what the trader was asked about any more
+
+    Examples:
+      | change                                             |
+      | the service describes the tool otherwise           |
+      | the service marks the tool as deleting             |
+      | the connector has another address or key           |
+      | the tool is blocked or the connector switched off  |
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "what_cannot_be_sent_draws_no_card_and_says_what_to_mend"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "a_request_that_cannot_be_made_does_not_stop_the_answer"
+  @FR-AI-87
+  Scenario Outline: A request nobody is asked about
+    When the Agent wants to send <request>
+    Then no card is shown and nothing is sent
+    And the Agent is told what to mend and goes on
+
+    Examples:
+      | request                                       |
+      | arguments that are no object of names         |
+      | more than 200,000 characters                  |
+      | a text with a character that cannot be seen   |
+      | something to a tool the trader blocked        |
+      | something to a tool named for an order        |
+
+  # Source: src-tauri/src/agent/run/mod.rs
+  # Test: src-tauri/src/agent/voice/tests/runs.rs "a_request_to_a_connector_is_never_approved_by_voice"
+  @FR-AI-87
+  Scenario: A spoken yes approves no request
+    Given a spoken answer that waits with a request to a connector
+    When the trader says "Yes, go ahead."
+    Then nothing is sent, and the card still waits on the screen
+
+  # Source: src-tauri/src/agent/mcp/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "an_answer_that_says_nothing_is_unclear_and_never_sent_again"
+  # Test: src/lib/agent/failedActions.test.ts "sends the trader to the connected service for a request, not to the order book"
+  @FR-AI-88
+  Scenario: A service that gives no clear answer to an approved request
+    Given the trader approved a request to a connector
+    When its service answers nothing that says whether it was done
+    Then the request is not sent again
+    And the chat says that it may or may not have gone through and to look in the connected service
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs, src-tauri/src/agent/mcp/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "an_answer_stopped_before_it_is_sent_sends_nothing"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "what_came_of_it_is_written_down_after_the_answer_was_stopped"
+  @FR-AI-88
+  Scenario: Stopping an answer after the approval
+    Given the trader approved a request to a connector
+    When the trader stops the answer before the request has left
+    Then nothing is sent
+    But a request that is on its way ends, and the audit trail has what came of it
+
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "openalgos_own_mcp_server_is_refused"

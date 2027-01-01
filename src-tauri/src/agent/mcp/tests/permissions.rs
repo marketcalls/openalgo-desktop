@@ -5,7 +5,7 @@
 
 use super::desk::{acme_tools, desk, names, Desk, HEADER};
 use crate::agent::contract::tool::{AgentTool, Capabilities, Surface};
-use crate::agent::mcp::client::tool_name;
+use crate::agent::mcp::listing::tool_name;
 use crate::agent::mcp::store;
 use crate::agent::tools::testing::ctx;
 use serde_json::{json, Map, Value};

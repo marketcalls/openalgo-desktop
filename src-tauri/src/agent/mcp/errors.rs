@@ -34,6 +34,9 @@ pub enum Kind {
     /// The connector was edited, switched off or deleted while the message
     /// was running, so nothing was sent (`changed`).
     Changed,
+    /// The answer was stopped before an approved request left, so nothing was
+    /// sent (`stopped`).
+    Stopped,
     /// An answer this client cannot use (`protocol_error`); the HTTP status
     /// when the server refused the request outright, else 0.
     Protocol(u16),
@@ -67,7 +70,15 @@ impl McpError {
             Kind::Tool(_) => "tool_error",
             Kind::Refused { .. } | Kind::Protocol(_) => "protocol_error",
             Kind::Changed => "changed",
+            Kind::Stopped => "stopped",
         }
+    }
+
+    /// The server took a request and what it answered does not say whether it
+    /// was done: an answer that cannot be read, an error of its own, or a
+    /// redirect that is also how a server answers what it has done.
+    pub fn leaves_open(&self) -> bool {
+        !self.may_have_run && matches!(self.kind, Kind::Protocol(0 | 301..=303))
     }
 
     /// A redirect, or a 4xx other than 404 (a firewall's 403, say): every
@@ -144,6 +155,32 @@ pub fn lost(spec: &McpServerSpec, detail: &str) -> McpError {
         ),
         detail: detail.into(),
         may_have_run: true,
+    }
+}
+
+/// A request the trader approved whose answer leaves open whether it was
+/// done.
+pub fn no_clear_answer(spec: &McpServerSpec, e: McpError) -> McpError {
+    McpError {
+        message: format!(
+            "{} took the request and gave no clear answer, so it may have done it. OpenAlgo did not send it again.",
+            spec.title
+        ),
+        may_have_run: true,
+        ..e
+    }
+}
+
+/// The trader stopped the answer before the request they approved left.
+pub fn stopped(spec: &McpServerSpec) -> McpError {
+    McpError {
+        kind: Kind::Stopped,
+        message: format!(
+            "The answer was stopped first, so nothing was sent to {}.",
+            spec.title
+        ),
+        detail: "stopped before it was sent".into(),
+        may_have_run: false,
     }
 }
 

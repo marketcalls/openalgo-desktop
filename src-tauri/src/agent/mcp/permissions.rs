@@ -30,7 +30,7 @@
 //! A module's tools were read by OpenAlgo's review, so neither rule is for
 //! them: the trader can still set one to ask first or block it.
 
-use super::client::{tool_name, Tool};
+use super::listing::{tool_name, Tool};
 use super::registry::{hint, Connector, McpServerSpec};
 use super::tool_names;
 use crate::agent::conversations::store::iso;

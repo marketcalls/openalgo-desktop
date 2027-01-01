@@ -2,7 +2,7 @@
 //! (the web's `services/agent/mcp/prompt.py`): generated from the ones that
 //! are on, and added only to a run offered the external data tools, so a
 //! surface is never taught a tool it does not have. The web's lines about
-//! approvals, `sql` and `show_media` are for tools the desktop does not have.
+//! `sql` and `show_media` are for tools the desktop does not have.
 
 use super::registry::McpServerSpec;
 use crate::agent::contract::policy::SectionSource;
@@ -34,6 +34,9 @@ const RULES: &str = "- The broker tools come first for live quotes, intraday can
 - If a server fails, say the source is unavailable right now and answer from
   the broker tools where you can. Do not retry it more than once.";
 
+/// How a tool that needs the trader is run (the web's `_APPROVAL_RULE`).
+const APPROVAL_RULE: &str = "- A tool list_mcp_tools marks approval_required runs only through request_mcp_action, with the same server, tool and arguments: the operator sees the exact arguments and approves or declines. call_mcp_tool refuses it. Say what the call will do before asking.";
+
 fn server_line(spec: &McpServerSpec) -> String {
     let mut line = format!("- {} ({})", spec.key, spec.title);
     let (use_for, description) = (sentence(&spec.use_for), sentence(&spec.description));
@@ -64,10 +67,18 @@ pub fn mcp_prompt_section(servers: &[Arc<McpServerSpec>]) -> Option<PromptSectio
     if servers.is_empty() {
         return None;
     }
-    let mut lines =
-        vec!["Read-only data services, reached with list_mcp_tools and call_mcp_tool.".to_string()];
+    let asks = servers.iter().any(|s| s.may_ask());
+    let intro = if asks {
+        "External data services, reached with list_mcp_tools, call_mcp_tool and request_mcp_action."
+    } else {
+        "Read-only data services, reached with list_mcp_tools and call_mcp_tool."
+    };
+    let mut lines = vec![intro.to_string()];
     lines.extend(servers.iter().map(|s| server_line(s)));
     lines.push(RULES.to_string());
+    if asks {
+        lines.push(APPROVAL_RULE.to_string());
+    }
     let providers: BTreeSet<&str> = servers
         .iter()
         .map(|s| s.provider.as_str())

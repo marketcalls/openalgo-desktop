@@ -69,3 +69,55 @@ For the web's maintainer, four of these are gaps there:
   given and nobody is shown (`tools/mcp.py`, `_compact_schema`).
 - An edited address forgets a Block (`store.py`, `update_custom`), and the default
   of Allow then runs the tool.
+
+## Approving a request to a connector (#2567, #2576)
+
+Carried from `services/agent/tools/mcp.py` (`request_mcp_action`) to
+`src-tauri/src/agent/tools/mcp/action.rs`, from `mcp/client.py` to
+`agent/mcp/client.rs` (`act`), and from `McpActionRequest.tsx` to
+`ConnectorRequestCard.tsx`. A tool that asks first is listed with
+`approval_required`, is refused by `call_mcp_tool`, and runs only through
+`request_mcp_action`, which pauses the answer as an order does. What the Agent
+reads of the three tools is the web's.
+
+Different from the web, each on the safe side:
+
+- **The approval is for that one request.** The card carries a mark of the
+  connector, its address and its revision, of the tool as its service describes
+  it, and of the arguments. Once approved, the tools are read from the service
+  again; where the mark is another, nothing is sent. The web sends the request to
+  whatever the tool has become, as long as the connector's own settings are the
+  same.
+- **The card shows the text that is sent, drawn by the server.** The web's page
+  lays out the arguments itself, in JavaScript, where a number of more than 15
+  digits is rounded: the trader approves one number and another is sent. Nothing
+  on the card is redacted or shortened, as on the web.
+- **What cannot be sent is no question.** Arguments that are not an object, that
+  are longer than 200,000 characters, or a tool that is blocked or gone: the web
+  pauses with Approve switched off. Here the Agent is told at once what to mend
+  and goes on. The same holds for a character that cannot be seen (`U+202E` and
+  its like), which the web shows as if it were not there.
+- **Sent once, whatever comes of it.** The web sends an approved request again
+  when the service has forgotten the session (`client.py`, `_in_session`), and one
+  to a tool its review found only to read on any lost answer (`_sent_once`). Here
+  neither is. An answer that cannot be read, a
+  redirect, an error of the service's own and a forgotten session are told as the
+  web tells a lost answer: it may have been done.
+- **Unclear is not failed.** Such a step says "may or may not have gone through"
+  and sends the trader to the connected service. The web says that it did not go
+  through, which invites a second one.
+- **Stopping the answer** before the request leaves sends nothing, also while the
+  tools are read again. A request on its way ends in a task of the app's own, so
+  the audit trail has its result all the same.
+- **A spoken yes approves no request**, because nobody reads the arguments out. An
+  answer on the voice page shows the card, which is answered on the screen.
+
+The same as on the web, and worth knowing: a request is no order, so the kill
+switch, the order limits and analyzer mode do not hold it back. A tool named for
+an order or for moving money is never offered, asked about or sent. The Agent's
+own calls take only what the trader typed or what it read from a tool
+(`agent/mcp/taint.rs`); a request does not, because the trader reads all of it.
+
+For the web's maintainer: the sixteen-digit number on the card
+(`McpActionRequest.tsx`), a tool that changed between the card and Approve, and
+"did not go through" for an answer that was lost are gaps there.

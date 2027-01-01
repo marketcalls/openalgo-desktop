@@ -169,7 +169,16 @@ _SHIMS = frozenset({"utils.logging", "utils.real_threading"})
 
 #: Third-party packages the web imports that the tool specs do not need.
 _MISSING_THIRD_PARTY = frozenset(
-    {"werkzeug", "flask", "flask_socketio", "sqlalchemy", "litellm", "cachetools", "eventlet"}
+    {
+        "werkzeug",
+        "flask",
+        "flask_socketio",
+        "sqlalchemy",
+        "litellm",
+        "cachetools",
+        "eventlet",
+        "duckdb",
+    }
 )
 
 
@@ -201,8 +210,20 @@ def _surface_names(spec, registry) -> list[str]:
     return [s for s in (registry.SURFACE_CHAT, registry.SURFACE_CHART, registry.SURFACE_VOICE) if s in spec.surfaces]
 
 
+def _with_a_connector_that_asks(toolkit: type) -> None:
+    """Let the connector toolkit build the tool it offers only for a connector
+    some of whose tools ask first. The stand-in connector is not named in the
+    descriptions: the capture keeps each tool's own words."""
+    module = importlib.import_module(toolkit.__module__)
+    asking = types.SimpleNamespace(spec=None, asks_approval=True)
+    module.connectors_for_surface = lambda *_args, **_kwargs: (asking,)
+    toolkit._describe_servers = lambda _self: None
+
+
 def _toolkit_tools(registry, spec) -> list[dict]:
     cls = spec.resolve()
+    if spec.key == "mcp":
+        _with_a_connector_that_asks(cls)
     context = registry.ToolContext(
         api_key="capture-only",
         conversation_id=1,

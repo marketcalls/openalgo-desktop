@@ -249,7 +249,9 @@ mod tests {
             carried,
             [
                 ("list_chart_indicators", "501198289"),
-                ("save_openscript", "08a402652")
+                ("save_openscript", "08a402652"),
+                ("list_mcp_tools", "1bd41268d"),
+                ("call_mcp_tool", "1bd41268d")
             ]
         );
     }

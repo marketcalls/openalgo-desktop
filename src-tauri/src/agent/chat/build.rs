@@ -909,8 +909,10 @@ pub async fn record_decisions(
                 // What a bot keeps is told in its own history, which goes
                 // with the bot; the trail is kept (`bots::lasting`).
                 args: call
-                    .filter(|c| c.mark.is_none())
-                    .map(|c| c.requirement.args.clone())
+                    .and_then(|c| match c.mark {
+                        None => Some(c.requirement.args.clone()),
+                        Some(_) => c.on_record.clone(),
+                    })
                     .unwrap_or_default(),
                 approved: *approved,
             }

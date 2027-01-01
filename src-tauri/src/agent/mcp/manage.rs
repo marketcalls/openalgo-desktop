@@ -8,8 +8,9 @@
 //! its tools is third-party text, sent as text and never as markup.
 
 use super::adding::off_runtime;
-use super::client::{tool_name, Evidence, ServerCheck};
+use super::client::{Evidence, ServerCheck};
 use super::errors;
+use super::listing::tool_name;
 use super::modules::{self, Module};
 use super::permissions::{self, saved_fingerprint};
 use super::registry::{Connector, McpServerSpec, Source};

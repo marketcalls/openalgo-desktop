@@ -57,7 +57,7 @@ impl Setup {
 }
 
 /// The JSON inside a `<tool_result>` block.
-fn payload(out: &ToolOutcome) -> Value {
+pub(super) fn payload(out: &ToolOutcome) -> Value {
     let lines: Vec<&str> = out.text().trim().lines().collect();
     serde_json::from_str(&lines[1..lines.len() - 1].join("\n")).unwrap()
 }

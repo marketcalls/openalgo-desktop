@@ -12,7 +12,7 @@
 //! ([`with_accepted`]), within the same bound.
 
 use super::catalogue::{self, Told};
-use super::client::{tool_name, Listed, Tool};
+use super::listing::{tool_name, Listed, Tool};
 use super::permissions::{self, fingerprint, saved_fingerprint, Permissions, Review};
 use super::permissions::{SAVED_ARGUMENTS, SAVED_FINGERPRINT, UNSHOWN};
 use super::registry::{hint, Connector, Source};

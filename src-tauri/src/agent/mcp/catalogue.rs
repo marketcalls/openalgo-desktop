@@ -12,7 +12,7 @@
 //! reads in, is written out (`reordering::visible`) for both. Otherwise a
 //! server could tell the Agent something the trader cannot see.
 
-use super::client::Tool;
+use super::listing::Tool;
 use crate::agent::reordering::visible;
 use serde::Serialize;
 use serde_json::Value;

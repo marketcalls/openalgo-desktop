@@ -24,6 +24,10 @@
 //!   answers "paused" for `breaker_cooldown`, then lets one call through to
 //!   test it. A tool call the server took and did not answer is not counted:
 //!   a slow tool is not a server that is down.
+//! - **A request the trader approved is sent one time** ([`McpClient::act`]),
+//!   also where a read would be sent again: a session the server forgot, a
+//!   tool a review found only to read. An answer that does not say whether it
+//!   was done is told as one that may have been.
 //! - A redirect is never followed, and counts as a refusal.
 //! - The tool list is cached for `tools_cache_ttl` and a failed fetch
 //!   remembered for `negative_cache_ttl`.
@@ -39,17 +43,18 @@
 
 use super::errors::{self, Kind, McpError};
 use super::headers::Credentials;
+use super::listing::{tool_name, Listed};
 use super::permissions::Permission;
-use super::registry::{McpServerSpec, ToolUse, MAX_TOOLS};
+use super::registry::McpServerSpec;
 use super::server_info;
 use super::transport::{Clock, Failure, Header, Timeouts, Transport, MAX_RESPONSE_CHARS};
 use super::wire::{content_text, parse_sse, pick_response, Reply};
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// The protocol revision announced in `initialize`.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -66,37 +71,6 @@ pub fn user_agent() -> String {
         "OpenAlgo-Agent/{} OpenAlgo-Desktop",
         env!("CARGO_PKG_VERSION")
     )
-}
-
-/// One tool as its server described it (`name`, `description`,
-/// `inputSchema`, `annotations`).
-pub type Tool = Map<String, Value>;
-
-/// The tools the Agent may call.
-pub type ToolList = Arc<Vec<Tool>>;
-
-/// A server's tools, by what each may be used for
-/// (`McpServerSpec::use_of`); a dropped one is in none of them.
-#[derive(Debug, Default, PartialEq)]
-pub struct Listed {
-    pub offered: ToolList,
-    /// Tools that run only after the trader approved the exact request.
-    pub asking: ToolList,
-    /// Tools the trader blocked.
-    pub blocked: Vec<Tool>,
-    /// Tools named for an order or for moving money, never offered.
-    pub withheld: Vec<Tool>,
-}
-
-impl Listed {
-    fn offers(&self, name: &str) -> bool {
-        self.offered.iter().any(|tool| tool_name(tool) == name)
-    }
-}
-
-/// A listed tool's name.
-pub fn tool_name(tool: &Tool) -> &str {
-    tool.get("name").and_then(Value::as_str).unwrap_or_default()
 }
 
 /// One successful `tools/call`.
@@ -156,6 +130,9 @@ struct State {
 struct Call<'a> {
     credentials: &'a Credentials,
     deadline: Duration,
+    /// Set for a request the trader approved: the stop of the answer it
+    /// belongs to. It is sent one time, and not once that is stopped.
+    approved: Option<&'a CancellationToken>,
 }
 
 /// A failure inside a session: the session expired, or anything else.
@@ -225,14 +202,9 @@ impl McpClient {
         }
     }
 
-    /// The tools the Agent may call, from [`list`](Self::list).
-    pub async fn list_tools(&self, credentials: &Credentials) -> Result<ToolList, McpError> {
-        Ok(self.list(credentials, false).await?.offered.clone())
-    }
-
     /// The server's tools, cached; a failed fetch is remembered briefly and
     /// answered from memory. `refresh` bypasses both.
-    pub(super) async fn list(
+    pub async fn list(
         &self,
         credentials: &Credentials,
         refresh: bool,
@@ -255,9 +227,9 @@ impl McpClient {
             state.tools_generation
         };
         let listed = self
-            .operation("tools/list", json!({}), credentials, refresh)
+            .operation("tools/list", json!({}), credentials, refresh, None)
             .await
-            .and_then(|result| self.sorted(result));
+            .and_then(|result| Listed::read(&self.spec, result));
         let mut state = self.state.lock();
         match listed {
             Ok(tools) => {
@@ -275,43 +247,6 @@ impl McpClient {
                 Err(e)
             }
         }
-    }
-
-    /// The tools a `tools/list` result names, by their use: at most
-    /// [`MAX_TOOLS`], and as many withheld.
-    fn sorted(&self, result: Value) -> Result<Listed, McpError> {
-        let Some(Value::Array(items)) = result.get("tools").cloned() else {
-            return Err(errors::protocol(
-                &self.spec,
-                "listed its tools in a shape this platform cannot read",
-                "",
-                0,
-            ));
-        };
-        let (mut offered, mut asking) = (Vec::new(), Vec::new());
-        let (mut blocked, mut withheld) = (Vec::new(), Vec::new());
-        let mut names = HashSet::new();
-        for item in items {
-            let Value::Object(tool) = item else { continue };
-            // A name listed twice is its first tool: a call names no other.
-            if !names.insert(tool_name(&tool).to_string()) {
-                continue;
-            }
-            let full = offered.len() + asking.len() + blocked.len() >= MAX_TOOLS;
-            match self.spec.use_of(&tool) {
-                ToolUse::Offered if !full => offered.push(tool),
-                ToolUse::Asks if !full => asking.push(tool),
-                ToolUse::Blocked if !full => blocked.push(tool),
-                ToolUse::Withheld if withheld.len() < MAX_TOOLS => withheld.push(tool),
-                _ => {}
-            }
-        }
-        Ok(Listed {
-            offered: Arc::new(offered),
-            asking: Arc::new(asking),
-            blocked,
-            withheld,
-        })
     }
 
     /// Whether the Agent may call a tool on its own. The name and the
@@ -333,11 +268,47 @@ impl McpClient {
         arguments: &Map<String, Value>,
     ) -> Result<ToolResult, McpError> {
         if !self.may_call(credentials, name).await? {
-            return Err(errors::tool_error(
-                format!("The tool {} is not offered from {}.", name, self.spec.title),
-                String::new(),
-            ));
+            return Err(self.not_offered(name));
         }
+        self.called(credentials, name, arguments, None).await
+    }
+
+    /// Send one request the trader approved, its arguments passed as given.
+    /// What they approved is the caller's to compare; a tool that is not
+    /// listed, blocked or named for an order is not called for anybody.
+    ///
+    /// The request is sent one time whatever comes of it, and not at all once
+    /// `stop` is cancelled. An answer that leaves open whether it was done is
+    /// an error that [may have run](McpError::may_have_run).
+    pub async fn act(
+        &self,
+        credentials: &Credentials,
+        name: &str,
+        arguments: &Map<String, Value>,
+        stop: &CancellationToken,
+    ) -> Result<ToolResult, McpError> {
+        let listed = self.list(credentials, false).await?;
+        if !listed.told().any(|tool| tool_name(tool) == name) {
+            return Err(self.not_offered(name));
+        }
+        self.called(credentials, name, arguments, Some(stop)).await
+    }
+
+    fn not_offered(&self, name: &str) -> McpError {
+        errors::tool_error(
+            format!("The tool {} is not offered from {}.", name, self.spec.title),
+            String::new(),
+        )
+    }
+
+    /// One `tools/call`, its answer read.
+    async fn called(
+        &self,
+        credentials: &Credentials,
+        name: &str,
+        arguments: &Map<String, Value>,
+        approved: Option<&CancellationToken>,
+    ) -> Result<ToolResult, McpError> {
         let started = self.clock.now();
         let result = self
             .operation(
@@ -345,15 +316,11 @@ impl McpClient {
                 json!({"name": name, "arguments": arguments}),
                 credentials,
                 false,
+                approved,
             )
             .await?;
         let Value::Object(result) = result else {
-            return Err(errors::protocol(
-                &self.spec,
-                "answered a tool call in a shape this platform cannot read",
-                "",
-                0,
-            ));
+            return Err(self.unreadable_call());
         };
         let text = content_text(result.get("content"));
         let elapsed_ms = self.clock.now().saturating_sub(started).as_millis() as u64;
@@ -368,6 +335,15 @@ impl McpClient {
             structured: result.get("structuredContent").cloned(),
             elapsed_ms,
         })
+    }
+
+    fn unreadable_call(&self) -> McpError {
+        errors::protocol(
+            &self.spec,
+            "answered a tool call in a shape this platform cannot read",
+            "",
+            0,
+        )
     }
 
     /// The connection test: a fresh session and the tool list, ignoring the
@@ -470,13 +446,16 @@ impl McpClient {
     }
 
     /// Whether this request may reach the server only once: a tool call,
-    /// unless a review found that the tool only reads.
-    fn sent_once(&self, method: &str, params: &Value) -> bool {
-        method == TOOLS_CALL
-            && !params
+    /// unless a review found that the tool only reads and nobody approved
+    /// this one call of it.
+    fn sent_once(&self, method: &str, params: &Value, call: Call<'_>) -> bool {
+        let reviewed = || {
+            params
                 .get("name")
                 .and_then(Value::as_str)
                 .is_some_and(|name| self.spec.reviewed_read_tools.iter().any(|t| t == name))
+        };
+        method == TOOLS_CALL && (call.approved.is_some() || !reviewed())
     }
 
     /// One request inside a session, under the breaker and the deadline.
@@ -486,6 +465,7 @@ impl McpClient {
         params: Value,
         credentials: &Credentials,
         force: bool,
+        approved: Option<&CancellationToken>,
     ) -> Result<Value, McpError> {
         let is_trial = self.admit(force)?;
         let mut trial = Trial {
@@ -501,6 +481,7 @@ impl McpClient {
         let call = Call {
             credentials,
             deadline: started + budget,
+            approved,
         };
         let result = self.in_session(method, &params, call).await;
         let elapsed = self.clock.now().saturating_sub(started).as_millis();
@@ -525,6 +506,13 @@ impl McpClient {
                     e.detail
                 );
             }
+            Err(e) if e.kind == Kind::Stopped => {
+                tracing::info!(
+                    "MCP {} {} was stopped before it was sent",
+                    self.spec.key,
+                    method
+                );
+            }
             Err(e) => {
                 let outcome = match (&e.kind, e.is_outage()) {
                     (Kind::TimedOut, _) => Outcome::Silent,
@@ -547,7 +535,8 @@ impl McpClient {
     }
 
     /// Send a request, initialising first, and once more if the session
-    /// expired.
+    /// expired. One the trader approved is not sent a second time: what a
+    /// server answers of a session it forgot is no proof that it did nothing.
     async fn in_session(
         &self,
         method: &str,
@@ -565,6 +554,12 @@ impl McpClient {
                         state.session = Session::default();
                     }
                     drop(state);
+                    if call.approved.is_some() {
+                        let detail = "session expired under an approved request";
+                        let refused =
+                            errors::protocol(&self.spec, "refused the request", detail, 404);
+                        return Err(errors::no_clear_answer(&self.spec, refused));
+                    }
                     if attempt == 0 {
                         tracing::info!("MCP {} session expired; initialising again", self.spec.key);
                     }
@@ -631,8 +626,33 @@ impl McpClient {
         Ok(session)
     }
 
-    /// One request inside an established session.
+    /// One request inside an established session. What came back for one the
+    /// trader approved must say whether it was done.
     async fn rpc(
+        &self,
+        method: &str,
+        params: &Value,
+        session: Option<&str>,
+        call: Call<'_>,
+    ) -> Result<Value, InSession> {
+        let answered = self.exchange(method, params, session, call).await;
+        if call.approved.is_none() {
+            return answered;
+        }
+        match answered {
+            Ok(result) if !result.is_object() => {
+                let unreadable = self.unreadable_call();
+                Err(errors::no_clear_answer(&self.spec, unreadable).into())
+            }
+            Err(InSession::Failed(e)) if e.leaves_open() => {
+                Err(errors::no_clear_answer(&self.spec, e).into())
+            }
+            other => other,
+        }
+    }
+
+    /// One request and its response.
+    async fn exchange(
         &self,
         method: &str,
         params: &Value,
@@ -641,7 +661,7 @@ impl McpClient {
     ) -> Result<Value, InSession> {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let once = self.sent_once(method, params);
+        let once = self.sent_once(method, params, call);
         let reply = self.send(&message, session, call, once).await?;
         let mentions_session = || {
             let head: String = reply.text.chars().take(500).collect();
@@ -688,6 +708,9 @@ impl McpClient {
                 },
                 total: remaining,
             };
+            if call.approved.is_some_and(CancellationToken::is_cancelled) {
+                return Err(errors::stopped(&self.spec));
+            }
             match self.attempt(body.clone(), &headers, timeouts, once).await {
                 Ok(reply) => return Ok(reply),
                 Err(Attempt::Final(e)) => return Err(e),

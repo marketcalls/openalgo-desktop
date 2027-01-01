@@ -38,6 +38,7 @@ pub mod catalogue;
 pub mod client;
 pub mod errors;
 pub mod headers;
+pub mod listing;
 pub mod manage;
 pub mod modules;
 pub mod permissions;
