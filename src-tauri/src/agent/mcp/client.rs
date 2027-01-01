@@ -46,6 +46,7 @@ use super::transport::{Clock, Failure, Header, Timeouts, Transport, MAX_RESPONSE
 use super::wire::{content_text, parse_sse, pick_response, Reply};
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -289,8 +290,13 @@ impl McpClient {
         };
         let (mut offered, mut asking) = (Vec::new(), Vec::new());
         let (mut blocked, mut withheld) = (Vec::new(), Vec::new());
+        let mut names = HashSet::new();
         for item in items {
             let Value::Object(tool) = item else { continue };
+            // A name listed twice is its first tool: a call names no other.
+            if !names.insert(tool_name(&tool).to_string()) {
+                continue;
+            }
             let full = offered.len() + asking.len() + blocked.len() >= MAX_TOOLS;
             match self.spec.use_of(&tool) {
                 ToolUse::Offered if !full => offered.push(tool),

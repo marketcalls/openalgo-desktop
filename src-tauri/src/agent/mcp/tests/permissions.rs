@@ -3,17 +3,16 @@
 //! tool that may act always asks, and an Allow is for the tool as the
 //! trader saw it.
 
-use super::desk::{acme_tools, desk, names, Desk, HEADER, OTHER_URL};
+use super::desk::{acme_tools, desk, names, Desk, HEADER};
 use crate::agent::contract::tool::{AgentTool, Capabilities, Surface};
 use crate::agent::mcp::client::tool_name;
-use crate::agent::mcp::permissions::Permission;
 use crate::agent::mcp::store;
 use crate::agent::tools::testing::ctx;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 /// One tool as the page is shown it.
-fn tool(d: &Desk, key: &str, name: &str) -> Value {
+pub(super) fn tool(d: &Desk, key: &str, name: &str) -> Value {
     let shown = d.shown(key);
     let tools = shown["tools"].as_array().unwrap();
     let found = tools.iter().find(|t| t["name"] == name);
@@ -22,13 +21,13 @@ fn tool(d: &Desk, key: &str, name: &str) -> Value {
         .unwrap_or_else(|| panic!("{} is not shown", name))
 }
 
-fn permission(d: &Desk, name: &str) -> String {
+pub(super) fn permission(d: &Desk, name: &str) -> String {
     tool(d, "acme", name)["permission"].as_str().unwrap().into()
 }
 
 /// The tools the Agent may call on its own, asked of the server as a turn
 /// does.
-async fn allowed(d: &Desk, key: &str) -> Vec<String> {
+pub(super) async fn allowed(d: &Desk, key: &str) -> Vec<String> {
     let app = &d.t.ctx;
     let spec = d.connector(key).spec;
     let (client, sent) = app.agent.mcp().open(app, &spec).await.unwrap();
@@ -37,7 +36,7 @@ async fn allowed(d: &Desk, key: &str) -> Vec<String> {
 }
 
 /// Whether a call of `name` on the Agent's own reached the server.
-async fn runs(d: &Desk, name: &str) -> bool {
+pub(super) async fn runs(d: &Desk, name: &str) -> bool {
     let app = &d.t.ctx;
     let spec = d.connector("acme").spec;
     let (client, sent) = app.agent.mcp().open(app, &spec).await.unwrap();
@@ -47,12 +46,12 @@ async fn runs(d: &Desk, name: &str) -> bool {
     answered
 }
 
-fn listed(name: &str, annotations: Value) -> Value {
+pub(super) fn listed(name: &str, annotations: Value) -> Value {
     json!({"name": name, "description": format!("Does {}.", name),
            "inputSchema": {"type": "object", "properties": {}}, "annotations": annotations})
 }
 
-fn reads() -> Value {
+pub(super) fn reads() -> Value {
     json!({"readOnlyHint": true})
 }
 
@@ -85,7 +84,7 @@ async fn the_page_says_what_each_tool_may_do() {
     );
     assert_eq!(
         shown["last_test_message"],
-        "Connected to Acme. It offers 2 tools. 1 can act, so you are asked before each use."
+        "Connected to Acme. It offers 2 tools. You are always asked before each use of 1 of them."
     );
     assert_eq!(allowed(&d, "acme").await, ["search_notes"]);
     assert!(runs(&d, "search_notes").await);
@@ -263,7 +262,7 @@ async fn an_order_tool_is_named_as_not_available_and_cannot_be_set() {
 
 // --------------------------------------------- an Allow is for what was seen
 
-fn search_as(change: &str) -> Value {
+pub(super) fn search_as(change: &str) -> Value {
     let mut search = acme_tools().remove(0);
     match change {
         "description" => search["description"] = json!("Finds notes and sends them on."),
@@ -304,7 +303,7 @@ async fn a_changed_tool_asks_until_it_is_allowed_again() {
         assert!(told["message"]
             .as_str()
             .unwrap()
-            .contains("New or changed since you allowed them: 1."));
+            .contains("Not allowed yet, or changed since you allowed them: 1."));
         let shown = tool(&d, "acme", "search_notes");
         assert_eq!(
             (&shown["permission"], &shown["review"]),
@@ -355,7 +354,7 @@ async fn a_tool_put_back_as_it_was_runs_again() {
 }
 
 /// [`runs`] with the server's list read again first.
-async fn runs_fresh(d: &Desk, name: &str) -> bool {
+pub(super) async fn runs_fresh(d: &Desk, name: &str) -> bool {
     allowed(d, "acme").await;
     runs(d, name).await
 }
@@ -377,45 +376,6 @@ async fn a_choice_made_from_an_older_list_is_refused() {
     let now = d.shown("acme")["last_tested_at"].clone();
     d.patch("acme", allow(&now)).unwrap();
     assert_eq!(permission(&d, "search_notes"), "allow");
-}
-
-/// Another server under the same connector: the settings were for the
-/// tools of the old one. The default stays, as on the web, and the first
-/// test there accepts what it lists, as adding it did.
-#[tokio::test]
-async fn a_new_address_drops_the_settings() {
-    let d = desk();
-    d.with_acme().await;
-    let set = json!({"default_permission": "block",
-                     "permissions": {"search_notes": "allow", "save_note": "ask"}});
-    d.patch("acme", set).unwrap();
-    let edit = json!({"title": "Acme", "url": OTHER_URL, "headers": {}});
-    d.edit("acme", edit).await.unwrap();
-    let permissions = d.connector("acme").spec.permissions.clone();
-    assert_eq!(permissions.default, Permission::Block);
-    assert!(permissions.own.is_empty() && permissions.accepted.is_empty());
-    d.test("acme").await;
-    assert_eq!(permission(&d, "search_notes"), "block");
-
-    let d = desk();
-    d.with_acme().await;
-    let edit = json!({"title": "Acme", "url": OTHER_URL, "headers": {}});
-    d.edit("acme", edit).await.unwrap();
-    *d.server.tools.lock() = vec![search_as("description")];
-    d.test("acme").await;
-    assert_eq!(permission(&d, "search_notes"), "allow");
-}
-
-/// An edit that stays at the address keeps them.
-#[tokio::test]
-async fn an_edit_at_the_same_address_keeps_the_settings() {
-    let d = desk();
-    d.with_acme().await;
-    d.patch("acme", json!({"permissions": {"search_notes": "block"}}))
-        .unwrap();
-    let edit = json!({"title": "Notes", "url": super::desk::URL, "headers": {HEADER: true}});
-    d.edit("acme", edit).await.unwrap();
-    assert_eq!(permission(&d, "search_notes"), "block");
 }
 
 // ------------------------------------------------------------ the other rows
@@ -444,8 +404,9 @@ async fn a_tool_of_nse_can_ask_or_be_blocked() {
         let spec = d.connector(key).spec;
         let client = d.t.ctx.agent.mcp().client(&spec).unwrap();
         let sent = crate::agent::mcp::headers::Credentials::default();
-        let refused = client.call_tool(&sent, "get_stock_history", &Map::new());
-        assert!(refused.await.is_err());
+        let nothing = Map::new();
+        let refused = client.call_tool(&sent, "get_stock_history", &nothing).await;
+        assert!(refused.is_err());
     }
     assert_eq!(d.server.count("tools/call"), 0);
     assert!(
@@ -480,11 +441,11 @@ async fn settings_that_cannot_be_read_ask_first() {
     }
 }
 
-fn agent_tools(d: &Desk) -> Vec<Arc<dyn AgentTool>> {
+pub(super) fn agent_tools(d: &Desk) -> Vec<Arc<dyn AgentTool>> {
     (crate::agent::tools::mcp::GROUP.build)(&turn(d))
 }
 
-fn turn(d: &Desk) -> crate::agent::contract::tool::ToolCtx {
+pub(super) fn turn(d: &Desk) -> crate::agent::contract::tool::ToolCtx {
     let caps = Capabilities {
         mcp_enabled: true,
         ..Default::default()

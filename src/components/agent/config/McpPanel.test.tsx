@@ -427,7 +427,7 @@ describe('the Permissions tab', () => {
     renderAt(page('custom', 'acme', 'permissions'))
 
     expect(await screen.findByText(/^Changed since you allowed it/)).toBeInTheDocument()
-    expect(screen.getByText(/^New since you allowed its tools/)).toBeInTheDocument()
+    expect(screen.getByText(/^You have not allowed this one yet/)).toBeInTheDocument()
     expect(choice('Permission for search_notes', 'Ask first')).toBeChecked()
     await user.click(choice('Permission for search_notes', 'Allow'))
     expect(api.patchMcpConnector).toHaveBeenCalledWith('acme', {

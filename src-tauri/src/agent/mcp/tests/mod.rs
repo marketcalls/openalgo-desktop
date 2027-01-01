@@ -7,17 +7,21 @@
 //! The connectors themselves (the web's `test_agent_mcp_connectors.py` and
 //! `test_agent_mcp_tool_names.py`): the rules on names, addresses, headers,
 //! modules and a server's own words ([`rules`]), saving, testing, switching
-//! and using them ([`connectors`]), and what their tools may do without the
-//! trader ([`permissions`]); [`desk`] is what these share. Nothing here
-//! touches the network.
+//! and using them ([`connectors`]), what their tools may do without the
+//! trader ([`permissions`]), what the trader reads before allowing one
+//! ([`shown`]) and what stays of the settings when a connector is written
+//! again ([`kept`]); [`desk`] is what these share. Nothing here touches the
+//! network.
 
 mod client;
 mod connectors;
 mod desk;
 mod http;
+mod kept;
 mod once;
 mod permissions;
 mod rules;
+mod shown;
 mod toolkit;
 
 use super::client::McpClient;

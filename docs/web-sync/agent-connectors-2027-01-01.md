@@ -28,8 +28,23 @@ Different from the web, each on the safe side:
   which is Allow. Here the name, title, description, arguments and marks of every
   allowed tool are kept as one fingerprint (`tool_accepted`). A tool that is new
   or no longer matches asks first, at once and without a test, until the trader
-  allows it again; the page marks it "New" or "Changed". Adding a connector, or
-  moving it to another address, accepts what its first test there lists.
+  allows it again; the page says which. Only adding a connector accepts what its
+  test lists; no later test does.
+- **The page shows what the Agent is told, and a changed tool as it was.** The web
+  saves 1,000 characters of a description for its page and no argument, while the
+  Agent is given 2,500 and every argument, so a trader can allow words they were
+  never shown. Here both come from one function (`agent/mcp/catalogue.rs`, `told`):
+  the page has the whole text and the arguments, folded, and says where a text is
+  cut for the Agent too. A changed tool is shown with what it said when it was
+  allowed. What is saved is bounded (10,000 characters for a tool, 256 KB for a
+  connector, and as much again for the earlier words); a tool that does not fit is
+  not shown, and so cannot be allowed. A character that cannot be seen is written
+  out (`<U+202E>`) for the page and for the Agent. A name listed twice counts once.
+- **Another address allows nothing by itself.** With a new address, its path alone
+  included, the web drops every setting, keeps the default (Allow), and so runs a
+  tool the trader had blocked. Here Blocked and Ask first stay, by the tool's name
+  and also for one the new server lists only later; every Allow goes, and each tool
+  asks until the trader allows it there.
 - **A choice is for the list it was made from.** The page sends when that list was
   read (`tested_at`), and a change made from an older one is refused. The web's
   own requests, which do not send it, are answered as on the web.
@@ -41,6 +56,11 @@ Different from the web, each on the safe side:
 - There is no older form of the setting to convert (`trusted_tools`): no released
   version of the desktop had one.
 
-For the web's maintainer: the second difference is a gap there. A service whose
-tool was allowed can change what the tool says and does, and the next answer uses
-it without asking.
+For the web's maintainer, three of these are gaps there:
+
+- A service whose tool was allowed can change what the tool says and does, and the
+  next answer uses it without asking.
+- The page shows 1,000 characters of a description and no arguments
+  (`manage.py`, `_tool_row`), less than the Agent is given.
+- An edited address forgets a Block (`store.py`, `update_custom`), and the default
+  of Allow then runs the tool.

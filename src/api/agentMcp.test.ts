@@ -188,6 +188,38 @@ describe('normalizeConnector', () => {
     expect(row?.unavailable_tools).toEqual([{ name: 'place_order', title: 'Place order' }])
   })
 
+  it('reads what the agent is told of a tool, now and when it was allowed', () => {
+    const told = (description: string) => ({
+      title: 'Search',
+      description: 'Finds notes.',
+      input_schema: {
+        properties: { query: { type: 'string', enum: ['a'], description } },
+        required: ['query'],
+      },
+      cut: false,
+    })
+    const row = normalizeConnector({
+      key: 'acme',
+      tools: [
+        {
+          name: 'search',
+          ...told('Now.'),
+          cut: true,
+          review: 'changed',
+          was: { ...told('Then.'), fingerprint: 'abc' },
+        },
+        { name: 'odd', input_schema: { properties: { any: true }, required: 'all' }, was: 'text' },
+      ],
+    })
+    expect(row?.tools).toEqual([
+      tool('search', { ...told('Now.'), cut: true, review: 'changed', was: told('Then.') }),
+      tool('odd', {
+        input_schema: { properties: { any: {} }, required: [] },
+        was: { title: '', description: '', input_schema: null, cut: false },
+      }),
+    ])
+  })
+
   it('reads server details and a sign-in method for a custom row only', () => {
     const info = { name: 'acme', website_url: 'https://acme.example/', has_icon: true }
     const custom = normalizeConnector({ key: 'acme', auth_method: 'header', server_info: info })

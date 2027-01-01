@@ -23,7 +23,6 @@
 //! snapshot is never served from memory.
 
 mod call;
-mod catalogue;
 mod paging;
 
 use super::specs::web_or_log;
@@ -31,6 +30,7 @@ use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
     AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
+use crate::agent::mcp::catalogue;
 use crate::agent::mcp::client::{tool_name, ToolList};
 use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::registry::McpServerSpec;
@@ -365,14 +365,15 @@ impl McpTool {
                 Some(&format!("Pick one of: {}.", names.join(", "))),
             );
         };
+        let told = catalogue::told(found);
         let payload = Described {
             ok: true,
             server: &spec.key,
             title: &spec.title,
             tool: OneTool {
                 name: tool_name(found).to_string(),
-                description: catalogue::description(found.get("description")),
-                input_schema: catalogue::compact_schema(found.get("inputSchema")),
+                description: told.description,
+                input_schema: told.input_schema,
             },
         };
         wrapped(tool, &payload, &labels)

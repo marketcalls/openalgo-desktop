@@ -14,13 +14,14 @@ import {
 } from '@/api/agentMcp'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { McpToolDetails } from './McpToolDetails'
 
 export const TRUST_SENTENCE =
   'Allowing a tool trusts this server with whatever the model writes in its arguments. A tool set to Ask first stops and shows you the exact request before anything is sent; a blocked tool is never offered to the agent.'
 
 /** Desktop: what the server holds a custom connector to beyond the web (`agent/mcp/permissions.rs`). */
 export const STRICTER_SENTENCE =
-  'Only a tool its service marks as only reading can be allowed. One that is new, or that the service has changed since you allowed it, asks first until you allow it again.'
+  'Only a tool its service marks as only reading can be allowed. One that is new, or that the service has changed since you allowed it, asks first until you allow it again. After a change of address every tool asks first; what you blocked stays blocked.'
 
 export const NOT_AVAILABLE_SENTENCE =
   "Reads as a trading or money action. Orders go only through OpenAlgo's own order tools."
@@ -35,7 +36,7 @@ const ICON = { allow: Check, ask: Hand, block: Ban } as const
 
 /** Desktop: why a tool set to Allow asks first all the same. */
 const REVIEW = {
-  new: 'New since you allowed its tools: asks first until you allow it',
+  new: 'You have not allowed this one yet: asks first until you do',
   changed: 'Changed since you allowed it: asks first until you allow it again',
 } as const
 
@@ -146,6 +147,7 @@ function ToolRow({
             </button>
           )}
         </p>
+        <McpToolDetails tool={tool} />
       </div>
       <PermissionChoice
         label={`Permission for ${toolLabel(tool)}`}

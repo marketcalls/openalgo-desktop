@@ -445,6 +445,39 @@ Feature: The Agent and the chart Assistant
       | changes its marks         |
       | adds another tool         |
 
+  # Source: src-tauri/src/agent/mcp/saved_tools.rs, src-tauri/src/agent/mcp/catalogue.rs
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "the_page_shows_the_words_the_agent_is_given"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_changed_tool_is_shown_with_what_it_said_before"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "characters_that_cannot_be_seen_are_written_out"
+  # Test: src/components/agent/config/McpToolDetails.test.tsx "shows a changed tool as it was and as it is, and names what changed"
+  @FR-AI-86
+  Scenario: Reading a tool before allowing it
+    Given a connector's service changed the description of an argument of a tool that was allowed
+    When the trader opens the Permissions tab
+    Then the page shows the tool's whole description and arguments as the Agent is given them
+    And beside them what they said when the trader allowed the tool
+    And a character that cannot be seen is written out
+
+  # Source: src-tauri/src/agent/mcp/saved_tools.rs
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_tool_too_long_to_show_always_asks"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "the_saved_words_of_a_connector_are_bounded"
+  @FR-AI-86
+  Scenario: A tool too long to show
+    Given a tool whose description and arguments are longer than the page can show
+    When the trader sets it to Allow
+    Then the change is refused with the reason, and the tool still asks first
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/kept.rs "another_address_keeps_what_holds_a_tool_back_and_allows_nothing"
+  # Test: src-tauri/src/agent/mcp/tests/kept.rs "every_other_write_keeps_the_settings"
+  # Test: src-tauri/src/agent/mcp/tests/kept.rs "a_block_saved_during_another_change_is_kept"
+  @FR-AI-86
+  Scenario: A connector moves to another address
+    Given a connector with one tool on Allow and one on Blocked
+    When the trader changes its address and its test passes there
+    Then the first tool asks first until the trader allows it again
+    And the blocked tool stays blocked, also when the new service lists it only later
+
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "openalgos_own_mcp_server_is_refused"

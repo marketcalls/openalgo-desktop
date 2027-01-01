@@ -13,6 +13,8 @@ export function tool(name: string, overrides: Partial<McpConnectorTool> = {}): M
     name,
     title: '',
     description: '',
+    input_schema: null,
+    cut: false,
     read_only_hint: null,
     destructive_hint: null,
     access: null,
@@ -21,6 +23,7 @@ export function tool(name: string, overrides: Partial<McpConnectorTool> = {}): M
     own_permission: null,
     locked: null,
     review: null,
+    was: null,
     ...overrides,
   }
 }

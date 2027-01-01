@@ -1,36 +1,89 @@
-//! A server's tools as `list_mcp_tools` shows them (the web's `_summary`,
+//! What the Agent is told of a server's tools (the web's `_summary`,
 //! `_argument_types` and `_compact_schema`): a one-line summary and the
 //! argument names and types for the catalogue, and a compact schema for
 //! one tool in full, so a 21-tool server fits one result.
+//!
+//! [`told`] is the one place that says what is passed on of a tool. The
+//! Agent is answered with it, and a passing test saves it for the
+//! connector's page (`saved_tools`), so the trader allows the words the
+//! Agent is given and no others.
+//!
+//! Desktop: a character that cannot be seen, or that changes the order text
+//! reads in, is written out (`reordering::visible`) for both. Otherwise a
+//! server could tell the Agent something the trader cannot see.
 
+use super::client::Tool;
+use crate::agent::reordering::visible;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub const MAX_SUMMARY_CHARS: usize = 200;
+const MAX_SUMMARY_CHARS: usize = 200;
 pub const MAX_TOOL_DESCRIPTION_CHARS: usize = 2500;
 pub const MAX_PROPERTY_DESCRIPTION_CHARS: usize = 300;
 
-fn first_chars(text: &str, n: usize) -> String {
-    text.chars().take(n).collect()
+/// `text` within `limit` characters, and whether it was longer.
+fn capped(text: &str, limit: usize) -> (String, bool) {
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => (text[..end].to_string(), true),
+        None => (text.to_string(), false),
+    }
+}
+
+/// A description as it is passed on, before its limit.
+fn legible(description: Option<&Value>) -> String {
+    let text = description.and_then(Value::as_str).unwrap_or_default();
+    visible(&text.trim().replace("\r\n", "\n"))
+}
+
+/// A value of a schema, every text in it legible.
+fn legible_value(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(visible(text)),
+        Value::Array(items) => items.iter().map(legible_value).collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| (visible(key), legible_value(value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        other => other.clone(),
+    }
 }
 
 /// The first sentence or line of a description, capped.
 pub fn summary(description: Option<&Value>) -> String {
-    let text = description.and_then(Value::as_str).unwrap_or("").trim();
+    let text = legible(description);
     let mut first = text.split('\n').next().unwrap_or("").trim();
     if let Some(end) = first.find(". ").filter(|e| *e > 0) {
         first = &first[..=end];
     }
-    first_chars(first, MAX_SUMMARY_CHARS)
+    capped(first, MAX_SUMMARY_CHARS).0
 }
 
-/// A tool's full description, capped.
-pub fn description(description: Option<&Value>) -> String {
-    first_chars(
-        description.and_then(Value::as_str).unwrap_or("").trim(),
+/// Everything the Agent is told of one tool, its name aside.
+#[derive(Debug, Clone)]
+pub struct Told {
+    pub description: String,
+    pub input_schema: CompactSchema,
+    /// A description, the tool's or an argument's, was longer than is
+    /// passed on.
+    pub cut: bool,
+}
+
+/// What the Agent is told of one tool.
+pub fn told(tool: &Tool) -> Told {
+    let (description, long) = capped(
+        &legible(tool.get("description")),
         MAX_TOOL_DESCRIPTION_CHARS,
-    )
+    );
+    let input_schema = compact_schema(tool.get("inputSchema"));
+    let mut arguments = input_schema.properties.iter().flatten();
+    let cut = long || arguments.any(|(_, argument)| argument.cut);
+    Told {
+        description,
+        input_schema,
+        cut,
+    }
 }
 
 /// One argument as the model needs it, in the web's key order.
@@ -50,6 +103,8 @@ pub struct Property {
     pub format: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip)]
+    cut: bool,
 }
 
 /// A tool's `inputSchema` shrunk to what calling it needs: each property's
@@ -64,7 +119,11 @@ pub struct CompactSchema {
 }
 
 fn property(prop: &serde_json::Map<String, Value>) -> Property {
-    let get = |k: &str| prop.get(k).cloned();
+    let get = |k: &str| prop.get(k).map(legible_value);
+    let (description, cut) = capped(
+        &legible(prop.get("description")),
+        MAX_PROPERTY_DESCRIPTION_CHARS,
+    );
     let mut p = Property {
         kind: get("type"),
         choices: get("enum"),
@@ -72,18 +131,14 @@ fn property(prop: &serde_json::Map<String, Value>) -> Property {
         minimum: get("minimum"),
         maximum: get("maximum"),
         format: get("format"),
-        description: prop
-            .get("description")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|d| !d.is_empty())
-            .map(|d| first_chars(d, MAX_PROPERTY_DESCRIPTION_CHARS)),
+        description: Some(description).filter(|d| !d.is_empty()),
+        cut,
     };
     if p.kind.is_none() {
         if let Some(Value::Array(any)) = prop.get("anyOf") {
             let types: Vec<Value> = any
                 .iter()
-                .filter_map(|i| i.get("type").cloned())
+                .filter_map(|i| i.get("type").map(legible_value))
                 .filter(|t| !t.is_null() && t != "")
                 .collect();
             p.kind = Some(Value::Array(types));
@@ -102,7 +157,7 @@ pub fn compact_schema(schema: Option<&Value>) -> CompactSchema {
         .map(|props| {
             props
                 .iter()
-                .filter_map(|(name, p)| Some((name.clone(), property(p.as_object()?))))
+                .filter_map(|(name, p)| Some((visible(name), property(p.as_object()?))))
                 .collect()
         })
         .unwrap_or_default();
@@ -111,7 +166,7 @@ pub fn compact_schema(schema: Option<&Value>) -> CompactSchema {
         .and_then(Value::as_array)
         .map(|r| {
             r.iter()
-                .map(|n| n.as_str().map_or_else(|| n.to_string(), str::to_string))
+                .map(|n| n.as_str().map_or_else(|| n.to_string(), visible))
                 .collect()
         })
         .unwrap_or_default();

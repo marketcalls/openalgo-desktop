@@ -58,11 +58,33 @@ export type McpPermission = 'allow' | 'ask' | 'block'
 
 export const MCP_PERMISSIONS: readonly McpPermission[] = ['allow', 'ask', 'block']
 
-export interface McpConnectorTool {
-  name: string
+/** One argument of a tool as the agent is told of it. Every value is the service's own. */
+export interface McpToolArgument {
+  type?: unknown
+  enum?: unknown
+  default?: unknown
+  minimum?: unknown
+  maximum?: unknown
+  format?: unknown
+  description?: string
+}
+
+/** Desktop: a tool's words as the agent is given them. */
+export interface McpToolText {
   /** The manifest's or the server's display title, else "". */
   title: string
   description: string
+  /** Null when nothing was read from its service yet, or it is too long to show. */
+  input_schema: {
+    properties?: Record<string, McpToolArgument>
+    required?: string[]
+  } | null
+  /** A description was longer than the agent is given. */
+  cut: boolean
+}
+
+export interface McpConnectorTool extends McpToolText {
+  name: string
   /** The server's own `readOnlyHint` from the last test. A label only; null when it said nothing. */
   read_only_hint: boolean | null
   /** The server's own `destructiveHint`: true labels the tool as one that deletes or overwrites. */
@@ -79,6 +101,8 @@ export interface McpConnectorTool {
   locked: string | null
   /** Desktop: why a tool set to Allow asks first until it is allowed again, else null. */
   review: 'new' | 'changed' | null
+  /** Desktop: a changed tool's words as the trader allowed them, when they were kept. */
+  was: McpToolText | null
 }
 
 /** A tool the server lists that reads as an order or money action: never offered or called. */
@@ -307,14 +331,34 @@ function permissionOrNull(value: unknown): McpPermission | null {
   return MCP_PERMISSIONS.find((permission) => permission === value) ?? null
 }
 
+/** A tool's arguments as the agent is told of them, or null where the server sent none. */
+function normalizeSchema(value: unknown): McpToolText['input_schema'] {
+  if (!value || typeof value !== 'object') return null
+  const raw = record(value)
+  const properties = Object.entries(record(raw.properties)).map(([name, argument]) => {
+    const { description, ...facts } = record(argument)
+    return [name, { ...facts, ...(text(description) ? { description: text(description) } : {}) }]
+  })
+  return { properties: Object.fromEntries(properties), required: strings(raw.required) }
+}
+
+function normalizeToolText(value: unknown): McpToolText {
+  const raw = record(value)
+  return {
+    title: text(raw.title),
+    description: text(raw.description),
+    input_schema: normalizeSchema(raw.input_schema),
+    cut: raw.cut === true,
+  }
+}
+
 function normalizeTool(value: unknown): McpConnectorTool | null {
   const raw = record(value)
   const name = text(raw.name)
   if (!name) return null
   return {
+    ...normalizeToolText(raw),
     name,
-    title: text(raw.title),
-    description: text(raw.description),
     read_only_hint: booleanOrNull(raw.read_only_hint),
     destructive_hint: booleanOrNull(raw.destructive_hint),
     access: raw.access === 'read' ? 'read' : null,
@@ -323,6 +367,7 @@ function normalizeTool(value: unknown): McpConnectorTool | null {
     own_permission: permissionOrNull(raw.own_permission),
     locked: textOrNull(raw.locked),
     review: raw.review === 'new' || raw.review === 'changed' ? raw.review : null,
+    was: raw.was ? normalizeToolText(raw.was) : null,
   }
 }
 

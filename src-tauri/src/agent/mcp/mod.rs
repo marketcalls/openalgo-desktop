@@ -19,6 +19,8 @@
 //! - [`taint`]: the arguments sent, built from the trader's own words.
 //!
 //! What is shown:
+//! - [`catalogue`]: what the Agent is told of a tool; [`saved_tools`]: the
+//!   same words saved for the page, where the trader allows them.
 //! - [`manage`] and [`adding`]: the settings page's operations, answered by
 //!   `server::routes::agent::external`.
 //! - [`server_info`]: what a server says about itself, cleaned.
@@ -32,6 +34,7 @@
 
 pub mod adding;
 pub mod address;
+pub mod catalogue;
 pub mod client;
 pub mod errors;
 pub mod headers;
@@ -40,6 +43,7 @@ pub mod modules;
 pub mod permissions;
 pub mod prompt;
 pub mod registry;
+pub mod saved_tools;
 pub mod server_info;
 pub mod store;
 pub mod taint;

@@ -8,12 +8,13 @@
 //! its tools is third-party text, sent as text and never as markup.
 
 use super::adding::off_runtime;
-use super::client::{tool_name, Evidence, ServerCheck, Tool};
+use super::client::{tool_name, Evidence, ServerCheck};
 use super::errors;
 use super::modules::{self, Module};
-use super::permissions::{self, fingerprint, saved_fingerprint, Review};
-use super::registry::{hint, Connector, McpServerSpec, Source};
-use super::server_info::{self, icon_of, website_host};
+use super::permissions::{self, saved_fingerprint};
+use super::registry::{Connector, McpServerSpec, Source};
+use super::saved_tools;
+use super::server_info::{icon_of, website_host};
 use super::store::{self, AuthMethod, Tested, MAX_CUSTOM};
 use super::{address, credentials_for};
 use crate::agent::conversations::store::iso;
@@ -22,8 +23,6 @@ use crate::agent::settings::{schema::MCP_ENABLED, Snapshot};
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-
-const MAX_DESCRIPTION_CHARS: usize = 1000;
 
 type Refused<T> = Result<T, Refusal>;
 
@@ -113,7 +112,7 @@ fn connector_json(app: &AppState, connector: &Connector) -> Value {
         "auth_method": custom.and_then(|r| r.auth_method).map(AuthMethod::as_str),
         "headers": store::header_states(app, &spec.key, &spec.header_names),
         "default_permission": spec.permissions.default,
-        "tools": connector.tools().iter().map(|tool| tool_json(connector, tool)).collect::<Vec<_>>(),
+        "tools": connector.tools().iter().map(|tool| saved_tools::shown(connector, tool)).collect::<Vec<_>>(),
         "unavailable_tools": unavailable,
         "last_test_ok": row.and_then(|r| r.last_test_ok),
         "last_tested_at": row.and_then(|r| r.last_tested_at.as_deref()).map(iso),
@@ -164,70 +163,29 @@ pub fn icon(app: &AppState, key: &str) -> Option<(&'static str, Vec<u8>)> {
     icon_of(&row.server_info)
 }
 
-/// One tool as a passing test saves it.
-fn tool_row(tool: &Tool) -> Value {
-    let description = tool
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    json!({
-        "name": tool_name(tool),
-        "title": server_info::tool_title(tool),
-        "description": description
-            .trim()
-            .chars()
-            .take(MAX_DESCRIPTION_CHARS)
-            .collect::<String>(),
-        (permissions::SAVED_FINGERPRINT): fingerprint(tool),
-        "annotations": {
-            "readOnlyHint": hint(tool, "readOnlyHint"),
-            "destructiveHint": hint(tool, "destructiveHint"),
-        },
-    })
-}
-
-/// One saved tool for the page. `group` sorts it by what a review, or the
-/// server, says of it; `permission` is what calling it does now. `review`
-/// (the desktop's own) is why an Allow does not hold for it.
-fn tool_json(connector: &Connector, tool: &Tool) -> Value {
-    let reviewed = connector.source == Source::Builtin;
-    let reads = reviewed || hint(tool, "readOnlyHint") == Some(true);
-    let text = |name: &str| tool.get(name).and_then(Value::as_str).unwrap_or_default();
-    let spec = &connector.spec;
-    let standing = permissions::standing(spec, tool, saved_fingerprint(tool));
-    json!({
-        "name": text("name"),
-        "title": text("title"),
-        "access": reviewed.then_some("read"),
-        "description": text("description"),
-        "read_only_hint": hint(tool, "readOnlyHint"),
-        "destructive_hint": hint(tool, "destructiveHint"),
-        "group": if reads { "read" } else { "write" },
-        "permission": standing.permission,
-        "own_permission": spec.permissions.own.get(text("name")),
-        "locked": standing.locked,
-        "review": standing.review.map(Review::as_str),
-    })
-}
-
-/// What a passing test found, for the trader: how many tools, how many of
-/// them ask before each use, and how many an older Allow no longer covers.
-fn offers<'a>(spec: &McpServerSpec, tools: impl Iterator<Item = &'a Tool>) -> String {
+/// What a passing test found, for the trader, from the tools as they are
+/// saved: how many there are, how many of them ask before each use, and how
+/// many the trader has not allowed as they are now.
+fn offers(spec: &McpServerSpec, tools: &[Value]) -> String {
     let (mut all, mut locked, mut review) = (0, 0, 0);
-    for tool in tools {
-        let standing = spec.standing(tool);
+    let tools = tools.iter().filter_map(Value::as_object);
+    for tool in tools.filter(|tool| spec.offers(tool_name(tool))) {
+        let standing = permissions::standing(spec, tool, saved_fingerprint(tool));
         all += 1;
         locked += usize::from(standing.locked.is_some());
         review += usize::from(standing.review.is_some());
     }
     let mut words = format!("It offers {} tools.", all);
     if locked > 0 {
-        words += &format!(" {} can act, so you are asked before each use.", locked);
+        words += &format!(
+            " You are always asked before each use of {} of them.",
+            locked
+        );
     }
     // Nothing was allowed yet of a connector that is not saved.
     if review > 0 && spec.version.row != 0 {
         words += &format!(
-            " New or changed since you allowed them: {}. You are asked before each use of these until you allow them again.",
+            " Not allowed yet, or changed since you allowed them: {}. You are asked before each use of these until you allow them on the Permissions tab.",
             review
         );
     }
@@ -245,15 +203,11 @@ pub fn tested(spec: &McpServerSpec, check: &ServerCheck) -> Tested {
             }
         }
     };
-    let listed = &answered.tools;
-    let tools = || {
-        let told = listed.offered.iter().chain(listed.asking.iter());
-        told.chain(&listed.blocked)
-    };
+    let tools = saved_tools::rows(&answered.tools);
     Tested {
         ok: true,
-        message: format!("Connected to {}. {}", spec.title, offers(spec, tools())),
-        tools: tools().chain(&listed.withheld).map(tool_row).collect(),
+        message: format!("Connected to {}. {}", spec.title, offers(spec, &tools)),
+        tools,
         server_info: answered.server_info.clone(),
     }
 }

@@ -15,9 +15,9 @@
 //!   connector on its own**: [`Version`] adds the row, which is never used
 //!   twice, and every comparison is of both.
 //! - **What a tool may do is decided in the write that saves it**, on the row
-//!   as it is then ([`set_permissions`]). The first passing test of an
-//!   address accepts the tools it lists (`tool_accepted`); a later test only
-//!   shows what changed.
+//!   as it is then ([`set_permissions`]). Adding a connector accepts the
+//!   tools its test listed (`tool_accepted`); no later test does, the first
+//!   one at a new address included.
 //! - Header values are read together with the version they belong to
 //!   ([`credentials`]), so a key saved for a new address is never sent to
 //!   the old one. Nor does a saved value move to another server with an
@@ -28,6 +28,7 @@ use super::headers::{secret_name, Credentials, Given, Header};
 use super::modules;
 use super::permissions::{all_accepted, Permission, Permissions};
 use super::registry::{Connector, McpServerSpec, Source};
+use super::saved_tools::with_accepted;
 use crate::agent::conversations::store::stamp;
 use crate::agent::models::{error_kind, secrets};
 use crate::agent::reply::Refusal;
@@ -100,7 +101,7 @@ pub struct Row {
     pub last_test_ok: Option<bool>,
     pub last_tested_at: Option<String>,
     pub last_test_message: Option<String>,
-    /// The tools its last passing test listed, as `manage::tool_row` wrote
+    /// The tools its last passing test listed, as `saved_tools::rows` wrote
     /// them.
     pub tools: Vec<Value>,
     pub server_info: Map<String, Value>,
@@ -453,7 +454,8 @@ fn as_json<T: serde::Serialize>(value: &T) -> String {
 }
 
 /// Save a new connector that has just passed its test, switched on, its
-/// header values and its test with it.
+/// header values and its test with it. Its tools are accepted as they are:
+/// the trader has just named that server.
 pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Result<(), Refusal> {
     write(app, "add", |conn| {
         room_for(conn, &draft.key)?;
@@ -465,8 +467,9 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
         let now = stamp(app.now());
         conn.execute(
             "INSERT INTO ag_mcp_server (key, source, title, url, description, use_for, enabled,
-                 header_names, auth_method, default_permission, config_rev, created_at, updated_at)
-             VALUES (?1, 'custom', ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, 0, ?9, ?9)",
+                 header_names, auth_method, default_permission, tool_accepted, config_rev,
+                 created_at, updated_at)
+             VALUES (?1, 'custom', ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?9, 0, ?10, ?10)",
             params![
                 draft.key,
                 draft.title,
@@ -476,6 +479,7 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
                 as_json(&names),
                 draft.auth_method.as_str(),
                 Permission::default().as_str(),
+                as_json(&all_accepted(&tested.tools)),
                 now,
             ],
         )?;
@@ -488,15 +492,18 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
 }
 
 /// Write a test's outcome to the row as it is now. The tools and the
-/// server's own words are kept only from a passing test. The first one of an
-/// address accepts its tools as they are: the trader has just named that
-/// server.
+/// server's own words are kept only from a passing test, which accepts none
+/// of them.
 fn write_test(
     app: &AppState,
     conn: &Connection,
     key: &str,
     tested: &Tested,
 ) -> rusqlite::Result<()> {
+    let Some(row) = find(conn, key)? else {
+        return Ok(());
+    };
+    let tools = with_accepted(&row.tools, &row.permissions, tested.tools.clone());
     let message: String = tested
         .message
         .chars()
@@ -506,8 +513,6 @@ fn write_test(
         "UPDATE ag_mcp_server
             SET tested_rev = config_rev, last_test_ok = ?2, last_tested_at = ?3,
                 last_test_message = ?4,
-                tool_accepted = CASE WHEN ?2 AND last_test_tools IS NULL THEN ?7
-                                     ELSE tool_accepted END,
                 last_test_tools = CASE WHEN ?2 THEN ?5 ELSE last_test_tools END,
                 server_info = CASE WHEN ?2 THEN ?6 ELSE server_info END,
                 updated_at = ?3
@@ -517,9 +522,8 @@ fn write_test(
             tested.ok,
             stamp(app.now()),
             message,
-            as_json(&tested.tools),
+            as_json(&tools),
             as_json(&tested.server_info),
-            as_json(&all_accepted(&tested.tools)),
         ],
     )?;
     Ok(())
@@ -587,22 +591,30 @@ pub fn set_permissions(
         let now = find(conn, key)?
             .and_then(Connector::of_row)
             .ok_or_else(|| Refusal::new(404, GONE, None))?;
-        let permissions = decide(&now)?;
-        conn.execute(
-            "UPDATE ag_mcp_server
-                SET default_permission = ?2, tool_permissions = ?3, tool_accepted = ?4,
-                    updated_at = ?5
-              WHERE key = ?1",
-            params![
-                key,
-                permissions.default.as_str(),
-                as_json(&permissions.own),
-                as_json(&permissions.accepted),
-                stamp(app.now()),
-            ],
-        )?;
+        write_permissions(app, conn, key, &decide(&now)?)?;
         Ok(())
     })
+}
+
+fn write_permissions(
+    app: &AppState,
+    conn: &Connection,
+    key: &str,
+    permissions: &Permissions,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE ag_mcp_server
+            SET default_permission = ?2, tool_permissions = ?3, tool_accepted = ?4,
+                updated_at = ?5
+          WHERE key = ?1",
+        params![
+            key,
+            permissions.default.as_str(),
+            as_json(&permissions.own),
+            as_json(&permissions.accepted),
+            stamp(app.now()),
+        ],
+    )
 }
 
 /// A connector the trader added, or why it cannot be `verb`.
@@ -666,8 +678,8 @@ fn keep_to_their_server(row: &Row, edit: &Edit) -> std::result::Result<(), Refus
 
 /// Save an edit. The connector is switched off and has to pass a test
 /// again, unless the edit is `proven`; a new address forgets what the old
-/// server listed and said and what each of its tools may do, and takes no
-/// saved header value to another server.
+/// server listed and said and every Allow (`Permissions::elsewhere`), and
+/// takes no saved header value to another server.
 pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(), Refusal> {
     write(app, "edit", |conn| {
         let row = custom(conn, key, "edited")?;
@@ -686,8 +698,6 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
                     last_test_message = NULL,
                     last_test_tools = CASE WHEN ?10 THEN NULL ELSE last_test_tools END,
                     server_info = CASE WHEN ?10 THEN NULL ELSE server_info END,
-                    tool_permissions = CASE WHEN ?10 THEN NULL ELSE tool_permissions END,
-                    tool_accepted = CASE WHEN ?10 THEN NULL ELSE tool_accepted END,
                     updated_at = ?11
               WHERE key = ?1",
             params![
@@ -704,6 +714,9 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
                 stamp(app.now()),
             ],
         )?;
+        if moved {
+            write_permissions(app, conn, key, &row.permissions.elsewhere())?;
+        }
         if let Some(proven) = &edit.proven {
             write_test(app, conn, key, &proven.tested)?;
         }

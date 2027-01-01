@@ -20,7 +20,12 @@
 //! - **An Allow is for the tool as the trader saw it.** What is allowed is
 //!   kept with the tool's [`fingerprint`]; one the server adds later, or whose
 //!   description, arguments or marks it changes, asks first until the trader
-//!   allows it again ([`Review`]). On the web it goes on running.
+//!   allows it again ([`Review`]). On the web it goes on running. What the
+//!   page cannot show whole is not allowed at all (`saved_tools`).
+//! - **Another address keeps what holds a tool back and nothing else.** Ask
+//!   first and Blocked stay, by the tool's name; every Allow goes, and the
+//!   test there allows nothing by itself ([`Permissions::elsewhere`]). The
+//!   web forgets a Block too, and its default of Allow then runs the tool.
 //!
 //! A module's tools were read by OpenAlgo's review, so neither rule is for
 //! them: the trader can still set one to ask first or block it.
@@ -43,11 +48,16 @@ const SEEN_FIELD: &str = "tested_at";
 
 /// What a passing test saves a tool's [`fingerprint`] under.
 pub const SAVED_FINGERPRINT: &str = "fingerprint";
+/// True on a saved tool whose text was too long to save, so that the page
+/// cannot show it (`saved_tools`).
+pub const UNSHOWN: &str = "unshown";
 
 const NAMED_FOR_ACTION: &str = "Its name says it places, modifies, cancels, exits or transfers something, so it always asks you first.";
 const DELETES: &str =
     "Its service says it deletes or overwrites something, so it always asks you first.";
 const UNMARKED: &str = "Its service does not say that it only reads, so it always asks you first.";
+const TOO_LONG: &str =
+    "What its service says about it is too long to show here, so it always asks you first.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,12 +99,24 @@ impl Permissions {
     pub fn chosen(&self, tool: &str) -> Permission {
         self.own.get(tool).copied().unwrap_or(self.default)
     }
+
+    /// What is left of them when the connector moves to another address:
+    /// every tool that is not blocked asks first until it is allowed there.
+    pub fn elsewhere(&self) -> Permissions {
+        let held = self.own.iter().filter(|(_, p)| **p != Permission::Allow);
+        Permissions {
+            default: self.default,
+            own: held.map(|(tool, p)| (tool.clone(), *p)).collect(),
+            accepted: BTreeMap::new(),
+        }
+    }
 }
 
 /// Why an Allow does not hold for a tool as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Review {
-    /// The server lists it since the trader allowed the connector's tools.
+    /// The trader has not allowed it yet: the server lists it since, or the
+    /// connector moved to another address.
     New,
     /// The server describes it otherwise than when the trader allowed it.
     Changed,
@@ -145,7 +167,10 @@ pub fn locked(spec: &McpServerSpec, tool: &Tool) -> Option<&'static str> {
     if hint(tool, "destructiveHint") == Some(true) {
         return Some(DELETES);
     }
-    (hint(tool, "readOnlyHint") != Some(true)).then_some(UNMARKED)
+    if hint(tool, "readOnlyHint") != Some(true) {
+        return Some(UNMARKED);
+    }
+    (tool.get(UNSHOWN) == Some(&Value::Bool(true))).then_some(TOO_LONG)
 }
 
 /// What calling `tool` does now. `seen` is its [`fingerprint`] as it is
@@ -176,7 +201,7 @@ pub fn standing(spec: &McpServerSpec, tool: &Tool, seen: Option<&str>) -> Standi
 }
 
 /// The fingerprints of the tools a passing test listed: what the trader
-/// accepts by adding the connector, or by moving it to a new address.
+/// accepts by adding the connector. Nothing else accepts a whole list.
 pub fn all_accepted(tools: &[Value]) -> BTreeMap<String, String> {
     tools
         .iter()
