@@ -463,6 +463,7 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         [id],
     )?;
     crate::agent::media::store::forget_chat(&tx, id)?;
+    crate::agent::apps::store::forget_chat(&tx, id)?;
     inbox::store::forget_chat(&tx, id)?;
     check_backs::store::forget_chat(&tx, id)?;
     watches::store::forget_chat(&tx, id)?;

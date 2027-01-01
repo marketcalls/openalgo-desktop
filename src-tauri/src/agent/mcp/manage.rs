@@ -123,6 +123,8 @@ fn connector_json(app: &AppState, connector: &Connector) -> Value {
         "last_test_message": row.and_then(|r| r.last_test_message.as_ref()),
         "test_current": row.is_some_and(|r| r.test_current()),
         "server_info": custom.map(|r| server_info_json(&r.server_info)),
+        "has_views": connector.has_views(),
+        "show_views": connector.shows_views(),
     })
 }
 
@@ -357,8 +359,20 @@ async fn check_now(app: &Arc<AppState>, spec: &Arc<McpServerSpec>) -> ServerChec
     }
 }
 
+/// A switch in a PATCH; none when the body does not name it.
+fn switch(body: &Map<String, Value>, name: &str) -> Refused<Option<bool>> {
+    match body.get(name) {
+        None => Ok(None),
+        Some(Value::Bool(on)) => Ok(Some(*on)),
+        Some(_) => {
+            let message = format!("{} must be true or false.", name);
+            Err(Refusal::bad_request(message))
+        }
+    }
+}
+
 /// `PATCH /agent/api/mcp/servers/{key}` with `{default_permission?,
-/// permissions?, enabled?}`, in that order. `permissions` maps a tool to
+/// permissions?, show_views?, enabled?}`, in that order. `permissions` maps a tool to
 /// `allow`, `ask` or `block`, or to null to put it back on the default;
 /// tools left out keep their setting. The desktop's page also sends
 /// `tested_at`, the test whose tools it showed.
@@ -368,18 +382,17 @@ pub fn patch(app: &AppState, key: &str, body: &Map<String, Value>) -> Refused<Va
     let permitting = [permissions::DEFAULT_FIELD, permissions::TOOLS_FIELD]
         .iter()
         .any(|field| body.contains_key(*field));
-    let enabled = match body.get("enabled") {
-        None if !permitting => {
-            return Err(Refusal::bad_request(
-                "Nothing to change: send enabled, default_permission or permissions.",
-            ))
-        }
-        None => None,
-        Some(Value::Bool(enabled)) => Some(*enabled),
-        Some(_) => return Err(Refusal::bad_request("enabled must be true or false.")),
-    };
+    let (shown, enabled) = (switch(body, "show_views")?, switch(body, "enabled")?);
+    if !permitting && shown.is_none() && enabled.is_none() {
+        return Err(Refusal::bad_request(
+            "Nothing to change: send enabled, default_permission, permissions or show_views.",
+        ));
+    }
     if permitting {
         store::set_permissions(app, key, |now| permissions::changed(now, body))?;
+    }
+    if let Some(shown) = shown {
+        store::views::set_shown(app, key, shown)?;
     }
     if let Some(enabled) = enabled {
         store::set_enabled(app, key, enabled)?;

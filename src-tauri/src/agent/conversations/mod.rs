@@ -340,6 +340,7 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
             folds.stop(id);
             if removed {
                 ctx.agent.media().forget_chat(ctx, id);
+                ctx.agent.apps().forget_chat(ctx, id);
             }
             Ok(removed)
         })

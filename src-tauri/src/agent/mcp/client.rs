@@ -4,7 +4,8 @@
 //! The transport is plain: JSON-RPC 2.0 over HTTP POST, answered with a
 //! JSON body or a short `text/event-stream`. Four methods cover everything
 //! the Agent needs (`initialize`, `notifications/initialized`,
-//! `tools/list`, `tools/call`), so this speaks them directly.
+//! `tools/list`, `tools/call`), so this speaks them directly. What a
+//! connector's own page in the chat asks is in [`pages`].
 //!
 //! **Failure handling.** The gateways this was first built against
 //! answered the same request in 0.3 s, with a 504 after 10 s, or not at all
@@ -41,6 +42,9 @@
 //! made while it is held. A trial call dropped mid-flight (the trader
 //! stopped the turn) frees its slot, so the breaker never sticks.
 
+mod pages;
+
+use super::apps;
 use super::errors::{self, Kind, McpError};
 use super::headers::Credentials;
 use super::listing::{tool_name, Listed};
@@ -62,9 +66,10 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 const TOOLS_CALL: &str = "tools/call";
 
-/// JSON-RPC error codes that mean a bad tool name or bad arguments, which
-/// the model can fix, rather than a broken server.
-const ARGUMENT_ERROR_CODES: [i64; 2] = [-32602, -32601];
+/// JSON-RPC error codes that mean a bad tool name, bad arguments, which the
+/// model can fix, or a resource that is not there, rather than a broken
+/// server.
+const ARGUMENT_ERROR_CODES: [i64; 3] = [-32602, -32601, -32002];
 
 /// The User-Agent sent on every request: the web's prefix, then the app.
 pub fn user_agent() -> String {
@@ -83,6 +88,8 @@ pub struct ToolResult {
     pub media: Vec<Found>,
     /// The media addresses its text names.
     pub links: Vec<Found>,
+    /// The server's `CallToolResult` whole, for the connector's own page.
+    pub whole: Map<String, Value>,
     pub elapsed_ms: u64,
 }
 
@@ -356,6 +363,7 @@ impl McpClient {
             media: found::in_answer(content, arguments),
             links: found::links_in_answer(content, structured, arguments),
             structured: structured.filter(|data| !data.is_null()).cloned(),
+            whole: result,
             elapsed_ms,
         })
     }
@@ -617,7 +625,7 @@ impl McpClient {
             "jsonrpc": "2.0", "id": id, "method": "initialize",
             "params": {
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
+                "capabilities": {"extensions": apps::extensions()},
                 "clientInfo": {"name": "openalgo-agent", "version": ua},
             },
         });
@@ -878,14 +886,16 @@ impl McpClient {
         .chars()
         .take(1000)
         .collect();
-        if method == TOOLS_CALL && code.is_some_and(|c| ARGUMENT_ERROR_CODES.contains(&c)) {
-            return Err(errors::tool_error(
-                format!(
-                    "{} refused that tool name or its arguments.",
-                    self.spec.title
-                ),
-                text,
-            ));
+        // The server's own refusal of what was asked, which is an answer.
+        let not_found = match method {
+            TOOLS_CALL => Some("refused that tool name or its arguments."),
+            _ if method.starts_with(pages::RESOURCES) => Some("has nothing at that address."),
+            _ => None,
+        };
+        let refused = code.is_some_and(|c| ARGUMENT_ERROR_CODES.contains(&c));
+        if let Some(said) = not_found.filter(|_| refused) {
+            let message = format!("{} {}", self.spec.title, said);
+            return Err(errors::tool_error(message, text));
         }
         let head: String = text.chars().take(200).collect();
         let detail = format!("{} JSON-RPC error {:?}: {:?}", method, code, head);

@@ -17,7 +17,7 @@
 use super::listing::{tool_name, Tool};
 use super::permissions::{self, Permission, Permissions, Standing};
 use super::store::{AuthMethod, Row, Version};
-use super::{apps, modules, tool_names};
+use super::{apps, modules, saved_tools, tool_names};
 use crate::agent::contract::tool::{Surface, Surfaces};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -324,6 +324,17 @@ pub struct Connector {
 }
 
 impl Connector {
+    /// Whether the chat shows the pages its tools come with: the trader's
+    /// switch, on until they say otherwise.
+    pub fn shows_views(&self) -> bool {
+        self.row.as_ref().is_none_or(|row| row.shows_views)
+    }
+
+    /// Whether a tool of its last passing test comes with a page.
+    pub fn has_views(&self) -> bool {
+        self.saved_tools().any(saved_tools::has_view)
+    }
+
     /// The tools of its last passing test, as they were saved.
     fn saved_tools(&self) -> impl Iterator<Item = &Tool> {
         self.row

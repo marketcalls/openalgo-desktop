@@ -1,5 +1,6 @@
 //! The tools a server lists, sorted by what each may be used for.
 
+use super::apps;
 use super::errors::{self, McpError};
 use super::registry::{McpServerSpec, ToolUse, MAX_TOOLS};
 use serde_json::{Map, Value};
@@ -72,6 +73,20 @@ impl Listed {
     /// Whether the Agent calls the tool on its own.
     pub fn offers(&self, name: &str) -> bool {
         self.offered.iter().any(|tool| tool_name(tool) == name)
+    }
+
+    /// The tool `name`, whoever may call it and whatever the trader set for
+    /// it: never one named for an order or for moving money.
+    pub fn named(&self, name: &str) -> Option<&Tool> {
+        let mut settable = self.told().chain(&self.blocked).chain(&self.kept);
+        settable.find(|tool| tool_name(tool) == name)
+    }
+
+    /// The tools the server lists for its own page, those the trader blocked
+    /// among them.
+    pub fn for_pages(&self) -> impl Iterator<Item = &Tool> {
+        let listed = self.told().chain(&self.blocked).chain(&self.kept);
+        listed.filter(|tool| apps::visibility(tool).app)
     }
 
     /// The tools the Agent is told of: those it calls on its own, then those

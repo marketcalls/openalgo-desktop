@@ -13,7 +13,7 @@
 //!
 //! **A tool the connector keeps for its own page says so** ([`APP_ONLY`], the
 //! web's name): the Agent is not told of it, so its words are shown as its
-//! service's.
+//! service's. One that comes with a page says that too ([`VIEW`]).
 
 use super::apps;
 use super::catalogue::{self, Told};
@@ -40,6 +40,9 @@ const WAS: &str = "was";
 /// True on a saved tool that only the connector's own page may call.
 const APP_ONLY: &str = "app_only";
 
+/// True on a saved tool whose answers come with a page of the connector's.
+const VIEW: &str = "view";
+
 /// The fields [`catalogue::told`] is saved in.
 const TOLD: [&str; 3] = ["description", SAVED_ARGUMENTS, "cut"];
 
@@ -59,6 +62,9 @@ fn head(tool: &Tool) -> Tool {
     ]);
     if !apps::visibility(tool).model {
         head.insert(APP_ONLY.into(), json!(true));
+    }
+    if apps::resource_uri(tool).is_some() {
+        head.insert(VIEW.into(), json!(true));
     }
     head
 }
@@ -95,6 +101,11 @@ fn row(tool: &Tool, room: &mut usize) -> Value {
 /// Whether only the connector's own page may call a saved tool.
 pub fn app_only(tool: &Tool) -> bool {
     tool.get(APP_ONLY) == Some(&Value::Bool(true))
+}
+
+/// Whether a saved tool comes with a page of the connector's.
+pub fn has_view(tool: &Tool) -> bool {
+    tool.get(VIEW) == Some(&Value::Bool(true))
 }
 
 /// The tools a passing test listed, as they are saved. One that is never
@@ -159,8 +170,8 @@ pub fn with_accepted(
 /// server, says of it; `permission` is what calling it does now. The
 /// desktop's own are `input_schema` and `cut` (what the Agent is told),
 /// `review` (why an Allow does not hold for it) and `was` (what it said when
-/// it was allowed). `app_only` is always there; the web leaves it out of a
-/// tool the Agent may call.
+/// it was allowed). `app_only` and `view` are always there; the web sends
+/// each only where it is true.
 pub fn shown(connector: &Connector, tool: &Tool) -> Value {
     let spec = &connector.spec;
     let reviewed = connector.source == Source::Builtin;
@@ -176,6 +187,7 @@ pub fn shown(connector: &Connector, tool: &Tool) -> Value {
         "input_schema": tool.get(SAVED_ARGUMENTS),
         "cut": tool.get("cut") == Some(&Value::Bool(true)),
         "app_only": app_only(tool),
+        "view": has_view(tool),
         "read_only_hint": hint(tool, "readOnlyHint"),
         "destructive_hint": hint(tool, "destructiveHint"),
         "group": if reads { "read" } else { "write" },

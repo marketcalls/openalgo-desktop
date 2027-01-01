@@ -1,0 +1,79 @@
+//! How the chat gets a page, and the frame the page runs in (the web's
+//! `blueprints/agent_apps.py`).
+//!
+//! The frame is a fixed page of ours that waits for the chat to post the
+//! connector's page, writes it in its own place and is gone. It is sent with
+//! the policy of that one page ([`Network::header`]), which holds over what
+//! is written. The web sends one frame to everybody, with the widest policy
+//! any page may have; here it is the page's own, behind the sign-in, so what
+//! a page may reach is decided by the server alone.
+
+use super::policy::{Network, Place};
+use super::reach;
+use crate::agent::reply::Refusal;
+use crate::state::AppState;
+use serde_json::{json, Value};
+
+/// The frame's page. It takes one message, from the chat that holds the
+/// frame. `document.open` drops this listener with every other, so nothing of
+/// it is left once the connector's page runs.
+pub const FRAME_PAGE: &str = r#"<!DOCTYPE html>
+<meta charset="utf-8">
+<script>
+(() => {
+  let written = false;
+  addEventListener("message", (event) => {
+    if (written || event.source !== parent) return;
+    const data = event.data;
+    if (!data || data.type !== "openalgo-view-page" || typeof data.html !== "string") return;
+    written = true;
+    document.open();
+    document.write(data.html);
+    document.close();
+  });
+  parent.postMessage({ type: "openalgo-view-frame" }, "*");
+})();
+</script>
+"#;
+
+/// What the frame's page may not use, whatever OpenAlgo's own pages may: no
+/// microphone, camera, clipboard, screen or place, and nothing that asks the
+/// trader for one.
+pub const FRAME_PERMISSIONS: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()";
+
+/// A page of the trader's chat as the chat writes it into a frame, for
+/// somebody who looks at it on this computer (`seen_here`) or elsewhere.
+/// Blocking, as is [`frame`].
+pub fn page(
+    app: &AppState,
+    user: &str,
+    chat: i64,
+    digest: &str,
+    seen_here: bool,
+) -> Result<Value, Refusal> {
+    let (page, spec) = reach::shown(app, user, chat, digest)?;
+    let place = Place::of(app, &spec.url, seen_here);
+    let network = Network::of(&page, &place);
+    Ok(json!({
+        "server": page.server,
+        "uri": page.uri,
+        "html": page.html,
+        "connect_domains": network.connect,
+        "resource_domains": network.resources,
+        "refused_domains": network.refused,
+        "border": page.border,
+        "loopback": place.is_here(),
+    }))
+}
+
+/// The policy the frame of a page is sent with.
+pub fn frame(
+    app: &AppState,
+    user: &str,
+    chat: i64,
+    digest: &str,
+    seen_here: bool,
+) -> Result<String, Refusal> {
+    let (page, spec) = reach::shown(app, user, chat, digest)?;
+    Ok(Network::of(&page, &Place::of(app, &spec.url, seen_here)).header())
+}

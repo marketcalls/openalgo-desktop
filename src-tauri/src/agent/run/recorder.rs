@@ -4,14 +4,15 @@
 //! The prose is the token deltas, with a paragraph between what was written
 //! before a tool call and after it; each tool call is one timeline entry that
 //! knows how much of the prose came before it (`at`) and carries the media it
-//! showed (`media`, up to [`MAX_STORED_MEDIA`] in an answer); everything else beside
+//! showed (`media`, up to [`MAX_STORED_MEDIA`] in an answer) and the page of its
+//! connector's it came with (`app`, up to [`MAX_TURN_APPS`]); everything else beside
 //! the prose (notices, errors, a confirmation, the questions asked, up to four
 //! charts, four `show_data` views, eight data tool cards and eight views of
 //! `render_ui`, the last usage) goes in `notices`, in the order it happened,
 //! with the run id last so an edit can forget the run.
 
-use crate::agent::contract::frames::{Frame, Usage};
-use crate::agent::contract::viz::{Counted, MAX_TURN_CHARTS, MAX_TURN_VIEWS};
+use crate::agent::contract::frames::{Frame, ShownPage, Usage};
+use crate::agent::contract::viz::{Counted, MAX_TURN_APPS, MAX_TURN_CHARTS, MAX_TURN_VIEWS};
 use serde_json::{json, Map, Value};
 
 /// How many data tool cards one stored turn keeps (the web's
@@ -57,6 +58,7 @@ pub struct TurnRecorder {
     snapshots: usize,
     drawn: usize,
     media: usize,
+    apps: usize,
     usage: Option<Usage>,
     pub run_id: String,
     pub session_id: String,
@@ -145,6 +147,7 @@ impl TurnRecorder {
             }
             Frame::Viz { kind, .. } => self.keep_card(Counted::of(kind), frame),
             Frame::Media { tool_id, items } => self.keep_media(tool_id, items),
+            Frame::McpApp { tool_id, shown } => self.keep_app(tool_id, shown),
             Frame::Usage(usage) => self.usage = Some(usage.clone()),
             Frame::Notice { .. }
             | Frame::Error { .. }
@@ -163,25 +166,41 @@ impl TurnRecorder {
         }
     }
 
+    /// The entry of a call; none for one the turn did not make.
+    fn call(&mut self, tool_id: &str) -> Option<&mut Map<String, Value>> {
+        let id = json!(tool_id);
+        self.tools.iter_mut().rfind(|e| e.get("id") == Some(&id))
+    }
+
+    /// Put the page a call came with on its entry: one, and the first.
+    fn keep_app(&mut self, tool_id: &str, shown: &ShownPage) {
+        let is_full = self.apps >= MAX_TURN_APPS;
+        let entry = self.call(tool_id).filter(|e| !e.contains_key("app"));
+        if let Some(entry) = entry.filter(|_| !is_full) {
+            entry.insert("app".into(), json!(shown));
+            self.apps += 1;
+        }
+    }
+
     /// Put what a call showed on its entry; for a call the turn did not make,
     /// nothing.
     fn keep_media(&mut self, tool_id: &str, items: &[Value]) {
-        let id = json!(tool_id);
-        let Some(entry) = self.tools.iter_mut().rfind(|e| e.get("id") == Some(&id)) else {
+        let room = MAX_STORED_MEDIA - self.media;
+        let Some(entry) = self.call(tool_id) else {
             return;
         };
-        let room = MAX_STORED_MEDIA - self.media;
         let new: Vec<Value> = items.iter().take(room).cloned().collect();
+        let added = new.len();
         if new.is_empty() {
             return;
         }
-        self.media += new.len();
         match entry.get_mut("media").and_then(Value::as_array_mut) {
             Some(kept) => kept.extend(new),
             None => {
                 entry.insert("media".into(), Value::Array(new));
             }
         }
+        self.media += added;
     }
 
     /// Keep a chart, a view or a card, up to what one answer may hold.
@@ -477,6 +496,41 @@ mod tests {
         assert_eq!(ids(1), std::iter::once(2).chain(9..29).collect::<Vec<_>>());
         assert_eq!(ids(0).len() + ids(1).len(), MAX_STORED_MEDIA);
         assert_eq!(tools.as_array().unwrap().len(), 2);
+    }
+
+    fn page_of(id: &str, server: &str) -> Frame {
+        let (tool_id, page) = (String::new(), "a".repeat(64));
+        let shown = ShownPage {
+            server: server.into(),
+            server_title: "Draw".into(),
+            tool: "create_view".into(),
+            tool_title: "Draw Diagram".into(),
+            page,
+            call: "c".repeat(64),
+        };
+        Frame::McpApp { tool_id, shown }.of_call(id)
+    }
+
+    /// Web `test_the_stored_turn_keeps_the_view_on_its_call_for_the_reload`.
+    #[test]
+    fn a_page_is_kept_on_its_call_and_no_more_than_an_answer_shows() {
+        let mut r = TurnRecorder::default();
+        for at in 0..MAX_TURN_APPS + 2 {
+            let id = format!("c{at}");
+            r.observe(&call(&id));
+            r.observe(&page_of(&id, "draw"));
+        }
+        // The first of a call stays, and one of no call is nobody's.
+        r.observe(&page_of("c0", "other"));
+        r.observe(&page_of("gone", "draw"));
+        let tools = r.tools().unwrap();
+        let tools = tools.as_array().unwrap();
+        let kept: Vec<&Value> = tools.iter().filter_map(|t| t.get("app")).collect();
+        assert_eq!(kept.len(), MAX_TURN_APPS);
+        let first = json!({"server": "draw", "server_title": "Draw", "tool": "create_view",
+            "tool_title": "Draw Diagram", "page": "a".repeat(64), "call": "c".repeat(64)});
+        assert_eq!(kept[0], &first);
+        assert_eq!(tools.len(), MAX_TURN_APPS + 2);
     }
 
     /// Web `test_a_media_frame_is_addressed_to_its_call`.

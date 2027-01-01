@@ -264,7 +264,7 @@ pub(super) async fn approved(
         arguments: &arguments,
         approved: true,
     };
-    answer::finished(t, ctx, &sent, &wants, answered).await
+    answer::finished(t, ctx, &sent, &tool, &wants, answered).await
 }
 
 #[derive(Serialize)]

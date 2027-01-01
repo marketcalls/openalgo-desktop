@@ -231,7 +231,7 @@ pub(super) async fn call(t: &McpTool, ctx: &ToolCtx, args: &Map<String, Value>) 
         client.call_tool(&credentials, called, with).await
     };
     let answered = ctx.app.agent.mcp().ask(&ctx.app, spec, call).await;
-    answer::finished(t, ctx, &sent, wants, answered).await
+    answer::finished(t, ctx, &sent, found, wants, answered).await
 }
 
 /// A tool that needs the trader: a later page of what an approved request

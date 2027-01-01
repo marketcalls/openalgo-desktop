@@ -285,6 +285,8 @@ mod agent_connector_sign_in;
 mod agent_views;
 // The images, videos and sound of a chat (blueprints/agent_media.py).
 mod agent_media;
+// A connector's own page in the chat (blueprints/agent_apps.py).
+mod agent_apps;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).

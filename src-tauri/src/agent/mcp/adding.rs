@@ -228,6 +228,7 @@ fn unsaved(
         last_test_message: None,
         tools: Vec::new(),
         server_info: Map::new(),
+        shows_views: true,
     }))
 }
 

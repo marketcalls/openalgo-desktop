@@ -39,6 +39,7 @@ mod action;
 mod answer;
 mod call;
 mod media;
+mod page;
 mod paging;
 mod query;
 mod sign_in;

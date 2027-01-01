@@ -1,14 +1,16 @@
 //! What the model is told of a connector's answer: one page of it
 //! ([`super::paging`]) or the rows a query picks ([`super::query`]), labelled
-//! third-party, with what became of its media ([`super::media`]). The whole
+//! third-party, with what became of its media ([`super::media`]) and of the
+//! page it comes with ([`super::page`]). The whole
 //! answer is kept a while for its later pages and for queries.
 
 use super::paging::{self, Records, JSON_PAGE_CHARS};
 use super::query::{self, Found, Limits, Refused};
-use super::{failure, media, tool_failed, wrapped, McpTool};
+use super::{failure, media, page, tool_failed, wrapped, McpTool};
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::mcp::client::{tool_text, ToolResult};
 use crate::agent::mcp::errors::McpError;
+use crate::agent::mcp::listing::Tool;
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::prompts::untrusted::THIRD_PARTY;
 use serde::Serialize;
@@ -122,12 +124,27 @@ pub(crate) fn readable(result: &ToolResult) -> String {
     }
 }
 
-/// What the model is told of one finished request, or why there is no answer.
-/// Its media goes to the chat.
+/// What an answer puts in the chat beside the model's own words, and what the
+/// model is told of it.
+async fn shown(
+    t: &McpTool,
+    ctx: &ToolCtx,
+    sent: &Sent<'_>,
+    tool: &Tool,
+    result: &ToolResult,
+) -> impl Iterator<Item = String> {
+    let page = page::of_answer(ctx, sent, tool, result).await;
+    let media = media::of_answer(t, ctx, sent, result).await;
+    page.into_iter().chain(media)
+}
+
+/// What the model is told of one finished request to `tool`, or why there is
+/// no answer. Its media and its page go to the chat.
 pub(super) async fn finished(
     t: &McpTool,
     ctx: &ToolCtx,
     sent: &Sent<'_>,
+    tool: &Tool,
     wants: &Wants,
     answered: Result<ToolResult, McpError>,
 ) -> ToolOutcome {
@@ -143,7 +160,7 @@ pub(super) async fn finished(
                 Ok(page) => page,
                 Err(refused) => return refused,
             };
-            let shown = media::of_answer(t, ctx, sent, &result).await;
+            let shown = shown(t, ctx, sent, tool, &result).await;
             page.note = joined(page.note.into_iter().chain(shown).collect());
             sent.told(&page)
         }
@@ -152,7 +169,7 @@ pub(super) async fn finished(
                 Ok(rows) => rows,
                 Err(refused) => return refused,
             };
-            let shown = media::of_answer(t, ctx, sent, &result).await;
+            let shown = shown(t, ctx, sent, tool, &result).await;
             rows.note = joined(rows.note.into_iter().chain(shown).collect());
             sent.told(&rows)
         }

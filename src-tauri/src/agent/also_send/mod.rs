@@ -272,6 +272,11 @@ fn started_with(conn: &Connection, started_for: Option<StartedFor>) -> Result<Se
     }
 }
 
+/// Whether an answer started for this is also sent to an alert channel.
+pub fn goes_out(conn: &Connection, started_for: Option<StartedFor>) -> Result<bool> {
+    Ok(!started_with(conn, started_for)?.to.is_empty())
+}
+
 /// What an answer is told that is also sent to an alert channel (the web's
 /// `SENT_AS_TEXT_SECTION`, without its tables of a card's figures, which the
 /// desktop does not send).
@@ -279,8 +284,7 @@ pub fn section(
     conn: &Connection,
     started_for: Option<StartedFor>,
 ) -> Result<Option<PromptSection>> {
-    let goes_out = !started_with(conn, started_for)?.to.is_empty();
-    Ok(goes_out.then(|| {
+    Ok(goes_out(conn, started_for)?.then(|| {
         PromptSection::new(
             "sent_as_text",
             "THIS TURN: ALSO SENT AS TEXT",

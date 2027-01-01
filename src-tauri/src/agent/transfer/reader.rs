@@ -19,6 +19,7 @@ use super::package::{
     MAX_SETTINGS, MAX_WATCHES, VERSION,
 };
 use super::skill_packs::{no_twins, packs_in, pages_of};
+use crate::agent::apps::store::without_pages;
 use crate::agent::bots::checks::described;
 use crate::agent::bots::learned_skills::plan::{checked, folded};
 use crate::agent::bots::learned_skills::{Rules, MAX_SKILLS};
@@ -484,7 +485,9 @@ fn message(at: String, value: &Value, masker: &Masker) -> Checked<Option<Message
     };
     let tools = match fields.get("tools") {
         None => None,
-        Some(steps @ Value::Array(_)) => Some(masker.json(&crate::agent::redact::redact(steps))),
+        Some(steps @ Value::Array(_)) => {
+            Some(masker.json(&crate::agent::redact::redact(&without_pages(steps))))
+        }
         Some(_) => return Err(fields.refused("tools", "is not a list")),
     };
     Ok(Some(Message {

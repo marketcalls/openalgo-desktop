@@ -213,6 +213,8 @@ fn seeded(h: &Harness) -> i64 {
         "id": "c1", "name": "get_quote",
         "args": {"api_key": "planted-tool-arg-1212", "symbol": "NIFTY"},
         "ok": true, "result": {"ltp": 24500.05},
+        // The page of a connector's it came with, which no file carries.
+        "app": {"server": "alpha", "tool": "get_quote", "page": "a".repeat(64), "call": "b".repeat(64)},
     }]);
     let typed = format!("My saved key is {}. Weekly or monthly?", SAVED_KEY);
     let morning = chat(

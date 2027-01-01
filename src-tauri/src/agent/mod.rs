@@ -57,6 +57,8 @@
 //!   trader's own) and the EXTERNAL DATA prompt section.
 //! - `media/`: the images, videos and sound a connector made, kept with their
 //!   chat (migration `136_agent_media`).
+//! - `apps/`: the page a connector's tool comes with, in its frame in the chat
+//!   (migration `177_agent_apps`).
 //! - `skills/`: the authoring guidance the Agent reads on demand and the
 //!   SKILLS prompt section.
 //! - `settings/`, `providers/`, `catalog/`, `models/`, `resolver`, `plan`,
@@ -80,6 +82,7 @@
 //! quit.
 
 pub mod also_send;
+pub mod apps;
 pub mod attachments;
 pub mod bots;
 pub mod catalog;
@@ -174,6 +177,8 @@ pub struct AgentModule {
     transfers: transfer::service::Turns,
     /// The images, videos and sound of the chats.
     media: media::Media,
+    /// The pages of connectors in the chats.
+    apps: apps::Apps,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
@@ -211,6 +216,7 @@ impl AgentModule {
             mcp: mcp::ExternalData::default(),
             transfers: transfer::service::Turns::default(),
             media: media::Media::default(),
+            apps: apps::Apps::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
             unattended: unattended::clock::Clock::default(),
@@ -312,6 +318,7 @@ impl AgentModule {
         // And one to a connector.
         self.mcp.sign_ins().stop();
         self.media.links().clear();
+        self.apps.signed_out();
         self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
@@ -390,6 +397,11 @@ impl AgentModule {
     /// The images, videos and sound of the chats.
     pub fn media(&self) -> &media::Media {
         &self.media
+    }
+
+    /// The pages of connectors in the chats.
+    pub fn apps(&self) -> &apps::Apps {
+        &self.apps
     }
 
     /// The ChatGPT plan's sign-in (none until the ChatGPT part installs it).
@@ -484,6 +496,10 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             let sweep = move |c: &crate::state::AppState| media::store::sweep(c, started);
             if let Err(e) = app.blocking(sweep).await {
                 tracing::warn!("The media of the chats could not be tidied: {}", e);
+            }
+            let sweep = move |c: &crate::state::AppState| apps::store::sweep(c, started);
+            if let Err(e) = app.blocking(sweep).await {
+                tracing::warn!("The pages of connectors could not be tidied: {}", e);
             }
             if let Err(e) = app.blocking(skills::service::settle_names).await {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);

@@ -17,6 +17,7 @@ use super::documents::{
     BotDocument, Call, Chat, Journal, Memory, Message, Profile, Skill, SkillChange, Switches,
 };
 use super::Budget;
+use crate::agent::apps::store::without_pages;
 use crate::agent::bots::journal::store::{newest_calls, titles, Call as Own};
 use crate::agent::bots::journal::{args_line, order_ids, outcome, tool_name};
 use crate::agent::bots::learned_skills::{self, MAX_BODY_CHARS, MAX_DESCRIPTION_CHARS};
@@ -316,7 +317,7 @@ impl Learned<'_> {
                 tools: Some(&message.tools)
                     .filter(|tools| tools.as_array().is_some_and(|steps| !steps.is_empty()))
                     .filter(|tools| !forgotten.named_in_value(tools))
-                    .map(|tools: &Value| self.masker.json(&redact(tools))),
+                    .map(|tools: &Value| self.masker.json(&redact(&without_pages(tools)))),
             });
         Ok(Chat {
             title: self.title(head.title.as_deref(), forgotten),

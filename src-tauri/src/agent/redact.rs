@@ -235,24 +235,40 @@ pub fn redact_secrets(value: &str) -> String {
 
 /// A copy of `value` with every secret removed and every size bounded.
 pub fn redact(value: &Value) -> Value {
-    walk(value, 0)
+    walk(value, 0, Sizes::Bounded)
 }
 
 /// [`redact`] for an argument mapping.
 pub fn redact_map(args: &Map<String, Value>) -> Map<String, Value> {
-    match walk(&Value::Object(args.clone()), 0) {
+    match walk(&Value::Object(args.clone()), 0, Sizes::Bounded) {
         Value::Object(m) => m,
         _ => Map::new(),
     }
 }
 
-fn walk(value: &Value, depth: usize) -> Value {
-    if depth > MAX_DEPTH {
+/// A copy of `value` with every secret removed and nothing else left out, for
+/// a program that reads it whole: what a connector's own page in the chat is
+/// given ([`crate::agent::apps`]). Its caller bounds it.
+pub fn mask(value: &Value) -> Value {
+    walk(value, 0, Sizes::AsTheyAre)
+}
+
+/// Whether what is left of a value is cut to a size for reading.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sizes {
+    Bounded,
+    AsTheyAre,
+}
+
+fn walk(value: &Value, depth: usize, sizes: Sizes) -> Value {
+    let bounded = sizes == Sizes::Bounded;
+    if bounded && depth > MAX_DEPTH {
         return Value::String("[nested too deeply]".into());
     }
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
-        Value::String(s) => Value::String(redact_text(s)),
+        Value::String(s) if bounded => Value::String(redact_text(s)),
+        Value::String(s) => Value::String(redact_secrets(s)),
         Value::Object(map) => Value::Object(
             map.iter()
                 .map(|(k, v)| {
@@ -262,22 +278,23 @@ fn walk(value: &Value, depth: usize) -> Value {
                     } else if is_secret_key(k) {
                         Value::String(REDACTED.into())
                     } else {
-                        walk(v, depth + 1)
+                        walk(v, depth + 1, sizes)
                     };
                     (k.clone(), v)
                 })
                 .collect(),
         ),
         Value::Array(items) => {
+            let most = if bounded { MAX_ITEMS } else { items.len() };
             let mut out: Vec<Value> = items
                 .iter()
-                .take(MAX_ITEMS)
-                .map(|v| walk(v, depth + 1))
+                .take(most)
+                .map(|v| walk(v, depth + 1, sizes))
                 .collect();
-            if items.len() > MAX_ITEMS {
+            if items.len() > most {
                 out.push(Value::String(format!(
                     "... [{} more items]",
-                    items.len() - MAX_ITEMS
+                    items.len() - most
                 )));
             }
             Value::Array(out)
@@ -311,6 +328,31 @@ mod tests {
         assert_eq!(r["note"], "use [redacted] now");
         assert_eq!(r["auth"], REDACTED);
         assert_eq!(r["hex"], REDACTED);
+    }
+
+    /// A page of a connector's reads all of it: only the secrets go.
+    #[test]
+    fn a_mask_hides_the_same_secrets_and_cuts_nothing() {
+        let mut deep = json!({"apikey": "abc", "last": 1});
+        for _ in 0..MAX_DEPTH + 4 {
+            deep = json!({ "in": deep });
+        }
+        let long = "word ".repeat(MAX_STRING);
+        let many: Vec<usize> = (0..MAX_ITEMS + 50).collect();
+        let value = json!({
+            "deep": deep, "long": long, "many": many,
+            "note": "use sk-ABCDEFGHIJKLMNOPQRST now", "token": "x-auth-123",
+        });
+        let masked = mask(&value);
+        assert_eq!(masked["long"], value["long"]);
+        assert_eq!(masked["many"], value["many"]);
+        let (mut was, mut is) = (&value["deep"], &masked["deep"]);
+        while let Some(inner) = was.get("in") {
+            (was, is) = (inner, &is["in"]);
+        }
+        assert_eq!(is, &json!({"apikey": REDACTED, "last": 1}));
+        assert_eq!(masked["note"], "use [redacted] now");
+        assert_eq!(masked["token"], REDACTED);
     }
 
     /// Security review, 2026-10-27: the web safelisted a bare `token`, so a

@@ -11,7 +11,7 @@
 //! trader ([`permissions`]), what the trader reads before allowing one
 //! ([`shown`]), the request sent after they approved it ([`action`]), a call
 //! too long to send without one ([`long_calls`]), the tools a connector keeps
-//! for its own page ([`apps`]) and what stays of the settings when a
+//! for its own page ([`apps`]), that page itself ([`pages`]) and what stays of the settings when a
 //! connector is written again ([`kept`]);
 //! [`desk`] is what these share. Signing in to one in the browser
 //! ([`sign_in`]) and the access in use ([`renewal`]) go through a service on
@@ -28,6 +28,7 @@ mod kept;
 mod long_calls;
 mod media;
 mod once;
+mod pages;
 mod permissions;
 mod queries;
 mod renewal;

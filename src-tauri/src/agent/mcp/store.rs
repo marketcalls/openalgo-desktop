@@ -23,6 +23,8 @@
 //!   the old one. Nor does a saved value move to another server with an
 //!   edit: [`update`] refuses one that keeps it (the web moves it).
 
+pub mod views;
+
 use super::address::same_server;
 use super::headers::{secret_name, Credentials, Given, Header};
 use super::modules;
@@ -124,6 +126,8 @@ pub struct Row {
     /// them.
     pub tools: Vec<Value>,
     pub server_info: Map<String, Value>,
+    /// The chat shows the pages its tools come with ([`views`]).
+    pub shows_views: bool,
 }
 
 impl Row {
@@ -180,7 +184,7 @@ pub fn migrate_permissions(conn: &Connection) -> Result<()> {
 
 const COLUMNS: &str =
     "id, key, source, title, url, description, use_for, enabled, header_names, auth_method,
-    default_permission, tool_permissions, tool_accepted, config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
+    default_permission, tool_permissions, tool_accepted, config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info, show_views";
 
 fn text(r: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<String> {
     Ok(r.get::<_, Option<String>>(name)?.unwrap_or_default())
@@ -239,6 +243,7 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         last_test_message: r.get("last_test_message")?,
         tools,
         server_info: serde_json::from_str(&text("server_info")?).unwrap_or_default(),
+        shows_views: r.get::<_, Option<bool>>("show_views")?.unwrap_or(true),
     })
 }
 
