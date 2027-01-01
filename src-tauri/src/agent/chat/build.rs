@@ -156,9 +156,9 @@ pub async fn owned_conversation(
 }
 
 /// The conversation a new turn goes to: a new one titled by the message, of
-/// the bot the request names on the chat surface and the built-in one's
-/// elsewhere, or the named one (404 when it is not the trader's). The flag
-/// says whether this request opened it.
+/// the bot the request names, typed or spoken (beside the chart, always the
+/// built-in one), or the named one (404 when it is not the trader's). The
+/// flag says whether this request opened it.
 pub async fn conversation_for(
     app: &Arc<AppState>,
     caller: &Caller,
@@ -170,8 +170,8 @@ pub async fn conversation_for(
     let raw = body.get("conversation_id");
     if matches!(raw, None | Some(Value::Null)) || raw == Some(&Value::String(String::new())) {
         let bot = match surface {
-            Surface::Chat => bots::named(body.get("bot_id"))?,
-            Surface::Chart | Surface::Voice => None,
+            Surface::Chat | Surface::Voice => bots::named(body.get("bot_id"))?,
+            Surface::Chart => None,
         };
         let opened = conversations::open(app, &caller.user, &title, surface.as_str(), bot).await?;
         return Ok((opened, true));

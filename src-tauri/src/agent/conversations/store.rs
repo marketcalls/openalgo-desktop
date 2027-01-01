@@ -243,6 +243,7 @@ pub struct NewConversation {
 }
 
 /// Open a conversation of the built-in bot's.
+#[cfg(test)]
 pub fn create_conversation(
     conn: &Connection,
     user: &str,

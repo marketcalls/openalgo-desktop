@@ -167,12 +167,8 @@ pub async fn create(
         .take(300)
         .collect();
     let bot_id = bots::named(body.get("bot_id"))?;
-    if bot_id.is_some() && surface != "chat" {
-        return Err(Refusal::bad_request(if surface == "chart" {
-            TRADING_PANEL_BOT
-        } else {
-            "Only a chat conversation belongs to a bot"
-        }));
+    if bot_id.is_some() && surface == "chart" {
+        return Err(Refusal::bad_request(TRADING_PANEL_BOT));
     }
     let row = open(app, user, &title, &surface, bot_id).await?;
     Ok(json!({"status": "success", "data": row.to_json()}))

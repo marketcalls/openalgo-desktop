@@ -480,6 +480,44 @@ async fn the_charts_assistant_stays_out_of_other_bots_chats() {
     assert_eq!(v["data"]["bot_id"], Value::Null);
 }
 
+/// A question spoken in a bot's new chat is that bot's. The first spoken
+/// line opens the chat, so it has to name the bot too; a bot that cannot
+/// have it leaves no chat, and the question after it is refused.
+#[tokio::test]
+async fn a_chat_opened_by_voice_is_the_bots_it_was_opened_for() {
+    let live = live(vec![said("1"), said("2")]).await;
+    let h = &live.h;
+    let bot = made(h, json!({"name": "Desk"})).await;
+    let spoken = |bot: Value| async move {
+        let line = json!({"role": "trader", "text": "buy one SBIN", "bot_id": bot});
+        let (s, v) = h
+            .json("POST", "/agent/api/voice/transcript", Some(line))
+            .await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        v["data"]["conversation_id"].clone()
+    };
+    let opened = spoken(json!(bot)).await;
+    ask(h, json!({"conversation_id": opened, "surface": "voice"})).await;
+    // Or the question is there first.
+    ask(h, json!({"bot_id": bot, "surface": "voice"})).await;
+    for n in 0..2 {
+        assert!(
+            !tools_of(h, n).contains(&"place_order".to_string()),
+            "{}",
+            n
+        );
+        assert!(prompt_of(h, n).contains("Desk"), "{}", n);
+    }
+    change(h, bot, json!({"archived": true})).await;
+    for nobody in [json!(bot), json!(99), json!("Desk")] {
+        assert_eq!(spoken(nobody.clone()).await, Value::Null);
+        let ask = json!({"message": "buy one SBIN", "bot_id": nobody, "surface": "voice"});
+        let (s, _) = h.json("POST", "/agent/api/chat/stream", Some(ask)).await;
+        assert!(s.is_client_error(), "{}: {}", nobody, s);
+    }
+    assert_eq!(h.fake.sent().len(), 2);
+}
+
 #[tokio::test]
 async fn a_new_chat_names_a_bot_that_exists() {
     let h = harness(vec![]).await;
