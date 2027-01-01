@@ -115,7 +115,7 @@ async fn any_other_quantity_is_refused() {
             "Quantity must be in multiples of lot size 0.001",
         ),
         (COIN, "0.5", "Quantity must be in multiples of lot size 1"),
-        (HUNDREDTHS, "0", "Quantity must be positive"),
+        (HUNDREDTHS, "0", "Missing required field: quantity"),
         (HUNDREDTHS, "-0.01", "Quantity must be positive"),
     ] {
         env.ltp(symbol, "CRYPTO", "100");

@@ -1,5 +1,5 @@
 {
-  "about": "Fields OpenAlgo web added to an answer after the golden fixtures were recorded. The desktop sends each one; a test that compares a reply with a recording that predates the field takes it out of the reply first, and fails when the reply lacks it. Every entry names the web change that added the field. Remove an entry once its fixtures are recorded again.",
+  "about": "Fields OpenAlgo web added to an answer after the golden fixtures were recorded. The desktop sends each one; a test that compares a reply with a recording that predates the field takes it out of the reply first, and fails when the reply lacks it. Every entry names the web change that added the field. A pointer with /*/ names a field of every row of a list. Remove an entry once its fixtures are recorded again.",
   "fields": [
     {
       "fixture": "funds/",
@@ -12,6 +12,18 @@
       "pointer": "/data/total_charges",
       "web": "4bce67c35 (marketcalls/openalgo#2496)",
       "why": "And the charges paid since the last funds reset."
+    },
+    {
+      "fixture": "positionbook/",
+      "pointer": "/data/*/waiting",
+      "web": "742144e25 (marketcalls/openalgo#2908)",
+      "why": "The logged-in broker does not offer this open sandbox position."
+    },
+    {
+      "fixture": "positionbook/",
+      "pointer": "/data/*/message",
+      "web": "742144e25 (marketcalls/openalgo#2908)",
+      "why": "What keeps the sandbox position open, or empty text."
     }
   ]
 }
