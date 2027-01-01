@@ -190,8 +190,9 @@ pub fn forget_all(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// At the start: remove the files no row names, and the rows with no file.
-/// A file written since `started` belongs to an answer that runs already.
+/// At the start: remove the files no row names, the rows with no file, and the
+/// folders of chats that are gone. A file written since `started` belongs to an
+/// answer that runs already.
 pub fn sweep(app: &AppState, started: SystemTime) -> Result<()> {
     let conn = app.sqlite.conn()?;
     let mut rows = conn.prepare("SELECT id, conversation_id, mime FROM ag_media")?;
@@ -227,8 +228,22 @@ pub fn sweep(app: &AppState, started: SystemTime) -> Result<()> {
                 file::remove(&path);
             }
         }
-        // Only when nothing is left in it.
-        let _ = std::fs::remove_dir(&folder);
+        // An answer of a chat that is there may be about to write into it.
+        if !is_of_a_chat(&conn, &folder)? {
+            // Only when nothing is left in it.
+            let _ = std::fs::remove_dir(&folder);
+        }
     }
     Ok(())
+}
+
+/// Whether a folder's chat is there. Asked once the folder is, which is made
+/// after its chat.
+fn is_of_a_chat(conn: &Connection, folder: &Path) -> Result<bool> {
+    let name = folder.file_name().and_then(|name| name.to_str());
+    let Some(chat) = name.and_then(|name| name.parse::<i64>().ok()) else {
+        return Ok(false);
+    };
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_conversation WHERE id = ?1)";
+    Ok(conn.query_row(sql, [chat], |r| r.get(0))?)
 }

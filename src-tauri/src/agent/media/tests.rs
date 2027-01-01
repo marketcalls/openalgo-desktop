@@ -685,6 +685,21 @@ async fn a_start_removes_what_no_chat_names() {
     assert_eq!(d.rows(), 2);
 }
 
+/// The first answer after a start makes its chat's folder while the start
+/// tidies: the folder is not taken away before the file is in it.
+#[tokio::test]
+async fn a_start_leaves_the_folder_a_chat_is_about_to_write_into() {
+    let d = desk().await;
+    let app = &d.t.ctx;
+    let of = |chat: i64| file::folder(&app.data_dir, chat);
+    for folder in [of(d.chat), of(999), file::root(&app.data_dir).join("x")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    store::sweep(app, SystemTime::now()).unwrap();
+    assert!(of(d.chat).exists());
+    assert!(!of(999).exists() && !file::root(&app.data_dir).join("x").exists());
+}
+
 // --------------------------------------------- the addresses to choose from
 
 fn offered(address: &str, alt: &str) -> Offered {
