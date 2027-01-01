@@ -30,6 +30,8 @@ taken out of the tool's own answer, and the card is refreshed through
   are limited to 300 a minute, as on the web.
 - **A read that failed** is told in a sentence for a trader. The web shows the
   tool's own text, written for the model; the desktop keeps that for the log.
+- **The total P&L of a positions card** is shown only when every listed row has
+  a P&L. The web adds up the rows it knows, which reads as the whole book's.
 - **The registry is shorter for now**: the eight reads of the cards (quote,
   quotes, depth, candles, positions, holdings, order book, funds). The reads of
   the interactive views join with them.

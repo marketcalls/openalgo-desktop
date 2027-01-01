@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `snapshot` | a card for what a read returned; the live quotes card once it goes live | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
  * chart by mounting `CandleViz` in its inline variant, so the number of things
@@ -32,7 +33,8 @@
  * Adding a renderer is a `kind` and a branch. That is the whole contract.
  */
 
-import { lazy, Suspense } from 'react'
+import { lazy, type ReactNode, Suspense, useMemo } from 'react'
+import { ViewHostContext } from '@/lib/agent/viewScope'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
@@ -41,6 +43,7 @@ import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
+import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
@@ -76,6 +79,8 @@ export interface VizBlockProps {
    * written a piece at a time and the renderer holds back the unresolved tail.
    */
   streaming?: boolean
+  /** The chat the block is in, for a card that reads again. Null until it is saved. */
+  conversationId?: number | null
   /** Extra classes on the block, for a host that needs to adjust margins. */
   className?: string
 }
@@ -85,9 +90,19 @@ export interface VizBlockProps {
  *
  * @param item - The visualization to draw.
  * @param streaming - Whether the turn is still writing into it.
+ * @param conversationId - The chat the block is in.
  * @param className - Extra classes on the block.
  */
-export function VizBlock({ item, streaming, className }: VizBlockProps) {
+export function VizBlock({ item, streaming, conversationId, className }: VizBlockProps) {
+  const host = useMemo(
+    () => (conversationId === undefined ? null : { conversationId }),
+    [conversationId]
+  )
+  const card = drawCard(item, streaming, className)
+  return host ? <ViewHostContext.Provider value={host}>{card}</ViewHostContext.Provider> : card
+}
+
+function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): ReactNode {
   switch (item.kind) {
     case 'candles':
       return (
@@ -118,6 +133,15 @@ export function VizBlock({ item, streaming, className }: VizBlockProps) {
     case 'live_combo':
       return (
         <LiveComboCard
+          spec={item.spec}
+          title={item.title}
+          source={item.source}
+          className={className}
+        />
+      )
+    case 'snapshot':
+      return (
+        <SnapshotCard
           spec={item.spec}
           title={item.title}
           source={item.source}

@@ -1299,3 +1299,33 @@ Feature: The Agent and the chart Assistant
     Given a positions card in an answer
     When the trader switches analyzer mode on and the card is refreshed
     Then it shows the positions of analyzer mode
+
+  # Source: src/components/agent/viz/snapshot/SnapshotCard.tsx
+  # Test: src/components/agent/viz/snapshot/SnapshotCard.test.tsx "swaps a quote for the realtime card in Quote mode, in place"
+  # Test: src/components/agent/viz/snapshot/SnapshotCard.test.tsx "streams at most twelve instruments, and gives every one back when the page is left"
+  @FR-AI-136
+  Scenario: A card of fifteen quotes goes live
+    Given an answer has a card of 15 quotes
+    When the trader presses Go live
+    Then 12 of them show live prices, and the card says that 3 are not on it
+    And no price is taken for the card once the page is left
+
+  # Source: src/components/agent/viz/snapshot/WatchlistCard.tsx
+  # Test: src/components/agent/viz/snapshot/WatchlistCard.test.tsx "draws no line for a row whose read failed, and keeps the rest"
+  # Test: src/components/agent/viz/VizBlock.test.tsx "draws a snapshot, whose trend line reads in the chat the block is in"
+  @FR-AI-136
+  Scenario: The last session of one instrument cannot be read
+    Given an answer has a card of several quotes
+    When the candles of one of them cannot be read
+    Then that row has no line, and its figures stay
+    And the other rows have theirs
+
+  # Source: src/components/agent/viz/snapshot/AccountCards.tsx
+  # Test: src/components/agent/viz/snapshot/AccountCards.test.tsx "gives no total while the P&L of one row is missing"
+  # Test: src/components/agent/viz/snapshot/AccountCards.test.tsx "marks Analyzer funds, and says when a figure is missing rather than writing zero"
+  @FR-AI-137
+  Scenario: The broker did not report the P&L of one position
+    Given an answer has a card of two positions
+    When the P&L of one of them is missing
+    Then that figure is shown as not reported
+    And the card shows no total P&L

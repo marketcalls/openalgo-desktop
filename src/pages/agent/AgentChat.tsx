@@ -637,6 +637,7 @@ export default function AgentChat() {
                     }
                     busy={running}
                     showUsage={showUsage}
+                    conversationId={conversationId}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
