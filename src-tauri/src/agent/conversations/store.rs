@@ -570,13 +570,17 @@ pub fn list_messages(conn: &Connection, conversation_id: i64, limit: i64) -> Res
 
 /// The trader's own among a conversation's newest `limit` of them, oldest
 /// first, each with whether it was sent while an answer was written.
+///
+/// SECURITY: a message OpenAlgo started an answer with has a bot's words, so
+/// it is there without them: what the trader sent into that answer is not
+/// taken for part of an earlier question.
 pub fn trader_messages(
     conn: &Connection,
     conversation_id: i64,
     limit: i64,
 ) -> Result<Vec<(String, bool)>> {
     let mut st = conn.prepare(
-        "SELECT content, sent_mid_turn FROM ag_message
+        "SELECT IIF(origin IS NULL, content, ''), sent_mid_turn FROM ag_message
          WHERE conversation_id = ?1 AND role = 'user'
          ORDER BY created_at DESC, id DESC LIMIT ?2",
     )?;

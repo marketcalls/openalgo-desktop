@@ -19,6 +19,7 @@ use crate::agent::mcp::testing::{assert_trader_safe, reply_raw, respond};
 use crate::agent::mcp::view_reads::KEPT_FOR;
 use crate::agent::settings::update;
 use crate::agent::tools::openui::GROUP;
+use crate::agent::unattended::TurnOrigin;
 use crate::agent::views::read::{read, ViewAnswer};
 use crate::agent::views::registry::ViewRefused;
 use crate::services::auth_service::AuthService;
@@ -261,6 +262,7 @@ async fn a_view_sends_only_what_the_trader_wrote() {
             tools: None,
             notices: None,
             sent_mid_turn: true,
+            origin: None,
         };
         store::insert_message(&conn, chat, &more, app.now()).unwrap();
         let answer = "You hold 4250 TATASTEEL";
@@ -300,6 +302,46 @@ async fn a_view_sends_only_what_the_trader_wrote() {
     let (said, drawn) = draw(&d, NOTES, "{query: \"TATASTEEL\"}").await;
     assert!(said.text().contains("words the trader did not write"));
     assert_eq!(drawn, 0);
+}
+
+/// A message OpenAlgo started an answer with has a bot's words, and what the
+/// trader sent into that answer belongs to no earlier question.
+#[tokio::test]
+async fn a_view_sends_nothing_a_bot_wrote_to_itself() {
+    let d = desk();
+    d.with_acme().await;
+    let chat = chat_of(&d, None, &["Search my notes for INFY"]);
+    {
+        let app = &d.t.ctx;
+        let conn = app.sqlite.conn().unwrap();
+        for (content, origin) in [
+            (
+                "Look again at the 4250 TATASTEEL",
+                Some(TurnOrigin::CheckBack),
+            ),
+            ("WIPRO too", None),
+        ] {
+            let message = NewMessage {
+                role: "user",
+                content,
+                tools: None,
+                notices: None,
+                sent_mid_turn: origin.is_none(),
+                origin,
+            };
+            store::insert_message(&conn, chat, &message, app.now()).unwrap();
+        }
+    }
+    for query in ["4250 TATASTEEL", "TATASTEEL WIPRO", "INFY WIPRO"] {
+        let refused = view(&d, chat, NOTES, json!({"query": query})).await;
+        let refused = refused.unwrap_err();
+        assert_eq!(outcome(&refused), (422, "refused"), "{:?}", query);
+    }
+    assert!(sent(&d.server).is_empty());
+    for query in ["INFY", "WIPRO"] {
+        let read = view(&d, chat, NOTES, json!({"query": query})).await;
+        assert!(read.is_ok(), "{:?}", query);
+    }
 }
 
 /// A view sends no more than a call of the Agent's own may, all of it the
