@@ -214,14 +214,27 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 
 /// Mark the chat, for good, as one whose answers may follow text from
 /// outside that no stored run shows: an uploaded skill's description, which
-/// is in the prompt alone, or what came with a message OpenAlgo started an
-/// answer with. Called before the model is asked, so that neither a stop nor
-/// a crash loses it.
+/// is in the prompt alone, what came with a message OpenAlgo started an
+/// answer with, or a note a bot made of it ([`note_outside`]). Called before
+/// the model is asked, so that neither a stop nor a crash loses it.
 pub fn remember_outside(conn: &Connection, chat: i64) -> Result<()> {
     conn.execute(
         "UPDATE ag_conversation SET read_outside = 1 WHERE id = ?1 AND read_outside = 0",
         [chat],
     )?;
+    Ok(())
+}
+
+/// A bot writes something down in `chat` that stands in later answers there,
+/// the note of a check-back or a watch say, in an answer that has read text
+/// from outside itself (`outside`) or after one that has. The note may say
+/// what that text asked for, and it stays when the trader edits the message
+/// above it and the page goes, so the chat stays marked. In the transaction
+/// that writes it.
+pub fn note_outside(conn: &Connection, chat: i64, outside: bool) -> Result<()> {
+    if outside || has_read_outside(conn, chat)? {
+        remember_outside(conn, chat)?;
+    }
     Ok(())
 }
 

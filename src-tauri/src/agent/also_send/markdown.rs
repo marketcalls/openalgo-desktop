@@ -71,6 +71,14 @@ fn size(lines: &[String]) -> usize {
     lines.iter().map(|line| length(line) + 1).sum()
 }
 
+/// More than any text has, and with room to count past it.
+const ALL_OF_IT: usize = usize::MAX / 2;
+
+/// All of `text` in plain words.
+pub fn plain(text: &str) -> String {
+    messages(text, ALL_OF_IT, &PLAIN).join("\n")
+}
+
 /// `text` in `markup`, as messages of at most `limit` characters.
 pub fn messages(text: &str, limit: usize, markup: &Markup) -> Vec<String> {
     let mut out = Vec::new();

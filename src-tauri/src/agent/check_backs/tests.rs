@@ -45,6 +45,7 @@ fn add_at(
         note: "NIFTY against 24,450",
         due_at: due,
         set_with: &SetWith::default(),
+        outside: false,
     };
     store::add(conn, &new, nine()).unwrap()
 }

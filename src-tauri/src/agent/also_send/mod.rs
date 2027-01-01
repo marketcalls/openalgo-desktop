@@ -8,7 +8,8 @@
 //! - **The trader chooses.** They tick a channel beside the check-back or the
 //!   watch, or ask for it in the chat; what a bot names where nobody asked,
 //!   or where text from outside may have, is not taken ([`Chooser`]).
-//! - **What leaves is masked first**, whole, before it is laid out and cut
+//! - **What leaves is masked first**, before it is laid out and cut, as it is
+//!   written and as it will be read
 //!   ([`leaving::masked`](crate::agent::leaving::masked)): no key and no
 //!   account id of the broker goes with it.
 //!
@@ -18,7 +19,7 @@
 pub mod deliver;
 mod inline;
 mod layout;
-mod markdown;
+pub(super) mod markdown;
 
 use crate::agent::bots::lasting::Asker;
 use crate::agent::check_backs;
@@ -202,6 +203,11 @@ impl Chooser {
             asker: Asker::of(ctx, None),
             started_for: ctx.unattended,
         }
+    }
+
+    /// The answer the bot calls in has read text from outside OpenAlgo.
+    pub fn has_read_outside(&self) -> bool {
+        self.asker.outside
     }
 
     /// What `raw` comes to for a row that has `stored`; the refusal is for

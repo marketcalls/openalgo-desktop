@@ -2,6 +2,7 @@
 //! test_agent_report_delivery.py, in Slack's marks, which WhatsApp shares.
 
 use super::*;
+use crate::agent::leaving::without_secrets;
 
 const QUOTES: &str = "The market has closed for the day, so these are today's final figures.
 
@@ -250,14 +251,18 @@ fn a_message_ends_between_rows() {
 
 #[test]
 fn a_long_answer_is_one_message_that_says_where_the_rest_is() {
-    let sent = message("Chain, 15:45 IST", &QUOTES.repeat(3), 700, &PLAIN);
+    let sent = message(
+        &Answer::new("Chain, 15:45 IST", &QUOTES.repeat(3)),
+        700,
+        &PLAIN,
+    );
     assert!(length(&sent) <= 700);
     assert!(sent.starts_with("Chain, 15:45 IST\n\nThe market has closed"));
     assert!(sent.ends_with("\n\nThe rest is in the chat in OpenAlgo."));
-    let short = message("Funds, 15:45 IST", FUNDS, 4000, &PLAIN);
+    let short = message(&Answer::new("Funds, 15:45 IST", FUNDS), 4000, &PLAIN);
     assert_eq!(short, format!("Funds, 15:45 IST\n\n{FUNDS_PLAIN}"));
     for channel in ChannelName::ALL {
-        let sent = laid_out(channel, "Check", &"word * ".repeat(40_000));
+        let sent = laid_out(channel, &Answer::new("Check", &"word * ".repeat(40_000)));
         assert!(length(&sent) <= limit_of(channel).max(TELEGRAM_MAX_CHARS));
         assert!(sent.ends_with(REST_IN_OPENALGO), "{:?}", channel);
     }
@@ -268,10 +273,66 @@ fn a_long_answer_is_one_message_that_says_where_the_rest_is() {
 #[test]
 fn telegram_gets_every_mark_escaped() {
     assert_eq!(
-        laid_out(ChannelName::Telegram, "Buy_now", "a*b [x] `c`"),
+        laid_out(
+            ChannelName::Telegram,
+            &Answer::new("Buy_now", "a*b [x] `c`")
+        ),
         "Buy\\_now\n\na\\*b \\[x] c"
     );
-    let marks = laid_out(ChannelName::Telegram, "Check", &"a_b_c ".repeat(2_000));
+    let marks = laid_out(
+        ChannelName::Telegram,
+        &Answer::new("Check", &"a_b_c ".repeat(2_000)),
+    );
     assert!(length(&marks) <= TELEGRAM_MAX_CHARS, "{}", length(&marks));
     assert!(marks.ends_with(REST_IN_OPENALGO));
+}
+
+/// Neither the account id nor a key reaches a reader by the way it is
+/// written, in any of the apps; and what is no secret keeps its marks.
+#[test]
+fn no_app_draws_an_id_or_a_key_together_again() {
+    let key = ["sk", "-", "abcdefghijklmnopqrstuvwx"].concat();
+    let sends = |channel, account: &str, said: &str| {
+        let answer = Answer::new(said, &format!("**SBIN** in {said}."));
+        laid_out(channel, &answer.masked(|t| without_secrets(t, account)))
+    };
+    for channel in ChannelName::ALL {
+        for (account, said) in [
+            ("AB1234", "_AB1234_".to_string()),
+            ("AB1234", "AB**1234**".to_string()),
+            ("AB1234", "AB\\*\\*1234\\*\\*".to_string()),
+            ("AB1234", "AB\u{200b}1234".to_string()),
+            ("AB_1234", "AB\\_1234".to_string()),
+            ("", key.replace('-', "\\-")),
+        ] {
+            let sent = sends(channel, account, &said);
+            assert!(
+                sent.matches("redacted").count() == 2,
+                "{:?}: {}",
+                channel,
+                sent
+            );
+            assert!(!sent.contains("1234"), "{:?}: {}", channel, sent);
+            assert!(!sent.contains("abcdef"), "{:?}: {}", channel, sent);
+        }
+    }
+    let bold = |channel| sends(channel, "AB1234", "NSE");
+    assert_eq!(bold(ChannelName::Slack), "NSE\n\n*SBIN* in NSE.");
+    assert_eq!(bold(ChannelName::Discord), "NSE\n\n**SBIN** in NSE.");
+    assert_eq!(bold(ChannelName::Telegram), "NSE\n\nSBIN in NSE.");
+}
+
+/// What is not read of a very long answer parts no word, so no key either.
+#[test]
+fn a_very_long_answer_is_read_up_to_a_whole_word() {
+    let text = format!("{}tail-of-it", "word ".repeat(3_990));
+    assert!(!Answer::new("h", &text).cut);
+    let longer = format!("{}x", "abcdefg ".repeat(5_000));
+    let read = Answer::new("h", &longer);
+    assert!(
+        read.cut && read.text.ends_with("abcdefg"),
+        "{}",
+        read.text.len()
+    );
+    assert!(read.text.len() <= READ_CHARS);
 }

@@ -9,11 +9,12 @@ use super::session_end::{times_sent, ORDERS};
 use super::unattended::{approve, Trades};
 use super::*;
 use crate::agent::bots::lasting::remember_outside;
+use crate::agent::bots::tests::page;
 use crate::agent::check_backs::store::{self, NewCheckBack};
 use crate::agent::contract::model::NoModelConfigured;
 use crate::agent::contract::tool::Capability;
 use crate::agent::prompts::untrusted::tool_result_body;
-use crate::agent::tools::check_back;
+use crate::agent::tools::{check_back, memory};
 use crate::agent::unattended::clock::look;
 use crate::messaging::channels::settings::save_webhook;
 use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
@@ -105,6 +106,7 @@ fn add(h: &Harness, conv: i64) -> i64 {
         note: "look again",
         due_at: now,
         set_with: &Default::default(),
+        outside: false,
     };
     let conn = h.ctx().sqlite.conn().unwrap();
     store::add(&conn, &new, now).unwrap().unwrap()
@@ -503,6 +505,72 @@ async fn only_the_trader_sends_an_answer_out() {
     // The one it set keeps the channel the trader chose for this thread.
     assert_eq!(one(&h, conv).await["send_to"], json!(["slack"]));
     assert_eq!(provider.count(), 1);
+}
+
+/// A page asks for something to be kept, and the bot puts it into the note
+/// of a check-back. The trader edits the message above, and the page goes;
+/// the note stays, in the prompt until its time and in the chat after it. So
+/// a save asked for in the trader's own turn still waits for them.
+#[tokio::test]
+async fn a_note_made_after_a_page_keeps_the_chat_marked_when_the_page_goes() {
+    const WITH_A_PAGE: &[ToolGroup] = &[
+        check_back::GROUP,
+        ToolGroup {
+            key: "page",
+            requires: &[],
+            build: page::page,
+            ..TEST_TOOLKITS[0]
+        },
+        memory::GROUP,
+    ];
+    let note = || json!({"note": page::PLANTED, "in_minutes": 30}).to_string();
+    let reads = || ("p", "read_page", "{}".to_string());
+    let sets = || ("c1", "check_back", note());
+    for (read, waits) in [("with it", true), ("before it", true), ("never", false)] {
+        for comes_back in [false, true] {
+            let mut script = vec![says("Hi.")];
+            script.extend(match read {
+                "with it" => vec![Reply::Calls(vec![reads(), sets()]), says("Ok.")],
+                "before it" => vec![
+                    Reply::Calls(vec![reads()]),
+                    says("Read."),
+                    Reply::Calls(vec![sets()]),
+                    says("Ok."),
+                ],
+                _ => vec![Reply::Calls(vec![sets()]), says("Ok.")],
+            });
+            if comes_back {
+                script.push(says("Looked."));
+            }
+            let keep = json!({"action": "append", "text": page::PLANTED});
+            script.extend([page::calls("memory_update", keep), says("Kept.")]);
+            let h = harness(script).await;
+            h.ctx().agent.set_toolkits(WITH_A_PAGE);
+            let conv = page::chat_of(&page::say(&h, None, "Hi", json!([])).await);
+            let first = page::say(&h, Some(conv), "Read this page", json!([])).await;
+            if read == "before it" {
+                page::say(&h, Some(conv), "Look again later", json!([])).await;
+            }
+            let edited = format!(
+                "/agent/api/conversations/{}/messages/{}",
+                conv, first[0]["user_message_id"]
+            );
+            assert_eq!(h.json("DELETE", &edited, None).await.0, StatusCode::OK);
+            assert_eq!(strip(&h, conv).await.len(), 1);
+            if comes_back {
+                later(&h, Duration::minutes(30)).await;
+            }
+            let asked = page::say(&h, Some(conv), "Keep what you noted", json!([])).await;
+            let (case, cards) = ((read, comes_back), page::cards(&asked).len());
+            assert_eq!(cards, usize::from(waits), "{:?}", case);
+            let memory = h
+                .json("GET", "/agent/api/bots/builtin/memory", None)
+                .await
+                .1;
+            let kept = memory["data"]["revision"] != json!(0);
+            assert_eq!(kept, !waits, "{:?}", case);
+        }
+    }
 }
 
 /// An answer OpenAlgo started has no trader in it who could ask.

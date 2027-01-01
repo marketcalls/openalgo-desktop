@@ -2,6 +2,10 @@
 //! the web's; `run_id`, the answer it started, and `seen`, what a watch that
 //! became it saw, are the desktop's own.
 //!
+//! What a note or a broker's words bring into a chat from outside is kept on
+//! the chat and not on the row ([`note_outside`]): the note stands in the
+//! prompt of every answer there until its time comes.
+//!
 //! A row goes from `pending` (or `paused` by the trader, and back) to
 //! `starting` to `started`, or ends as `failed` or `cancelled`. Every step is
 //! one update that names the state it starts from, so of two that reach for a
@@ -10,6 +14,7 @@
 
 use super::times::label;
 use crate::agent::also_send::{SendTo, SetWith};
+use crate::agent::bots::lasting::note_outside;
 use crate::agent::conversations::store::{iso, stamp, STORED};
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
@@ -48,7 +53,6 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             options TEXT NOT NULL DEFAULT '{}',
             watch_id INTEGER,
             seen TEXT,
-            seen_outside INTEGER NOT NULL DEFAULT 0,
             sent TEXT,
             resumed_at TEXT,
             run_id TEXT,
@@ -78,8 +82,6 @@ pub struct CheckBack {
     /// The watch that became it, and what that saw.
     pub watch: Option<i64>,
     pub seen: Option<String>,
-    /// That holds a broker's own words.
-    pub seen_outside: bool,
     sent: Option<String>,
     pub resumed_at: Option<DateTime<Utc>>,
     pub run_id: Option<String>,
@@ -99,7 +101,7 @@ macro_rules! check_backs {
     ($($which:expr),+) => {
         concat!(
             "SELECT id, user_id, bot_id, conversation_id, note, due_at, status, outcome,
-                options, watch_id, seen, seen_outside, sent, resumed_at, run_id, created_at
+                options, watch_id, seen, sent, resumed_at, run_id, created_at
              FROM ag_check_back WHERE ",
             $($which),+
         )
@@ -120,11 +122,10 @@ impl CheckBack {
             set_with: SetWith::read(&r.get::<_, String>(8)?),
             watch: r.get(9)?,
             seen: r.get(10)?,
-            seen_outside: r.get(11)?,
-            sent: r.get(12)?,
-            resumed_at: r.get::<_, Option<String>>(13)?.map(|at| time(&at)),
-            run_id: r.get(14)?,
-            created_at: r.get(15)?,
+            sent: r.get(11)?,
+            resumed_at: r.get::<_, Option<String>>(12)?.map(|at| time(&at)),
+            run_id: r.get(13)?,
+            created_at: r.get(14)?,
         })
     }
 
@@ -197,6 +198,8 @@ pub struct NewCheckBack<'a> {
     pub note: &'a str,
     pub due_at: DateTime<Utc>,
     pub set_with: &'a SetWith,
+    /// The answer that sets it has read text from outside OpenAlgo.
+    pub outside: bool,
 }
 
 /// Set one, unless its chat or its bot waits for as many as they may; its
@@ -251,6 +254,7 @@ pub fn add(
         return Ok(Err(CHAT_DELETED.into()));
     }
     let id = tx.last_insert_rowid();
+    note_outside(&tx, new.conversation, new.outside)?;
     prune(&tx, new.conversation)?;
     tx.commit()?;
     Ok(Ok(id))

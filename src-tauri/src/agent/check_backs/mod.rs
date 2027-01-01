@@ -13,7 +13,9 @@
 //! **A reminder is no permission.** The answer it starts is offered the order
 //! tools only where the chat it was set in had them on, and every order in it
 //! waits for the trader. What it was set with is stored with it; nothing the
-//! bot says later adds to that.
+//! bot says later adds to that. A note made after text from outside keeps its
+//! chat marked as one that has read it
+//! ([`note_outside`](crate::agent::bots::lasting::note_outside)).
 
 pub mod page;
 pub mod source;
@@ -134,6 +136,7 @@ pub async fn set(app: &Arc<AppState>, by: Setter, wanted: Wanted) -> Told {
             note: &note,
             due_at,
             set_with: &by.set_with(chosen.to.clone()),
+            outside: by.chooser.has_read_outside(),
         };
         Ok(store::add(conn, &new, now)?.map(|id| {
             format!(

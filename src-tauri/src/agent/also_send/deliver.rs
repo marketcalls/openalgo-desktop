@@ -9,7 +9,7 @@
 //! still waits at a sign-out is not sent after it. Whether the channel is on,
 //! and where it reaches, is read when it is sent, not when it was queued.
 
-use super::layout::laid_out;
+use super::layout::{laid_out, Answer};
 use super::SendTo;
 use crate::agent::leaving::masked;
 use crate::messaging::channels::lane::Lane;
@@ -57,7 +57,7 @@ pub struct Outgoing {
 pub struct Lanes(Mutex<HashMap<ChannelName, Arc<Lane>>>);
 
 impl Lanes {
-    fn of(&self, app: &Arc<AppState>, channel: ChannelName) -> Arc<Lane> {
+    pub(super) fn of(&self, app: &Arc<AppState>, channel: ChannelName) -> Arc<Lane> {
         let mut lanes = self.0.lock();
         lanes
             .entry(channel)
@@ -81,10 +81,10 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
     let session = app_session(app);
     // Masked now, while the account it may name is the one connected.
     let laid = app.blocking(move |ctx| {
-        let (heading, text) = (masked(ctx, &heading), masked(ctx, &text));
+        let answer = Answer::new(&heading, &text).masked(|text| masked(ctx, text));
         let texts = to.channels().iter();
         Ok(texts
-            .map(|channel| (*channel, laid_out(*channel, &heading, &text)))
+            .map(|channel| (*channel, laid_out(*channel, &answer)))
             .collect::<Vec<_>>())
     });
     let laid = match laid.await {

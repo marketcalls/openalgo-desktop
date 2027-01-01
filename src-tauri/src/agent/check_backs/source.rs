@@ -259,7 +259,8 @@ fn opening(row: &CheckBack, now: DateTime<Utc>) -> Opening {
         trading: row.set_with.trading_enabled,
         web_search: row.set_with.web_search,
         search_words: None,
-        carries_outside: row.seen_outside,
+        // Its chat was marked when its note or its words were stored.
+        carries_outside: false,
     }
 }
 

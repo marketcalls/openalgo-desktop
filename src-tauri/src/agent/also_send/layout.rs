@@ -34,18 +34,56 @@ fn markup_of(channel: ChannelName) -> &'static Markup {
     }
 }
 
+/// An answer to lay out: its heading, and as much of its text as is read.
+pub struct Answer {
+    heading: String,
+    text: String,
+    /// There is more of it than is read.
+    cut: bool,
+}
+
+impl Answer {
+    pub fn new(heading: &str, text: &str) -> Answer {
+        let read = beginning(text);
+        Answer {
+            heading: heading.to_string(),
+            text: read.to_string(),
+            cut: read.len() < text.len(),
+        }
+    }
+
+    /// Its words as `mask` leaves them.
+    pub fn masked(self, mask: impl Fn(&str) -> String) -> Answer {
+        Answer {
+            heading: mask(&self.heading),
+            text: mask(&self.text),
+            cut: self.cut,
+        }
+    }
+}
+
+/// The part of `text` that is read. It ends between two words: of a key that
+/// was parted here nothing would tell what it is.
+fn beginning(text: &str) -> &str {
+    let Some((end, _)) = text.char_indices().nth(READ_CHARS) else {
+        return text;
+    };
+    let read = &text[..end];
+    read.rfind(char::is_whitespace)
+        .map_or(read, |at| &read[..at])
+}
+
 /// An answer as one message for a phone, of at most `limit` characters.
-fn message(heading: &str, text: &str, limit: usize, markup: &Markup) -> String {
+fn message(answer: &Answer, limit: usize, markup: &Markup) -> String {
+    let Answer { heading, text, cut } = answer;
     let room = limit.saturating_sub(length(heading) + 2);
-    let read: String = text.chars().take(READ_CHARS).collect();
-    let cut = read.len() < text.len();
-    let whole = messages(&read, room, markup);
+    let whole = messages(text, room, markup);
     if whole.len() < 2 && !cut {
         let text = whole.into_iter().next().unwrap_or_default();
         return format!("{}\n\n{}", heading, text).trim().to_string();
     }
     let room = room.saturating_sub(length(REST_IN_OPENALGO) + 2);
-    let first = messages(&read, room, markup).into_iter().next();
+    let first = messages(text, room, markup).into_iter().next();
     format!(
         "{}\n\n{}\n\n{}",
         heading,
@@ -54,12 +92,12 @@ fn message(heading: &str, text: &str, limit: usize, markup: &Markup) -> String {
     )
 }
 
-/// `heading` and `text` as `channel` gets them. Both are masked by now, so a
-/// key that the cut would split is gone whole.
-pub fn laid_out(channel: ChannelName, heading: &str, text: &str) -> String {
+/// `answer` as `channel` gets it. It is masked by now, so a key that the cut
+/// would split is gone whole.
+pub fn laid_out(channel: ChannelName, answer: &Answer) -> String {
     let mut limit = limit_of(channel);
     let markup = markup_of(channel);
-    let said = message(heading, text, limit, markup);
+    let said = message(answer, limit, markup);
     if channel != ChannelName::Telegram {
         return said;
     }
@@ -72,7 +110,7 @@ pub fn laid_out(channel: ChannelName, heading: &str, text: &str) -> String {
             break;
         }
         limit = limit.saturating_sub(over);
-        escaped = escape_telegram(&message(heading, text, limit, markup));
+        escaped = escape_telegram(&message(answer, limit, markup));
     }
     escaped
 }
