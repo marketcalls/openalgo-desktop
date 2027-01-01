@@ -1823,7 +1823,7 @@ async fn api_smart_order_refuses_a_fractional_target_a_contract_cannot_take() {
     app.shutdown().await;
 }
 
-async fn sandbox_held(app: &app::App, symbol: &str) -> i64 {
+async fn sandbox_held(app: &app::App, symbol: &str) -> openalgo_desktop_lib::quantity::Quantity {
     app.ctx
         .sandbox
         .open_position(symbol, "CRYPTO", "NRML")
