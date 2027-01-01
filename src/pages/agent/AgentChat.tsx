@@ -78,6 +78,7 @@ import {
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
@@ -818,6 +819,7 @@ export default function AgentChat() {
                     follow={{ botName: drawn.name, modelId: model.followed }}
                     disabled={running || model.moving}
                   />
+                  <ChatCommandLevel conversationId={conversationId} />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character

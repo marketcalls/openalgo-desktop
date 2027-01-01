@@ -102,6 +102,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 }))
 
 vi.mock('@/components/agent/VoiceButton', () => ({ VoiceButton: () => null }))
+vi.mock('@/components/agent/ChatCommandLevel', () => ({ ChatCommandLevel: () => null }))
 
 function open(path = '/agent') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

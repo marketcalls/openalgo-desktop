@@ -15,6 +15,7 @@ export type JournalOutcome =
   | 'blocked'
   | 'unknown'
   | 'approved'
+  | 'approved_by_level'
   | 'declined'
   | 'unanswered'
   | 'kept_nothing'

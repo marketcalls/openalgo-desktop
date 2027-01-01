@@ -944,6 +944,7 @@ export type MessageNotice =
       session_id: string
       requirements: ConfirmRequirement[]
       paper?: boolean
+      level?: string
     }
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }

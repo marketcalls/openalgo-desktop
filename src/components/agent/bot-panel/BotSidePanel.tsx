@@ -20,6 +20,7 @@ import {
 } from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
 import { cn } from '@/lib/utils'
+import { ApprovalsPage } from './ApprovalsPage'
 import { DetailsTab } from './DetailsTab'
 import { JournalTab } from './JournalTab'
 import { PanelHero } from './PanelHero'
@@ -306,6 +307,8 @@ function PageBody({
       return <ToolsPage bot={bot} toolkits={toolkits} onPatch={onPatch} />
     case 'connectors':
       return <ConnectorsPage bot={bot} onPatch={onPatch} />
+    case 'approvals':
+      return <ApprovalsPage key={botRef(bot)} bot={botRef(bot)} />
     case 'skills':
       return <SkillsPage key={botRef(bot)} owner={botRef(bot)} color={bot.color} />
     case 'history':

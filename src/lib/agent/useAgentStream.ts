@@ -99,6 +99,8 @@ export interface AgentPendingConfirm {
   requirements: ConfirmRequirement[]
   /** The orders it asks for go to the sandbox, as its bot trades there. */
   paper: boolean
+  /** The chat's approval level when it asked, in words. */
+  level?: string
 }
 
 export interface AgentMessage {
@@ -479,6 +481,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             sessionId: frame.session_id,
             requirements: frame.requirements ?? [],
             paper: frame.paper === true,
+            level: frame.level,
           }
           draft.streaming = false
           scheduleFlush()

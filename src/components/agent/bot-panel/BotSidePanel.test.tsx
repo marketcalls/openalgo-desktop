@@ -119,6 +119,19 @@ vi.mock('@/api/agentSkills', async (importOriginal) => ({
   }),
 }))
 
+vi.mock('@/api/agentCommands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentCommands')>()),
+  getCommandSettings: async (owner: BotRef) => ({
+    approval_level: owner === 7 ? 'full' : 'ask',
+    approval_label: owner === 7 ? 'Full access' : 'Ask for approval',
+    orders_kept: 'Orders keep their own approval at every level.',
+    levels: [
+      { level: 'ask', label: 'Ask for approval', approval_hint: 'Asks you first.' },
+      { level: 'full', label: 'Full access', approval_hint: 'Saves run without a card.' },
+    ],
+  }),
+}))
+
 vi.mock('@/api/agentJournal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentJournal')>()),
   getBotJournal: async () => ({
@@ -570,11 +583,23 @@ describe('BotSidePanel', () => {
     await waitFor(() => expect(row).toHaveTextContent('None on'))
   })
 
+  it("shows this bot's approval level and opens its page", async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const row = await screen.findByRole('button', { name: /^Approval level/ })
+    await waitFor(() => expect(row).toHaveTextContent('Full access'))
+    await user.click(row)
+
+    expect(await screen.findByRole('radio', { name: 'Full access' })).toBeChecked()
+    expect(screen.getByText('Orders keep their own approval at every level.')).toBeVisible()
+  })
+
   it('shows no row for what the desktop does not have', async () => {
     renderPanel({ botId: null })
 
     await screen.findByRole('switch', { name: 'May place orders' })
-    for (const gone of ['Automations', 'Commands', 'Approval level']) {
+    for (const gone of ['Automations', 'Commands']) {
       expect(screen.queryByText(gone)).toBeNull()
     }
   })

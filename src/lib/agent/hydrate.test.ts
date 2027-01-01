@@ -245,6 +245,19 @@ describe('hydrateMessages', () => {
     })
   })
 
+  it('remembers the approval level it was asked at', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+      level: 'Full access',
+    }
+    expect(hydrateMessages([storedMessage({ id: 1, notices: [confirm] })])[0].pending?.level).toBe(
+      'Full access'
+    )
+  })
+
   it('remembers that the waiting orders go to the sandbox', () => {
     const confirm = {
       type: 'confirm' as const,

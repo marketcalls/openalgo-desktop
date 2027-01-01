@@ -432,6 +432,11 @@ function PendingConfirm({
           and ask again.
         </p>
       )}
+      {pending.level ? (
+        <p className="text-xs text-muted-foreground" data-approval-level>
+          Approval level: {pending.level}
+        </p>
+      ) : null}
       {/* Desktop: the card arrives on the stream's confirm frame, a moment
           before the turn stops running, and `confirm` ignores a decision
           while a turn runs. Both buttons wait for it, so a click is never

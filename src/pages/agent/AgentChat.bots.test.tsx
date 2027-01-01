@@ -174,6 +174,16 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
 }))
 
+vi.mock('@/api/agentCommands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentCommands')>()),
+  getChatCommandLevel: async (id: number) => ({
+    level: id === deskChat.id ? 'full' : null,
+    label: id === deskChat.id ? 'Full access' : 'Ask for approval',
+    bot_level: 'ask',
+    bot_label: 'Ask for approval',
+  }),
+}))
+
 vi.mock('@/api/agentJournal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentJournal')>()),
   getBotJournal: async () => ({
@@ -327,6 +337,7 @@ describe('AgentChat with bots', () => {
         type: 'confirm',
         run_id: 'run-1',
         session_id: 'session-1',
+        level: 'Full access',
         requirements: [
           {
             id: 'req-1',
@@ -345,6 +356,7 @@ describe('AgentChat with bots', () => {
     await user.type(screen.getByLabelText('Message the agent'), 'cancel them{Enter}')
 
     expect(await screen.findByText(/^This bot trades in the sandbox\./)).toBeInTheDocument()
+    expect(screen.getByText('Approval level: Full access')).toBeInTheDocument()
   })
 
   it('opens a chat from a link with its bot and its own model', async () => {
@@ -355,6 +367,20 @@ describe('AgentChat with bots', () => {
     expect(heading()).toHaveTextContent('Options desk')
     const trigger = await screen.findByRole('button', { name: /^Model GPT-6\.1 Sol/ })
     expect(trigger).toHaveAttribute('title', "This chat's own model")
+  })
+
+  it("shows the open chat's approval level beside its model, and none before there is a chat", async () => {
+    renderAt('/agent/c/42')
+    expect(
+      await screen.findByRole('button', {
+        name: 'Approval level in this chat: Full access. Change',
+      })
+    ).toBeVisible()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'New chat' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Approval level in this chat/ })).toBeNull()
+    )
   })
 
   it("keeps an open chat's model on the chat, and following the bot again clears it", async () => {

@@ -31,6 +31,7 @@ export const OUTCOME_LABELS: Record<JournalOutcome, string> = {
   blocked: 'Blocked by a risk limit',
   unknown: 'Not confirmed: check the order book',
   approved: 'You approved',
+  approved_by_level: 'Full access approved',
   declined: 'You declined',
   unanswered: 'You did not answer',
   kept_nothing: 'Kept nothing: this chat has read text from outside OpenAlgo',

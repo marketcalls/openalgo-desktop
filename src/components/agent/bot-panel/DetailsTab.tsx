@@ -23,6 +23,7 @@ import {
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { commandQueryKeys, getCommandSettings } from '@/api/agentCommands'
 import { getSkillSwitches, skillQueryKeys } from '@/api/agentSkills'
 import {
   DropdownMenu,
@@ -106,6 +107,7 @@ export function DetailsTab({
         value={scopeValue(bot.connectors)}
         onClick={() => onOpen('connectors')}
       />
+      <ApprovalsRow owner={botRef(bot)} onOpen={() => onOpen('approvals')} />
       <SwitchRow
         flat
         icon={ShieldCheck}
@@ -133,6 +135,24 @@ export function DetailsTab({
         onNewChat={onNewChat}
       />
     </div>
+  )
+}
+
+function ApprovalsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const settings = useQuery({
+    queryKey: commandQueryKeys.settings(owner),
+    queryFn: () => getCommandSettings(owner),
+    staleTime: 30_000,
+  })
+  return (
+    <NavRow
+      flat
+      icon={ShieldCheck}
+      title="Approval level"
+      hint="What it may do without asking you"
+      value={settings.data?.approval_label}
+      onClick={onOpen}
+    />
   )
 }
 

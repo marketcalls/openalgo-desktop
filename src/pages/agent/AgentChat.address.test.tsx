@@ -122,6 +122,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 }))
 
 vi.mock('@/components/agent/VoiceButton', () => ({ VoiceButton: () => null }))
+vi.mock('@/components/agent/ChatCommandLevel', () => ({ ChatCommandLevel: () => null }))
 vi.mock('@/components/agent/ModelPicker', () => ({ ModelPicker: () => null }))
 
 beforeEach(() => {
