@@ -13,7 +13,9 @@ const PAGE: &str = "https://example.com/notices";
 
 fn with_keys(keys: &[&str], config: Value) -> TestCtx {
     let t = ctx();
-    configure(&t, config);
+    if config != json!({}) {
+        configure(&t, config);
+    }
     for name in keys {
         let key = json!(format!("{}-test-0123456789", name));
         settings::set_key(&t.ctx, name, Some(&key)).unwrap();

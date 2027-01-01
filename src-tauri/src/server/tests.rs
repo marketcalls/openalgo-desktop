@@ -724,7 +724,8 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         .map(|r| format!("{} {}", r.method, r.path))
         .collect();
     take_sign_in_upload(&mut open);
-    assert!(open.is_empty(), "no signed-in user needed: {:?}", open);
+    // Whoever has the address of an automation may call it (`agent_webhook`).
+    assert_eq!(open, ["POST /agent/webhook/{token}"]);
     for (method, path) in [
         (Method::GET, "/agent/api/x"),
         (Method::GET, "/agent/api"),

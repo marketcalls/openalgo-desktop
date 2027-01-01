@@ -185,8 +185,10 @@ async fn the_traders_order_starts_it_and_its_own_order_starts_nothing() {
     assert_ne!(own, first);
     d.fills(&own, false);
     d.decided(&own).await;
-    // And it does so for the next one of the trader's.
+    // And it does so for the next one of the trader's, once the call that
+    // placed the bot's is well over.
     assert_eq!(d.runs().await.len(), 1);
+    d.h.t.clock.advance(Duration::minutes(1));
     d.h.fake.push(said("Seen."));
     let second = d.places().await;
     d.fills(&second, false);
@@ -229,7 +231,9 @@ async fn run_now_of_it_is_a_test_without_order_tools() {
         let (s, v) = d.h.json("POST", &path, Some(json!({}))).await;
         assert_eq!(s, StatusCode::OK, "{}", v);
         d.asked(1).await;
-        assert!(!tools_of(&d.h, 0).iter().any(|t| t.contains("order")));
+        let tools = tools_of(&d.h, 0);
+        assert!(tools.iter().any(|t| t == "get_orderbook"), "{:?}", tools);
+        assert!(!tools.iter().any(|t| t == "place_order"), "{:?}", tools);
         let chat = d.runs().await[0]["conversation_id"].as_i64().unwrap();
         let told = chat_of(&d.h, chat).await["messages"][0]["content"].clone();
         assert!(told.as_str().unwrap().contains(says), "{}", told);

@@ -277,8 +277,8 @@ async fn a_resumed_one_counts_its_lateness_from_then() {
 
 /// Web `_held_check_backs_resumed`: a switch that was off for a day makes
 /// nothing too late, and one that was on already moves nothing.
-#[test]
-fn what_a_switch_held_counts_its_lateness_from_its_end() {
+#[tokio::test]
+async fn what_a_switch_held_counts_its_lateness_from_its_end() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let id = add(&conn, chat(&conn, None));

@@ -409,6 +409,7 @@ async fn its_question_is_answered_in_the_chat_it_reported_into() {
 /// A trader whose Slack is set up, and an automation that also sends there.
 async fn with_slack(script: Vec<Reply>) -> (Harness, i64, Arc<Provider>) {
     let (t, provider) = with_provider();
+    t.clock.set(crate::agent::tools::testkit::friday_morning());
     AuthService::setup(&t.ctx, USER, "t@example.com", "Str0ng!Passw0rd").unwrap();
     save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
     let h = signed_in(t, script).await;

@@ -85,7 +85,8 @@ impl Desk {
     fn runs_through(&self) {
         let conn = self.conn();
         conn.execute(
-            "UPDATE ag_routine_run SET status = 'started', finished_at = scheduled_for
+            "UPDATE ag_routine_run
+             SET status = 'started', started_at = scheduled_for, finished_at = scheduled_for
              WHERE status = 'waiting'",
             [],
         )
