@@ -92,8 +92,6 @@ Otherwise different:
 - A date with a two-digit year stays text. It is never read as the year 26.
 - A cell or an argument that holds a secret is hidden, as in the list of tool
   calls: a view is on the screen and in the stored answer.
-- The model is not sent to `read_ui_guide` or told to cite with `WebSources`,
-  which the desktop's `render_ui` does not have.
 - A read a tool marked failed gets no label, so it cannot be drawn.
 
 Not carried yet: the hint and the shape a connector's `connector.json` may
@@ -133,8 +131,41 @@ combined_premium, positions, holdings, order_book, trade_book and funds.
   the put-call ratio. The public answer is unchanged: the Agent marks its own
   request inside the app, and a client cannot.
 
-Not carried yet: the live fields the page serves itself (`live_quote`,
-`live_ltp`, `live_depth`), the cards a view draws (`candles`, `payoff`,
-`live_quotes`, `live_combo`), a connector's tools (`mcp:<connector>/<tool>`),
-the views themselves and the guide the model reads. They need the library
-that draws a view.
+- **A connector's tools** (`mcp:<connector>/<tool>`) are not read by a view.
+  The guides, the tool's description and the check say nothing of them.
+
+## Views the Agent puts together (marketcalls/openalgo#2746, #2888)
+
+`render_ui` and `read_ui_guide` (`agent::tools::openui`), the check before a
+view is shown (`agent::openui`, the web's `openui_spec.py`,
+`openui_spec_dashboard.py`, `written_figures.py` and `web_sources.py`), and
+the page's side (`OpenUiViz.tsx` and what it imports, the web's files). What
+the web answers to 808 programs, 336 shown and 472 refused, is recorded by
+`scripts/agent/capture_web_view_checks.py` into `openui_checks.json`, and the
+desktop must answer each with the same words.
+
+Different on purpose:
+
+- **Every check runs in the app**, without a JavaScript engine: the program is
+  read by a parser of its own, which stops at 64 levels. Every node and every
+  letter it makes is paid for from one budget before it is made, so no program
+  can hold the app up or fill its memory. The web counts steps only: a text
+  joined to itself by name reaches gigabytes within its limit.
+- **The page has a limit too** (`vite/viewLanguage.ts`): the library works the
+  program out again with what was read and picked. A pass over it has a fixed
+  amount of work and five seconds, and no text it joins grows past 20,000
+  letters. The web has no such limit.
+- **A missing figure stays missing** in what a view works out
+  (`vite/viewLanguage.ts`). The language counts it as 0 in every sum,
+  average, comparison and calculation, and the total of a read that failed is
+  0. The web does not see it, because its chain has zeros where the desktop has
+  a gap. The dashboard library does the same in a table's totals, a waterfall
+  and a funnel; those and the charts of shares say what is missing.
+- **A view of a bot** reads with that bot's account and tools. The web asks
+  the same of its own registry.
+- **An unpaired surrogate** (`\ud800` alone) in a program is read as the
+  replacement character, where Python keeps the half.
+
+Not carried: a connector's tools in a view, and the sentence of the web's
+prompt that asks the model to draw on purpose, which the desktop's older chat
+section already says.
