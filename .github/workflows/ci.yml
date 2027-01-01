@@ -425,30 +425,10 @@ jobs:
           components: clippy
       - name: Frontend dist placeholder
         run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
-      # The OpenScript engine the server runs live strategies on
-      # (docs/server-build.md, W4): the runner bundle the binary embeds,
-      # and, for its tests, the compiler and the openscript conformance
-      # cases at the tag of the engine version the lockfile pins.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: The OpenScript engine the server embeds
+        uses: ./.github/actions/openscript-engine
         with:
           node-version: ${{ env.NODE_VERSION }}
-          check-latest: true
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - name: OpenScript runner bundle
-        run: npm run build:runner-embedded
-      - name: Pinned OpenScript engine version
-        id: openscript
-        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/openalgo-script'].version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: marketcalls/openscript
-          ref: v${{ steps.openscript.outputs.version }}
-          path: build/openscript-checkout
-          persist-credentials: false
-      - name: OpenScript test bundles
-        run: node scripts/openscript-embedded/build-test-bundles.mjs build/openscript-checkout
       - if: matrix.os == 'ubuntu-22.04'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

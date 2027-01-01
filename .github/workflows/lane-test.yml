@@ -11,6 +11,8 @@ name: Lane test
 # Windows or macOS only: Windows builds for about 25 minutes when it finds no
 # cache.
 # `count` runs each test that often, for one that fails now and then.
+# `build` is the desktop app, the server build (Linux), which the desktop's
+# check never compiles, or both side by side.
 
 on:
   workflow_dispatch:
@@ -38,6 +40,15 @@ on:
         type: boolean
         required: false
         default: false
+      build:
+        description: which build; server and both also lint and test the server's on Linux
+        type: choice
+        required: false
+        default: desktop
+        options:
+          - desktop
+          - server
+          - both
       count:
         description: how often each test runs
         type: number
@@ -48,7 +59,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.machine }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.machine }}-${{ inputs.build }}
   cancel-in-progress: true
 
 defaults:
@@ -66,6 +77,7 @@ env:
 jobs:
   lane-test:
     name: lane-test (${{ inputs.machine }}, ${{ inputs.filter }})
+    if: inputs.build != 'server'
     runs-on: ${{ inputs.machine }}
     timeout-minutes: 90
     env:
@@ -118,3 +130,43 @@ jobs:
           often=()
           if [ "$COUNT" -gt 1 ]; then often=(--stress-count "$COUNT"); fi
           cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci --no-tests=fail --status-level pass "${often[@]}" -E "$FILTER"
+
+  # The server build (ci.yml's server-build on x64): no window crate's system
+  # packages here, so one that creeps in fails.
+  server-build:
+    name: server-build (${{ inputs.filter }})
+    if: inputs.build != 'desktop'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Frontend dist placeholder
+        run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
+      - name: The OpenScript engine the server embeds
+        uses: ./.github/actions/openscript-engine
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          shared-key: server-build-ubuntu-22.04
+          cache-on-failure: true
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+      - name: Clippy (server)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked --no-default-features --features server -- -D warnings
+      - name: Tests (nextest, filtered, server)
+        working-directory: src-tauri
+        env:
+          FILTER: ${{ inputs.filter }}
+        run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci --no-tests=fail -E "$FILTER"

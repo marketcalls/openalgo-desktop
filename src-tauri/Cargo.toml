@@ -304,6 +304,11 @@ required-features = ["server"]
 name = "e2e_server"
 required-features = ["e2e-broker"]
 
+# The app window's downloads in a real web view (examples/window_downloads.rs).
+[[example]]
+name = "window_downloads"
+required-features = ["desktop"]
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
