@@ -6,9 +6,11 @@
 //! them (openalgo#2845). The web keeps an answer for a few seconds and drops
 //! the account's on every order event.
 
-use super::registry::{view, RefusedState, View, ViewRefused};
+use super::registry::{view, Figures, RefusedState, View, ViewRefused};
+use super::shapes;
 use crate::agent::chat::build::owned_conversation;
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
+use crate::agent::contract::viz::VizSink;
 use crate::agent::tool_guard;
 use crate::agent::tools::answer::result_json;
 use crate::agent::tools::market::normalise::daily_interval;
@@ -58,7 +60,12 @@ pub async fn read(
         return Err(refused(404, message));
     };
     let checked = view.checked_args(args)?;
-    let ctx = ToolCtx::for_page(app, user, trader_key(app).await?);
+    let mut ctx = ToolCtx::for_page(app, user, trader_key(app).await?);
+    if view.figures == Figures::Premium {
+        // Its figures are in the chart the tool draws. The sink ends with
+        // this read, so nothing of it reaches an answer.
+        ctx.viz = VizSink::new();
+    }
     let source = view.subject_of(&checked);
     let data = figures(&ctx, view, checked, &source).await?;
     if data.to_string().len() > MAX_ANSWER_CHARS {
@@ -132,14 +139,21 @@ async fn figures(
         tracing::warn!("The view read {} failed: {}", view.name, answer.text());
         return Err(unread());
     };
-    match result_json(&text) {
-        Some(Value::Object(data)) if view.reference => Ok(with_reference(ctx, data).await),
-        Some(data) if data.is_object() => Ok(data),
-        _ => Err(ViewRefused {
-            state: RefusedState::NoData,
-            ..unread()
-        }),
-    }
+    let read = match result_json(&text) {
+        Some(Value::Object(data)) => Some(data),
+        _ => None,
+    };
+    let shaped = match (view.figures, read) {
+        (Figures::AsRead, Some(data)) => Some(Value::Object(data)),
+        (Figures::WithReference, Some(data)) => Some(with_reference(ctx, data).await),
+        (Figures::OpenInterest, Some(chain)) => Some(shapes::open_interest(&chain)),
+        (Figures::Premium, _) => shapes::premium(&ctx.viz.drain()),
+        (_, None) => None,
+    };
+    shaped.ok_or_else(|| ViewRefused {
+        state: RefusedState::NoData,
+        ..unread()
+    })
 }
 
 /// The tool behind the same argument check a model's call goes through.

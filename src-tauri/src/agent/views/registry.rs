@@ -9,7 +9,7 @@
 //!   a model's call is.
 
 use crate::agent::contract::tool::ToolGroup;
-use crate::agent::tools::{account, market};
+use crate::agent::tools::{account, market, option_viz, options, symbols};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -68,7 +68,10 @@ impl ViewRefused {
 enum Kind {
     Text,
     Whole,
+    Flag,
     List,
+    /// Text that is one of these.
+    OneOf(&'static [&'static str]),
 }
 
 /// One argument a read takes, by the tool's own name for it.
@@ -76,6 +79,19 @@ struct Param {
     name: &'static str,
     kind: Kind,
     required: bool,
+}
+
+/// How the tool's answer becomes the figures a card gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Figures {
+    /// As the tool answered.
+    AsRead,
+    /// With the price a line of these candles is coloured against.
+    WithReference,
+    /// A chain as call and put open interest by strike.
+    OpenInterest,
+    /// The premium chart the tool drew, as rows of `{time, value}`.
+    Premium,
 }
 
 const fn needed(name: &'static str, kind: Kind) -> Param {
@@ -105,8 +121,7 @@ pub struct View {
     params: &'static [Param],
     /// The arguments the source line names, such as the symbol.
     subject: &'static [&'static str],
-    /// Whether the price its line is coloured against is added to the answer.
-    pub reference: bool,
+    pub figures: Figures,
 }
 
 const INSTRUMENT: &[Param] = &[needed("symbol", Kind::Text), needed("exchange", Kind::Text)];
@@ -120,7 +135,38 @@ const CANDLES: &[Param] = &[
     optional("sessions", Kind::Whole),
 ];
 
-/// A market read, without a reference price.
+const EXPIRIES: &[Param] = &[
+    needed("symbol", Kind::Text),
+    needed("exchange", Kind::Text),
+    needed("instrument_type", Kind::OneOf(&["options", "futures"])),
+];
+const SEARCH: &[Param] = &[
+    needed("query", Kind::Text),
+    optional("exchange", Kind::Text),
+];
+const CHAIN: &[Param] = &[
+    needed("underlying", Kind::Text),
+    needed("exchange", Kind::Text),
+    needed("expiry_date", Kind::Text),
+    optional("strike_count", Kind::Whole),
+    optional("with_greeks", Kind::Flag),
+];
+const CHAIN_OI: &[Param] = &[
+    needed("underlying", Kind::Text),
+    needed("exchange", Kind::Text),
+    needed("expiry_date", Kind::Text),
+    optional("strike_count", Kind::Whole),
+];
+const PREMIUM: &[Param] = &[
+    optional("underlying", Kind::Text),
+    optional("exchange", Kind::Text),
+    optional("expiry_date", Kind::Text),
+    optional("legs", Kind::List),
+    optional("interval", Kind::Text),
+    optional("days", Kind::Whole),
+];
+
+/// A market read, answered as the tool answers.
 const fn market_view(
     name: &'static str,
     label: &'static str,
@@ -135,7 +181,7 @@ const fn market_view(
         tool,
         params,
         subject,
-        reference: false,
+        figures: Figures::AsRead,
     }
 }
 
@@ -148,11 +194,11 @@ const fn account_view(name: &'static str, label: &'static str, tool: &'static st
         tool,
         params: &[],
         subject: &[],
-        reference: false,
+        figures: Figures::AsRead,
     }
 }
 
-static VIEWS: [View; 8] = [
+pub(super) static VIEWS: [View; 16] = [
     market_view("quotes", "Quote", "get_quote", INSTRUMENT, &["symbol"]),
     market_view(
         "multi_quotes",
@@ -169,7 +215,7 @@ static VIEWS: [View; 8] = [
         &["symbol"],
     ),
     View {
-        reference: true,
+        figures: Figures::WithReference,
         ..market_view(
             "history",
             "Candles",
@@ -178,9 +224,73 @@ static VIEWS: [View; 8] = [
             &["symbol", "interval"],
         )
     },
+    market_view("intervals", "Intervals", "get_intervals", &[], &[]),
+    View {
+        group: &symbols::GROUP,
+        ..market_view(
+            "expiries",
+            "Expiries",
+            "get_expiry_dates",
+            EXPIRIES,
+            &["symbol"],
+        )
+    },
+    View {
+        group: &symbols::GROUP,
+        ..market_view(
+            "symbol_search",
+            "Symbol search",
+            "search_symbols",
+            SEARCH,
+            &["query"],
+        )
+    },
+    View {
+        group: &options::GROUP,
+        ..market_view(
+            "option_chain",
+            "Option chain",
+            "get_option_chain",
+            CHAIN,
+            &["underlying", "expiry_date"],
+        )
+    },
+    View {
+        group: &options::GROUP,
+        ..market_view(
+            "option_greeks",
+            "Greeks",
+            "get_option_greeks",
+            INSTRUMENT,
+            &["symbol"],
+        )
+    },
+    View {
+        group: &options::GROUP,
+        figures: Figures::OpenInterest,
+        ..market_view(
+            "oi_by_strike",
+            "Open interest",
+            "get_option_chain",
+            CHAIN_OI,
+            &["underlying", "expiry_date"],
+        )
+    },
+    View {
+        group: &option_viz::GROUP,
+        figures: Figures::Premium,
+        ..market_view(
+            "combined_premium",
+            "Combined premium",
+            "plot_combined_premium",
+            PREMIUM,
+            &["underlying"],
+        )
+    },
     account_view("positions", "Positions", "get_positions"),
     account_view("holdings", "Holdings", "get_holdings"),
     account_view("order_book", "Order book", "get_orderbook"),
+    account_view("trade_book", "Trade book", "get_tradebook"),
     account_view("funds", "Funds", "get_funds"),
 ];
 
@@ -236,8 +346,9 @@ impl View {
             };
         };
         let right_type = match param.kind {
-            Kind::Text => value.is_string(),
+            Kind::Text | Kind::OneOf(_) => value.is_string(),
             Kind::Whole => value.is_i64() || value.is_u64(),
+            Kind::Flag => value.is_boolean(),
             Kind::List => value.is_array(),
         };
         if !right_type || !bounded(value, 0) {
@@ -246,7 +357,17 @@ impl View {
                 self.label, param.name
             )));
         }
-        Ok(Some(value.clone()))
+        match (param.kind, value.as_str()) {
+            (Kind::OneOf(choices), Some(given)) if !choices.contains(&given) => {
+                Err(ViewRefused::arguments(format!(
+                    "{}: {} must be one of {}.",
+                    self.label,
+                    param.name,
+                    choices.join(", ")
+                )))
+            }
+            _ => Ok(Some(value.clone())),
+        }
     }
 
     /// The trader's words for what one read is about, e.g. `Quote NIFTY`.

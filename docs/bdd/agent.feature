@@ -1465,3 +1465,44 @@ Feature: The Agent and the chart Assistant
     When the trader looks at its rows
     Then that contract's open interest is marked as missing
     And a contract whose open interest is zero shows 0
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/tests.rs "every_read_names_a_tool_that_only_reads"
+  # Test: src-tauri/src/agent/views/tests.rs "the_choices_of_a_view_are_read_like_its_figures"
+  @FR-AI-143
+  Scenario: A view reads what the Agent's own read tools read
+    Given the list of what a view may read
+    Then each entry is a tool that reads
+    And none of them waits for the trader's approval
+
+  # Source: src-tauri/src/agent/views/shapes.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_combined_premium_is_its_legs_added_where_both_traded"
+  @FR-AI-143
+  Scenario: The combined premium of two legs
+    Given a call that closed at 120 and 125 and a put that closed at 80 and 70
+    And a third candle that only the call has
+    When a view reads their combined premium, both bought
+    Then it has 200 and 195
+    And the third candle is left out, and said to be
+
+  # Source: src-tauri/src/services/options_service/chain_answer.rs
+  # Test: src-tauri/src/services/options_service/pricing_tests.rs "a_gap_is_a_zero_in_public_and_null_for_a_reader_that_asks"
+  # Test: src-tauri/src/agent/tools/options/tests.rs "the_agent_reads_a_missing_open_interest_as_missing"
+  # Test: src-tauri/src/agent/views/tests.rs "open_interest_by_strike_keeps_a_gap_apart_from_a_zero"
+  @FR-AI-144
+  Scenario: The Agent reads a chain with a gap
+    Given an option the broker sent no open interest for
+    And an option whose open interest is zero
+    When the Agent reads the chain
+    Then the first has no open interest and the second has 0
+    And the Agent is told that one option's open interest is missing
+    And a program that asks the public API still gets 0 for both
+
+  # Source: src-tauri/src/agent/tools/viz.rs
+  # Test: src-tauri/src/agent/tools/viz/tests.rs "open_interest_with_a_gap_has_no_total_and_no_ratio"
+  @FR-AI-144
+  Scenario: The open interest chart of a chain with a gap
+    Given an option the broker sent no open interest for
+    When the Agent draws open interest by strike
+    Then that option has no bar
+    And the answer has no total, no put-call ratio and no highest strike

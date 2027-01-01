@@ -101,3 +101,25 @@ give, the text tables of the chat apps, and the chart side of the card. The
 web draws the chart with `@openuidev/dashboard-library`; until that library is
 decided on, the card shows the rows of every view and says that the chart is
 not drawn.
+
+## What a view may read (marketcalls/openalgo#2746, #2888)
+
+`agent::views`, the web's `services/agent/views.py`, `view_reads.py` and
+`view_shapes.py`. Every read the web's server answers is there, with the web's
+names, arguments and answers: quotes, multi_quotes, depth, history, intervals,
+expiries, symbol_search, option_chain, option_greeks, oi_by_strike,
+combined_premium, positions, holdings, order_book, trade_book and funds.
+
+- **Nothing is kept between two reads.** The web keeps an answer for 5 seconds
+  to 10 minutes and drops the account's at an order event.
+- **A missing open interest is null**, in `oi_by_strike`, `option_chain`, the
+  Agent's own `get_option_chain` and `plot_open_interest`. The web takes the
+  zero of `/api/v1/optionchain` for a reading and adds it to the totals and
+  the put-call ratio. The public answer is unchanged: the Agent marks its own
+  request inside the app, and a client cannot.
+
+Not carried yet: the live fields the page serves itself (`live_quote`,
+`live_ltp`, `live_depth`), the cards a view draws (`candles`, `payoff`,
+`live_quotes`, `live_combo`), a connector's tools (`mcp:<connector>/<tool>`),
+the views themselves and the guide the model reads. They need the library
+that draws a view.

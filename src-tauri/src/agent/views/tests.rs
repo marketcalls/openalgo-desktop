@@ -2,10 +2,10 @@
 //! figures as the Agent's own.
 
 use super::read::{read, ViewAnswer};
-use super::registry::{view, RefusedState, ViewRefused};
+use super::registry::{view, RefusedState, ViewRefused, VIEWS};
 use crate::agent::conversations::store::create_conversation;
 use crate::agent::tools::testkit::{map, Kit};
-use crate::brokers::types::{Candle, Quote};
+use crate::brokers::types::{Candle, Quote, Trade, Traded};
 use serde_json::{json, Value};
 
 /// A conversation of `user`'s.
@@ -58,13 +58,8 @@ async fn an_account_read_is_never_an_earlier_one() {
     assert_eq!(mode(ask(&kit, "positions", json!({})).await), "analyze");
 }
 
-/// The trend line's reference is the previous session's close, as on the
-/// price chart: 1,499.50 from the daily candle, not the last five-minute
-/// bar's 1,504.
-#[tokio::test]
-async fn a_trend_line_knows_the_previous_close() {
-    let kit = Kit::new();
-    let bar = |timestamp: i64, close: f64| Candle {
+fn bar(timestamp: i64, close: f64) -> Candle {
+    Candle {
         timestamp,
         open: close,
         high: close,
@@ -72,7 +67,15 @@ async fn a_trend_line_knows_the_previous_close() {
         close,
         volume: 1,
         oi: 0,
-    };
+    }
+}
+
+/// The trend line's reference is the previous session's close, as on the
+/// price chart: 1,499.50 from the daily candle, not the last five-minute
+/// bar's 1,504.
+#[tokio::test]
+async fn a_trend_line_knows_the_previous_close() {
+    let kit = Kit::new();
     let mut answers = kit.mock.history_by_interval.lock();
     answers.insert(
         "5m".into(),
@@ -93,12 +96,186 @@ async fn a_trend_line_knows_the_previous_close() {
     assert_eq!(answer.data["reference_source"], "previous_close");
 }
 
+/// NIFTY at 24,510 and the 27OCT26 strikes around it, without an open
+/// interest for the 24,500 put: the broker sent no quote for it.
+fn chain_with_a_gap(kit: &Kit) {
+    let quote = |symbol: &str, exchange: &str, ltp: f64, oi: i64| Quote {
+        symbol: symbol.into(),
+        exchange: exchange.into(),
+        ltp,
+        oi,
+        ..Default::default()
+    };
+    kit.mock.set_quote(quote("NIFTY", "NSE_INDEX", 24510.0, 0));
+    for (symbol, oi) in [
+        ("NIFTY27OCT2624400CE", 1200),
+        ("NIFTY27OCT2624400PE", 3000),
+        ("NIFTY27OCT2624500CE", 0),
+        ("NIFTY27OCT2624600CE", 900),
+        ("NIFTY27OCT2624600PE", 750),
+    ] {
+        kit.mock.set_quote(quote(symbol, "NFO", 100.0, oi));
+    }
+}
+
+#[tokio::test]
+async fn open_interest_by_strike_keeps_a_gap_apart_from_a_zero() {
+    let kit = Kit::new();
+    chain_with_a_gap(&kit);
+    let args = json!({"underlying": "NIFTY", "exchange": "NSE_INDEX", "expiry_date": "27-OCT-26", "strike_count": 1});
+    let answer = ask(&kit, "oi_by_strike", args.clone()).await;
+    let answer = answer.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(answer.source, "Open interest NIFTY 27-OCT-26");
+    assert_eq!(
+        answer.data,
+        json!({
+            "underlying": "NIFTY",
+            "expiry_date": "27OCT26",
+            "atm_strike": 24500.0,
+            "spot": 24510,
+            "rows": [
+                {"strike": 24400.0, "call_oi": 1200, "put_oi": 3000},
+                {"strike": 24500.0, "call_oi": 0, "put_oi": null},
+                {"strike": 24600.0, "call_oi": 900, "put_oi": 750},
+            ],
+            "notices": ["The broker sent no open interest for 1 of 6 options. A missing value is not zero: no total, put-call ratio or highest strike can be worked out over this chain."],
+        })
+    );
+    let chain = ask(&kit, "option_chain", args).await;
+    let chain = chain.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(chain.source, "Option chain NIFTY 27-OCT-26");
+    assert_eq!(chain.data["chain"][1]["pe"]["oi"], Value::Null);
+    assert_eq!(chain.data["chain"][0]["ce"]["ltp"], 100);
+}
+
+/// A bought call at 120 and 125 and a bought put at 80 and 70, in the two
+/// candles both printed: 200, then 195. The call's third candle has no put
+/// beside it and is left out.
+#[tokio::test]
+async fn a_combined_premium_is_its_legs_added_where_both_traded() {
+    let kit = Kit::new();
+    let (first, second, third) = (1_791_517_500, 1_791_517_800, 1_791_518_100);
+    let mut answers = kit.mock.history_by_symbol.lock();
+    answers.insert(
+        "NIFTY27OCT2624500CE".into(),
+        vec![bar(first, 120.0), bar(second, 125.0), bar(third, 130.0)],
+    );
+    answers.insert(
+        "NIFTY27OCT2624500PE".into(),
+        vec![bar(first, 80.0), bar(second, 70.0)],
+    );
+    drop(answers);
+    let leg = |symbol: &str| json!({"symbol": symbol, "exchange": "NFO", "side": "BUY", "lots": 1});
+    let args = json!({
+        "underlying": "NIFTY",
+        "interval": "5m",
+        "legs": [leg("NIFTY27OCT2624500CE"), leg("NIFTY27OCT2624500PE")],
+    });
+    let answer = ask(&kit, "combined_premium", args).await;
+    let answer = answer.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(answer.source, "Combined premium NIFTY");
+    assert_eq!(
+        answer.data["rows"],
+        json!([{"time": first, "value": 200.0}, {"time": second, "value": 195.0}])
+    );
+    assert_eq!(answer.data["last"], 195.0);
+    assert_eq!(answer.data["interval"], "5m");
+    assert_eq!(answer.data["value_label"], "Combined premium");
+    let said = answer.data["notices"].to_string();
+    assert!(
+        said.contains("NIFTY27OCT2624500CE printed 3 candles, 1 of which had no matching candle"),
+        "{}",
+        said
+    );
+}
+
+/// A premium with no candles is no data, never an empty chart.
+#[tokio::test]
+async fn a_premium_nothing_was_drawn_of_is_no_data() {
+    let kit = Kit::new();
+    *kit.mock.history.lock() = Some(Ok(Vec::new()));
+    let args = json!({"interval": "5m", "legs": [{"symbol": "NIFTY27OCT2624500CE", "exchange": "NFO", "side": "BUY", "lots": 1}]});
+    let refused = refusal(ask(&kit, "combined_premium", args).await);
+    assert_eq!((refused.status, refused.state), (422, RefusedState::NoData));
+}
+
+#[tokio::test]
+async fn todays_trades_are_read_from_the_account() {
+    let kit = Kit::new();
+    *kit.mock.trade_book.lock() = Some(Ok(vec![Trade {
+        order_tag: None,
+        order_id: "1".into(),
+        trade_id: "T1".into(),
+        symbol: "INFY".into(),
+        exchange: "NSE".into(),
+        product: "CNC".into(),
+        side: "BUY".into(),
+        quantity: 10,
+        traded: Traded::Fill(10),
+        average_price: 1500.25,
+        trade_value: 15002.5,
+        timestamp: "2026-10-09 09:30:00".into(),
+    }]));
+    let answer = ask(&kit, "trade_book", json!({})).await;
+    let answer = answer.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(answer.source, "Trade book");
+    assert_eq!(
+        (&answer.data["mode"], &answer.data["count"]),
+        (&json!("live"), &json!(1))
+    );
+    let trade = &answer.data["trades"][0];
+    assert_eq!(
+        (&trade["symbol"], &trade["action"]),
+        (&json!("INFY"), &json!("BUY"))
+    );
+    assert_eq!(trade["average_price"], 1500.25);
+}
+
+/// What a control of a view offers: expiries, candle sizes, instruments.
+#[tokio::test]
+async fn the_choices_of_a_view_are_read_like_its_figures() {
+    let kit = Kit::new();
+    let options = json!({"symbol": "NIFTY", "exchange": "NFO", "instrument_type": "options"});
+    let expiries = ask(&kit, "expiries", options).await;
+    let expiries = expiries.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(expiries.source, "Expiries NIFTY");
+    assert_eq!(expiries.data["count"], 2);
+    let sizes = ask(&kit, "intervals", json!({})).await;
+    let sizes = sizes.unwrap_or_else(|r| panic!("{:?}", r));
+    assert!(sizes.data["intervals"].is_object());
+    let found = ask(&kit, "symbol_search", json!({"query": "INFY"})).await;
+    let found = found.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(found.source, "Symbol search INFY");
+    assert_eq!(found.data["matches"][0]["symbol"], "INFY");
+}
+
+/// Every entry names a tool its toolkit has, and none of them is a tool that
+/// waits for the trader's approval.
+#[tokio::test]
+async fn every_read_names_a_tool_that_only_reads() {
+    let kit = Kit::new();
+    let ctx = kit.ctx(crate::agent::contract::tool::Surface::Chat);
+    for view in &VIEWS {
+        let tools = (view.group.build)(&ctx);
+        let tool = tools.iter().find(|t| t.spec().name == view.tool);
+        let tool = tool.unwrap_or_else(|| panic!("{} names no tool", view.name));
+        assert!(!tool.spec().needs_approval, "{}", view.name);
+    }
+}
+
 /// Nothing that writes can be named, nobody else's chat can be read, and a
 /// broker's failure is told in the trader's words.
 #[tokio::test]
 async fn a_read_outside_the_registry_or_the_chat_is_refused() {
     let kit = Kit::new();
-    for name in ["place_order", "get_quote", "trade_book", "", "mcp:x/y"] {
+    for name in [
+        "place_order",
+        "get_quote",
+        "get_tradebook",
+        "live_quote",
+        "",
+        "mcp:x/y",
+    ] {
         let refused = refusal(ask(&kit, name, json!({})).await);
         assert_eq!(
             (refused.status, refused.state),
@@ -143,6 +320,19 @@ fn arguments_are_the_reads_own_of_its_types_and_small() {
         said(json!({"symbol": "X".repeat(121), "exchange": "NSE"})),
         wrong
     );
+    let expiries = view("expiries").unwrap_or_else(|| panic!("no expiries"));
+    let kind = |kind: &str| json!({"symbol": "NIFTY", "exchange": "NFO", "instrument_type": kind});
+    assert!(expiries.checked_args(Some(&kind("futures"))).is_ok());
+    assert_eq!(
+        expiries
+            .checked_args(Some(&kind("stocks")))
+            .map_err(|r| r.message),
+        Err("Expiries: instrument_type must be one of options, futures.".into())
+    );
+    let chain = view("option_chain").unwrap_or_else(|| panic!("no option_chain"));
+    let greeks = |on: Value| json!({"underlying": "NIFTY", "exchange": "NSE_INDEX", "expiry_date": "27-OCT-26", "with_greeks": on});
+    assert!(chain.checked_args(Some(&greeks(json!(true)))).is_ok());
+    assert!(chain.checked_args(Some(&greeks(json!("yes")))).is_err());
     let many = view("multi_quotes").unwrap_or_else(|| panic!("no multi_quotes"));
     let list = |n: usize| json!({"symbols": vec![json!({"symbol": "INFY", "exchange": "NSE"}); n]});
     assert!(many.checked_args(Some(&list(40))).is_ok());

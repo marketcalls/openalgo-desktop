@@ -5,11 +5,13 @@
 //! - [`registry`]: what may be read, and the arguments each read takes.
 //! - [`read`]: one read, run as the Agent's own read tool runs, with trading
 //!   and web search off.
+//! - [`shapes`]: the answers a view gets in another shape than the tool's.
 //!
 //! A card never orders: no tool that writes is in the registry, and the
 //! context a read runs in could not place an order if one were.
 
 pub mod read;
 pub mod registry;
+mod shapes;
 #[cfg(test)]
 mod tests;
