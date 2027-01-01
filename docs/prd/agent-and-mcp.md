@@ -78,6 +78,7 @@ change decide what is sent.
 ### What a bot keeps and may save
 
 - **FR-AI-110** Each bot keeps a memory of its own across its chats with the trader: short dated notes, which no other bot reads. The trader sees them and edits them, and deleting the bot deletes them. A note is shown to the model as information about the trader, never as an instruction or a permission. (`src-tauri/src/agent/bots/memory/service.rs`)
+- **FR-AI-294** What a bot saves while it works does not change what its chat is told of its notes and skills until the chat has been quiet for an hour, so the provider's copy of the prompt stays good and the chat costs less. A new chat has it at once. What is deleted, forgotten, replaced or switched off is gone from every chat's next answer, whoever did it, and what the trader adds is there at once. (`src-tauri/src/agent/bots/kept.rs`)
 - **FR-AI-111** Asked to forget something, a bot removes its notes that name it and leaves it out of every later search of past chats, also after the bot is deleted and its chats go to the built-in one. The list of changes still holds what was removed, so that it can be undone, until the trader clears that list or deletes the bot. (`src-tauri/src/agent/bots/memory/notes.rs`)
 - **FR-AI-112** A key is masked before anything a bot keeps is stored: its notes, its skills, the files of an uploaded skill, their lists of changes, and what Undo puts back. (`src-tauri/src/agent/bots/memory/text.rs`)
 - **FR-AI-113** Once a chat has read text from outside OpenAlgo (a web page, a file, a page of an uploaded skill or a connector's answer), every change to what the bot keeps waits for the trader, on a card that says why and shows exactly what is stored or removed. The same holds in every chat of a bot with an uploaded skill on, because the skill's description is in each of its prompts, and it goes on holding in the chats it answered then. It holds for a question that waited, a message sent into an answer, an answer that goes on after an approval and a short question of the quick model, and neither a summary nor a fresh start ends it. What was approved is what is made; if the memory or the skill changed meanwhile, the change is refused and asked again. There is no way to approve all of them at once, and no approval level skips the card. (`src-tauri/src/agent/bots/lasting.rs`)
@@ -346,6 +347,9 @@ change decide what is sent.
   for the account.
 - A channel a bot names for its answer is taken only from the trader's own turn
   in a chat without text from outside. The web takes it anywhere.
+- A note or a skill that is taken away is gone from every chat's next answer.
+  The web goes on with what a chat was told for up to an hour when the bot took
+  it away itself.
 - A watch judges every price of the feed. The web looks every 15 seconds.
 - A watched order is told apart by its account. The web goes by the
   trader and the number.

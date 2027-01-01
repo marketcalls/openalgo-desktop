@@ -410,7 +410,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         } else {
             (Vec::new(), String::new())
         };
-        let mut kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
+        let mut kept = bots::kept::sections(ctx, &conn, &key.conversation, &scope, key.surface);
         kept.extend(coming_back(&conn, &key, &scope, before.started_for)?);
         Ok(Ok(Reads {
             bot,

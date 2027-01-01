@@ -264,6 +264,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-291 | `src-tauri/src/agent/tools/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-292 | `src-tauri/src/agent/tools/sdk_guide.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-293 | `src-tauri/src/agent/prompts/sections_ahead.json` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-294 | `src-tauri/src/agent/bots/kept.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

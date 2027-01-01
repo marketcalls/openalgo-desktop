@@ -178,6 +178,8 @@ pub struct AgentModule {
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
     previous_closes: tools::price_reference::PreviousCloses,
+    /// What the chats were last told of what their bots keep.
+    told_of_bots: bots::kept::Chats,
     /// The clock of what the app starts itself, and its waiting line.
     unattended: unattended::clock::Clock,
     /// The answers on their way to the alert channels.
@@ -213,6 +215,7 @@ impl AgentModule {
             media: media::Media::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
+            told_of_bots: Default::default(),
             unattended: unattended::clock::Clock::default(),
             also_send: Default::default(),
             watches: Default::default(),
@@ -222,6 +225,11 @@ impl AgentModule {
     /// The previous closes the charts are coloured against.
     pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
         &self.previous_closes
+    }
+
+    /// What the chats were last told of what their bots keep.
+    pub(crate) fn told_of_bots(&self) -> &bots::kept::Chats {
+        &self.told_of_bots
     }
 
     pub(crate) fn transfers(&self) -> &transfer::service::Turns {

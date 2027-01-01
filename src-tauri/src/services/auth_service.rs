@@ -507,6 +507,7 @@ impl AuthService {
         crate::messaging::channels::settings::clear_cache(state);
         state.agent.mcp().reload();
         state.agent.previous_closes().clear();
+        state.agent.told_of_bots().clear();
         // Device sign-in's caches and signing key; open device sockets are
         // told to check their standing again.
         state.device_auth.clear();

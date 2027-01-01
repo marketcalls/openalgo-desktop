@@ -462,6 +462,37 @@ Feature: The Agent and the chart Assistant
     Then saving says that the memory changed meanwhile, and keeps what they typed
     And they can save over it or read the new notes first
 
+  # Source: src-tauri/src/agent/bots/kept.rs
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "what_the_bot_saves_reaches_its_open_chat_after_a_quiet_hour"
+  # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "a_chat_goes_on_with_what_it_was_told_until_the_trader_changes_it"
+  @FR-AI-294
+  Scenario: A bot saves a note while it works
+    Given a chat whose bot has just saved a note
+    When the trader asks the next question there
+    Then the prompt is the same as before, and the bot knows the note from saving it
+    And a new chat is told the note at once
+    And this chat is told it after an hour without a question
+
+  # Source: src-tauri/src/agent/bots/kept.rs
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "a_note_that_is_taken_away_is_never_told_again"
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "a_skill_is_told_as_the_trader_has_it_now"
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "what_the_trader_adds_is_told_at_once"
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "a_bot_that_loses_its_memory_is_told_nothing_of_it"
+  @FR-AI-294
+  Scenario Outline: What a bot keeps changes in the middle of a chat
+    Given a chat that was told a note and a learned skill a minute ago
+    When <change>
+    Then the chat's next answer is told <told>
+
+    Examples:
+      | change                                        | told                       |
+      | the trader deletes the note                   | nothing of the note        |
+      | the trader asks the bot to forget it          | nothing of the note        |
+      | the bot replaces it                           | the new note only          |
+      | the trader switches the skill off             | nothing of the skill       |
+      | the trader writes a note                      | that note too              |
+      | the trader takes the memory away from the bot | neither notes nor skills   |
+
   # Source: src-tauri/src/agent/bots/memory/notes.rs
   # Test: src-tauri/src/agent/bots/memory/tests.rs "forgetting_removes_whole_words_from_the_notes_and_the_archive"
   # Test: src-tauri/src/agent/bots/memory/tests/recall.rs "a_passage_naming_something_forgotten_is_left_out"

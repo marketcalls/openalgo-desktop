@@ -442,6 +442,29 @@ fn folded_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The newest change in the bot's history of skills, 0 before the first.
+pub fn newest_change(conn: &Connection, owner: &Owner) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM ag_skill_change WHERE user_id = ?1 AND bot_id = ?2",
+        params![owner.user, owner.key()],
+        |r| r.get(0),
+    )?)
+}
+
+/// The skills that are new since the change `since` and the bot's own doing
+/// alone.
+pub fn made_by_bot(conn: &Connection, owner: &Owner, since: i64) -> Result<BTreeSet<String>> {
+    let mut rows = conn.prepare(
+        "SELECT name FROM ag_skill_change WHERE user_id = ?1 AND bot_id = ?2 AND id > ?3
+         GROUP BY name HAVING SUM(actor <> ?4) = 0 AND SUM(before IS NULL) > 0",
+    )?;
+    let bot = Actor::Bot.as_str();
+    let found = rows
+        .query_map(params![owner.user, owner.key(), since, bot], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
 /// Turn a skill on or off; whether the bot has it.
 pub fn switch(conn: &Connection, owner: &Owner, name: &str, enabled: bool) -> Result<bool> {
     let changed = conn.execute(

@@ -237,7 +237,7 @@ async fn an_imported_note_is_read_as_a_files() {
     }
     state.notes.push_str("\n- 2026-06-02 · trades NIFTY only");
     let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
-    let section = memory::notes_section(&state, today).unwrap();
+    let section = memory::notes_section(&memory::shown(&state, today)).unwrap();
     let (own, brought) = section
         .body
         .split_once("Lines the trader imported from a file")
