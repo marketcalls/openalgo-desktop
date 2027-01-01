@@ -161,6 +161,241 @@
       },
       "needs_approval": false
     },
+    "compute_indicator": {
+      "description": "Compute one technical indicator over real candles.\nFetches the candles itself, cleans them, computes the indicator over the\nwhole series and returns the most recent values with a summary. **Do not\npass dates**: the range is derived from the lookback and padded\nautomatically by the indicator's warm-up, so ``beta`` fetches the 253\nbars it needs even when you asked for ten values.\n\nFor more than one indicator on the same instrument use\n``compute_indicators_batch``: it shares a single candle fetch, and the\nbroker's history calls are rate limited.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, in capitals, exactly as the instrument is\nlisted. For example ``RELIANCE``, ``NIFTY`` or\n``BANKNIFTY24APR24FUT``. A bare MCX, NFO, BFO or CDS underlying\nreads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\nCDS, BCD, MCX, NCDEX, NCO, CRYPTO, or an index code such as\nNSE_INDEX for an index."
+          },
+          "indicator": {
+            "type": "string",
+            "description": "Indicator name from ``list_indicators``, for example\n``rsi``, ``supertrend`` or ``macd``."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size. Defaults to ``D`` (daily), which is what an\nunqualified question means. Use ``1h`` for hourly, ``5m`` for\nfive minute, and call ``get_intervals`` when unsure. Case\nmatters: ``1m`` is one minute and ``M`` is one month."
+          },
+          "params": {
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Indicator parameters, for example ``{\"period\": 21}`` or\n``{\"period\": 10, \"multiplier\": 3}``. Call\n``describe_indicator`` for the names and defaults. ``length``,\n``fast``, ``slow``, ``signal`` and ``std`` are read as the\nindicator's own name where that is unambiguous. Leave it out\nto use the library's own defaults."
+          },
+          "last_n": {
+            "type": "integer",
+            "description": "How many recent values to return per output, at most 120.\nDefaults to 10. Ask for what the answer needs: every value costs\ncontext."
+          },
+          "lookback_bars": {
+            "type": "integer",
+            "description": "How many candles to compute over. Leave it 0 to size\nit automatically from the indicator's warm-up, which is almost\nalways right. Raise it only when you want a longer history than\nthe warm-up requires."
+          },
+          "compare_symbol": {
+            "type": "string",
+            "description": "The second instrument, needed only by ``beta`` and\n``correlation``, which compare two price series. For example\n``NIFTY``."
+          },
+          "compare_exchange": {
+            "type": "string",
+            "description": "Exchange of the comparison instrument, for example\n``NSE_INDEX``. Defaults to the same exchange as ``symbol``."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the candles come from. ``api`` (the default) asks the\nbroker. ``db`` reads the local Historify store, which only holds\nwhat the operator has already downloaded."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange",
+          "indicator"
+        ]
+      },
+      "needs_approval": false
+    },
+    "compute_indicators_batch": {
+      "description": "Compute several indicators on one instrument in a single call.\nThis is the tool for \"show me RSI, MACD and ADX\", and for anything the\noperator wants as one table. All of them share one candle fetch, so it\nis one broker request instead of several behind a rate limiter, and the\nvalues line up bar for bar because they came from the same bars.\n\n**Do not pass dates.** The window is sized from the longest warm-up in\nthe batch.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, in capitals. For example ``RELIANCE``. A\nbare MCX, NFO, BFO or CDS underlying reads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol is listed on, for example ``NSE``."
+          },
+          "indicators": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The indicators to compute, at most 8. Either plain names\nor objects carrying a ``name`` and optional ``params``, and the\ntwo can be mixed. For example ``[\"macd\", {\"name\":\n\"supertrend\", \"params\": {\"period\": 10, \"multiplier\": 3}},\n{\"name\": \"sma\", \"params\": {\"period\": 50}}]``."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size. Defaults to ``D`` (daily). Use ``1h`` for\nhourly. Case matters: ``1m`` is one minute and ``M`` is one\nmonth."
+          },
+          "last_n": {
+            "type": "integer",
+            "description": "How many recent values to return per output, at most 120.\nDefaults to 10, which is the right size for a table the operator\nwill read."
+          },
+          "lookback_bars": {
+            "type": "integer",
+            "description": "How many candles to compute over. Leave it 0 to size\nit automatically from the longest warm-up in the batch."
+          },
+          "source": {
+            "type": "string",
+            "description": "``api`` for the broker (the default), or ``db`` for the\nlocal Historify store."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange",
+          "indicators"
+        ]
+      },
+      "needs_approval": false
+    },
+    "scan_symbols": {
+      "description": "Screen several instruments for one indicator condition.\nUse it for \"which of these is oversold\", \"which have MACD crossing up\",\n\"which are trending\". Each instrument is a separate broker history call\nbehind a rate limiter, so keep the list to the ones the operator named.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The instruments to scan, at most 15. For example\n``[\"SBIN\", \"RELIANCE\", \"INFY\"]``. On MCX, NFO, BFO or CDS a bare\nunderlying reads its near-month future."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code shared by all of them, for example ``NSE``."
+          },
+          "indicator": {
+            "type": "string",
+            "description": "Indicator name, for example ``rsi``, ``adx`` or ``macd``."
+          },
+          "condition": {
+            "type": "string",
+            "description": "What counts as a match. Either a comparison of one output\nagainst a number, such as ``\"rsi < 30\"`` or ``\"adx > 25\"``, or a\ncross between two of that indicator's outputs, such as\n``\"crossover(macd_line, signal_line)\"``. Output names come from\n``describe_indicator``. Nothing else is accepted: this is a\nfixed parser, not an expression evaluator, so no arithmetic, no\n``and``, no ``or`` and no function other than ``crossover``,\n``crossunder`` and ``cross``."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size. Defaults to ``D`` (daily)."
+          },
+          "params": {
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Indicator parameters, for example ``{\"period\": 21}``."
+          },
+          "source": {
+            "type": "string",
+            "description": "``api`` for the broker (the default), or ``db`` for the\nlocal Historify store."
+          }
+        },
+        "required": [
+          "symbols",
+          "exchange",
+          "indicator",
+          "condition"
+        ]
+      },
+      "needs_approval": false
+    },
     "get_funds": {
       "description": "Fetch the account's cash, collateral, used margin and P&L.\nUse this for any question about buying power, available balance, margin\nin use, or how much money is free.\n\nThe result carries a ``funds`` object typically holding\n``availablecash``, ``collateral``, ``m2munrealized`` (P&L on open\npositions), ``m2mrealized`` (P&L already booked) and ``utiliseddebits``\n(margin in use); a broker may add fields of its own. Every figure is in\nrupees and comes back exactly as the broker reported it, which may be a\nnumber or a numeric string. Present it as money without recalculating\nit.\n\nFigures reflect the platform's current mode. In analyzer mode these are\nsandbox balances rather than the live broker account, and the ``mode``\nfield in the result says which. Never present a sandbox balance as the\noperator's real money.",
       "parameters": {

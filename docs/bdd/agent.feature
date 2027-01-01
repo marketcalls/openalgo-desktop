@@ -3348,6 +3348,17 @@ Feature: The Agent and the chart Assistant
       | GOLD     | MCX      | GOLD04DEC26FUT     |
       | NIFTY    | NFO      | NIFTY27OCT26FUT    |
 
+  # Source: src-tauri/src/agent/tools/indicators/mod.rs
+  # Test: src-tauri/src/agent/tools/indicators/tests.rs "an_indicator_on_a_bare_underlying_is_computed_on_its_near_month"
+  # Test: src-tauri/src/agent/tools/indicators/tests.rs "a_comparison_with_a_bare_underlying_reads_its_near_month"
+  # Test: src-tauri/src/agent/tools/indicators/tests.rs "a_scan_of_bare_names_scans_their_near_months"
+  @FR-AI-130
+  Scenario: An indicator on a commodity asked for by its name alone
+    Given today is 9 October 2026
+    When the trader asks the Agent to scan CRUDEOIL and GOLD on MCX for an indicator
+    Then it is computed on CRUDEOIL19OCT26FUT and GOLD04DEC26FUT
+    And the answer names both contracts
+
   # Source: src-tauri/src/agent/tools/near_month.rs
   # Test: src-tauri/src/agent/tools/near_month/tests.rs "on_its_expiry_day_a_contract_is_near_until_it_stops_trading"
   # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_currency_contract_gives_way_at_half_past_twelve"
