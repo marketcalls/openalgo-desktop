@@ -140,6 +140,7 @@ fn a_hit_names_its_chat_message_and_match() {
             "conversation_id": id,
             "message_id": list_messages(&c, id, 500).unwrap()[0].id,
             "role": "user",
+            "origin": null,
             "created_at": "2026-12-14T09:00:00+00:00",
             "snippet": "Is BANKNIFTY weak?",
             "match_start": 3,
@@ -149,6 +150,25 @@ fn a_hit_names_its_chat_message_and_match() {
             "surface": "chat",
         })
     );
+}
+
+/// The page names who wrote a line: a check-back's opening is not the
+/// trader's words.
+#[test]
+fn a_hit_says_when_openalgo_wrote_the_message() {
+    let c = db();
+    chat(
+        &c,
+        "Monday",
+        &[("user", "Has NIFTY held?"), ("user", "NIFTY?")],
+    );
+    c.execute(
+        "UPDATE ag_message SET origin = 'check_back' WHERE content LIKE 'Has%'",
+        [],
+    )
+    .unwrap();
+    let origins: Vec<_> = hits(&c, "nifty").into_iter().map(|h| h.origin).collect();
+    assert_eq!(origins, [None, Some("check_back".into())]);
 }
 
 #[test]

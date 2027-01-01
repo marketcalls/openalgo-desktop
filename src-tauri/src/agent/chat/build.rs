@@ -20,6 +20,7 @@ use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations::store::{self, Conversation};
 use crate::agent::conversations::{self, TRADING_PANEL_BOT};
 use crate::agent::follow_ups::{self, store::Asked};
+use crate::agent::inbox;
 use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
@@ -31,11 +32,12 @@ use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
 use crate::agent::tools::build_tools;
 use crate::agent::unattended::store::Opened;
-use crate::agent::unattended::ties::AskedUnder;
+use crate::agent::unattended::ties::{self, AskedUnder};
 use crate::agent::unattended::{self, Opening, StartedFor};
 use crate::agent::usage::spend_cap;
 use crate::agent::websearch::prompt::section as web_sources_section;
 use crate::agent::websearch::settings::Config as WebSearchConfig;
+use crate::db::sqlite::write_transaction;
 use crate::security::Secret;
 use crate::services::apikey_service::ApiKeyService;
 use crate::state::AppState;
@@ -760,8 +762,9 @@ pub const CONVERSATION_GONE: &str = "This chat was deleted";
 
 /// Store the trader's own message (never the composed input: the web
 /// search boundary reads it back); its id, or none when it could not be
-/// stored. Refused when the chat was deleted meanwhile: nothing is asked
-/// for a chat that is gone.
+/// stored. What waited on them in the chat is answered or passed by with it.
+/// Refused when the chat was deleted meanwhile: nothing is asked for a chat
+/// that is gone.
 pub async fn store_user_message(
     app: &Arc<AppState>,
     conversation: i64,
@@ -771,19 +774,29 @@ pub async fn store_user_message(
     let (message, now) = (message.to_string(), app.now());
     let stored = app
         .blocking(move |ctx| {
-            store::add_message(
-                &*ctx.sqlite.conn()?,
-                conversation,
-                "user",
-                &message,
-                None,
-                notices.as_ref(),
-                now,
-            )
+            let question = store::NewMessage {
+                role: "user",
+                content: &message,
+                tools: None,
+                notices: notices.as_ref(),
+                sent_mid_turn: false,
+                origin: None,
+            };
+            let conn = ctx.sqlite.conn()?;
+            let tx = write_transaction(&conn)?;
+            let Some(row) = store::insert_message(&tx, conversation, &question, now)? else {
+                return Ok(None);
+            };
+            let past = inbox::trader_wrote(&tx, conversation, now)?;
+            tx.commit()?;
+            Ok(Some((row.id, past)))
         })
         .await;
     match stored {
-        Ok(Some(m)) => Ok(Some(m.id)),
+        Ok(Some((id, past))) => {
+            ties::passed_by(app, past).await;
+            Ok(Some(id))
+        }
         Ok(None) => Err(Refusal::new(404, CONVERSATION_GONE, None)),
         Err(e) => {
             tracing::error!("Could not store the agent question: {}", e);

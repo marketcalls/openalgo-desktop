@@ -11,8 +11,9 @@
 //! `{"conversation_id": int}`: what waits there changed. `agent_status`
 //! `{"conversation_id": int, "step": str}`: the kind of step a running answer
 //! is on, one fixed word ([`Step`]), so it holds no data either. `agent_bots`
-//! `{}`: a bot was made, changed or deleted. The web's other events come with
-//! the parts they speak of.
+//! `{}`: a bot was made, changed or deleted. `agent_inbox` `{}`: what waits
+//! on the trader changed. The web's other events come with the parts they
+//! speak of.
 
 use crate::agent::contract::frames::Step;
 use crate::state::AppState;
@@ -27,6 +28,14 @@ pub const BOTS: &str = "agent_bots";
 /// A bot was made, changed or deleted.
 pub fn bots_changed(app: &AppState) {
     app.ui.emit_signed_in(None, BOTS, &json!({}));
+}
+
+/// The web's `events.INBOX`.
+pub const INBOX: &str = "agent_inbox";
+
+/// An item of the Inbox was opened, brought up to date or settled.
+pub fn inbox_changed(app: &AppState) {
+    app.ui.emit_signed_in(None, INBOX, &json!({}));
 }
 
 /// An answer started (`running`) or ended in a conversation.

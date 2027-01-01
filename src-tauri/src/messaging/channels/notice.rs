@@ -13,11 +13,12 @@
 //! switched off on /alerts stays silent, and Telegram's own rules still
 //! apply (bot started, the account linked with notifications on).
 //!
-//! The web also opens an item in the Agent's Inbox; the desktop's Agent has
-//! no Inbox, so the alert channels are the whole notice.
+//! It also waits in the Agent's Inbox ([`logged_out`]), for a trader with no
+//! other channel, until the device is paired again or unlinked ([`over`]).
 
 use super::formatting::AlertMessage;
 use super::{webhook, ChannelName};
+use crate::agent::inbox;
 use crate::config::ServerConfig;
 use crate::events::Event;
 use crate::messaging::alerts;
@@ -62,11 +63,40 @@ fn page_url_for(mut cfg: ServerConfig, listening_port: u16) -> String {
     format!("{}{}", cfg.public_base_url(), PAGE)
 }
 
-/// Tell every other alert channel that is on: publish the logout.
-pub fn publish(ctx: &AppState) {
+/// The channel, as its Inbox item names it.
+const CHANNEL: &str = "whatsapp";
+
+/// The Inbox item (web `SUBJECT`, `TEXT`).
+const SUBJECT: &str = "WhatsApp logged OpenAlgo out";
+const WAITS: &str = "WhatsApp logged out the linked device OpenAlgo sends from, so no alert or \
+bot chat reaches WhatsApp until you pair the device again on the WhatsApp page.";
+
+/// How the item ends.
+pub const PAIRED_AGAIN: &str = "You paired WhatsApp again.";
+pub const UNLINKED: &str = "You unlinked WhatsApp.";
+
+/// Tell the trader: an item in the Inbox, and every other alert channel that
+/// is on. An Inbox that cannot keep the item does not hold the alert back.
+pub fn logged_out(ctx: &AppState) {
+    if let Some(user) = crate::messaging::account_username(ctx) {
+        let kept = inbox::channel_stopped(ctx, &user, CHANNEL, SUBJECT, WAITS, PAGE);
+        if let Err(e) = kept {
+            tracing::error!("The WhatsApp logout could not be put in the Inbox: {}", e);
+        }
+    }
     ctx.bus.publish(Event::WhatsAppLoggedOut {
         link: page_url(ctx),
     });
+}
+
+/// The logout is over: `outcome` says how.
+pub fn over(ctx: &AppState, outcome: &str) {
+    if let Err(e) = inbox::channel_back(ctx, CHANNEL, outcome) {
+        tracing::error!(
+            "The WhatsApp logout could not be settled in the Inbox: {}",
+            e
+        );
+    }
 }
 
 /// Hand the notice to `channel`, which the trader switched on. WhatsApp is
@@ -102,6 +132,40 @@ mod tests {
             message("", "09:15:00").lines[1],
             "Pair it again on the WhatsApp page in OpenAlgo."
         );
+    }
+
+    /// Web test/test_whatsapp_logout_notice.py: one item per logout, which
+    /// pairing again or unlinking settles, and the next logout is another.
+    #[tokio::test]
+    async fn a_logout_waits_in_the_inbox_until_it_is_over() {
+        use crate::agent::inbox::store;
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::new(),
+            crate::agent::tools::testkit::friday_morning(),
+        );
+        crate::services::auth_service::AuthService::setup(
+            &t.ctx,
+            "trader",
+            "trader@example.com",
+            "Secret@123",
+        )
+        .unwrap();
+        let waiting = || {
+            let conn = t.ctx.sqlite.conn().unwrap();
+            store::waiting(&conn, "trader", t.ctx.now()).unwrap().rows
+        };
+        logged_out(&t.ctx);
+        logged_out(&t.ctx);
+        let first = waiting();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].link.as_deref(), Some(PAGE));
+        assert_eq!(first[0].subject, SUBJECT);
+        for outcome in [PAIRED_AGAIN, UNLINKED] {
+            over(&t.ctx, outcome);
+            assert!(waiting().is_empty(), "{}", outcome);
+            logged_out(&t.ctx);
+            assert_ne!(waiting()[0].id, first[0].id);
+        }
     }
 
     /// A saved Host Server URL is linked only while the tunnel is allowed;

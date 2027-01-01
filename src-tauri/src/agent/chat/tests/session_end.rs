@@ -102,7 +102,11 @@ pub(super) const ORDERS: &[ToolGroup] = &[ToolGroup {
 }];
 
 pub(super) fn sent(run_id: &Value) -> bool {
-    SENT.lock().iter().any(|r| r == run_id)
+    times_sent(run_id) > 0
+}
+
+pub(super) fn times_sent(run_id: &Value) -> usize {
+    SENT.lock().iter().filter(|r| *r == run_id).count()
 }
 
 /// A trader looking at an order card, and the request that approves it.

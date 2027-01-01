@@ -27,15 +27,17 @@ fn move_table(ctx: &AppState, from: &str, to: &str) {
 /// Web test/test_alerts_routing.py::test_with_nothing_saved_telegram_and_whatsapp_receive_every_group
 /// and ::test_with_nothing_saved_slack_and_discord_receive_nothing
 #[tokio::test]
-async fn with_nothing_saved_the_bots_receive_everything_and_webhooks_nothing() {
+async fn with_nothing_saved_the_bots_receive_every_order_and_webhooks_nothing() {
     let (t, _) = with_provider();
     for channel in [ChannelName::Telegram, ChannelName::WhatsApp] {
         let current = settings_for(&t.ctx, channel);
         assert!(current.enabled);
         assert_eq!(
             current.categories,
-            categories::all_ids().collect::<BTreeSet<_>>()
+            categories::on_by_default().collect::<BTreeSet<_>>()
         );
+        // It says what an order nobody approved would do: only where ticked.
+        assert!(!current.receives(categories::NEEDS_YOU));
     }
     for channel in [ChannelName::Slack, ChannelName::Discord] {
         assert!(!settings_for(&t.ctx, channel).enabled);

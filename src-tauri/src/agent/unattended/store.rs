@@ -77,12 +77,25 @@ pub fn last_typed(conn: &Connection, conversation: i64) -> Result<String> {
     Ok(said.unwrap_or_default())
 }
 
-/// The approvals that wait, and what each run keeps.
-pub fn paused(conn: &Connection) -> Result<Vec<(String, String)>> {
-    let mut rows =
-        conn.prepare("SELECT run_id, pending FROM ag_paused_run WHERE state = 'paused'")?;
+/// An approval that waits, and what its run keeps.
+pub struct Waiting {
+    pub run_id: String,
+    pub pending: String,
+    pub expires_at: String,
+}
+
+/// The approvals that wait, those whose time is over included.
+pub fn paused(conn: &Connection) -> Result<Vec<Waiting>> {
+    let mut rows = conn
+        .prepare("SELECT run_id, pending, expires_at FROM ag_paused_run WHERE state = 'paused'")?;
     let found = rows
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([], |r| {
+            Ok(Waiting {
+                run_id: r.get(0)?,
+                pending: r.get(1)?,
+                expires_at: r.get(2)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(found)
 }

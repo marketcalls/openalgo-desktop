@@ -41,6 +41,10 @@
 //!   a long chat goes on from, and the fresh start; `stream/`: a turn's
 //!   frames as SSE; `reply`: a refusal before anything streams.
 //! - `events`: what the pages update on instead of asking again and again.
+//! - `unattended/`: the answers OpenAlgo starts itself, their waiting line
+//!   and clock (migration `150_agent_unattended`); `inbox/`: what waits on
+//!   the trader (migration `151_agent_inbox`); `leaving`: text on its way
+//!   out of OpenAlgo.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -60,10 +64,10 @@
 //!
 //! Nothing a turn needs starts at boot: a run is built when the trader sends
 //! a message, so a platform whose Agent cannot work still starts. [`start`]
-//! closes runs a quit left open and sweeps expired approvals and ended
-//! tapes once a minute, and ends the turns of every browser session that
-//! ends, whatever ends it; [`AgentModule::stop_all`] ends every turn at
-//! sign-out, lock, reset and quit.
+//! closes runs a quit left open and sweeps ended tapes once a minute, and
+//! ends the turns of every browser session that ends, whatever ends it;
+//! [`AgentModule::stop_all`] ends every turn at sign-out, lock, reset and
+//! quit.
 
 pub mod attachments;
 pub mod bots;
@@ -79,7 +83,9 @@ pub(crate) mod data;
 pub mod documents;
 pub mod events;
 pub mod follow_ups;
+pub mod inbox;
 pub mod indicators;
+pub(crate) mod leaving;
 pub mod long_chats;
 pub mod mcp;
 pub mod models;
@@ -355,7 +361,7 @@ impl AgentModule {
 /// The longest a sign-out waits for the answers it stopped.
 const STOPPED_WITHIN: Duration = Duration::from_secs(5);
 
-/// Once a minute, how often expired approvals are swept.
+/// How often the tapes of ended answers are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 /// At startup: from now on a browser session's answers, the summaries and
@@ -363,9 +369,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// end with it; tell the pages when an answer starts or ends, and ask what
 /// waits in a chat when it is free; close runs a quit left `running` (they
 /// never finished, so they are not history) and put what they were handed
-/// back to wait; start the clock of what the app starts itself; then sweep expired approvals once a minute, telling the
-/// approval hook each one will never resume. The task is owned by the app and
-/// ends with it.
+/// back to wait; start the clock, which starts what the app starts itself
+/// and ends the approvals that hold no longer; then sweep the ended tapes
+/// once a minute. The task is owned by the app and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -435,27 +441,9 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             if app.shutdown.is_cancelled() {
                 return;
             }
-            sweep(&app).await;
+            app.agent.runs.sweep();
         }
     });
-}
-
-async fn sweep(app: &Arc<crate::state::AppState>) {
-    let now = app.now();
-    app.agent.runs.sweep();
-    match app
-        .blocking(move |c| conversations::store::expire_paused(&*c.sqlite.conn()?, now))
-        .await
-    {
-        Ok(ids) => {
-            let hook = app.agent.approvals();
-            for id in ids {
-                app.agent.voice.windows.forget(&id);
-                hook.abandoned(app, &id).await;
-            }
-        }
-        Err(e) => tracing::warn!("Expired Agent approvals could not be swept: {}", e),
-    }
 }
 
 #[cfg(test)]

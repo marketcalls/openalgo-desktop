@@ -254,6 +254,40 @@ async fn a_stop_that_needs_the_trader_reaches_a_channel_with_any_group() {
     assert!(text.contains("refused its exit: No margin."), "{}", text);
 }
 
+/// What waits on the trader goes to the channels they ticked "Needs you" for
+/// and to no other: it says what an order nobody has approved would do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_waits_on_the_trader_goes_only_where_they_ticked_it() {
+    let (t, p) = with_provider();
+    settings::save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
+    settings::save_webhook(&t.ctx, &url(WebhookKind::Discord, DISCORD_URL)).unwrap();
+    settings::update(
+        &t.ctx,
+        ChannelName::Slack,
+        Change {
+            enabled: None,
+            categories: Some(vec!["needs_you".into()]),
+        },
+    )
+    .unwrap();
+    t.ctx
+        .bus
+        .publish(Event::AgentNeedsYou(crate::events::NeedsYou {
+            bot: "Scout".into(),
+            kind: "approval",
+            origin: "watch",
+            subject: "SBIN is at 800.00".into(),
+            text: "Buy 10 SBIN on NSE at market (MIS).".into(),
+        }));
+    wait_for(|| p.count(), 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.count(), 1, "on Slack only");
+    assert!(p.url(0).starts_with("https://hooks.slack.com/"));
+    let text = p.text(0);
+    assert!(text.starts_with("*Bot Waits On Your Approval*"), "{}", text);
+    assert!(text.contains("Details: Buy 10 SBIN on NSE"), "{}", text);
+}
+
 /// The trader's device is paired, and played by the test.
 fn paired_phone(t: &TestCtx) -> Arc<Phone> {
     use crate::services::auth_service::AuthService;

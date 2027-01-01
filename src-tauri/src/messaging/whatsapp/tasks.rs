@@ -101,7 +101,7 @@ pub(super) async fn pair_task(
         svc.pair_event(&c, outcome).await;
         return;
     };
-    let saved = svc.save_pairing(|| {
+    let saved = svc.save_pairing(&c, || {
         let snap = store.export().map_err(|e| e.to_string())?;
         let conn = c.sqlite.conn().map_err(|e| e.to_string())?;
         db::save_session(

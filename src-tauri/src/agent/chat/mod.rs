@@ -215,10 +215,7 @@ async fn ask(
         },
         trading_asked: request::trading_asked(body),
         web_search,
-        chart_context: body
-            .get("chart_context")
-            .and_then(Value::as_object)
-            .cloned(),
+        chart_context: request::chart_context_of(body),
         runtime_lines: lines.clone(),
         model_id,
         effort: effort.clone(),
@@ -415,8 +412,17 @@ pub async fn follow(
     }))
 }
 
-/// `POST /agent/api/chat/confirm`: resume a paused run with the trader's
-/// decisions.
+/// The run a request names.
+fn run_id_of(named: &str) -> Result<String, Refusal> {
+    let run_id = named.trim();
+    if run_id.is_empty() {
+        return Err(Refusal::bad_request("A run_id is required"));
+    }
+    Ok(run_id.to_string())
+}
+
+/// `POST /agent/api/chat/confirm`, and an approval given in the Inbox:
+/// resume a paused run with the trader's decisions.
 pub async fn resume(
     app: &Arc<AppState>,
     caller: &Caller,
@@ -425,13 +431,10 @@ pub async fn resume(
     let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
-    let run_id = request::text_of(&body, "run_id").trim().to_string();
-    if run_id.is_empty() {
-        return Err(Refusal::bad_request("A run_id is required"));
-    }
+    let run_id = run_id_of(&request::text_of(&body, "run_id"))?;
     let conversation_id = build::whole_number(body.get("conversation_id"))
         .ok_or_else(|| Refusal::bad_request("conversation_id must be a whole number"))?;
-    let conversation = build::owned_conversation(app, conversation_id, &caller.user)
+    let mut conversation = build::owned_conversation(app, conversation_id, &caller.user)
         .await?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
     let session_id = Some(request::text_of(&body, "session_id").trim().to_string())
@@ -451,7 +454,6 @@ pub async fn resume(
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
     let model_id = build::model_id_of(&body)?;
-    let mut conversation = conversation;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
         caller: caller.clone(),
@@ -466,10 +468,7 @@ pub async fn resume(
         trading_asked: request::trading_asked(&body),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
-        chart_context: body
-            .get("chart_context")
-            .and_then(Value::as_object)
-            .cloned(),
+        chart_context: request::chart_context_of(&body),
         runtime_lines: lines,
         model_id,
         effort: effort.or(stored_effort),
@@ -479,8 +478,16 @@ pub async fn resume(
     };
     // Before the pause is claimed: a chat that is still answering refuses
     // the approval, and the card can be approved again.
-    let (answering, parts) = hold_and_build(app, key).await?;
-    let (paused, messages) = approval::claim(app, &run_id, &caller.user, conversation_id).await?;
+    let (answering, parts) = match hold_and_build(app, key).await {
+        Ok(held) => held,
+        Err(r) => return Err(approval::busy_or_over(app, &run_id, r).await),
+    };
+    let of = approval::ApprovalOf {
+        run_id: run_id.clone(),
+        user: caller.user.clone(),
+        conversation_id,
+    };
+    let (paused, messages) = approval::claim(app, of, &decisions).await?;
     // Answered here, so a spoken yes can no longer approve it.
     app.agent.voice().windows.forget(&run_id);
     approval::record_decisions(
@@ -517,11 +524,8 @@ pub async fn resume(
 /// effort; a run that already ended or is not this session's answers the
 /// same (D-015: only a session that started or follows it stops it).
 pub fn cancel(app: &AppState, caller: &Caller, run_id: &str) -> Result<Value, Refusal> {
-    let run_id = run_id.trim();
-    if run_id.is_empty() {
-        return Err(Refusal::bad_request("A run_id is required"));
-    }
-    app.agent.runs().cancel(run_id, &caller.session);
+    let run_id = run_id_of(run_id)?;
+    app.agent.runs().cancel(&run_id, &caller.session);
     tracing::info!("Agent run {} cancelled by {}", run_id, caller.user);
     Ok(json!({"status": "success", "message": "Cancellation requested", "run_id": run_id}))
 }

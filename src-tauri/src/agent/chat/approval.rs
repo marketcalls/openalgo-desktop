@@ -9,8 +9,10 @@ use super::{paused_state, Caller, Refusal};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::conversations::store::{self, Claim};
-use crate::agent::run::PausedState;
+use crate::agent::inbox::{self, After};
+use crate::agent::run::{Decisions, PausedState};
 use crate::agent::unattended::ties;
+use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
 use genai::chat::ChatMessage;
 use serde_json::{json, Value};
@@ -75,70 +77,147 @@ pub const ALREADY_ANSWERED: &str =
     "This approval was already answered, so nothing more was placed.";
 pub const NOTHING_WAITING: &str = "Nothing is waiting for your approval on this answer.";
 
+fn expired(why: &str) -> Refusal {
+    Refusal::new(409, why, Some(json!({"kind": "expired"})))
+}
+
 pub(super) fn approval_expired() -> Refusal {
-    Refusal::new(409, EXPIRED, Some(json!({"kind": "expired"})))
+    expired(EXPIRED)
+}
+
+/// An approval that is over, and how, where its item says so.
+fn answered_before(how: Option<String>) -> Refusal {
+    let more = json!({"kind": "input", "outcome": how});
+    Refusal::new(409, ALREADY_ANSWERED, Some(more))
+}
+
+/// One nobody can give any more: its time ran out, unless it ended sooner.
+fn not_given(how: Option<String>) -> Refusal {
+    match how.filter(|how| how != inbox::RAN_OUT) {
+        Some(why) => expired(&why),
+        None => approval_expired(),
+    }
 }
 
 pub(super) fn nothing_waiting() -> Refusal {
     Refusal::new(409, NOTHING_WAITING, Some(json!({"kind": "input"})))
 }
 
+/// What a claim found.
+enum Found {
+    /// This resume holds the run: what it keeps, and its messages. Its item
+    /// is settled.
+    Held(Box<PausedState>, Option<String>, After),
+    Refused(Refusal),
+}
+
+/// Take the paused run, or say why not, in one transaction: what is refused
+/// here leaves it as it was.
+fn take(ctx: &AppState, key: &ApprovalOf, decisions: &Decisions) -> crate::error::Result<Found> {
+    let conn = ctx.sqlite.conn()?;
+    let tx = write_transaction(&conn)?;
+    let row = match store::claim_paused(&tx, &key.run_id, &key.user, ctx.now())? {
+        // Another conversation's run: not this resume's to take.
+        Claim::Claimed(row) if row.conversation_id != key.conversation_id => {
+            return Ok(Found::Refused(nothing_waiting()))
+        }
+        Claim::Claimed(row) => row,
+        Claim::NotFound => return Ok(Found::Refused(nothing_waiting())),
+        over => {
+            let how = inbox::store::outcome_of(&tx, &key.run_id)?;
+            tx.commit()?;
+            return Ok(Found::Refused(match over {
+                Claim::Expired => not_given(how),
+                _ => answered_before(how),
+            }));
+        }
+    };
+    let Some(state) = paused_state(&row.pending) else {
+        return Ok(Found::Refused(nothing_waiting()));
+    };
+    let missing = missing_of_approved(&state, decisions);
+    if !missing.is_empty() {
+        let why = inbox::answering::lacks_words(&missing);
+        return Ok(Found::Refused(Refusal::new(
+            409,
+            why,
+            Some(json!({"kind": "input"})),
+        )));
+    }
+    let messages = store::run_messages(&tx, &key.run_id)?;
+    let after = inbox::approval_given(&tx, &key.run_id, decisions, ctx.now())?;
+    tx.commit()?;
+    Ok(Found::Held(Box::new(state), messages, after))
+}
+
+/// What the calls the trader approves lack. The card does not offer to
+/// approve one that lacks something, and nobody else can.
+fn missing_of_approved<'a>(state: &'a PausedState, decisions: &Decisions) -> Vec<&'a str> {
+    let approved = |id: &String| decisions.get(id).copied().unwrap_or(false);
+    state
+        .calls
+        .iter()
+        .filter(|c| approved(&c.call.call_id) || approved(&c.requirement.id))
+        .flat_map(|c| c.requirement.missing.iter().map(String::as_str))
+        .collect()
+}
+
+/// What an approval is told that was `refused` because its chat answers: how
+/// it ended, when it is the approval's own run that goes on by now.
+pub async fn busy_or_over(app: &Arc<AppState>, run_id: &str, refused: Refusal) -> Refusal {
+    if !super::is_still_answering(&refused) {
+        return refused;
+    }
+    let run = run_id.to_string();
+    let how = app
+        .blocking(move |ctx| inbox::store::outcome_of(&*ctx.sqlite.conn()?, &run))
+        .await;
+    match how {
+        Ok(Some(how)) => answered_before(Some(how)),
+        _ => refused,
+    }
+}
+
+/// Which approval is being given, and by whom.
+#[derive(Clone)]
+pub struct ApprovalOf {
+    pub run_id: String,
+    pub user: String,
+    pub conversation_id: i64,
+}
+
 /// Claim the paused run for this resume (one approval resumes it once)
-/// and load its messages. One that holds no longer under what it was asked
-/// under ends instead: that is read once the claim is made, so a switch of
-/// the mode or the account is either seen here or comes after the yes.
+/// and load its messages; its item is settled with the claim. One that holds
+/// no longer under what it was asked under ends instead: that is read once
+/// the claim is made, so a switch of the mode or the account is either seen
+/// here or comes after the yes.
 pub async fn claim(
     app: &Arc<AppState>,
-    run_id: &str,
-    user: &str,
-    conversation_id: i64,
+    key: ApprovalOf,
+    decisions: &Decisions,
 ) -> Result<(PausedState, Vec<ChatMessage>), Refusal> {
-    let (run, user, now) = (run_id.to_string(), user.to_string(), app.now());
-    let (claim, messages) = app
-        .blocking(move |ctx| {
-            let conn = ctx.sqlite.conn()?;
-            let claim = match store::claim_paused(&conn, &run, &user, now)? {
-                // Another conversation's run: not this resume's to take.
-                Claim::Claimed(row) if row.conversation_id != conversation_id => {
-                    store::unclaim_paused(&conn, &run)?;
-                    Claim::NotFound
-                }
-                other => other,
-            };
-            let messages = match &claim {
-                Claim::Claimed(_) => store::run_messages(&conn, &run)?,
-                _ => None,
-            };
-            Ok((claim, messages))
-        })
+    let (of, decided) = (key.clone(), decisions.clone());
+    let found = app
+        .blocking(move |ctx| take(ctx, &of, &decided))
         .await
         .map_err(|e| internal("Agent approval claim", e))?;
-    match claim {
-        Claim::Claimed(row) => {
-            let state = paused_state(&row.pending).ok_or_else(nothing_waiting)?;
-            let broken = ties::end_if_broken(app, &row.run_id, &state)
-                .await
-                .map_err(|e| internal("Agent approval check", e))?;
-            if let Some(broken) = broken {
-                return Err(Refusal::new(
-                    409,
-                    broken.words(),
-                    Some(json!({"kind": "expired"})),
-                ));
-            }
-            let messages = messages
-                .and_then(|m| serde_json::from_str::<Vec<ChatMessage>>(&m).ok())
-                .unwrap_or_default();
-            Ok((state, messages))
+    let (state, messages) = match found {
+        Found::Held(state, messages, after) => {
+            inbox::tell(app, after);
+            (*state, messages)
         }
-        Claim::NotFound => Err(nothing_waiting()),
-        Claim::Expired => Err(approval_expired()),
-        Claim::AlreadyAnswered => Err(Refusal::new(
-            409,
-            ALREADY_ANSWERED,
-            Some(json!({"kind": "input"})),
-        )),
+        Found::Refused(why) => return Err(why),
+    };
+    let broken = ties::end_if_broken(app, &key.run_id, &state)
+        .await
+        .map_err(|e| internal("Agent approval check", e))?;
+    if let Some(broken) = broken {
+        return Err(expired(broken.words()));
     }
+    let messages = messages
+        .and_then(|m| serde_json::from_str::<Vec<ChatMessage>>(&m).ok())
+        .unwrap_or_default();
+    Ok((state, messages))
 }
 
 /// Hand the decisions to the approval hook before the run resumes, so an
@@ -148,7 +227,7 @@ pub async fn record_decisions(
     caller: &Caller,
     ctx: &ToolCtx,
     paused: &PausedState,
-    decisions: &HashMap<String, bool>,
+    decisions: &Decisions,
     names: &HashMap<String, String>,
     note: Option<&str>,
 ) {
