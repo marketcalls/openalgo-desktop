@@ -10,6 +10,9 @@
 //!   its place back: the chat is held as an edit holds it, so no answer begins
 //!   in the middle, and the row, the message and the question's item change in
 //!   one transaction. So a report is in its chat once, whenever the app stops.
+//! - **The trader's alert channels** the automation also sends to get it as
+//!   the run ends, each once ([`crate::agent::also_send`]); how each took it
+//!   is kept on the run.
 //! - SECURITY: **it is nobody's words there.** No model replays it as its own:
 //!   the chat's next answer reads it in a section of its prompt, inside an
 //!   `<outside_event>` block ([`section`]), and a summary names it as outside
@@ -23,6 +26,7 @@ use super::openings::ist_label;
 use super::store::reports::{self, Held, NOTICE};
 use super::store::runs;
 use super::store::{self, Routine};
+use crate::agent::also_send::deliver::{Keeper, Outgoing};
 use crate::agent::bots::lasting::carry_outside;
 use crate::agent::chat::{hold, Caller};
 use crate::agent::contract::tool::Surface;
@@ -37,7 +41,9 @@ use crate::agent::prompts::PromptSection;
 use crate::agent::unattended::{Ended, TurnEnd, TurnOrigin};
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
+use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use reading::Reading;
 use rusqlite::Connection;
@@ -57,12 +63,13 @@ const INTRO: &str = concat!(
     "question, it is the report named here."
 );
 
-/// How a run that ended reports, in the transaction that closes it. One that
-/// was stopped tells nothing: what it had written is half an answer.
-pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<()> {
+/// How a run that ended reports, in the transaction that closes it; and its
+/// report for the channels it is also sent to, to send once that is stored.
+/// One that was stopped tells nothing: what it had written is half an answer.
+pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Option<Outgoing>> {
     let run = end.started_for.row;
     let reading = match &end.ended {
-        Ended::Waits => return Ok(()),
+        Ended::Waits => return Ok(None),
         Ended::Stopped => Reading::Empty,
         Ended::Answered => reading::read(&end.answer),
         Ended::Failed(why) => reading::read_broken(&end.answer, why),
@@ -70,18 +77,43 @@ pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<()> 
     let (text, question) = match reading {
         Reading::Empty | Reading::Quiet => {
             reports::nothing(tx, run, reading == Reading::Quiet)?;
-            return Ok(());
+            return Ok(None);
         }
         Reading::Report { text, question } => (text, question),
     };
     let Some(row) = runs::get(tx, run)? else {
-        return Ok(());
+        return Ok(None);
     };
-    if let Some(routine) = store::get(tx, row.routine, &end.user)? {
-        let chat = places::of(tx, &routine, now)?;
-        reports::hold(tx, run, &text, question.as_deref(), chat)?;
+    let Some(routine) = store::get(tx, row.routine, &end.user)? else {
+        return Ok(None);
+    };
+    let chat = places::of(tx, &routine, now)?;
+    let held = reports::hold(tx, run, &text, question.as_deref(), chat)?;
+    let to = routine.fields.options.to;
+    Ok((held && !to.is_empty()).then(|| Outgoing {
+        heading: format!("{}, {}", routine.fields.name, ist_label(now)),
+        text,
+        to,
+        keeper: &RunReports,
+        row: run,
+    }))
+}
+
+/// Keeps how the channels took a run's report.
+struct RunReports;
+
+#[async_trait]
+impl Keeper for RunReports {
+    async fn sent(&self, app: &Arc<AppState>, run: i64, channel: ChannelName, outcome: &str) {
+        let (outcome, now) = (outcome.to_string(), app.now());
+        let kept = app.blocking(move |ctx| {
+            reports::record_sent(&*ctx.sqlite.conn()?, run, channel, &outcome, now)
+        });
+        match kept.await {
+            Ok(()) => events::routines_changed(app),
+            Err(e) => tracing::error!("How a channel took a report was not stored: {}", e),
+        }
     }
-    Ok(())
 }
 
 /// The reports that wait, by the chat each goes to, in the order their runs

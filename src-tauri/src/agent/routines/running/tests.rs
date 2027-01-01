@@ -6,6 +6,7 @@
 use super::*;
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::{list_conversations, OfBot};
+use crate::agent::routines::checks::asked;
 use crate::agent::routines::schedule::from_ist;
 use crate::agent::routines::store::runs::Run;
 use crate::agent::routines::{bot_deleted, service};
@@ -50,9 +51,8 @@ impl Bench {
         for (field, value) in more.as_object().unwrap() {
             values[field] = value.clone();
         }
-        let values = values.as_object().unwrap();
         let conn = self.conn();
-        service::make(&conn, &owner(), values, None, now)
+        service::make(&conn, &owner(), &asked(values), now)
             .unwrap()
             .unwrap()
             .id
@@ -62,7 +62,7 @@ impl Bench {
     fn change(&self, id: i64, values: Value, now: DateTime<Utc>) -> Routine {
         let conn = self.conn();
         let stored = store::get(&conn, id, USER).unwrap().unwrap();
-        service::change(&conn, stored, values.as_object().unwrap(), None, true, now)
+        service::change(&conn, stored, &asked(values), true, now)
             .unwrap()
             .unwrap()
     }
@@ -107,7 +107,7 @@ impl Bench {
             ended: Ended::Answered,
             answer: "Flat.".into(),
         };
-        assert!(close(&self.conn(), &end, now).unwrap());
+        assert!(close(&self.conn(), &end, now).unwrap().is_some());
     }
 
     /// Found due at `now`, and answered to the end.
@@ -631,8 +631,8 @@ fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
         bot: bot.unwrap().id,
     };
     let values = json!({"name": "Brief", "task": "Look.", "schedule": daily()});
-    let values = values.as_object().unwrap();
-    let made = service::make(&conn, &of, values, None, at(9, 9, 0));
+    let values = asked(values);
+    let made = service::make(&conn, &of, &values, at(9, 9, 0));
     let id = made.unwrap().unwrap().id;
     let archive = "UPDATE ag_bot SET archived = ?1";
     conn.execute(archive, [true]).unwrap();
@@ -646,10 +646,10 @@ fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
     assert!(b.history(id).is_empty() && b.inbox().is_empty());
     // Nor is one made for a bot that was deleted while it was being made.
     conn.execute("DELETE FROM ag_bot", []).unwrap();
-    let late = service::make(&conn, &of, values, None, at(9, 9, 22));
+    let late = service::make(&conn, &of, &values, at(9, 9, 22));
     assert!(late.unwrap().is_err());
     // Its number is never another's.
-    let next = service::make(&conn, &owner(), values, None, at(9, 9, 22));
+    let next = service::make(&conn, &owner(), &values, at(9, 9, 22));
     assert!(next.unwrap().unwrap().id > id);
 }
 

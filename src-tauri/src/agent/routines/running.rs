@@ -22,6 +22,7 @@ use super::schedule::TradingDay;
 use super::store::runs::{self, NewRun, OpenRun, Source as By, Status};
 use super::store::{self, chats, Routine};
 use super::{limits, openings, reports, switches, told};
+use crate::agent::also_send::deliver::{deliver, Outgoing};
 use crate::agent::conversations::store::delete_in;
 use crate::agent::events;
 use crate::agent::inbox::{self, After};
@@ -107,8 +108,13 @@ impl Source for Scheduled {
         let (end, now) = (end.clone(), app.now());
         let closed = app.blocking(move |ctx| close(&*ctx.sqlite.conn()?, &end, now));
         match closed.await {
-            Ok(true) => events::routines_changed(app),
-            Ok(false) => {}
+            Ok(Some(closed)) => {
+                events::routines_changed(app);
+                if let Some(report) = closed.report {
+                    deliver(app, report).await;
+                }
+            }
+            Ok(None) => {}
             Err(e) => tracing::error!("How an automation's run ended was not kept: {}", e),
         }
     }
@@ -542,9 +548,16 @@ fn fail(
     told::could_not_run(tx, routine, why, failures, now)
 }
 
-/// A run's answer has ended, or waits for the trader; true when its row says
-/// something new.
-fn close(conn: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<bool> {
+/// A run's row says something new.
+#[derive(Default)]
+struct Closed {
+    /// Its report, on its way to the channels the automation also sends to.
+    report: Option<Outgoing>,
+}
+
+/// A run's answer has ended, or waits for the trader; none when its row says
+/// so already.
+fn close(conn: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Option<Closed>> {
     let tx = write_transaction(conn)?;
     let row = end.started_for.row;
     let outcome = match &end.ended {
@@ -552,18 +565,20 @@ fn close(conn: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<bool> {
         Ended::Waits => {
             runs::started(&tx, row, &end.run_id, now)?;
             tx.commit()?;
-            return Ok(true);
+            return Ok(Some(Closed::default()));
         }
         Ended::Answered => None,
         Ended::Stopped => Some(STOPPED.to_string()),
         Ended::Failed(why) => Some(format!("It broke off: {}", why)),
     };
     let closed = runs::ended(&tx, row, &end.run_id, outcome.as_deref(), now)?;
-    if closed {
-        reports::of_run(&tx, end, now)?;
-    }
+    let report = if closed {
+        reports::of_run(&tx, end, now)?
+    } else {
+        None
+    };
     tx.commit()?;
-    Ok(closed)
+    Ok(closed.then_some(Closed { report }))
 }
 
 /// Close every run whose answer neither runs nor waits: it was never told of

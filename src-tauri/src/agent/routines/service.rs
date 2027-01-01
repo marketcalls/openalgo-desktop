@@ -3,12 +3,14 @@
 //! automation, checks what the request sets, stores it, and then tells the
 //! pages.
 
+use super::checks::Asked;
 use super::running::{self, trading_day, Begun, Claimed};
 use super::schedule::Said;
 use super::seen::{self, Seen, NEXT_SHOWN};
 use super::store::runs::{self, Source};
 use super::store::{self, shown, ReportTo, Routine, NOT_FOUND};
 use super::{ahead, changes, checks, switches, told};
+use crate::agent::also_send::SendTo;
 use crate::agent::bots;
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::get_conversation;
@@ -148,15 +150,14 @@ fn check_chat(
 pub fn make(
     tx: &Connection,
     owner: &Owner,
-    values: &Map<String, Value>,
-    words: Option<&str>,
+    asked: &Asked,
     now: DateTime<Utc>,
 ) -> Result<Said<Routine>> {
     // The route looked for the bot before this transaction.
     if !bots::store::exists(tx, owner)? {
         return Ok(Err(NO_BOT.into()));
     }
-    let (trigger, fields) = match checks::made(values, words, now) {
+    let (trigger, fields) = match checks::made(asked, now) {
         Ok(made) => made,
         Err(why) => return Ok(Err(why)),
     };
@@ -181,9 +182,13 @@ pub async fn create(
 ) -> Answer {
     let what = "Could not store the automation. Try again.";
     let now = app.now();
-    let made = bots::service::of_bot(app, user, bot, what, move |_, conn, owner| {
+    let made = bots::service::of_bot(app, user, bot, what, move |ctx, conn, owner| {
+        let asked = match Asked::on_page(ctx, values, &SendTo::default())? {
+            Ok(asked) => asked,
+            Err(why) => return Ok(Err(Refusal::bad_request(why))),
+        };
         let tx = write_transaction(conn)?;
-        let made = make(&tx, owner, &values, None, now)?;
+        let made = make(&tx, owner, &asked, now)?;
         tx.commit()?;
         Ok(made.map_err(Refusal::bad_request))
     });
@@ -211,7 +216,7 @@ async fn on_one(
     user: &str,
     id: i64,
     what: &'static str,
-    work: impl FnOnce(&Connection, Routine) -> Result<std::result::Result<Routine, Refusal>>
+    work: impl FnOnce(&AppState, &Connection, Routine) -> Result<std::result::Result<Routine, Refusal>>
         + Send
         + 'static,
 ) -> std::result::Result<Routine, Refusal> {
@@ -222,7 +227,7 @@ async fn on_one(
         let Some(routine) = store::get(&tx, id, &user)? else {
             return Ok(Err(not_found()));
         };
-        let done = work(&tx, routine)?;
+        let done = work(ctx, &tx, routine)?;
         if done.is_ok() {
             tx.commit()?;
         }
@@ -238,12 +243,11 @@ async fn on_one(
 pub fn change(
     tx: &Connection,
     stored: Routine,
-    values: &Map<String, Value>,
-    words: Option<&str>,
+    asked: &Asked,
     undoable: bool,
     now: DateTime<Utc>,
 ) -> Result<Said<Routine>> {
-    let fields = match checks::changed(&stored, values, words, now) {
+    let fields = match checks::changed(&stored, asked, now) {
         Ok(fields) => fields,
         Err(why) => return Ok(Err(why)),
     };
@@ -262,8 +266,12 @@ pub async fn update(
     values: Map<String, Value>,
 ) -> Answer {
     let (what, now) = ("Could not change the automation. Try again.", app.now());
-    let changed = on_one(app, user, id, what, move |tx, stored| {
-        Ok(change(tx, stored, &values, None, true, now)?.map_err(Refusal::bad_request))
+    let changed = on_one(app, user, id, what, move |ctx, tx, stored| {
+        let asked = match Asked::on_page(ctx, values, &stored.fields.options.to)? {
+            Ok(asked) => asked,
+            Err(why) => return Ok(Err(Refusal::bad_request(why))),
+        };
+        Ok(change(tx, stored, &asked, true, now)?.map_err(Refusal::bad_request))
     });
     card(app, changed.await?, now).await
 }
@@ -272,7 +280,7 @@ pub async fn update(
 /// change replaced.
 pub async fn undo(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
     let (what, now) = ("Could not undo the change. Try again.", app.now());
-    let undone = on_one(app, user, id, what, move |tx, stored| {
+    let undone = on_one(app, user, id, what, move |_, tx, stored| {
         Ok(changes::undo(tx, stored, now)?.map_err(conflict))
     });
     card(app, undone.await?, now).await
@@ -281,7 +289,7 @@ pub async fn undo(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
 /// `DELETE /agent/api/routines/{id}`: with its runs. Their chats stay.
 pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
     let (what, now) = ("Could not delete the automation. Try again.", app.now());
-    on_one(app, user, id, what, move |tx, stored| {
+    on_one(app, user, id, what, move |_, tx, stored| {
         remove(tx, &stored, now)?;
         Ok(Ok(stored))
     })
@@ -388,6 +396,13 @@ fn on_or_off(values: &Map<String, Value>, field: &str) -> std::result::Result<bo
         .ok_or_else(|| Refusal::bad_request(format!("{} must be true or false", field)))
 }
 
+/// One of the switches over automations has changed: the pages read them
+/// again, and the prices that are watched are read again too.
+fn switched(app: &AppState) {
+    app.agent.watches().changed();
+    events::routines_changed(app);
+}
+
 /// `PATCH /agent/api/bots/{ref}/automations` `{on}`.
 pub async fn switch_bot(
     app: &Arc<AppState>,
@@ -405,7 +420,7 @@ pub async fn switch_bot(
     })
     .await?;
     events::bots_changed(app);
-    events::routines_changed(app);
+    switched(app);
     success(json!({"on": on}))
 }
 
@@ -431,7 +446,7 @@ pub async fn pause_all(app: &Arc<AppState>, values: &Map<String, Value>) -> Answ
     written
         .await
         .map_err(failed("Could not change Pause all. Try again."))?;
-    events::routines_changed(app);
+    switched(app);
     success(json!({"paused": paused}))
 }
 

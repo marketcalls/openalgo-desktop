@@ -10,7 +10,7 @@
 //!   automation is still as that change left it. Any other change forgets
 //!   it, and it never brings back what the clock has used since.
 
-use super::store::{self, runs, Fields, Routine, Undo};
+use super::store::{self, reports, runs, Fields, Routine, Undo};
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
@@ -48,6 +48,9 @@ pub fn apply(
     let changed = differing(&stored.fields, &fields);
     if changed.is_empty() {
         return Ok(stored);
+    }
+    if stored.fields.options.to != fields.options.to {
+        reports::sends_elsewhere(tx, stored.id)?;
     }
     let rescheduled = stored.fields.schedule != fields.schedule;
     let turned_on = fields.enabled && !stored.fields.enabled;
@@ -108,6 +111,9 @@ pub fn undo(
     let passed = fields.schedule.as_ref().is_some_and(|s| s.has_passed(now));
     if fields.enabled && passed {
         return Ok(Err(TIME_PASSED));
+    }
+    if stored.fields.options.to != fields.options.to {
+        reports::sends_elsewhere(tx, stored.id)?;
     }
     let due_again =
         (fields.enabled && !stored.fields.enabled) || fields.schedule != stored.fields.schedule;

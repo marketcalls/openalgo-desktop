@@ -5,12 +5,17 @@
 //! waits as `held` until it is in its chat, and every step names the state it
 //! was read in, so it is written there once.
 
-use super::maybe_moment;
+use super::{maybe_moment, Options};
+use crate::agent::also_send::deliver::DELIVERED;
+use crate::agent::also_send::SendTo;
+use crate::agent::conversations::store::stamp;
 use crate::db::sqlite::migrations::add_column;
+use crate::db::sqlite::write_transaction;
 use crate::error::Result;
+use crate::messaging::channels::ChannelName;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The notice that makes a message of a chat an automation's report, which no
 /// model wrote there.
@@ -18,6 +23,8 @@ pub const NOTICE: &str = "report";
 
 /// The longest report and the longest question a run keeps.
 const REPORT_CHARS: usize = 8000;
+/// The longest notice of what could not be sent.
+const ERROR_CHARS: usize = 300;
 /// The most reports written in one look.
 const AT_ONCE: i64 = 50;
 
@@ -31,6 +38,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     ] {
         add_column(conn, "ag_routine_run", column, kind)?;
     }
+    add_column(conn, "ag_routine_run", "sent", "TEXT")?;
+    add_column(conn, "ag_routine", "delivery_error", "TEXT")?;
+    add_column(conn, "ag_routine", "delivery_failed_at", "TEXT")?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS ix_ag_routine_run_held
              ON ag_routine_run (user_id, finished_at) WHERE report = 'held';
@@ -128,6 +138,72 @@ pub fn written(tx: &Connection, held: &Held, chat: i64) -> Result<Option<Option<
                RETURNING (SELECT id FROM ag_conversation WHERE id = conversation_id)";
     let written = tx.query_row(sql, params![held.run, report, chat], |r| r.get(0));
     Ok(written.optional()?)
+}
+
+/// The alert channels the report of a run also goes to.
+pub fn sends_to(conn: &Connection, run: i64) -> Result<SendTo> {
+    let sql = "SELECT r.options FROM ag_routine r
+               JOIN ag_routine_run n ON n.routine_id = r.id WHERE n.id = ?1";
+    let options: Option<String> = conn.query_row(sql, [run], |r| r.get(0)).optional()?;
+    Ok(match options {
+        Some(options) => serde_json::from_str::<Options>(&options)?.to,
+        None => SendTo::default(),
+    })
+}
+
+/// Keep how `channel` took a run's report. What could not be sent is then
+/// the automation's own notice, until a later report goes through: an older
+/// run's late failure never stands over a newer one's.
+pub fn record_sent(
+    conn: &Connection,
+    run: i64,
+    channel: ChannelName,
+    how: &str,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let tx = write_transaction(conn)?;
+    let sql = "SELECT routine_id, sent FROM ag_routine_run WHERE id = ?1";
+    let row: Option<(i64, Option<String>)> = tx
+        .query_row(sql, [run], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((routine, sent)) = row else {
+        return Ok(());
+    };
+    let mut sent: Map<String, Value> = match sent {
+        Some(sent) => serde_json::from_str(&sent)?,
+        None => Map::new(),
+    };
+    sent.insert(channel.name().into(), how.into());
+    tx.execute(
+        "UPDATE ag_routine_run SET sent = ?2 WHERE id = ?1",
+        params![run, serde_json::to_string(&sent)?],
+    )?;
+    let failures: Vec<String> = ChannelName::ALL
+        .iter()
+        .filter_map(|channel| Some((channel, sent.get(channel.name())?.as_str()?)))
+        .filter(|(_, how)| *how != DELIVERED)
+        .map(|(channel, why)| format!("{}: {}", channel.label(), why))
+        .collect();
+    let error: String = failures.join("; ").chars().take(ERROR_CHARS).collect();
+    let error = Some(error).filter(|error| !error.is_empty());
+    tx.execute(
+        "UPDATE ag_routine SET delivery_error = ?2, delivery_failed_at = ?3
+         WHERE id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM ag_routine_run
+             WHERE routine_id = ?1 AND id > ?4 AND sent IS NOT NULL)",
+        params![routine, error, error.as_ref().map(|_| stamp(now)), run],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Forget that a report could not be sent: the trader chose other channels.
+pub fn sends_elsewhere(tx: &Connection, routine: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE ag_routine SET delivery_error = NULL, delivery_failed_at = NULL WHERE id = ?1",
+        [routine],
+    )?;
+    Ok(())
 }
 
 /// A report as its chat holds it.

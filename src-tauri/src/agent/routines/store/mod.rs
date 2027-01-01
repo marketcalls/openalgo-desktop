@@ -16,6 +16,7 @@ pub mod reports;
 pub mod runs;
 
 use super::schedule::Schedule;
+use crate::agent::also_send::SendTo;
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::{iso, stamp, STORED};
 use crate::db::sqlite::migrations::add_column;
@@ -165,6 +166,9 @@ pub struct Options {
     /// On, every order of it still waits for the trader.
     pub trading_enabled: bool,
     pub report_to: ReportTo,
+    /// The alert channels its reports also go to.
+    #[serde(flatten)]
+    pub to: SendTo,
 }
 
 /// What the trader sets of an automation, or a bot asks for.
@@ -207,6 +211,10 @@ pub struct Routine {
     /// Runs in a row that could not start, and when the last did not.
     pub failures: i64,
     pub failed_at: Option<DateTime<Utc>>,
+    /// Why the newest report could not be sent to a channel, and when; kept
+    /// by [`reports::record_sent`].
+    pub delivery_error: Option<String>,
+    pub delivery_failed_at: Option<DateTime<Utc>>,
     /// No time before this is due: when it was last turned on, given another
     /// schedule, or let run again with its bot.
     pub due_from: Option<DateTime<Utc>>,
@@ -240,8 +248,8 @@ impl Routine {
             "ai_runs_per_day": fields.ai_runs_per_day,
             "runs_left": self.runs_left,
             "failures": self.failures,
-            "delivery_error": null,
-            "delivery_failed_at": null,
+            "delivery_error": self.delivery_error,
+            "delivery_failed_at": shown(self.delivery_failed_at),
             "undo": self.undo.as_ref().map(|undo| &undo.changed),
             "created_at": shown(Some(self.created_at)),
             "updated_at": shown(Some(self.updated_at)),
@@ -274,6 +282,8 @@ impl Routine {
             undo: read_json(r, 15)?,
             created_at: moment(r, 16)?,
             updated_at: moment(r, 17)?,
+            delivery_error: r.get(18)?,
+            delivery_failed_at: maybe_moment(r, 19)?,
         })
     }
 }
@@ -284,7 +294,7 @@ macro_rules! routines {
         concat!(
             "SELECT id, user_id, bot_id, trigger, name, task, search_words, schedule, enabled, \
              options, ai_runs_per_day, runs_left, failures, failed_at, due_from, undo, \
-             created_at, updated_at FROM ag_routine WHERE ",
+             created_at, updated_at, delivery_error, delivery_failed_at FROM ag_routine WHERE ",
             $which
         )
     };
@@ -388,6 +398,8 @@ pub fn insert(
         runs_left,
         failures: 0,
         failed_at: None,
+        delivery_error: None,
+        delivery_failed_at: None,
         due_from: None,
         undo: None,
         created_at: now,

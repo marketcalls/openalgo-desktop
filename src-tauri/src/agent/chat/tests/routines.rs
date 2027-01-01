@@ -12,6 +12,10 @@ use crate::agent::contract::tool::{Capability, Surface};
 use crate::agent::conversations::store;
 use crate::agent::routines::reports::reading::RULES;
 use crate::agent::unattended::clock::look;
+use crate::messaging::channels::settings::save_webhook;
+use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
+use crate::messaging::channels::webhook::WebhookKind;
+use crate::services::auth_service::AuthService;
 use chrono::Duration;
 
 /// The order tools need the trader's switch for orders.
@@ -34,7 +38,10 @@ impl RunPolicy for Trades {
 
 /// An automation of 10:05, made at 10:00.
 async fn with_one(script: Vec<Reply>, options: Value) -> (Harness, i64) {
-    let h = harness(script).await;
+    one_of(harness(script).await, options).await
+}
+
+async fn one_of(h: Harness, options: Value) -> (Harness, i64) {
     h.ctx().agent.set_toolkits(TOOLS);
     h.ctx().agent.set_policy(Arc::new(Trades));
     let body = json!({
@@ -397,4 +404,150 @@ async fn its_question_is_answered_in_the_chat_it_reported_into() {
         assert!(last.to_string().contains("Yes, 1"), "{}", last);
         assert_eq!(!tools_offered(&h, 1).is_empty(), still);
     }
+}
+
+/// A trader whose Slack is set up, and an automation that also sends there.
+async fn with_slack(script: Vec<Reply>) -> (Harness, i64, Arc<Provider>) {
+    let (t, provider) = with_provider();
+    AuthService::setup(&t.ctx, USER, "t@example.com", "Str0ng!Passw0rd").unwrap();
+    save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
+    let h = signed_in(t, script).await;
+    let (h, id) = one_of(h, json!({"send_to": ["slack"]})).await;
+    (h, id, provider)
+}
+
+async fn run_now(h: &Harness, id: i64) {
+    let path = format!("/agent/api/routines/{}/run", id);
+    let (s, v) = h.json("POST", &path, Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    idle(h).await;
+}
+
+async fn card(h: &Harness) -> Value {
+    let path = "/agent/api/bots/builtin/routines";
+    h.json("GET", path, None).await.1["data"][0].clone()
+}
+
+/// How the channels took the newest run's report, once they have.
+async fn sent_on(h: &Harness, id: i64) -> Value {
+    for _ in 0..1000 {
+        let run = runs(h, id).await.remove(0);
+        if run["sent"] != json!({}) {
+            return run["sent"].clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("nothing was sent on")
+}
+
+/// The web's `test_agent_report_delivery.py`: a report leaves for the chosen
+/// channels as its run ends, once, whether or not its chat is free.
+#[tokio::test]
+async fn its_report_also_goes_where_the_trader_chose() {
+    let (h, id, provider) = with_slack(vec![Reply::Text(vec!["**NIFTY** is up 40."])]).await;
+    look_after(&h, 5).await;
+    assert_eq!(sent_on(&h, id).await, json!({"slack": "delivered"}));
+    look(h.ctx()).await;
+    look(h.ctx()).await;
+    assert_eq!(provider.count(), 1, "once");
+    let text = provider.text(0);
+    assert!(text.starts_with("Open, 10:05 IST on Fri 9 Oct"), "{}", text);
+    assert!(text.ends_with("\n\n*NIFTY* is up 40."), "{}", text);
+    let system = h.fake.sent()[0]["messages"][0]["content"].to_string();
+    assert!(system.contains("THIS TURN: ALSO SENT AS TEXT"));
+    assert_eq!(runs(&h, id).await[0]["report"], "posted");
+    assert_eq!(card(&h).await["delivery_error"], Value::Null);
+}
+
+/// Nothing to tell sends nothing, and neither does a channel the trader took
+/// away while the run was answering.
+#[tokio::test]
+async fn a_quiet_run_and_a_channel_taken_away_send_nothing() {
+    let (slow, go_on) = held("Up", Reply::Text(vec![" 40."]));
+    let script = vec![Reply::Text(vec!["Flat.\nNOTHING NEW"]), slow];
+    let (h, id, provider) = with_slack(script).await;
+    look_after(&h, 5).await;
+    assert_eq!(runs(&h, id).await[0]["report"], "quiet");
+    let path = format!("/agent/api/routines/{}", id);
+    let (s, _) = h
+        .json("POST", &format!("{}/run", path), Some(json!({})))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    h.fake.wait_for_requests(2).await;
+    let without = json!({"options": {"send_to": []}});
+    let (s, v) = h.json("PATCH", &path, Some(without)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    go_on.notify_one();
+    idle(&h).await;
+    look(h.ctx()).await;
+    let run = runs(&h, id).await.remove(0);
+    assert_eq!(
+        (&run["report"], &run["sent"]),
+        (&json!("posted"), &json!({}))
+    );
+    assert_eq!(provider.count(), 0);
+}
+
+/// What could not be sent is on the automation until a later report goes
+/// through, or the trader chooses other channels.
+#[tokio::test]
+async fn a_channel_that_fails_is_named_on_the_automation() {
+    let script = vec![
+        Reply::Text(vec!["One."]),
+        Reply::Text(vec!["Two."]),
+        Reply::Text(vec!["Three."]),
+    ];
+    let (h, id, provider) = with_slack(script).await;
+    *provider.status.lock() = 404;
+    run_now(&h, id).await;
+    let why = sent_on(&h, id).await["slack"].as_str().unwrap().to_string();
+    assert_ne!(why, "delivered");
+    let of = card(&h).await;
+    let said = of["delivery_error"].as_str().unwrap();
+    assert!(said.starts_with("Slack: "), "{}", said);
+    assert_ne!(of["delivery_failed_at"], Value::Null);
+    *provider.status.lock() = 200;
+    run_now(&h, id).await;
+    assert_eq!(sent_on(&h, id).await, json!({"slack": "delivered"}));
+    assert_eq!(card(&h).await["delivery_error"], Value::Null);
+    *provider.status.lock() = 404;
+    run_now(&h, id).await;
+    sent_on(&h, id).await;
+    assert_ne!(card(&h).await["delivery_error"], Value::Null);
+    let path = format!("/agent/api/routines/{}", id);
+    let without = json!({"options": {"send_to": []}});
+    h.json("PATCH", &path, Some(without)).await;
+    assert_eq!(card(&h).await["delivery_error"], Value::Null);
+}
+
+/// A channel is chosen once it is set up, and one that was chosen stays when
+/// something else is changed.
+#[tokio::test]
+async fn only_a_channel_that_is_set_up_is_chosen() {
+    let (h, id, _) = with_slack(vec![]).await;
+    let path = format!("/agent/api/routines/{}", id);
+    let discord = json!({"options": {"send_to": ["slack", "discord"]}});
+    let (s, v) = h.json("PATCH", &path, Some(discord)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        v["message"],
+        "Discord is not set up. Set it up on the Alerts page first, then choose it here."
+    );
+    let other = json!({"name": "Close", "options": {"web_search": false}});
+    let (s, v) = h.json("PATCH", &path, Some(other)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(
+        (
+            &v["data"]["options"]["send_to"],
+            &v["data"]["options"]["send_places"]
+        ),
+        (&json!(["slack"]), &json!({"slack": "webhook"}))
+    );
+    let body = json!({
+        "name": "Two", "task": "Look.", "schedule": "daily at 10:05",
+        "options": {"send_to": ["telegram"]},
+    });
+    let made = "/agent/api/bots/builtin/routines";
+    let (s, _) = h.json("POST", made, Some(body)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

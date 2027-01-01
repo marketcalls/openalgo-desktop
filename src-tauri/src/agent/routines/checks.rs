@@ -8,6 +8,9 @@
 use super::limits;
 use super::schedule::{parsed, Said, Schedule};
 use super::store::{Fields, Options, ReportPlace, ReportTo, Routine, Trigger};
+use crate::agent::also_send::SendTo;
+use crate::error::Result;
+use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 
@@ -18,6 +21,42 @@ pub const PASSED: &str = "Its time has passed. Edit it to pick a new time.";
 const NO_CODE: &str = "An automation here is a task for a bot: it cannot run code.";
 const NEVER_ALONE: &str =
     "An automation cannot place orders on its own: each one waits for your approval.";
+
+/// What a request sets on an automation, and who says so.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    pub values: Map<String, Value>,
+    /// What the trader typed, where a bot asks. None on the page, where the
+    /// task is what they typed.
+    pub words: Option<String>,
+    /// The alert channels its reports also go to from now on, where the
+    /// request names them.
+    pub to: Option<SendTo>,
+}
+
+impl Asked {
+    /// What the page asks for. A channel has to be set up, unless it is in
+    /// `stored`.
+    pub fn on_page(
+        app: &AppState,
+        values: Map<String, Value>,
+        stored: &SendTo,
+    ) -> Result<Said<Asked>> {
+        let named = values.get("options").and_then(|o| o.get("send_to"));
+        let to = match named {
+            None => None,
+            Some(named) => match SendTo::chosen(app, named, stored)? {
+                Ok(to) => Some(to),
+                Err(why) => return Ok(Err(why)),
+            },
+        };
+        Ok(Ok(Asked {
+            values,
+            words: None,
+            to,
+        }))
+    }
+}
 
 /// A text a request has to give.
 fn text(raw: Option<&Value>, field: &str, limit: usize) -> Said<String> {
@@ -103,15 +142,9 @@ fn refuse_code(values: &Map<String, Value>) -> Said<()> {
     Ok(())
 }
 
-/// Put what `values` name into `fields`. `words` is what the trader typed
-/// where a task comes from a chat; none on the page, where the task is what
-/// they typed.
-fn put(
-    fields: &mut Fields,
-    values: &Map<String, Value>,
-    words: Option<&str>,
-    now: DateTime<Utc>,
-) -> Said<()> {
+/// Put what is asked for into `fields`.
+fn put(fields: &mut Fields, asked: &Asked, now: DateTime<Utc>) -> Said<()> {
+    let values = &asked.values;
     refuse_code(values)?;
     if values.contains_key("name") {
         let name = text(values.get("name"), "name", NAME_CHARS)?;
@@ -122,7 +155,7 @@ fn put(
         // SECURITY: a task a bot wrote, saved again as it was, is not what
         // the trader typed.
         if task != fields.task {
-            fields.search_words = words.unwrap_or(&task).to_string();
+            fields.search_words = asked.words.as_ref().unwrap_or(&task).clone();
             fields.task = task;
         }
     }
@@ -135,6 +168,9 @@ fn put(
     if let Some(options) = values.get("options") {
         set_options(&mut fields.options, options)?;
     }
+    if let Some(to) = &asked.to {
+        fields.options.to = to.clone();
+    }
     if let Some(limit) = values.get("ai_runs_per_day") {
         fields.ai_runs_per_day = limits::checked(limit)?;
     }
@@ -143,11 +179,8 @@ fn put(
 
 /// A new automation as it is asked for. It may search the web and offers no
 /// orders unless the request says otherwise.
-pub fn made(
-    values: &Map<String, Value>,
-    words: Option<&str>,
-    now: DateTime<Utc>,
-) -> Said<(Trigger, Fields)> {
+pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
+    let values = &asked.values;
     let trigger = trigger_of(values)?;
     let mut fields = Fields {
         name: String::new(),
@@ -159,10 +192,11 @@ pub fn made(
             web_search: true,
             trading_enabled: false,
             report_to: ReportTo::Named(ReportPlace::Main),
+            to: SendTo::default(),
         },
         ai_runs_per_day: limits::USUAL,
     };
-    put(&mut fields, values, words, now)?;
+    put(&mut fields, asked, now)?;
     text(values.get("name"), "name", NAME_CHARS)?;
     text(values.get("task"), "task", TASK_CHARS)?;
     if trigger == Trigger::Schedule && fields.schedule.is_none() {
@@ -172,20 +206,26 @@ pub fn made(
 }
 
 /// An automation's fields with what a request changes of them.
-pub fn changed(
-    stored: &Routine,
-    values: &Map<String, Value>,
-    words: Option<&str>,
-    now: DateTime<Utc>,
-) -> Said<Fields> {
+pub fn changed(stored: &Routine, asked: &Asked, now: DateTime<Utc>) -> Said<Fields> {
+    let values = &asked.values;
     if values.contains_key("trigger") && trigger_of(values)? != stored.trigger {
         return Err("What starts an automation is set when it is made: make a new one.".into());
     }
     let mut fields = stored.fields.clone();
-    put(&mut fields, values, words, now)?;
+    put(&mut fields, asked, now)?;
     let turned_on = fields.enabled && !stored.fields.enabled;
     if turned_on && fields.schedule.as_ref().is_some_and(|s| s.has_passed(now)) {
         return Err(PASSED.into());
     }
     Ok(fields)
+}
+
+/// What a test asks for, naming no alert channel.
+#[cfg(test)]
+pub fn asked(values: Value) -> Asked {
+    Asked {
+        values: values.as_object().cloned().unwrap_or_default(),
+        words: None,
+        to: None,
+    }
 }

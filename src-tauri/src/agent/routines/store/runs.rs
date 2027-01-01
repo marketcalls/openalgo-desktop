@@ -4,7 +4,7 @@
 //! it waits for the trader. What is written of an open run names what it was
 //! read as, so of two that close it one does.
 
-use super::{chats, maybe_moment, moment, shown};
+use super::{chats, maybe_moment, moment, read_json, shown};
 use crate::agent::conversations::store::stamp;
 use crate::error::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -93,6 +93,8 @@ pub struct Run {
     /// How it reported ([`super::reports`]), and into which chat.
     pub report: Option<String>,
     pub report_to: Option<i64>,
+    /// How each alert channel took it, by the channel's name.
+    pub sent: Option<Value>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -121,7 +123,7 @@ impl Run {
             "report": self.report,
             "report_to": self.report_to,
             "finished_at": shown(self.finished_at),
-            "sent": {},
+            "sent": self.sent.clone().unwrap_or_else(|| json!({})),
             "created_at": shown(Some(self.created_at)),
         })
     }
@@ -143,6 +145,7 @@ impl Run {
             started_at: maybe_moment(r, 12)?,
             finished_at: maybe_moment(r, 13)?,
             created_at: moment(r, 14)?,
+            sent: read_json(r, 15)?,
         })
     }
 }
@@ -152,8 +155,8 @@ macro_rules! runs {
     ($which:literal) => {
         concat!(
             "SELECT id, routine_id, scheduled_for, source, status, outcome, times, first_for, \
-             conversation_id, run_id, report, report_to, started_at, finished_at, created_at \
-             FROM ag_routine_run WHERE ",
+             conversation_id, run_id, report, report_to, started_at, finished_at, created_at, \
+             sent FROM ag_routine_run WHERE ",
             $which
         )
     };

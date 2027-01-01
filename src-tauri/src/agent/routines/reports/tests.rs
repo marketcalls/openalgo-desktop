@@ -10,6 +10,7 @@ use crate::agent::conversations::store::{
     list_messages, Conversation, Message,
 };
 use crate::agent::long_chats::store::{start_fresh, work, Fresh};
+use crate::agent::routines::checks;
 use crate::agent::routines::schedule::{parsed, Schedule};
 use crate::agent::routines::store::runs::Source;
 use crate::agent::routines::store::ReportTo;
@@ -52,8 +53,7 @@ impl Bench {
             user: USER.into(),
             bot: self.bot,
         };
-        let values = values.as_object().unwrap();
-        service::make(&self.conn(), &owner, values, None, start())
+        service::make(&self.conn(), &owner, &checks::asked(values), start())
             .unwrap()
             .unwrap()
     }
@@ -514,4 +514,27 @@ fn a_question_still_waits_when_a_report_follows_it() {
     b.answered(&routine, 0, "Found it.");
     assert_eq!(b.flush(), [mine]);
     assert!(awaits_trader(&b.conn(), mine, start()).unwrap());
+}
+
+/// A report that fails late never stands over the one after it.
+#[test]
+fn the_newest_report_decides_what_could_not_be_sent() {
+    let b = bench();
+    let routine = b.made("daily at 09:30", json!({}));
+    let first = b.run(&routine, 1).started_for.row;
+    let second = b.run(&routine, 2).started_for.row;
+    let conn = b.conn();
+    let kept = |run: i64, channel: ChannelName, how: &str| {
+        reports::record_sent(&conn, run, channel, how, start()).unwrap();
+        let routine = store::get(&conn, routine.id, USER).unwrap().unwrap();
+        routine.delivery_error
+    };
+    let (slack, telegram) = (ChannelName::Slack, ChannelName::Telegram);
+    assert_eq!(kept(first, slack, "No."), Some("Slack: No.".into()));
+    assert_eq!(kept(second, slack, "delivered"), None);
+    assert_eq!(kept(first, telegram, "Gone."), None, "the newer one stands");
+    let both = kept(second, telegram, &"x".repeat(400)).unwrap();
+    assert!(both.starts_with("Telegram: xxx") && both.chars().count() == 300);
+    let run = runs::get(&conn, first).unwrap().unwrap();
+    assert_eq!(run.sent, Some(json!({"slack": "No.", "telegram": "Gone."})));
 }

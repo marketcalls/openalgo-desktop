@@ -107,7 +107,7 @@ pub struct Bot {
 
 impl Bot {
     /// A bot before the trader sets anything: it may not trade.
-    fn blank() -> Bot {
+    pub(in crate::agent) fn blank() -> Bot {
         Bot {
             automations_on: true,
             ..Bot::default()
