@@ -111,7 +111,9 @@ async fn show(
 async fn may_show(ctx: &ToolCtx, spec: &Arc<McpServerSpec>) -> Result<(), Left> {
     let (key, started_for) = (spec.key.clone(), ctx.unattended);
     let asked = ctx.app.blocking(move |app| {
-        let as_text = also_send::goes_out(&app.sqlite.conn()?, started_for)?;
+        let conn = app.sqlite.conn()?;
+        let as_text = also_send::goes_out(&conn, started_for)?;
+        drop(conn);
         let connector = app.agent.mcp().connector(app, &key);
         Ok((as_text, connector.is_some_and(|c| c.shows_views())))
     });
