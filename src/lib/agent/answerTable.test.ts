@@ -38,6 +38,64 @@ describe('parseFigure', () => {
   )
 })
 
+/** The fields a spreadsheet reads from `text`: a quote counts only where a field begins. */
+function readBack(text: string, separator: string): string[] {
+  const fields: string[] = []
+  let field = ''
+  let begins = true
+  let quoted = false
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at]
+    if (quoted) {
+      if (char !== '"') field += char
+      else if (text[at + 1] === '"') {
+        field += char
+        at += 1
+      } else quoted = false
+    } else if (char === separator || char === '\n' || char === '\r') {
+      fields.push(field)
+      field = ''
+      begins = true
+      continue
+    } else if (char === '"' && begins) quoted = true
+    else field += char
+    begins = false
+  }
+  return [...fields, field]
+}
+
+/** Milliseconds `work` takes. */
+function timeOf(work: () => void): number {
+  const from = performance.now()
+  work()
+  return performance.now() - from
+}
+
+describe('text from a web page', () => {
+  // Each took seconds to minutes, on every render of the answer. The short
+  // one goes first: a pattern that is slow again fails on it and ends.
+  it('is read at once, however many spaces a cell holds', () => {
+    for (const spaces of [250, 20_000]) {
+      for (const cell of [
+        `(${' '.repeat(spaces)}x`,
+        `1${' '.repeat(spaces)}x`,
+        `-${' '.repeat(spaces)}x`,
+      ]) {
+        expect(timeOf(() => parseFigure(cell))).toBeLessThan(200)
+        expect(timeOf(() => inertCell(cell))).toBeLessThan(200)
+      }
+    }
+  })
+
+  it('is searched for links at once, however many brackets it holds', () => {
+    for (const piece of ['[', '[](http://', '[a](http://b', '<http://.']) {
+      const text = piece.repeat(Math.ceil(20_000 / piece.length))
+      expect(timeOf(() => answerLinks(text))).toBeLessThan(200)
+      expect(timeOf(() => tableLinks(text, text.length - 10, text.length))).toBeLessThan(200)
+    }
+  })
+})
+
 describe('columnKinds', () => {
   const headers = ['Symbol', 'LTP', 'Change %', 'Volume', 'Sector']
   const rows = [
@@ -162,14 +220,61 @@ describe('exports', () => {
   })
 
   it('opens a formula behind leading spaces, tabs or line breaks as text too', () => {
-    for (const cell of [' =1', '\t=1', '\r=1', '\n@SUM(A1)', '  -2+3+cmd', ' +A1']) {
+    for (const cell of [' =1', '  -2+3+cmd', ' +A1']) {
       expect(inertCell(cell)).toBe(`'${cell}`)
     }
+    expect(['\t=1', '\r=1', '\n@SUM(A1)'].map(inertCell)).toEqual(["\t'=1", "\r'=1", "\n'@SUM(A1)"])
     for (const cell of ['\uff1dSUM(A1)', '\uff0b1+cmd', '\uff0d1+cmd', '\uff20SUM(A1)']) {
       expect(inertCell(cell)).toBe(`'${cell}`)
     }
     expect(inertCell(' -0.40%')).toBe(' -0.40%')
     expect(inertCell('\t+1,240.50')).toBe('\t+1,240.50')
+  })
+
+  it('opens a formula with its own quotes, or behind a separator, as text', () => {
+    expect(inertCell('"=1+1"')).toBe(`'"=1+1"`)
+    expect(inertCell('a;=1+1;b')).toBe("a;'=1+1;b")
+    expect(inertCell('a, "@SUM(A1)"')).toBe(`a,' "@SUM(A1)"`)
+    expect(inertCell('-5,HYPERLINK("http://x.test")')).toBe(`'-5,HYPERLINK("http://x.test")`)
+    for (const cell of ['-5; +3%', 'Support 24,300; -0.5%; held', '"-5"', '-1,24,050.50', '-;+5'])
+      expect(inertCell(cell)).toBe(cell)
+  })
+
+  it('keeps a cell that starts with a quote one cell when it is pasted', () => {
+    const quoted = { ...model, headers: ['Name', 'Note'], rows: [['"Airtel" Bharti', '"-5']] }
+    const text = tableTsv({ ...quoted, kinds: ['text', 'text'] })
+    expect(readBack(text, '\t').filter(Boolean)).toEqual(['Name', 'Note', '"Airtel" Bharti', '"-5'])
+  })
+
+  it('leaves no formula whichever separator a spreadsheet splits at', () => {
+    const signs = [...'=+-@1a", ;\t\n']
+    const cells = signs.flatMap((a) =>
+      signs.flatMap((b) => signs.flatMap((c) => signs.map((d) => a + b + c + d)))
+    )
+    const model = {
+      headers: ['First', 'Second'],
+      rows: cells.map((cell) => [cell, `x${cell}`]).concat(cells.map((cell) => ['x', cell])),
+      kinds: ['text', 'text'] as ColumnKind[],
+      columnOf: new Map(),
+    }
+    const running = new Set<string>()
+    for (const [text, own] of [[tableCsv(model), ','] as const, [tableTsv(model), '\t'] as const]) {
+      for (const separator of [',', ';', '\t']) {
+        for (const field of readBack(text, separator)) {
+          const start = field.replace(/^[\s"]+/, '')
+          if (!/^[=+\-@]/.test(start)) continue
+          // Split at another separator than the file's own, a figure is
+          // followed by the cells after it, and runs no more than it did.
+          const parts = start
+            .split(/[,;\t\r\n]/)
+            .map((part) => part.replace(/^[\s"]+|[\s"]+$/g, ''))
+          const judged = separator === own ? parts : parts.slice(0, 1)
+          const figures = judged.every((part) => isBlank(part) || parseFigure(part) !== null)
+          if (!figures) running.add(`${JSON.stringify(field)} at ${JSON.stringify(separator)}`)
+        }
+      }
+    }
+    expect([...running].slice(0, 20)).toEqual([])
   })
 
   it('writes tab-separated text for pasting into a spreadsheet', () => {

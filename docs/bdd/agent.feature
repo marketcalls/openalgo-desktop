@@ -920,11 +920,21 @@ Feature: The Agent and the chart Assistant
   # Source: src/lib/agent/answerTable.ts
   # Test: src/lib/agent/answerTable.test.ts "opens a cell a spreadsheet would run as a formula as text, and keeps every figure"
   # Test: src/lib/agent/answerTable.test.ts "opens a formula behind leading spaces, tabs or line breaks as text too"
+  # Test: src/lib/agent/answerTable.test.ts "leaves no formula whichever separator a spreadsheet splits at"
   @FR-AI-183
   Scenario: A formula in an answer
     Given a cell of the answer's table begins with an equals sign
     When the trader copies or saves the table and opens it in a spreadsheet
     Then the cell shows its text and nothing runs
+
+  # Source: src/lib/agent/answerTable.ts
+  # Test: src/lib/agent/answerTable.test.ts "is read at once, however many spaces a cell holds"
+  # Test: src/lib/agent/answerTable.test.ts "is searched for links at once, however many brackets it holds"
+  @FR-AI-183
+  Scenario: A table made to stop the page
+    Given a web page put hundreds of spaces into a cell of the answer's table
+    When the trader opens the chat again
+    Then the chat shows at once
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"

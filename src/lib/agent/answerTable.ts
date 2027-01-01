@@ -21,9 +21,12 @@ export interface AnswerTableModel {
  * A figure as an answer writes it: 3,071.20, -0.40%, ₹ 19,23,456 Cr, +1.38x,
  * (1,250) for a loss, -2.42 pts. The unit is kept as written; only the number
  * and its sign are read.
+ *
+ * Desktop: no two `\s*` can meet, where the web's pattern has five in a row
+ * and took seconds over one cell of a few hundred spaces.
  */
 const FIGURE =
-  /^\(?\s*([+\-\u2212])?\s*(?:₹|rs\.?|inr|\$)?\s*([+\-\u2212])?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(?:%|x|pts?|bps|cr|crores?|lakhs?|lacs?|l|k|m|mn|bn|b|t)?\s*\)?$/i
+  /^(?:\(\s*)?(?:([+\-\u2212])\s*)?(?:(?:₹|rs\.?|inr|\$)\s*)?(?:([+\-\u2212])\s*)?(\d[\d,]*(?:\.\d+)?|\.\d+)(?:\s*(?:%|x|pts?|bps|cr|crores?|lakhs?|lacs?|l|k|m|mn|bn|b|t))?(?:\s*\))?$/i
 
 /** Cells that stand for no value: they neither make a column a figure column nor break one. */
 const BLANK = /^(?:|-|--|n\/?a|nil|null|none|\u2212)$/i
@@ -120,37 +123,71 @@ export function readTable(table: TableNode): AnswerTableModel {
   return { headers, rows, kinds: columnKinds(headers, rows), columnOf }
 }
 
-/**
- * A cell a spreadsheet would run as a formula (`=`, `@`, or a `+` or `-` that
- * does not start a figure, after any leading spaces, tabs or line breaks), led
- * by an apostrophe so it opens as text. Security: answers carry text from web
- * pages, so an exported cell must never execute. A figure such as -0.40% or
- * +1,240.50 is kept as written. The desktop counts the full-width forms of the
- * four signs too, which some spreadsheets read as the plain ones.
- */
-export function inertCell(cell: string): string {
-  const start = cell.trimStart()
-  if (/^[=@\uff1d\uff20]/.test(start)) return `'${cell}`
-  if (/^[+\-\uff0b\uff0d]/.test(start) && parseFigure(start) === null && !isBlank(start)) {
-    return `'${cell}`
-  }
-  return cell
+/** Where a spreadsheet may end a cell, whatever separator its settings name. */
+const CELL_BREAK = /([,;\t\r\n])/
+
+/** The signs a formula starts with; some spreadsheets read the full-width ones too. */
+const FORMULA_SIGN = /^[=+\-@\uff1d\uff0b\uff0d\uff20]/
+
+/** A piece of a cell without the spaces and double quotes around it, which a spreadsheet drops. */
+function bare(piece: string): string {
+  const dropped = /[\s"]/
+  let from = 0
+  let to = piece.length
+  while (from < to && dropped.test(piece[from])) from += 1
+  while (to > from && dropped.test(piece[to - 1])) to -= 1
+  return piece.slice(from, to)
 }
 
-function delimited(model: AnswerTableModel, separator: string, quote: (cell: string) => string) {
-  return [model.headers, ...model.rows]
-    .map((row) => row.map((cell) => quote(inertCell(cell))).join(separator))
-    .join('\r\n')
+function isFigure(text: string): boolean {
+  return isBlank(text) || parseFigure(text) !== null
+}
+
+/**
+ * A cell as text that no spreadsheet runs: wherever one could begin to read a
+ * formula, an apostrophe goes first. Security: answers carry text from web
+ * pages, so an exported cell must never execute. Figures such as -0.40% and
+ * +1,240.50 are kept as written.
+ *
+ * Desktop: the web looks at the first sign of the whole cell only. A cell
+ * with its own quotes ("=1+1") is unquoted when it is pasted, and where the
+ * list separator is a semicolon `a;=1+1` is two cells, so each piece between
+ * separators is looked at, past its spaces and quotes. The first one may
+ * start with a sign only if the whole cell is figures: -5,A1 is one formula.
+ */
+export function inertCell(cell: string): string {
+  const pieces = cell.split(CELL_BREAK)
+  const texts = pieces.map((piece, at) => (at % 2 === 0 ? bare(piece) : ''))
+  const first = texts.findIndex((text) => text !== '')
+  const onlyFigures = texts.every(isFigure)
+  return pieces
+    .map((piece, at) => {
+      if (!FORMULA_SIGN.test(texts[at])) return piece
+      const kept = at === first ? onlyFigures : isFigure(texts[at])
+      return kept ? piece : `'${piece}`
+    })
+    .join('')
+}
+
+function delimited(model: AnswerTableModel, separator: string, write: (cell: string) => string) {
+  return [model.headers, ...model.rows].map((row) => row.map(write).join(separator)).join('\r\n')
 }
 
 /** The table as CSV, every cell as the answer wrote it, formulas made inert. */
 export function tableCsv(model: AnswerTableModel): string {
-  return delimited(model, ',', csvQuoted)
+  return delimited(model, ',', (cell) => csvQuoted(inertCell(cell)))
 }
 
-/** The table as tab-separated text, which a spreadsheet pastes into columns, formulas made inert. */
+/**
+ * The table as tab-separated text, which a spreadsheet pastes into columns,
+ * formulas made inert. A cell that starts with a quote is quoted whole, or
+ * the paste would read on into the next cells for its end.
+ */
 export function tableTsv(model: AnswerTableModel): string {
-  return delimited(model, '\t', (cell) => cell.replace(/[\t\r\n]+/g, ' '))
+  return delimited(model, '\t', (cell) => {
+    const inert = inertCell(cell.replace(/[\t\r\n]+/g, ' '))
+    return /^\s*"/.test(inert) ? csvQuoted(inert) : inert
+  })
 }
 
 export interface AnswerLink {
@@ -159,7 +196,12 @@ export interface AnswerLink {
 }
 
 const MAX_SOURCES = 5
-const MARKDOWN_LINK = /\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/g
+/**
+ * Desktop: a label stops at the next bracket and an address at 2,048
+ * characters, so a run of opening brackets is read once; the web reads to the
+ * end of the answer from each of them, 29 seconds over 100,000.
+ */
+const MARKDOWN_LINK = /\[[^\][]*\]\((https?:\/\/[^\s)]{1,2048})\)/g
 const BARE_LINK = /<?(https?:\/\/[^\s<>()[\]]+[^\s<>()[\].,;:!?'"])>?/g
 
 /** The sites an answer links to, each once, in the order it first names them. */

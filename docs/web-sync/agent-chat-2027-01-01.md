@@ -156,6 +156,11 @@ its sources, Copy and CSV. What the desktop does otherwise:
 | What | The web | The desktop | Why |
 | --- | --- | --- | --- |
 | A cell that starts with a full-width `=`, `+`, `-` or `@` | Written as it is | Led by an apostrophe like the plain signs | Some spreadsheets read the full-width signs as the plain ones |
+| A cell of a few hundred spaces | Read for seconds to minutes on every render (`FIGURE` has five `\s*` in a row), so a stored chat freezes each time it opens | Read at once | A web defect: an answer carries text from web pages. Measured: 250 spaces 3.5 s, 500 spaces 22 s |
+| An answer with a long run of `[` | Each is read to the end of the answer (`MARKDOWN_LINK`): 29 s over 100,000 | Read once | The same defect in the search for the sources |
+| A cell with its own quotes, `"=1+1"` | Copied as it is; a spreadsheet unquotes it when it is pasted and runs it | The sign is looked for past spaces and quotes | A web defect |
+| A formula after a separator inside a cell, `a;=1+1` | Left as it is; it is a cell of its own where the list separator is a semicolon | Each piece between commas, semicolons, tabs and line breaks is led by an apostrophe where it starts a formula; figures stay as written | A web defect. Quoting the cell does not help: a quote in the middle of a field is only a character |
+| A copied cell that starts with a quote | Written as it is, so the paste reads on into the next cells | Quoted whole | The columns stay in their places |
 | The CSV's name | The browser's date and time | The day in India, as every other export here | One way to name an export |
 | Green and red | The chart theme's | The ones of the cards in the same answer | They come from one constant; the views part of this port changes it for both |
 | Copy when the browser refuses the clipboard | Nothing happens | The older way is tried | `src/lib/clipboard.ts`, shared with the settings |
