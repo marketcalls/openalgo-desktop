@@ -83,12 +83,9 @@ pub fn of_a_change(
     (url, read): (&str, DateTime<Utc>),
     lines: &str,
 ) -> Result<String> {
-    // A page may name its own address, with the key in it.
-    let address = address::shown(url);
-    let lines = lines.replace(url, &address);
     let said = format!(
         "The page {} changed since it was read at {}.\nLines starting with - were removed and lines starting with + were added:\n\n{}",
-        address,
+        address::told(url).address,
         ist_label(read),
         lines
     );

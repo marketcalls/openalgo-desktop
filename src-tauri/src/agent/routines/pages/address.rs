@@ -1,35 +1,76 @@
 //! The address of a watched page as everybody but the trader gets it: the
 //! bot and its provider, the chat, how a run ended, a log.
 //!
-//! SECURITY: an address may be its own key. What looks like one is masked
-//! wherever it stands ([`mask`]), but a short key has no such look, so the
-//! value of every field of the query goes whose name says what it is. The
-//! others stay, for they say which page it is. Only the trader's own card and
-//! page show the whole address.
+//! SECURITY: an address may be its own key, and no list of names or looks
+//! finds every key. So a value of the query is told only where it is plainly
+//! none: letters alone, or a number, a date or a time, and short, under a name
+//! that says nothing of a key. Every other one is masked. What was masked is
+//! taken out of the page's own text as well ([`Told::taken_out`]), for a page
+//! may repeat it. Only the trader's own card and page show the whole address.
 
 use crate::agent::bots::memory::text::mask;
 use crate::agent::redact::{is_secret_key, REDACTED};
 use crate::agent::reordering::visible;
+use regex::Regex;
 
 /// Words of a field's name that say its value is a key, besides what
 /// [`is_secret_key`] finds.
-const KEY_WORDS: [&str; 7] = ["sig", "hmac", "jwt", "otp", "sid", "pass", "oauth"];
+const KEY_WORDS: [&str; 12] = [
+    "sig", "hmac", "jwt", "otp", "sid", "pass", "oauth", "pin", "passcode", "hash", "ticket",
+    "cred",
+];
 /// What says so wherever it stands in the name.
 const KEY_PARTS: [&str; 3] = ["signature", "session", "sessid"];
+/// The longest value that is told.
+const PLAIN_CHARS: usize = 12;
+/// The shortest value that is looked for in the page's text: a shorter one is
+/// part of too many words.
+const SOUGHT_CHARS: usize = 4;
 
-/// The address without a login and a fragment, its keys masked.
-pub fn shown(url: &str) -> String {
+/// An address as it is told, and what was left out of it.
+pub struct Told {
+    pub address: String,
+    /// The values that were masked, as written and decoded, the longest first.
+    masked: Vec<String>,
+}
+
+/// The address without a login and a fragment, its values masked.
+pub fn told(url: &str) -> Told {
     let page = url.split('#').next().unwrap_or_default();
     let (page, query) = match page.split_once('?') {
         Some((page, query)) => (page, Some(query)),
         None => (page, None),
     };
-    let mut shown = without_login(page);
+    let (mut address, mut masked) = (without_login(page), Vec::new());
     if let Some(query) = query {
-        let fields: Vec<String> = query.split('&').map(field).collect();
-        shown = format!("{}?{}", shown, fields.join("&"));
+        let fields: Vec<String> = query.split('&').map(|f| field(f, &mut masked)).collect();
+        address = format!("{}?{}", address, fields.join("&"));
     }
-    mask(&visible(&shown))
+    masked.sort_by_key(|value| std::cmp::Reverse(value.chars().count()));
+    masked.dedup();
+    Told {
+        address: mask(&visible(&address)),
+        masked,
+    }
+}
+
+impl Told {
+    /// The page's `text` without the values that were masked in its address.
+    pub fn taken_out(&self, text: &str) -> String {
+        let sought = self.masked.iter();
+        let sought: Vec<String> = sought
+            .filter(|value| value.chars().count() >= SOUGHT_CHARS)
+            .map(|value| regex::escape(value))
+            .collect();
+        if sought.is_empty() {
+            return text.to_string();
+        }
+        // All at once, so that nothing is looked for in what was put in.
+        match Regex::new(&sought.join("|")) {
+            Ok(any) => any.replace_all(text, REDACTED).into_owned(),
+            Err(_) => REDACTED.to_string(),
+        }
+    }
 }
 
 fn without_login(page: &str) -> String {
@@ -42,21 +83,33 @@ fn without_login(page: &str) -> String {
     format!("{}://{}{}", scheme, host, path)
 }
 
-fn field(text: &str) -> String {
-    match text.split_once('=') {
-        Some((name, value)) if !value.is_empty() && (is_a_key(name) || carries_one(value)) => {
-            format!("{}={}", name, REDACTED)
-        }
-        _ => text.to_string(),
+/// One part of the query as it is told. One without a value is masked whole:
+/// what it says may be the key.
+fn field(text: &str, masked: &mut Vec<String>) -> String {
+    let (name, value) = match text.split_once('=') {
+        Some((name, value)) if !value.is_empty() => (Some(name), value),
+        _ => (None, text),
+    };
+    let told = name.is_some_and(|name| is_plain(value) && !is_a_key(name));
+    if told || value.is_empty() {
+        return text.to_string();
+    }
+    masked.extend([
+        value.to_string(),
+        decoded(value),
+        decoded(&value.replace('+', "%2B")),
+    ]);
+    match name {
+        Some(name) => format!("{}={}", name, REDACTED),
+        None => REDACTED.to_string(),
     }
 }
 
-/// Whether a value is an address, or a list of fields, with a key in it.
-fn carries_one(value: &str) -> bool {
-    decoded(value)
-        .split(['?', '&', ';', '#'])
-        .filter_map(|field| field.split_once('='))
-        .any(|(name, value)| !value.is_empty() && is_a_key(name))
+/// Whether a value is no key by what it is made of.
+fn is_plain(value: &str) -> bool {
+    let number = |c: char| c.is_ascii_digit() || "-.:,".contains(c);
+    value.len() <= PLAIN_CHARS
+        && (value.chars().all(|c| c.is_ascii_alphabetic()) || value.chars().all(number))
 }
 
 fn is_a_key(name: &str) -> bool {

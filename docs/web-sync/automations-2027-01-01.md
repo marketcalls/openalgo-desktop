@@ -90,8 +90,10 @@ names stay free for them.
   Another service than last time reads the same page differently, so the first
   read after such a change is only kept.
 - A key in the address is shown to the trader alone, on the page and on the
-  card. The bot and its provider get the address without a login and with the
-  value of every field masked that is named as a key. The web sends it whole.
+  card. The bot and its provider get the address without a login, and of its
+  query only what is plainly no key: short values of letters alone, or a number,
+  a date or a time. What was masked is taken out of the page's text as well,
+  from four characters on. The web sends it whole.
 - A page that could not be read is told of in a sentence of OpenAlgo's own for
   each kind of failure. What the provider wrote is neither told nor logged.
 - A change stays new until the bot's answer about it has started.

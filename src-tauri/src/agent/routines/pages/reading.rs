@@ -1,6 +1,7 @@
 //! What a watched page says, kept and compared (the web's
 //! `services/agent/routine_pages.py`).
 
+use super::address;
 use crate::agent::bots::memory::text::{mask, one_spaced};
 use crate::agent::tools::websearch::watched::Read;
 use chrono::{DateTime, Utc};
@@ -29,13 +30,15 @@ pub struct Kept {
 
 impl Kept {
     /// A page's text as it is compared: each line with its spaces folded, no
-    /// empty ones, nothing that looks like a key, and cut to size.
-    pub fn of(read: &Read, at: DateTime<Utc>) -> Kept {
+    /// empty ones, nothing that was masked in its address at `url` or looks like
+    /// a key, and cut to size.
+    pub fn of(read: &Read, url: &str, at: DateTime<Utc>) -> Kept {
         let lines = read.text.lines().map(one_spaced);
         let lines: Vec<String> = lines.filter(|line| !line.is_empty()).collect();
+        let text = address::told(url).taken_out(&lines.join("\n"));
         Kept {
             provider: read.provider.to_string(),
-            text: mask(&lines.join("\n")).chars().take(TEXT_CHARS).collect(),
+            text: mask(&text).chars().take(TEXT_CHARS).collect(),
             at,
         }
     }

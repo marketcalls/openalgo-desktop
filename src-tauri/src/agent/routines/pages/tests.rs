@@ -40,7 +40,7 @@ fn by(provider: &'static str, text: &str) -> Read {
 }
 
 fn kept(text: &str) -> Kept {
-    Kept::of(&read(text), at(9, 0))
+    Kept::of(&read(text), PAGE, at(9, 0))
 }
 
 fn changed(before: &str, after: &str) -> String {
@@ -60,7 +60,7 @@ fn a_page_is_compared_by_its_words() {
     let again = kept("Notices\nBoard meeting on 12 Oct\n\n");
     assert_eq!(compare(Some(&first), &again), Found::Same);
     // Another provider words the same page in another way.
-    let other = Kept::of(&by("firecrawl", "# Notices"), at(9, 0));
+    let other = Kept::of(&by("firecrawl", "# Notices"), PAGE, at(9, 0));
     assert_eq!(compare(Some(&first), &other), Found::OtherReader);
 }
 
@@ -86,6 +86,23 @@ fn a_long_page_is_cut_and_says_so() {
     let told = changed(&old.join("\n"), &new.join("\n"));
     assert!(told.ends_with("\n(more changed than is shown)"));
     assert!(told.chars().count() < 4050, "{}", told.chars().count());
+}
+
+/// SECURITY: a page may repeat what was masked in its address, in the address
+/// or alone. It goes before the text is cut, so no piece of it stays.
+#[test]
+fn what_was_masked_in_the_address_is_not_kept_of_the_page() {
+    let of = |url: &str, text: &str| Kept::of(&read(text), url, at(9, 0)).text;
+    let url = "https://example.com/feed?k=AB%2Fcd12&t=AB%2Fcd1234&n=x1&symbol=INFY";
+    assert_eq!(
+        of(url, "INFY x1: AB/cd12, AB%2Fcd1234 and AB/cd1234"),
+        "INFY x1: [redacted], [redacted] and [redacted]"
+    );
+    let bare = "https://example.com/feed?ABCD1234";
+    assert_eq!(of(bare, "Your key is ABCD1234."), "Your key is [redacted].");
+    let long = format!("{}ABCD1234", "word ".repeat(3999));
+    let kept = of(bare, &long);
+    assert!(kept.ends_with("word [reda"), "{}", &kept[kept.len() - 20..]);
 }
 
 #[test]
@@ -164,6 +181,7 @@ fn a_bot_watches_only_an_address_the_trader_typed() {
 
 #[test]
 fn an_address_is_told_without_its_keys() {
+    let as_told = |url: &str| address::told(url).address;
     let site = "https://example.com/feed";
     for (query, told) in [
         ("apikey=ABCD1234", "apikey=[redacted]"),
@@ -184,27 +202,42 @@ fn an_address_is_told_without_its_keys() {
             "PHPSESSID=[redacted]&session_id=[redacted]",
         ),
         ("auth=ab&code=cd", "auth=[redacted]&code=[redacted]"),
+        (
+            "pin=1234&hash=ab&ticket=ab&cred=ab",
+            "pin=[redacted]&hash=[redacted]&ticket=[redacted]&cred=[redacted]",
+        ),
+        // No name says that this is one.
+        ("k=ABCD1234", "k=[redacted]"),
+        ("ABCD1234", "[redacted]"),
+        ("ABCD1234=&page=2", "[redacted]&page=2"),
         ("a=1;apikey=ab", "a=[redacted]"),
-        ("to=https%3A%2F%2Fa.com%2F%3Ftoken%3Dab", "to=[redacted]"),
+        ("q=board+meeting", "q=[redacted]"),
+        (
+            "a=abcdefghijkl&b=abcdefghijklm",
+            "a=abcdefghijkl&b=[redacted]",
+        ),
         // What says which page it is stays.
         (
             "scrip_code=500325&author=Rao&keyword=bonus&page=2",
             "scrip_code=500325&author=Rao&keyword=bonus&page=2",
         ),
-        ("apikey=&x", "apikey=&x"),
+        (
+            "symbol=INFY&page=2&from=2026-12-31&at=09:15",
+            "symbol=INFY&page=2&from=2026-12-31&at=09:15",
+        ),
     ] {
         let url = format!("{}?{}", site, query);
-        assert_eq!(address::shown(&url), format!("{}?{}", site, told));
+        assert_eq!(as_told(&url), format!("{}?{}", site, told));
     }
-    assert_eq!(address::shown(PAGE), PAGE);
+    assert_eq!(as_told(PAGE), PAGE);
     assert_eq!(
-        address::shown("https://me:ab@example.com/a@b?c=d#token=ab"),
+        as_told("https://me:ab@example.com/a@b?c=d#token=ab"),
         "https://example.com/a@b?c=d"
     );
     // One that looks like a key goes wherever it stands.
     let key = format!("sk-{}", "AbCdEf0123456789".repeat(3));
     assert_eq!(
-        address::shown(&format!("https://example.com/{}/feed?q={}", key, key)),
+        as_told(&format!("https://example.com/{}/feed?q={}", key, key)),
         "https://example.com/[redacted]/feed?q=[redacted]"
     );
 }
@@ -397,18 +430,20 @@ fn a_key_in_the_address_reaches_no_bot_and_no_reason() {
             "ABCD1234",
         ),
         (
-            "https://example.com/feed?symbol=INFY&sig=x1",
+            "https://example.com/feed?symbol=INFY&sig=wxyz",
             "https://example.com/feed?symbol=INFY&sig=[redacted]",
-            "x1",
+            "wxyz",
         ),
     ] {
         let b = bench(json!({"check": {"type": "url", "url": url}}));
         b.reads(at(9, 15), Ok(read("Old line")));
-        let page = format!("New line\nThis page: {}", url);
+        let page = format!("New line {}\nThis page: {}", key, url);
         let run = b.reads(at(9, 20), Ok(read(&page))).unwrap();
         assert!(
             run.message.contains(&format!("The page {} changed", told))
-                && run.message.contains(&format!("+This page: {}", told)),
+                && run
+                    .message
+                    .contains(&format!("+New line [redacted]\n+This page: {}", told)),
             "{}",
             run.message
         );

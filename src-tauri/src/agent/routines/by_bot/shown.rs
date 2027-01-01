@@ -156,7 +156,7 @@ fn often(routine: &Routine) -> String {
 /// An automation in one line for the bot.
 ///
 /// SECURITY: this goes to the model's provider. An address the trader typed on
-/// the page may hold a key, which stays here ([`address::shown`]).
+/// the page may hold a key, which stays here ([`address::told`]).
 fn line(routine: &Routine) -> String {
     let state = if routine.fields.enabled {
         "on"
@@ -168,7 +168,10 @@ fn line(routine: &Routine) -> String {
         false => "",
     };
     let watches = page(routine).map_or(String::new(), |page| {
-        format!(", asks you only when {} changed", address::shown(page))
+        format!(
+            ", asks you only when {} changed",
+            address::told(page).address
+        )
     });
     format!(
         "#{} {} ({}{}): {}{}",

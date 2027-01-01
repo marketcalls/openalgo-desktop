@@ -3670,6 +3670,8 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/routines/pages/address.rs
   # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_key_in_the_address_of_a_page_is_shown_to_the_trader_alone"
+  # Test: src-tauri/src/agent/routines/pages/tests.rs "an_address_is_told_without_its_keys"
+  # Test: src-tauri/src/agent/routines/pages/tests.rs "what_was_masked_in_the_address_is_not_kept_of_the_page"
   # Test: src-tauri/src/agent/routines/pages/tests.rs "a_key_in_the_address_reaches_no_bot_and_no_reason"
   # Test: src-tauri/src/agent/websearch/tests/watched.rs "a_providers_own_words_are_not_told"
   @FR-AI-260

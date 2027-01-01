@@ -173,7 +173,10 @@ impl Look {
             return Ok(Next::Over(After::default()));
         }
         let next = match read {
-            Ok(read) => self.found(&tx, routine, Kept::of(&read, now), now)?,
+            Ok(read) => {
+                let Check::Url { url } = &self.check;
+                self.found(&tx, routine, Kept::of(&read, url, now), now)?
+            }
             Err(why) => {
                 tracing::warn!(
                     "The page of automation {} was not read: {:?}",
