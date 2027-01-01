@@ -111,6 +111,9 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/view-data", Method::POST, || {
             post(views::read).layer(DefaultBodyLimit::max(views::MAX_BODY_BYTES))
         }),
+        spec("/agent/api/views/{id}/{view}/state", Method::PUT, || {
+            put(views::save_state).layer(DefaultBodyLimit::max(views::MAX_BODY_BYTES))
+        }),
         spec("/agent/api/audit", Method::GET, || get(audit::list)),
         spec("/agent/api/orders/preview", Method::GET, || {
             get(orders::preview)
@@ -150,9 +153,11 @@ pub const STREAM: u8 = 1;
 pub const TEST: u8 = 2;
 /// The reads a card makes.
 pub const VIEWS: u8 = 3;
+/// What the trader picks in a view.
+pub const VIEW_STATE: u8 = 4;
 
 /// The signed-in caller of a route, counted against one of the Agent's
-/// rate limits first (`LIMIT`: [`API`], [`STREAM`], [`TEST`] or [`VIEWS`]).
+/// rate limits first (`LIMIT`: one of the five above).
 /// Match it as
 /// `Caller(c): ApiCaller`.
 pub struct Caller<const LIMIT: u8>(pub crate::agent::chat::Caller);
@@ -165,6 +170,8 @@ pub type StreamCaller = Caller<STREAM>;
 pub type TestCaller = Caller<TEST>;
 /// The caller of a card's read (300 a minute).
 pub type ViewCaller = Caller<VIEWS>;
+/// The caller that keeps a view's picked values (60 a minute).
+pub type ViewStateCaller = Caller<VIEW_STATE>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -180,6 +187,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
             STREAM => Bucket::AgentStream,
             TEST => Bucket::AgentTest,
             VIEWS => Bucket::AgentViews,
+            VIEW_STATE => Bucket::AgentViewState,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();
