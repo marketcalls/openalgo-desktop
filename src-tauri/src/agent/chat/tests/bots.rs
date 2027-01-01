@@ -11,12 +11,12 @@ use crate::agent::tools::testkit::{map, Kit};
 use crate::brokers::mock::{MockBroker, MockCall};
 
 /// An OpenAlgo with a broker that is Live, where the Agent may trade.
-pub(super) struct Live {
+pub(crate) struct Live {
     pub h: Harness,
-    mock: Arc<MockBroker>,
+    pub mock: Arc<MockBroker>,
 }
 
-pub(super) async fn live(script: Vec<Reply>) -> Live {
+pub(crate) async fn live(script: Vec<Reply>) -> Live {
     let kit = Kit::new();
     kit.analyzer(false);
     kit.price("SBIN", "NSE", 800.0);

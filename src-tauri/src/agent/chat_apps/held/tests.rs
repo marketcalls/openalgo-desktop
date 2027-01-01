@@ -39,6 +39,7 @@ fn card_for(pairing: &Pairing) -> Card {
         session: "s1".into(),
         item: 3,
         can_approve: true,
+        saw: None,
     }
 }
 

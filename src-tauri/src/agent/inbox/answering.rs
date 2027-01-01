@@ -9,9 +9,8 @@
 
 use super::store::{self, Item, Kind, SettledBy, Which};
 use super::{tell, words, After};
-use crate::agent::chat::approval::Only;
+use crate::agent::chat::approval::{Only, SentTo};
 use crate::agent::chat::{self, request, Caller, Refusal};
-use crate::agent::chat_apps::store::{Account, Tie};
 use crate::agent::follow_ups::{self, Sent};
 use crate::agent::run::tape::Follower;
 use crate::agent::run::PausedState;
@@ -118,19 +117,19 @@ pub async fn answer(
     }}))
 }
 
-/// The approval `id` is given or refused with a button in a chat app, by
-/// `account` in the pairing it was sent to (`tie`).
+/// The approval `id` is given or refused with a button in a chat app, by the
+/// account it was `sent` to.
 pub(crate) async fn press(
     app: &Arc<AppState>,
     caller: &Caller,
     id: i64,
     approve: bool,
-    (account, tie): (Account, Tie),
+    sent: SentTo,
 ) -> Result<Given, Refusal> {
     let item = waiting(app, caller, id).await?;
     let decision = if approve { "approve" } else { "reject" };
     let body = object(json!({ "decision": decision }));
-    decide(app, caller, &item, &body, Some((account, tie))).await
+    decide(app, caller, &item, &body, Some(sent)).await
 }
 
 /// The question `id` is answered with a message in a chat app; it may trade
@@ -171,7 +170,7 @@ async fn decide(
     caller: &Caller,
     item: &Item,
     body: &Map<String, Value>,
-    pressed: Option<(Account, Tie)>,
+    pressed: Option<SentTo>,
 ) -> Result<Given, Refusal> {
     let approve = match body.get("decision").and_then(Value::as_str) {
         Some("approve") => true,

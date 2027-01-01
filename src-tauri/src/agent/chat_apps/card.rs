@@ -6,6 +6,8 @@
 //! denied there: an order with an argument that is missing, masked, hidden or
 //! too long, and every call that is no order, whatever it is: a save or a
 //! request to a connector has to be read whole, which a message does not show.
+//! An order that is sized from the position held says what that is ([`position`]),
+//! and a smart order is not approved there without.
 //! Desktop: each argument of an order is shown, where the web shows one
 //! sentence, and whether it is a live one; the web approves several calls with
 //! one press.
@@ -16,6 +18,9 @@ use crate::agent::run::calls::PendingCall;
 use crate::agent::run::PausedState;
 use crate::agent::tools::orders::MUTATING_TOOLS;
 use serde_json::Value;
+
+pub(crate) mod position;
+use position::Position;
 
 /// The longest request that is shown whole, in the units Telegram and Discord
 /// count. With the words around it, it fits the shortest message of the four
@@ -28,6 +33,7 @@ const SEVERAL: &str = "It asks for more than one thing at once, so it cannot be 
      Deny it, or answer it in OpenAlgo.";
 const FOR_ALL: &str = "It is not for one order or position alone, so it cannot be approved here. \
      Deny it, or answer it in OpenAlgo.";
+const NOT_SIZED: &str = "It cannot be approved here. Deny it, or answer it in OpenAlgo.";
 const TOO_LONG: &str = "It is too long to show here in full, so it cannot be approved here. \
      Deny it, or answer it in OpenAlgo.";
 const PART_HIDDEN: &str = "Part of it cannot be shown here, so it cannot be approved here. \
@@ -116,7 +122,7 @@ fn cut(what: &str) -> String {
 
 /// Why the request `what` of `paused` is not approved there; none when it may
 /// be.
-fn not_here(paused: &PausedState, what: &str) -> Option<String> {
+fn not_here(paused: &PausedState, position: &Position, what: &str) -> Option<String> {
     let calls = &paused.calls;
     if calls.is_empty() || !calls.iter().all(orders) {
         return Some(READ_THERE.into());
@@ -134,6 +140,9 @@ fn not_here(paused: &PausedState, what: &str) -> Option<String> {
             missing.join(", ")
         ));
     }
+    if position::is_sized_from_it(paused) && position.saw.is_none() {
+        return Some(NOT_SIZED.into());
+    }
     if what.encode_utf16().count() > MOST {
         return Some(TOO_LONG.into());
     }
@@ -143,16 +152,22 @@ fn not_here(paused: &PausedState, what: &str) -> Option<String> {
     (!whole || what.contains(hides)).then(|| PART_HIDDEN.into())
 }
 
-/// The request of a paused run, as it may leave OpenAlgo: `masked` is how a
-/// text does, and `shows_whole` whether the app shows it letter for letter.
+/// The request of a paused run, as it may leave OpenAlgo: `position` is what
+/// its order starts from, `masked` is how a text leaves, and `shows_whole`
+/// whether the app shows it letter for letter.
 pub(super) fn of(
     paused: &PausedState,
+    position: &Position,
     level: Option<&str>,
     masked: impl Fn(&str) -> String,
     shows_whole: impl Fn(&str) -> bool,
 ) -> Shown {
     let calls = paused.calls.iter();
     let mut what = calls.map(lines).collect::<Vec<_>>().join("\n\n");
+    if let Some(words) = &position.words {
+        what.push('\n');
+        what.push_str(words);
+    }
     if paused.calls.iter().any(orders) {
         what.push_str(if paused.goes_to_the_sandbox() {
             "\nIt is for the sandbox."
@@ -160,7 +175,7 @@ pub(super) fn of(
             "\nIt is for your live account."
         });
     }
-    let not_here = not_here(paused, &what);
+    let not_here = not_here(paused, position, &what);
     if what.encode_utf16().count() > MOST {
         what = cut(&what);
     }

@@ -6,13 +6,15 @@
 
 use super::build::internal;
 use super::{paused_state, Caller, Refusal};
+use crate::agent::chat_apps::card::{self, position};
+use crate::agent::chat_apps::pairing;
 use crate::agent::chat_apps::store::{Account, Tie};
-use crate::agent::chat_apps::{card, pairing};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::conversations::store::{self, Claim};
 use crate::agent::inbox::{self, After};
 use crate::agent::run::{Decisions, PausedState};
+use crate::agent::safety::previews;
 use crate::agent::unattended::ties;
 use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
@@ -152,6 +154,9 @@ fn take(ctx: &AppState, key: &ApprovalOf, decisions: &Decisions) -> crate::error
             Some(json!({"kind": "input"})),
         )));
     }
+    if let Some(saw) = key.saw(decisions) {
+        previews::record(&tx, &key.user, &key.run_id, &saw.order, saw.held, ctx.now())?;
+    }
     let messages = store::run_messages(&tx, &key.run_id)?;
     let after = inbox::approval_given(&tx, &key.run_id, decisions, ctx.now())?;
     tx.commit()?;
@@ -196,6 +201,33 @@ pub struct ApprovalOf {
     pub only: Option<Only>,
 }
 
+impl ApprovalOf {
+    /// The position an order that is approved from a chat app was shown to
+    /// start from.
+    ///
+    /// SECURITY: it is recorded with the claim, over what a page showed
+    /// meanwhile, so the tool sends nothing from any other position; a record
+    /// that cannot be written undoes the claim.
+    fn saw(&self, decisions: &Decisions) -> Option<&position::Saw> {
+        let sent = self.only.as_ref()?.pressed.as_ref()?;
+        sent.saw.as_ref().filter(|_| approves(decisions))
+    }
+}
+
+fn approves(decisions: &Decisions) -> bool {
+    decisions.values().any(|yes| *yes)
+}
+
+/// A request as it was sent to a chat app.
+#[derive(Clone)]
+pub struct SentTo {
+    pub account: Account,
+    /// The account's pairing when it was sent.
+    pub tie: Tie,
+    /// The position its order was shown to start from, where that decides it.
+    pub saw: Option<position::Saw>,
+}
+
 /// What an approval that was not given in its chat is for. A run that goes on
 /// and asks again keeps its id, so the run alone does not say which request
 /// was read.
@@ -203,9 +235,8 @@ pub struct ApprovalOf {
 pub struct Only {
     /// The item of the Inbox that was answered.
     pub item: i64,
-    /// The account that pressed it in a chat app, and its pairing when the
-    /// request was sent there.
-    pub pressed: Option<(Account, Tie)>,
+    /// The request in a chat app that was pressed.
+    pub pressed: Option<SentTo>,
 }
 
 /// What a press is told whose pairing has changed since the request was sent.
@@ -220,7 +251,8 @@ impl Only {
     /// SECURITY: read with the claim, so a press either comes before the
     /// trader unpairs the app, pauses it, turns its trading off or connects
     /// another bot or phone, or does nothing. And it approves one exact order,
-    /// whatever else a run can wait for.
+    /// whatever else a run can wait for, and one sized from the position held
+    /// only where that was shown.
     fn refused(
         &self,
         ctx: &AppState,
@@ -228,12 +260,13 @@ impl Only {
         run_id: &str,
         (state, decisions): (&PausedState, &Decisions),
     ) -> crate::error::Result<Option<Refusal>> {
-        if let Some((account, tie)) = &self.pressed {
-            let pairing = pairing::here(ctx, tx, account)?;
-            if pairing.map(|p| p.tie()) != Some(*tie) {
+        if let Some(sent) = &self.pressed {
+            let pairing = pairing::here(ctx, tx, &sent.account)?;
+            if pairing.map(|p| p.tie()) != Some(sent.tie) {
                 return Ok(Some(expired(SENT_BEFORE)));
             }
-            if decisions.values().any(|yes| *yes) && !card::is_one_order(state) {
+            let sized = sent.saw.is_some() || !position::is_sized_from_it(state);
+            if approves(decisions) && !(card::is_one_order(state) && sized) {
                 return Ok(Some(expired(ONLY_THERE)));
             }
         }

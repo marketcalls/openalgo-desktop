@@ -6,6 +6,7 @@
 //! [`ChatApps::forget`](super::ChatApps::forget) is called for. One that was
 //! answered stays, to tell a second press how it ended.
 
+use super::card::position::Saw;
 use super::store::{Account, Pairing, Tie};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -34,6 +35,8 @@ pub(super) struct Card {
     pub item: i64,
     /// Whether all of it was shown, so that it may be approved there.
     pub can_approve: bool,
+    /// The position its order was shown to start from, where that decides it.
+    pub saw: Option<Saw>,
 }
 
 impl Card {

@@ -761,6 +761,12 @@ pub fn paused_of(
         .optional()?)
 }
 
+/// Whether the approval of a paused run was given or refused, or has ended.
+pub fn was_answered(conn: &Connection, run_id: &str) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_paused_run WHERE run_id = ?1 AND state <> 'paused')";
+    Ok(conn.query_row(sql, [run_id], |r| r.get(0))?)
+}
+
 /// What a resume found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Claim {

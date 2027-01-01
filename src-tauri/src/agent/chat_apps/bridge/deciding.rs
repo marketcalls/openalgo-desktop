@@ -9,7 +9,8 @@
 //! - It is offered only while the trader has trading on for the app; with it
 //!   off the app is told that a request waits, and nothing of it.
 //! - It is approved there only when it is one exact order and all of it was
-//!   shown (`card`).
+//!   shown (`card`), for a smart order with the position it starts from, which
+//!   it then is held to (`card::position`).
 //! - A press is taken only from the account it was sent to, in the pairing and
 //!   the session it was sent in (`held`), which the claim reads again
 //!   ([`Only`](crate::agent::chat::approval::Only)).
@@ -18,8 +19,8 @@
 //!   or with another account.
 
 use super::{paused_here, reached, signed_out, Reached, Turn};
-use crate::agent::chat::approval::{ONLY_THERE, SENT_BEFORE};
-use crate::agent::chat_apps::card;
+use crate::agent::chat::approval::{SentTo, ONLY_THERE, SENT_BEFORE};
+use crate::agent::chat_apps::card::{self, position};
 use crate::agent::chat_apps::held::Card;
 use crate::agent::chat_apps::messenger::{self, Out};
 use crate::agent::chat_apps::store::{Account, Pairing};
@@ -69,25 +70,25 @@ impl Turn {
         run_id: &str,
         level: Option<&str>,
     ) -> bool {
-        let Ok(Reached::Bots(pairing, session)) = reached(app, &self.account).await else {
+        // Before the pairing: a position may take a while to read.
+        let request = self.request(app, run_id, level).await;
+        let Some(pairing) = self.pairing_now(app).await else {
             return false;
         };
-        if pairing.id != self.pairing || session != self.session {
-            return false;
-        }
         if !pairing.trading || !self.account.is_private() {
             return self.send(app, WAITS_IN_OPENALGO).await;
         }
-        let Some((shown, item)) = self.request(app, run_id, level).await else {
+        let Some((shown, item, saw)) = request else {
             return self.send(app, WAITS_IN_OPENALGO).await;
         };
         let cards = &app.agent.chat_apps().cards;
         let sent_to = Card {
             account: self.account.clone(),
             tie: pairing.tie(),
-            session,
+            session: self.session.clone(),
             item,
             can_approve: shown.can_approve,
+            saw,
         };
         let button = cards.hold(sent_to, app.now());
         let request = Out::Request {
@@ -102,25 +103,29 @@ impl Turn {
         sent
     }
 
-    /// The request of a run as it may leave, and its item; none when it waits
-    /// no more or cannot be read.
+    /// The request of a run as it may leave, its item, and the position its
+    /// order was shown to start from; none when it waits no more or cannot be
+    /// read.
     async fn request(
         &self,
         app: &Arc<AppState>,
         run_id: &str,
         level: Option<&str>,
-    ) -> Option<(card::Shown, i64)> {
+    ) -> Option<(card::Shown, i64, Option<position::Saw>)> {
         let asked = answering::approval_of(app, &self.caller(), run_id).await;
         let item = asked.ok().flatten()?;
         let (paused, _) = item.paused?;
         let (level, kind) = (level.map(str::to_string), self.account.app);
+        let now = position::of(app, &self.user, run_id, &paused).await;
         let shown = app.blocking(move |ctx| {
             let whole = |text: &str| messenger::shows_whole(kind, text);
-            let mut shown = card::of(&paused, level.as_deref(), |t| masked(ctx, t), whole);
+            let mask = |text: &str| masked(ctx, text);
+            let mut shown = card::of(&paused, &now, level.as_deref(), mask, whole);
             shown.text = masked(ctx, &shown.text);
-            Ok(shown)
+            Ok((shown, now.saw))
         });
-        Some((shown.await.ok()?, item.id))
+        let (shown, saw) = shown.await.ok()?;
+        Some((shown, item.id, saw))
     }
 }
 
@@ -174,8 +179,12 @@ async fn decide(
         session,
     };
     let caller = turn.caller();
-    let sent_to = (card.account.clone(), card.tie);
-    let given = answering::press(app, &caller, card.item, approve, sent_to).await;
+    let sent = SentTo {
+        account: card.account.clone(),
+        tie: card.tie,
+        saw: card.saw.clone(),
+    };
+    let given = answering::press(app, &caller, card.item, approve, sent).await;
     let refused = match given {
         Ok(given) => {
             if let Some(frames) = given.frames {

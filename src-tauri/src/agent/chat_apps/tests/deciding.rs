@@ -3,7 +3,7 @@
 //! press of the account its request was sent to, and by nothing else.
 
 use super::telegram_kit::{button, press, Telegram, ANOTHER_BOT, GROUP, ONE, STRANGER, TRADER};
-use crate::agent::chat::approval::{Only, ONLY_THERE, SENT_BEFORE};
+use crate::agent::chat::approval::{Only, SentTo, ONLY_THERE, SENT_BEFORE};
 use crate::agent::chat::tests::live::order;
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
 use crate::agent::chat::tests::Harness;
@@ -19,7 +19,8 @@ use axum::http::StatusCode;
 use chrono::Duration;
 use serde_json::{json, Value};
 
-const WAITS: &str = "Your bot asks for your approval. The request waits for you in OpenAlgo.";
+pub(super) const WAITS: &str =
+    "Your bot asks for your approval. The request waits for you in OpenAlgo.";
 const ENDED: &str = "That request has ended, or was answered already.";
 
 /// A trader who may trade from Telegram, whose bot asks for an order.
@@ -59,6 +60,15 @@ pub(super) fn connected(h: &Harness, broker: &str, account: &str) {
         user_name: None,
         authenticated_at: ctx.now(),
     }));
+}
+
+/// A request as it was sent to this pairing, whose order says its own size.
+pub(super) fn sent_to(pairing: &Pairing) -> SentTo {
+    SentTo {
+        account: pairing.account.clone(),
+        tie: pairing.tie(),
+        saw: None,
+    }
 }
 
 /// What waits in the Inbox.
@@ -327,15 +337,13 @@ async fn the_claim_reads_the_pairing_again() {
     a.t.switch(json!({"trading": true})).await;
     let caller = a.caller(Some(before.account.clone()));
     let id = a.item["id"].as_i64().unwrap();
-    let sent_to = (before.account.clone(), before.tie());
-    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to).await;
+    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to(&before)).await;
     assert_eq!(refused.err().unwrap().message(), SENT_BEFORE);
 
     // So does one whose bot was replaced.
     let now = a.pairing();
     a.t.token_is(ANOTHER_BOT);
-    let sent_to = (now.account.clone(), now.tie());
-    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to).await;
+    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to(&now)).await;
     assert_eq!(refused.err().unwrap().message(), SENT_BEFORE);
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 0);
@@ -356,8 +364,7 @@ async fn the_claim_takes_an_approval_of_one_order_only() {
     let pairing = a.pairing();
     let caller = a.caller(Some(pairing.account.clone()));
     let id = a.item["id"].as_i64().unwrap();
-    let sent_to = || (pairing.account.clone(), pairing.tie());
-    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to()).await;
+    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to(&pairing)).await;
     assert_eq!(refused.err().unwrap().message(), ONLY_THERE);
     assert_eq!(waiting(&a.t.h).await.len(), 1, "it waits in OpenAlgo");
 
@@ -366,7 +373,7 @@ async fn the_claim_takes_an_approval_of_one_order_only() {
     a.t.settled().await;
     assert_eq!(waiting(&a.t.h).await.len(), 1);
 
-    let denied = answering::press(a.t.h.ctx(), &caller, id, false, sent_to()).await;
+    let denied = answering::press(a.t.h.ctx(), &caller, id, false, sent_to(&pairing)).await;
     assert!(denied.is_ok());
     drop(denied);
     a.t.settled().await;

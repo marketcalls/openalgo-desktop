@@ -8,6 +8,7 @@ mod discord;
 pub(crate) mod own_bots;
 mod pairing;
 mod questions;
+mod sized;
 mod slack;
 pub(crate) mod telegram_kit;
 mod whatsapp;

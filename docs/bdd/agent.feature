@@ -3629,8 +3629,42 @@ Feature: The Agent and the chart Assistant
       | two orders at once                                   |
       | an order with an argument that is hidden or too long |
 
+  # Source: src-tauri/src/agent/chat_apps/card/position.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_smart_order_is_approved_as_the_order_it_sends"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_smart_order_whose_position_moved_is_not_sent"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "what_the_page_shows_later_is_not_what_the_phone_approves"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "an_approval_whose_position_cannot_be_kept_is_not_taken"
+  @FR-AI-279
+  Scenario: A smart order is approved from the position it was shown with
+    Given the trader holds 10 SBIN
+    And the bot asks for a smart order to a position of 4
+    When the request goes to the phone
+    Then it says "You hold 10. This sends: Sell 6."
+    But if the trader holds another number when they press Approve, no order is sent
+
+  # Source: src-tauri/src/agent/chat_apps/card/position.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_smart_order_that_cannot_be_sized_is_not_approved_from_a_phone"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "the_claim_asks_for_the_position_of_a_smart_order"
+  @FR-AI-279
+  Scenario: A smart order whose size is not known
+    Given the position held in SBIN cannot be read
+    When the bot asks for a smart order in SBIN
+    Then the message says so, and offers Deny and no Approve
+    And an approval that comes from the app all the same is refused
+
+  # Source: src-tauri/src/agent/chat_apps/card/position.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_close_brings_one_position_to_zero"
+  # Test: src-tauri/src/agent/chat_apps/card/position/tests.rs "a_close_says_what_is_held_when_that_is_known"
+  @FR-AI-279
+  Scenario: Closing one position says what it closes
+    Given the trader is short 10 SBIN
+    When the bot asks to close SBIN
+    Then the message says "You are short 10. This buys back all that is held of it when it is sent."
+    And Approve closes that one position, whatever is held of it by then
+
   # Source: src-tauri/src/agent/chat_apps/card.rs
   # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "with_trading_off_nothing_of_a_request_leaves"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_pairing_that_changed_while_the_position_was_read_is_shown_nothing"
   # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_request_waits_in_openalgo_without_its_details"
   @FR-AI-279
   Scenario: Trading from the app is off

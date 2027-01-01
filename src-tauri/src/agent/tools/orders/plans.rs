@@ -202,7 +202,7 @@ pub(super) fn smart_order(args: &Map<String, Value>) -> Check<(Map<String, Value
     Ok((order, target, quantity))
 }
 
-fn text(order: &Map<String, Value>, key: &str) -> String {
+pub(super) fn text(order: &Map<String, Value>, key: &str) -> String {
     arg(order, key).as_str().unwrap_or_default().to_string()
 }
 
@@ -405,10 +405,8 @@ pub(super) async fn cancel_all_orders(
     })
 }
 
-pub(super) async fn close_position(
-    ctx: &ToolCtx,
-    args: &Map<String, Value>,
-) -> Result<Plan, Unplanned> {
+/// The one position a close names: its symbol, exchange and product.
+pub(super) fn to_close(args: &Map<String, Value>) -> Check<(String, String, String)> {
     let text = |k: &str| {
         (!arg(args, k).is_null()).then(|| crate::agent::safety::risk::num::py_str(arg(args, k)))
     };
@@ -417,6 +415,14 @@ pub(super) async fn close_position(
     let symbol = validate::required_text("symbol", &json!(bare))?.to_uppercase();
     let exchange = validate::exchange(&json!(venue))?;
     let product = validate::product(arg(args, "product"))?;
+    Ok((symbol, exchange, product))
+}
+
+pub(super) async fn close_position(
+    ctx: &ToolCtx,
+    args: &Map<String, Value>,
+) -> Result<Plan, Unplanned> {
+    let (symbol, exchange, product) = to_close(args)?;
     let details = extra(&[
         ("symbol", json!(symbol)),
         ("exchange", json!(exchange)),

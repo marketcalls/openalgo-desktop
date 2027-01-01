@@ -1,3 +1,4 @@
+use super::position::Saw;
 use super::*;
 use serde_json::json;
 
@@ -37,14 +38,27 @@ fn an_order() -> Value {
     })
 }
 
+/// With a position, where its order is sized from one.
 fn shown(paused: &PausedState) -> Shown {
-    of(paused, None, str::to_string, |_| true)
+    let position = Position {
+        words: None,
+        saw: position::is_sized_from_it(paused).then(a_position),
+    };
+    of(paused, &position, None, str::to_string, |_| true)
+}
+
+fn a_position() -> Saw {
+    Saw {
+        order: "the order".into(),
+        held: 100.into(),
+    }
 }
 
 #[test]
 fn an_order_is_shown_with_every_argument() {
     let asked = of(
         &one("place_order", an_order()),
+        &Position::default(),
         Some("Ask first"),
         str::to_string,
         |_| true,
@@ -107,11 +121,13 @@ fn what_is_not_shown_whole_is_not_approved_there() {
     assert!(!asked.can_approve, "what runs is not what is shown");
 
     let masks = |text: &str| text.replace("SBIN", "***");
-    let asked = of(&whole, None, masks, |_| true);
+    let none = Position::default();
+    let asked = of(&whole, &none, None, masks, |_| true);
     assert!(!asked.can_approve);
     assert!(!asked.text.contains("SBIN"), "{}", asked.text);
 
-    let asked = of(&whole, None, str::to_string, |text| !text.contains("SBIN"));
+    let draws = |text: &str| !text.contains("SBIN");
+    let asked = of(&whole, &none, None, str::to_string, draws);
     assert!(!asked.can_approve, "the app draws something else");
     assert!(asked.text.contains(PART_HIDDEN), "{}", asked.text);
 
@@ -167,6 +183,28 @@ fn a_card_with_another_name_is_no_order() {
     asked.calls[0].requirement.tool_name = "place_order".into();
     assert!(!is_one_order(&asked));
     assert!(!shown(&asked).can_approve);
+}
+
+/// A smart order is one exact order only with the position it starts from,
+/// which is part of what is shown.
+#[test]
+fn a_smart_order_is_approved_there_only_with_its_position() {
+    let asked = one("place_smart_order", an_order());
+    let words = "You hold 100. This sends: Sell 100.";
+    for (saw, can_approve) in [(Some(a_position()), true), (None, false)] {
+        let position = Position {
+            words: Some(words.into()),
+            saw,
+        };
+        let shown = of(&asked, &position, None, str::to_string, |_| true);
+        assert!(shown.text.lines().any(|l| l == words), "{}", shown.text);
+        assert_eq!(shown.can_approve, can_approve, "{}", shown.text);
+        assert_eq!(shown.text.contains(NOT_SIZED), !can_approve);
+
+        let masks = |text: &str| text.replace("You hold 100", "***");
+        let hidden = of(&asked, &position, None, masks, |_| true);
+        assert!(!hidden.can_approve, "what is held is part of it");
+    }
 }
 
 /// Cancelling or closing all of them is for whatever there is when it runs,

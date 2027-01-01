@@ -143,7 +143,7 @@ fn order_summary(tool: &str, args: &Map<String, Value>) -> String {
 }
 
 /// `BUY` as `Buy`.
-fn side_of(action: &str) -> String {
+pub(crate) fn side_of(action: &str) -> String {
     let mut letters = action.chars();
     match letters.next() {
         None => "Trade".into(),

@@ -230,7 +230,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-276 | `src-tauri/src/agent/chat_apps/through.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-277 | `src-tauri/src/agent/chat_apps/bridge/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-278 | `src-tauri/src/agent/chat_apps/messenger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-279 | `src-tauri/src/agent/chat_apps/card.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-279 | `src-tauri/src/agent/chat_apps/card.rs` | [agent](../bdd/agent.feature) | 6 of 6 |
 | FR-AI-280 | `src-tauri/src/agent/chat_apps/held.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-281 | `src-tauri/src/agent/chat/approval.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-282 | `src-tauri/src/agent/chat_apps/questions.rs` | [agent](../bdd/agent.feature) | 2 of 2 |

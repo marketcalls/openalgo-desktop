@@ -171,7 +171,11 @@ impl Drop for Telegram {
 impl Telegram {
     /// A signed-in trader whose bot runs, and whose model answers `script`.
     pub async fn new(script: Vec<Reply>) -> Telegram {
-        let h = harness(script).await;
+        Telegram::over(harness(script).await).await
+    }
+
+    /// [`Telegram::new`] in an OpenAlgo that is set up already.
+    pub async fn over(h: Harness) -> Telegram {
         let fake = Arc::new(Fake::default());
         let routes = Router::new()
             .route("/{bot}/{method}", post(answer))

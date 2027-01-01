@@ -382,15 +382,18 @@ impl Turn {
         };
     }
 
-    /// Whether the answer may still go to the app: the same pairing, not
-    /// paused, and the trader it was written for still signed in.
+    /// The pairing the answer goes to, as it is now; none when it may go to the
+    /// app no more: another pairing, a paused one, or the trader it was written
+    /// for signed out.
+    async fn pairing_now(&self, app: &Arc<AppState>) -> Option<Pairing> {
+        let Ok(Reached::Bots(pairing, session)) = reached(app, &self.account).await else {
+            return None;
+        };
+        (pairing.id == self.pairing && session == self.session).then_some(pairing)
+    }
+
     async fn goes_on(&self, app: &Arc<AppState>) -> bool {
-        match reached(app, &self.account).await {
-            Ok(Reached::Bots(pairing, session)) => {
-                pairing.id == self.pairing && session == self.session
-            }
-            _ => false,
-        }
+        self.pairing_now(app).await.is_some()
     }
 
     async fn working(&self, app: &Arc<AppState>) {

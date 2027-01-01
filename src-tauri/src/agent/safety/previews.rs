@@ -33,17 +33,17 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// The card for `order_key` in run `run_id` showed `held` now. Older rows
-/// are deleted, so the table holds only what a paused run can still use.
+/// The card for `order_key` in run `run_id` showed `held` now, in the caller's
+/// writing transaction. Older rows are deleted, so the table holds only what a
+/// paused run can still use.
 pub fn record(
-    conn: &Connection,
+    tx: &Connection,
     user: &str,
     run_id: &str,
     order_key: &str,
     held: Quantity,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    let tx = crate::db::sqlite::write_transaction(conn)?;
     tx.execute(
         "DELETE FROM ag_order_preview WHERE shown_at <= ?1",
         [stamp(now - SHOWN_FOR)],
@@ -54,7 +54,6 @@ pub fn record(
          ON CONFLICT (user_id, run_id, order_key) DO UPDATE SET held = ?4, shown_at = ?5",
         params![user, run_id, order_key, held, stamp(now)],
     )?;
-    tx.commit()?;
     Ok(())
 }
 

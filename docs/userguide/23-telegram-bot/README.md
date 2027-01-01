@@ -289,7 +289,9 @@ in Slack and Discord write the word alone, or use the app's slash commands.
 Telegram** (or the app's own switch) there. Each order is then shown in full, with
 Live or Sandbox, and waits for your **Approve**; in WhatsApp you write `approve`
 and the number in the message. An approval counts for that one order, once, and
-for ten minutes. Cancelling or closing everything, two orders at once and
+for ten minutes. A smart order also says what you hold and the order that
+follows from it, and is not sent when you hold something else by then. Cancelling
+or closing everything, two orders at once and
 anything that does not fit in the message can be denied there, and is approved
 in OpenAlgo. Your limits and the Agent's stop switch hold as in the app. With
 the switch off, the app only says that a request waits in OpenAlgo.
