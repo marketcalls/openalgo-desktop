@@ -2,7 +2,7 @@
 //! another address keeps what holds a tool back and allows nothing, and
 //! every other write keeps them all.
 
-use super::desk::{acme, desk, Desk, HEADER, OTHER_URL, URL};
+use super::desk::{acme, desk, other_key, Desk, HEADER, OTHER_URL, URL};
 use super::permissions::{allowed, listed, permission, reads, runs, tool};
 use crate::agent::chatgpt::custody::Began;
 use crate::agent::mcp::permissions::{Permission, Permissions};
@@ -25,7 +25,7 @@ async fn with_settings() -> Desk {
 }
 
 fn at(url: &str) -> Value {
-    json!({"title": "Acme", "url": url, "headers": {}})
+    json!({"title": "Acme", "url": url, "headers": {HEADER: other_key()}})
 }
 
 fn permissions(d: &Desk) -> Permissions {

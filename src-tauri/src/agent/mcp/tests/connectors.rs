@@ -493,11 +493,7 @@ async fn changing_the_headers_sends_nothing_to_another_address() {
 #[tokio::test]
 async fn an_edited_connector_is_off_until_it_passes_a_test() {
     let d = desk();
-    for headers in [
-        json!({HEADER: true}),
-        json!({HEADER: other_key()}),
-        json!({}),
-    ] {
+    for headers in [json!({HEADER: true}), json!({HEADER: other_key()})] {
         d.with_acme().await;
         let edit = json!({"title": "Acme", "url": URL, "headers": headers});
         d.edit("acme", edit).await.unwrap();
@@ -516,6 +512,21 @@ async fn an_edited_connector_is_off_until_it_passes_a_test() {
         assert_eq!(d.switch("acme", true).unwrap()["data"]["enabled"], true);
         manage::delete(&d.t.ctx, "acme").unwrap();
     }
+}
+
+/// Its key is taken away by another way of connecting, which is tried first.
+#[tokio::test]
+async fn an_edit_cannot_take_the_key_of_a_connector_that_uses_one() {
+    let d = desk();
+    d.with_acme().await;
+    let edit = json!({"title": "Notes", "url": URL, "headers": {}});
+    let refused = d.edit("acme", edit).await.unwrap_err();
+    assert!(refused.message().starts_with("Enter the header"));
+    let shown = d.shown("acme");
+    assert_eq!(
+        (&shown["title"], &shown["enabled"]),
+        (&json!("Acme"), &json!(true))
+    );
 }
 
 #[tokio::test]

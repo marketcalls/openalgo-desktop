@@ -110,7 +110,7 @@ fn a_connector_may_ask_when_one_of_its_tools_may() {
     let mut asking = plain.clone();
     asking.permissions.default = crate::agent::mcp::permissions::Permission::Ask;
     let mut acting = plain.clone();
-    acting.allow_tools = vec!["get_mood".into(), "create_price_alert".into()];
+    acting.allow_tools = vec!["get_mood".into(), "cancel_price_alert".into()];
     for spec in [added, asking, acting] {
         assert!(spec.may_ask());
     }

@@ -327,14 +327,26 @@ async fn the_saved_words_of_a_connector_are_bounded() {
 #[tokio::test]
 async fn a_tool_there_is_no_room_for_any_more_is_not_called() {
     let d = desk();
-    let last = wide("read_last", 20);
+    let last = wide("read_last", 25);
     *d.server.tools.lock() = vec![last.clone()];
     d.with_acme().await;
     assert!(runs(&d, "read_last").await);
 
-    let others = (0..60).map(|n| wide(&format!("read_{:02}", n), 20));
-    *d.server.tools.lock() = others.chain([last.clone()]).collect();
+    // As many others as there is room for, each allowed while it was shown.
+    let others = (0..29).map(|n| wide(&format!("read_{:02}", n), 25));
+    let others: Vec<Value> = others.collect();
+    *d.server.tools.lock() = others.clone();
     d.test("acme").await;
+    let allow = others
+        .iter()
+        .map(|t| (t["name"].as_str().unwrap().into(), json!("allow")));
+    let allow = Value::Object(allow.collect());
+    d.patch("acme", json!({ "permissions": allow })).unwrap();
+    assert_eq!(allowed(&d, "acme").await.len(), 29);
+
+    *d.server.tools.lock() = others.into_iter().chain([last.clone()]).collect();
+    d.test("acme").await;
+    assert_eq!(allowed(&d, "acme").await.len(), 29);
     let shown = tool(&d, "acme", "read_last");
     assert_eq!(
         (&shown["input_schema"], &shown["permission"]),

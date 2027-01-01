@@ -48,7 +48,7 @@ async fn lists(s: &Signing) -> Result<usize, McpError> {
         client.list(&sent, true).await
     };
     let listed = app.agent.mcp().ask(app, &spec, list).await?;
-    Ok(listed.offered.len())
+    Ok(listed.told().count())
 }
 
 fn later(s: &Signing, seconds: i64) {

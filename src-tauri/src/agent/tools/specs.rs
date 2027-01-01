@@ -237,11 +237,10 @@ mod tests {
             assert_ne!(fixture["web_commit"], hunk.web_commit.as_str());
             let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {}", name));
             assert!(shipped.description.contains(hunk.to.as_str()), "{}", name);
-            assert!(
-                !shipped.description.contains(hunk.from.as_str()),
-                "{}",
-                name
-            );
+            // A hunk that only adds keeps what it is added to.
+            let adds = hunk.to.contains(hunk.from.as_str());
+            let left = shipped.description.contains(hunk.from.as_str());
+            assert_eq!(left, adds, "{}", name);
             carried.push((name, hunk.web_commit.as_str()));
         }
         carried.dedup();
