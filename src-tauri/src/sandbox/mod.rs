@@ -83,12 +83,14 @@
 //! [`Sandbox::run_due_jobs`], [`Sandbox::catch_up`],
 //! [`Sandbox::square_off_now`], [`Sandbox::t1_settlement`].
 
+mod books;
 pub mod catch_up;
 pub mod charge_manager;
 pub mod charges;
 pub mod clock;
 mod close_all;
 pub mod config;
+mod contract_size;
 mod core;
 pub mod db;
 pub mod engine;
@@ -108,6 +110,7 @@ mod renames;
 pub mod replies;
 pub mod session;
 pub mod squareoff;
+mod stop_triggers;
 pub mod types;
 
 pub use self::core::{EngineCmd, SandboxOptions, SessionWindowFn, TradingDayFn};
@@ -215,6 +218,7 @@ impl Sandbox {
             t1_lock: tokio::sync::Mutex::new(()),
             catch_up_lock: tokio::sync::Mutex::new(()),
             mode_lock: tokio::sync::Mutex::new(()),
+            waiting_named: SyncMutex::default(),
         });
         Self {
             inner: Arc::new(SandboxInner {
@@ -286,7 +290,7 @@ impl Sandbox {
             .iter()
             .find(|p| p.symbol == symbol && p.exchange == exchange && p.product.as_str() == product)
             .map(|p| p.quantity)
-            .unwrap_or(0);
+            .unwrap_or_default();
         let target = req.position_size;
         let original_qty = req.quantity;
         let (action, quantity) = if target == 0 && current == 0 && original_qty != 0 {
@@ -336,7 +340,7 @@ impl Sandbox {
 
     /// `modifyorder`.
     pub async fn modify_order(&self, orderid: &str, m: ModifyRequest) -> SbResult<OrderMessage> {
-        orders::modify(self.core(), orderid, m).await
+        orders::modify::modify(self.core(), orderid, m).await
     }
 
     /// `cancelorder`.
@@ -376,13 +380,13 @@ impl Sandbox {
         .await
     }
 
-    /// `orderbook`: the current session's orders, newest first, with the
-    /// statistics block.
+    /// `orderbook`: the current session's orders and every one that still
+    /// rests, newest first, with the statistics block.
     pub async fn orderbook(&self) -> SbResult<OrderbookReply> {
         blocking(self.core(), |c| {
             let since = ts(c.session_start());
             let rows =
-                c.db.with_conn(|conn| orders::orders_since(conn, c.user(), &since))?;
+                c.db.with_conn(|conn| orders::in_book(conn, c.user(), &since))?;
             Ok(orders::orderbook_reply(&rows))
         })
         .await
@@ -393,8 +397,8 @@ impl Sandbox {
         blocking(self.core(), |c| {
             let since = ts(c.session_start());
             let rows =
-                c.db.with_conn(|conn| positions::trades_since(conn, c.user(), &since))?;
-            Ok(positions::tradebook_reply(c, &rows))
+                c.db.with_conn(|conn| books::trades_since(conn, c.user(), &since))?;
+            Ok(books::tradebook_reply(c, &rows))
         })
         .await
     }
@@ -402,7 +406,7 @@ impl Sandbox {
     /// `positionbook`: the session's positions marked to market.
     pub async fn positionbook(&self) -> SbResult<PositionbookReply> {
         let (rows, _) = positions::open_positions(self.core(), true).await?;
-        Ok(positions::positionbook_reply(self.core(), &rows))
+        Ok(books::positionbook_reply(self.core(), &rows))
     }
 
     /// `holdings`.
@@ -473,8 +477,8 @@ impl Sandbox {
         .await
     }
 
-    /// An order's limit and trigger price as they were placed, not rounded
-    /// to two decimals as the replies carry them.
+    /// An order's limit and trigger price as they were placed. The replies
+    /// carry an Indian price rounded to two decimals.
     pub async fn order_prices(&self, orderid: &str) -> SbResult<(Decimal, Decimal)> {
         let orderid = orderid.to_string();
         blocking(self.core(), move |c| {
@@ -502,7 +506,7 @@ impl Sandbox {
             .iter()
             .find(|p| p.symbol == symbol && p.exchange == exchange && p.product.as_str() == product)
             .map(|p| p.quantity)
-            .unwrap_or(0);
+            .unwrap_or_default();
         Ok(OpenPositionReply {
             status: SUCCESS,
             quantity,
@@ -562,9 +566,12 @@ impl Sandbox {
 
     // -- settings ----------------------------------------------------------
 
-    /// `/sandbox/api/configs` body.
-    pub async fn configs(&self) -> SbResult<serde_json::Value> {
-        blocking(self.core(), |c| Ok(c.db.with_conn(config::grouped)?)).await
+    /// `/sandbox/api/configs` body, for a broker of `market`.
+    pub async fn configs(&self, market: charges::Market) -> SbResult<serde_json::Value> {
+        blocking(self.core(), move |c| {
+            Ok(c.db.with_conn(|conn| config::grouped(conn, market))?)
+        })
+        .await
     }
 
     /// Raw value of one config key.
@@ -661,6 +668,7 @@ impl Sandbox {
                 ] {
                     tx.execute(sql, rusqlite::params![user])?;
                 }
+                stop_triggers::drop_ended(tx)?;
                 let capital = types::dec_from_db(config::default_of("starting_capital").unwrap_or("10000000"));
                 funds::reset_row(tx, user, capital, &now)?;
                 Ok::<_, SandboxError>(())
@@ -677,7 +685,7 @@ impl Sandbox {
         r?;
         Ok(SettingsMessage {
             status: SUCCESS,
-            message: "Configuration and data reset to defaults successfully. All orders, trades, positions, holdings, and P&L history have been cleared.".to_string(),
+            message: "Configuration and data reset to defaults successfully. All orders, GTT orders, trades, positions, holdings, and P&L history have been cleared.".to_string(),
         })
     }
 

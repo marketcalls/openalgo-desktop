@@ -141,7 +141,7 @@ async fn the_order_of_a_triggered_sandbox_gtt_belongs_to_who_placed_the_gtt() {
             exchange: "NSE".into(),
             action: "BUY".into(),
             product: "CNC".into(),
-            quantity: 10,
+            quantity: 10.into(),
             pricetype: "LIMIT".into(),
             price: Some(Decimal::from(505)),
             triggerprice_sl: Some(Decimal::from(505)),

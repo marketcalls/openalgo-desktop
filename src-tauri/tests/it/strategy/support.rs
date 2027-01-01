@@ -554,7 +554,7 @@ impl T {
                 OrderUpdate {
                     orderid: broker_id.into(),
                     order_status: status.into(),
-                    filled_quantity: filled,
+                    filled_quantity: filled.into(),
                     average_price: price,
                     ..Default::default()
                 },

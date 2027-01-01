@@ -2,18 +2,20 @@
 //! `place_smartorder_api`): read the open position, decide the order that
 //! takes it to `position_size`, and place it, under the position's lock.
 //!
-//! Sizes are whole units, except on a CRYPTO order to the live broker,
-//! which is decided and sent in exact decimals, the way `placeorder`
-//! carries a fractional CRYPTO quantity (`Broker::place_order_exact`).
-//! Everywhere else a fractional or oversized `position_size` is refused,
-//! never truncated: a target of 0.5 read as 0 closed the whole position.
-//! The web truncates it (`int(position_size)` in the Indian brokers and the
-//! sandbox): a recorded deviation.
+//! Sizes are whole units, except on a CRYPTO order, which is decided and
+//! sent in exact decimals, the way `placeorder` carries a fractional CRYPTO
+//! quantity: to the live broker (`Broker::place_order_exact`) and to the
+//! sandbox. Everywhere else a fractional or oversized `position_size` is
+//! refused, never truncated: a target of 0.5 read as 0 closed the whole
+//! position. The web truncates it (`int(position_size)` in the Indian
+//! brokers): a recorded deviation.
 
 use super::{action, broker_error_reply, is_crypto, opt_dec, place_live, placed_event};
 use super::{route_to_pending, Route, FRACTIONAL_REFUSED};
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::events::{ClosingOrder, Event, Mode};
+use crate::quantity::{Quantity, DIGITS};
+use crate::sandbox::types::SandboxError;
 use crate::services::core::{
     analyzer_request, broker_handle, f, meta, order_failed, publish, s, safe_request, BrokerHandle,
     Reply,
@@ -40,7 +42,7 @@ pub const ALREADY_MATCHED: &str = "Positions Already Matched. No Action needed."
 
 /// The refusal of a fractional `position_size` where sizes are whole units.
 pub const FRACTIONAL_POSITION_REFUSED: &str =
-    "Fractional position sizes are accepted only for live CRYPTO orders. Use a whole-number position size.";
+    "Fractional position sizes are accepted only for CRYPTO orders. Use a whole-number position size.";
 
 /// The refusal of a `position_size` or `quantity` that is not a plain number.
 const SIZE_UNREADABLE: &str = "OpenAlgo could not read the position size or the quantity. Send each as a plain number, such as 2 or 0.5.";
@@ -119,8 +121,22 @@ fn exact_sizes(req: &Value) -> Result<(Decimal, Decimal), Reply> {
     ))
 }
 
-/// `position_size` and `quantity` in whole units, as the sandbox and every
-/// venue but CRYPTO take them: a fraction, or a size no exchange takes, is
+/// `position_size` and `quantity` as the sandbox takes them: on CRYPTO as
+/// they were given, else whole units.
+fn sandbox_sizes(req: &Value) -> Result<(Quantity, Quantity), Reply> {
+    if !is_crypto(req) {
+        return whole_sizes(req).map(|(target, quantity)| (target.into(), quantity.into()));
+    }
+    let size = |key: &str| Quantity::field(req, key);
+    size("position_size").zip(size("quantity")).ok_or_else(|| {
+        Reply::sandbox(&SandboxError::bad_request(format!(
+            "Quantity and position size are numbers of at most {DIGITS} digits"
+        )))
+    })
+}
+
+/// `position_size` and `quantity` in whole units, as every venue but CRYPTO
+/// takes them: a fraction, or a size no exchange takes, is
 /// refused before anything is read or sent.
 fn whole_sizes(req: &Value) -> Result<(i64, i64), Reply> {
     let (target, quantity) = exact_sizes(req)?;
@@ -236,7 +252,7 @@ pub(crate) fn announce_close(ctx: &AppState, mode: Mode, req: &Value, reply: &Re
 async fn smart_order_in_sandbox(
     ctx: &AppState,
     req: &Value,
-    (target, quantity): (i64, i64),
+    (target, quantity): (Quantity, Quantity),
     purpose: Purpose,
 ) -> Reply {
     let sreq = crate::sandbox::SmartOrderRequest {
@@ -340,7 +356,7 @@ async fn smart_order_decided(
         }
     }
     if analyze {
-        return match whole_sizes(req) {
+        return match sandbox_sizes(req) {
             Ok(sizes) => smart_order_in_sandbox(ctx, req, sizes, purpose).await,
             Err(refused) => refused,
         };

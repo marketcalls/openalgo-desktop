@@ -116,7 +116,7 @@ async fn an_exit_sent_by_a_fill_is_recorded_at_a_quit() {
     a.ctx.bus.publish(Event::OrderUpdate(OrderUpdate {
         orderid: entry.broker_order_id.unwrap(),
         order_status: "complete".into(),
-        filled_quantity: entry.qty,
+        filled_quantity: entry.qty.into(),
         average_price: 100.0,
         ..Default::default()
     }));

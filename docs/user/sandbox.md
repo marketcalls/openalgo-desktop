@@ -19,7 +19,11 @@ its results are a check of your order flow, not a forecast of live results.
   Resting limit orders fill at their limit price once the price trades
   through it.
 - **Stop orders** (SL and SL-M) wait until the trigger price trades, then fill
-  at the last traded price (an SL only within its limit).
+  at the last traded price (an SL only within its limit). An SL that triggers
+  outside its limit is a limit order from then on: it fills at its limit once
+  the price comes back, and its trigger can no longer be changed.
+- The order book lists today's orders and every older one that is still open.
+  **Cancel all** cancels them all.
 - Prices come from the live feed for every symbol the sandbox needs. When a
   symbol's feed has been quiet for 30 seconds, the sandbox asks your broker
   for a quote every few seconds (the **Order Check Interval** setting) and
@@ -38,6 +42,17 @@ its results are a check of your order flow, not a forecast of live results.
 - **Quantities are in contracts.** For a crypto contract the contract value
   (for example 0.001 BTC per BTCUSD contract) applies to its margin, trade
   value and P&L, so 10 BTCUSD contracts at 60,000 have a value of 600.
+- **Crypto takes fractions of a coin** where the contract trades in them: 0.01
+  is accepted for a coin with a lot of 0.01. A split order takes whole coins
+  only. Shares, futures and options at an Indian exchange are whole numbers.
+- **A crypto position keeps the size of its contract.** When the sandbox does
+  not know that size (the broker no longer lists the contract, and the position
+  is from before OpenAlgo Desktop 2.0.0), it cannot work out the profit: the position stays open
+  with its margin, and **Positions** says so. It closes once the contract is
+  listed again; a sandbox reset removes it and frees the margin.
+- **A position your current broker does not offer waits.** After a switch
+  between an Indian and a crypto broker the positions of the other market have no
+  price. They close when a broker that offers them is connected.
 - **Capital is in rupees; crypto prices are in US dollars.** The sandbox does
   not convert between them: crypto margin and P&L are counted as the same
   number of rupees.
@@ -109,6 +124,20 @@ fill.
 
 `POST /api/v1/charges` gives the charges of one order before it is placed,
 under the same plan: see [Charges](../api/account-services/charges.md).
+
+## Margin of orders and positions
+
+The used margin is what your open positions, your resting orders and your
+waiting GTTs hold, each counted once.
+
+- A resting order keeps its margin until it fills or is cancelled.
+- Changing an order's quantity or price blocks or gives back the difference. A
+  change your funds cannot carry is refused, and the order stays as it was.
+- An order that turns a position round (selling 150 while you hold 100) holds
+  the margin of the 50 it opens.
+- When the sandbox starts, it compares the used margin with that sum and puts a
+  difference right. After the update to 2.0.0 your available balance can
+  therefore be lower or higher than before.
 
 ## Closing positions
 

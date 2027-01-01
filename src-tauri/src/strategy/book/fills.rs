@@ -10,6 +10,7 @@ use super::super::dispatch::RunMode;
 use super::{BookClose, BookFill, BookOrder, StrategyBook};
 use crate::error::Result;
 use crate::events::OrderUpdate;
+use crate::quantity::Quantity;
 
 /// Statuses whose quantity and price are taken as the web takes them.
 const FILLABLE: &[&str] = &["complete", "filled", "partially filled", "partial"];
@@ -26,21 +27,22 @@ pub(super) fn reported<'a>(u: &'a OrderUpdate, mode: RunMode) -> Option<BookFill
     let status = u.order_status.trim().to_ascii_lowercase().replace('_', " ");
     let (filled, average_price) = if FILLABLE.contains(&status.as_str()) {
         // Some brokers report a completed order without restating quantity.
-        let filled = match u.filled_quantity {
-            0 => u.quantity,
-            filled => filled,
+        let filled = if u.filled_quantity == 0 {
+            u.quantity
+        } else {
+            u.filled_quantity
         };
         let average = Some(u.average_price).filter(|price| *price != 0.0);
         (filled, average.unwrap_or(u.price))
     } else if u.average_price > 0.0 {
-        (u.filled_quantity.max(0), u.average_price)
+        (u.filled_quantity.max(Quantity::ZERO), u.average_price)
     } else {
         return None;
     };
     (filled != 0).then_some(BookFill {
         orderid: &u.orderid,
         mode,
-        filled_quantity: filled as f64,
+        filled_quantity: filled.as_f64(),
         average_price,
         action: &u.action,
         completes_order: COMPLETE.contains(&status.as_str())

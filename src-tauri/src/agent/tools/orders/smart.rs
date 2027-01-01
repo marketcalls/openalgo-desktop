@@ -20,12 +20,18 @@
 //! `place_smart_order_service`; in Semi-Auto the Action Center here shows
 //! the fixed order that was approved.
 
+use crate::quantity::Quantity;
 use crate::services::order_service::{smart_decision, SmartDecision};
 use serde_json::{json, Value};
 
 /// The order a smart order sends from `held`, or why it sends none.
-pub(super) fn decide(held: i64, target: i64, quantity: i64, action: &str) -> SmartDecision {
-    smart_decision(held, target, quantity, action)
+pub(super) fn decide(
+    held: Quantity,
+    target: i64,
+    quantity: i64,
+    action: &str,
+) -> SmartDecision<Quantity> {
+    smart_decision(held, target.into(), quantity.into(), action)
 }
 
 /// What the trader is told when the position cannot be read.
@@ -63,17 +69,17 @@ pub(super) fn order_key(
 }
 
 /// What is held, in a trader's words.
-fn holding(n: i64) -> String {
-    match n {
-        n if n > 0 => format!("long {}", n),
-        n if n < 0 => format!("short {}", -n),
+fn holding(n: Quantity) -> String {
+    match n.signum() {
+        1 => format!("long {}", n),
+        -1 => format!("short {}", -n),
         _ => "flat".into(),
     }
 }
 
 /// The refusal when the position moved between what was shown or checked
 /// and what is held now.
-pub(super) fn position_changed(symbol: &str, from: i64, to: i64) -> String {
+pub(super) fn position_changed(symbol: &str, from: Quantity, to: Quantity) -> String {
     format!(
         "Your position in {} changed from {} to {} since this was checked. Nothing was sent; ask again.",
         symbol,
@@ -90,15 +96,15 @@ pub(super) enum AtDispatch {
     /// Already where the order would take it: send nothing.
     Nothing(&'static str),
     /// Send the checked order.
-    Send { action: String, quantity: i64 },
+    Send { action: String, quantity: Quantity },
 }
 
 /// The checked order holds only while the position it was sized from is
 /// still the one held.
 pub(super) fn at_dispatch(
     names: (&str, &str, &str),
-    checked: i64,
-    now: Option<i64>,
+    checked: Quantity,
+    now: Option<Quantity>,
     sizes: (i64, i64),
     action: &str,
 ) -> AtDispatch {
@@ -117,7 +123,7 @@ pub(super) fn at_dispatch(
 
 /// The decision as data for the approval card and the result: what is
 /// held, the target, and the order it takes (none when already there).
-pub fn describe(held: i64, target: i64, quantity: i64, action: &str) -> Value {
+pub fn describe(held: Quantity, target: i64, quantity: i64, action: &str) -> Value {
     match decide(held, target, quantity, action) {
         SmartDecision::Place { action, quantity } => json!({
             "held": held, "target": target, "action": action, "quantity": quantity,
@@ -133,8 +139,8 @@ mod tests {
     use super::*;
 
     fn sends(held: i64, target: i64) -> (String, i64) {
-        match decide(held, target, 0, "BUY") {
-            SmartDecision::Place { action, quantity } => (action, quantity),
+        match decide(held.into(), target, 0, "BUY") {
+            SmartDecision::Place { action, quantity } => (action, quantity.whole()),
             SmartDecision::NoAction(m) => (m.to_string(), 0),
         }
     }
@@ -152,12 +158,31 @@ mod tests {
             ("No OpenPosition Found. Not placing Exit order.", 0)
         );
         assert_eq!(
-            describe(500, -500, 0, "BUY"),
+            describe(500.into(), -500, 0, "BUY"),
             json!({"held": 500, "target": -500, "action": "SELL", "quantity": 1000})
         );
         assert_eq!(
-            describe(100, 100, 5, "BUY")["message"],
+            describe(100.into(), 100, 5, "BUY")["message"],
             "Positions Already Matched. No Action needed."
+        );
+    }
+
+    /// A sandbox position can be a fraction of a coin; cut to 0 it read as
+    /// flat, and the order went out for the whole target.
+    #[test]
+    fn a_fraction_held_is_counted() {
+        let half = Quantity::read(&json!(0.5)).unwrap();
+        assert_eq!(
+            describe(half, 1, 0, "BUY"),
+            json!({"held": 0.5, "target": 1, "action": "BUY", "quantity": 0.5})
+        );
+        assert_eq!(
+            describe(-half, 0, 0, "BUY"),
+            json!({"held": -0.5, "target": 0, "action": "BUY", "quantity": 0.5})
+        );
+        assert_eq!(
+            position_changed("BTC", half, Quantity::ZERO),
+            "Your position in BTC changed from long 0.5 to flat since this was checked. Nothing was sent; ask again."
         );
     }
 
@@ -165,30 +190,31 @@ mod tests {
     fn the_checked_order_is_sent_only_while_the_position_is_unchanged() {
         let names = ("SBIN", "NSE", "MIS");
         assert_eq!(
-            at_dispatch(names, 500, Some(500), (-500, 0), "BUY"),
+            at_dispatch(names, 500.into(), Some(500.into()), (-500, 0), "BUY"),
             AtDispatch::Send {
                 action: "SELL".into(),
-                quantity: 1000
+                quantity: 1000.into()
             }
         );
         assert_eq!(
-            at_dispatch(names, 100, Some(150), (150, 0), "BUY"),
+            at_dispatch(names, 100.into(), Some(150.into()), (150, 0), "BUY"),
             AtDispatch::Refuse(
                 "Your position in SBIN changed from long 100 to long 150 since this was checked. Nothing was sent; ask again.".into()
             )
         );
         assert_eq!(
-            at_dispatch(names, -20, Some(0), (40, 0), "BUY"),
+            at_dispatch(names, (-20).into(), Some(0.into()), (40, 0), "BUY"),
             AtDispatch::Refuse(
                 "Your position in SBIN changed from short 20 to flat since this was checked. Nothing was sent; ask again.".into()
             )
         );
-        let AtDispatch::Refuse(unread) = at_dispatch(names, 100, None, (150, 0), "BUY") else {
+        let AtDispatch::Refuse(unread) = at_dispatch(names, 100.into(), None, (150, 0), "BUY")
+        else {
             panic!()
         };
         assert!(unread.starts_with("The position held in SBIN on NSE under MIS could not be read"));
         assert_eq!(
-            at_dispatch(names, 0, Some(0), (0, 0), "BUY"),
+            at_dispatch(names, 0.into(), Some(0.into()), (0, 0), "BUY"),
             AtDispatch::Nothing("No OpenPosition Found. Not placing Exit order.")
         );
     }

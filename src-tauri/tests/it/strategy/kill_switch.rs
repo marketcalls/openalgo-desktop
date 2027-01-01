@@ -80,7 +80,7 @@ async fn broker_fills(a: &App, id: &str, qty: i64, price: f64) {
             OrderUpdate {
                 orderid: id.into(),
                 order_status: "complete".into(),
-                filled_quantity: qty,
+                filled_quantity: qty.into(),
                 average_price: price,
                 ..Default::default()
             },

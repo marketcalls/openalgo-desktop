@@ -1,25 +1,24 @@
-//! Positions: fill netting, the session-filtered position book with MTM,
-//! closing a position and the trade book (web
-//! `sandbox/position_manager.py`, `execution_engine._update_position`).
-//! Expired contracts are settled in `expiry`.
+//! Positions: fill netting, the session's positions with MTM, and closing a
+//! position (web `sandbox/position_manager.py`,
+//! `execution_engine._update_position`). The books' replies are built in
+//! `books`; expired contracts are settled in `expiry`.
 
-use super::clock::{display_seconds, parse_ts, ts};
+use super::clock::{parse_ts, ts};
 use super::config::SandboxConfig;
+use super::contract_size::{contract_size, FillSizes};
 use super::core::{blocking, Core};
-use super::db::{OrderRow, PositionRow, TradeRow};
+use super::db::{OrderRow, PositionRow};
 use super::events::SQUARE_OFF;
 use super::expiry::{is_contract_expired_now, settle_expired};
 use super::funds;
 use super::locks::PositionKey;
-use super::replies::{
-    OrderMessage, PositionbookReply, PositionbookRow, TradebookReply, TradebookRow, ANALYZE,
-    SUCCESS,
-};
+use super::replies::OrderMessage;
 use super::session;
 use super::types::{
-    dec_to_db, float, money, pct, Action, PriceType, Product, SandboxError, SbResult, SymbolKey,
-    AVG_DP, MARGIN_DP, PCT_DP,
+    dec_to_db, Action, PriceType, Product, SandboxError, SbResult, SymbolKey, AVG_DIGITS, AVG_DP,
+    CRYPTO, MARGIN_DP, PCT_DP,
 };
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::HashMap;
@@ -95,8 +94,8 @@ fn insert(conn: &Connection, p: &PositionRow) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity, average_price,
            ltp, pnl, pnl_percent, accumulated_realized_pnl, today_realized_pnl, margin_blocked,
-           created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+           contract_value, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             p.user_id,
             p.symbol,
@@ -110,6 +109,7 @@ fn insert(conn: &Connection, p: &PositionRow) -> rusqlite::Result<i64> {
             dec_to_db(p.accumulated_realized_pnl),
             dec_to_db(p.today_realized_pnl),
             dec_to_db(p.margin_blocked),
+            p.contract_value.map(dec_to_db),
             p.created_at,
             p.updated_at
         ],
@@ -122,8 +122,8 @@ pub fn save(conn: &Connection, p: &PositionRow) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE sandbox_positions SET quantity = ?1, average_price = ?2, ltp = ?3, pnl = ?4,
            pnl_percent = ?5, accumulated_realized_pnl = ?6, today_realized_pnl = ?7,
-           margin_blocked = ?8, updated_at = ?9
-         WHERE id = ?10",
+           margin_blocked = ?8, contract_value = ?9, updated_at = ?10
+         WHERE id = ?11",
         params![
             p.quantity,
             dec_to_db(p.average_price),
@@ -133,6 +133,7 @@ pub fn save(conn: &Connection, p: &PositionRow) -> rusqlite::Result<()> {
             dec_to_db(p.accumulated_realized_pnl),
             dec_to_db(p.today_realized_pnl),
             dec_to_db(p.margin_blocked),
+            p.contract_value.map(dec_to_db),
             p.updated_at,
             p.id
         ],
@@ -143,7 +144,11 @@ pub fn save(conn: &Connection, p: &PositionRow) -> rusqlite::Result<()> {
 /// Claim a position row for settlement if it still holds `quantity` (web
 /// `claim_position_for_settlement`). Inside the engine's transactions this is
 /// a re-check; it is kept so settlement never acts on a row that moved.
-pub fn claim_for_settlement(conn: &Connection, id: i64, quantity: i64) -> rusqlite::Result<bool> {
+pub fn claim_for_settlement(
+    conn: &Connection,
+    id: i64,
+    quantity: Quantity,
+) -> rusqlite::Result<bool> {
     let n = conn.execute(
         "UPDATE sandbox_positions SET quantity = quantity WHERE id = ?1 AND quantity = ?2",
         params![id, quantity],
@@ -157,9 +162,9 @@ pub fn claim_for_settlement(conn: &Connection, id: i64, quantity: i64) -> rusqli
 
 /// Realized P&L of closing `close_qty` of a position of sign `old_qty`.
 pub fn realized_pnl(
-    old_qty: i64,
+    old_qty: Quantity,
     avg: Decimal,
-    close_qty: i64,
+    close_qty: Quantity,
     price: Decimal,
     cv: Decimal,
 ) -> Decimal {
@@ -172,12 +177,12 @@ pub fn realized_pnl(
 }
 
 /// Unrealized P&L of an open position at `ltp`.
-pub fn unrealized_pnl(qty: i64, avg: Decimal, ltp: Decimal, cv: Decimal) -> Decimal {
+pub fn unrealized_pnl(qty: Quantity, avg: Decimal, ltp: Decimal, cv: Decimal) -> Decimal {
     (ltp - avg) * Decimal::from(qty) * cv
 }
 
 /// Directional P&L percentage at `ltp`.
-pub fn pnl_percent(qty: i64, avg: Decimal, ltp: Decimal) -> Decimal {
+pub fn pnl_percent(qty: Quantity, avg: Decimal, ltp: Decimal) -> Decimal {
     if avg <= Decimal::ZERO {
         return Decimal::ZERO;
     }
@@ -205,17 +210,17 @@ pub fn margin_price(order: &OrderRow) -> Decimal {
 pub fn margin_needed_at_fill(
     cfg: &SandboxConfig,
     order: &OrderRow,
-    position_qty: i64,
+    position_qty: Quantity,
     cv: Decimal,
 ) -> Decimal {
     if !funds::blocks_margin(&order.symbol, &order.exchange, order.product, order.action) {
         return Decimal::ZERO;
     }
-    let signed = order.action.sign() * order.quantity;
+    let signed = order.action.signed(order.quantity);
     let opening = if position_qty == 0 || position_qty.signum() == signed.signum() {
         signed.abs()
     } else {
-        (signed.abs() - position_qty.abs()).max(0)
+        (signed.abs() - position_qty.abs()).max(Quantity::ZERO)
     };
     if opening == 0 {
         return Decimal::ZERO;
@@ -243,13 +248,18 @@ pub struct FillEffect {
     pub released: Decimal,
 }
 
-/// A new position opened by a fill, holding the order's margin.
-fn new_position(order: &OrderRow, signed: i64, price: Decimal, now: &str) -> PositionRow {
-    let user = &order.user_id;
-    let m_order = order.margin_blocked;
+/// A new position opened by a fill, holding `margin` and keeping the
+/// contract size `size`.
+fn new_position(
+    order: &OrderRow,
+    signed: Quantity,
+    price: Decimal,
+    (margin, size): (Decimal, Option<Decimal>),
+    now: &str,
+) -> PositionRow {
     PositionRow {
         id: 0,
-        user_id: user.clone(),
+        user_id: order.user_id.clone(),
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
         product: order.product,
@@ -260,82 +270,76 @@ fn new_position(order: &OrderRow, signed: i64, price: Decimal, now: &str) -> Pos
         pnl_percent: Decimal::ZERO,
         accumulated_realized_pnl: Decimal::ZERO,
         today_realized_pnl: Decimal::ZERO,
-        margin_blocked: m_order,
+        margin_blocked: margin,
+        contract_value: size,
         created_at: now.to_string(),
         updated_at: now.to_string(),
     }
 }
 
+/// An average as a position keeps it: to eight places, and on a crypto
+/// exchange to fifteen digits, since a coin's whole price can lie behind the
+/// eighth place.
+fn average(price: Decimal, exchange: &str) -> Decimal {
+    if exchange == CRYPTO {
+        price.round_sf(AVG_DIGITS).unwrap_or(price)
+    } else {
+        price.round_dp(AVG_DP)
+    }
+}
+
 /// Nets a fill into an existing position (reopen, full close, add, reduce
 /// or reverse; see `apply_fill`). Answers the realized P&L and the margin
-/// to release.
+/// the closed part gives up; `opened` is what the rest takes.
 fn net_fill(
     p: &mut PositionRow,
-    cfg: &SandboxConfig,
     order: &OrderRow,
     price: Decimal,
-    cv: Decimal,
+    sizes: &FillSizes,
+    opened: Decimal,
 ) -> (Decimal, Decimal) {
-    let signed = order.action.sign() * order.quantity;
-    let m_order = order.margin_blocked;
+    let signed = order.action.signed(order.quantity);
     let mut realized = Decimal::ZERO;
-    let mut release_amount = Decimal::ZERO;
     let old = p.quantity;
     let fin = old + signed;
+    let reduces = old != 0 && old.signum() != signed.signum();
+    let mut closed = Decimal::ZERO;
     if old == 0 {
-        // Reopen: realized history kept, everything else restarts.
-        p.quantity = signed;
-        p.average_price = price;
-        p.pnl = Decimal::ZERO;
-        p.pnl_percent = Decimal::ZERO;
-        p.margin_blocked = m_order;
-    } else if fin == 0 {
-        realized = realized_pnl(old, p.average_price, signed.abs(), price, cv);
-        release_amount = p.margin_blocked + m_order;
+        p.margin_blocked = Decimal::ZERO;
+    }
+    if reduces {
+        let closing = old.abs().min(signed.abs());
+        realized = realized_pnl(old, p.average_price, closing, price, sizes.closed());
         p.accumulated_realized_pnl += realized;
         p.today_realized_pnl += realized;
-        p.quantity = 0;
-        p.margin_blocked = Decimal::ZERO;
-        p.pnl = p.today_realized_pnl;
-        p.pnl_percent = Decimal::ZERO;
-    } else if (old > 0 && fin > old) || (old < 0 && fin < old) {
+        closed = if closing == old.abs() {
+            p.margin_blocked
+        } else {
+            (p.margin_blocked * Decimal::from(closing) / Decimal::from(old.abs()))
+                .round_dp_with_strategy(MARGIN_DP, RoundingStrategy::MidpointAwayFromZero)
+        };
+    } else if old != 0 {
         let total_qty = Decimal::from(old.abs() + signed.abs());
         let value =
             Decimal::from(old.abs()) * p.average_price + Decimal::from(signed.abs()) * price;
-        p.average_price = (value / total_qty).round_dp(AVG_DP);
-        p.quantity = fin;
-        p.margin_blocked += m_order;
-    } else {
-        let reduced = old.abs().min(signed.abs());
-        realized = realized_pnl(old, p.average_price, reduced, price, cv);
-        p.accumulated_realized_pnl += realized;
-        p.today_realized_pnl += realized;
-        if signed.abs() > old.abs() {
-            // Reversal.
-            let excess = signed.abs() - old.abs();
-            let needed = funds::margin_required(
-                cfg,
-                &order.symbol,
-                &order.exchange,
-                order.product,
-                order.action,
-                funds::notional(excess, margin_price(order), cv),
-            );
-            let new_margin = m_order.min(needed).max(Decimal::ZERO);
-            release_amount = p.margin_blocked + (m_order - new_margin);
-            p.quantity = signed.signum() * excess;
-            p.average_price = price;
-            p.margin_blocked = new_margin;
-        } else {
-            let release_pos = (p.margin_blocked * Decimal::from(reduced)
-                / Decimal::from(old.abs()))
-            .round_dp_with_strategy(MARGIN_DP, RoundingStrategy::MidpointAwayFromZero);
-            release_amount = release_pos + m_order;
-            p.quantity = fin;
-            p.margin_blocked -= release_pos;
-        }
+        p.average_price = average(value / total_qty, &p.exchange);
     }
-    (realized, release_amount)
+    // Reopened or reversed: the average and the size start again with this
+    // fill.
+    let starts_anew = old == 0 || (reduces && signed.abs() > old.abs());
+    if starts_anew {
+        p.average_price = price;
+    }
+    if starts_anew || p.contract_value.is_none() {
+        p.contract_value = sizes.kept();
+    }
+    p.quantity = fin;
+    p.margin_blocked += opened - closed;
+    if fin == 0 {
+        p.pnl = p.today_realized_pnl;
+        p.pnl_percent = Decimal::ZERO;
+    }
+    (realized, closed)
 }
 
 /// Releases a fill's margin and books its realized P&L (never releasing
@@ -373,30 +377,25 @@ fn settle_fill_funds(
 }
 
 /// Apply a filled order to its position and to the funds, in the caller's
-/// transaction (web `_update_position`). `order.margin_blocked` already
-/// includes anything the fill itself had to block
-/// ([`margin_needed_at_fill`]).
+/// transaction (web `_stage_position`). `opened` is what the part of the
+/// order that opens exposure needs ([`margin_needed_at_fill`]), and
+/// `order.margin_blocked` already includes anything the fill itself had to
+/// block for it.
 ///
-/// Margin follows the order into the position, so after every fill
-/// `used_margin` equals the margin the books hold:
-/// * open / reopen / add: the position takes the order's margin;
-/// * reduce: a proportional share of the position margin and all of the
-///   order's margin (if any) are released with the realized P&L;
-/// * full close: the position margin and the order margin are released;
-/// * reversal: the old margin is released; the new position keeps the
-///   order margin that covers the excess quantity (at the order's margin
-///   price) and the rest is released. The web scales that excess-only margin
-///   by the excess share again, so its reversed position holds too little.
-pub fn apply_fill(
+/// The closed part gives up its share of the position's margin, the opened
+/// part takes `opened`, and what the order reserved beyond that goes back to
+/// the available balance. So after every fill `used_margin` equals the margin
+/// the books hold, and a position holds what its own quantity needs.
+pub(crate) fn apply_fill(
     conn: &Connection,
     cfg: &SandboxConfig,
     order: &OrderRow,
     price: Decimal,
-    cv: Decimal,
+    (sizes, opened): (&FillSizes, Decimal),
     now: &str,
 ) -> rusqlite::Result<FillEffect> {
     let user = &order.user_id;
-    let signed = order.action.sign() * order.quantity;
+    let signed = order.action.signed(order.quantity);
     let existing = get(
         conn,
         user,
@@ -406,19 +405,21 @@ pub fn apply_fill(
     )?;
 
     let mut realized = Decimal::ZERO;
-    let mut release_amount = Decimal::ZERO;
+    let mut closed = Decimal::ZERO;
 
     let position = match existing {
         None => {
-            let mut p = new_position(order, signed, price, now);
+            let mut p = new_position(order, signed, price, (opened, sizes.kept()), now);
             p.id = insert(conn, &p)?;
             p
         }
         Some(mut p) => {
-            (realized, release_amount) = net_fill(&mut p, cfg, order, price, cv);
+            (realized, closed) = net_fill(&mut p, order, price, sizes, opened);
             p.ltp = Some(price);
             if p.quantity != 0 {
-                p.pnl = unrealized_pnl(p.quantity, p.average_price, price, cv);
+                p.pnl = sizes.mark(&p).map_or(Decimal::ZERO, |size| {
+                    unrealized_pnl(p.quantity, p.average_price, price, size)
+                });
                 p.pnl_percent = pnl_percent(p.quantity, p.average_price, price);
             }
             p.updated_at = now.to_string();
@@ -427,7 +428,8 @@ pub fn apply_fill(
         }
     };
 
-    let released = settle_fill_funds(conn, cfg, user, now, (release_amount, realized))?;
+    let unused = order.margin_blocked - opened;
+    let released = settle_fill_funds(conn, cfg, user, now, (closed + unused, realized))?;
 
     Ok(FillEffect {
         position,
@@ -503,10 +505,11 @@ fn write_mtm(
             continue;
         }
         if let Some(ltp) = quotes.get(&SymbolKey::new(p.symbol.clone(), p.exchange.clone())) {
-            if *ltp > Decimal::ZERO {
-                let cv = core.contract_value(&p.symbol, &p.exchange);
+            // A position whose contract size is not known keeps its last mark.
+            let size = contract_size(core, p).filter(|_| *ltp > Decimal::ZERO);
+            if let Some(size) = size {
                 p.ltp = Some(*ltp);
-                p.pnl = unrealized_pnl(p.quantity, p.average_price, *ltp, cv);
+                p.pnl = unrealized_pnl(p.quantity, p.average_price, *ltp, size);
                 p.pnl_percent = pnl_percent(p.quantity, p.average_price, *ltp);
                 conn.execute(
                     "UPDATE sandbox_positions SET ltp = ?1, pnl = ?2, pnl_percent = ?3 WHERE id = ?4",
@@ -614,61 +617,6 @@ pub(crate) async fn open_positions(
     Ok((rows, cfg))
 }
 
-/// Build the web position book from session rows.
-pub(crate) fn positionbook_reply(core: &Core, rows: &[PositionRow]) -> PositionbookReply {
-    let mut data = Vec::with_capacity(rows.len());
-    let mut total_unrealized = Decimal::ZERO;
-    let mut total_today_realized = Decimal::ZERO;
-    let mut total_pnl_today = Decimal::ZERO;
-    for p in rows {
-        let unrealized = p.pnl;
-        let today = p.today_realized_pnl;
-        let pos_total = if p.quantity != 0 {
-            total_unrealized += unrealized;
-            today + unrealized
-        } else {
-            today
-        };
-        total_today_realized += today;
-        total_pnl_today += pos_total;
-        let cv = core.contract_value(&p.symbol, &p.exchange);
-        let (pct_v, avg) = if p.quantity != 0 {
-            let investment = funds::notional(p.quantity, p.average_price, cv).abs();
-            let pc = if investment > Decimal::ZERO {
-                pos_total / investment * Decimal::ONE_HUNDRED
-            } else {
-                Decimal::ZERO
-            };
-            (pc, money(p.average_price))
-        } else {
-            (Decimal::ZERO, 0.0)
-        };
-        data.push(PositionbookRow {
-            symbol: p.symbol.clone(),
-            exchange: p.exchange.clone(),
-            product: p.product.as_str().to_string(),
-            quantity: p.quantity,
-            average_price: avg,
-            ltp: money(p.ltp.unwrap_or(Decimal::ZERO)),
-            pnl: money(pos_total),
-            pnlpercent: pct(pct_v),
-            unrealized_pnl: money(unrealized),
-            today_realized_pnl: money(today),
-            total_pnl_today: money(pos_total),
-            lot_size: float(cv),
-        });
-    }
-    PositionbookReply {
-        status: SUCCESS,
-        data,
-        total_pnl: money(total_pnl_today),
-        total_unrealized_pnl: money(total_unrealized),
-        total_today_realized_pnl: money(total_today_realized),
-        total_pnl_today: money(total_pnl_today),
-        mode: ANALYZE,
-    }
-}
-
 /// How a request to close a position ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseOutcome {
@@ -768,7 +716,7 @@ pub(super) async fn close_is_pending(
     Ok(read.is_some_and(|(pos, _, exits)| in_orders(&exits) >= pos.quantity.abs()))
 }
 
-fn in_orders(exits: &[OrderRow]) -> i64 {
+fn in_orders(exits: &[OrderRow]) -> Quantity {
     exits.iter().map(|o| o.quantity).sum()
 }
 
@@ -806,7 +754,7 @@ async fn close_outcome(
     core: &Arc<Core>,
     (symbol, exchange, product): (&str, &str, &str),
     id: String,
-    covered: i64,
+    covered: Quantity,
 ) -> SbResult<CloseOutcome> {
     let (s, e, p) = (
         symbol.to_string(),
@@ -891,51 +839,6 @@ pub(crate) async fn close_position_outcome(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Trade book
-// ---------------------------------------------------------------------------
-
-pub fn trades_since(conn: &Connection, user: &str, since: &str) -> rusqlite::Result<Vec<TradeRow>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM sandbox_trades WHERE user_id = ?1 AND trade_timestamp >= ?2
-         ORDER BY trade_timestamp DESC, id DESC",
-        TradeRow::COLUMNS
-    ))?;
-    let rows = stmt.query_map(params![user, since], TradeRow::from_row)?;
-    rows.collect()
-}
-
-/// The trade book. Trade value is the trade's notional, contract value
-/// included.
-pub(crate) fn tradebook_reply(core: &Core, trades: &[TradeRow]) -> TradebookReply {
-    let data = trades
-        .iter()
-        .map(|t| {
-            let price = money(t.price);
-            let cv = core.contract_value(&t.symbol, &t.exchange);
-            TradebookRow {
-                tradeid: t.tradeid.clone(),
-                orderid: t.orderid.clone(),
-                symbol: t.symbol.clone(),
-                exchange: t.exchange.clone(),
-                action: t.action.clone(),
-                quantity: t.quantity,
-                average_price: price,
-                price,
-                trade_value: money(funds::notional(t.quantity, t.price, cv)),
-                product: t.product.clone(),
-                strategy: t.strategy.clone().unwrap_or_default(),
-                timestamp: display_seconds(&t.trade_timestamp),
-            }
-        })
-        .collect();
-    TradebookReply {
-        status: SUCCESS,
-        data,
-        mode: ANALYZE,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,13 +846,19 @@ mod tests {
 
     #[test]
     fn pnl_formulas() {
-        assert_eq!(realized_pnl(10, dec!(100), 4, dec!(110), dec!(1)), dec!(40));
         assert_eq!(
-            realized_pnl(-10, dec!(100), 4, dec!(110), dec!(1)),
+            realized_pnl(10.into(), dec!(100), 4.into(), dec!(110), dec!(1)),
+            dec!(40)
+        );
+        assert_eq!(
+            realized_pnl((-10).into(), dec!(100), 4.into(), dec!(110), dec!(1)),
             dec!(-40)
         );
-        assert_eq!(unrealized_pnl(-10, dec!(100), dec!(90), dec!(1)), dec!(100));
-        assert_eq!(pnl_percent(-10, dec!(100), dec!(90)), dec!(10));
-        assert_eq!(pnl_percent(10, dec!(0), dec!(90)), dec!(0));
+        assert_eq!(
+            unrealized_pnl((-10).into(), dec!(100), dec!(90), dec!(1)),
+            dec!(100)
+        );
+        assert_eq!(pnl_percent((-10).into(), dec!(100), dec!(90)), dec!(10));
+        assert_eq!(pnl_percent(10.into(), dec!(0), dec!(90)), dec!(0));
     }
 }

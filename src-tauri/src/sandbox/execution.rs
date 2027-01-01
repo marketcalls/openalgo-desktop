@@ -10,6 +10,7 @@
 use super::charge_manager;
 use super::charges::Charges;
 use super::config::SandboxConfig;
+use super::contract_size::FillSizes;
 use super::core::{blocking, Core};
 use super::db::{OrderRow, OrderTerms};
 use super::events::{fill_events, order_update, squared_off, Outbox, SQUARE_OFF};
@@ -18,7 +19,9 @@ use super::locks::PositionKey;
 use super::orders;
 use super::positions;
 use super::quotes::{quote_is_old, quote_looks_stale, Quote};
+use super::stop_triggers;
 use super::types::{dec_to_db, Action, OrderStatus, PriceType, SbResult, SymbolKey};
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,8 +35,8 @@ pub enum Decision {
     Wait,
     /// Fill at this price.
     Fill(Decimal),
-    /// An SL whose trigger fired but whose limit is not reachable yet:
-    /// `trigger pending` becomes `open`.
+    /// An SL whose trigger fired but whose limit is not reachable yet: it
+    /// becomes `open`, a limit order from now on ([`stop_triggers`]).
     ReleaseToOpen,
 }
 
@@ -49,22 +52,30 @@ pub fn decide(order: &OrderRow, q: &Quote) -> Decision {
     let triggered = if buy { ltp >= trigger } else { ltp <= trigger };
     let limit_ok = if buy { ltp <= price } else { ltp >= price };
 
-    match order.order_status {
-        OrderStatus::TriggerPending => {
-            if !triggered {
-                return Decision::Wait;
-            }
-            match order.price_type {
-                PriceType::SlM => Decision::Fill(ltp),
-                PriceType::Sl if limit_ok => Decision::Fill(ltp),
-                PriceType::Sl => Decision::ReleaseToOpen,
-                // A MARKET/LIMIT order never rests in trigger pending; treat
-                // it like an open one.
-                _ => decide_open(order, q, buy, price, trigger),
+    if !order.order_status.is_pending() {
+        return Decision::Wait;
+    }
+    match order.price_type {
+        PriceType::Market => {
+            let side = if buy { q.ask } else { q.bid };
+            Decision::Fill(if side > Decimal::ZERO { side } else { ltp })
+        }
+        // A resting limit fills at its limit price. An SL whose trigger was
+        // touched is one of these: what the price does to the trigger after
+        // that no longer matters.
+        PriceType::Limit if limit_ok => Decision::Fill(price),
+        PriceType::Limit => Decision::Wait,
+        PriceType::Sl if !order.awaits_trigger() => {
+            if limit_ok {
+                Decision::Fill(price)
+            } else {
+                Decision::Wait
             }
         }
-        OrderStatus::Open => decide_open(order, q, buy, price, trigger),
-        _ => Decision::Wait,
+        _ if !triggered => Decision::Wait,
+        PriceType::SlM => Decision::Fill(ltp),
+        PriceType::Sl if limit_ok => Decision::Fill(ltp),
+        PriceType::Sl => Decision::ReleaseToOpen,
     }
 }
 
@@ -76,50 +87,6 @@ pub fn decide_at(order: &OrderRow, q: &Quote, now: Instant, max_age: Duration) -
         return Decision::Wait;
     }
     decide(order, q)
-}
-
-fn decide_open(
-    order: &OrderRow,
-    q: &Quote,
-    buy: bool,
-    price: Decimal,
-    trigger: Decimal,
-) -> Decision {
-    let ltp = q.ltp;
-    match order.price_type {
-        PriceType::Market => {
-            let side = if buy { q.ask } else { q.bid };
-            Decision::Fill(if side > Decimal::ZERO { side } else { ltp })
-        }
-        PriceType::Limit => {
-            if (buy && ltp <= price) || (!buy && ltp >= price) {
-                // A resting limit fills at its limit price.
-                Decision::Fill(price)
-            } else {
-                Decision::Wait
-            }
-        }
-        PriceType::Sl => {
-            let fire = if buy {
-                ltp >= trigger && ltp <= price
-            } else {
-                ltp <= trigger && ltp >= price
-            };
-            if fire {
-                Decision::Fill(ltp)
-            } else {
-                Decision::Wait
-            }
-        }
-        PriceType::SlM => {
-            let fire = if buy { ltp >= trigger } else { ltp <= trigger };
-            if fire {
-                Decision::Fill(ltp)
-            } else {
-                Decision::Wait
-            }
-        }
-    }
 }
 
 /// `TRADE-YYYYMMDD-HHMMSS-<8 hex>`.
@@ -142,8 +109,8 @@ fn insert_trade(
     order: &OrderRow,
     price: Decimal,
     charges: &Charges,
+    contract_value: Option<Decimal>,
     now: chrono::NaiveDateTime,
-    now_s: &str,
 ) -> rusqlite::Result<String> {
     let mut last = None;
     let c = charges.columns().map(dec_to_db);
@@ -152,9 +119,9 @@ fn insert_trade(
         let r = tx.execute(
             "INSERT INTO sandbox_trades (tradeid, orderid, user_id, symbol, exchange, action,
                quantity, price, product, strategy, trade_timestamp, brokerage, stt,
-               exchange_charges, sebi_charges, stamp_duty, gst, total_charges)
+               exchange_charges, sebi_charges, stamp_duty, gst, total_charges, contract_value)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-               ?17, ?18)",
+               ?17, ?18, ?19)",
             params![
                 tradeid,
                 order.orderid,
@@ -166,14 +133,15 @@ fn insert_trade(
                 dec_to_db(price),
                 order.product.as_str(),
                 order.strategy,
-                now_s,
+                super::clock::ts(now),
                 c[0],
                 c[1],
                 c[2],
                 c[3],
                 c[4],
                 c[5],
-                c[6]
+                c[6],
+                contract_value.map(dec_to_db)
             ],
         );
         match r {
@@ -196,7 +164,8 @@ fn insert_trade(
 
 /// Fill inside the caller's transaction. Returns `false` when the order is
 /// no longer pending or its terms changed (nothing written), or when the
-/// position the fill would open needs margin the account does not have (the
+/// fill cannot be booked: the position it would open needs margin the account
+/// does not have, or the size of the contract it closes is not known (the
 /// order is rejected).
 pub(crate) fn execute_in_tx(
     tx: &Connection,
@@ -232,42 +201,19 @@ pub(crate) fn execute_in_tx(
     if claimed != 1 {
         return Ok(false);
     }
+    stop_triggers::forget(tx, &order)?;
     let cfg = SandboxConfig::load(tx)?;
-    // Margin follows the position. An exit placed against a position blocks
-    // nothing; if the position has been closed or reduced by the time it
-    // fills, the fill opens or extends one, which must hold its margin. The
-    // web leaves that position at zero margin.
-    let position_qty = positions::get(
-        tx,
-        &order.user_id,
-        &order.symbol,
-        &order.exchange,
-        order.product.as_str(),
-    )?
-    .map(|p| p.quantity)
-    .unwrap_or(0);
-    let cv = core.contract_value(&order.symbol, &order.exchange);
-    let shortfall =
-        positions::margin_needed_at_fill(&cfg, &order, position_qty, cv) - order.margin_blocked;
     let mut order = order;
-    if shortfall > Decimal::ZERO {
-        let blocked = funds::apply(tx, &order.user_id, cfg.starting_capital, &now_s, |f| {
-            funds::check_available(f, shortfall)?;
-            funds::block(f, shortfall)
-        })?;
-        if let Err(refusal) = blocked {
-            reject_claimed(tx, &cfg, &order, &refusal.0, &now_s, outbox)?;
+    let (sizes, needed) = match size_and_margin(tx, core, &cfg, &mut order, &now_s)? {
+        Ok(terms) => terms,
+        Err(reason) => {
+            reject_claimed(tx, &cfg, &order, &reason, &now_s, outbox)?;
             return Ok(false);
         }
-        order.margin_blocked += shortfall;
-        tx.execute(
-            "UPDATE sandbox_orders SET margin_blocked = ?1 WHERE id = ?2",
-            params![dec_to_db(order.margin_blocked), order.id],
-        )?;
-    }
-    let charges = charge_manager::charge_fill(tx, &cfg, &order, price, cv, now)?;
-    let tradeid = insert_trade(tx, &order, price, &charges, now, &now_s)?;
-    positions::apply_fill(tx, &cfg, &order, price, cv, &now_s)?;
+    };
+    let charges = charge_manager::charge_fill(tx, &cfg, &order, price, sizes.traded(), now)?;
+    let tradeid = insert_trade(tx, &order, price, &charges, sizes.kept(), now)?;
+    positions::apply_fill(tx, &cfg, &order, price, (&sizes, needed), &now_s)?;
     let discrepancy = funds::reconcile(tx, &order.user_id, true, &now_s)?;
     if discrepancy != Decimal::ZERO {
         tracing::warn!(
@@ -298,6 +244,50 @@ pub(crate) fn execute_in_tx(
     Ok(true)
 }
 
+/// The contract sizes a claimed fill is booked at and the margin its opened
+/// part needs, blocking what the order did not reserve of it. The inner
+/// error is why the fill cannot be booked.
+///
+/// Margin follows the position. An exit placed against a position blocks
+/// nothing; if the position has been closed or reduced by the time it fills,
+/// the fill opens or extends one, which must hold its margin.
+fn size_and_margin(
+    tx: &Connection,
+    core: &Core,
+    cfg: &SandboxConfig,
+    order: &mut OrderRow,
+    now_s: &str,
+) -> rusqlite::Result<Result<(FillSizes, Decimal), String>> {
+    let position = positions::get(
+        tx,
+        &order.user_id,
+        &order.symbol,
+        &order.exchange,
+        order.product.as_str(),
+    )?;
+    let sizes = match FillSizes::of(core, order, position.as_ref()) {
+        Ok(sizes) => sizes,
+        Err(reason) => return Ok(Err(reason.to_string())),
+    };
+    let needed = sizes.margin_needed(cfg, order, position.map_or(Quantity::ZERO, |p| p.quantity));
+    let shortfall = needed - order.margin_blocked;
+    if shortfall > Decimal::ZERO {
+        let blocked = funds::apply(tx, &order.user_id, cfg.starting_capital, now_s, |f| {
+            funds::check_available(f, shortfall)?;
+            funds::block(f, shortfall)
+        })?;
+        if let Err(refusal) = blocked {
+            return Ok(Err(refusal.0));
+        }
+        order.margin_blocked += shortfall;
+        tx.execute(
+            "UPDATE sandbox_orders SET margin_blocked = ?1 WHERE id = ?2",
+            params![dec_to_db(order.margin_blocked), order.id],
+        )?;
+    }
+    Ok(Ok((sizes, needed)))
+}
+
 /// Whether the position an order was in holds nothing any more.
 fn is_flat(tx: &Connection, order: &OrderRow) -> rusqlite::Result<bool> {
     let left = positions::get(
@@ -310,9 +300,8 @@ fn is_flat(tx: &Connection, order: &OrderRow) -> rusqlite::Result<bool> {
     Ok(left.is_some_and(|position| position.quantity == 0))
 }
 
-/// Turn an order this transaction just claimed for a fill into a rejection
-/// (the account cannot carry the position the fill would open), returning
-/// the margin the order held.
+/// Turn an order this transaction just claimed for a fill into a rejection,
+/// returning the margin the order held.
 fn reject_claimed(
     tx: &Connection,
     cfg: &SandboxConfig,
@@ -366,6 +355,7 @@ fn reject_after_error(core: &Core, order_id: i64) {
             params![reason, core.now_ts(), order.id],
         )?;
         if n == 1 {
+            stop_triggers::forget(tx, &order)?;
             if order.margin_blocked > Decimal::ZERO {
                 let cfg = SandboxConfig::load(tx)?;
                 let amount = order.margin_blocked;
@@ -428,29 +418,41 @@ pub(crate) async fn process(core: &Arc<Core>, order: &OrderRow, q: &Quote) -> Sb
         Decision::Wait => Ok(false),
         Decision::Fill(price) => execute(core, order.id, price, Some(order.terms())).await,
         Decision::ReleaseToOpen => {
-            let id = order.id;
-            blocking(core, move |c| {
-                let mut outbox = Outbox::new();
-                let r: SbResult<()> = c.db.with_tx(|tx| {
-                    let n = tx.execute(
-                        "UPDATE sandbox_orders SET order_status = 'open', update_timestamp = ?1
-                         WHERE id = ?2 AND order_status = 'trigger pending'",
-                        params![c.now_ts(), id],
-                    )?;
-                    if n == 1 {
-                        if let Some(o) = orders::get_by_id(tx, id)? {
-                            outbox.push(order_update(&o, OrderStatus::Open, ""));
-                        }
-                    }
-                    Ok(())
-                });
-                r?;
-                c.publish(outbox);
-                Ok(false)
-            })
-            .await
+            release_to_open(core, order).await?;
+            Ok(false)
         }
     }
+}
+
+/// Open an SL order whose trigger was touched, and record the touch with it.
+/// Nothing looks at the trigger again after that, so an order modified,
+/// filled or cancelled since it was read is left for the next price.
+async fn release_to_open(core: &Arc<Core>, evaluated: &OrderRow) -> SbResult<()> {
+    let (id, terms) = (evaluated.id, evaluated.terms());
+    blocking(core, move |c| {
+        let mut outbox = Outbox::new();
+        let r: SbResult<()> = c.db.with_tx(|tx| {
+            let Some(order) = orders::get_by_id(tx, id)? else {
+                return Ok(());
+            };
+            if !order.awaits_trigger() || order.terms() != terms {
+                return Ok(());
+            }
+            let now = c.now_ts();
+            tx.execute(
+                "UPDATE sandbox_orders SET order_status = 'open', update_timestamp = ?1
+                 WHERE id = ?2",
+                params![now, id],
+            )?;
+            stop_triggers::record(tx, &order, &now)?;
+            outbox.push(order_update(&order, OrderStatus::Open, ""));
+            Ok(())
+        });
+        r?;
+        c.publish(outbox);
+        Ok(())
+    })
+    .await
 }
 
 /// Process one order under a *tried* position lock: when another order on
@@ -571,20 +573,21 @@ mod tests {
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
             action,
-            quantity: 1,
+            quantity: 1.into(),
             price,
             trigger_price: trig,
             price_type: pt,
             product: super::super::types::Product::Mis,
             order_status: status,
             average_price: None,
-            filled_quantity: 0,
-            pending_quantity: 1,
+            filled_quantity: 0.into(),
+            pending_quantity: 1.into(),
             rejection_reason: None,
             margin_blocked: Decimal::ZERO,
             gtt_leg_id: None,
             order_timestamp: String::new(),
             update_timestamp: String::new(),
+            trigger_touched: false,
         }
     }
 

@@ -27,6 +27,7 @@
 use super::config::SandboxConfig;
 use super::db::dec_col;
 use super::types::{dec_to_db, is_future, is_option, rupees, Action, Product, MARGIN_DP};
+use crate::quantity::Quantity;
 use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -455,7 +456,7 @@ pub fn blocks_margin(symbol: &str, exchange: &str, product: Product, action: Act
 /// Notional value of `quantity` contracts at `price`: `|qty| x price x
 /// contract value`. The contract value is 1 except for crypto contracts.
 /// Used for every margin and for the trade book's trade value.
-pub fn notional(quantity: i64, price: Decimal, contract_value: Decimal) -> Decimal {
+pub fn notional(quantity: Quantity, price: Decimal, contract_value: Decimal) -> Decimal {
     Decimal::from(quantity.abs()) * price * contract_value
 }
 
@@ -523,6 +524,11 @@ pub fn reconcile(
         expected,
         discrepancy
     );
+    if discrepancy < Decimal::ZERO {
+        // Margin released while an order still held it: name the orders, as
+        // the available balance falls by it.
+        log_resting_reservations(conn, user_id)?;
+    }
     if auto_fix {
         let mut n = funds.clone();
         n.used_margin = expected;
@@ -532,6 +538,45 @@ pub fn reconcile(
         }
     }
     Ok(discrepancy)
+}
+
+/// Put every account's used margin right before anything settles: a
+/// settlement releases what its position holds, and must not do it from a
+/// used margin that is already short (web `reconcile_all_users_margin`). The
+/// row keeps its time, since a repair is not a trade. Returns how many
+/// accounts were corrected.
+pub fn reconcile_all(conn: &Connection) -> rusqlite::Result<usize> {
+    let users: Vec<(String, String)> = conn
+        .prepare_cached("SELECT user_id, updated_at FROM sandbox_funds ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut corrected = 0;
+    for (user, updated_at) in users {
+        if reconcile(conn, &user, true, &updated_at)? != Decimal::ZERO {
+            corrected += 1;
+        }
+    }
+    Ok(corrected)
+}
+
+/// Each resting order that holds margin, with its id and amount.
+fn log_resting_reservations(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT orderid, symbol, margin_blocked FROM sandbox_orders WHERE user_id = ?1
+           AND order_status IN ('open','trigger pending') AND margin_blocked != '0' ORDER BY id",
+    )?;
+    let rows = stmt.query_map(params![user_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (orderid, symbol, margin) = row?;
+        tracing::warn!("Resting sandbox order {orderid} {symbol} holds {margin} of margin");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -592,7 +637,7 @@ mod tests {
             "NSE",
             Product::Mis,
             Action::Buy,
-            notional(100, dec!(1200), one),
+            notional(100.into(), dec!(1200), one),
         );
         assert_eq!(mis, dec!(24000));
         let cnc = margin_required(
@@ -601,7 +646,7 @@ mod tests {
             "NSE",
             Product::Cnc,
             Action::Buy,
-            notional(100, dec!(1200), one),
+            notional(100.into(), dec!(1200), one),
         );
         assert_eq!(cnc, dec!(120000));
         let fut = margin_required(
@@ -610,7 +655,7 @@ mod tests {
             "NFO",
             Product::Nrml,
             Action::Buy,
-            notional(65, dec!(22500), one),
+            notional(65.into(), dec!(22500), one),
         );
         assert_eq!(fut, dec!(146250));
         let opt = margin_required(
@@ -619,7 +664,7 @@ mod tests {
             "NFO",
             Product::Nrml,
             Action::Sell,
-            notional(65, dec!(156.95), one),
+            notional(65.into(), dec!(156.95), one),
         );
         assert_eq!(opt, dec!(10201.75));
     }
@@ -629,16 +674,32 @@ mod tests {
     #[test]
     fn crypto_margin_uses_the_contract_value() {
         let cfg = SandboxConfig::default();
-        assert_eq!(notional(10, dec!(60000), dec!(0.001)), dec!(600));
+        assert_eq!(notional(10.into(), dec!(60000), dec!(0.001)), dec!(600));
         let m = margin_required(
             &cfg,
             "BTCUSD.P",
             "CRYPTO",
             Product::Nrml,
             Action::Buy,
-            notional(10, dec!(60000), dec!(0.001)),
+            notional(10.into(), dec!(60000), dec!(0.001)),
         );
         assert_eq!(m, dec!(60));
+    }
+
+    /// The figures of the web's test/sandbox/test_margin_contract_value.py:
+    /// the size of the contract, then the leverage, then whole paisa.
+    #[test]
+    fn a_crypto_margin_is_scaled_by_the_contract_and_kept_to_the_paisa() {
+        let cfg = SandboxConfig::default();
+        for (symbol, contracts, price, size, margin) in [
+            ("BTC12JUL2663800PE", 4, dec!(123.4), dec!(0.001), dec!(0.49)),
+            ("ETH12JUL261810PE", 2, dec!(7.7), dec!(0.01), dec!(0.15)),
+            ("BTCUSDFUT", 4, dec!(78000), dec!(0.001), dec!(31.2)),
+        ] {
+            let value = notional(contracts.into(), price, size);
+            let m = margin_required(&cfg, symbol, "CRYPTO", Product::Nrml, Action::Buy, value);
+            assert_eq!(m, margin, "{symbol}");
+        }
     }
 
     // Port of test_fund_manager.py::test_unrealized_pnl

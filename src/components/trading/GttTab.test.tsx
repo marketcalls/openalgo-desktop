@@ -131,6 +131,44 @@ describe('GttTab across a switch between Live and Analyzer', () => {
   })
 })
 
+describe('GttTab quantity of a coin', () => {
+  beforeEach(() => {
+    const coin = {
+      ...gtt,
+      symbol: 'CLUSDFUT',
+      exchange: 'CRYPTO',
+      legs: [{ ...gtt.legs[0], quantity: 0.5, product: 'NRML' }],
+    }
+    getGttOrderbook.mockReset()
+    modifyGttOrder.mockReset()
+    getGttOrderbook.mockResolvedValue({ status: 'success', data: [coin] } as never)
+    modifyGttOrder.mockResolvedValue({ status: 'success', data: { trigger_id: 'T1' } } as never)
+  })
+
+  // The cleared field shows a 0, which stays in front of what is typed.
+  async function changeTo(text: string) {
+    render(<GttTab />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Modify GTT T1' }))
+    const quantity = await screen.findByLabelText<HTMLInputElement>('Quantity')
+    await userEvent.clear(quantity)
+    await userEvent.type(quantity, text)
+    return quantity
+  }
+
+  it('is kept as typed in analyzer mode', async () => {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    const quantity = await changeTo('0.25')
+    expect(Number(quantity.value)).toBe(0.25)
+    expect(quantity.validity.valid).toBe(true)
+  })
+
+  it('is read as a whole number in live mode, as before', async () => {
+    useThemeStore.setState({ appMode: 'live' })
+    const quantity = await changeTo('3')
+    expect([Number(quantity.value), quantity.step]).toEqual([3, '1'])
+  })
+})
+
 describe('GttTab with an empty book', () => {
   beforeEach(() => {
     getGttOrderbook.mockReset()

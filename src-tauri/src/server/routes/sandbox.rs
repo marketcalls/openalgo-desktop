@@ -4,6 +4,7 @@
 use crate::sandbox::SandboxError;
 use crate::server::envelope::{error, json_response};
 use crate::server::routes::webui::{download, ok, JsonBody};
+use crate::services::charges_service::market;
 use crate::services::sandbox_export_service::{self as export, Export};
 use crate::state::AppState;
 use axum::{
@@ -46,7 +47,7 @@ fn ser<T: serde::Serialize>(v: &T) -> Response {
 
 /// GET /sandbox/api/configs
 pub async fn configs(State(ctx): Ctx) -> Response {
-    match ctx.sandbox.configs().await {
+    match ctx.sandbox.configs(market(&ctx)).await {
         Ok(c) => ok(c),
         Err(e) => sandbox_error("load the sandbox settings", e),
     }

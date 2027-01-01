@@ -11,10 +11,12 @@ use super::replies::{
     CancelAllReply, FailedCancellation, OrderMessage, OrderStatistics, OrderStatusData,
     OrderStatusReply, OrderbookData, OrderbookReply, OrderbookRow, ANALYZE, SUCCESS,
 };
+use super::stop_triggers;
 use super::types::{
-    dec_to_db, money, Action, OrderStatus, PriceType, Product, SandboxError, SbResult, SymbolKey,
-    LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
+    dec_to_db, shown_price, Action, OrderStatus, PriceType, Product, SandboxError, SbResult,
+    SymbolKey, SymbolMeta, LOT_SIZE_EXCHANGES, VALID_EXCHANGES,
 };
+use crate::quantity::Quantity;
 use crate::strategy::book::{TaggedOrder, NO_STRATEGY};
 use chrono::{NaiveDateTime, Timelike};
 use rand::Rng;
@@ -22,6 +24,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+pub(crate) mod modify;
 
 /// A new order, as the API layer hands it over (web `sandbox_order_data`).
 /// Strings are taken as sent; validation and upper-casing happen here so the
@@ -31,7 +35,7 @@ pub struct OrderRequest {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     /// `None` or zero means "not given".
     pub price: Option<Decimal>,
     /// `None` or zero means "not given".
@@ -44,7 +48,7 @@ pub struct OrderRequest {
 /// Fields a modify may change (web `sandbox_modify_order`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModifyRequest {
-    pub quantity: Option<i64>,
+    pub quantity: Option<Quantity>,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
 }
@@ -56,8 +60,8 @@ pub struct SmartOrderRequest {
     pub exchange: String,
     pub product: String,
     pub action: String,
-    pub quantity: i64,
-    pub position_size: i64,
+    pub quantity: Quantity,
+    pub position_size: Quantity,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
     /// Defaults to MARKET when empty.
@@ -146,12 +150,33 @@ pub(crate) struct Normalized {
     pub symbol: String,
     pub exchange: String,
     pub action: Action,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: Option<Decimal>,
     pub trigger_price: Option<Decimal>,
     pub price_type: PriceType,
     pub product: Product,
     pub strategy: String,
+}
+
+/// The refusal of an order for an instrument the broker does not list.
+pub(super) fn not_listed(symbol: &str, exchange: &str) -> String {
+    format!("Symbol {symbol} not found on {exchange}")
+}
+
+/// Why `quantity` of an instrument is no number of lots, where the exchange
+/// trades in lots.
+pub(super) fn not_whole_lots(
+    quantity: Quantity,
+    exchange: &str,
+    instrument: &SymbolMeta,
+) -> Option<String> {
+    (LOT_SIZE_EXCHANGES.contains(&exchange) && !quantity.is_whole_lots(instrument.lotsize))
+        .then(|| lots_rule(instrument))
+}
+
+pub(super) fn lots_rule(instrument: &SymbolMeta) -> String {
+    let lot = instrument.lotsize.normalize();
+    format!("Quantity must be in multiples of lot size {lot}")
 }
 
 pub(super) fn normalize(core: &Core, req: &OrderRequest) -> SbResult<Normalized> {
@@ -168,18 +193,11 @@ pub(super) fn normalize(core: &Core, req: &OrderRequest) -> SbResult<Normalized>
     }
     let symbol = req.symbol.trim().to_string();
     let Some(meta) = core.symbol(&symbol, &exchange) else {
-        return Err(SandboxError::bad_request(format!(
-            "Symbol {symbol} not found on {exchange}"
-        )));
+        return Err(SandboxError::bad_request(not_listed(&symbol, &exchange)));
     };
     let quantity = req.quantity;
-    if LOT_SIZE_EXCHANGES.contains(&exchange.as_str()) {
-        let lot = if meta.lotsize > 0 { meta.lotsize } else { 1 };
-        if quantity % lot != 0 {
-            return Err(SandboxError::bad_request(format!(
-                "Quantity must be in multiples of lot size {lot}"
-            )));
-        }
+    if let Some(refusal) = not_whole_lots(quantity, &exchange, &meta) {
+        return Err(SandboxError::bad_request(refusal));
     }
     Ok(Normalized {
         symbol,
@@ -278,10 +296,13 @@ pub fn pending(conn: &Connection, key: Option<&SymbolKey>) -> rusqlite::Result<V
     Ok(out)
 }
 
-/// The user's orders since `since`, newest first.
-pub fn orders_since(conn: &Connection, user: &str, since: &str) -> rusqlite::Result<Vec<OrderRow>> {
+/// The order book: the user's orders since `since`, and every one that still
+/// rests whatever its day, since it holds margin and can fill (web
+/// `get_orderbook`, openalgo#2891). Newest first.
+pub fn in_book(conn: &Connection, user: &str, since: &str) -> rusqlite::Result<Vec<OrderRow>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM sandbox_orders WHERE user_id = ?1 AND order_timestamp >= ?2
+        "SELECT {} FROM sandbox_orders WHERE user_id = ?1
+           AND (order_timestamp >= ?2 OR order_status IN ('open','trigger pending'))
          ORDER BY order_timestamp DESC, id DESC",
         OrderRow::COLUMNS
     ))?;
@@ -306,7 +327,7 @@ pub(super) struct NewOrder<'a> {
     pub(super) n: &'a Normalized,
     pub(super) price: Option<Decimal>,
     pub(super) status: OrderStatus,
-    pub(super) pending_quantity: i64,
+    pub(super) pending_quantity: Quantity,
     pub(super) rejection_reason: Option<&'a str>,
     pub(super) margin: Decimal,
     pub(super) gtt_leg_id: Option<i64>,
@@ -369,91 +390,8 @@ pub(super) fn insert_order(conn: &Connection, o: &NewOrder) -> rusqlite::Result<
 }
 
 // ---------------------------------------------------------------------------
-// Modify / cancel
+// Cancel (a change is in `modify`)
 // ---------------------------------------------------------------------------
-
-pub(crate) async fn modify(
-    core: &Arc<Core>,
-    orderid: &str,
-    m: ModifyRequest,
-) -> SbResult<OrderMessage> {
-    let orderid = orderid.to_string();
-    blocking(core, move |c| {
-        c.db.with_tx(|tx| {
-            let Some(order) = get_by_orderid(tx, c.user(), &orderid)? else {
-                return Err(SandboxError::not_found(format!(
-                    "Order {orderid} not found"
-                )));
-            };
-            if !order.order_status.is_pending() {
-                return Err(SandboxError::bad_request(format!(
-                    "Cannot modify order in {} status",
-                    order.order_status.as_str()
-                )));
-            }
-            let mut quantity = order.quantity;
-            if let Some(q) = m.quantity {
-                if q <= 0 {
-                    return Err(SandboxError::bad_request("Quantity must be positive"));
-                }
-                if LOT_SIZE_EXCHANGES.contains(&order.exchange.as_str()) {
-                    if let Some(meta) = c.symbol(&order.symbol, &order.exchange) {
-                        let lot = if meta.lotsize > 0 { meta.lotsize } else { 1 };
-                        if q % lot != 0 {
-                            return Err(SandboxError::bad_request(format!(
-                                "Quantity must be in multiples of lot size {lot}"
-                            )));
-                        }
-                    }
-                }
-                quantity = q;
-            }
-            let mut price = order.price;
-            if let Some(p) = given(m.price) {
-                if !order.price_type.has_price() {
-                    return Err(SandboxError::bad_request(format!(
-                        "{} orders do not accept a price",
-                        order.price_type.as_str()
-                    )));
-                }
-                price = Some(p);
-            }
-            let mut trigger = order.trigger_price;
-            if let Some(t) = given(m.trigger_price) {
-                if !order.price_type.has_trigger() {
-                    return Err(SandboxError::bad_request(format!(
-                        "{} orders do not accept a trigger_price",
-                        order.price_type.as_str()
-                    )));
-                }
-                trigger = Some(t);
-            }
-            let n = tx.execute(
-                "UPDATE sandbox_orders SET quantity = ?1, pending_quantity = ?1, price = ?2,
-                   trigger_price = ?3, update_timestamp = ?4
-                 WHERE id = ?5 AND order_status IN ('open','trigger pending')",
-                params![
-                    quantity,
-                    price.map(dec_to_db),
-                    trigger.map(dec_to_db),
-                    c.now_ts(),
-                    order.id
-                ],
-            )?;
-            if n != 1 {
-                return Err(SandboxError::bad_request(format!(
-                    "Cannot modify order in {} status",
-                    order.order_status.as_str()
-                )));
-            }
-            Ok(OrderMessage::new(
-                order.orderid,
-                "Order modified successfully",
-            ))
-        })
-    })
-    .await
-}
 
 /// Cancel inside a transaction: conditional status change plus the margin
 /// release, together.
@@ -483,6 +421,7 @@ pub(crate) fn cancel_in_tx(
             "Cannot cancel order in {status} status"
         )));
     }
+    stop_triggers::forget(tx, order)?;
     if order.margin_blocked > Decimal::ZERO {
         let cfg = SandboxConfig::load(tx)?;
         let amount = order.margin_blocked;
@@ -526,15 +465,14 @@ pub(crate) async fn cancel(core: &Arc<Core>, orderid: &str) -> SbResult<OrderMes
     .await
 }
 
-/// Cancel every resting order of the current session: `open` and
+/// Cancel every resting order, from an earlier day too: `open` and
 /// `trigger pending`, by the status the sandbox holds, not the one the
 /// order book reports. (The web looked for `"trigger_pending"` and so never
 /// cancelled a resting SL or SL-M order until openalgo 1573abdb0.)
 pub(crate) async fn cancel_all(core: &Arc<Core>) -> SbResult<CancelAllReply> {
     let ids = blocking(core, |c| {
         let since = ts(c.session_start());
-        let rows =
-            c.db.with_conn(|conn| orders_since(conn, c.user(), &since))?;
+        let rows = c.db.with_conn(|conn| in_book(conn, c.user(), &since))?;
         Ok(rows
             .into_iter()
             .filter(|o| o.order_status.is_pending())
@@ -621,12 +559,12 @@ pub fn orderbook_reply(orders: &[OrderRow]) -> OrderbookReply {
             exchange: o.exchange.clone(),
             action: o.action.as_str().to_string(),
             quantity: o.quantity,
-            price: money(o.price.unwrap_or(Decimal::ZERO)),
-            trigger_price: money(o.trigger_price.unwrap_or(Decimal::ZERO)),
+            price: shown_price(o.price.unwrap_or_default(), &o.exchange),
+            trigger_price: shown_price(o.trigger_price.unwrap_or_default(), &o.exchange),
             pricetype: o.price_type.as_str().to_string(),
             product: o.product.as_str().to_string(),
             order_status: api_order_status(o.order_status).to_string(),
-            average_price: money(o.average_price.unwrap_or(Decimal::ZERO)),
+            average_price: shown_price(o.average_price.unwrap_or_default(), &o.exchange),
             filled_quantity: o.filled_quantity,
             pending_quantity: o.pending_quantity,
             rejection_reason: o.rejection_reason.clone().unwrap_or_default(),
@@ -653,12 +591,12 @@ pub fn order_status_reply(o: &OrderRow) -> OrderStatusReply {
             exchange: o.exchange.clone(),
             action: o.action.as_str().to_string(),
             quantity: o.quantity,
-            price: money(o.price.unwrap_or(Decimal::ZERO)),
-            trigger_price: money(o.trigger_price.unwrap_or(Decimal::ZERO)),
+            price: shown_price(o.price.unwrap_or_default(), &o.exchange),
+            trigger_price: shown_price(o.trigger_price.unwrap_or_default(), &o.exchange),
             price_type: o.price_type.as_str().to_string(),
             product: o.product.as_str().to_string(),
             order_status: api_order_status(o.order_status).to_string(),
-            average_price: money(o.average_price.unwrap_or(Decimal::ZERO)),
+            average_price: shown_price(o.average_price.unwrap_or_default(), &o.exchange),
             filled_quantity: o.filled_quantity,
             pending_quantity: o.pending_quantity,
             timestamp: display_seconds(&o.order_timestamp),
@@ -677,7 +615,7 @@ mod tests {
             symbol: "SBIN".into(),
             exchange: exchange.into(),
             action: action.into(),
-            quantity: 1,
+            quantity: 1.into(),
             price: None,
             trigger_price: None,
             price_type: pt.into(),
@@ -712,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             validate(&OrderRequest {
-                quantity: 0,
+                quantity: Quantity::ZERO,
                 ..req("BUY", "MARKET", "MIS", "NSE")
             })
             .unwrap_err(),

@@ -39,7 +39,7 @@ impl StrategyModule {
                     product: &product,
                 };
                 let complete = canonical_status(&normalise(&found.order_status)) == "complete";
-                let filled = match found.filled_quantity {
+                let filled = match found.filled_quantity.whole() {
                     0 if complete => row.qty,
                     filled => filled,
                 };

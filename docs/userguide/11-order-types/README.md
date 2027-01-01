@@ -208,8 +208,9 @@ or COVER: sell with no position to go short, buy to cover.
   your broker to refuse a wrong quantity, in the broker's own words.
 - **Crypto**: quantities are in contracts on Delta Exchange, and in coins on
   CoinDCX (`0.001` BTC).
-- **Fractional quantities** are accepted only on the `CRYPTO` exchange. In
-  the desktop they are sent to Delta Exchange and CoinDCX live; in analyzer mode, and on
+- **Fractional quantities** are accepted only on the `CRYPTO` exchange: live
+  they are sent to Delta Exchange and CoinDCX, and in analyzer mode they must be
+  a multiple of the contract's lot (a split order there takes whole coins). On
   every other exchange, orders take whole numbers.
 - **Very large quantities**: in the desktop a quantity above 2,147,483,647 is
   refused before anything is sent ("Quantity is larger than any exchange

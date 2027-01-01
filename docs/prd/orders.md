@@ -43,7 +43,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 
 - **FR-ORD-14** An order with a missing field, a field the order endpoint does not know, an unknown exchange, action, product or price type, or a negative price is refused before it is sent. (`src-tauri/src/services/schemas.rs`)
 - **FR-ORD-15** A size is never cut or rounded to make it fit: a fraction where whole units are traded, or more than 2,147,483,647, is refused, in live and in sandbox mode. (`src-tauri/src/services/order_service.rs`)
-- **FR-ORD-16** A live crypto order can carry a fractional size, such as 0.0005 BTC, and it reaches the exchange and the books exactly, as a basket leg and as the last order of a split too; GTT and sandbox mode take whole units only. (`src-tauri/src/services/order_service.rs`)
+- **FR-ORD-16** A live crypto order can carry a fractional size, such as 0.0005 BTC, and it reaches the exchange and the books exactly, as a basket leg and as the last order of a split too; sandbox mode takes any multiple of the contract's lot, but a split there and a live GTT take whole units only. (`src-tauri/src/services/order_service.rs`)
 
 ### The outcome of a placement
 

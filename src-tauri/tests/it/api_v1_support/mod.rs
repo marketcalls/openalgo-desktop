@@ -619,22 +619,29 @@ thread_local! {
 
 /// `got` without the fields the web added to fixture `rel`'s answer after
 /// it was recorded (`tests/fixtures/web/added_after_recording.json`). Each
-/// must be in `got`; one the recording `want` already carries stays.
+/// must be in `got`; one the recording `want` already carries stays. A
+/// pointer `/data/*/field` names a field of every row of the list `/data`.
 pub fn without_later_fields(rel: &str, want: &Value, got: &mut Value) -> Result<(), String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/fixtures/web/added_after_recording.json");
     let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     for f in table["fields"].as_array().unwrap() {
         let pointer = f["pointer"].as_str().unwrap();
-        if !rel.starts_with(f["fixture"].as_str().unwrap()) || want.pointer(pointer).is_some() {
+        let recorded = want.pointer(&pointer.replace('*', "0")).is_some();
+        if !rel.starts_with(f["fixture"].as_str().unwrap()) || recorded {
             continue;
         }
         let (parent, key) = pointer.rsplit_once('/').unwrap();
-        let removed = got
-            .pointer_mut(parent)
-            .and_then(Value::as_object_mut)
-            .and_then(|m| m.remove(key));
-        if removed.is_none() {
+        let parents: Option<Vec<&mut Value>> = match parent.strip_suffix("/*") {
+            Some(list) => got
+                .pointer_mut(list)
+                .and_then(Value::as_array_mut)
+                .map(|rows| rows.iter_mut().collect()),
+            None => got.pointer_mut(parent).map(|one| vec![one]),
+        };
+        let remove = |parent: &mut Value| parent.as_object_mut()?.remove(key);
+        let removed = parents.is_some_and(|all| all.into_iter().all(|p| remove(p).is_some()));
+        if !removed {
             return Err(format!("{rel}: {pointer} is missing (web {})", f["web"]));
         }
     }

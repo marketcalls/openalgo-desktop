@@ -157,7 +157,7 @@ fn sell_hfcl() -> OrderRequest {
         symbol: "HFCL".into(),
         exchange: "NSE".into(),
         action: "SELL".into(),
-        quantity: 100,
+        quantity: 100.into(),
         price: None,
         trigger_price: None,
         price_type: "MARKET".into(),

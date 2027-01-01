@@ -7,6 +7,7 @@ use crate::messaging::format::{
     comma2, comma_int, get_f64, get_str, py_float, py_float_str, py_int, signed2, title,
 };
 use crate::messaging::openalgo::is_success;
+use crate::quantity::{sandbox_size, Quantity};
 use chrono::TimeZone;
 use serde_json::Value;
 
@@ -36,14 +37,20 @@ fn list_in(v: &Value, key: Option<&str>) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
-/// `int(x)` with the web's fallback to the raw value.
-fn int_or_raw(v: &Value, key: &str) -> String {
-    match v.get(key) {
-        None => "0".into(),
-        Some(x) => match py_int(x) {
-            Some(i) => i.to_string(),
-            None => crate::messaging::format::py_str(x),
-        },
+/// A row's size (web `quantity_read`): in full in an `answer` of the sandbox,
+/// whose crypto sizes can be fractions, and whole units in a live one. `None`
+/// when it is no number.
+fn size(row: &Value, answer: &Value) -> Option<Quantity> {
+    let value = row.get("quantity")?;
+    sandbox_size(value, answer).or_else(|| py_int(value).map(Quantity::from))
+}
+
+/// [`size`] with the web's fallback to the raw value.
+fn size_text(row: &Value, answer: &Value) -> String {
+    match (size(row, answer), row.get("quantity")) {
+        (Some(size), _) => size.to_string(),
+        (None, Some(raw)) => crate::messaging::format::py_str(raw),
+        (None, None) => "0".into(),
     }
 }
 
@@ -125,7 +132,7 @@ pub fn format_orderbook_full(resp: &Value, cs: &str) -> String {
             get_str(o, "exchange", "N/A"),
             action_tag(o),
             get_str(o, "action", "N/A"),
-            int_or_raw(o, "quantity"),
+            size_text(o, resp),
             price_str,
             get_str(o, "pricetype", "N/A"),
             get_str(o, "product", "N/A"),
@@ -182,7 +189,7 @@ pub fn format_tradebook_full(resp: &Value, cs: &str) -> String {
             get_str(t, "symbol", "N/A"),
             get_str(t, "exchange", "N/A"),
             get_str(t, "action", "N/A"),
-            int_or_raw(t, "quantity"),
+            size_text(t, resp),
             avg,
             get_str(t, "product", "N/A"),
             comma2(value),
@@ -215,7 +222,7 @@ pub fn format_positions_full(resp: &Value, cs: &str) -> String {
     let mut m = format!("*POSITIONS*\n{RULE}\n\n");
     let (mut long, mut short) = (0, 0);
     for p in active.iter().take(10) {
-        let q = p.get("quantity").and_then(py_int).unwrap_or(0);
+        let q = size(p, resp).unwrap_or_default();
         let avg = match p.get("average_price") {
             None => 0.0,
             Some(v) => py_float(v).unwrap_or(0.0),
@@ -355,7 +362,7 @@ fn short_orderbook(r: &Value, cs: &str) -> String {
             get_str(o, "exchange", "N/A"),
             action_tag(o),
             get_str(o, "action", "N/A"),
-            int_or_raw(o, "quantity"),
+            size_text(o, r),
             price,
             title(&status)
         );
@@ -384,7 +391,7 @@ fn short_tradebook(r: &Value, cs: &str) -> String {
             get_str(t, "symbol", "N/A"),
             get_str(t, "exchange", "N/A"),
             get_str(t, "action", "N/A"),
-            int_or_raw(t, "quantity"),
+            size_text(t, r),
             avg,
             get_str(t, "timestamp", "N/A")
         );
@@ -404,7 +411,7 @@ fn short_positions(r: &Value) -> String {
     }
     let mut m = format!("*POSITIONS*\n{RULE}\n\n");
     for p in active.iter().take(10) {
-        let q = p.get("quantity").and_then(py_int).unwrap_or(0);
+        let q = size(p, r).unwrap_or_default();
         let (tag, kind) = if q > 0 {
             ("[LONG]", "LONG")
         } else {
@@ -558,4 +565,35 @@ pub fn candles_from_history(resp: &Value) -> Vec<Candle> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Web test_telegram_shows_a_sandbox_fraction_and_leaves_live_as_it_was
+    /// (openalgo#2908).
+    #[test]
+    fn a_sandbox_fraction_is_shown_and_live_is_as_it_was() {
+        let row = json!({"symbol": "LEDGERCENTUSDFUT", "exchange": "CRYPTO", "action": "BUY",
+            "quantity": 0.5});
+        for (mode, seen, side) in [("analyze", "0.5", "LONG"), ("live", "0", "SHORT")] {
+            let book = json!({"status": "success", "mode": mode, "data": [row]});
+            let orders = json!({"status": "success", "mode": mode, "data": {"orders": [row]}});
+            let bought = format!("BUY {seen} @");
+            for text in [format_positions_full(&book, "$"), short_positions(&book)] {
+                assert!(text.contains(&format!("Qty: {seen}")), "{text}");
+                assert!(text.contains(&format!("[{side}]")), "{text}");
+            }
+            for text in [
+                format_tradebook_full(&book, "$"),
+                short_tradebook(&book, "$"),
+                format_orderbook_full(&orders, "$"),
+                short_orderbook(&orders, "$"),
+            ] {
+                assert!(text.contains(&bought), "{text}");
+            }
+        }
+    }
 }

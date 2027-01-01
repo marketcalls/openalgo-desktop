@@ -612,8 +612,8 @@ pub fn gtt_post_process(m: &mut Map<String, Value>) -> Result<(), FieldErrors> {
         m.insert("trigger_price".into(), json!(resolved));
     }
     // placeorder's rule for the quantity: whole outside CRYPTO. The cap
-    // holds on CRYPTO too (PROD-TR-05): no GTT takes a fraction, so a GTT is
-    // whole units on every exchange.
+    // holds on CRYPTO too (PROD-TR-05): a broker's GTT counts whole units on
+    // every exchange.
     coerce_quantity(m)?;
     cap_quantities(m)?;
     if let Some(a) = m.get("action").and_then(Value::as_str) {

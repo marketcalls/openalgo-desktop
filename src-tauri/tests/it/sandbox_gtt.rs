@@ -19,7 +19,7 @@ fn single(action: &str, trigger: &str, price: &str, qty: i64) -> GttRequest {
         exchange: "NSE".into(),
         action: action.into(),
         product: "CNC".into(),
-        quantity: qty,
+        quantity: qty.into(),
         pricetype: "LIMIT".into(),
         price: Some(d(price)),
         triggerprice_sl: Some(d(trigger)),

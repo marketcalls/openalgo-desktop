@@ -106,7 +106,7 @@ fn update(orderid: &str) -> crate::events::OrderUpdate {
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         order_status: "complete".into(),
-        filled_quantity: 10,
+        filled_quantity: 10.into(),
         average_price: 812.5,
         ..Default::default()
     }

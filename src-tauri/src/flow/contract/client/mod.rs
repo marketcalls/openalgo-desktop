@@ -26,6 +26,7 @@ pub mod fake;
 mod reply_tests;
 
 use crate::brokers::common::mapping::same_product;
+use crate::quantity::Quantity;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
@@ -60,7 +61,7 @@ pub struct PlaceOrder {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price_type: String,
     pub product_type: String,
     pub price: f64,
@@ -71,12 +72,12 @@ pub struct PlaceOrder {
 
 impl PlaceOrder {
     /// The web's defaults: MARKET, MIS, no prices, `flow_workflow`.
-    pub fn new(symbol: &str, exchange: &str, action: &str, quantity: i64) -> Self {
+    pub fn new(symbol: &str, exchange: &str, action: &str, quantity: impl Into<Quantity>) -> Self {
         Self {
             symbol: symbol.into(),
             exchange: exchange.into(),
             action: action.into(),
-            quantity,
+            quantity: quantity.into(),
             price_type: "MARKET".into(),
             product_type: "MIS".into(),
             price: 0.0,
@@ -188,6 +189,9 @@ fn order_body(o: &PlaceOrder) -> Map<String, Value> {
 pub trait FlowClient: Send + Sync {
     /// One `/api/v1` call, answered as the web's `_handle_response` dict.
     async fn api(&self, call: ApiCall) -> Value;
+
+    /// Whether an order sent now goes to the sandbox (analyzer mode).
+    fn in_sandbox(&self) -> bool;
 
     /// A Telegram alert to the trader's linked account (web `telegram`).
     async fn telegram(&self, message: &str) -> Value;
@@ -483,11 +487,16 @@ pub trait FlowClient: Send + Sync {
                     continue;
                 }
             }
-            return json!({
+            let mut found = json!({
                 "status": "success",
                 "quantity": pos.get("quantity").cloned().unwrap_or(json!(0)),
                 "pnl": pos.get("pnl").cloned().unwrap_or(json!(0)),
             });
+            // Its size can then be a fraction.
+            if book.get("mode").and_then(Value::as_str) == Some("analyze") {
+                found["mode"] = json!("analyze");
+            }
+            return found;
         }
         flat
     }

@@ -4,17 +4,22 @@
 
 use super::clock::ts;
 use super::config::SandboxConfig;
+use super::contract_size::{contract_size, SIZE_UNKNOWN};
 use super::core::{blocking, Core, EngineCmd};
 use super::db::OrderRow;
 use super::events::{order_update, Outbox};
 use super::execution;
 use super::funds;
 use super::locks::{PositionGuard, PositionKey};
-use super::orders::{get_by_id, insert_order, normalize, NewOrder, Normalized, OrderRequest};
+use super::orders::{
+    get_by_id, insert_order, normalize, not_listed, NewOrder, Normalized, OrderRequest,
+};
 use super::positions;
 use super::quotes::{quote_is_old, quote_looks_stale, Quote};
 use super::replies::OrderPlaced;
+use super::stop_triggers;
 use super::types::{Action, OrderStatus, PriceType, Product, SandboxError, SbResult, SymbolKey};
+use crate::quantity::Quantity;
 use chrono::{NaiveDateTime, NaiveTime};
 use rusqlite::Connection;
 use rust_decimal::Decimal;
@@ -26,7 +31,7 @@ fn mis_gate(
     cfg: &SandboxConfig,
     n: &Normalized,
     now: NaiveDateTime,
-    position_qty: i64,
+    position_qty: Quantity,
 ) -> Result<(), SandboxError> {
     if n.product != Product::Mis {
         return Ok(());
@@ -52,46 +57,48 @@ fn mis_gate(
 
 /// Pre-placement reads made under the position lock.
 struct Context {
-    position_qty: i64,
+    position_qty: Quantity,
     position_ltp: Option<Decimal>,
-    holdings_qty: i64,
+    holdings_qty: Quantity,
 }
 
 fn read_context(conn: &Connection, user: &str, n: &Normalized) -> rusqlite::Result<Context> {
     let pos = positions::get(conn, user, &n.symbol, &n.exchange, n.product.as_str())?;
     let holdings_qty = if n.action == Action::Sell && n.product == Product::Cnc {
         super::holdings::get(conn, user, &n.symbol, &n.exchange)?
-            .map(|h| h.quantity.max(0))
-            .unwrap_or(0)
+            .map(|h| h.quantity.max(Quantity::ZERO))
+            .unwrap_or_default()
     } else {
-        0
+        Quantity::ZERO
     };
     Ok(Context {
-        position_qty: pos.as_ref().map(|p| p.quantity).unwrap_or(0),
+        position_qty: pos.as_ref().map(|p| p.quantity).unwrap_or_default(),
         position_ltp: pos.and_then(|p| p.ltp).filter(|l| *l > Decimal::ZERO),
         holdings_qty,
     })
 }
 
-/// A CNC sell's refusal when the position and the holdings cannot cover
-/// it (CNC is delivery: it needs existing shares).
-fn cnc_rejection(n: &Normalized, ctx: &Context) -> Option<String> {
-    let mut cnc_rejection: Option<String> = None;
-    if n.action == Action::Sell && n.product == Product::Cnc {
-        let total = ctx.position_qty + ctx.holdings_qty;
-        if total <= 0 {
-            cnc_rejection = Some(format!(
-                "Cannot sell {} in CNC. No positions or holdings available. CNC (delivery) requires existing shares. Use MIS for intraday short selling.",
-                n.symbol
-            ));
-        } else if n.quantity > total {
-            cnc_rejection = Some(format!(
-                "Cannot sell {} shares of {} in CNC. Only {} shares available (Position: {}, Holdings: {})",
-                n.quantity, n.symbol, total, ctx.position_qty, ctx.holdings_qty
-            ));
-        }
+/// Why a delivery sale of `quantity` shares cannot be made (CNC needs
+/// existing shares), or `None` when the day's position and the holdings
+/// cover it. The position counts with its sign: a delivery sale leaves it
+/// negative until settlement takes the shares out of the holdings.
+pub(super) fn undeliverable(
+    symbol: &str,
+    quantity: Quantity,
+    position: Quantity,
+    holdings: Quantity,
+) -> Option<String> {
+    let total = position + holdings;
+    if total <= 0 {
+        return Some(format!(
+            "Cannot sell {symbol} in CNC. No positions or holdings available. CNC (delivery) requires existing shares. Use MIS for intraday short selling."
+        ));
     }
-    cnc_rejection
+    (quantity > total).then(|| {
+        format!(
+            "Cannot sell {quantity} shares of {symbol} in CNC. Only {total} shares available (Position: {position}, Holdings: {holdings})"
+        )
+    })
 }
 
 /// How an order is priced for its margin, and the quote to fill it with
@@ -100,6 +107,13 @@ struct Pricing {
     margin_price: Decimal,
     cached: Option<Quote>,
     trigger_met: bool,
+}
+
+/// Whether an order may fill at this quote now: it is inside its own day
+/// range and not old.
+fn fit_to_fill(core: &Core, q: &Quote) -> bool {
+    let old = quote_is_old(q, std::time::Instant::now(), core.opts.stale_quote_after);
+    !quote_looks_stale(q) && !old
 }
 
 /// Price the margin (MARKET at the quote, else the position's last price;
@@ -160,6 +174,9 @@ async fn price_order(
                 Some(q) => Some(q),
                 None => core.quote_with_retry(&n.symbol, &n.exchange).await,
             };
+            // A price nothing may fill at does not touch a trigger either: the
+            // order waits for the next one.
+            let q = q.filter(|q| fit_to_fill(core, q));
             if let (Some(q), Some(trig)) = (q, n.trigger_price) {
                 let met = match n.action {
                     Action::Buy => q.ltp >= trig,
@@ -282,7 +299,7 @@ async fn record_order(core: &Arc<Core>, p: NewPlacement) -> SbResult<OrderRow> {
                         n: &n,
                         price: stored_price,
                         status: OrderStatus::Rejected,
-                        pending_quantity: 0,
+                        pending_quantity: Quantity::ZERO,
                         rejection_reason: Some(reason),
                         margin: Decimal::ZERO,
                         gtt_leg_id: None,
@@ -322,6 +339,9 @@ async fn record_order(core: &Arc<Core>, p: NewPlacement) -> SbResult<OrderRow> {
                     now,
                 },
             )?;
+            if initial_status == OrderStatus::Open {
+                stop_triggers::record(tx, &row, &now_s)?;
+            }
             outbox.push(order_update(&row, initial_status, ""));
             Ok(Ok(row))
         });
@@ -403,6 +423,36 @@ async fn watch_or_rebuild(core: &Arc<Core>, order: &OrderRow) -> SbResult<()> {
     Ok(())
 }
 
+/// [`normalize`], saying why an order for a contract the broker no longer
+/// lists cannot close a position whose size is not known (web
+/// `_why_not_listed`).
+async fn accept(core: &Arc<Core>, req: &OrderRequest) -> SbResult<Normalized> {
+    let refused = match normalize(core, req) {
+        Ok(n) => return Ok(n),
+        Err(refused) => refused,
+    };
+    let symbol = req.symbol.trim().to_string();
+    let exchange = req.exchange.trim().to_ascii_uppercase();
+    if refused.message != not_listed(&symbol, &exchange) {
+        return Err(refused);
+    }
+    let Some(product) = Product::parse(&req.product) else {
+        return Err(refused);
+    };
+    let unknown = blocking(core, move |c| {
+        let held = c.db.with_conn(|conn| {
+            positions::get(conn, c.user(), &symbol, &exchange, product.as_str())
+        })?;
+        Ok(held.is_some_and(|p| p.quantity != 0 && contract_size(c, &p).is_none()))
+    })
+    .await?;
+    Err(if unknown {
+        SandboxError::bad_request(SIZE_UNKNOWN)
+    } else {
+        refused
+    })
+}
+
 /// Place an order, taking the position's lock.
 pub(crate) async fn place(
     core: &Arc<Core>,
@@ -410,7 +460,7 @@ pub(crate) async fn place(
     prefetched: Option<Quote>,
 ) -> SbResult<OrderPlaced> {
     // Validation needs no lock; refusing early keeps the lock table quiet.
-    let n = normalize(core, &req)?;
+    let n = accept(core, &req).await?;
     let guard = core
         .locks
         .lock(PositionKey::new(
@@ -432,7 +482,7 @@ pub(crate) async fn place_locked(
     prefetched: Option<Quote>,
     gtt_leg_id: Option<i64>,
 ) -> SbResult<OrderPlaced> {
-    let n = normalize(core, &req)?;
+    let n = accept(core, &req).await?;
     let user = core.user().to_string();
 
     let ctx = {
@@ -451,7 +501,10 @@ pub(crate) async fn place_locked(
     let now = core.now();
     mis_gate(&cfg, &n, now, ctx.position_qty)?;
 
-    let cnc_rejection = cnc_rejection(&n, &ctx);
+    let delivers = n.action == Action::Sell && n.product == Product::Cnc;
+    let cnc_rejection = delivers
+        .then(|| undeliverable(&n.symbol, n.quantity, ctx.position_qty, ctx.holdings_qty))
+        .flatten();
 
     let Pricing {
         margin_price,

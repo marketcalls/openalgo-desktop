@@ -142,6 +142,35 @@ Feature: Sandbox mode
     Then the margin in use is what the open position holds, and 0 when flat
     And the available balance plus margin less realized P&L is the starting capital
 
+  # Source: src-tauri/src/sandbox/funds.rs
+  # Test: src-tauri/tests/it/sandbox_margin_ledger.rs "a_fill_elsewhere_leaves_a_resting_order_its_margin"
+  # Test: src-tauri/tests/it/sandbox_margin_ledger.rs "orders_gtts_and_positions_are_counted_together"
+  @FR-SBX-11
+  Scenario: A resting order keeps its margin when another order fills
+    Given a LIMIT order in one symbol rests with its margin blocked
+    When an order in another symbol fills
+    Then the resting order's margin is still blocked
+    And cancelling the resting order gives back exactly that margin
+
+  # Source: src-tauri/src/sandbox/orders/modify.rs
+  # Test: src-tauri/tests/it/sandbox_margin_ledger.rs "a_modified_order_reserves_what_it_now_needs"
+  # Test: src-tauri/tests/it/sandbox_margin_ledger.rs "a_change_the_balance_cannot_cover_is_refused_whole"
+  @FR-SBX-39
+  Scenario: Changing an order moves its margin
+    Given a resting LIMIT buy with its margin blocked
+    When the trader doubles its quantity
+    Then twice the margin is blocked
+    When the trader asks for more than the balance can carry
+    Then the change is refused with "Insufficient funds" and the order is unchanged
+
+  # Source: src-tauri/src/sandbox/execution.rs
+  # Test: src-tauri/tests/it/sandbox_margin_ledger.rs "a_reversal_holds_the_margin_of_the_quantity_it_opens"
+  @FR-SBX-40
+  Scenario: A reversal holds the margin of what it opens
+    Given a long MIS position of 100 shares
+    When an order to sell 150 shares fills
+    Then the short position of 50 shares holds the margin of 50 shares
+
   # ------------------------------------------------------------------ fills
 
   # Source: src-tauri/src/sandbox/execution.rs
@@ -182,6 +211,27 @@ Feature: Sandbox mode
     Then the order is open and not filled
     When the price comes back to 105.50
     Then the order fills at 105.50
+
+  # Source: src-tauri/src/sandbox/stop_triggers.rs
+  # Test: src-tauri/tests/it/sandbox_triggered_stop_loss.rs "a_touch_is_recorded_with_the_status_it_opens"
+  # Test: src-tauri/tests/it/sandbox_triggered_stop_loss.rs "a_touched_stop_stays_open_across_restarts"
+  # Test: src-tauri/tests/it/sandbox_triggered_stop_loss.rs "a_triggered_stop_refuses_a_new_trigger"
+  @FR-SBX-41
+  Scenario: A stop whose trigger was touched is a limit order
+    Given a stop buy whose trigger was touched at a price above its limit
+    When the price falls below both the trigger and the limit
+    Then the order fills at its limit, without a second touch
+    And the same holds when the app was closed in between
+    And while it was open its trigger price could not be changed
+
+  # Source: src-tauri/src/sandbox/orders.rs
+  # Test: src-tauri/tests/it/sandbox_margin_ledger.rs "an_order_resting_from_an_earlier_day_is_listed_and_cancelled_with_the_rest"
+  @FR-SBX-42
+  Scenario: An order from an earlier day is still in the order book
+    Given a CNC LIMIT order placed on an earlier day is still open
+    When the trader opens the order book
+    Then the order is listed with the day it was placed
+    And Cancel All cancels it and gives its margin back
 
   # Source: src-tauri/src/sandbox/execution.rs
   # Test: src-tauri/tests/it/sandbox_concurrency.rs "two_simultaneous_triggers_on_one_position_produce_exactly_one_fill"
@@ -479,17 +529,52 @@ Feature: Sandbox mode
     When the app starts on Monday
     Then My P&L has rows for Friday, Saturday and Sunday
 
-  # Source: src-tauri/src/services/order_service.rs
-  # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_keeps_every_other_exchange_whole_and_the_sandbox_whole"
-  # Test: src-tauri/tests/it/broker_deltaexchange.rs "sandbox_smart_order_refuses_a_fractional_crypto_target"
-  # Test: src-tauri/tests/it/broker_deltaexchange.rs "sandbox_gtt_refuses_a_fractional_crypto_quantity"
+  # Source: src-tauri/src/sandbox/contract_size.rs
+  # Test: src-tauri/tests/it/sandbox_contract_size.rs "a_contract_the_broker_dropped_settles_at_its_own_size"
+  # Test: src-tauri/tests/it/sandbox_contract_size.rs "a_size_known_nowhere_is_never_guessed"
+  # Test: src-tauri/tests/it/sandbox_contract_size.rs "closing_by_hand_says_why_a_size_that_is_not_known_keeps_it_open"
+  @FR-SBX-43
+  Scenario: A contract the broker no longer lists
+    Given 20 contracts of 0.001 BTC are held and have expired
+    And the broker's list no longer has the contract
+    When the sandbox settles it
+    Then its P&L is that of 0.02 BTC
+    But a position whose contract size is not known stays open with its margin
+    And the position book says why
+
+  # Source: src-tauri/src/sandbox/types.rs
+  # Test: src-tauri/tests/it/sandbox_crypto_prices.rs "a_crypto_stop_waits_for_its_own_trigger"
+  # Test: src-tauri/tests/it/sandbox_crypto_prices.rs "the_books_and_the_cost_report_show_the_price_in_full"
+  @FR-SBX-44
+  Scenario: A coin below one rupee
+    Given a coin trades at 0.0855
+    When the trader places a stop sell with trigger 0.0849
+    Then it does not fire at 0.0850 but at 0.0849
+    And the books show 0.0849
+
+  # Source: src-tauri/src/quantity.rs
+  # Test: src-tauri/tests/it/sandbox_fractional_quantities.rs "a_multiple_of_the_lot_is_ordered_as_given"
+  # Test: src-tauri/tests/it/sandbox_fractional_quantities.rs "what_is_bought_and_sold_in_parts_ends_at_zero"
+  # Test: src-tauri/tests/it/sandbox_fractional_quantities.rs "a_gtt_keeps_a_fraction_until_its_order_fills"
+  # Test: src-tauri/tests/it/sandbox_fractional_orders.rs "an_order_for_a_fraction_goes_through_and_is_announced"
+  @FR-SBX-37
+  Scenario: A fraction of a coin
+    Given a coin trades in lots of 0.01
+    When a client buys 0.01 and 0.02 and sells 0.03
+    Then nothing is held
+    And a smart order with a target position of 0.5 holds exactly 0.5
+
+  # Source: src-tauri/src/sandbox/orders.rs
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_keeps_every_other_exchange_whole_and_the_sandbox_takes_a_fraction"
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "sandbox_smart_order_refuses_a_target_that_is_not_whole_lots"
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "sandbox_gtt_refuses_a_quantity_that_is_not_whole_lots"
   @FR-SBX-37
   Scenario: Half a contract
-    Given 6 BTCUSD futures are held
+    Given 6 BTCUSD futures are held, which trade in whole contracts
     When a client sends a smart order with a target position of 0.5
-    Then it is refused, asking for a whole number
+    Then it is refused with "Quantity must be in multiples of lot size 1"
     And the 6 contracts are still held
-    And an order for 0.0005 or a GTT for 0.5 is refused too
+    And a GTT for 0.5 is refused too
 
   # ----------------------------------------------------- what is said about it
 

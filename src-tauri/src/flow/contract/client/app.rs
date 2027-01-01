@@ -110,6 +110,11 @@ fn with_broker_cause(app: &AppState, mut out: Value) -> Value {
 
 #[async_trait]
 impl FlowClient for AppFlowClient {
+    fn in_sandbox(&self) -> bool {
+        let app = self.app.upgrade();
+        app.is_some_and(|app| crate::services::core::is_analyze(&app))
+    }
+
     async fn api(&self, call: ApiCall) -> Value {
         let Some(app) = self.app.upgrade() else {
             return json!({"status": "error", "error": "OpenAlgo is shutting down.", "code": 503});

@@ -368,7 +368,7 @@ async fn no_order_path_waits_for_the_feed_to_acknowledge() {
             exchange: "NSE".into(),
             action: "BUY".into(),
             product: "CNC".into(),
-            quantity: 1,
+            quantity: 1.into(),
             pricetype: "LIMIT".into(),
             price: Some(d("700")),
             triggerprice_sl: Some(d("700")),

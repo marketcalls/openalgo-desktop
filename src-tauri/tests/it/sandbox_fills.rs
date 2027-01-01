@@ -125,7 +125,7 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
-        name: "sl buy triggered beyond its limit rests open, then fills inside it",
+        name: "sl buy triggered beyond its limit rests open, then fills at its limit",
         action: "BUY",
         pt: "SL",
         price: Some("106"),
@@ -136,7 +136,7 @@ const CASES: &[Case] = &[
         steps: &[
             ("107", "open", None),
             ("108", "open", None),
-            ("105.5", "complete", Some("105.5")),
+            ("105.5", "complete", Some("106")),
         ],
     },
     Case {
@@ -159,7 +159,7 @@ const CASES: &[Case] = &[
         placement_ltp: "100",
         after_place: "open",
         placed_fill: None,
-        steps: &[("97.5", "complete", Some("97.5"))],
+        steps: &[("97.5", "complete", Some("98"))],
     },
     Case {
         name: "sl sell waits, then fills at ltp inside the limit",
@@ -185,6 +185,50 @@ const CASES: &[Case] = &[
         after_place: "trigger pending",
         placed_fill: None,
         steps: &[("93", "open", None), ("94", "complete", Some("94"))],
+    },
+    Case {
+        name: "sl buy triggered beyond its limit fills there below its trigger too",
+        action: "BUY",
+        pt: "SL",
+        price: Some("101"),
+        trigger: Some("100"),
+        placement_ltp: "95",
+        after_place: "trigger pending",
+        placed_fill: None,
+        steps: &[("102", "open", None), ("99", "complete", Some("101"))],
+    },
+    Case {
+        name: "sl sell triggered below its limit fills there above its trigger too",
+        action: "SELL",
+        pt: "SL",
+        price: Some("99"),
+        trigger: Some("100"),
+        placement_ltp: "105",
+        after_place: "trigger pending",
+        placed_fill: None,
+        steps: &[("98", "open", None), ("101", "complete", Some("99"))],
+    },
+    Case {
+        name: "sl buy placed past its trigger fills at its limit below the trigger",
+        action: "BUY",
+        pt: "SL",
+        price: Some("101"),
+        trigger: Some("100"),
+        placement_ltp: "102",
+        after_place: "open",
+        placed_fill: None,
+        steps: &[("99", "complete", Some("101"))],
+    },
+    Case {
+        name: "sl sell placed past its trigger fills at its limit above the trigger",
+        action: "SELL",
+        pt: "SL",
+        price: Some("99"),
+        trigger: Some("100"),
+        placement_ltp: "98",
+        after_place: "open",
+        placed_fill: None,
+        steps: &[("101", "complete", Some("99"))],
     },
     Case {
         name: "sl-m buy fills at ltp once the trigger is touched",
@@ -657,7 +701,7 @@ fn open_orders(
         .orders
         .iter()
         .filter(|o| o.order_status == "open" || o.order_status == "trigger pending")
-        .map(|o| (o.orderid.clone(), o.action.clone(), o.quantity))
+        .map(|o| (o.orderid.clone(), o.action.clone(), o.quantity.whole()))
         .collect()
 }
 

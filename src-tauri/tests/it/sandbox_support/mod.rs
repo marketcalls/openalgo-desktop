@@ -8,6 +8,7 @@
 use chrono::NaiveDate;
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::events::{Event, EventBus, Lane, Subscriber, Topic};
+use openalgo_desktop_lib::quantity::Quantity;
 use openalgo_desktop_lib::sandbox::clock::{manual_clock_at, set_ist};
 use openalgo_desktop_lib::sandbox::{
     OrderRequest, Quote, Sandbox, SandboxDeps, SandboxOptions, StaticQuoteSource, StaticSymbols,
@@ -20,6 +21,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const USER: &str = "testuser";
+/// A crypto contract of one coin, in whole lots (web `sandbox_ledger.COIN`).
+pub const COIN: &str = "LEDGERCOINUSDFUT";
+/// Crypto contracts of one coin, traded in lots of 0.01 and of 0.001.
+pub const HUNDREDTHS: &str = "LEDGERCENTUSDFUT";
+pub const THOUSANDTHS: &str = "LEDGERMILLIUSDFUT";
 
 pub fn d(s: &str) -> Decimal {
     Decimal::from_str(s).unwrap()
@@ -31,8 +37,8 @@ pub fn symbols() -> StaticSymbols {
         s.insert(sym, "NSE", SymbolMeta::default());
         s.insert(sym, "BSE", SymbolMeta::default());
     }
-    let lot = |n| SymbolMeta {
-        lotsize: n,
+    let lot = |n: i64| SymbolMeta {
+        lotsize: n.into(),
         ..SymbolMeta::default()
     };
     s.insert("NIFTY06OCT2622400CE", "NFO", lot(65));
@@ -50,11 +56,22 @@ pub fn symbols() -> StaticSymbols {
         "BTCUSD.P",
         "CRYPTO",
         SymbolMeta {
-            lotsize: 1,
             contract_value: d("0.001"),
             ..SymbolMeta::default()
         },
     );
+    s.insert(COIN, "CRYPTO", SymbolMeta::default());
+    for (symbol, lot) in [(HUNDREDTHS, "0.01"), (THOUSANDTHS, "0.001")] {
+        let lotsize = d(lot);
+        s.insert(
+            symbol,
+            "CRYPTO",
+            SymbolMeta {
+                lotsize,
+                ..SymbolMeta::default()
+            },
+        );
+    }
     // A CoinDCX option: settled at 08:00 UTC on its expiry day.
     s.insert(
         "BTC27OCT26100000CE",
@@ -304,13 +321,13 @@ impl Env {
             .unwrap_or_default()
     }
 
-    pub async fn qty(&self, symbol: &str, exchange: &str, product: &str) -> i64 {
+    pub async fn qty(&self, symbol: &str, exchange: &str, product: &str) -> Quantity {
         self.sb
             .position_row(symbol, exchange, product)
             .await
             .unwrap()
             .map(|p| p.quantity)
-            .unwrap_or(0)
+            .unwrap_or_default()
     }
 
     pub async fn status(&self, orderid: &str) -> String {
@@ -355,7 +372,7 @@ pub fn req(
     symbol: &str,
     exchange: &str,
     action: &str,
-    qty: i64,
+    qty: impl Into<Quantity>,
     pt: &str,
     product: &str,
 ) -> OrderRequest {
@@ -363,7 +380,7 @@ pub fn req(
         symbol: symbol.into(),
         exchange: exchange.into(),
         action: action.into(),
-        quantity: qty,
+        quantity: qty.into(),
         price: None,
         trigger_price: None,
         price_type: pt.into(),

@@ -131,18 +131,13 @@ knowing:
 
 | Case | OpenAlgo web | OpenAlgo Desktop |
 | --- | --- | --- |
-| Modifying a pending order to a larger quantity or a higher price | No margin change at the modify; the position later holds only the margin blocked at placement | **Same at the modify**: it blocks or releases nothing. In the desktop, when the order later fills and needs more margin than it holds, the difference is blocked at the fill, and the fill is rejected with "Insufficient funds" if your funds cannot cover it |
-| An exit that fills after another order already closed the position | The new position holds no margin | The new position's margin is blocked at the fill (rejected if funds cannot cover it) |
-| Margin of resting orders after another order fills | Dropped from used margin by the web's reconciliation, and released again on cancel | Kept until the order fills or is cancelled |
-| A fill that reverses a position | Keeps only a fraction of the new position's margin | Keeps the margin for the whole new position |
-| Cancelling a resting order | Releases exactly what it reserved | Same |
-| **Cancel all** with SL or SL-M orders waiting for their trigger | They are not cancelled | They are cancelled |
+| Modifying a pending order to a larger quantity or a higher price | Blocks the difference at once, or refuses the change when your funds cannot cover it | Same |
+| Margin of resting orders after another order fills | Kept until the order fills or is cancelled | Same |
+| An SL order whose trigger was touched | A limit order from then on | Same |
+| Fractional quantities | Accepted on crypto in multiples of the lot; a split order takes whole coins | Same |
+| An exit that fills after another order already closed the position | The new position's margin is blocked at the fill; the balance can go below zero | The new position's margin is blocked at the fill (rejected if funds cannot cover it) |
+| The weekly reset | Resting orders stay and keep their margin | Resting orders and GTTs are cancelled |
 | A sandbox GTT modify that fails | Answers with a server error | Answers with the sandbox's own reason |
-| Fractional quantities | Accepted on crypto | Whole numbers only in the sandbox: "Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity." |
-
-The first row is deliberate parity: a modify behaves as on the web. The other
-differences are places where the web's sandbox loses track of margin or
-skips an order; the desktop keeps its funds equal to what its own books hold.
 
 ## Brokerage and charges
 

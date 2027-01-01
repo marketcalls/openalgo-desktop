@@ -16,6 +16,7 @@ use crate::agent::contract::tool::ToolCtx;
 use crate::agent::safety::risk::num::{py_decimal, py_str};
 use crate::agent::safety::risk::ExistingOrder;
 use crate::agent::tools::service::{unwrap, SERVICE_TIMEOUT};
+use crate::quantity::{sandbox_size, Quantity};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde_json::{json, Map, Value};
@@ -130,7 +131,7 @@ pub(super) async fn open_position_quantity(
     symbol: &str,
     exchange: &str,
     product: &str,
-) -> Option<i64> {
+) -> Option<Quantity> {
     let body = read(
         ctx,
         "openposition_service.get_open_position",
@@ -138,7 +139,9 @@ pub(super) async fn open_position_quantity(
         json!({"strategy": AGENT_STRATEGY, "symbol": symbol, "exchange": exchange, "product": product}),
     )
     .await?;
-    py_decimal(body.get("quantity")?)?.trunc().to_i64()
+    let held = body.get("quantity")?;
+    let live = || py_decimal(held)?.trunc().to_i64().map(Quantity::from);
+    sandbox_size(held, &body).or_else(live)
 }
 
 /// What the order book says about one order.

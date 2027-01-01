@@ -34,7 +34,9 @@ use crate::brokers::types::{
 };
 use crate::error::AppError;
 use crate::events::{Event, Mode};
-use crate::sandbox::types::dec_from_f64;
+use crate::quantity::{quantity_rule, Quantity};
+use crate::sandbox::replies::OrderPlaced;
+use crate::sandbox::types::{dec_from_f64, SandboxError, SbResult};
 use crate::services::latency_probe::broker_call;
 use crate::state::AppState;
 use serde_json::{json, Value};
@@ -110,8 +112,8 @@ pub fn route_to_pending(
     super::order_router::queue_if_semi_auto(ctx, api_type, req, route.force_live)
 }
 
-/// Fractional quantities pass the web schema on CRYPTO, but the order
-/// paths here carry whole units; refuse instead of truncating.
+/// Fractional quantities pass the web schema on CRYPTO, but a path that
+/// carries whole units refuses them instead of truncating.
 pub const FRACTIONAL_REFUSED: &str = concat!(
     "Fractional quantities are not supported in ",
     crate::product_name!(),
@@ -123,22 +125,33 @@ pub fn fractional_refusal(req: &Value) -> Option<Reply> {
 }
 
 // -- Crypto quantities --------------------------------------------------------
-// The one exception to whole units: a CRYPTO order to the live broker
+// The one exception to whole units: a CRYPTO order. To the live broker it
 // carries its exact size (`CryptoQuantity`, parsed from the request text)
 // through `Broker::place_order_exact` / `modify_order_exact`, a basket leg
-// and the orders of a split included. Every other exchange, and every
-// sandbox order, stays whole-unit and is refused above.
+// and the orders of a split included; to the sandbox as a `Quantity`, whose
+// lots the sandbox checks. Every other exchange stays whole-unit and is
+// refused above.
 
 fn is_crypto(req: &Value) -> bool {
     s(req, "exchange") == Exchange::Crypto.as_str()
 }
 
-/// `fractional_refusal`, except for a CRYPTO order going to the live broker.
-pub fn fractional_refusal_for(req: &Value, analyze: bool) -> Option<Reply> {
-    if !analyze && is_crypto(req) {
+/// `fractional_refusal`, except for a CRYPTO order.
+pub fn fractional_refusal_for(req: &Value) -> Option<Reply> {
+    if is_crypto(req) {
         return None;
     }
     fractional_refusal(req)
+}
+
+/// The size of an order to the sandbox: on CRYPTO as it was given, else
+/// whole units (web `quantity_asked`).
+fn sandbox_quantity(req: &Value) -> SbResult<Quantity> {
+    if !is_crypto(req) {
+        return Ok(i(req, "quantity").into());
+    }
+    let rule = || SandboxError::bad_request(quantity_rule(Exchange::Crypto.as_str()));
+    Quantity::field(req, "quantity").ok_or_else(rule)
 }
 
 /// The exact size of a CRYPTO request.
@@ -287,19 +300,36 @@ fn opt_dec(x: f64) -> Option<rust_decimal::Decimal> {
     (x != 0.0).then(|| dec_from_f64(x))
 }
 
+/// Place a loaded place-order body in the sandbox.
+pub(crate) async fn place_in_sandbox(ctx: &AppState, req: &Value) -> SbResult<OrderPlaced> {
+    ctx.sandbox.place_order(sandbox_order(req)?).await
+}
+
 /// The sandbox order request for a loaded place-order body.
-pub fn sandbox_order(req: &Value) -> crate::sandbox::OrderRequest {
-    crate::sandbox::OrderRequest {
+pub fn sandbox_order(req: &Value) -> SbResult<crate::sandbox::OrderRequest> {
+    Ok(crate::sandbox::OrderRequest {
         symbol: s(req, "symbol"),
         exchange: s(req, "exchange"),
         action: action(req),
-        quantity: i(req, "quantity"),
+        quantity: sandbox_quantity(req)?,
         price: opt_dec(f(req, "price")),
         trigger_price: opt_dec(f(req, "trigger_price")),
         price_type: s(req, "pricetype"),
         product: s(req, "product"),
         strategy: s(req, "strategy"),
+    })
+}
+
+/// The sandbox modify request for a loaded modify body.
+fn sandbox_modify(req: &Value) -> Result<crate::sandbox::ModifyRequest, Reply> {
+    if let Some(refused) = fractional_refusal_for(req) {
+        return Err(refused);
     }
+    Ok(crate::sandbox::ModifyRequest {
+        quantity: Some(sandbox_quantity(req).map_err(|e| Reply::sandbox(&e))?),
+        price: Some(dec_from_f64(f(req, "price"))),
+        trigger_price: Some(dec_from_f64(f(req, "trigger_price"))),
+    })
 }
 
 fn placed_event(mode: Mode, api_type: &str, req: &Value, request: Value, reply: &Reply) -> Event {
@@ -309,7 +339,10 @@ fn placed_event(mode: Mode, api_type: &str, req: &Value, request: Value, reply: 
         symbol: s(req, "symbol"),
         exchange: s(req, "exchange"),
         action: action(req),
-        quantity: i(req, "quantity"),
+        quantity: match mode {
+            Mode::Analyze => Quantity::field(req, "quantity").unwrap_or_default(),
+            Mode::Live => i(req, "quantity").into(),
+        },
         pricetype: s(req, "pricetype"),
         product: s(req, "product"),
         orderid: reply
@@ -421,7 +454,7 @@ pub fn uncertain_legs(labels: &[String]) -> Option<PlaceOutcome> {
 
 /// `placeorder`.
 pub async fn place_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
-    // One read decides both the fractional check and the destination.
+    // One read decides the destination.
     let analyze = match route.analyze(ctx) {
         Ok(a) => a,
         Err(r) => return r,
@@ -457,11 +490,11 @@ pub(crate) async fn place_admitted(
     analyze: bool,
     emit: bool,
 ) -> Reply {
-    if let Some(r) = fractional_refusal_for(req, analyze) {
+    if let Some(r) = fractional_refusal_for(req) {
         return r;
     }
     if analyze {
-        let reply = match ctx.sandbox.place_order(sandbox_order(req)).await {
+        let reply = match place_in_sandbox(ctx, req).await {
             Ok(p) => Reply::from_ser(&p),
             Err(e) => Reply::sandbox(&e),
         };
@@ -524,21 +557,14 @@ pub async fn modify_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
         return reply;
     }
     if analyze {
-        // The sandbox carries whole units; a fractional crypto size would be
-        // truncated, so it is refused like a fractional place.
-        if let Some(reply) = fractional_refusal(req) {
-            publish(
-                ctx,
-                modify_failed(Mode::Analyze, analyzer_request(req, "modifyorder"), &reply),
-            );
-            return reply;
-        }
-        let m = crate::sandbox::ModifyRequest {
-            quantity: Some(i(req, "quantity")),
-            price: Some(dec_from_f64(f(req, "price"))),
-            trigger_price: Some(dec_from_f64(f(req, "trigger_price"))),
-        };
         let request = analyzer_request(req, "modifyorder");
+        let m = match sandbox_modify(req) {
+            Ok(m) => m,
+            Err(reply) => {
+                publish(ctx, modify_failed(Mode::Analyze, request, &reply));
+                return reply;
+            }
+        };
         return match ctx.sandbox.modify_order(&orderid, m).await {
             Ok(r) => {
                 let reply = Reply::from_ser(&r);
@@ -824,26 +850,32 @@ mod tests {
     }
 
     #[test]
-    fn only_live_crypto_orders_carry_fractional_sizes() {
+    fn only_crypto_orders_carry_fractional_sizes() {
         use serde_json::json;
         let crypto = json!({"exchange": "CRYPTO", "quantity": 0.0005});
-        // Live crypto: allowed through, carried exactly.
-        assert!(fractional_refusal_for(&crypto, false).is_none());
+        // Allowed through, and carried exactly to the broker and the sandbox.
+        assert!(fractional_refusal_for(&crypto).is_none());
         assert_eq!(crypto_quantity(&crypto).unwrap().to_string(), "0.0005");
-        // The sandbox is whole units: refused there.
-        let r = fractional_refusal_for(&crypto, true).unwrap();
-        assert_eq!((r.status, r.message().as_str()), (400, FRACTIONAL_REFUSED));
+        assert_eq!(
+            sandbox_order(&crypto).unwrap().quantity.to_string(),
+            "0.0005"
+        );
+        // What is no size is refused in plain words, not read as another.
+        let huge = json!({"exchange": "CRYPTO", "quantity": 1e30});
+        let refused = sandbox_order(&huge).unwrap_err();
+        assert_eq!(
+            refused.message,
+            "Quantity must be a number above zero with at most 15 digits"
+        );
         // Every other exchange: refused live and in the sandbox.
         for ex in ["NSE", "NFO", "MCX", "CDS", "BSE", ""] {
             let req = json!({"exchange": ex, "quantity": 1.5});
-            assert!(fractional_refusal_for(&req, false).is_some(), "{}", ex);
-            assert!(fractional_refusal_for(&req, true).is_some(), "{}", ex);
+            assert!(fractional_refusal_for(&req).is_some(), "{}", ex);
             let whole = json!({"exchange": ex, "quantity": 2});
-            assert!(fractional_refusal_for(&whole, false).is_none(), "{}", ex);
+            assert!(fractional_refusal_for(&whole).is_none(), "{}", ex);
         }
-        // Whole crypto sizes pass both ways.
         let whole = json!({"exchange": "CRYPTO", "quantity": 3});
-        assert!(fractional_refusal_for(&whole, true).is_none());
+        assert!(fractional_refusal_for(&whole).is_none());
         assert_eq!(crypto_quantity(&whole).unwrap().as_whole(), Some(3));
         assert!(crypto_quantity(&json!({"exchange": "CRYPTO"})).is_err());
     }
