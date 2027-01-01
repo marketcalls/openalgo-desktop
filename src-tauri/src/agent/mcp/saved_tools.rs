@@ -4,7 +4,8 @@
 //!
 //! **The trader allows only what the page can show.** What is saved is
 //! bounded, for one tool and for the connector; a tool that does not fit is
-//! saved without its text, marked [`UNSHOWN`], and always asks first.
+//! saved without its text, marked [`UNSHOWN`], and always asks first, also
+//! when it was allowed before (`Permissions::of_shown`).
 //!
 //! **A changed tool is shown with what it said before.** The test that finds
 //! it changed keeps the words the trader allowed beside the new ones
@@ -13,7 +14,7 @@
 use super::catalogue::{self, Told};
 use super::client::{tool_name, Listed, Tool};
 use super::permissions::{self, fingerprint, saved_fingerprint, Permissions, Review};
-use super::permissions::{SAVED_FINGERPRINT, UNSHOWN};
+use super::permissions::{SAVED_ARGUMENTS, SAVED_FINGERPRINT, UNSHOWN};
 use super::registry::{hint, Connector, Source};
 use super::server_info;
 use crate::agent::reordering::visible;
@@ -32,7 +33,7 @@ pub const MAX_CONNECTOR_BYTES: usize = 256 * 1024;
 const WAS: &str = "was";
 
 /// The fields [`catalogue::told`] is saved in.
-const TOLD: [&str; 3] = ["description", "input_schema", "cut"];
+const TOLD: [&str; 3] = ["description", SAVED_ARGUMENTS, "cut"];
 
 /// What every saved tool has, its text aside.
 fn head(tool: &Tool) -> Tool {
@@ -152,7 +153,7 @@ pub fn shown(connector: &Connector, tool: &Tool) -> Value {
         "title": text("title"),
         "access": reviewed.then_some("read"),
         "description": text("description"),
-        "input_schema": tool.get("input_schema"),
+        "input_schema": tool.get(SAVED_ARGUMENTS),
         "cut": tool.get("cut") == Some(&Value::Bool(true)),
         "read_only_hint": hint(tool, "readOnlyHint"),
         "destructive_hint": hint(tool, "destructiveHint"),

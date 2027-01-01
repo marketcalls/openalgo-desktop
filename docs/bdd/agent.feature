@@ -447,6 +447,7 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/mcp/saved_tools.rs, src-tauri/src/agent/mcp/catalogue.rs
   # Test: src-tauri/src/agent/mcp/tests/shown.rs "the_page_shows_the_words_the_agent_is_given"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "every_text_the_agent_is_given_is_on_the_page"
   # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_changed_tool_is_shown_with_what_it_said_before"
   # Test: src-tauri/src/agent/mcp/tests/shown.rs "characters_that_cannot_be_seen_are_written_out"
   # Test: src/components/agent/config/McpToolDetails.test.tsx "shows a changed tool as it was and as it is, and names what changed"
@@ -466,6 +467,15 @@ Feature: The Agent and the chart Assistant
     Given a tool whose description and arguments are longer than the page can show
     When the trader sets it to Allow
     Then the change is refused with the reason, and the tool still asks first
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_tool_there_is_no_room_for_any_more_is_not_called"
+  @FR-AI-86
+  Scenario: An allowed tool the page can no longer show
+    Given a tool the trader allowed, whose words no longer fit beside those of the connector's other tools
+    When the Agent calls it
+    Then nothing is sent without asking the trader first
+    And once it can be shown again it waits to be allowed as a new tool
 
   # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/store.rs
   # Test: src-tauri/src/agent/mcp/tests/kept.rs "another_address_keeps_what_holds_a_tool_back_and_allows_nothing"

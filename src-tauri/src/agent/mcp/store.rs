@@ -200,6 +200,7 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         "custom" => Source::Custom,
         _ => Source::Builtin,
     };
+    let tools: Vec<Value> = serde_json::from_str(&text("last_test_tools")?).unwrap_or_default();
     Ok(Row {
         id: r.get("id")?,
         key: r.get("key")?,
@@ -211,13 +212,13 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         enabled: r.get("enabled")?,
         header_names: serde_json::from_str(&text("header_names")?).unwrap_or_default(),
         auth_method: AuthMethod::named(&text("auth_method")?),
-        permissions: permissions_of(r, source)?,
+        permissions: permissions_of(r, source)?.of_shown(&tools),
         config_rev: r.get("config_rev")?,
         tested_rev: r.get("tested_rev")?,
         last_test_ok: r.get("last_test_ok")?,
         last_tested_at: r.get("last_tested_at")?,
         last_test_message: r.get("last_test_message")?,
-        tools: serde_json::from_str(&text("last_test_tools")?).unwrap_or_default(),
+        tools,
         server_info: serde_json::from_str(&text("server_info")?).unwrap_or_default(),
     })
 }
@@ -492,8 +493,8 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
 }
 
 /// Write a test's outcome to the row as it is now. The tools and the
-/// server's own words are kept only from a passing test, which accepts none
-/// of them.
+/// server's own words are kept only from a passing test. It accepts none of
+/// them, and takes back what was allowed of a tool it could not save whole.
 fn write_test(
     app: &AppState,
     conn: &Connection,
@@ -504,6 +505,7 @@ fn write_test(
         return Ok(());
     };
     let tools = with_accepted(&row.tools, &row.permissions, tested.tools.clone());
+    let accepted = row.permissions.of_shown(&tools).accepted;
     let message: String = tested
         .message
         .chars()
@@ -515,6 +517,7 @@ fn write_test(
                 last_test_message = ?4,
                 last_test_tools = CASE WHEN ?2 THEN ?5 ELSE last_test_tools END,
                 server_info = CASE WHEN ?2 THEN ?6 ELSE server_info END,
+                tool_accepted = CASE WHEN ?2 THEN ?7 ELSE tool_accepted END,
                 updated_at = ?3
           WHERE key = ?1",
         params![
@@ -524,6 +527,7 @@ fn write_test(
             message,
             as_json(&tools),
             as_json(&tested.server_info),
+            as_json(&accepted),
         ],
     )?;
     Ok(())

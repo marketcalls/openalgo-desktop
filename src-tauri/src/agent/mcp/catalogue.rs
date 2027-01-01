@@ -108,8 +108,10 @@ pub struct Property {
 }
 
 /// A tool's `inputSchema` shrunk to what calling it needs: each property's
-/// type, enum, default, bounds, format and a capped description, and the
-/// required list. `$schema`, titles and `additionalProperties` go.
+/// type, enum, default, bounds, format and a capped description, and which of
+/// them are required. `$schema`, titles and `additionalProperties` go, and so
+/// does a required name that is no property: the web passes it on, whatever
+/// it says.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CompactSchema {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,12 +166,11 @@ pub fn compact_schema(schema: Option<&Value>) -> CompactSchema {
     let required: Vec<String> = schema
         .get("required")
         .and_then(Value::as_array)
-        .map(|r| {
-            r.iter()
-                .map(|n| n.as_str().map_or_else(|| n.to_string(), visible))
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(visible))
+        .filter(|name| properties.contains_key(name))
+        .collect();
     CompactSchema {
         properties: (!properties.is_empty()).then_some(properties),
         required: (!required.is_empty()).then_some(required),

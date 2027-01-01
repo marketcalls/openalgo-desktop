@@ -46,8 +46,10 @@ pub const TOOLS_FIELD: &str = "permissions";
 /// Desktop: the test whose list of tools the trader chose from.
 const SEEN_FIELD: &str = "tested_at";
 
-/// What a passing test saves a tool's [`fingerprint`] under.
+/// What a passing test saves a tool's [`fingerprint`] under, and the
+/// arguments the Agent is told of.
 pub const SAVED_FINGERPRINT: &str = "fingerprint";
+pub const SAVED_ARGUMENTS: &str = "input_schema";
 /// True on a saved tool whose text was too long to save, so that the page
 /// cannot show it (`saved_tools`).
 pub const UNSHOWN: &str = "unshown";
@@ -58,6 +60,8 @@ const DELETES: &str =
 const UNMARKED: &str = "Its service does not say that it only reads, so it always asks you first.";
 const TOO_LONG: &str =
     "What its service says about it is too long to show here, so it always asks you first.";
+const UNREAD: &str =
+    "What its service says about it was not read yet, so it asks you first. Test the connector again.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -110,6 +114,18 @@ impl Permissions {
             accepted: BTreeMap::new(),
         }
     }
+
+    /// Without an Allow for what the page cannot show of the tools `saved`
+    /// by the last test. A call reads the tool from its server, which knows
+    /// nothing of the page, so the page and the call are held to this one
+    /// list; a tool that can be shown again is then a new one.
+    pub fn of_shown(mut self, saved: &[Value]) -> Permissions {
+        let saved = saved.iter().filter_map(Value::as_object);
+        for tool in saved.filter(|tool| saved_fingerprint(tool).is_none()) {
+            self.accepted.remove(tool_name(tool));
+        }
+        self
+    }
 }
 
 /// Why an Allow does not hold for a tool as it is now.
@@ -150,8 +166,10 @@ pub fn fingerprint(tool: &Tool) -> String {
     hex::encode(Sha256::digest(Value::Object(told).to_string().as_bytes()))
 }
 
-/// The fingerprint a passing test saved with a tool.
+/// The fingerprint a passing test saved with a tool, or `None` for one whose
+/// words it did not save: nobody could read what an Allow would be for.
 pub fn saved_fingerprint(tool: &Tool) -> Option<&str> {
+    tool.get(SAVED_ARGUMENTS)?;
     tool.get(SAVED_FINGERPRINT)?.as_str()
 }
 
@@ -170,7 +188,11 @@ pub fn locked(spec: &McpServerSpec, tool: &Tool) -> Option<&'static str> {
     if hint(tool, "readOnlyHint") != Some(true) {
         return Some(UNMARKED);
     }
-    (tool.get(UNSHOWN) == Some(&Value::Bool(true))).then_some(TOO_LONG)
+    if tool.get(UNSHOWN) == Some(&Value::Bool(true)) {
+        return Some(TOO_LONG);
+    }
+    let words_missing = tool.contains_key(SAVED_FINGERPRINT) && !tool.contains_key(SAVED_ARGUMENTS);
+    words_missing.then_some(UNREAD)
 }
 
 /// What calling `tool` does now. `seen` is its [`fingerprint`] as it is

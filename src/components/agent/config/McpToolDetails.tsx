@@ -20,6 +20,7 @@ function facts(argument: McpToolArgument, required: boolean): string {
 function ToldText({ told }: { told: McpToolText }) {
   const args = Object.entries(told.input_schema?.properties ?? {})
   const required = told.input_schema?.required ?? []
+  const unnamed = required.filter((name) => !args.some(([known]) => known === name))
   return (
     <div className="mt-1 max-h-72 space-y-2 overflow-auto rounded-md border border-line bg-muted/40 p-2">
       <p className="whitespace-pre-wrap wrap-anywhere">
@@ -39,9 +40,13 @@ function ToldText({ told }: { told: McpToolText }) {
             </div>
           ))}
         </dl>
-      ) : (
-        <p>It takes no arguments.</p>
-      )}
+      ) : null}
+      {unnamed.length > 0 ? (
+        <p className="wrap-anywhere">
+          It also requires, without describing it: {unnamed.join(', ')}
+        </p>
+      ) : null}
+      {args.length + unnamed.length === 0 ? <p>It takes no arguments.</p> : null}
       {told.cut ? (
         <p className="text-warning">
           A text here is longer than the agent is given, so it ends early for both of you.
