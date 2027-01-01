@@ -40,7 +40,6 @@ use parking_lot::{Mutex, RwLock};
 use rusqlite::Connection as Rows;
 use saved::{Identity, Kept, Tokens};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -119,8 +118,8 @@ pub(crate) struct Connections {
     places: Arc<Semaphore>,
     /// How often accounts that are not paired are told what became of a code.
     strangers: ReplyLimiter,
-    /// The Discord applications whose commands were registered since the start.
-    registered: Mutex<HashSet<String>>,
+    /// The Discord application whose commands were registered since the start.
+    registered: Mutex<Option<String>>,
 }
 
 impl Default for Connections {
@@ -172,11 +171,11 @@ impl Connections {
     /// Whether the commands of a Discord application are still to be
     /// registered; `done` notes that they are.
     pub(super) fn to_register(&self, application: &str) -> bool {
-        !self.registered.lock().contains(application)
+        self.registered.lock().as_deref() != Some(application)
     }
 
     pub(super) fn done(&self, application: String) {
-        self.registered.lock().insert(application);
+        *self.registered.lock() = Some(application);
     }
 
     /// Close both and wait until they are over: nobody is signed in any more,

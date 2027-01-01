@@ -100,3 +100,54 @@ async fn a_dropped_connection_ends_its_task() {
     let ended = tokio::time::timeout(Duration::from_secs(5), reading).await;
     assert!(ended.is_ok(), "its socket stayed open");
 }
+
+/// Take the next connection that is really opened, and drop it.
+#[cfg(unix)]
+async fn take_and_drop(listener: &TcpListener) {
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        // One that was told to stop meanwhile is not opened to its end.
+        if tokio_tungstenite::accept_async(socket).await.is_ok() {
+            return;
+        }
+    }
+}
+
+/// The files and sockets this process has open, without the database's own.
+#[cfg(unix)]
+fn open_files(t: &TestCtx) -> usize {
+    let open = std::fs::read_dir("/dev/fd").map_or(0, |all| all.count());
+    open.saturating_sub(2 * t.ctx.sqlite.pool_state().0 as usize)
+}
+
+/// Every sign-in opens it, and a bad line drops it again and again: no task and
+/// no socket stays behind.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hundred_connections_that_dropped_leave_nothing() {
+    let t = app();
+    let (listener, outside) = silent().await;
+    let connection = Connection::default();
+    let tasks = tokio::runtime::Handle::current().metrics();
+    let (tasks_before, open_before) = (tasks.num_alive_tasks(), open_files(&t));
+    for _ in 0..100 {
+        assert!(connection.start(&t.ctx, outside.clone(), live()).await);
+        take_and_drop(&listener).await;
+        take_and_drop(&listener).await;
+        connection.close().await;
+    }
+    for _ in 0..100 {
+        let left = (tasks.num_alive_tasks(), open_files(&t));
+        if left.0 <= tasks_before && left.1 <= open_before + 4 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!(
+        "tasks {} -> {}, open files {} -> {}",
+        tasks_before,
+        tasks.num_alive_tasks(),
+        open_before,
+        open_files(&t)
+    );
+}
