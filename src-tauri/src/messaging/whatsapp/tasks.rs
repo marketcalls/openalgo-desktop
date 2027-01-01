@@ -3,10 +3,11 @@
 //! and hand owner commands to its worker).
 
 use super::db;
-use super::incoming::{on_message, Job, Own};
+use super::incoming::{on_message, Intake, Own};
 use super::store::SnapshotStore;
 use super::{
-    jid_to_phone, ConnSettings, PairEvent, Raw, LOGGED_OUT_MESSAGE, PAIR_TIMEOUT_MESSAGE, STOP_JOIN,
+    jid_to_phone, ConnSettings, PairEvent, Raw, Up, LOGGED_OUT_MESSAGE, PAIR_TIMEOUT_MESSAGE,
+    STOP_JOIN,
 };
 use crate::messaging::format::redact_phone;
 use crate::state::AppState;
@@ -14,7 +15,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use whatsapp_rust::bot::BotHandle;
 use whatsapp_rust::Client;
@@ -211,17 +212,18 @@ impl Saver {
 
 pub(super) async fn bot_task(
     ctx: Weak<AppState>,
-    snapshot: Vec<u8>,
-    stored: String,
+    session: db::StoredSession,
     cancel: CancellationToken,
     ready: oneshot::Sender<bool>,
 ) {
     let mut ready = Some(ready);
-    let Some(store) = import_store(&snapshot, &mut ready) else {
+    let Some(store) = import_store(&session.snapshot, &mut ready) else {
         return;
     };
-    drop(snapshot);
-    let mut saver = Saver::new(store.clone(), stored);
+    let db::StoredSession {
+        sealed, linking, ..
+    } = session;
+    let mut saver = Saver::new(store.clone(), sealed);
     let base = ctx
         .upgrade()
         .map(|c| c.messaging.whatsapp.settings.read().clone())
@@ -249,13 +251,17 @@ pub(super) async fn bot_task(
         };
         let mut handle = bot.spawn();
         let client = handle.client();
-        mark_running(&c, &client).await;
+        let up = Up {
+            client: client.clone(),
+            linking: linking.clone(),
+        };
+        mark_running(&c, up).await;
         if let Some(r) = ready.take() {
             let _ = r.send(true);
         }
         tracing::info!("WhatsApp bot connecting");
 
-        let (cmd_tx, worker) = command_worker(&ctx);
+        let (intake, mut worker) = command_worker(&ctx, linking.clone());
         drop(c);
 
         let (end, connected) = until_end(
@@ -263,7 +269,7 @@ pub(super) async fn bot_task(
             &cancel,
             &mut handle,
             &mut rx,
-            &cmd_tx,
+            &intake,
             &mut saver,
             &base,
         )
@@ -271,9 +277,7 @@ pub(super) async fn bot_task(
         if connected {
             backoff = base.reconnect_base;
         }
-        drop(cmd_tx);
-        worker.abort();
-        let _ = worker.await;
+        worker.shutdown().await;
         let Some(c) = ctx.upgrade() else {
             handle.abort();
             return;
@@ -326,26 +330,28 @@ fn import_store(
 }
 
 /// A run's client published, and the bot shown running and active.
-async fn mark_running(c: &AppState, client: &Arc<Client>) {
+async fn mark_running(c: &AppState, up: Up) {
     let svc = &c.messaging.whatsapp;
-    *svc.client.write() = Some(client.clone());
+    *svc.client.write() = Some(up);
     svc.running.store(true, Ordering::SeqCst);
     svc.logged_out.store(false, Ordering::SeqCst);
     let _ = c.sqlite.conn().and_then(|cn| db::set_active(&cn, true));
     svc.emit_status(c).await;
 }
 
-/// What the owner sends is done one at a time on a worker owned by this run.
-fn command_worker(ctx: &Weak<AppState>) -> (mpsc::Sender<Job>, JoinHandle<()>) {
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Job>(32);
+/// What the owner sends is done one at a time on a worker owned by this run:
+/// it ends with the run, however that ends.
+fn command_worker(ctx: &Weak<AppState>, linking: db::Linking) -> (Intake, JoinSet<()>) {
+    let (jobs, mut waiting) = mpsc::channel(32);
     let wctx = ctx.clone();
-    let worker: JoinHandle<()> = tokio::spawn(async move {
-        while let Some(job) = cmd_rx.recv().await {
+    let mut worker = JoinSet::new();
+    worker.spawn(async move {
+        while let Some(job) = waiting.recv().await {
             let Some(c) = wctx.upgrade() else { return };
             job.run(&c).await;
         }
     });
-    (cmd_tx, worker)
+    (Intake { jobs, linking }, worker)
 }
 
 /// One connection, run until it is stopped, logged out or dropped, with
@@ -356,7 +362,7 @@ async fn until_end(
     cancel: &CancellationToken,
     handle: &mut BotHandle,
     rx: &mut mpsc::Receiver<Raw>,
-    cmd_tx: &mpsc::Sender<Job>,
+    intake: &Intake,
     saver: &mut Saver,
     s: &ConnSettings,
 ) -> (RunEnd, bool) {
@@ -377,7 +383,7 @@ async fn until_end(
                         mark_connected(&c, &client).await;
                     }
                     Raw::LoggedOut => break RunEnd::LoggedOut,
-                    Raw::Message(message) => on_message(&c, &Own::of(&client), cmd_tx, message),
+                    Raw::Message(message) => on_message(&c, &Own::of(&client), intake, message),
                     _ => {}
                 }
             }

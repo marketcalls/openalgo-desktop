@@ -1,8 +1,9 @@
 //! A WhatsApp device played by a test, in place of the connected client.
 
-use super::incoming::{on_message, Incoming, Own};
+use super::db::{self, Linking};
+use super::incoming::{on_message, Incoming, Intake, Own};
 use super::stop_notices::Link;
-use super::Report;
+use super::{Report, Run, WhatsAppService};
 use crate::state::AppState;
 use async_trait::async_trait;
 use parking_lot::Mutex;
@@ -10,7 +11,8 @@ use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 /// The owner's chat with themselves, by either of the account's names, and
 /// which of the account's devices OpenAlgo is.
@@ -44,8 +46,72 @@ impl Received {
     }
 }
 
-/// The device gets `message`, and its worker does what there is to do.
+/// `owner` links a phone at `when`, in place of the one linked before.
+pub(crate) fn link(app: &AppState, owner: &str, when: &str) -> Linking {
+    let conn = app.sqlite.conn().unwrap();
+    let who = db::Owner {
+        own_jid: Some(SELF),
+        own_phone: Some("919800000000"),
+        owner_user_id: None,
+        owner_username: Some(owner),
+    };
+    db::save_session(&conn, &app.security, b"no session", &who, app.now()).unwrap();
+    conn.execute(
+        "UPDATE whatsapp_config SET is_active = 1, paired_at = ?1 WHERE id = 1",
+        [when],
+    )
+    .unwrap();
+    db::get_config(&conn).unwrap().linking().unwrap()
+}
+
+/// A run of the bot that has no connection and keeps trying, until it is
+/// ended.
+pub(crate) struct Trying {
+    cancel: CancellationToken,
+    /// It ends once it is cancelled and let go.
+    let_go: Arc<Semaphore>,
+}
+
+impl Trying {
+    pub(crate) fn is_told_to_end(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    pub(crate) fn let_go(&self) {
+        self.let_go.add_permits(1);
+    }
+}
+
+impl WhatsAppService {
+    /// A run started from `linking`, which has lost its connection.
+    pub(crate) async fn tries_as(&self, linking: &Linking) -> Trying {
+        let trying = Trying {
+            cancel: CancellationToken::new(),
+            let_go: Arc::new(Semaphore::new(0)),
+        };
+        let (cancel, let_go) = (trying.cancel.clone(), trying.let_go.clone());
+        let join = tokio::spawn(async move {
+            cancel.cancelled().await;
+            let _ = let_go.acquire().await;
+        });
+        self.tasks.lock().await.bot = Some(Run {
+            cancel: trying.cancel.clone(),
+            join,
+            linking: Some(linking.clone()),
+        });
+        trying
+    }
+}
+
+/// The device that is linked now gets `message`, and its worker does what
+/// there is to do.
 pub(crate) async fn receives(app: &Arc<AppState>, message: Received) {
+    let linking = WhatsAppService::config(app).linking().unwrap_or_default();
+    receives_as(app, &linking, message).await;
+}
+
+/// As [`receives`], by a run that was started from `linking`.
+pub(crate) async fn receives_as(app: &Arc<AppState>, linking: &Linking, message: Received) {
     let own = Own {
         jids: vec![SELF.into(), SELF_HIDDEN.into()],
         device: Some(HERE),
@@ -59,9 +125,13 @@ pub(crate) async fn receives(app: &Arc<AppState>, message: Received) {
         text: message.text,
         typed: message.typed,
     };
-    let (worker, mut jobs) = mpsc::channel(4);
-    on_message(app, &own, &worker, message);
-    while let Ok(job) = jobs.try_recv() {
+    let (jobs, mut waiting) = mpsc::channel(4);
+    let intake = Intake {
+        jobs,
+        linking: linking.clone(),
+    };
+    on_message(app, &own, &intake, message);
+    while let Ok(job) = waiting.try_recv() {
         job.run(app).await;
     }
 }

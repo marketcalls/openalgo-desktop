@@ -7,7 +7,8 @@
 //! words for a bot. What this device sent comes back there from the same
 //! account, and is neither.
 
-use super::{command_gate, commands, route_command, WaGate, WaRoute};
+use super::db::Linking;
+use super::{command_gate, commands, route_command, WaGate, WaRoute, WhatsAppService};
 use crate::agent::chat_apps::whatsapp as agent;
 use crate::state::AppState;
 use std::sync::Arc;
@@ -67,8 +68,21 @@ impl Own {
     }
 }
 
-/// What the run's worker does, one after another.
-pub(super) enum Job {
+/// Where a run's messages go.
+pub(super) struct Intake {
+    pub jobs: mpsc::Sender<Job>,
+    /// The linking the run was started from.
+    pub linking: Linking,
+}
+
+/// What the run's worker does, one after another, and the linking of the run
+/// it arrived through.
+pub(super) struct Job {
+    linking: Linking,
+    task: Task,
+}
+
+pub(super) enum Task {
     /// One of this bot's commands, and the chat its reply goes to.
     Command {
         chat: String,
@@ -82,7 +96,7 @@ pub(super) enum Job {
 /// What becomes of a message.
 pub(super) enum To {
     Nobody,
-    Worker(Job),
+    Worker(Task),
     /// Somebody who is not answered is told so, with this line.
     Stranger {
         chat: String,
@@ -92,11 +106,17 @@ pub(super) enum To {
 
 impl Job {
     pub(super) async fn run(self, app: &Arc<AppState>) {
-        match self {
-            Job::Command { chat, sender, text } => {
+        // SECURITY: a run of an earlier linking can be alive when another
+        // phone is linked. What its owner types is not the new one's.
+        if !WhatsAppService::is_linked_as(app, &self.linking).await {
+            tracing::warn!("A message of a WhatsApp account that is not linked any more is left");
+            return;
+        }
+        match self.task {
+            Task::Command { chat, sender, text } => {
                 commands::dispatch(app, &chat, &sender, &text).await;
             }
-            Job::ToTheAgent(text) => agent::take(app, text).await,
+            Task::ToTheAgent(text) => agent::take(app, text).await,
         }
     }
 }
@@ -118,7 +138,7 @@ pub(super) fn goes_to(app: &AppState, own: &Own, message: Incoming) -> To {
     let to_self = command_gate(message.is_from_me, message.is_group, &chat, &own.jids);
     if to_self == WaGate::Allow && (!text.starts_with('/') || agent::is_command(&text)) {
         return match message.typed {
-            true => To::Worker(Job::ToTheAgent(text)),
+            true => To::Worker(Task::ToTheAgent(text)),
             false => To::Nobody,
         };
     }
@@ -128,7 +148,7 @@ pub(super) fn goes_to(app: &AppState, own: &Own, message: Incoming) -> To {
     let replies = &app.messaging.whatsapp_replies;
     let (mine, group) = (message.is_from_me, message.is_group);
     match route_command(mine, group, &chat, &own.jids, replies, now) {
-        WaRoute::Dispatch => To::Worker(Job::Command {
+        WaRoute::Dispatch => To::Worker(Task::Command {
             chat,
             sender: message.sender,
             text,
@@ -138,18 +158,14 @@ pub(super) fn goes_to(app: &AppState, own: &Own, message: Incoming) -> To {
     }
 }
 
-/// Hand a message on: to the run's `worker`, which takes them in the order
+/// Hand a message on: to the run's worker, which takes them in the order
 /// they came.
-pub(super) fn on_message(
-    app: &Arc<AppState>,
-    own: &Own,
-    worker: &mpsc::Sender<Job>,
-    message: Incoming,
-) {
+pub(super) fn on_message(app: &Arc<AppState>, own: &Own, intake: &Intake, message: Incoming) {
     match goes_to(app, own, message) {
         To::Nobody => {}
-        To::Worker(job) => {
-            if worker.try_send(job).is_err() {
+        To::Worker(task) => {
+            let linking = intake.linking.clone();
+            if intake.jobs.try_send(Job { linking, task }).is_err() {
                 tracing::warn!("A WhatsApp message was dropped: too many waiting");
             }
         }

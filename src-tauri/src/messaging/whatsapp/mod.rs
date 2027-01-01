@@ -17,6 +17,12 @@
 //! from the paired owner, and what they write to their Agent bots in the chat
 //! with themselves (`incoming`), run on a worker task owned by the same run.
 //!
+//! SECURITY: a run is of the linking it was started from (`db::Linking`: who
+//! linked the phone and when). Linked again, a phone is another account's: the
+//! earlier run is ended and waited for before a pairing begins, when a bot is
+//! started for the new linking and when the device is unlinked, and what such a
+//! run still hands on is not done.
+//!
 //! Both tasks are `tasks`; this module keeps the service that owns them.
 //! Messages about a scalping stop wait for the connection in `stop_notices`.
 
@@ -24,6 +30,8 @@ pub mod commands;
 pub mod db;
 pub mod http;
 mod incoming;
+#[cfg(test)]
+mod linking_tests;
 pub mod page;
 mod sent;
 mod stop_notices;
@@ -39,6 +47,7 @@ use crate::messaging::channels::formatting::{build_message, AlertMessage};
 use crate::messaging::channels::notice;
 use crate::messaging::format::redact_phone;
 use crate::state::AppState;
+use db::Linking;
 use incoming::Incoming;
 use parking_lot::RwLock;
 use serde::Serialize;
@@ -340,6 +349,8 @@ impl Report {
 struct Run {
     cancel: CancellationToken,
     join: JoinHandle<()>,
+    /// What a bot's run was started from; none for a pairing.
+    linking: Option<Linking>,
 }
 
 impl Run {
@@ -355,6 +366,13 @@ impl Run {
             let _ = join.await;
         }
     }
+}
+
+/// The client of a run, and the linking that run was started from.
+#[derive(Clone)]
+struct Up {
+    client: Arc<Client>,
+    linking: Linking,
 }
 
 #[derive(Default)]
@@ -373,7 +391,7 @@ pub struct WhatsAppService {
     /// has the last word. Held only around database calls, never across an
     /// `.await`.
     logout_gate: parking_lot::Mutex<()>,
-    client: RwLock<Option<Arc<Client>>>,
+    client: RwLock<Option<Up>>,
     settings: RwLock<ConnSettings>,
     /// Clients built so far (pairing and bot), for tests.
     builds: AtomicU64,
@@ -444,7 +462,7 @@ impl WhatsAppService {
         }
         let client = self.client.read().clone();
         match client.filter(|_| self.is_running()) {
-            Some(client) => Connection::of(&*client).await,
+            Some(up) => Connection::of(&*up.client).await,
             None => Connection::Away,
         }
     }
@@ -614,7 +632,9 @@ impl WhatsAppService {
                 "Bot is currently connected. Stop it before re-pairing.".into(),
             );
         }
-        if let Some(old) = t.pair.take() {
+        // The bot may still be trying to connect as the phone that was linked
+        // until now. Once paired anew, nothing of that one is left.
+        for old in [t.pair.take(), t.bot.take()].into_iter().flatten() {
             old.end().await;
         }
         *self.pair.lock() = PairState {
@@ -630,7 +650,11 @@ impl WhatsAppService {
             owner_username,
             cancel.clone(),
         ));
-        t.pair = Some(Run { cancel, join });
+        t.pair = Some(Run {
+            cancel,
+            join,
+            linking: None,
+        });
         (true, "Pairing started. Watch for QR or pair code.".into())
     }
 
@@ -650,7 +674,7 @@ impl WhatsAppService {
     pub async fn start_bot(&self, ctx: &Arc<AppState>) -> (bool, String) {
         let mut t = self.tasks.lock().await;
         if let Some(run) = t.bot.as_ref() {
-            if run.alive() {
+            if run.alive() && Self::still_linked(ctx, run) {
                 return if self.is_running() && self.client.read().is_some() {
                     (true, "Bot already running".into())
                 } else {
@@ -665,7 +689,7 @@ impl WhatsAppService {
             .sqlite
             .conn()
             .and_then(|c| db::load_session(&c, &ctx.security));
-        let (snapshot, stored) = match loaded {
+        let session = match loaded {
             Ok(Some(s)) => s,
             Ok(None) => {
                 return (
@@ -686,14 +710,18 @@ impl WhatsAppService {
         };
         let (ready_tx, ready_rx) = oneshot::channel();
         let cancel = ctx.shutdown.child_token();
+        let linking = Some(session.linking.clone());
         let join = tokio::spawn(bot_task(
             Arc::downgrade(ctx),
-            snapshot,
-            stored,
+            session,
             cancel.clone(),
             ready_tx,
         ));
-        t.bot = Some(Run { cancel, join });
+        t.bot = Some(Run {
+            cancel,
+            join,
+            linking,
+        });
         drop(t);
         match tokio::time::timeout(START_WAIT, ready_rx).await {
             Ok(Ok(true)) => (true, "Bot started".into()),
@@ -709,10 +737,39 @@ impl WhatsAppService {
         }
     }
 
+    /// Whether a run is of the phone that is linked now; one that cannot be
+    /// told is left alone.
+    fn still_linked(ctx: &AppState, run: &Run) -> bool {
+        match ctx.sqlite.conn().and_then(|c| db::get_config(&c)) {
+            Ok(config) => config.linking() == run.linking,
+            Err(e) => {
+                tracing::error!("The WhatsApp settings could not be read: {}", e);
+                true
+            }
+        }
+    }
+
+    /// Whether `linking` is the one that stands now.
+    pub(crate) async fn is_linked_as(app: &Arc<AppState>, linking: &Linking) -> bool {
+        let config = app.blocking(|ctx| db::get_config(&*ctx.sqlite.conn()?));
+        match config.await {
+            Ok(config) => config.linking().as_ref() == Some(linking),
+            Err(e) => {
+                tracing::error!("The WhatsApp settings could not be read: {}", e);
+                false
+            }
+        }
+    }
+
     /// Web `stop_bot`: the session is saved one last time on the way out.
     pub async fn stop_bot(&self, ctx: &AppState) -> (bool, String) {
+        self.stop_held(ctx, &mut *self.tasks.lock().await).await
+    }
+
+    /// Stop the bot; whoever holds the tasks keeps another from starting.
+    async fn stop_held(&self, ctx: &AppState, tasks: &mut Tasks) -> (bool, String) {
         let was_running = self.is_running();
-        let run = self.tasks.lock().await.bot.take();
+        let run = tasks.bot.take();
         match run {
             Some(r) => {
                 let alive = r.alive();
@@ -740,7 +797,9 @@ impl WhatsAppService {
 
     /// Web `unlink`: stop, then forget the session.
     pub async fn unlink(&self, ctx: &AppState) -> (bool, String) {
-        self.stop_bot(ctx).await;
+        // Held until the session is forgotten: no run starts from it meanwhile.
+        let mut tasks = self.tasks.lock().await;
+        self.stop_held(ctx, &mut tasks).await;
         let ok = {
             let _gate = self.logout_gate.lock();
             let ok = ctx
@@ -755,6 +814,7 @@ impl WhatsAppService {
             }
             ok
         };
+        drop(tasks);
         crate::messaging::emit(
             ctx,
             "whatsapp_status",
@@ -797,7 +857,7 @@ impl WhatsAppService {
             return phone.send(to, text);
         }
         let client = self.client.read().clone();
-        let Some(client) = client.filter(|_| self.is_running()) else {
+        let Some(Up { client, .. }) = client.filter(|_| self.is_running()) else {
             tracing::warn!("WhatsApp send: bot not running, dropping message");
             return Report::failed_all(self.unavailable_reason().unwrap_or("Bot not connected"));
         };

@@ -32,8 +32,8 @@ fn typed(text: &str) -> Incoming {
 fn goes(t: &TestCtx, message: Incoming) -> &'static str {
     match goes_to(&t.ctx, &own(), message) {
         To::Nobody => "nobody",
-        To::Worker(Job::Command { .. }) => "this bot",
-        To::Worker(Job::ToTheAgent(_)) => "the agent",
+        To::Worker(Task::Command { .. }) => "this bot",
+        To::Worker(Task::ToTheAgent(_)) => "the agent",
         To::Stranger { .. } => "a stranger",
     }
 }
