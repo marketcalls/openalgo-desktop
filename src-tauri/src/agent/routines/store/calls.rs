@@ -247,12 +247,12 @@ pub fn connector_ended(tx: &Connection, call: i64, now: DateTime<Utc>) -> Result
     Ok(())
 }
 
-/// When the connectors' tools were called since `since`, and when each
-/// answered; none for one that did not.
-pub fn connector_calls(
-    conn: &Connection,
-    since: DateTime<Utc>,
-) -> Result<Vec<(DateTime<Utc>, Option<DateTime<Utc>>)>> {
+/// When a connector's tool was called, and when it answered; none for one
+/// that did not.
+pub type ConnectorCall = (DateTime<Utc>, Option<DateTime<Utc>>);
+
+/// When the connectors' tools were called since `since`.
+pub fn connector_calls(conn: &Connection, since: DateTime<Utc>) -> Result<Vec<ConnectorCall>> {
     let calls = conn
         .prepare("SELECT began_at, ended_at FROM ag_connector_call WHERE began_at >= ?1")?
         .query_map([stamp(since)], |r| Ok((moment(r, 0)?, maybe_moment(r, 1)?)))?
