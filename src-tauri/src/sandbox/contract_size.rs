@@ -21,16 +21,23 @@ use rust_decimal::Decimal;
 /// Schema 4. The columns start empty: a row from before gets its size from
 /// the broker's list ([`Sandbox::keep_contract_sizes`]).
 pub(super) fn add_columns(tx: &Transaction) -> rusqlite::Result<()> {
-    for table in ["sandbox_positions", "sandbox_trades"] {
+    for (table, add) in [
+        (
+            "sandbox_positions",
+            "ALTER TABLE sandbox_positions ADD COLUMN contract_value TEXT",
+        ),
+        (
+            "sandbox_trades",
+            "ALTER TABLE sandbox_trades ADD COLUMN contract_value TEXT",
+        ),
+    ] {
         let has: i64 = tx.query_row(
             "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = 'contract_value'",
             [table],
             |r| r.get(0),
         )?;
         if has == 0 {
-            tx.execute_batch(&format!(
-                "ALTER TABLE {table} ADD COLUMN contract_value TEXT"
-            ))?;
+            tx.execute_batch(add)?;
         }
     }
     Ok(())
@@ -139,8 +146,8 @@ impl Sandbox {
     pub fn keep_contract_sizes(&self) {
         let core = self.core();
         let kept = core.db.with_tx(|tx| -> rusqlite::Result<_> {
-            let unknown = fill_sizes(tx, core, "sandbox_positions", "quantity != 0")?;
-            fill_sizes(tx, core, "sandbox_trades", "1 = 1")?;
+            let unknown = fill_sizes(tx, core, &OPEN_POSITIONS)?;
+            fill_sizes(tx, core, &TRADES)?;
             Ok(unknown)
         });
         match kept {
@@ -154,22 +161,40 @@ impl Sandbox {
     }
 }
 
-/// Fill the empty sizes of `table`'s rows from the broker's list and answer
-/// the contracts that are not in it. A position keeps its own time, which says
-/// whether it is from an earlier session.
+/// The rows of a table that have no size: how to find their contracts and how
+/// to write a size into them.
+struct Unsized {
+    contracts: &'static str,
+    keep: &'static str,
+}
+
+/// A position keeps its own time, which says whether it is from an earlier
+/// session.
+const OPEN_POSITIONS: Unsized = Unsized {
+    contracts: "SELECT DISTINCT symbol, exchange FROM sandbox_positions
+                 WHERE exchange = ?1 AND contract_value IS NULL AND quantity != 0",
+    keep: "UPDATE sandbox_positions SET contract_value = ?1
+            WHERE symbol = ?2 AND exchange = ?3 AND contract_value IS NULL AND quantity != 0",
+};
+
+const TRADES: Unsized = Unsized {
+    contracts: "SELECT DISTINCT symbol, exchange FROM sandbox_trades
+                 WHERE exchange = ?1 AND contract_value IS NULL",
+    keep: "UPDATE sandbox_trades SET contract_value = ?1
+            WHERE symbol = ?2 AND exchange = ?3 AND contract_value IS NULL",
+};
+
+/// Fill the empty sizes of `rows` from the broker's list and answer the
+/// contracts that are not in it.
 fn fill_sizes(
     conn: &Connection,
     core: &Core,
-    table: &str,
-    which: &str,
+    rows: &Unsized,
 ) -> rusqlite::Result<Vec<(String, String)>> {
-    let without = format!("exchange = '{CRYPTO}' AND contract_value IS NULL AND {which}");
     let contracts: Vec<(String, String)> = {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT DISTINCT symbol, exchange FROM {table} WHERE {without}"
-        ))?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect::<rusqlite::Result<_>>()?
+        let mut stmt = conn.prepare(rows.contracts)?;
+        let found = stmt.query_map([CRYPTO], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        found.collect::<rusqlite::Result<_>>()?
     };
     let mut unknown = Vec::new();
     for (symbol, exchange) in contracts {
@@ -177,13 +202,7 @@ fn fill_sizes(
             unknown.push((symbol, exchange));
             continue;
         };
-        conn.execute(
-            &format!(
-                "UPDATE {table} SET contract_value = ?1 WHERE symbol = ?2 AND exchange = ?3
-                   AND {without}"
-            ),
-            params![dec_to_db(size), symbol, exchange],
-        )?;
+        conn.execute(rows.keep, params![dec_to_db(size), symbol, exchange])?;
     }
     Ok(unknown)
 }
