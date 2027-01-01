@@ -509,8 +509,12 @@ async fn an_answer_with_nothing_in_it_is_unclear_for_an_approved_request() {
     let search = json!({"server": "acme", "tool": "search_notes", "arguments": {"query": "SBIN"}});
     let call = agent_tool(&d, "call_mcp_tool");
     let read = call.call(&turn(&d), object(search)).await;
-    assert!(!read.is_ok() && !is_unclear(&read), "{}", read.text());
-    assert_eq!(payload(&read)["error"], "protocol_error");
+    let told = payload(&read);
+    assert_eq!(
+        (&told["ok"], &told["error"]),
+        (&json!(false), &json!("protocol_error"))
+    );
+    assert!(!is_unclear(&read), "{}", read.text());
     assert_eq!(sent(&d.server).len(), 2);
 }
 

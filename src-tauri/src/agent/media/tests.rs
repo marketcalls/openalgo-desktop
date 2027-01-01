@@ -374,7 +374,6 @@ async fn only_the_public_internet_is_reached() {
 async fn what_is_not_what_it_says_is_not_kept() {
     let d = desk().await;
     let page = "<!doctype html><script>alert(1)</script>";
-    let zipped = Answer::text(200, "image/gif", gif()).with("Content-Encoding", "gzip");
     for (path, answer, why) in [
         (
             "/page.gif",
@@ -401,7 +400,6 @@ async fn what_is_not_what_it_says_is_not_kept() {
             Answer::text(200, "image/svg+xml", "<svg/>"),
             Why::NotMedia,
         ),
-        ("/zipped.gif", zipped, Why::Unreachable),
         (
             "/missing.gif",
             Answer::text(404, "image/gif", gif()),
@@ -422,6 +420,26 @@ async fn what_is_not_what_it_says_is_not_kept() {
     let refused = d.fetch("/cat.gif", "video/mp4").await.unwrap_err();
     assert!(matches!(refused, NotKept::Not(Why::NotMedia, _)));
     assert!(d.files(d.chat).is_empty(), "nothing half written stays");
+}
+
+/// The body is a real image, which would be kept: what refuses it is its
+/// header, so the client has to leave the header and the body as they came.
+#[tokio::test]
+async fn a_compressed_answer_is_refused_and_never_decoded() {
+    let d = desk().await;
+    let encoded = |with: &'static str| {
+        let image = Answer::text(200, "image/gif", gif());
+        vec![image.with("Content-Encoding", with)]
+    };
+    for encoding in ["gzip", "deflate", "br", "zstd", "gzip, identity"] {
+        d.http.script("/zipped.gif", encoded(encoding));
+        let refused = d.fetch("/zipped.gif", "image/gif").await;
+        let expected = NotKept::unreachable("the host sent it compressed");
+        assert_eq!(refused, Err(expected), "{}", encoding);
+    }
+    assert!(d.files(d.chat).is_empty());
+    d.http.script("/plain.gif", encoded("identity"));
+    assert_eq!(d.fetch("/plain.gif", "image/gif").await, Ok("image/gif"));
 }
 
 #[tokio::test]

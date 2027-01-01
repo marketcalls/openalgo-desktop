@@ -10,7 +10,8 @@
 //! - **What is kept is what it says it is.** The declared type has to be one
 //!   OpenAlgo shows and of the kind the answer named, and the first bytes
 //!   have to agree with it.
-//! - **Bounded**: a size for its kind, a time for the whole of it.
+//! - **Bounded**: a size for its kind, a time for the whole of it. Nothing is
+//!   decoded on the way, and a compressed answer is refused.
 
 use super::file::Part;
 use super::found::{is_what_it_says, media_type, Kind, MediaType};
@@ -77,6 +78,9 @@ impl Reach {
         let client = pinned(url, &addresses)
             .and_then(|rules| {
                 let rules = rules.connect_timeout(CONNECT_TIME).read_timeout(READ_TIME);
+                // The model client's crate turns gzip on for every client here. It
+                // would be decoded, and its header gone before `declared` reads it.
+                let rules = rules.no_gzip().no_deflate().no_brotli().no_zstd();
                 rules.build().map_err(|e| e.to_string())
             })
             .map_err(|_| NotKept::unreachable("no client"))?;

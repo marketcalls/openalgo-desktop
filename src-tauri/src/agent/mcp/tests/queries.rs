@@ -120,6 +120,24 @@ async fn a_list_of_records_is_queried_without_another_call() {
     assert_eq!(s.server.count("tools/call"), calls + 1);
 }
 
+/// A query reads every row, so it goes with no later page. It is refused
+/// before the connector is asked anything.
+#[tokio::test]
+async fn a_later_page_takes_no_query() {
+    let s = setup();
+    answers(&s, stocks(3).to_string());
+    let sql = "SELECT count(*) AS n FROM result";
+    let refused = ask(&s, json!({"sql": sql, "page": 2})).await;
+    assert!(!refused.is_ok());
+    let said = "pass page or sql, not both";
+    assert!(refused.text().contains(said), "{}", refused.text());
+    assert!(s.server.seen.lock().is_empty());
+
+    let found = payload(&ask(&s, json!({"sql": sql, "page": 1})).await);
+    assert_eq!(found["rows"], json!([[3]]));
+    assert_eq!(s.server.count("tools/call"), 1);
+}
+
 #[tokio::test]
 async fn an_answer_that_is_no_list_cannot_be_queried() {
     let s = setup();

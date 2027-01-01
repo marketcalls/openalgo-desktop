@@ -212,7 +212,8 @@ What differs from the web:
 - **The address is checked where it is dialled**, at each of three redirects at most:
   https on port 443, a name whose every address is on the public internet, looked up
   once, and the request goes to those addresses. No proxy, no cookie, no referrer, and
-  a compressed answer is refused, so that the limit counts what is kept.
+  a compressed answer is refused and never decoded, so that the limit counts what is
+  kept.
 - **Limits are fixed**: 20 MB an image or sound, 100 MB a video, as the web's
   defaults. The web also reads them from `.env`.
 - **A limit for every chat together**: 2 GB. The web has one per chat only (200 items,
