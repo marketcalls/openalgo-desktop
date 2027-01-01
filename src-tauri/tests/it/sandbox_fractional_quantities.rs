@@ -570,8 +570,13 @@ async fn a_touched_stop_and_a_fill_are_announced_with_their_fraction() {
         ]
     );
     let bought = place(&env, order(HUNDREDTHS, "BUY", size("0.5"))).await;
-    let seen = updates.of(&bought, 1).await;
     let half = size("0.5");
-    assert_eq!(seen.last(), Some(&("complete".to_string(), half, half)));
+    assert_eq!(
+        updates.of(&bought, 2).await,
+        [
+            ("open".to_string(), half, Quantity::ZERO),
+            ("complete".to_string(), half, half)
+        ]
+    );
     env.shutdown().await;
 }
