@@ -328,6 +328,7 @@ function App() {
                     viewport. */}
                 <Route path="/agent" element={<AgentIndex />} />
                 <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
+                <Route path="/agent/inbox" element={<AgentIndex />} />
                 <Route path="/agent/config/:section?" element={<AgentConfig />} />
                 <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
                 <Route path="/historify" element={<Historify />} />

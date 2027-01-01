@@ -41,6 +41,7 @@ import {
   type ConfirmRequirement,
   cancelRun,
   type ErrorKind,
+  type MessageOrigin,
   type ReasoningEffort,
   type ToolCall,
 } from '@/api/agent'
@@ -156,6 +157,8 @@ export interface AgentMessage {
   questions: AgentQuestionSet[]
   /** The provider's quick model that answered this turn; null when the chosen model did. */
   quickModel: string | null
+  /** On a user message OpenAlgo wrote, what it started the answer for; null for the trader's words. */
+  origin: MessageOrigin | null
   /** A user message the running answer took in while it worked. */
   sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
@@ -200,6 +203,7 @@ export function createAgentMessage(
     compaction: null,
     questions: [],
     quickModel: null,
+    origin: null,
     sentMidTurn: false,
     streaming: false,
     runId: null,

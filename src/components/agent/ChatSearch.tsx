@@ -165,17 +165,17 @@ export function MessageSearchResults({
       <ul className="space-y-0.5">
         {hits.map((hit) => (
           <li key={hit.message_id}>
-            <HitRow
-              hit={hit}
-              author={hit.role === 'user' ? 'You' : botName(hit.bot_id)}
-              busy={busy}
-              onOpen={onOpen}
-            />
+            <HitRow hit={hit} author={authorOf(hit, botName)} busy={busy} onOpen={onOpen} />
           </li>
         ))}
       </ul>
     </section>
   )
+}
+
+function authorOf(hit: MessageHit, botName: (botId: number | null) => string): string {
+  if (hit.role !== 'user') return botName(hit.bot_id)
+  return hit.origin ? 'OpenAlgo' : 'You'
 }
 
 function HitRow({

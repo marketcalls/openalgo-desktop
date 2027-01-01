@@ -103,6 +103,25 @@ export function newestTurn<T extends { compaction: { by: string } | null }>(
   return null
 }
 
+interface AskedTurn {
+  role: string
+  origin: unknown
+  sentMidTurn: boolean
+}
+
+/**
+ * The chat's newest turn was started by OpenAlgo, a check-back or a watch: its
+ * question is a message the trader did not type. Such a turn takes no message
+ * in, so one sent while it runs waits for a turn of its own.
+ */
+export function serverStartedTurn(messages: readonly AskedTurn[]): boolean {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role === 'user' && !message.sentMidTurn) return message.origin != null
+  }
+  return false
+}
+
 interface WaitingTurn {
   role: string
   compaction: { by: string } | null

@@ -4,6 +4,7 @@ import {
   newestTurn,
   parseFollowUpDefault,
   resolveFollowUp,
+  serverStartedTurn,
   waitsOnTrader,
 } from './followUp'
 
@@ -79,5 +80,25 @@ describe('waitsOnTrader', () => {
 
   it('ignores a card on an older answer', () => {
     expect(waitsOnTrader([asked, paused, asked, answer])).toBe(false)
+  })
+})
+
+describe('serverStartedTurn', () => {
+  const asked = (origin: string | null, sentMidTurn = false) => ({
+    role: 'user',
+    origin,
+    sentMidTurn,
+  })
+  const answer = { role: 'assistant', origin: null, sentMidTurn: false }
+
+  it('is true while the newest question is one the trader did not type', () => {
+    expect(serverStartedTurn([asked(null), answer, asked('watch'), answer])).toBe(true)
+    expect(serverStartedTurn([asked('check_back')])).toBe(true)
+  })
+
+  it('is false once the trader asks again, and for a message sent into a turn', () => {
+    expect(serverStartedTurn([asked('watch'), answer, asked(null), answer])).toBe(false)
+    expect(serverStartedTurn([asked(null), asked('watch', true)])).toBe(false)
+    expect(serverStartedTurn([])).toBe(false)
   })
 })
