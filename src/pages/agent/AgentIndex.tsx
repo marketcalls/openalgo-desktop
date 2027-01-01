@@ -27,6 +27,7 @@
 
 import type { ReactNode } from 'react'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
+import { ChatGptSignInAgainBanner } from '@/components/agent/ChatGptSignInAgainBanner'
 import { AppChrome } from '@/components/layout/AppChrome'
 import AgentChat from './AgentChat'
 
@@ -43,6 +44,7 @@ function AgentShell({ children }: { children: ReactNode }) {
     // The chat keeps its width with the rail folded, and its height on phones
     // with no bottom bar.
     <AppChrome fill railCollapsed bottomBar={false}>
+      <ChatGptSignInAgainBanner />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </AppChrome>
   )

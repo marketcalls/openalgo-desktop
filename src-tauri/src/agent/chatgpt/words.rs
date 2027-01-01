@@ -129,7 +129,7 @@ const PLAN_ANOTHER_MODEL: &str = "A ChatGPT plan cannot run this request. Choose
 
 /// OpenAI's error codes for plan usage and what each means to the trader
 /// (the web's `_PLAN_MARKERS`).
-const PLAN_CODES: &[(&str, &str)] = &[
+pub(crate) const PLAN_CODES: &[(&str, &str)] = &[
     (
         "subscription_sharing_usage_limit_exceeded",
         "Your ChatGPT plan has reached its usage limit for OpenAlgo. Check Usage in ChatGPT Settings, or wait for the limit to reset.",

@@ -15,8 +15,9 @@
  * Rust build needs no Node.js. `scripts/generate-openui-prompt.mjs` writes
  * them and `openuiLibrary.test.ts` regenerates and compares. This module
  * imports no renderer, so Node can load it directly. The guides differ from
- * the web's in one thing: a view here does not read a connector's tools, so
- * the model is not taught to.
+ * the web's in two things: no view draws a map, and what a view sends a
+ * connector is written out in its Query
+ * (`src-tauri/src/agent/openui/connectors.rs`).
  */
 
 import type { Library } from '@openuidev/react-lang'

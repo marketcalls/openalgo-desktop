@@ -53,12 +53,11 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
-/// description once), ours. On the web a view may also read a connector's
-/// tool that the trader set to Allow.
+/// description once), ours.
 const DESKTOP_WORDS: [(&str, &str, &str); 1] = [(
-    "render_ui",
-    "Bind what OpenAlgo or a connector set to Allow can read with Query;",
-    "Bind what OpenAlgo can read with Query;",
+    "call_mcp_tool",
+    "instead of reading\npage after page.",
+    "instead of reading\npage after page. It runs in SQLite: true and false are 1 and 0.",
 )];
 
 /// The web's description of tool `name` in the desktop's words.
@@ -237,11 +236,10 @@ mod tests {
             assert_ne!(fixture["web_commit"], hunk.web_commit.as_str());
             let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {}", name));
             assert!(shipped.description.contains(hunk.to.as_str()), "{}", name);
-            assert!(
-                !shipped.description.contains(hunk.from.as_str()),
-                "{}",
-                name
-            );
+            // A hunk that only adds keeps what it is added to.
+            let adds = hunk.to.contains(hunk.from.as_str());
+            let left = shipped.description.contains(hunk.from.as_str());
+            assert_eq!(left, adds, "{}", name);
             carried.push((name, hunk.web_commit.as_str()));
         }
         carried.dedup();
@@ -270,8 +268,7 @@ mod tests {
         assert_eq!(quote.required(), vec!["symbol", "exchange"]);
     }
 
-    /// The desktop's words stand where the web's were, once, and no tool is
-    /// told that a view reads a connector, which only the web's does.
+    /// The desktop's words stand where the web's were, once.
     #[test]
     fn the_desktops_words_replace_the_webs_once() {
         for (name, from, to) in DESKTOP_WORDS {
@@ -283,10 +280,6 @@ mod tests {
             assert_eq!(captured.matches(from).count(), 1, "{name}: {from:?}");
             let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {name}"));
             assert!(shipped.description.contains(to), "{name}");
-        }
-        for (name, entry) in SPECS["tools"].as_object().into_iter().flatten() {
-            let text = entry["description"].as_str().unwrap_or_default();
-            assert!(!text.contains("connector set to Allow"), "{name}");
         }
     }
 

@@ -42,7 +42,6 @@ export class FakeMcpServer {
   testOk = true
   /** What a probe of an address finds; `null` refuses it as not an MCP server. */
   probeFinds: McpAuthMethod | null = 'none'
-  probeBrowserSignIn = false
 
   constructor(rows: McpConnector[]) {
     this.rows = clone(rows)
@@ -65,7 +64,12 @@ export class FakeMcpServer {
       url,
       host: new URL(url).hostname,
       detected: this.probeFinds,
-      browser_sign_in: this.probeBrowserSignIn,
+      registration: this.probeFinds === 'oauth',
+      client_credentials: this.probeFinds === 'auto',
+      provider: null,
+      token_host: null,
+      sign_in_refused: null,
+      callback: null,
       name: 'Acme MCP',
     }
   }
@@ -120,8 +124,25 @@ export class FakeMcpServer {
     const row = this.find(key)
     if (body.enabled && row.source === 'custom' && !row.test_current)
       throw serverRefusal(409, `Test ${row.title} and see it pass before switching it on.`)
-    row.enabled = body.enabled
+    if (body.enabled !== undefined) row.enabled = body.enabled
+    this.setPermissions(row, body)
     return clone(row)
+  }
+
+  private setPermissions(row: McpConnector, body: McpConnectorPatch): void {
+    if ('tested_at' in body && body.tested_at !== row.last_tested_at)
+      throw serverRefusal(409, 'This connector was changed meanwhile. Try again.')
+    row.default_permission = body.default_permission ?? row.default_permission
+    for (const item of row.tools) {
+      const named = body.permissions && item.name in body.permissions
+      if (named) item.own_permission = body.permissions?.[item.name] ?? null
+      else if (body.default_permission === undefined || item.own_permission !== null) continue
+      const chosen = item.own_permission ?? row.default_permission
+      if (named && item.own_permission === 'allow' && item.locked)
+        throw serverRefusal(409, `${item.name} cannot be set to Allow.`)
+      item.permission = chosen === 'allow' && item.locked ? 'ask' : chosen
+      if (item.permission === 'allow') item.review = null
+    }
   }
 
   remove(key: string): void {

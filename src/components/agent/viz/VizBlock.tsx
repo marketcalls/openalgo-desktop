@@ -41,6 +41,7 @@ import { ViewHostContext } from '@/lib/agent/viewHost'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
+import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
 import { DataViewCard } from './DataViewCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
@@ -102,6 +103,8 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   )
   if (item.kind === SETTING_OFF_VIZ)
     return <SettingOffCard spec={item.spec} className={className} />
+  if (item.kind === CONNECTOR_SIGN_IN_VIZ)
+    return <ConnectorSignInCard spec={item.spec} className={className} />
   const drawn = drawCard(item, streaming, className)
   if (drawn === null) return null
   const card = (

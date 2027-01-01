@@ -3,6 +3,7 @@
 use super::budget::{number_text, Budget, Joined, TooLarge};
 use super::parse::{Kind, Statements};
 use super::tree::{Literal, Node, Text, N};
+use serde_json::{Map, Number, Value};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -30,6 +31,32 @@ impl Constant {
             Constant::Object(entries) => entries.iter().all(|(_, value)| value.is_empty_shape()),
             Constant::Flag(_) | Constant::Number(_) | Constant::Text(_) => false,
         }
+    }
+
+    /// The value as the page sends it, a whole number without its point;
+    /// `None` for a number that JSON has no form for.
+    pub fn to_json(&self) -> Option<Value> {
+        // Every whole number up to here is one of its own.
+        const WHOLE: f64 = 9_007_199_254_740_991.0;
+        Some(match self {
+            Constant::Null => Value::Null,
+            Constant::Flag(flag) => Value::Bool(*flag),
+            Constant::Number(number) if number.fract() == 0.0 && number.abs() <= WHOLE => {
+                Value::from(*number as i64)
+            }
+            Constant::Number(number) => Value::Number(Number::from_f64(*number)?),
+            Constant::Text(text) => Value::from(&**text),
+            Constant::List(items) => {
+                let items: Option<Vec<Value>> = items.iter().map(Constant::to_json).collect();
+                Value::Array(items?)
+            }
+            Constant::Object(entries) => {
+                let entries = entries.iter();
+                let entries =
+                    entries.map(|(name, value)| Some((name.to_string(), value.to_json()?)));
+                Value::Object(entries.collect::<Option<Map<String, Value>>>()?)
+            }
+        })
     }
 
     pub fn number(&self) -> Option<f64> {

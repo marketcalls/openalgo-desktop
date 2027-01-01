@@ -148,11 +148,16 @@ pub fn checked(raw: Option<&Value>, saved: &[String]) -> Result<Vec<Header>, Str
     Ok(headers)
 }
 
+/// The header a sign-in's access is sent in.
+pub const AUTHORIZATION: &str = "Authorization";
+
 /// The header values one operation sends, and every form of them to hide.
 #[derive(Default)]
 pub struct Credentials {
     headers: Vec<(String, Secret)>,
     forms: Vec<Secret>,
+    /// The access of the connector's sign-in, sent among them.
+    access: Option<Secret>,
 }
 
 impl Credentials {
@@ -167,7 +172,25 @@ impl Credentials {
         Credentials {
             headers,
             forms: forms.into_iter().map(Secret::new).collect(),
+            access: None,
         }
+    }
+
+    /// These values, and the access of the connector's sign-in as its
+    /// `Authorization`.
+    pub fn with_access(self, access: Secret) -> Credentials {
+        let bearer = Secret::new(format!("Bearer {}", access.expose()));
+        let mut headers = self.headers;
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case(AUTHORIZATION));
+        headers.push((AUTHORIZATION.into(), bearer));
+        Credentials {
+            access: Some(access),
+            ..Credentials::new(headers)
+        }
+    }
+
+    pub fn access(&self) -> Option<&Secret> {
+        self.access.as_ref()
     }
 
     /// The name and value of each header, for the request that sends them.

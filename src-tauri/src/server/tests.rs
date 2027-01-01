@@ -279,8 +279,12 @@ mod agent_audit;
 mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
+// Signing in to a connector (the sign-in part of blueprints/agent.py).
+mod agent_connector_sign_in;
 // What a card in an answer reads (blueprints/agent_views.py).
 mod agent_views;
+// The images, videos and sound of a chat (blueprints/agent_media.py).
+mod agent_media;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).
@@ -722,7 +726,13 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         .map(|r| format!("{} {}", r.method, r.path))
         .collect();
     take_sign_in_upload(&mut open);
-    assert!(open.is_empty(), "no signed-in user needed: {:?}", open);
+    // The one exception: a browser that comes back from a connector's sign-in
+    // has no session here. The sign-in's state is its credential, for one use,
+    // five minutes, and the computer or the session it began in. A forged and a
+    // used one are refused in
+    // `agent_connector_sign_in::a_connector_is_signed_in_to_over_http`, another
+    // session in `proxy::a_connector_sign_in_from_elsewhere_comes_back_with_its_session`.
+    assert_eq!(open, ["GET /agent/mcp/oauth/callback"]);
     for (method, path) in [
         (Method::GET, "/agent/api/x"),
         (Method::GET, "/agent/api"),
@@ -959,6 +969,10 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
+            // The browser comes back from a connector's sign-in: the
+            // sign-in's state, the computer or session it began in, one use
+            // (agent::mcp::oauth::flow).
+            "GET /agent/mcp/oauth/callback",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",

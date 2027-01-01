@@ -20,9 +20,9 @@ fn run_on(surface: Surface) -> ToolCtx {
     ctx(app(), surface, Capabilities::default())
 }
 
-fn rendered(markup: &str) -> (ToolOutcome, Vec<Frame>) {
+async fn rendered(markup: &str) -> (ToolOutcome, Vec<Frame>) {
     let run = run_on(Surface::Chat);
-    let outcome = render(&run, Some(&json!(markup)));
+    let outcome = render(&run, Some(&json!(markup))).await;
     (outcome, run.viz.drain())
 }
 
@@ -93,7 +93,7 @@ async fn a_view_reaches_the_page_and_not_the_model() {
         format!("root = Col([t])\nt = Text(\"{long}\")"),
     ] {
         for sent in [markup.clone(), format!("```openui\n{markup}\n```")] {
-            let (outcome, frames) = rendered(&sent);
+            let (outcome, frames) = rendered(&sent).await;
             assert!(outcome.is_ok(), "{outcome:?}");
             assert_eq!(drawn(frames), (markup.clone(), Vec::new()));
             let said = outcome.text();
@@ -109,7 +109,7 @@ async fn a_view_reaches_the_page_and_not_the_model() {
 async fn each_call_draws_a_view_of_its_own() {
     let run = run_on(Surface::Chat);
     for _ in 0..2 {
-        assert!(render(&run, Some(&json!(VIEW))).is_ok());
+        assert!(render(&run, Some(&json!(VIEW))).await.is_ok());
     }
     let ids: Vec<String> = run
         .viz
@@ -126,7 +126,7 @@ async fn each_call_draws_a_view_of_its_own() {
 
 #[tokio::test]
 async fn a_name_that_is_not_shown_is_named() {
-    let (outcome, _) = rendered(&format!("{VIEW}\nspare = Title(\"Spare\")"));
+    let (outcome, _) = rendered(&format!("{VIEW}\nspare = Title(\"Spare\")")).await;
     let said = outcome.text();
     assert!(
         said.contains("spare were defined but not reachable from root, so they are not shown."),
@@ -141,10 +141,10 @@ async fn a_view_names_the_pages_this_turn_opened() {
     let markup = format!("{VIEW}\n").replace("[title]", "[title, src]")
         + &format!("src = WebSources([{{url: \"{page}\", title: \"NSE\"}}])");
     let run = run_on(Surface::Chat);
-    assert!(!render(&run, Some(&json!(markup))).is_ok());
+    assert!(!render(&run, Some(&json!(markup))).await.is_ok());
     assert!(run.viz.drain().is_empty());
     run.pages.note(page);
-    assert!(render(&run, Some(&json!(markup))).is_ok());
+    assert!(render(&run, Some(&json!(markup))).await.is_ok());
     assert_eq!(drawn(run.viz.drain()).1, [page]);
 }
 
@@ -170,7 +170,7 @@ async fn what_is_refused_draws_nothing() {
         (json!(over), "more than the 20000 one rendering may carry"),
     ] {
         let run = run_on(Surface::Chat);
-        let outcome = render(&run, Some(&markup));
+        let outcome = render(&run, Some(&markup)).await;
         let ToolOutcome::Retry(text) = &outcome else {
             panic!("not refused: {outcome:?}")
         };
@@ -178,7 +178,7 @@ async fn what_is_refused_draws_nothing() {
         assert!(text.contains(reason), "{text}");
         assert!(run.viz.drain().is_empty());
     }
-    assert!(!render(&run_on(Surface::Chat), None).is_ok());
+    assert!(!render(&run_on(Surface::Chat), None).await.is_ok());
 }
 
 /// Q-643: a run with no sink says so rather than claiming it drew.
@@ -186,7 +186,7 @@ async fn what_is_refused_draws_nothing() {
 async fn a_run_with_no_sink_says_so_rather_than_claiming_it_drew() {
     let mut run = run_on(Surface::Chat);
     run.viz = VizSink::none();
-    let outcome = render(&run, Some(&json!(VIEW)));
+    let outcome = render(&run, Some(&json!(VIEW))).await;
     assert!(outcome.is_ok());
     let said = outcome.text();
     assert!(said.contains("This surface cannot render UI, so nothing was drawn."));
@@ -242,7 +242,13 @@ async fn every_example_of_the_guides_is_drawn() {
             {
                 run.pages.note(url);
             }
-            let outcome = render(&run, Some(&json!(example)));
+            if example.contains("mcp:") {
+                // A connector no trader here has: the program alone is checked.
+                let checked = crate::agent::openui::check(example, &run.pages);
+                assert!(checked.is_ok(), "{topic}: {example}\n{checked:?}");
+                continue;
+            }
+            let outcome = render(&run, Some(&json!(example))).await;
             assert!(outcome.is_ok(), "{topic}: {example}\n{}", outcome.text());
         }
     }

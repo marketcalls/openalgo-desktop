@@ -197,6 +197,11 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         crate::agent::bots::lasting::migrate,
     ),
     (
+        "135_agent_mcp_permissions",
+        crate::agent::mcp::store::migrate_permissions,
+    ),
+    ("136_agent_media", crate::agent::media::store::migrate),
+    (
         "144_agent_follow_ups",
         crate::agent::follow_ups::store::migrate,
     ),

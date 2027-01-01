@@ -28,6 +28,7 @@ fn db() -> Connection {
     conversations::migrate(&c).unwrap();
     conversations::migrate_identity(&c).unwrap();
     migrate(&c).unwrap();
+    crate::agent::media::store::migrate(&c).unwrap();
     c
 }
 

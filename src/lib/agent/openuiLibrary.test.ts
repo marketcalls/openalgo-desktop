@@ -245,14 +245,11 @@ describe('the guide', () => {
     expect(guide).toContain('Never type a price')
   })
 
-  // Desktop: a view reads no connector, and the web's example of a chart over a
-  // read is one; the guide still says how in words.
   it('charts web figures as a cited donut and a read with Query, its numbers raw', () => {
     const donut = guide.match(/^chart = Chart\("donut".*$/m)?.[0] ?? ''
     expect(donut).not.toBe('')
     expect(guide.split(donut)[1]).toMatch(/^src = WebSources\(/m)
-    expect(guide).toContain('chart rows with Chart(type, q.rows, "x", ["y"])')
-    expect(guide).not.toMatch(/connector|mcp:/)
+    expect(guide).toMatch(/^chart = Chart\("bar", g\.rows,/m)
     expect(guide).not.toMatch(/^\w+ = (Table|Chart)\(.*"\d+(\.\d+)?%"/m)
     expect(guide).toContain('Numbers typed by the assistant')
     expect(guide).toContain('bound with Query, never copied')

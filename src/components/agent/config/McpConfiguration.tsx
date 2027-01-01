@@ -24,11 +24,19 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { McpHeaderRows } from './McpHeaderRows'
+import { McpSignInControls } from './McpSignIn'
 import { McpSignInMethodFields } from './McpSignInMethod'
 import { composedValue, type HeaderDraft, headerRowsProblem, headersFromSaved } from './mcpHeaders'
 import { connectorUrlProblem } from './mcpPaste'
 import { movedKeyProblem, sameServer } from './mcpServerMove'
-import { type SignInDraft, signInDraftProblem } from './mcpSignInDraft'
+import {
+  draftFor,
+  METHOD_TEXT,
+  ownClientOf,
+  type SignInDraft,
+  signInDraftProblem,
+} from './mcpSignInDraft'
+import type { McpSignIn } from './useMcpSignIn'
 
 const MAX_TITLE = 80
 
@@ -78,6 +86,8 @@ function editedHeaders(rows: HeaderDraft[]): Record<string, string | true> {
 }
 
 const WAYS: { method: McpAuthMethod; title: string; text: string }[] = [
+  { method: 'oauth', title: 'Sign in (OAuth)', text: METHOD_TEXT.oauth },
+  { method: 'auto', title: 'Auto-connect', text: METHOD_TEXT.auto },
   {
     method: 'header',
     title: 'API key',
@@ -90,11 +100,25 @@ const WAYS: { method: McpAuthMethod; title: string; text: string }[] = [
   },
 ]
 
-function draftFor(method: McpAuthMethod, connector: McpConnector): SignInDraft {
-  return {
-    method,
-    headers: headersFromSaved(connector.headers),
+/** What a way is, and for a sign-in in use where it is. */
+function wayText(way: (typeof WAYS)[number], connector: McpConnector): string {
+  if (way.method !== connector.auth_method || !connector.sign_in) return way.text
+  const auto = way.method === 'auto'
+  switch (connector.sign_in.state) {
+    case 'signed_in':
+      return auto ? 'Connected with its own client ID.' : 'Signed in.'
+    case 'expired':
+      return 'OpenAlgo lost access. Reconnect to continue.'
+    default:
+      return auto ? 'Not connected. Reconnect to continue.' : 'Sign-in required.'
   }
+}
+
+/** What saving another way does, before it is done. */
+function savingText(method: McpAuthMethod): string {
+  return method === 'oauth'
+    ? 'Saving switches the connector off until you have signed in and a test passes. The current way is removed.'
+    : 'OpenAlgo tests this first and keeps the current way if the server refuses it.'
 }
 
 function Confirm({
@@ -134,7 +158,7 @@ function Confirm({
 }
 
 /** How OpenAlgo connects: one way in use; another is taken only once it answers. */
-function ConnectsSection({ connector }: { connector: McpConnector }) {
+function ConnectsSection({ connector, signIn }: { connector: McpConnector; signIn: McpSignIn }) {
   const queryClient = useQueryClient()
   const active = connector.auth_method ?? 'none'
   const [draft, setDraft] = useState<SignInDraft | null>(null)
@@ -145,6 +169,7 @@ function ConnectsSection({ connector }: { connector: McpConnector }) {
       changeMcpSignIn(connector.key, {
         auth_method: next.method,
         headers: editedHeaders(next.headers),
+        ...ownClientOf(next),
       }),
     onMutate: () => setProblem(null),
     onSuccess: () => {
@@ -176,6 +201,21 @@ function ConnectsSection({ connector }: { connector: McpConnector }) {
         >
           Use this
         </Button>
+      )
+    if (method === 'oauth' || method === 'auto')
+      return (
+        <div className="flex flex-wrap gap-2">
+          <McpSignInControls connector={connector} signIn={signIn} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={signIn.busy}
+            onClick={() => setDraft({ ...draftFor(method, connector), client: 'own' })}
+          >
+            {method === 'auto' ? 'Replace client' : 'Use your own client'}
+          </Button>
+        </div>
       )
     if (method === 'header')
       return (
@@ -209,7 +249,7 @@ function ConnectsSection({ connector }: { connector: McpConnector }) {
             key={way.method}
             label={way.title}
             badge={way.method === active ? 'In use' : null}
-            value={way.text}
+            value={wayText(way, connector)}
             control={controlFor(way.method)}
           >
             {draft?.method === way.method ? (
@@ -220,9 +260,7 @@ function ConnectsSection({ connector }: { connector: McpConnector }) {
                   disabled={change.isPending}
                   showMethod={false}
                 />
-                <p className="text-xs text-muted-foreground">
-                  OpenAlgo tests this first and keeps the current way if the server refuses it.
-                </p>
+                <p className="text-xs text-muted-foreground">{savingText(way.method)}</p>
                 {problem ? (
                   <p role="alert" className="text-sm text-loss">
                     {problem}
@@ -230,7 +268,7 @@ function ConnectsSection({ connector }: { connector: McpConnector }) {
                 ) : null}
                 <div className="flex gap-2">
                   <Button type="button" size="sm" disabled={change.isPending} onClick={save}>
-                    {change.isPending ? 'Testing' : 'Save'}
+                    {change.isPending ? 'Checking' : 'Save'}
                   </Button>
                   <Button
                     type="button"
@@ -436,6 +474,9 @@ function DetailsRows({ connector }: { connector: McpConnector }) {
       {dirty ? (
         <p className="text-xs text-muted-foreground">
           Saving switches it off until a test passes with the new settings.
+          {connector.sign_in && form.url.trim() !== connector.url
+            ? ' Its sign-in is for the saved address, so you sign in again for a new one.'
+            : null}
         </p>
       ) : null}
       {problem ? (
@@ -456,7 +497,13 @@ function DetailsRows({ connector }: { connector: McpConnector }) {
 }
 
 /** The Configuration tab: how it signs in, and for one the trader added, its details. */
-export function McpConfiguration({ servers }: { servers: McpConnector[] }) {
+export function McpConfiguration({
+  servers,
+  signIn,
+}: {
+  servers: McpConnector[]
+  signIn: McpSignIn
+}) {
   const custom = servers.length === 1 && servers[0]?.source === 'custom' ? servers[0] : null
   if (!custom) {
     return (
@@ -467,7 +514,7 @@ export function McpConfiguration({ servers }: { servers: McpConnector[] }) {
   }
   return (
     <div className="space-y-6">
-      <ConnectsSection connector={custom} />
+      <ConnectsSection connector={custom} signIn={signIn} />
       <DetailsRows key={custom.url} connector={custom} />
     </div>
   )

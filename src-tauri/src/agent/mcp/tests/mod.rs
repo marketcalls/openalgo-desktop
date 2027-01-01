@@ -6,16 +6,33 @@
 //!
 //! The connectors themselves (the web's `test_agent_mcp_connectors.py` and
 //! `test_agent_mcp_tool_names.py`): the rules on names, addresses, headers,
-//! modules and a server's own words ([`rules`]), and saving, testing,
-//! switching and using them ([`connectors`]). Nothing here touches the
-//! network.
+//! modules and a server's own words ([`rules`]), saving, testing, switching
+//! and using them ([`connectors`]), what their tools may do without the
+//! trader ([`permissions`]), what the trader reads before allowing one
+//! ([`shown`]), the request sent after they approved it ([`action`]) and
+//! what stays of the settings when a connector is written again ([`kept`]);
+//! [`desk`] is what these share. Signing in to one in the browser
+//! ([`sign_in`]) and the access in use ([`renewal`]) go through a service on
+//! this computer ([`service`]). What an answer shows in the chat is in
+//! [`media`]. Nothing here touches the network.
 
+mod action;
 mod client;
 mod connectors;
+mod desk;
 mod http;
+mod kept;
+mod media;
 mod once;
+mod permissions;
+mod queries;
+mod renewal;
 mod rules;
+mod service;
+mod shown;
+mod sign_in;
 mod toolkit;
+mod views;
 
 use super::client::McpClient;
 use super::registry::McpServerSpec;

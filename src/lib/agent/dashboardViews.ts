@@ -183,7 +183,8 @@ const DASHBOARD_DATA_SECTION = `## Data in a dashboard
 1. Read with Query on the tools below. Never type their numbers into the view.
 2. A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it, and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Pluck a column across rows (pos.positions.pnl), and sum, count or sort it with the built-in functions (@Sum, @Count, @Sort, @Filter) for headline numbers.
-4. Literal numbers are only for figures no read here brings: a page you opened this turn, the operator, or your own working, such as a company's shareholding or quarterly results. Cite that page in WebSources at the address you opened, last in Dashboard([...]), and the card names it; else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%") with a Format.`
+4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {rows: []}), its default shaped like what it returned to you, whose fields it reads. Write its {args} out in the operator's own words, with no $variable, other Query or calculation in them.
+5. Literal numbers are only for figures no read here brings: a page you opened this turn, the operator, or your own working, such as a company's shareholding or quarterly results. Cite that page in WebSources at the address you opened, last in Dashboard([...]), and the card names it; else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%") with a Format.`
 
 /** The generated guide's lines about components a dashboard does not have. */
 const DASHBOARD_REWRITES: ReadonlyArray<[RegExp, string]> = [

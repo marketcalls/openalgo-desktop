@@ -404,7 +404,8 @@ async fn persist(
         if saved {
             // D-017: only a run started on the voice surface can be
             // approved by voice; opened before the card reaches the page.
-            if ctx.surface == crate::agent::contract::tool::Surface::Voice {
+            let spoken = ctx.surface == crate::agent::contract::tool::Surface::Voice;
+            if spoken && requirements.iter().all(may_be_spoken) {
                 app.agent
                     .voice()
                     .windows
@@ -420,7 +421,7 @@ async fn persist(
         } else {
             last.push(Frame::Error {
                 message:
-                    "The approval could not be saved, so this order was not placed. Ask again."
+                    "The approval could not be saved, so nothing was placed, sent or saved. Ask again."
                         .into(),
                 kind: ErrorKind::Internal,
             });
@@ -454,6 +455,12 @@ async fn persist(
     for frame in &last {
         out.turn().push(frame);
     }
+}
+
+/// Whether a spoken yes may approve a call. A request to a connector is
+/// approved by reading the arguments it sends, which nobody reads out.
+fn may_be_spoken(asked: &Requirement) -> bool {
+    asked.tool_name != crate::agent::tools::mcp::ACTION
 }
 
 /// One run's stored state.

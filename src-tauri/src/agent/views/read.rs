@@ -1,11 +1,13 @@
 //! One read of a card, for the signed-in trader's own conversation (the
 //! web's `services/agent/view_reads.py`).
 //!
-//! Nothing is kept between two reads: a card shows what the broker answers
-//! now, so the account's figures are never older than the order that changed
-//! them (openalgo#2845). The web keeps an answer for a few seconds and drops
-//! the account's on every order event.
+//! A connector's tool is read by [`connector`]. Of everything else nothing is
+//! kept between two reads: a card shows what the broker answers now, so the
+//! account's figures are never older than the order that changed them
+//! (openalgo#2845). The web keeps an answer for a few seconds and drops the
+//! account's on every order event.
 
+use super::connector::{self, connector_tool};
 use super::registry::{view, Figures, RefusedState, View, ViewRefused};
 use super::shapes;
 use crate::agent::bots::{service::of_turn, Bot};
@@ -27,7 +29,7 @@ use std::sync::Arc;
 
 /// A card's figures travel to the page on every refresh; a table of a few
 /// hundred rows fits well inside this.
-const MAX_ANSWER_CHARS: usize = 400_000;
+pub(super) const MAX_ANSWER_CHARS: usize = 400_000;
 
 /// What the page gets for one read.
 #[derive(Debug)]
@@ -37,10 +39,12 @@ pub struct ViewAnswer {
     pub source: String,
     /// When, in epoch seconds.
     pub as_of: f64,
+    /// Whether it is an answer given before: only a connector's is kept.
+    pub cached: bool,
 }
 
-/// One read for `user`'s conversation: `name` from the registry, with the
-/// arguments the card sent.
+/// One read for `user`'s conversation: `name` from the registry or a
+/// connector's tool, with the arguments the card sent.
 pub async fn read(
     app: &Arc<AppState>,
     user: &str,
@@ -57,6 +61,11 @@ pub async fn read(
     let Some(chat) = owned else {
         return Err(refused(404, "That chat is not here."));
     };
+    if let Some(tool) = connector_tool(name) {
+        let bot = bot_of(app, chat.bot_id, user).await?;
+        let scope = bot.scope(app.agent.toolkits(), false);
+        return connector::read(app, &chat, &scope, &tool, args).await;
+    }
     let Some(view) = view(name) else {
         let message = "This is not something a card can read.";
         return Err(refused(404, message));
@@ -117,10 +126,11 @@ pub async fn read(
         data,
         source,
         as_of: app.now().timestamp_millis() as f64 / 1000.0,
+        cached: false,
     })
 }
 
-fn refused(status: u16, message: &str) -> ViewRefused {
+pub(super) fn refused(status: u16, message: &str) -> ViewRefused {
     ViewRefused {
         status,
         message: message.into(),
@@ -129,7 +139,7 @@ fn refused(status: u16, message: &str) -> ViewRefused {
 }
 
 /// A read that failed inside OpenAlgo (the log has why).
-fn broken() -> ViewRefused {
+pub(super) fn broken() -> ViewRefused {
     ViewRefused {
         status: 500,
         message: "This read failed inside OpenAlgo. Try again shortly.".into(),

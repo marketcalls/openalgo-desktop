@@ -3,9 +3,10 @@
 //! Tests install stand-in connectors, or keep the saved ones and answer for
 //! them all ([`answer_for_all`]); nothing here reaches a network.
 
-use super::client::{McpClient, ServerCheck, ToolList, ToolResult};
+use super::client::{McpClient, ServerCheck, ToolResult};
 use super::errors::McpError;
 use super::headers::Credentials;
+use super::listing::ToolList;
 use super::registry::{Connector, McpServerSpec, Source};
 use super::transport::{Clock, Failure, Header, Timeouts, Transport};
 use super::wire::Reply;

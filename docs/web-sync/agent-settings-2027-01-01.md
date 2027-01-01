@@ -96,19 +96,12 @@ The pages are the web's (`src/components/agent/config/Mcp*.tsx`, `mcp*.ts`,
 at `/agent/config/connectors/<module or custom>/<name>`, and the dialog that adds
 one in two steps, with a pasted configuration read in the page.
 
-Not carried yet, so not shown: the permission for each tool (allow, ask, block)
-with its approval card, signing in to a connector in the browser or with a
-client of the trader's own, `sql`, pictures and views a tool returns, modules
-other than NSE India's with their logos and "Reviewed" marks, and "Try in chat",
-which writes into the chat page's message box.
+Not carried in this part: views a tool returns, and modules other than NSE
+India's with their logos and "Reviewed" marks. What the next part carried is in
+[agent-connectors-2027-01-01.md](agent-connectors-2027-01-01.md).
 
 Different from the web:
 
-- **Only a tool that says it only reads is offered** from a connector the trader
-  added, and only when its name agrees. The web lets the trader allow the rest
-  one by one; here they are listed as not used yet, on a **Tools** tab that
-  stands where the web has Permissions. An order's or money's name is never
-  offered on either.
 - **A service that asks for a browser sign-in** is said to, and can be added with
   a key if it gives one out.
 - **A connector is saved only after it answered.** The web's older route also

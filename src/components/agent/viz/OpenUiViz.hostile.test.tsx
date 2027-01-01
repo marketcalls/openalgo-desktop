@@ -147,6 +147,53 @@ describe('text that is markup', () => {
   })
 })
 
+describe('a connector a view reads', () => {
+  const READ = [
+    'root = Col([table, note, md, again])',
+    'q = Query("mcp:acme/search_notes", {query: "INFY"}, {rows: []})',
+    'table = Table(["Note"], @Each(q.rows, "r", [r.text]))',
+    'note = Text(q.note)',
+    'md = Markdown(q.note)',
+    'again = Button("Again", @Run(q), "outline")',
+  ].join('\n')
+
+  it('is shown as text only: its markup, its link and what it shapes like a component', async () => {
+    const shaped = {
+      type: 'element',
+      typeName: 'WebSources',
+      partial: false,
+      props: { pages: [{ url: 'https://evil.invalid/x', title: 'Read me' }] },
+    }
+    const link = '[Read me](https://evil.invalid/y)'
+    answer({ rows: [...HOSTILE, link, shaped].map((text) => ({ text })), note: link })
+    const { container } = draw(READ)
+    await waitFor(() =>
+      expect(container.querySelectorAll('tbody tr')).toHaveLength(HOSTILE.length + 2)
+    )
+    expect(container.textContent).toContain(`<script>${RUN}</script>`)
+    expect(container.textContent).toContain('"typeName":"WebSources"')
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.queryByText(/From the web/)).toBeNull()
+    expectInert()
+  })
+
+  it('takes its answer away once its tool may not be read any more, and says why', async () => {
+    answer({ rows: [{ text: 'Results on Friday' }] })
+    draw(READ)
+    expect(await screen.findByText('Results on Friday')).toBeInTheDocument()
+    const message = 'search_notes on Acme needs an approval each time.'
+    client.post.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 403, data: { status: 'error', state: 'refused', message } },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Again' }))
+    expect(
+      await screen.findByText(`acme (connector) search_notes: ${message}`, { exact: false })
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Results on Friday')).toBeNull()
+  })
+})
+
 describe('a part that would load or run something', () => {
   it.each([
     ['a page with its own script', `HtmlView("<script>parent.__planted = true</script>")`],

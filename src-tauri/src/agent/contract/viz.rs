@@ -8,7 +8,8 @@
 //! hundred candles costs the conversation one sentence.
 //!
 //! Every rendering tier travels this way: `viz` charts and cards, `ui`
-//! markup from `render_ui`, `chart_command` for the `/charts` chart.
+//! markup from `render_ui`, `chart_command` for the `/charts` chart, `media`
+//! of a connector's answer.
 //!
 //! The sink belongs to one run and is dropped with it; there is no
 //! registry keyed by run id to leak. It holds at most
@@ -42,20 +43,23 @@ pub const MAX_TURN_VIEWS: usize = 4;
 /// The kind of a `show_data` view.
 pub const DATA_VIEW_KIND: &str = "data_view";
 
+/// The kind of the card that signs the trader in to a connector.
+pub const SIGN_IN_KIND: &str = "connector_sign_in";
+
 /// What an answer's caps count a rendering as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Counted {
     Chart,
     /// A `show_data` view.
     View,
-    /// A data tool's card.
+    /// A data tool's card, or one that signs in to a connector.
     Card,
 }
 
 impl Counted {
     pub fn of(kind: &str) -> Counted {
         match kind {
-            SNAPSHOT_KIND => Counted::Card,
+            SNAPSHOT_KIND | SIGN_IN_KIND => Counted::Card,
             DATA_VIEW_KIND => Counted::View,
             _ => Counted::Chart,
         }
@@ -76,14 +80,13 @@ struct Drawn {
     queue: VecDeque<Entry>,
     charts: usize,
     views: usize,
-    /// The reads the answer has a card of, by [`VizSink::claim_card`]'s key.
+    /// What the answer has a card of, by [`VizSink::claim_card`]'s key.
     cards: HashSet<String>,
 }
 
 impl Drawn {
     /// Count `frame` against its cap, or refuse it once the answer has its
-    /// most. A data tool's card is counted by the read it shows
-    /// ([`VizSink::claim_card`]).
+    /// most. A card is counted by what it is of ([`VizSink::claim_card`]).
     fn has_room_for(&mut self, frame: &Frame) -> bool {
         let Frame::Viz { kind, .. } = frame else {
             return true;

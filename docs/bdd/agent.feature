@@ -2038,20 +2038,487 @@ Feature: The Agent and the chart Assistant
     And nothing is sent to the new address
 
   # Source: src-tauri/src/agent/mcp/registry.rs
-  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "the_page_says_which_tools_the_agent_may_use"
-  # Test: src-tauri/src/agent/mcp/tests/rules.rs "a_tool_that_may_act_waits_and_the_servers_word_opens_nothing"
-  # Test: src/components/agent/config/McpPanel.test.tsx "says which tools the agent can use and which it cannot yet"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "the_page_says_what_each_tool_may_do"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_tool_that_may_act_is_never_allowed"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "an_order_tool_is_named_as_not_available_and_cannot_be_set"
+  # Test: src-tauri/src/agent/mcp/tests/rules.rs "a_tool_that_may_act_asks_and_the_servers_word_opens_nothing"
   @FR-AI-75
-  Scenario Outline: Which tools of an added service the Agent may use
+  Scenario Outline: What a tool of an added service does at first
     Given an added service that lists a tool named "<tool>" and marks it <mark>
-    When the trader opens the connector's page
+    When the trader opens the connector's Permissions tab
     Then the tool is shown as <shown>
 
     Examples:
-      | tool         | mark                | shown                 |
-      | search_notes | as only reading     | used by the Agent     |
-      | save_note    | as changing things  | not used yet          |
-      | place_order  | as only reading     | never offered         |
+      | tool         | mark                     | shown                                   |
+      | search_notes | as only reading          | Allow                                   |
+      | save_note    | as changing things       | Ask first, and Allow cannot be chosen   |
+      | bare_note    | not at all               | Ask first, and Allow cannot be chosen   |
+      | erase_notes  | as deleting              | Ask first, marked as one that deletes   |
+      | cancel_alert | as only reading          | Ask first, and Allow cannot be chosen   |
+      | place_order  | as only reading          | Not available, with no choice at all    |
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "only_a_tool_the_last_test_listed_can_be_set"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "null_puts_a_tool_back_on_the_default"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_blocked_tool_answers_nothing_that_was_kept"
+  # Test: src/components/agent/config/McpPanel.test.tsx "sets one tool, and puts it back on the default"
+  @FR-AI-85
+  Scenario: Blocking one tool
+    Given a connector whose tool "search_notes" is set to Allow
+    When the trader sets that tool to Blocked
+    Then the Agent is no longer told of it, and a call of it sends nothing
+    And "Use default" puts it back on the connector's default
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "the_default_covers_every_tool_without_its_own_setting"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_group_is_set_at_once_or_not_at_all"
+  # Test: src/components/agent/config/McpPanel.test.tsx "never offers Allow on a locked tool, and Allow on its group skips it"
+  # Test: src/components/agent/config/McpPanel.test.tsx "sets the default for every tool not set on its own"
+  @FR-AI-85
+  Scenario: The default and a whole group
+    When the trader sets a connector's default to Blocked
+    Then every tool without a setting of its own is blocked, and so is one the service adds later
+    And a choice for a whole group is saved for all of its tools at once
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_changed_tool_asks_until_it_is_allowed_again"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_tool_added_later_asks_until_it_is_allowed"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_choice_made_from_an_older_list_is_refused"
+  # Test: src/components/agent/config/McpPanel.test.tsx "says why a tool that was allowed asks first, until it is allowed again"
+  @FR-AI-86
+  Scenario Outline: A service changes a tool the trader allowed
+    Given a tool that is set to Allow
+    When its service <change>
+    Then the Agent no longer calls it on its own
+    And the page says why, until the trader allows it again
+
+    Examples:
+      | change                    |
+      | changes its description   |
+      | changes its title         |
+      | changes its arguments     |
+      | changes its marks         |
+      | adds another tool         |
+
+  # Source: src-tauri/src/agent/mcp/saved_tools.rs, src-tauri/src/agent/mcp/catalogue.rs
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "the_page_shows_the_words_the_agent_is_given"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "every_text_the_agent_is_given_is_on_the_page"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_changed_tool_is_shown_with_what_it_said_before"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "characters_that_cannot_be_seen_are_written_out"
+  # Test: src/components/agent/config/McpToolDetails.test.tsx "shows a changed tool as it was and as it is, and names what changed"
+  @FR-AI-86
+  Scenario: Reading a tool before allowing it
+    Given a connector's service changed the description of an argument of a tool that was allowed
+    When the trader opens the Permissions tab
+    Then the page shows the tool's whole description and arguments as the Agent is given them
+    And beside them what they said when the trader allowed the tool
+    And a character that cannot be seen is written out
+
+  # Source: src-tauri/src/agent/mcp/saved_tools.rs
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_tool_too_long_to_show_always_asks"
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "the_saved_words_of_a_connector_are_bounded"
+  @FR-AI-86
+  Scenario: A tool too long to show
+    Given a tool whose description and arguments are longer than the page can show
+    When the trader sets it to Allow
+    Then the change is refused with the reason, and the tool still asks first
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/shown.rs "a_tool_there_is_no_room_for_any_more_is_not_called"
+  @FR-AI-86
+  Scenario: An allowed tool the page can no longer show
+    Given a tool the trader allowed, whose words no longer fit beside those of the connector's other tools
+    When the Agent calls it
+    Then nothing is sent without asking the trader first
+    And once it can be shown again it waits to be allowed as a new tool
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/kept.rs "another_address_keeps_what_holds_a_tool_back_and_allows_nothing"
+  # Test: src-tauri/src/agent/mcp/tests/kept.rs "every_other_write_keeps_the_settings"
+  # Test: src-tauri/src/agent/mcp/tests/kept.rs "a_block_saved_during_another_change_is_kept"
+  @FR-AI-86
+  Scenario: A connector moves to another address
+    Given a connector with one tool on Allow and one on Blocked
+    When the trader changes its address and its test passes there
+    Then the first tool asks first until the trader allows it again
+    And the blocked tool stays blocked, also when the new service lists it only later
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs, src/components/agent/ConnectorRequestCard.tsx
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "every_level_asks_and_what_is_approved_is_sent"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "the_card_shows_exactly_what_is_sent"
+  # Test: src/components/agent/ConnectorRequestCard.test.tsx "names the connector, the tool and why, and shows the exact text that is sent"
+  @FR-AI-87
+  Scenario: Approving a request to a connector
+    Given a connector whose tool "save_note" asks first
+    When the Agent wants to save a note with it
+    Then the answer waits, also at Full access, and a card shows the connector, the tool and the whole text that is sent
+    And nothing is sent until the trader approves it
+    And once approved exactly that text is sent
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "nothing_is_sent_once_what_was_approved_has_changed"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "an_approval_is_for_its_own_arguments"
+  @FR-AI-87
+  Scenario Outline: What was approved is no longer there
+    Given a card that waits for the trader's approval
+    When <change> and the trader approves the card
+    Then nothing is sent
+    And the Agent says that it is not what the trader was asked about any more
+
+    Examples:
+      | change                                             |
+      | the service describes the tool otherwise           |
+      | the service marks the tool as deleting             |
+      | the connector has another address or key           |
+      | the tool is blocked or the connector switched off  |
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "what_cannot_be_sent_draws_no_card_and_says_what_to_mend"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "a_request_that_cannot_be_made_does_not_stop_the_answer"
+  @FR-AI-87
+  Scenario Outline: A request nobody is asked about
+    When the Agent wants to send <request>
+    Then no card is shown and nothing is sent
+    And the Agent is told what to mend and goes on
+
+    Examples:
+      | request                                       |
+      | arguments that are no object of names         |
+      | more than 200,000 characters                  |
+      | a text with a character that cannot be seen   |
+      | something to a tool the trader blocked        |
+      | something to a tool named for an order        |
+
+  # Source: src-tauri/src/agent/run/mod.rs
+  # Test: src-tauri/src/agent/voice/tests/runs.rs "a_request_to_a_connector_is_never_approved_by_voice"
+  @FR-AI-87
+  Scenario: A spoken yes approves no request
+    Given a spoken answer that waits with a request to a connector
+    When the trader says "Yes, go ahead."
+    Then nothing is sent, and the card still waits on the screen
+
+  # Source: src-tauri/src/agent/mcp/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "an_answer_that_says_nothing_is_unclear_and_never_sent_again"
+  # Test: src/lib/agent/failedActions.test.ts "sends the trader to the connected service for a request, not to the order book"
+  @FR-AI-88
+  Scenario: A service that gives no clear answer to an approved request
+    Given the trader approved a request to a connector
+    When its service answers nothing that says whether it was done
+    Then the request is not sent again
+    And the chat says that it may or may not have gone through and to look in the connected service
+
+  # Source: src-tauri/src/agent/tools/mcp/action.rs, src-tauri/src/agent/mcp/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "an_answer_stopped_before_it_is_sent_sends_nothing"
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "what_came_of_it_is_written_down_after_the_answer_was_stopped"
+  @FR-AI-88
+  Scenario: Stopping an answer after the approval
+    Given the trader approved a request to a connector
+    When the trader stops the answer before the request has left
+    Then nothing is sent
+    But a request that is on its way ends, and the audit trail has what came of it
+
+  # Source: src-tauri/src/agent/mcp/oauth/flow.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_connector_is_signed_in_to_and_saved_once_it_answered"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "is signed in to first, and added once the trader connects"
+  @FR-AI-89
+  Scenario: Adding a connector the trader signs in to
+    Given a server that asks for a sign-in and names its service
+    When the trader adds it and signs in on the service's page
+    Then OpenAlgo shows which service signed them in and waits
+    And the connector is saved once the trader pressed Connect and its server answered
+
+  # Source: src-tauri/src/agent/mcp/oauth/flow.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "only_the_browser_this_sign_in_waits_for_is_taken"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "nobody_else_finishes_it_and_nobody_twice"
+  # Test: src-tauri/src/server/tests/agent_connector_sign_in.rs "a_stranger_at_the_callback_gets_one_plain_page"
+  @FR-AI-89
+  Scenario: Somebody else comes back in the trader's place
+    Given a sign-in to a connector that waits for the trader's browser
+    When an answer comes that is not this sign-in's, or from another address
+    Then it is turned away with one plain page
+    And the sign-in goes on waiting
+
+  # Source: src-tauri/src/agent/mcp/oauth/flow.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "from_another_computer_the_session_has_to_come_back"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_sign_in_from_elsewhere_needs_openalgo_at_its_https_address"
+  # Test: src-tauri/src/server/tests/proxy.rs "a_connector_sign_in_from_elsewhere_comes_back_with_its_session"
+  @FR-AI-89
+  Scenario: Signing in to a connector from another computer
+    Given OpenAlgo runs on a server and the trader uses it from another computer
+    When the trader signs in to a connector
+    Then it works at OpenAlgo's public https address, in the browser that is signed in to OpenAlgo
+    But at a plain http address the trader is told what is missing, and nothing is begun
+
+  # Source: src-tauri/src/agent/mcp/oauth/reach.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_service_cannot_lead_openalgo_astray"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_redirect_is_not_followed"
+  # Test: src-tauri/src/agent/mcp/oauth/reach.rs "a_name_that_leads_to_this_computer_or_its_network_is_not_dialled"
+  @FR-AI-89
+  Scenario: A server that leads the sign-in somewhere else
+    Given a connector on the internet
+    When it names a sign-in address on this computer, on the local network or without https
+    Then OpenAlgo does not contact that address
+    And the trader is told that the sign-in cannot be used
+
+  # Source: src-tauri/src/agent/mcp/oauth/party.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "the_page_and_the_address_of_the_access_are_one_service"
+  # Test: src-tauri/src/agent/mcp/oauth/discovery.rs "a_service_on_two_sites_is_refused_and_both_are_named"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "says why a sign-in the server describes is not used"
+  @FR-AI-89
+  Scenario: A server that shows one service and sends the access to another
+    Given a server that names a sign-in page the trader knows
+    When the address that would give the access belongs to somebody else
+    Then OpenAlgo does not connect the two and names both
+    And nothing is registered, opened or sent
+
+  # Source: src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "nothing_given_before_a_lock_is_saved_after_it"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_lock_keeps_a_saved_connector_as_it_was"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_lock_during_a_reconnect_saves_nothing"
+  @FR-AI-89
+  Scenario: OpenAlgo is locked while a service answers
+    Given a sign-in to a connector that is about to be saved
+    When OpenAlgo is locked or signed out before it is
+    Then nothing is saved, also when somebody has signed in to OpenAlgo again since
+    And the access just given is ended at the service
+
+  # Source: src-tauri/src/agent/mcp/oauth/client.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_client_id_and_secret_connect_at_once"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "the_traders_own_client_goes_only_to_its_service"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "takes a client ID and secret, and keeps no Authorization header with them"
+  @FR-AI-89
+  Scenario: A client ID and secret the trader made at the service
+    Given a service where the trader made a client ID and secret for OpenAlgo
+    When the trader enters both
+    Then the connector is connected without a page in the browser
+    And the secret is sent to that service only
+
+  # Source: src-tauri/src/agent/mcp/adding.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "how_a_connector_signs_in_is_changed_once_the_new_way_works"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "nothing_is_kept_of_a_sign_in_the_server_does_not_take"
+  @FR-AI-89
+  Scenario: A new way to sign in that does not work
+    Given a connector that works
+    When the trader changes how it signs in and its server does not answer to the new way
+    Then the connector stays as it was
+    And the access just given is ended at the service
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "access_about_to_end_is_renewed_once_for_everybody"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "access_turned_away_is_renewed_once"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_busy_service_is_asked_again_later"
+  @FR-AI-90
+  Scenario: Access that is about to end
+    Given a connector the trader signed in to
+    When its access is about to end and several answers use it at once
+    Then it is renewed one time and all of them go on
+    And a service that is only busy is asked again later
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs, src-tauri/src/agent/tools/mcp/sign_in.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_refused_renewal_ends_the_sign_in"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_renewal_without_an_answer_is_not_repeated"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "the_chat_shows_where_to_sign_in"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "reconnects a sign-in that stopped working"
+  @FR-AI-90
+  Scenario: A sign-in the service has ended
+    Given a connector whose service does not renew the sign-in any more
+    When the Agent wants to use it
+    Then nothing is sent to it
+    And the chat shows a card to sign in again
+    And the connector's page says since when and why
+
+  # Source: src-tauri/src/agent/mcp/oauth/record.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "access_stays_with_its_connector_and_its_address"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "no_token_is_logged"
+  @FR-AI-90
+  Scenario: Where a sign-in is sent
+    Given a connector the trader signed in to
+    When its address is changed
+    Then the sign-in is not sent to the new address
+    And no token is in the log or on a page
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_renewal_is_shared_by_one_sign_in_only"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "what_is_left_of_the_access_ends_with_a_sign_out"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_renewal_that_could_not_be_saved_is_for_the_same_connector_only"
+  @FR-AI-90
+  Scenario: The connector changes while its access is renewed
+    Given a connector whose access is being renewed
+    When the trader gives it another address and signs in there, or signs out
+    Then the access of the sign-in before is sent to nobody
+    And the new sign-in is renewed on its own
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_sign_out_during_a_renewal_wins"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_deleted_connector_takes_its_sign_in_with_it"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "signs out"
+  @FR-AI-90
+  Scenario: Signing out of a connector
+    Given a connector the trader signed in to
+    When the trader signs out of it or deletes it
+    Then OpenAlgo forgets the sign-in and ends it at the service
+    And a renewal that was under way is not kept
+
+  # Source: src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "an_approval_does_not_outlive_the_sign_in_it_was_given_under"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "an_approved_request_is_not_repeated_with_renewed_access"
+  @FR-AI-90
+  Scenario: An approval and another account
+    Given a request to a connector that waits for the trader's approval
+    When the trader signs in to the connector again, perhaps with another account
+    Then the approval given before sends nothing
+
+  # Source: src-tauri/src/agent/tools/mcp/media.rs, src-tauri/src/agent/media/found.rs
+  # Test: src-tauri/src/agent/mcp/tests/media.rs "what_an_answer_marks_as_media_is_in_the_chat"
+  # Test: src/components/agent/Message.media.test.tsx "shows an image and a video from this server under the answer"
+  @FR-AI-91
+  Scenario: A connector makes an image
+    Given a connector that makes images
+    When the trader asks for one and the connector answers with it
+    Then the chat shows it under the answer, and in the step of that call
+    And it is there again when the chat is opened later
+
+  # Source: src-tauri/src/agent/tools/mcp/media.rs, src-tauri/src/agent/media/links.rs
+  # Test: src-tauri/src/agent/mcp/tests/media.rs "an_address_the_answer_names_is_shown_only_when_it_is_chosen"
+  # Test: src-tauri/src/agent/media/tests.rs "only_the_exact_address_of_its_own_chat_is_found"
+  @FR-AI-91
+  Scenario: An answer that only names an address
+    When a connector's answer names the address of a video in its text
+    Then nothing is fetched and the Agent is told that it is not shown
+    And the Agent can show exactly that address, in this chat only
+
+  # Source: src-tauri/src/agent/media/fetch.rs, src-tauri/src/agent/outbound/place.rs
+  # Test: src-tauri/src/agent/media/tests.rs "only_the_public_internet_is_reached"
+  # Test: src-tauri/src/agent/media/tests.rs "a_redirect_is_followed_when_each_step_is_allowed"
+  # Test: src-tauri/src/agent/media/tests.rs "what_openalgo_does_not_show_is_not_found"
+  # Test: src-tauri/src/agent/media/tests.rs "what_is_not_what_it_says_is_not_kept"
+  # Test: src-tauri/src/agent/media/tests.rs "a_body_over_the_limit_is_not_read_to_its_end"
+  # Test: src-tauri/src/agent/mcp/tests/media.rs "show_media_says_what_became_of_the_item"
+  @FR-AI-91
+  Scenario Outline: Media that is not kept
+    When a connector answers with <item>
+    Then nothing of it is kept
+    And the Agent is told why, and the answer goes on
+
+    Examples:
+      | item                                                    |
+      | an address on this computer or its network              |
+      | an address that sends OpenAlgo on to such a one         |
+      | a page that calls itself an image                       |
+      | an SVG drawing                                          |
+      | an image or sound over 20 MB, or a video over 100 MB    |
+
+  # Source: src-tauri/src/server/routes/agent/media.rs, src-tauri/src/agent/media/serving.rs
+  # Test: src-tauri/src/server/tests/agent_media.rs "the_owner_gets_the_file_and_it_can_only_be_media"
+  # Test: src-tauri/src/server/tests/agent_media.rs "nobody_else_gets_it"
+  # Test: src-tauri/src/server/tests/agent_media.rs "a_part_of_the_file_is_sent_when_it_is_asked_for"
+  @FR-AI-92
+  Scenario: The chat loads its media from OpenAlgo
+    Given an image in a chat of the signed-in trader
+    When the chat shows or downloads it
+    Then it comes from OpenAlgo and can be nothing but an image
+    And without the trader's sign-in, or through another chat, there is no answer with it
+
+  # Source: src-tauri/src/agent/media/store.rs
+  # Test: src-tauri/src/agent/media/tests.rs "a_deleted_chat_takes_its_media_with_it_and_no_other"
+  # Test: src-tauri/src/agent/media/tests.rs "an_account_reset_removes_every_chats_media"
+  # Test: src-tauri/src/agent/media/tests.rs "a_start_removes_what_no_chat_names"
+  # Test: src-tauri/src/server/tests/agent_media.rs "a_deleted_chat_leaves_nothing_to_load"
+  @FR-AI-92
+  Scenario Outline: When kept media goes
+    Given chats with images, videos and sound
+    When <event>
+    Then <gone> is removed from this computer
+
+    Examples:
+      | event                              | gone                                  |
+      | the trader deletes a chat          | what that chat kept, and no other     |
+      | the account is reset               | what every chat kept                  |
+      | OpenAlgo starts after a power cut  | a file that belongs to no chat        |
+
+  # Source: src-tauri/src/agent/media/store.rs
+  # Test: src-tauri/src/agent/media/tests.rs "a_chat_and_the_computer_keep_only_so_much"
+  @FR-AI-92
+  Scenario: The room for media is used up
+    Given a chat with 200 items, or 2 GB of media in every chat together
+    When a connector answers with another item
+    Then it is not kept, and the Agent is told that there is no room
+
+  # Source: src-tauri/src/agent/tools/mcp/query.rs, src-tauri/src/agent/tools/mcp/answer.rs
+  # Test: src-tauri/src/agent/mcp/tests/queries.rs "a_list_of_records_is_queried_without_another_call"
+  # Test: src-tauri/src/agent/mcp/tests/queries.rs "a_list_of_records_goes_as_a_table_in_fewer_pages"
+  @FR-AI-93
+  Scenario: A question over a long answer
+    Given a connector answered with a list of 500 companies
+    When the Agent needs the ten that rose the most
+    Then it picks them out of the whole list in one step
+    And the connector is not asked again
+
+  # Source: src-tauri/src/agent/tools/mcp/query.rs
+  # Test: src-tauri/src/agent/tools/mcp/query/tests.rs "a_query_reads_the_table_and_nothing_else"
+  # Test: src-tauri/src/agent/tools/mcp/query/tests.rs "a_runaway_query_is_stopped_in_time"
+  @FR-AI-93
+  Scenario: What such a question can reach
+    When the Agent's question names a file, another table, a setting or a change
+    Then it is refused and nothing is read or changed
+    And a question that takes too long or too much memory is ended
+
+  # Source: src-tauri/src/agent/tools/mcp/call.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "a_query_reads_what_was_approved_and_sends_nothing"
+  @FR-AI-93
+  Scenario: A question over the answer of an approved request
+    Given the trader approved a request and its answer is a long list
+    When the Agent asks a question over that answer
+    Then it reads the answer that is there and sends nothing
+
+  # Source: src-tauri/src/agent/views/connector.rs
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_view_reads_a_tool_set_to_allow_and_asks_for_it_once_a_minute"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_failure_is_kept_as_long_as_the_client_keeps_its_own"
+  @FR-AI-94
+  Scenario: A view that reads a connector
+    Given a view that reads a connector's tool set to Allow every five seconds
+    When it is on screen for a minute
+    Then the connector is asked once
+    And the view names the connector as its source
+
+  # Source: src-tauri/src/agent/views/connector.rs
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "only_a_tool_the_agent_calls_by_itself_is_read"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_tool_that_may_not_be_read_any_more_stops_at_the_next_read"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_view_reads_only_a_connector_its_chats_bot_has"
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "takes its answer away once its tool may not be read any more, and says why"
+  @FR-AI-94
+  Scenario Outline: A view is not the way round a permission
+    Given a view that reads a connector's tool
+    When <change>
+    Then the next read is refused and the connector is asked nothing
+    And the view says why and shows nothing it read before
+
+    Examples:
+      | change                                                            |
+      | the trader sets the tool to Ask first                             |
+      | the trader sets the tool to Blocked                               |
+      | its service describes the tool otherwise than when it was allowed |
+      | the chat's bot does not have the connector                        |
+      | the trader switches the connector or external data off            |
+
+  # Source: src-tauri/src/agent/views/connector.rs, src-tauri/src/agent/openui/connectors.rs
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_view_sends_only_what_the_trader_wrote"
+  # Test: src-tauri/src/agent/openui/tests.rs "what_a_view_sends_a_connector_is_written_out"
+  @FR-AI-94
+  Scenario: What a view sends a connector
+    Given the trader asked for news on SBIN and holds other shares
+    When a view would send the connector a holding or anything else the trader did not write
+    Then the view is not drawn and nothing is sent
+
+  # Source: src/lib/agent/viewRead.ts
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "is shown as text only: its markup, its link and what it shapes like a component"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_chat_whose_view_read_a_connector_has_read_outside_text"
+  @FR-AI-94
+  Scenario: What a connector answers a view
+    Given a connector whose answer holds markup, a link and an instruction
+    When a view reads it
+    Then all of it is shown as letters, and nothing opens or runs
+    And what the bot would keep for good in that chat waits for the trader
 
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
@@ -2087,10 +2554,11 @@ Feature: The Agent and the chart Assistant
     Then the Agent sends nothing more to it in that answer
 
     Examples:
-      | change       |
-      | edits        |
-      | switches off |
-      | deletes      |
+      | change           |
+      | edits            |
+      | switches off     |
+      | blocks a tool of |
+      | deletes          |
 
   # Source: src-tauri/src/agent/models/service.rs
   # Test: src-tauri/src/agent/models/tests.rs "a_models_own_key_is_not_kept_for_another_server"

@@ -166,11 +166,12 @@ metrics = Query("tool_name", {arg1: value, arg2: $binding}, {}, refreshInterval?
 1. Read with Query on the tools below. Never type their numbers into the view.
 2. A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it, and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Pluck a column across rows (pos.positions.pnl), and sum, count or sort it with the built-in functions (@Sum, @Count, @Sort, @Filter) for headline numbers.
-4. Literal numbers are only for figures no read here brings: a page you opened this turn, the operator, or your own working, such as a company's shareholding or quarterly results. Cite that page in WebSources at the address you opened, last in Dashboard([...]), and the card names it; else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%") with a Format.
+4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {rows: []}), its default shaped like what it returned to you, whose fields it reads. Write its {args} out in the operator's own words, with no $variable, other Query or calculation in them.
+5. Literal numbers are only for figures no read here brings: a page you opened this turn, the operator, or your own working, such as a company's shareholding or quarterly results. Cite that page in WebSources at the address you opened, last in Dashboard([...]), and the card names it; else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%") with a Format.
 
 ## Available Tools
 
-Read these with Query(). Use ONLY these.
+Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connector tool set to Allow.
 
 - quotes(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, quote?: object}
   One instrument's quote: last price, day open, high, low, previous close, volume.

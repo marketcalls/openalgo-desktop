@@ -13,16 +13,23 @@ export function tool(name: string, overrides: Partial<McpConnectorTool> = {}): M
     name,
     title: '',
     description: '',
+    input_schema: null,
+    cut: false,
     read_only_hint: null,
     destructive_hint: null,
+    access: null,
     group: 'write',
-    offered: false,
+    permission: 'ask',
+    own_permission: null,
+    locked: null,
+    review: null,
+    was: null,
     ...overrides,
   }
 }
 
 function readTools(names: string[]): McpConnectorTool[] {
-  return names.map((name) => tool(name, { group: 'read', offered: true }))
+  return names.map((name) => tool(name, { access: 'read', group: 'read', permission: 'allow' }))
 }
 
 export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConnector {
@@ -41,12 +48,14 @@ export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConn
     module_slug: 'nse',
     headers: [],
     tools: readTools(['get_stock_history', 'get_52_week_high_low', 'nse_lookup_symbol']),
+    default_permission: 'allow',
     unavailable_tools: [],
     last_test_ok: null,
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
     auth_method: null,
+    sign_in: null,
     server_info: null,
     ...overrides,
   }
@@ -79,12 +88,14 @@ export function customConnector(overrides: Partial<McpConnector> = {}): McpConne
     module_slug: null,
     headers: [{ name: 'X-Api-Key', set: true, fingerprint: '...wxyz sha256:0123456789ab' }],
     tools: [],
+    default_permission: 'allow',
     unavailable_tools: [],
     last_test_ok: null,
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
     auth_method: 'header',
+    sign_in: null,
     server_info: null,
     ...overrides,
   }
@@ -95,7 +106,7 @@ export const TESTED_TOOLS: McpConnectorTool[] = [
     description: 'Search the notes.',
     read_only_hint: true,
     group: 'read',
-    offered: true,
+    permission: 'allow',
   }),
   tool('save_note', { description: 'Save a note.' }),
 ]

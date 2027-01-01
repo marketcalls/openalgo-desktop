@@ -69,6 +69,7 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::AgentViews
                     | Bucket::AgentViewState
                     | Bucket::AgentTransfer
+                    | Bucket::AgentMedia
                     | Bucket::AlertTest
                     | Bucket::ChartSyncSave
                     | Bucket::ChartSyncSummary
@@ -148,6 +149,10 @@ pub enum Bucket {
     /// Reading a file for an import, and importing it (web
     /// `TRANSFER_RATE_LIMIT`, 20 per minute): each reads the whole file.
     AgentTransfer,
+    /// The images, videos and sound of a chat (web `MEDIA_RATE_LIMIT`, 600
+    /// per minute): a page loads many at once, and a video asks for a part
+    /// with every jump.
+    AgentMedia,
     /// An alert channel's test message (web `TEST_RATE_LIMIT` in
     /// `blueprints/alert_channels.py`, 5 per minute): a real send to a real
     /// account.
@@ -191,6 +196,7 @@ impl Bucket {
             Bucket::AgentViews => (300, Duration::from_secs(60)),
             Bucket::AgentViewState => (60, Duration::from_secs(60)),
             Bucket::AgentTransfer => (20, Duration::from_secs(60)),
+            Bucket::AgentMedia => (600, Duration::from_secs(60)),
             Bucket::AlertTest => (5, Duration::from_secs(60)),
             Bucket::ChartSyncSave | Bucket::ChartSyncState | Bucket::DeviceWatchlists => {
                 (60, Duration::from_secs(60))

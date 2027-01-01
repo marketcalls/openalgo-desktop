@@ -59,6 +59,7 @@ import type {
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
 import { failureOf } from './failedActions'
+import { readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { writtenAt } from './timeStamps'
 import {
@@ -189,6 +190,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
   const tools: ToolCall[] = []
   for (const entry of stored) {
     if (!entry) continue
+    const media = readMedia(entry.media)
     tools.push({
       id: toText(entry.id),
       name: toText(entry.name),
@@ -198,6 +200,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       duration: toMeasure(entry.duration),
       ...(entry.writes === true ? { writes: true } : {}),
       ...failureOf(entry),
+      ...(media.length > 0 ? { media } : {}),
       ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }

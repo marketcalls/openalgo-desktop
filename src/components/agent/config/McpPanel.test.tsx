@@ -3,9 +3,11 @@ import { join } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useState } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpConnector } from '@/api/agentMcp'
+import { subscribeComposerPrefill } from '@/lib/agent/composer'
 import { FakeMcpServer, wireMcpApi } from '@/test/mcpFakeServer'
 import {
   builtinConnector,
@@ -16,7 +18,7 @@ import {
 } from '@/test/mcpFixtures'
 import { McpConnectorPage } from './McpConnectorPage'
 import { McpPanel } from './McpPanel'
-import { NOT_AVAILABLE_SENTENCE } from './McpTools'
+import { NOT_AVAILABLE_SENTENCE, STRICTER_SENTENCE } from './McpPermissions'
 
 const api = vi.hoisted(() => ({
   getMcpConnectors: vi.fn(),
@@ -56,6 +58,12 @@ function PageAt() {
   return <McpConnectorPage kind={kind} name={name} />
 }
 
+function Chat() {
+  const [text, setText] = useState('')
+  useEffect(() => subscribeComposerPrefill(setText), [])
+  return <p>Chat with {text}</p>
+}
+
 function Where() {
   const location = useLocation()
   return <output aria-label="Address">{`${location.pathname}${location.search}`}</output>
@@ -69,6 +77,7 @@ function renderAt(path = '/agent/config/connectors') {
         <Routes>
           <Route path="/agent/config/connectors" element={<McpPanel />} />
           <Route path="/agent/config/connectors/:kind/:name" element={<PageAt />} />
+          <Route path="/agent" element={<Chat />} />
         </Routes>
         <Where />
       </MemoryRouter>
@@ -78,6 +87,10 @@ function renderAt(path = '/agent/config/connectors') {
 
 const page = (kind: 'module' | 'custom', name: string, tab?: string) =>
   `/agent/config/connectors/${kind}/${name}${tab ? `?tab=${tab}` : ''}`
+
+function choice(group: string, name: string) {
+  return within(screen.getByRole('group', { name: group })).getByRole('radio', { name })
+}
 
 async function heading(name: string) {
   return screen.findByRole('heading', { level: 2, name })
@@ -144,11 +157,15 @@ describe('the connectors page', () => {
     expect(await screen.findByRole('link', { name: /NSE India/ })).toBeInTheDocument()
   })
 
-  it("marks a connector whose service failed the agent's last call or test", async () => {
-    serve([customConnector({ enabled: true, status: 'unavailable', test_current: true })])
+  it('tells a connector that is paused from one whose last test failed', async () => {
+    serve([
+      customConnector({ enabled: true, status: 'unavailable', test_current: true }),
+      customConnector({ key: 'other', title: 'Other', enabled: true, last_test_ok: false }),
+    ])
     renderAt()
 
-    expect(await screen.findByRole('link', { name: /Acme research/ })).toHaveTextContent('Failing')
+    expect(await screen.findByRole('link', { name: /Acme research/ })).toHaveTextContent('Paused')
+    expect(screen.getByRole('link', { name: /Other/ })).toHaveTextContent('Failing')
   })
 
   it("switches the agent's connectors off", async () => {
@@ -179,7 +196,7 @@ describe('the connectors page', () => {
     expect(await screen.findByText('Added')).toBeInTheDocument()
   })
 
-  it('adds a custom connector and opens its Tools tab', async () => {
+  it('adds a custom connector and opens its Permissions tab', async () => {
     const user = userEvent.setup()
     renderAt()
 
@@ -192,9 +209,9 @@ describe('the connectors page', () => {
 
     expect(await heading('Acme MCP')).toBeInTheDocument()
     expect(screen.getByRole('status', { name: 'Address' })).toHaveTextContent(
-      '/agent/config/connectors/custom/acme_mcp?tab=tools'
+      '/agent/config/connectors/custom/acme_mcp?tab=permissions'
     )
-    expect(await screen.findByRole('region', { name: 'The agent can use (1)' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Read-only tools (1)' })).toBeInTheDocument()
   })
 
   it('offers no custom connector once the limit is reached', async () => {
@@ -238,6 +255,34 @@ describe("a connector's page", () => {
     expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
   })
 
+  it('opens the chat with a sentence started, and sends nothing', async () => {
+    const user = userEvent.setup()
+    renderAt(page('module', 'nse'))
+
+    await user.click(await screen.findByRole('button', { name: 'Try in chat' }))
+    expect(await screen.findByText('Chat with What can you do with NSE India?')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['is off', {}, 'Switch it on first.'],
+    [
+      'is paused',
+      { enabled: true, test_current: true, status: 'unavailable' as const },
+      'It is paused after not answering. Try again in a minute.',
+    ],
+    [
+      'failed its last test',
+      { enabled: true, test_current: true, last_test_ok: false },
+      'Its last test failed. Test it again first.',
+    ],
+  ])('offers no Try in chat while the connector %s', async (_name, state, why) => {
+    serve([customConnector(state)])
+    renderAt(page('custom', 'acme'))
+
+    expect(await screen.findByRole('button', { name: 'Try in chat' })).toBeDisabled()
+    expect(screen.getByText(why)).toBeVisible()
+  })
+
   it('says when there is no connector at that address', async () => {
     renderAt(page('custom', 'nothere'))
 
@@ -260,7 +305,9 @@ describe("a connector's page", () => {
     ).toBeInTheDocument()
     await waitFor(() => expect(toggle).toBeEnabled())
     await user.click(toggle)
-    expect(await screen.findByText('On. The agent can use 1 of its 2 tools.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('On. The agent can use 2 tools, as the Permissions tab sets them.')
+    ).toBeInTheDocument()
   })
 
   it('says why a test failed and keeps it off', async () => {
@@ -295,53 +342,174 @@ describe("a connector's page", () => {
   })
 })
 
-describe('the Tools tab', () => {
+describe('the Permissions tab', () => {
   const notes = (overrides: Partial<McpConnector> = {}) =>
     customConnector({
       enabled: true,
       test_current: true,
+      last_tested_at: '2027-01-01T04:00:00+00:00',
       tools: [
-        tool('search_notes', { group: 'read', offered: true }),
-        tool('save_note'),
-        tool('delete_note', { destructive_hint: true }),
+        tool('search_notes', { group: 'read', permission: 'allow' }),
+        tool('save_note', { permission: 'allow' }),
+        tool('delete_note', { destructive_hint: true, permission: 'ask', own_permission: 'ask' }),
       ],
       ...overrides,
     })
+  /** Every change says which list of tools it was chosen from. */
+  const chosenFrom = { tested_at: '2027-01-01T04:00:00+00:00' }
 
-  it('says which tools the agent can use and which it cannot yet', async () => {
+  it('groups the tools by what they do, with a count, and marks one that deletes', async () => {
     serve([notes()])
-    renderAt(page('custom', 'acme', 'tools'))
+    renderAt(page('custom', 'acme', 'permissions'))
 
-    const usable = await screen.findByRole('region', { name: 'The agent can use (1)' })
-    expect(within(usable).getByText('search_notes')).toBeInTheDocument()
-    const waiting = screen.getByRole('region', { name: 'Not used yet (2)' })
-    expect(within(waiting).getByText('save_note')).toBeInTheDocument()
-    expect(within(waiting).getByText('Deletes or overwrites')).toBeInTheDocument()
-    expect(within(waiting).getByText(/The agent cannot use them until/)).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Read-only tools (1)' })).toBeInTheDocument()
+    const writes = screen.getByRole('region', { name: /^Write\/delete tools \(2\)/ })
+    expect(writes).toHaveTextContent('Mixed')
+    expect(within(writes).getByText('Deletes or overwrites')).toBeInTheDocument()
+    expect(choice('Permission for save_note', 'Allow')).toBeChecked()
+    expect(choice('Permission for delete_note', 'Ask first')).toBeChecked()
+    expect(
+      within(screen.getByRole('group', { name: 'Permission for every tool in Write/delete tools' }))
+        .getAllByRole('radio')
+        .filter((radio) => (radio as HTMLInputElement).checked)
+    ).toEqual([])
   })
 
-  it('says on the overview when the agent can use none of them', async () => {
-    serve([notes({ tools: [tool('save_note')] })])
-    renderAt(page('custom', 'acme'))
+  it('sets one tool, and puts it back on the default', async () => {
+    const user = userEvent.setup()
+    serve([notes()])
+    renderAt(page('custom', 'acme', 'permissions'))
 
-    expect(await screen.findByText(/the agent can use none of its tools yet/)).toBeInTheDocument()
+    await screen.findByRole('region', { name: 'Read-only tools (1)' })
+    await user.click(choice('Permission for search_notes', 'Blocked'))
+    expect(api.patchMcpConnector).toHaveBeenCalledWith('acme', {
+      permissions: { search_notes: 'block' },
+      ...chosenFrom,
+    })
+    await waitFor(() => expect(choice('Permission for search_notes', 'Blocked')).toBeChecked())
+
+    const reads = screen.getByRole('region', { name: 'Read-only tools (1)' })
+    await user.click(within(reads).getByRole('button', { name: 'Use default' }))
+    expect(api.patchMcpConnector).toHaveBeenLastCalledWith('acme', {
+      permissions: { search_notes: null },
+      ...chosenFrom,
+    })
+    await waitFor(() => expect(within(reads).getByText('Uses default')).toBeInTheDocument())
+  })
+
+  it('changes nothing when a tool on the default is set to what it already has', async () => {
+    const user = userEvent.setup()
+    serve([notes()])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: 'Read-only tools (1)' })
+    await user.click(choice('Permission for save_note', 'Allow'))
+    expect(api.patchMcpConnector).not.toHaveBeenCalled()
+  })
+
+  it('sets the default for every tool not set on its own', async () => {
+    const user = userEvent.setup()
+    serve([notes()])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: 'Read-only tools (1)' })
+    expect(choice('Default permission for Acme research', 'Allow')).toBeChecked()
+    await user.click(choice('Default permission for Acme research', 'Ask first'))
+    expect(api.patchMcpConnector).toHaveBeenCalledWith('acme', {
+      default_permission: 'ask',
+      ...chosenFrom,
+    })
+    await waitFor(() => expect(choice('Permission for save_note', 'Ask first')).toBeChecked())
+    expect(choice('Permission for delete_note', 'Ask first')).toBeChecked()
+  })
+
+  it('never offers Allow on a locked tool, and Allow on its group skips it', async () => {
+    const user = userEvent.setup()
+    const lock = 'Its service does not say that it only reads, so it always asks you first.'
+    serve([
+      notes({
+        tools: [
+          tool('save_note', { permission: 'ask' }),
+          tool('transfer_notes', { permission: 'ask', locked: lock }),
+        ],
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: /^Write\/delete tools/ })
+    expect(choice('Permission for transfer_notes', 'Allow')).toBeDisabled()
+    expect(screen.getByText('Always asks first or stays blocked')).toBeInTheDocument()
+    expect(screen.getByText('Allow skips the tools that always ask first.')).toBeInTheDocument()
+    await user.click(choice('Permission for every tool in Write/delete tools', 'Allow'))
+    expect(api.patchMcpConnector).toHaveBeenCalledWith('acme', {
+      permissions: { save_note: 'allow' },
+      ...chosenFrom,
+    })
+  })
+
+  it('offers no Allow on a group in which every tool is locked', async () => {
+    serve([notes({ tools: [tool('save_note', { locked: 'It always asks you first.' })] })])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: /^Write\/delete tools/ })
+    expect(choice('Permission for every tool in Write/delete tools', 'Allow')).toBeDisabled()
+  })
+
+  it('says why a tool that was allowed asks first, until it is allowed again', async () => {
+    const user = userEvent.setup()
+    serve([
+      notes({
+        tools: [
+          tool('search_notes', { group: 'read', own_permission: 'allow', review: 'changed' }),
+          tool('read_later', { group: 'read', review: 'new' }),
+        ],
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    expect(await screen.findByText(/^Changed since you allowed it/)).toBeInTheDocument()
+    expect(screen.getByText(/^You have not allowed this one yet/)).toBeInTheDocument()
+    expect(choice('Permission for search_notes', 'Ask first')).toBeChecked()
+    await user.click(choice('Permission for search_notes', 'Allow'))
+    expect(api.patchMcpConnector).toHaveBeenCalledWith('acme', {
+      permissions: { search_notes: 'allow' },
+      ...chosenFrom,
+    })
+    await waitFor(() => expect(screen.queryByText(/^Changed since you allowed it/)).toBeNull())
   })
 
   it('has one section per server for a module with several', async () => {
-    renderAt(page('module', 'nse', 'tools'))
+    renderAt(page('module', 'nse', 'permissions'))
 
     expect(await screen.findByRole('region', { name: 'NSE bhavcopy' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'NSE cash market' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: /^Not used yet/ })).toBeNull()
+    expect(screen.queryByRole('region', { name: /^Write\/delete tools/ })).toBeNull()
+    expect(screen.queryByText(STRICTER_SENTENCE)).toBeNull()
   })
 
-  it('names the tools that read as trading actions as never available', async () => {
+  it('names the tools that read as trading actions, with no control for them', async () => {
     serve([notes({ unavailable_tools: [{ name: 'place_order', title: 'Place order' }] })])
-    renderAt(page('custom', 'acme', 'tools'))
+    renderAt(page('custom', 'acme', 'permissions'))
 
     expect(await screen.findByText('Not available (1)')).toBeInTheDocument()
     expect(screen.getByText(NOT_AVAILABLE_SENTENCE)).toBeInTheDocument()
     expect(screen.getByText('place_order')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: /place_order|Place order/ })).toBeNull()
+  })
+
+  it('says why a change was refused', async () => {
+    const user = userEvent.setup()
+    serve([notes()])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: 'Read-only tools (1)' })
+    const row = server.rows[0] as McpConnector
+    row.last_tested_at = '2027-01-01T05:00:00+00:00'
+    await user.click(choice('Permission for search_notes', 'Blocked'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This connector was changed meanwhile. Try again.'
+    )
+    expect(choice('Permission for search_notes', 'Allow')).toBeChecked()
   })
 })
 
@@ -537,7 +705,7 @@ describe('what the connector code may touch', () => {
     'components/agent/config/McpConnectorDialog.tsx',
     'components/agent/config/McpConfiguration.tsx',
     'components/agent/config/McpOverview.tsx',
-    'components/agent/config/McpTools.tsx',
+    'components/agent/config/McpPermissions.tsx',
     'components/agent/config/McpSignInMethod.tsx',
     'components/agent/config/mcpSignInDraft.ts',
     'components/agent/config/mcpServerMove.ts',

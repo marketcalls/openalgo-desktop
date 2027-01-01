@@ -1,4 +1,5 @@
 import type { ToolCall } from '@/api/agent'
+import { isConnectorRequest } from './connectorRequest'
 import { isKeepTool } from './keeps'
 import { isSaveTool, savedField } from './saves'
 import { toolStepLabel } from './toolStepLabel'
@@ -31,6 +32,9 @@ function check(tool: ToolCall): string {
   if (tool.name === 'memory_update') return "Look in this bot's memory before you ask for it again."
   if (isKeepTool(tool.name)) {
     return "Look at the skills in this bot's memory before you ask for it again."
+  }
+  if (isConnectorRequest(tool.name)) {
+    return 'Look in the connected service before you ask for it again.'
   }
   if (!isSaveTool(tool.name)) {
     return 'Check your order book and positions before you ask for it again.'

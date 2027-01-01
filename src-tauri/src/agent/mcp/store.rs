@@ -1,7 +1,7 @@
 //! The connectors as they are saved: one `ag_mcp_server` row each (the
-//! web's table and column names, less the per-tool permissions and views
-//! the desktop does not have yet), and the header values, sealed in
-//! `ag_secret` (`headers::secret_name`) and never in the row.
+//! web's table and column names, less the views the desktop does not have
+//! yet), and the header values, sealed in `ag_secret`
+//! (`headers::secret_name`) and never in the row.
 //!
 //! - A module's server has a row only once the trader has tested or
 //!   switched it; the row holds the switch and the test, nothing of what
@@ -14,6 +14,10 @@
 //! - **A key may be taken again after a delete, so it does not name a
 //!   connector on its own**: [`Version`] adds the row, which is never used
 //!   twice, and every comparison is of both.
+//! - **What a tool may do is decided in the write that saves it**, on the row
+//!   as it is then ([`set_permissions`]). Adding a connector accepts the
+//!   tools its test listed (`tool_accepted`); no later test does, the first
+//!   one at a new address included.
 //! - Header values are read together with the version they belong to
 //!   ([`credentials`]), so a key saved for a new address is never sent to
 //!   the old one. Nor does a saved value move to another server with an
@@ -22,10 +26,16 @@
 use super::address::same_server;
 use super::headers::{secret_name, Credentials, Given, Header};
 use super::modules;
-use super::registry::{McpServerSpec, Source};
+use super::oauth::record::{self, Record, Stored};
+use super::oauth::words;
+use super::permissions::{all_accepted, Permission, Permissions};
+use super::registry::{Connector, McpServerSpec, Source};
+use super::saved_tools::with_accepted;
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::conversations::store::stamp;
 use crate::agent::models::{error_kind, secrets};
 use crate::agent::reply::Refusal;
+use crate::db::sqlite::migrations::add_column;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::security::{Secret, SecurityManager};
@@ -39,13 +49,17 @@ const MAX_TEST_MESSAGE_CHARS: usize = 500;
 
 const NOT_SAVED: &str = "OpenAlgo could not save the connector. Try again.";
 pub const GONE: &str = "That connector is not there any more.";
-const CHANGED: &str = "This connector was changed meanwhile. Try again.";
+pub(super) const CHANGED: &str = "This connector was changed meanwhile. Try again.";
 
 /// How a connector the trader added proves who it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMethod {
     Header,
     None,
+    /// The trader signs in to it in the browser.
+    Browser,
+    /// OpenAlgo's own access, for a client ID and secret.
+    Auto,
 }
 
 impl AuthMethod {
@@ -53,20 +67,32 @@ impl AuthMethod {
         match self {
             AuthMethod::Header => "header",
             AuthMethod::None => "none",
+            AuthMethod::Browser => "oauth",
+            AuthMethod::Auto => "auto",
         }
     }
 
+    /// Whether it sends access of a sign-in (`oauth`).
+    pub fn signs_in(self) -> bool {
+        matches!(self, AuthMethod::Browser | AuthMethod::Auto)
+    }
+
     fn named(name: &str) -> Option<AuthMethod> {
-        [AuthMethod::Header, AuthMethod::None]
-            .into_iter()
-            .find(|method| method.as_str() == name)
+        [
+            AuthMethod::Header,
+            AuthMethod::None,
+            AuthMethod::Browser,
+            AuthMethod::Auto,
+        ]
+        .into_iter()
+        .find(|method| method.as_str() == name)
     }
 }
 
 /// One connector as it was saved at one moment: its row and that row's
 /// `config_rev`. A module's server has row 0 whether it has a row yet or
 /// not: it cannot be deleted, so its key is never taken again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Version {
     pub row: i64,
     pub revision: i64,
@@ -87,12 +113,14 @@ pub struct Row {
     pub header_names: Vec<String>,
     /// How it proves who it is; none for a module's server.
     pub auth_method: Option<AuthMethod>,
+    /// What each of its tools may do without the trader.
+    pub permissions: Permissions,
     pub config_rev: i64,
     pub tested_rev: Option<i64>,
     pub last_test_ok: Option<bool>,
     pub last_tested_at: Option<String>,
     pub last_test_message: Option<String>,
-    /// The tools its last passing test listed, as `manage::tool_row` wrote
+    /// The tools its last passing test listed, as `saved_tools::rows` wrote
     /// them.
     pub tools: Vec<Value>,
     pub server_info: Map<String, Value>,
@@ -143,21 +171,59 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `135_agent_mcp_permissions`.
+pub fn migrate_permissions(conn: &Connection) -> Result<()> {
+    add_column(conn, "ag_mcp_server", "default_permission", "TEXT")?;
+    add_column(conn, "ag_mcp_server", "tool_permissions", "TEXT")?;
+    add_column(conn, "ag_mcp_server", "tool_accepted", "TEXT")
+}
+
 const COLUMNS: &str =
     "id, key, source, title, url, description, use_for, enabled, header_names, auth_method,
-    config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
+    default_permission, tool_permissions, tool_accepted, config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
+
+fn text(r: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<String> {
+    Ok(r.get::<_, Option<String>>(name)?.unwrap_or_default())
+}
+
+/// A module's tools are allowed until the trader says otherwise. A connector
+/// the trader added always names its default ([`create`]); one that does not
+/// asks first, as does one whose settings cannot be read.
+fn permissions_of(r: &rusqlite::Row<'_>, source: Source) -> rusqlite::Result<Permissions> {
+    let unset = match source {
+        Source::Builtin => Permission::Allow,
+        Source::Custom => Permission::Ask,
+    };
+    let own = match text(r, "tool_permissions")?.as_str() {
+        "" => Some(Default::default()),
+        saved => serde_json::from_str(saved).ok(),
+    };
+    let default = match text(r, "default_permission")?.as_str() {
+        "" => unset,
+        saved => Permission::named(saved).unwrap_or(Permission::Ask),
+    };
+    Ok(Permissions {
+        default: if own.is_some() {
+            default
+        } else {
+            Permission::Ask
+        },
+        own: own.unwrap_or_default(),
+        accepted: serde_json::from_str(&text(r, "tool_accepted")?).unwrap_or_default(),
+    })
+}
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
-    let text = |name: &str| -> rusqlite::Result<String> {
-        Ok(r.get::<_, Option<String>>(name)?.unwrap_or_default())
+    let text = |name: &str| text(r, name);
+    let source = match text("source")?.as_str() {
+        "custom" => Source::Custom,
+        _ => Source::Builtin,
     };
+    let tools: Vec<Value> = serde_json::from_str(&text("last_test_tools")?).unwrap_or_default();
     Ok(Row {
         id: r.get("id")?,
         key: r.get("key")?,
-        source: match text("source")?.as_str() {
-            "custom" => Source::Custom,
-            _ => Source::Builtin,
-        },
+        source,
         title: text("title")?,
         url: text("url")?,
         description: text("description")?,
@@ -165,12 +231,13 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         enabled: r.get("enabled")?,
         header_names: serde_json::from_str(&text("header_names")?).unwrap_or_default(),
         auth_method: AuthMethod::named(&text("auth_method")?),
+        permissions: permissions_of(r, source)?.of_shown(&tools),
         config_rev: r.get("config_rev")?,
         tested_rev: r.get("tested_rev")?,
         last_test_ok: r.get("last_test_ok")?,
         last_tested_at: r.get("last_tested_at")?,
         last_test_message: r.get("last_test_message")?,
-        tools: serde_json::from_str(&text("last_test_tools")?).unwrap_or_default(),
+        tools,
         server_info: serde_json::from_str(&text("server_info")?).unwrap_or_default(),
     })
 }
@@ -254,6 +321,114 @@ pub fn credentials(app: &AppState, spec: &McpServerSpec) -> Keys {
         Some(values) => Keys::Ready(Credentials::new(values)),
         None => Keys::Unreadable,
     }
+}
+
+/// A connector's sign-in, or that the one saved now is another connector.
+pub enum SignedIn {
+    Changed,
+    Is(Stored),
+}
+
+/// The sign-in of the connector `spec` describes, as [`credentials`] reads
+/// its header values.
+pub fn sign_in(app: &AppState, spec: &McpServerSpec) -> SignedIn {
+    let Ok(conn) = app.sqlite.conn() else {
+        return SignedIn::Is(Stored::Unreadable);
+    };
+    let stored = record::load(&conn, &app.security, &spec.key, &spec.url);
+    match find(&conn, &spec.key) {
+        Err(_) => SignedIn::Is(Stored::Unreadable),
+        Ok(Some(row)) if row.version() == spec.version && row.url == spec.url => {
+            SignedIn::Is(stored)
+        }
+        Ok(_) => SignedIn::Changed,
+    }
+}
+
+fn save_record(
+    app: &AppState,
+    conn: &Connection,
+    key: &str,
+    record: &Record,
+) -> std::result::Result<Record, Failure> {
+    record::save(conn, &app.security, key, record)
+        .map_err(|_| Refusal::new(500, NOT_SAVED, None).into())
+}
+
+/// Put a sign-in the trader just made, begun under `began`, in place of the
+/// one the connector has.
+pub fn put_sign_in(
+    app: &AppState,
+    began: Began,
+    (key, version): (&str, Version),
+    sign_in: &Record,
+) -> std::result::Result<(), Refusal> {
+    write_given(app, began, "sign in to", |conn| {
+        exchange_sign_in(app, conn, (key, version), Some(sign_in)).map(|_| ())
+    })
+}
+
+/// Forget the sign-in a connector has, and answer it. `kept` is what of it
+/// the next one uses again.
+pub fn take_sign_in(
+    app: &AppState,
+    at: (&str, Version),
+    kept: Option<&Record>,
+) -> std::result::Result<Option<Record>, Refusal> {
+    write(app, "sign out of", |conn| {
+        exchange_sign_in(app, conn, at, kept)
+    })
+}
+
+/// The one sign-in for the other. Another sign-in may be another account, so
+/// the connector's revision moves: an approval given for the one before is
+/// not sent for this one, and an answer still running ends there.
+fn exchange_sign_in(
+    app: &AppState,
+    conn: &Connection,
+    (key, version): (&str, Version),
+    sign_in: Option<&Record>,
+) -> std::result::Result<Option<Record>, Failure> {
+    let row = custom(conn, key, "signed in to")?;
+    if row.version() != version {
+        return Err(Refusal::new(409, CHANGED, None).into());
+    }
+    let before = record::load(conn, &app.security, key, &row.url).record();
+    match sign_in {
+        Some(record) if record.url != row.url => {
+            return Err(Refusal::new(409, CHANGED, None).into())
+        }
+        Some(record) => {
+            save_record(app, conn, key, record)?;
+        }
+        None => record::forget(conn, key)?,
+    }
+    conn.execute(
+        "UPDATE ag_mcp_server
+            SET tested_rev = CASE WHEN tested_rev = config_rev THEN config_rev + 1 END,
+                config_rev = config_rev + 1, updated_at = ?2
+          WHERE key = ?1",
+        params![key, stamp(app.now())],
+    )?;
+    Ok(before)
+}
+
+/// Save a renewed sign-in over the one it was renewed from; `None`, and
+/// nothing written, when that is not the one saved now. The same account
+/// goes on, so the connector's revision stays.
+pub fn replace_sign_in(
+    app: &AppState,
+    key: &str,
+    was: &Record,
+    now: &Record,
+) -> std::result::Result<Option<Record>, Refusal> {
+    write(app, "renew the sign-in of", |conn| {
+        match record::load(conn, &app.security, key, &was.url) {
+            Stored::Saved(saved) if saved.is(was) => save_record(app, conn, key, now).map(Some),
+            Stored::Unreadable => Err(Refusal::new(500, NOT_SAVED, None).into()),
+            _ => Ok(None),
+        }
+    })
 }
 
 /// Each header's name, whether a value is saved, and its fingerprint.
@@ -341,6 +516,29 @@ fn write<T>(
     done.map_err(|failure| failure.refusal(action))
 }
 
+/// [`write`] of what was given under one login of the app: a sign-in, or a
+/// key the trader entered, tried at its server in between. Nothing is saved
+/// once the app signed out, was locked or has another login; none of them can
+/// come between the last look and the commit.
+fn write_given<T>(
+    app: &AppState,
+    began: Began,
+    action: &str,
+    work: impl FnOnce(&Connection) -> std::result::Result<T, Failure>,
+) -> std::result::Result<T, Refusal> {
+    let gone = || words::conflict(words::SIGNED_OUT_MEANWHILE);
+    let given = |conn: &Connection| -> std::result::Result<T, Failure> {
+        let done = work(conn)?;
+        match began.is_current(app) {
+            true => Ok(done),
+            false => Err(gone().into()),
+        }
+    };
+    began
+        .save(app, || write(app, action, given))
+        .unwrap_or_else(|| Err(gone()))
+}
+
 /// A test's outcome as it is saved.
 #[derive(Debug, Clone, Default)]
 pub struct Tested {
@@ -360,6 +558,8 @@ pub struct Draft {
     pub use_for: String,
     pub headers: Vec<(String, Secret)>,
     pub auth_method: AuthMethod,
+    /// Its sign-in, when it has one.
+    pub sign_in: Option<Record>,
 }
 
 fn taken(key: &str) -> Refusal {
@@ -412,9 +612,15 @@ fn as_json<T: serde::Serialize>(value: &T) -> String {
 }
 
 /// Save a new connector that has just passed its test, switched on, its
-/// header values and its test with it.
-pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Result<(), Refusal> {
-    write(app, "add", |conn| {
+/// header values and its test with it. Its tools are accepted as they are:
+/// the trader has just named that server.
+pub fn create(
+    app: &AppState,
+    began: Began,
+    draft: &Draft,
+    tested: &Tested,
+) -> std::result::Result<(), Refusal> {
+    write_given(app, began, "add", |conn| {
         room_for(conn, &draft.key)?;
         let names: Vec<&str> = draft
             .headers
@@ -424,8 +630,9 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
         let now = stamp(app.now());
         conn.execute(
             "INSERT INTO ag_mcp_server (key, source, title, url, description, use_for, enabled,
-                 header_names, auth_method, config_rev, created_at, updated_at)
-             VALUES (?1, 'custom', ?2, ?3, ?4, ?5, 1, ?6, ?7, 0, ?8, ?8)",
+                 header_names, auth_method, default_permission, tool_accepted, config_rev,
+                 created_at, updated_at)
+             VALUES (?1, 'custom', ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?9, 0, ?10, ?10)",
             params![
                 draft.key,
                 draft.title,
@@ -434,11 +641,16 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
                 draft.use_for,
                 as_json(&names),
                 draft.auth_method.as_str(),
+                Permission::default().as_str(),
+                as_json(&all_accepted(&tested.tools)),
                 now,
             ],
         )?;
         for header in &draft.headers {
             put_header(conn, &app.security, &draft.key, header)?;
+        }
+        if let Some(record) = &draft.sign_in {
+            save_record(app, conn, &draft.key, record)?;
         }
         write_test(app, conn, &draft.key, tested)?;
         Ok(())
@@ -446,13 +658,19 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
 }
 
 /// Write a test's outcome to the row as it is now. The tools and the
-/// server's own words are kept only from a passing test.
+/// server's own words are kept only from a passing test. It accepts none of
+/// them, and takes back what was allowed of a tool it could not save whole.
 fn write_test(
     app: &AppState,
     conn: &Connection,
     key: &str,
     tested: &Tested,
 ) -> rusqlite::Result<()> {
+    let Some(row) = find(conn, key)? else {
+        return Ok(());
+    };
+    let tools = with_accepted(&row.tools, &row.permissions, tested.tools.clone());
+    let accepted = row.permissions.of_shown(&tools).accepted;
     let message: String = tested
         .message
         .chars()
@@ -464,6 +682,7 @@ fn write_test(
                 last_test_message = ?4,
                 last_test_tools = CASE WHEN ?2 THEN ?5 ELSE last_test_tools END,
                 server_info = CASE WHEN ?2 THEN ?6 ELSE server_info END,
+                tool_accepted = CASE WHEN ?2 THEN ?7 ELSE tool_accepted END,
                 updated_at = ?3
           WHERE key = ?1",
         params![
@@ -471,8 +690,9 @@ fn write_test(
             tested.ok,
             stamp(app.now()),
             message,
-            as_json(&tested.tools),
+            as_json(&tools),
             as_json(&tested.server_info),
+            as_json(&accepted),
         ],
     )?;
     Ok(())
@@ -528,6 +748,44 @@ pub fn set_enabled(app: &AppState, key: &str, enabled: bool) -> std::result::Res
     })
 }
 
+/// Change what the tools of the connector under `key` may do: `decide`
+/// answers the new permissions from the connector as it is saved now.
+pub fn set_permissions(
+    app: &AppState,
+    key: &str,
+    decide: impl FnOnce(&Connector) -> std::result::Result<Permissions, Refusal>,
+) -> std::result::Result<(), Refusal> {
+    write(app, "set the permissions of", |conn| {
+        module_row(app, conn, key)?;
+        let now = find(conn, key)?
+            .and_then(Connector::of_row)
+            .ok_or_else(|| Refusal::new(404, GONE, None))?;
+        write_permissions(app, conn, key, &decide(&now)?)?;
+        Ok(())
+    })
+}
+
+fn write_permissions(
+    app: &AppState,
+    conn: &Connection,
+    key: &str,
+    permissions: &Permissions,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE ag_mcp_server
+            SET default_permission = ?2, tool_permissions = ?3, tool_accepted = ?4,
+                updated_at = ?5
+          WHERE key = ?1",
+        params![
+            key,
+            permissions.default.as_str(),
+            as_json(&permissions.own),
+            as_json(&permissions.accepted),
+            stamp(app.now()),
+        ],
+    )
+}
+
 /// A connector the trader added, or why it cannot be `verb`.
 fn custom(conn: &Connection, key: &str, verb: &str) -> std::result::Result<Row, Failure> {
     let builtin = || {
@@ -556,8 +814,9 @@ pub struct Edit {
     pub description: String,
     pub use_for: String,
     pub headers: Vec<Header>,
-    /// A new way to prove who it is; none keeps the one it has.
-    pub auth_method: Option<AuthMethod>,
+    /// A new way to prove who it is, and the sign-in that goes with it; none
+    /// keeps the one it has.
+    pub auth: Option<(AuthMethod, Option<Record>)>,
     /// The new settings have already passed a test: the test, and whether
     /// the connector is on.
     pub proven: Option<Proven>,
@@ -589,10 +848,15 @@ fn keep_to_their_server(row: &Row, edit: &Edit) -> std::result::Result<(), Refus
 
 /// Save an edit. The connector is switched off and has to pass a test
 /// again, unless the edit is `proven`; a new address forgets what the old
-/// server listed and said, and takes no saved header value to another
-/// server.
-pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(), Refusal> {
-    write(app, "edit", |conn| {
+/// server listed and said and every Allow (`Permissions::elsewhere`), and
+/// takes no saved header value to another server.
+pub fn update(
+    app: &AppState,
+    began: Began,
+    key: &str,
+    edit: &Edit,
+) -> std::result::Result<(), Refusal> {
+    write_given(app, began, "edit", |conn| {
         let row = custom(conn, key, "edited")?;
         if row.version() != edit.version {
             return Err(Refusal::new(409, CHANGED, None).into());
@@ -601,6 +865,15 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
         replace_headers(app, conn, &row, &edit.headers)?;
         let names: Vec<&str> = edit.headers.iter().map(|h| h.name.as_str()).collect();
         let moved = edit.url != row.url;
+        match &edit.auth {
+            Some((_, Some(record))) => {
+                save_record(app, conn, key, record)?;
+            }
+            Some((_, None)) => record::forget(conn, key)?,
+            // What was given for one address is not for another.
+            None if moved => record::forget(conn, key)?,
+            None => {}
+        }
         conn.execute(
             "UPDATE ag_mcp_server
                 SET title = ?2, url = ?3, description = ?4, use_for = ?5, header_names = ?6,
@@ -618,13 +891,16 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
                 edit.description,
                 edit.use_for,
                 as_json(&names),
-                edit.auth_method.map(AuthMethod::as_str),
+                edit.auth.as_ref().map(|(method, _)| method.as_str()),
                 edit.proven.as_ref().is_some_and(|p| p.enabled),
                 row.config_rev + 1,
                 moved,
                 stamp(app.now()),
             ],
         )?;
+        if moved {
+            write_permissions(app, conn, key, &row.permissions.elsewhere())?;
+        }
         if let Some(proven) = &edit.proven {
             write_test(app, conn, key, &proven.tested)?;
         }
@@ -656,27 +932,30 @@ fn replace_headers(
     Ok(())
 }
 
-/// Delete a connector the trader added and every value saved for it.
-pub fn delete(app: &AppState, key: &str) -> std::result::Result<(), Refusal> {
+/// Delete a connector the trader added and every value saved for it. Answers
+/// the sign-in it had.
+pub fn delete(app: &AppState, key: &str) -> std::result::Result<Option<Record>, Refusal> {
     write(app, "delete", |conn| {
         let row = custom(conn, key, "deleted")?;
         for name in &row.header_names {
             secrets::delete(conn, &secret_name(&row.key, name))?;
         }
+        let left = record::load(conn, &app.security, key, &row.url).record();
+        record::forget(conn, key)?;
         conn.execute("DELETE FROM ag_mcp_server WHERE key = ?1", [key])?;
-        Ok(())
+        Ok(left)
     })
 }
 
 /// A fresh start or an account reset took every sealed value: a connector
-/// that sends one goes off and has to pass a test again once its values are
+/// that sends one or signs in goes off and has to pass a test again once its values are
 /// entered.
 pub fn forget_values(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE ag_mcp_server
             SET enabled = 0, config_rev = config_rev + 1, tested_rev = NULL, last_test_ok = NULL,
                 last_tested_at = NULL, last_test_message = NULL
-          WHERE COALESCE(header_names, '[]') <> '[]'",
+          WHERE COALESCE(header_names, '[]') <> '[]' OR auth_method IN ('oauth', 'auto')",
         [],
     )?;
     Ok(())

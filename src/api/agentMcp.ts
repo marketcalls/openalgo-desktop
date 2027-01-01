@@ -11,9 +11,15 @@
  * | getMcpConnectors    | GET    /agent/api/mcp                        |                     | McpConnectorsListing, flat      |
  * | probeMcpServer      | POST   /agent/api/mcp/probe                  | `{url}`             | `{data: McpProbe}`; 422 when it is not an MCP server; saves nothing |
  * | addMcpConnector     | POST   /agent/api/mcp/servers                | McpConnectorAdd     | `{data: McpConnector}`, tested and on; 422 with nothing saved |
+ * | startNewMcpSignIn   | POST   /agent/api/mcp/sign-ins               | McpConnectorAdd     | `{data: McpSignInStatus}`; nothing saved yet |
+ * | startMcpSignIn      | POST   /agent/api/mcp/servers/<key>/sign-in  |                     | `{data: McpSignInStatus}`; 409 when the row cannot sign in |
+ * | getMcpSignIn        | GET    /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpSignInStatus}`; 404 for another session's sign-in |
+ * | finishMcpSignIn     | POST   /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpConnector}`; 409 or 422 with nothing saved |
+ * | cancelMcpSignIn     | DELETE /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpSignInStatus}`       |
+ * | signOutMcpConnector | POST   /agent/api/mcp/servers/<key>/sign-out |                     | `{data: McpConnector}`          |
  * | changeMcpSignIn     | PUT    /agent/api/mcp/servers/<key>/auth     | McpSignInChange     | `{data: McpConnector}`; 422 with nothing changed |
  * | updateMcpConnector  | PUT    /agent/api/mcp/servers/<key>          | McpConnectorEdit    | `{data: McpConnector}`; 409 for builtin rows |
- * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | `{enabled}`         | `{data: McpConnector}`          |
+ * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | McpConnectorPatch   | `{data: McpConnector}`          |
  * | deleteMcpConnector  | DELETE /agent/api/mcp/servers/<key>          |                     | `{}`; 409 for builtin rows      |
  * | testMcpConnector    | POST   /agent/api/mcp/test                   | `{server}`          | `{results: McpConnectorCheck[]}` |
  * | connectorIconPath   | GET    /agent/api/mcp/servers/<key>/icon     |                     | the icon a custom server sent, sandboxed |
@@ -21,11 +27,11 @@
  * The global switch is `mcp_enabled` on the agent settings, written through
  * `updateSettings` in `./agent`.
  *
- * Desktop: the web's per-tool permissions, its browser sign-in and
- * Auto-connect for a connector, a connector's own views and its reviewed
- * vendor modules (with their logos and keys) are not here yet. `offered` on a
- * tool stands in for the permission until then: a connector the trader added
- * offers the agent only the tools its server marks as only reading.
+ * Desktop: a connector's own views and its reviewed vendor modules (with
+ * their logos and keys) are not here yet. One set of sign-in routes serves a
+ * connector that is saved and one being added; the trader confirms a sign-in
+ * here (`finishMcpSignIn`) and not on a page of the browser; OpenAlgo
+ * publishes no client document of its own.
  *
  * Security invariants of this contract:
  *
@@ -33,12 +39,17 @@
  *   edit or a change of sign-in. No answer carries one. A listing names each
  *   header, says whether a value is saved, and may carry the server's
  *   display-safe fingerprint.
+ * - A client secret travels the same one way. A sign-in's tokens never reach
+ *   this page: `sign_in` says only whether there is one.
+ * - A sign-in's page opens only when it is https, or on this computer.
  * - In an edit, a header value of `true` keeps the saved value; a saved header
  *   left out of the map is deleted with its value. A saved value is never
  *   kept for an address on another server: the server refuses such an edit.
- * - What the agent may call comes from the server. A server's own
- *   `readOnlyHint` and `destructiveHint` are shown as labels. A trading action
- *   is never in `tools`, only in `unavailable_tools`.
+ * - Permissions come from the server: each tool's `permission` is what a call
+ *   does now, and `locked` is why it can never be `allow`. Desktop: a tool its
+ *   service does not mark as only reading is locked too, and `review` says why
+ *   an Allow does not hold for a tool that is new or was changed since. A
+ *   trading action is never in `tools`, only in `unavailable_tools`.
  * - A custom server's icon is fetched only from OpenAlgo's icon route.
  * - A custom server's own name, description and website are plain text; its
  *   website is a link only when it is https.
@@ -53,19 +64,56 @@ export type McpConnectorSource = 'builtin' | 'custom'
 /** `unavailable` while its last call or its last test failed. */
 export type McpConnectorStatus = 'available' | 'unavailable'
 
-export interface McpConnectorTool {
-  name: string
+/** What the agent may do with a tool: call it, call it once the trader approved it, or never. */
+export type McpPermission = 'allow' | 'ask' | 'block'
+
+export const MCP_PERMISSIONS: readonly McpPermission[] = ['allow', 'ask', 'block']
+
+/** One argument of a tool as the agent is told of it. Every value is the service's own. */
+export interface McpToolArgument {
+  type?: unknown
+  enum?: unknown
+  default?: unknown
+  minimum?: unknown
+  maximum?: unknown
+  format?: unknown
+  description?: string
+}
+
+/** Desktop: a tool's words as the agent is given them. */
+export interface McpToolText {
   /** The manifest's or the server's display title, else "". */
   title: string
   description: string
+  /** Null when nothing was read from its service yet, or it is too long to show. */
+  input_schema: {
+    properties?: Record<string, McpToolArgument>
+    required?: string[]
+  } | null
+  /** A description was longer than the agent is given. */
+  cut: boolean
+}
+
+export interface McpConnectorTool extends McpToolText {
+  name: string
   /** The server's own `readOnlyHint` from the last test. A label only; null when it said nothing. */
   read_only_hint: boolean | null
   /** The server's own `destructiveHint`: true labels the tool as one that deletes or overwrites. */
   destructive_hint: boolean | null
-  /** Which list it is shown in. */
+  /** Builtin rows: the access the review gave it. */
+  access: 'read' | null
+  /** Which list it is shown in. Never sets a permission. */
   group: 'read' | 'write'
-  /** Desktop: whether the agent may call it now. */
-  offered: boolean
+  /** What calling it does now. */
+  permission: McpPermission
+  /** Its own setting; null while it takes the connector's default. */
+  own_permission: McpPermission | null
+  /** Why it always asks first and can never be allowed, else null. */
+  locked: string | null
+  /** Desktop: why a tool set to Allow asks first until it is allowed again, else null. */
+  review: 'new' | 'changed' | null
+  /** Desktop: a changed tool's words as the trader allowed them, when they were kept. */
+  was: McpToolText | null
 }
 
 /** A tool the server lists that reads as an order or money action: never offered or called. */
@@ -88,7 +136,22 @@ export interface McpServerInfo {
 }
 
 /** How a custom connector proves who it is. */
-export type McpAuthMethod = 'header' | 'none'
+export type McpAuthMethod = 'oauth' | 'auto' | 'header' | 'none'
+
+/** Desktop: where a connector's sign-in is. Never a token. */
+export interface McpConnectorSignIn {
+  state: 'needs_sign_in' | 'signed_in' | 'expired'
+  /** When it stopped working, ISO 8601. */
+  ended_at: string | null
+  /** The trader's own OAuth client is saved for it. */
+  own_client: boolean
+}
+
+/** An OAuth client the trader created at the service. */
+export interface McpOwnClient {
+  id: string
+  secret?: string
+}
 
 /** One header a connector sends. Never carries the value. */
 export interface McpSavedHeader {
@@ -125,6 +188,8 @@ export interface McpConnector {
   headers: McpSavedHeader[]
   /** Builtin rows: the reviewed tools. Custom rows: the tools the last test listed, trading actions left out. */
   tools: McpConnectorTool[]
+  /** The permission of a tool with none of its own. */
+  default_permission: McpPermission
   /** Tools the last test listed that read as a trading or money action. */
   unavailable_tools: McpUnavailableTool[]
   /** Null before the first test. */
@@ -136,6 +201,8 @@ export interface McpConnector {
   test_current: boolean
   /** Custom rows: how it signs in. Null for builtin rows. */
   auth_method: McpAuthMethod | null
+  /** Its sign-in, for one that signs in with `oauth` or `auto`. */
+  sign_in: McpConnectorSignIn | null
   /** Custom rows: what its server said about itself. Null for builtin rows. */
   server_info: McpServerInfo | null
 }
@@ -180,10 +247,20 @@ export interface McpConnectorsListing {
 export interface McpProbe {
   url: string
   host: string
-  /** `header` when the server refused a call without a credential. */
+  /** `header` when the server refused a call and names no sign-in OpenAlgo can use. */
   detected: McpAuthMethod
-  /** Desktop: it asked for a sign-in in the browser, which OpenAlgo cannot do for a connector yet. */
-  browser_sign_in: boolean
+  /** OpenAlgo can register itself at its sign-in. */
+  registration: boolean
+  /** It gives apps their own access with a client ID and secret. */
+  client_credentials: boolean
+  /** The host the trader signs in at. */
+  provider: string | null
+  /** The host that gets the code, or a client ID and secret, and gives the access. */
+  token_host: string | null
+  /** Why the sign-in the server describes is not used. */
+  sign_in_refused: string | null
+  /** OpenAlgo's return address, which an OAuth client of the trader's has to name. */
+  callback: string | null
   /** The server's own name, else its host. */
   name: string
 }
@@ -197,6 +274,8 @@ export interface McpConnectorAdd {
   /** Header name to value. With `header`, one of them carries the key. */
   headers: Record<string, string>
   auth_method: McpAuthMethod
+  /** The trader's own OAuth client, or the one Auto-connect uses. */
+  client?: McpOwnClient
 }
 
 /** A new way for a custom connector to sign in, kept only once it works. */
@@ -204,6 +283,32 @@ export interface McpSignInChange {
   auth_method: McpAuthMethod
   /** Header name to a new value, or `true` to keep the saved one. */
   headers: Record<string, string | true>
+  client?: McpOwnClient
+}
+
+const SIGN_IN_STATES = [
+  'waiting',
+  'returned',
+  'finishing',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'expired',
+] as const
+
+export type McpSignInState = (typeof SIGN_IN_STATES)[number]
+
+/** One sign-in, for the session that started it. */
+export interface McpSignInStatus {
+  flow_id: string
+  state: McpSignInState
+  /** The page to open, while it waits for the browser. */
+  authorization_url: string | null
+  /** The host the trader signs in at. */
+  provider: string
+  /** The host the code goes to once the trader presses Connect. */
+  token_host: string
+  message: string | null
 }
 
 /** An edit of a custom connector. Clears its test, so it has to pass again before it can be switched on. */
@@ -218,7 +323,12 @@ export interface McpConnectorEdit {
 
 export interface McpConnectorPatch {
   /** Switching a custom row on is refused unless `test_current`. */
-  enabled: boolean
+  enabled?: boolean
+  default_permission?: McpPermission
+  /** Tool name to a permission, or null to put it back on the default. Tools left out keep theirs. */
+  permissions?: Record<string, McpPermission | null>
+  /** Desktop: `last_tested_at` of the list the permissions were chosen from; refused once another test ran. */
+  tested_at?: string | null
 }
 
 /** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
@@ -230,7 +340,7 @@ export interface McpConnectorCheck {
 }
 
 /** The model-facing key rule, `^[a-z][a-z0-9_]{1,31}$`. */
-const MCP_KEY_PATTERN = /^[a-z][a-z0-9_]{1,31}$/
+export const MCP_KEY_PATTERN = /^[a-z][a-z0-9_]{1,31}$/
 
 const MAX_CUSTOM_CONNECTORS = 20
 
@@ -283,18 +393,47 @@ function booleanOrNull(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null
 }
 
+function permissionOrNull(value: unknown): McpPermission | null {
+  return MCP_PERMISSIONS.find((permission) => permission === value) ?? null
+}
+
+/** A tool's arguments as the agent is told of them, or null where the server sent none. */
+function normalizeSchema(value: unknown): McpToolText['input_schema'] {
+  if (!value || typeof value !== 'object') return null
+  const raw = record(value)
+  const properties = Object.entries(record(raw.properties)).map(([name, argument]) => {
+    const { description, ...facts } = record(argument)
+    return [name, { ...facts, ...(text(description) ? { description: text(description) } : {}) }]
+  })
+  return { properties: Object.fromEntries(properties), required: strings(raw.required) }
+}
+
+function normalizeToolText(value: unknown): McpToolText {
+  const raw = record(value)
+  return {
+    title: text(raw.title),
+    description: text(raw.description),
+    input_schema: normalizeSchema(raw.input_schema),
+    cut: raw.cut === true,
+  }
+}
+
 function normalizeTool(value: unknown): McpConnectorTool | null {
   const raw = record(value)
   const name = text(raw.name)
   if (!name) return null
   return {
+    ...normalizeToolText(raw),
     name,
-    title: text(raw.title),
-    description: text(raw.description),
     read_only_hint: booleanOrNull(raw.read_only_hint),
     destructive_hint: booleanOrNull(raw.destructive_hint),
+    access: raw.access === 'read' ? 'read' : null,
     group: raw.group === 'read' ? 'read' : 'write',
-    offered: raw.offered === true,
+    permission: permissionOrNull(raw.permission) ?? 'ask',
+    own_permission: permissionOrNull(raw.own_permission),
+    locked: textOrNull(raw.locked),
+    review: raw.review === 'new' || raw.review === 'changed' ? raw.review : null,
+    was: raw.was ? normalizeToolText(raw.was) : null,
   }
 }
 
@@ -305,6 +444,21 @@ function normalizeUnavailable(value: unknown): McpUnavailableTool[] {
     const name = text(raw.name)
     return name ? [{ name, title: text(raw.title) }] : []
   })
+}
+
+const LOOPBACK: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** A sign-in page that may be opened: https, or a service on this computer. */
+export function signInPageLink(value: string | null | undefined): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    const safe =
+      url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname))
+    return safe && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
 }
 
 /** An https address with no user name or password in it, else null. */
@@ -334,7 +488,20 @@ function normalizeServerInfo(value: unknown): McpServerInfo | null {
 }
 
 function normalizeAuthMethod(value: unknown): McpAuthMethod | null {
-  return value === 'header' || value === 'none' ? value : null
+  return value === 'oauth' || value === 'auto' || value === 'header' || value === 'none'
+    ? value
+    : null
+}
+
+/** A sign-in that is not known to work is one to make. */
+function normalizeConnectorSignIn(value: unknown): McpConnectorSignIn | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = record(value)
+  return {
+    state: raw.state === 'signed_in' || raw.state === 'expired' ? raw.state : 'needs_sign_in',
+    ended_at: textOrNull(raw.ended_at),
+    own_client: raw.own_client === true,
+  }
 }
 
 function normalizeTools(value: unknown): McpConnectorTool[] {
@@ -373,12 +540,14 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     module_slug: source === 'custom' ? null : textOrNull(raw.module_slug),
     headers: normalizeHeaders(raw.headers),
     tools: normalizeTools(raw.tools),
+    default_permission: permissionOrNull(raw.default_permission) ?? 'ask',
     unavailable_tools: normalizeUnavailable(raw.unavailable_tools),
     last_test_ok: booleanOrNull(raw.last_test_ok),
     last_tested_at: textOrNull(raw.last_tested_at),
     last_test_message: textOrNull(raw.last_test_message),
     test_current: raw.test_current === true,
     auth_method: source === 'custom' ? normalizeAuthMethod(raw.auth_method) : null,
+    sign_in: source === 'custom' ? normalizeConnectorSignIn(raw.sign_in) : null,
     server_info: source === 'custom' ? normalizeServerInfo(raw.server_info) : null,
   }
 }
@@ -455,7 +624,12 @@ export async function probeMcpServer(url: string): Promise<McpProbe> {
     url: text(raw.url),
     host: text(raw.host),
     detected: normalizeAuthMethod(raw.detected) ?? 'none',
-    browser_sign_in: raw.browser_sign_in === true,
+    registration: raw.registration === true,
+    client_credentials: raw.client_credentials === true,
+    provider: textOrNull(raw.provider),
+    token_host: textOrNull(raw.token_host),
+    sign_in_refused: textOrNull(raw.sign_in_refused),
+    callback: textOrNull(raw.callback),
     name: text(raw.name) || text(raw.host),
   }
 }
@@ -464,6 +638,49 @@ export async function probeMcpServer(url: string): Promise<McpProbe> {
 export async function addMcpConnector(body: McpConnectorAdd): Promise<McpConnector | null> {
   const response = await webClient.post(`${MCP_BASE}/servers`, body)
   return connectorFrom(response.data)
+}
+
+function signInFrom(body: unknown): McpSignInStatus {
+  const raw = record(record(body).data)
+  return {
+    flow_id: text(raw.flow_id),
+    state: SIGN_IN_STATES.find((state) => state === raw.state) ?? 'failed',
+    authorization_url: signInPageLink(textOrNull(raw.authorization_url)),
+    provider: text(raw.provider),
+    token_host: text(raw.token_host),
+    message: textOrNull(raw.message),
+  }
+}
+
+function signInUrl(flowId: string): string {
+  return `${MCP_BASE}/sign-ins/${encodeURIComponent(flowId)}`
+}
+
+/** Sign in to a connector before it is saved. Open `authorization_url` in a new tab. */
+export async function startNewMcpSignIn(body: McpConnectorAdd): Promise<McpSignInStatus> {
+  return signInFrom((await webClient.post(`${MCP_BASE}/sign-ins`, body)).data)
+}
+
+/** Sign in to a saved connector, or reconnect it. Auto-connect is done at once. */
+export async function startMcpSignIn(key: string): Promise<McpSignInStatus> {
+  return signInFrom((await webClient.post(`${serverUrl(key)}/sign-in`)).data)
+}
+
+export async function getMcpSignIn(flowId: string): Promise<McpSignInStatus> {
+  return signInFrom((await webClient.get(signInUrl(flowId))).data)
+}
+
+/** Connect once the browser came back: the sign-in is completed, tested and saved. */
+export async function finishMcpSignIn(flowId: string): Promise<McpConnector | null> {
+  return connectorFrom((await webClient.post(signInUrl(flowId))).data)
+}
+
+export async function cancelMcpSignIn(flowId: string): Promise<void> {
+  await webClient.delete(signInUrl(flowId))
+}
+
+export async function signOutMcpConnector(key: string): Promise<void> {
+  await webClient.post(`${serverUrl(key)}/sign-out`)
 }
 
 /** Change how a custom connector signs in, once the new way works. */
@@ -519,5 +736,6 @@ export function mcpErrorMessage(error: unknown, fallback: string): string {
 
 export const mcpQueryKeys = {
   list: () => agentQueryKeys.mcp(),
+  signIn: (flowId: string) => [...agentQueryKeys.all, 'mcp-sign-in', flowId] as const,
   probe: (url: string) => [...agentQueryKeys.all, 'mcp-probe', url] as const,
 }

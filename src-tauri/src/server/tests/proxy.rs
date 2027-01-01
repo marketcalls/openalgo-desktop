@@ -597,3 +597,47 @@ async fn a_name_other_than_the_domain_gets_400_and_spends_nothing() {
     }
     assert_eq!(failures(&h, SignInSource::Network(ip(OTHER_VISITOR))), 0);
 }
+
+/// A connector's sign-in begun in a browser elsewhere: it comes back to
+/// OpenAlgo's https address, and only with the session it began in.
+#[tokio::test]
+async fn a_connector_sign_in_from_elsewhere_comes_back_with_its_session() {
+    const VISITOR: &str = "203.0.113.20";
+    let (h, fake) = super::agent_connector_sign_in::service().await;
+    behind_proxy(&h);
+    let (cookie, csrf) = h.session(true);
+    let form = json!({"title": "Acme", "url": fake.url("/mcp"), "auth_method": "oauth"});
+    let begin = with_session(
+        post_json("/agent/api/mcp/sign-ins", form),
+        &cookie,
+        Some(&csrf),
+    );
+    let (s, begun) = h.json(site_page(begin, VISITOR)).await;
+    assert_eq!(s, StatusCode::OK, "{begun}");
+    let page = url::Url::parse(begun["data"]["authorization_url"].as_str().unwrap()).unwrap();
+    let asked = |name: &str| {
+        let mut all = page.query_pairs();
+        all.find(|(n, _)| n == name).unwrap().1.into_owned()
+    };
+    let back = format!("{}/agent/mcp/oauth/callback", SITE);
+    assert_eq!(asked("redirect_uri"), back);
+    let path = format!(
+        "/agent/mcp/oauth/callback?code=c0de&state={}",
+        asked("state")
+    );
+    let (other, _) = h.session(true);
+    let (nobody, _) = h.session(false);
+    for (cookie, status) in [
+        (None, StatusCode::BAD_REQUEST),
+        (Some(&other), StatusCode::BAD_REQUEST),
+        (Some(&nobody), StatusCode::BAD_REQUEST),
+        (Some(&cookie), StatusCode::OK),
+    ] {
+        let r = match cookie {
+            Some(cookie) => with_session(get(&path), cookie, None),
+            None => get(&path),
+        };
+        let (s, _, _) = h.send(over_https(proxied(r, VISITOR))).await;
+        assert_eq!(s, status, "{:?}", cookie);
+    }
+}

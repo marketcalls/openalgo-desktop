@@ -4,9 +4,9 @@
  * A view reads in two ways and both go through here:
  *
  * - A server read: `POST /agent/api/view-data` with the chat's id, a name of
- *   the server's registry (`src-tauri/src/agent/views/registry.rs`) and the
- *   arguments. The server decides what may be read; this only carries the
- *   call.
+ *   the server's registry (`src-tauri/src/agent/views/registry.rs`) or
+ *   `mcp:<connector>/<tool>`, and the arguments. The server decides what may
+ *   be read; this only carries the call.
  * - A live field (`live_quote`, `live_ltp`, `live_depth`): read from the one
  *   shared `MarketDataManager` cache. The first read subscribes, `release`
  *   unsubscribes everything a view holds, and the view calls it on unmount.
@@ -368,6 +368,9 @@ function liveLabel(name: string, args: Record<string, unknown>): string {
 
 function labelOf(name: string, args: Record<string, unknown>): string {
   if (name in LIVE_MODES) return liveLabel(name, args)
+  // Desktop: as the server names a connector's read, where the web shows `mcp:`.
+  const connector = /^mcp:([^/]+)\/(.+)$/.exec(name)
+  if (connector) return `${connector[1]} (connector) ${connector[2]}`
   return BY_NAME.get(name)?.label ?? name
 }
 

@@ -2,9 +2,10 @@
 //! `blueprints/agent_views.py`), in the trader's own conversation.
 //!
 //! - `POST /agent/api/view-data`: one read. The body is `{conversation_id,
-//!   tool, args}`, `tool` a name of [`crate::agent::views::registry`]; the
-//!   answer is `{status, data, source, as_of, cached}`, or the trader's
-//!   words for why it did not read, with its `state`.
+//!   tool, args}`, `tool` a name of [`crate::agent::views::registry`] or a
+//!   connector's tool ([`crate::agent::views::connector`]); the answer is
+//!   `{status, data, source, as_of, cached}`, or the trader's words for why
+//!   it did not read, with its `state`.
 //! - `PUT /agent/api/views/{id}/{view}/state`: what the trader picked in a
 //!   view of that conversation, as `{state}`
 //!   ([`crate::agent::views::state`]).
@@ -41,7 +42,7 @@ pub async fn read(
                 "data": answer.data,
                 "source": answer.source,
                 "as_of": answer.as_of,
-                "cached": false,
+                "cached": answer.cached,
             }),
         ),
         Err(ViewRefused {

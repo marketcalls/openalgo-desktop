@@ -630,6 +630,126 @@
       },
       "needs_approval": false
     },
+    "list_mcp_tools": {
+      "description": "List the tools one external data server offers, or describe one in full.\nWithout ``tool`` you get every tool's name, a one-line summary and its\nargument names and types. With ``tool`` you get that tool's full\ndescription and each argument's meaning. Ask for the one tool before\ncalling it whenever its arguments are not obvious. Both are cached, so\ncalling this costs little. A tool marked ``approval_required`` runs\nonly through request_mcp_action.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "A server key from the EXTERNAL DATA section of your\ninstructions."
+          },
+          "tool": {
+            "type": "string",
+            "description": "Optional exact tool name, for example ``get_stock_history``,\nto describe that one tool in full. Leave empty for the list."
+          }
+        },
+        "required": [
+          "server"
+        ]
+      },
+      "needs_approval": false
+    },
+    "call_mcp_tool": {
+      "description": "Call one tool on an external data server and return its answer.\nRuns only a tool that needs no approval. A tool list_mcp_tools marks\n``approval_required`` is refused here; ask for it with\nrequest_mcp_action instead. Use list_mcp_tools first if you are unsure\nof the tool's name or arguments.\n\nA long list answer comes as ``columns`` and ``rows`` and can be\nqueried whole: pass ``sql``, one SELECT over the table ``result``, to\nfilter, sort, rank or count every row in one call instead of reading\npage after page.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "A server key from the EXTERNAL DATA section of your\ninstructions."
+          },
+          "tool": {
+            "type": "string",
+            "description": "The tool's exact name from list_mcp_tools, for example\n``get_stock_history``."
+          },
+          "arguments": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool's arguments as a JSON object, for example\n``{\"symbol\": \"SBIN\", \"months\": 3}``. A JSON string of an object\nis accepted too. Omit for a tool that takes none."
+          },
+          "page": {
+            "type": "integer",
+            "description": "Which page of a long answer to read, from 1. A result that\nruns to more than one page says how many there are."
+          },
+          "sql": {
+            "type": "string",
+            "description": "Optional. One SELECT over the table ``result``, which holds\nevery row of the answer's list, for example ``SELECT symbol,\nperChange FROM result ORDER BY perChange DESC LIMIT 10``. The\nsame server, tool and arguments within five minutes reuse the\nanswer already read. Leave empty to read the answer itself."
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ]
+      },
+      "needs_approval": false
+    },
+    "show_media": {
+      "description": "Show the operator, in the chat, an image, video or audio clip a connector made.\nCall it after a connector makes the image, video or audio clip the\noperator asked for and answers with its address, when the answer's\nnote says it is not shown: pass that address exactly as the answer\ngave it. Only an address a connector answered with earlier in this\nconversation is shown. Never use it for an example, a sample or a\nthumbnail, or for anything the note says the operator already sees.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The https address from the connector's answer, copied exactly."
+          },
+          "caption": {
+            "type": "string",
+            "description": "Optional. A few words shown with it, for example\n``NSE top gainers, 10 Dec``. Defaults to the prompt the\nconnector was given."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "needs_approval": false
+    },
+    "request_mcp_action": {
+      "description": "Ask the operator to approve one call to an external tool, then run it.\nFor a tool list_mcp_tools marks ``approval_required``: one that\nchanges something on the service, or one the operator set to ask\nfirst. The operator sees the server, the tool and these\nexact arguments before anything is sent, and may decline. Say what\nthe call will do before asking. Never use this for a trade: orders go\nonly through the order tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "A server key from the EXTERNAL DATA section of your\ninstructions."
+          },
+          "tool": {
+            "type": "string",
+            "description": "The tool's exact name from list_mcp_tools."
+          },
+          "arguments": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool's arguments as a JSON object. Omit for a tool\nthat takes none."
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ]
+      },
+      "needs_approval": true
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {
@@ -766,6 +886,27 @@
         "memory_search",
         "skill_manage",
         "profile_update"
+      ]
+    },
+    {
+      "key": "mcp",
+      "class": "McpToolkit",
+      "module": "services.agent.tools.mcp",
+      "order": 85,
+      "surfaces": [
+        "chat",
+        "chart",
+        "voice"
+      ],
+      "requires": [
+        "mcp_enabled"
+      ],
+      "description": "Read external market data from the registered MCP servers.",
+      "tools": [
+        "list_mcp_tools",
+        "call_mcp_tool",
+        "show_media",
+        "request_mcp_action"
       ]
     },
     {
