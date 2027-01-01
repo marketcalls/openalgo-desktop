@@ -108,7 +108,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-46 | `src-tauri/src/agent/websearch/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-60 | `src/pages/agent/AgentChat.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-61 | `src-tauri/src/agent/chat/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-62 | `src-tauri/src/session/web.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-62 | `src-tauri/src/session/web.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-63 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-64 | `src-tauri/src/agent/events.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-65 | `src-tauri/src/agent/usage/ledger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |

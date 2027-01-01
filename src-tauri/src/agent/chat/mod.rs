@@ -22,7 +22,7 @@ use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store;
 use crate::agent::run::output::FrameOut;
-use crate::agent::run::registry::{Answering, Ask, NotBegun};
+use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
 use crate::agent::run::tape::Follower;
 use crate::agent::run::{self, PausedState, Resume, RunSpec, Start};
 use crate::agent::stream::{Slot, STREAMS_BUSY_MESSAGE};
@@ -278,12 +278,14 @@ pub async fn follow(
         return Ok(None);
     }
     let slot = app.agent.slots().admit_follower().ok_or_else(no_slot)?;
-    Ok(runs
-        .follow(conversation_id, after, &caller.session)
-        .map(|frames| Streaming {
-            frames,
-            slot: Some(slot),
-        }))
+    let signed_in = || crate::session::is_signed_in(app, &caller.session);
+    let frames = runs
+        .follow(conversation_id, after, &caller.session, &signed_in)
+        .map_err(|SignedOut| signed_out())?;
+    Ok(frames.map(|frames| Streaming {
+        frames,
+        slot: Some(slot),
+    }))
 }
 
 /// `POST /agent/api/chat/confirm`: resume a paused run with the trader's

@@ -7,7 +7,7 @@ use crate::agent::contract::model::{ModelError, ModelResolver, ResolvedModel};
 use crate::agent::conversations::store;
 use tokio::sync::Notify;
 
-fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
+pub(super) fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
     let go_on = Arc::new(Notify::new());
     (Reply::Held(first, go_on.clone(), Box::new(rest)), go_on)
 }
@@ -22,7 +22,7 @@ pub(super) fn order() -> Reply {
 
 /// Ask, and read until the model's first words: the conversation and the
 /// rest of the body.
-async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
+pub(super) async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
     let resp = crate::server::app(h.ctx().clone())
         .oneshot(h.request("POST", "/agent/api/chat/stream", Some(body)))
         .await
