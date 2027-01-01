@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::long_chats::store::past;
 use chrono::{Duration, TimeZone};
 
 fn db() -> Connection {
@@ -6,6 +7,7 @@ fn db() -> Connection {
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
+    crate::agent::follow_ups::store::migrate(&c).unwrap();
     c
 }
 
@@ -113,22 +115,31 @@ fn truncation_removes_the_message_and_everything_after() {
     assert_eq!(list_messages(&c, conv.id, 500).unwrap().len(), 1);
 }
 
+/// The runs a new turn of a chat without a divider replays.
+fn history(c: &Connection, conversation: i64, session: &str) -> Vec<String> {
+    past(c, conversation, Some(session)).unwrap().runs
+}
+
 #[test]
-fn history_is_the_last_completed_runs_oldest_first() {
+fn history_is_the_last_eight_completed_runs_oldest_first() {
     let c = db();
     let conv = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
-    for (i, status) in ["completed", "cancelled", "completed", "error", "completed"]
-        .iter()
-        .enumerate()
-    {
+    let ended = ["completed", "cancelled", "completed", "error", "paused"];
+    for (i, status) in ended.iter().chain(&["completed"; 7]).enumerate() {
         let id = format!("r{}", i);
         let at = t0() + Duration::seconds(i as i64);
         insert_run(&c, &id, conv.id, "s", at).unwrap();
         save_run(&c, &id, status, &format!("[\"{}\"]", id), at).unwrap();
     }
-    assert_eq!(history(&c, "s", 2).unwrap(), vec!["[\"r2\"]", "[\"r4\"]"]);
+    let runs =
+        |ids: &[i64]| -> Vec<String> { ids.iter().map(|i| format!("[\"r{}\"]", i)).collect() };
+    let now = history(&c, conv.id, "s");
+    assert_eq!(now, runs(&[2, 5, 6, 7, 8, 9, 10, 11]));
     assert_eq!(delete_runs(&c, &["r2".into(), "nope".into()]).unwrap(), 1);
-    assert_eq!(history(&c, "s", 8).unwrap(), vec!["[\"r0\"]", "[\"r4\"]"]);
+    let now = history(&c, conv.id, "s");
+    assert_eq!(now, runs(&[0, 5, 6, 7, 8, 9, 10, 11]));
+    assert!(history(&c, conv.id, "another").is_empty());
+    assert!(past(&c, conv.id, None).unwrap().runs.is_empty());
 }
 
 fn paused(c: &Connection, run: &str, at: DateTime<Utc>) {
@@ -211,7 +222,7 @@ fn a_run_left_running_by_a_quit_is_closed_and_never_replayed() {
     let conv = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
     insert_run(&c, "r1", conv.id, "s", t0()).unwrap();
     assert_eq!(close_interrupted_runs(&c, t0()).unwrap(), 1);
-    assert!(history(&c, "s", 8).unwrap().is_empty());
+    assert!(history(&c, conv.id, "s").is_empty());
 }
 
 /// A database an older version left: a chat was deleted, and other tables
@@ -228,6 +239,7 @@ fn from_before_the_floor(named: &str) -> Connection {
     .unwrap();
     c.execute_batch(named).unwrap();
     migrate_identity(&c).unwrap();
+    crate::agent::follow_ups::store::migrate(&c).unwrap();
     c
 }
 
@@ -301,4 +313,99 @@ fn only_an_approval_that_still_waits_is_open() {
     assert!(open(t0() + Duration::minutes(10)).is_empty(), "expired");
     claim_paused(&c, "r1", "trader", t0()).unwrap();
     assert!(open(t0()).is_empty(), "answered");
+}
+
+/// A chat waits for the trader while a card is open: an approval, or the
+/// question its last answer ends with. Whatever they say next answers it.
+#[test]
+fn a_chat_awaits_the_trader_until_their_next_message() {
+    let c = db();
+    paused(&c, "r1", t0());
+    let conv: i64 = c
+        .query_row("SELECT conversation_id FROM ag_paused_run", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let later = t0() + Duration::minutes(10);
+    assert!(awaits_trader(&c, conv, t0()).unwrap());
+    assert!(!awaits_trader(&c, conv, later).unwrap(), "expired");
+    let said = |role, notices: Value| {
+        add_message(&c, conv, role, "x", None, Some(&notices), later).unwrap();
+        awaits_trader(&c, conv, later).unwrap()
+    };
+    let asked = json!([{"type": "question", "id": "q_1", "questions": []}, {"type": "run"}]);
+    assert!(!said("assistant", json!([{"type": "notice"}])));
+    assert!(said("assistant", asked.clone()));
+    assert!(!said("user", json!([])));
+    assert!(said("assistant", asked));
+}
+
+/// The web's `_question_row` (D-004): a resume takes its run options from
+/// the question that opened the run, never from a message sent into its
+/// answer, and not from a later question either.
+#[test]
+fn a_paused_run_was_asked_its_question_and_what_was_sent_into_it() {
+    let c = db();
+    let conv = create_conversation(&c, "trader", None, "chat", t0())
+        .unwrap()
+        .id;
+    let add = |role: &str, content: &str, sent_mid_turn: bool| {
+        let message = NewMessage {
+            role,
+            content,
+            tools: None,
+            notices: None,
+            sent_mid_turn,
+        };
+        insert_message(&c, conv, &message, t0())
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let asked = |run: &str| -> Vec<String> {
+        words_of_run(&c, conv, run)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.content)
+            .collect()
+    };
+    assert!(asked("r1").is_empty());
+    add("user", "earlier", false);
+    add("assistant", "yes", false);
+    let question = add("user", "buy 1 SBIN", false);
+    add("assistant", "Looking", false);
+    let sent_in = add("user", "make it 2", true);
+    add("user", "as CNC", true);
+    add("assistant", "", false);
+    let pause = |pending: Value| {
+        save_paused(
+            &c,
+            &PausedRow {
+                run_id: "r1".into(),
+                conversation_id: conv,
+                session_id: "s".into(),
+                user_id: "trader".into(),
+                pending: pending.to_string(),
+                paused_at: stamp(t0()),
+                expires_at: stamp(t0() + Duration::minutes(10)),
+            },
+        )
+        .unwrap();
+    };
+    let whole = ["buy 1 SBIN", "make it 2", "as CNC"];
+    pause(json!({"user_message_id": question}));
+    assert_eq!(asked("r1"), whole);
+    add("user", "and why?", false);
+    assert_eq!(asked("r1"), whole, "a later question is not this run's");
+    assert_eq!(asked("another run"), ["and why?"]);
+    // A run kept before its question was named, or one that names a message
+    // sent into an answer.
+    for pending in [
+        json!({"user_message_id": ""}),
+        json!({"user_message_id": sent_in}),
+        json!({}),
+    ] {
+        pause(pending);
+        assert_eq!(asked("r1"), ["and why?"]);
+    }
 }

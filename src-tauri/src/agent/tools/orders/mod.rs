@@ -29,6 +29,9 @@ mod validate;
 pub use preview::smart_order_preview;
 
 #[cfg(test)]
+pub(crate) use pipeline::{INTERNAL_MESSAGE, UNKNOWN_MESSAGE};
+
+#[cfg(test)]
 mod tests;
 
 use crate::agent::contract::tool::{

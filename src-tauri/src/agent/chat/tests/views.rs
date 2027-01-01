@@ -2,9 +2,11 @@
 //! the model reads the label, names it, and the page gets the read's own
 //! figures.
 
+use super::follow_ups::{answered, steer};
+use super::live::{asked_until_words, chat_of, held, idle};
 use super::*;
 use crate::agent::prompts::untrusted::wrap_tool_result;
-use crate::agent::tools::show_data;
+use crate::agent::tools::{ask, show_data};
 
 /// A read of three changes, and a save that answers like one.
 struct Gainers(ToolSpec);
@@ -127,4 +129,156 @@ async fn an_approved_calls_answer_is_never_a_read() {
         result.starts_with("<tool_result tool=\"save_scan\">"),
         "{raw}"
     );
+}
+
+/// [`READS`], and the questions with buttons.
+const READS_AND_QUESTIONS: &[ToolGroup] = &[
+    ToolGroup { ..READS[0] },
+    ToolGroup { ..READS[1] },
+    ask::GROUP,
+];
+
+/// What `messages` says of the calls it answered, oldest first.
+fn results(request: &Value) -> Vec<String> {
+    let messages = request["messages"].as_array().cloned().unwrap_or_default();
+    messages
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A view of the answer's first read, under `title`.
+fn view(request: &Value, id: &'static str, title: &str) -> (&'static str, &'static str, String) {
+    let read = results(request).first().map(|r| label(r));
+    let asked = json!({"shape": "change", "source": read, "title": title});
+    (id, "show_data", asked.to_string())
+}
+
+fn kinds(message: &Value) -> Vec<String> {
+    let notices = message["notices"].as_array().cloned().unwrap_or_default();
+    let kind = |n: &Value| {
+        n["kind"]
+            .as_str()
+            .or(n["type"].as_str())
+            .map(str::to_string)
+    };
+    notices.iter().filter_map(kind).collect()
+}
+
+/// A view and a question with buttons in one message of the model's: both
+/// are shown, both are stored, and the answer ends with the question.
+#[tokio::test]
+async fn a_view_and_a_question_in_one_answer_are_both_shown_and_kept() {
+    let h = harness(vec![
+        Reply::Calls(vec![("c1", "scan_symbols", "{}".into())]),
+        Reply::Reading(|request| {
+            let question = json!({"questions": [
+                {"question": "Which one?", "options": ["SBIN", "INFY"]}
+            ]});
+            Reply::Calls(vec![
+                view(request, "c2", "Moves"),
+                ("c3", "ask_trader", question.to_string()),
+            ])
+        }),
+    ])
+    .await;
+    h.ctx().agent.set_toolkits(READS_AND_QUESTIONS);
+    let asked = json!({"message": "Who moved?"});
+    let (_, f, raw) = h.chat("/agent/api/chat/stream", asked).await;
+    idle(&h).await;
+    let shown: Vec<String> = types(&f)
+        .into_iter()
+        .filter(|t| ["viz", "question", "done"].contains(&t.as_str()))
+        .collect();
+    assert_eq!(shown, ["viz", "question", "done"], "{}", raw);
+    let conv = f[0]["conversation_id"].as_i64().unwrap();
+    let kept = kinds(&chat_of(&h, conv).await["messages"][1]);
+    for kind in ["data_view", "question"] {
+        assert!(kept.iter().any(|k| k == kind), "{}: {:?}", kind, kept);
+    }
+    assert_eq!(h.fake.sent().len(), 2, "the model is asked nothing more");
+}
+
+/// A message taken in carries the same answer on: what it read is drawn
+/// still, and its four views are counted over the whole of it, as on the web.
+#[tokio::test]
+async fn a_message_taken_in_keeps_the_answers_reads_and_its_count_of_views() {
+    let (fourth, go_on) = held("Three.", Reply::Text(vec!["."]));
+    let h = harness(vec![
+        Reply::Calls(vec![("c1", "scan_symbols", "{}".into())]),
+        Reply::Reading(|r| {
+            Reply::Calls(vec![
+                view(r, "c2", "A"),
+                view(r, "c3", "B"),
+                view(r, "c4", "C"),
+            ])
+        }),
+        fourth,
+        Reply::Reading(|r| Reply::Calls(vec![view(r, "c5", "D"), view(r, "c6", "E")])),
+        Reply::Text(vec!["One more."]),
+    ])
+    .await;
+    h.ctx().agent.set_toolkits(READS);
+    let (conv, body) = asked_until_words(&h, json!({"message": "Who moved?"})).await;
+    assert_eq!(steer(&h, conv, "And two more").await["action"], "steer");
+    go_on.notify_one();
+    within("the answer", rest(body)).await;
+    answered(&h, conv, 2).await;
+    let told = results(&h.fake.sent()[4]);
+    let [.., drawn, left_out] = told.as_slice() else {
+        panic!("{:?}", told)
+    };
+    assert!(drawn.contains("\"drawn\":\"diverging_bars\""), "{}", drawn);
+    let limit = "is left out: an answer shows at most 4 views.";
+    assert!(left_out.contains(limit), "{}", left_out);
+    let v = chat_of(&h, conv).await;
+    let views = |n: usize| {
+        let all = kinds(&v["messages"][n]);
+        all.iter().filter(|k| *k == "data_view").count()
+    };
+    assert_eq!((views(1), views(3)), (3, 1), "{}", v);
+}
+
+/// A label the chat still shows is not a result of this turn: not after
+/// another question, and not from behind a summary or a fresh start, where
+/// the model reads nothing of it.
+#[tokio::test]
+async fn a_read_of_an_earlier_turn_is_not_drawn_again() {
+    for between in [None, Some("compact"), Some("fresh-start")] {
+        let h = harness(vec![
+            Reply::Calls(vec![("c1", "scan_symbols", "{}".into())]),
+            Reply::Text(vec!["SBIN leads."]),
+            Reply::Text(vec!["Yes."]),
+        ])
+        .await;
+        h.ctx().agent.set_toolkits(READS);
+        let mut conv = Value::Null;
+        for message in ["Who moved?", "Is that all?"] {
+            let asked = json!({"message": message, "conversation_id": conv});
+            let (_, f, _) = h.chat("/agent/api/chat/stream", asked).await;
+            conv = f[0]["conversation_id"].clone();
+            idle(&h).await;
+        }
+        let read = label(&last_result(&h.fake.sent()[1]));
+        assert!(!read.is_empty());
+        if let Some(way) = between {
+            if way == "compact" {
+                h.fake.push(Reply::Text(vec!["SBIN led."]));
+            }
+            let path = format!("/agent/api/conversations/{}/{}", conv, way);
+            let (s, v) = h.json("POST", &path, Some(json!({}))).await;
+            assert_eq!(s, StatusCode::OK, "{}", v);
+        }
+        let again = json!({"shape": "change", "source": read, "title": "Again"});
+        h.fake
+            .push(Reply::Calls(vec![("c2", "show_data", again.to_string())]));
+        h.fake.push(Reply::Text(vec!["I cannot."]));
+        let asked = json!({"message": "Draw it", "conversation_id": conv});
+        let (_, f, raw) = h.chat("/agent/api/chat/stream", asked).await;
+        assert!(!types(&f).contains(&"viz".to_string()), "{}", raw);
+        let told = last_result(h.fake.sent().last().unwrap());
+        let why = format!("{} is a result of an earlier turn or another chat", read);
+        assert!(told.contains(&why), "{:?}: {}", between, told);
+    }
 }

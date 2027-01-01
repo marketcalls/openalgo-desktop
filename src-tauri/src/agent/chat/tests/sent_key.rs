@@ -111,6 +111,12 @@ fn streamed(deltas: &[Value], last: Value) -> Reply {
     Reply::Raw(events.map(|e| format!("data: {}\n\n", e)).collect())
 }
 
+/// The last chunk of an answer the model finished.
+fn stopped() -> Value {
+    json!({"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "gpt-fake",
+           "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+}
+
 #[tokio::test]
 async fn a_refusal_that_quotes_the_key_is_logged_without_it() {
     let refusal = r#"{"error":{"message":"No account for plum-cart-77 here"}}"#;
@@ -156,9 +162,7 @@ async fn an_answer_that_quotes_the_key_is_shown_and_stored_without_it() {
         json!({"content": "cart"}),
         json!({"content": "-77 has no credit."}),
     ];
-    let end = json!({"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "gpt-fake",
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
-    let seen = asked(KEY, streamed(&deltas, end)).await;
+    let seen = asked(KEY, streamed(&deltas, stopped())).await;
     for part in [KEY, "plum-", "cart"] {
         seen.nowhere(part);
     }
@@ -171,6 +175,38 @@ async fn an_answer_that_quotes_the_key_is_shown_and_stored_without_it() {
         "in the chat and in the run that is replayed: {}",
         seen.stored
     );
+}
+
+/// Reasoning that ends like the key begins is held back, and goes out as
+/// reasoning before the prose that follows it. When it ends with a good part
+/// of the key, neither text has that part.
+#[tokio::test]
+async fn reasoning_held_back_is_told_before_the_prose_and_as_reasoning() {
+    for (thought, prose, told) in [
+        (
+            "The fruit is a plum",
+            "Buy the cart.",
+            "The fruit is a plum",
+        ),
+        (
+            "The key is plum-cart",
+            "-77 is refused.",
+            "The key is [redacted]",
+        ),
+    ] {
+        let deltas = [
+            json!({"reasoning_content": thought}),
+            json!({"content": prose}),
+        ];
+        let seen = asked(KEY, streamed(&deltas, stopped())).await;
+        assert_eq!(seen.said("reasoning"), told);
+        assert_eq!(seen.said("token"), prose);
+        let order = types(&seen.frames);
+        let last_thought = order.iter().rposition(|kind| kind == "reasoning");
+        let first_prose = order.iter().position(|kind| kind == "token");
+        assert!(last_thought < first_prose, "{:?}", order);
+        seen.nowhere("plum-cart");
+    }
 }
 
 /// The arguments of a call: on the timeline, and on the card the trader

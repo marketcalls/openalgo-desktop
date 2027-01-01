@@ -763,7 +763,7 @@ impl AppState {
     /// first pass at start (`agent::start`, closing the runs the last quit
     /// left open) was still on the pool in 3 of 60 loaded runs of
     /// `upgrade_from_previous_build_keeps_every_secret_readable`.
-    async fn drain_blocking_work(&self) {
+    pub(crate) async fn drain_blocking_work(&self) {
         self.blocking_work.close();
         if tokio::time::timeout(BLOCKING_DRAIN, self.blocking_work.wait())
             .await

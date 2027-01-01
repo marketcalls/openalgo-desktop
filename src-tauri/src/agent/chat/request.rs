@@ -3,10 +3,13 @@
 //! `_run_options_notice`, `_run_options_of` and `_read_decisions`).
 
 use super::Refusal;
+use crate::agent::attachments::{self, Attachment};
 use crate::agent::contract::tool::Surface;
 use crate::agent::run::Decisions;
+use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The longest message one turn may carry.
 pub const MAX_MESSAGE_CHARS: usize = 32_000;
@@ -32,6 +35,25 @@ pub fn text_of(body: &Map<String, Value>, key: &str) -> String {
         Some(Value::Bool(true)) => "True".into(),
         Some(other) => other.to_string(),
     }
+}
+
+/// The turn's files, or why one of them refuses the turn. Read on the
+/// blocking pool: a document is unpacked first.
+pub async fn files_of(
+    app: &Arc<AppState>,
+    body: &Map<String, Value>,
+) -> Result<Vec<Attachment>, Refusal> {
+    let Some(raw) = body.get("attachments").cloned() else {
+        return Ok(Vec::new());
+    };
+    let parsed = app
+        .off_runtime(move |_| attachments::parse_attachments(Some(&raw)))
+        .await
+        .map_err(|e| {
+            tracing::error!("The attached files could not be read: {}", e);
+            Refusal::new(500, "Could not read the attached files. Try again.", None)
+        })?;
+    parsed.map_err(|e| Refusal::new(400, e.0, Some(json!({"kind": "input"}))))
 }
 
 /// The turn's message: required, at most [`MAX_MESSAGE_CHARS`].

@@ -8,6 +8,7 @@ use openalgo_desktop_lib::agent::contract::tool::{
     AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome, TurnResults,
 };
 use openalgo_desktop_lib::agent::contract::viz::VizSink;
+use openalgo_desktop_lib::agent::run::failures;
 use openalgo_desktop_lib::agent::safety::audit::{self, Filter, Listing};
 use openalgo_desktop_lib::agent::safety::kill_switch;
 use openalgo_desktop_lib::agent::tools::orders;
@@ -56,7 +57,7 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
         scope: Default::default(),
         switches_off: Vec::new(),
         analyzer_mode: false,
-        operator_message: String::new(),
+        operator_message: Default::default(),
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
@@ -72,16 +73,29 @@ fn tool(ctx: &ToolCtx, name: &str) -> Arc<dyn AgentTool> {
         .unwrap()
 }
 
-/// What the model reads: the JSON inside the `<tool_result>` block.
+async fn answer(ctx: &ToolCtx, name: &str, args: Value) -> ToolOutcome {
+    let args = args.as_object().cloned().unwrap();
+    tool(ctx, name).call(ctx, args).await
+}
+
+/// What the model reads: the JSON inside the `<tool_result>` block. What the
+/// trader reads of it, the step's mark, says the same.
 pub(crate) async fn call(ctx: &ToolCtx, name: &str, args: Value) -> Value {
-    match tool(ctx, name)
-        .call(ctx, args.as_object().cloned().unwrap())
-        .await
-    {
+    let outcome = answer(ctx, name, args).await;
+    let ended = failures::ended(&outcome);
+    match outcome {
         ToolOutcome::Ok(text) => {
             let start = text.find('\n').unwrap();
             let end = text.rfind('\n').unwrap();
-            serde_json::from_str(&text[start + 1..end]).unwrap()
+            let out: Value = serde_json::from_str(&text[start + 1..end]).unwrap();
+            let unclear = out["status"] == "unknown";
+            assert_eq!(
+                (ended.failed, ended.unclear),
+                (out["ok"] == false && !unclear, unclear),
+                "{}",
+                text
+            );
+            out
         }
         ToolOutcome::Retry(text) => json!({"retry": text}),
     }
@@ -224,6 +238,13 @@ async fn a_broker_refusal_gives_the_claim_back_and_says_why() {
     );
     let again = call(&ctx, "place_order", buy("SBIN")).await;
     assert_eq!(again["ok"], true, "the claim was given back: {}", again);
+    // The chat tells the trader in the broker's own words.
+    h.mock
+        .order_ids
+        .lock()
+        .push_back(Err("Invalid quantity".into()));
+    let told = failures::ended(&answer(&ctx, "place_order", buy("INFY")).await);
+    assert!(told.reason.unwrap().contains("Invalid quantity"));
     h.shutdown().await;
 }
 

@@ -415,6 +415,64 @@
       },
       "needs_approval": false
     },
+    "ask_trader": {
+      "description": "Ask the trader when the choice is theirs and neither their words nor a tool settle it: which instrument or expiry, how much, which plan. Ask everything in one call, with the likely answers as options; they may also answer in their own words. Your turn ends with this call. Never ask what a tool can tell you, nor to approve an order: placing one asks.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "header": {
+                  "type": "string",
+                  "description": "A word or two, such as Expiry."
+                },
+                "multiSelect": {
+                  "type": "boolean",
+                  "description": "Several options may be picked."
+                },
+                "options": {
+                  "type": "array",
+                  "maxItems": 12,
+                  "description": "The likely answers, best two to four.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "question"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "additionalProperties": false
+      },
+      "needs_approval": false
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {
@@ -447,6 +505,21 @@
       "description": "Draw a result this turn read as the chart or card its shape calls for: a ranking, a change, parts of a whole, lines over time and the rest. The view and its figures come from the stored result; the model names it and types no figure.",
       "tools": [
         "show_data"
+      ]
+    },
+    {
+      "key": "ask",
+      "class": "AskToolkit",
+      "module": "services.agent.tools.ask",
+      "order": 48,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Ask the trader questions with their likely answers as buttons. The turn ends with the questions and their answer is their next message.",
+      "tools": [
+        "ask_trader"
       ]
     },
     {

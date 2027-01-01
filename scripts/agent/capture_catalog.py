@@ -86,6 +86,7 @@ FIELDS = (
     "supports_function_calling",
     "supports_vision",
     "supports_reasoning",
+    "supports_pdf_input",
 )
 
 PLACEHOLDERS = {"sample_spec", "fallback_generalizations"}

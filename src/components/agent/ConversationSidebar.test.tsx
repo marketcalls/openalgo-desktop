@@ -4,7 +4,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
@@ -15,8 +15,17 @@ import type {
   MessageHit,
   SearchMessagesParams,
 } from '@/api/agent'
+import { _resetLiveStatusForTests, putChatStep } from '@/lib/agent/liveStatus'
+import { mascotFill } from '@/lib/agent/mascot/palette'
 import { builtinBot, ownBot } from '@/test/botFixtures'
+import { testSocket } from '@/test/fakeSocket'
+import { AgentEvents } from './AgentEvents'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const fake = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: fake.testSocket, playAlertSound: () => {} }) }
+})
 
 function chat(id: number, title: string): Conversation {
   return {
@@ -56,11 +65,14 @@ const deskChats = Array.from({ length: 8 }, (_, index) =>
 )
 const shelf = {
   bots: [] as Bot[],
+  desk: {} as Partial<Bot>,
   builtin: builtinBot() as BuiltinBot,
   updated: [] as Array<[number, unknown]>,
 }
 
 const answering = new Set<number>()
+/** How many questions wait in a chat. */
+const waiting = new Map<number, number>()
 let asked: Array<ListConversationsParams | undefined> = []
 let searched: SearchMessagesParams[] = []
 let opened: Array<[number, number | undefined]> = []
@@ -68,7 +80,7 @@ let opened: Array<[number, number | undefined]> = []
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listBots: async () => ({
-    bots: [OPTIONS_DESK, ...shelf.bots],
+    bots: [{ ...OPTIONS_DESK, ...shelf.desk }, ...shelf.bots],
     builtin: shelf.builtin,
     toolkits: [],
   }),
@@ -86,6 +98,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return rows.map((row) => ({
       ...row,
       running: answering.has(row.id),
+      queued: waiting.get(row.id) ?? 0,
     }))
   },
   searchMessages: async (params: SearchMessagesParams) => {
@@ -101,8 +114,12 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 beforeEach(() => {
   window.localStorage.setItem('oa-agent-sidebar-collapsed', '0')
   answering.clear()
+  waiting.clear()
+  testSocket.reset()
+  _resetLiveStatusForTests()
   asked = []
   shelf.bots = []
+  shelf.desk = {}
   shelf.builtin = builtinBot()
   shelf.updated = []
   searched = []
@@ -291,13 +308,52 @@ describe('ConversationSidebar bots', () => {
 })
 
 describe('ConversationSidebar answering', () => {
+  it('shows a bot, what waits in its chat and what it does there together, as each event arrives', async () => {
+    answering.add(100)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentEvents />
+        <ConversationSidebar activeId={1} onNewChat={vi.fn()} onSelect={vi.fn()} />
+      </QueryClientProvider>
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Options desk' }))
+    await screen.findByRole('button', { name: /^Desk chat 1/ })
+
+    shelf.desk = { name: 'Spreads desk', color: 'blue' }
+    waiting.set(100, 2)
+    waiting.set(101, 1)
+    act(() => {
+      testSocket.push('agent_bots', {})
+      testSocket.push('agent_queue', { conversation_id: 100 })
+      testSocket.push('agent_status', { conversation_id: 100, step: 'prices' })
+    })
+
+    const desk = await screen.findByRole('region', { name: 'Spreads desk' })
+    const row = within(desk).getByRole('button', { name: /^Desk chat 1/ })
+    expect(await within(row).findByText('Checking prices · 2 queued')).toBeInTheDocument()
+    expect(within(row).getByTestId('working-dots').firstElementChild).toHaveStyle({
+      backgroundColor: mascotFill('blue'),
+    })
+    expect(within(desk).getByRole('button', { name: /^Desk chat 2/ })).toHaveTextContent('1 queued')
+  })
+
+  it('says what is being done in a running chat, in plain words', async () => {
+    answering.add(2)
+    renderSidebar({ activeId: 1 })
+    const answeringRow = await screen.findByRole('button', { name: /^Weekly straddle/ })
+
+    act(() => putChatStep(2, 'prices'))
+
+    expect(await within(answeringRow).findByText('Checking prices')).toBeInTheDocument()
+  })
+
   it('leaves every chat to use while the one on screen answers, and marks those answering', async () => {
     answering.add(2)
     renderSidebar({ activeId: 1, answering: true })
 
     const answeringRow = await screen.findByRole('button', { name: /^Weekly straddle/ })
     expect(answeringRow).toBeEnabled()
-    expect(within(answeringRow).getByText('Answering')).toBeInTheDocument()
+    expect(within(answeringRow).getByText('Thinking')).toBeInTheDocument()
     expect(within(answeringRow).getByTestId('working-dots')).toBeInTheDocument()
     expect(
       within(screen.getByRole('button', { name: /^Nifty outlook/ })).queryByTestId('working-dots')

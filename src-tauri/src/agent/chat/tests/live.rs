@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::agent::contract::model::{ModelError, ModelResolver, ResolvedModel};
-use crate::agent::conversations::store;
+use crate::agent::conversations::{self, store};
+use futures_util::FutureExt;
 use tokio::sync::Notify;
 
 pub(super) fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
@@ -35,7 +36,8 @@ pub(super) async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
         text.push_str(&String::from_utf8_lossy(&chunk));
         let seen = frames(&text);
         if seen.iter().any(|f| f["type"] == "token") {
-            return (seen[0]["conversation_id"].as_i64().unwrap(), body);
+            let start = seen.iter().find(|f| f["type"] == "start").unwrap();
+            return (start["conversation_id"].as_i64().unwrap(), body);
         }
     }
 }
@@ -56,6 +58,16 @@ pub(super) fn messages_stored(h: &Harness) -> i64 {
     let conn = h.ctx().sqlite.conn().unwrap();
     conn.query_row("SELECT COUNT(*) FROM ag_message", [], |r| r.get(0))
         .unwrap()
+}
+
+/// The answers the chats hold, oldest first.
+fn answers_stored(h: &Harness) -> Vec<String> {
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let mut st = conn
+        .prepare("SELECT content FROM ag_message WHERE role = 'assistant' ORDER BY id")
+        .unwrap();
+    let rows = st.query_map([], |r| r.get(0)).unwrap();
+    rows.collect::<rusqlite::Result<_>>().unwrap()
 }
 
 #[tokio::test]
@@ -118,25 +130,17 @@ async fn following_starts_nothing_and_says_when_there_is_nothing_to_follow() {
 }
 
 #[tokio::test]
-async fn a_chat_that_answers_refuses_a_second_question_and_an_edit() {
+async fn a_chat_that_answers_refuses_an_edit_and_leaves_the_others_free() {
     let (reply, go_on) = held("One", Reply::Text(vec!["."]));
     let h = harness(vec![reply, Reply::Text(vec!["Other."])]).await;
     let (conv, body) = asked_until_words(&h, json!({"message": "first"})).await;
-    let again = json!({"message": "second", "conversation_id": conv});
-    let (s, v) = h
-        .json("POST", "/agent/api/chat/stream", Some(again.clone()))
-        .await;
+    let first = chat_of(&h, conv).await["messages"][0]["id"].clone();
+    let edit = format!("/agent/api/conversations/{}/messages/{}", conv, first);
+    let (s, v) = h.json("DELETE", &edit, None).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(
         (v["kind"].as_str(), v["message"].as_str()),
         (Some("busy"), Some(crate::agent::chat::STILL_ANSWERING))
-    );
-    let first = chat_of(&h, conv).await["messages"][0]["id"].clone();
-    let edit = format!("/agent/api/conversations/{}/messages/{}", conv, first);
-    let (s, v) = h.json("DELETE", &edit, None).await;
-    assert_eq!(
-        (s, v["kind"].as_str()),
-        (StatusCode::CONFLICT, Some("busy"))
     );
     // Another chat is free meanwhile.
     let (s, f, _) = h
@@ -302,11 +306,13 @@ async fn an_answer_gives_its_place_back_however_it_ends() {
 
     let (start, body) = open_until_start(&h, json!({"message": "think"})).await;
     let chat = start["conversation_id"].clone();
-    let second = json!({"message": "and?", "conversation_id": chat});
+    let second = json!({"message": "and?", "conversation_id": chat, "surface": "voice"});
     let (s, _) = h.json("POST", ask, Some(second)).await;
     assert_eq!(s, StatusCode::CONFLICT);
     drop(body);
     assert_eq!(taken(), 1, "the answer goes on, and keeps its place");
+    // An answer stopped sooner leaves its reply to the next question.
+    within("the request", h.fake.wait_for_requests(5)).await;
     let stop = format!(
         "/agent/api/chat/{}/cancel",
         start["run_id"].as_str().unwrap()
@@ -316,6 +322,7 @@ async fn an_answer_gives_its_place_back_however_it_ends() {
     assert_eq!(taken(), 0, "stopped");
 
     let (start, body) = open_until_start(&h, json!({"message": "think"})).await;
+    within("the request", h.fake.wait_for_requests(6)).await;
     let chat = format!("/agent/api/conversations/{}", start["conversation_id"]);
     h.json("DELETE", &chat, None).await;
     rest(body).await;
@@ -428,6 +435,38 @@ async fn a_chat_deleted_before_its_question_is_stored_asks_nothing() {
     assert_eq!(h.ctx().agent.slots().open(), 0);
 }
 
+/// A chat read while its answer ends: the first look at the messages has only
+/// the question, and the answer is stored before that look is told. It is
+/// read again, or the page would be told that nothing is being written and
+/// show no answer.
+#[tokio::test]
+async fn a_chat_read_while_its_answer_ends_has_the_whole_answer_once() {
+    let (reply, go_on) = held("Hel", Reply::Text(vec!["lo"]));
+    let h = harness(vec![reply]).await;
+    let (conv, _page) = asked_until_words(&h, json!({"message": "hi"})).await;
+    let read = || Box::pin(conversations::get(h.ctx(), USER, conv, None));
+    let mut reading = read();
+    // Looked at once, it has seen the answer running and its read is under
+    // way. One that is over by then has met no end, and is begun again.
+    while reading.as_mut().now_or_never().is_some() {
+        reading = read();
+    }
+    // The read is done, and nobody has looked at what it found.
+    h.ctx().drain_blocking_work().await;
+    go_on.notify_one();
+    idle(&h).await;
+    assert_eq!(answers_stored(&h), ["Hello"]);
+    let v = within("the read", reading).await.unwrap();
+    assert_eq!(v["data"]["running"], false);
+    let said: Vec<&Value> = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["content"])
+        .collect();
+    assert_eq!(said, ["hi", "Hello"]);
+}
+
 /// An answer goes on without its page, so the end of the day must end it.
 #[tokio::test]
 async fn the_daily_boundary_ends_an_answer_from_before_it() {
@@ -449,13 +488,20 @@ async fn a_quit_stores_what_the_answer_had() {
     within("the quit", h.ctx().shutdown()).await;
     let f = rest(body).await;
     assert_eq!(f[0]["message"], crate::agent::run::CLOSING_MESSAGE);
-    let conn = h.ctx().sqlite.conn().unwrap();
-    let kept: String = conn
-        .query_row(
-            "SELECT content FROM ag_message WHERE role = 'assistant'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(kept, "Half an answer");
+    assert_eq!(answers_stored(&h), ["Half an answer"]);
+}
+
+/// The Agent's own part of the quit waits for it: nothing else of the
+/// shutdown, which happens to take longer, is left to do so. Nothing is
+/// awaited between the wait and the look.
+#[tokio::test]
+async fn the_agent_is_finished_once_its_answer_is_stored() {
+    let (reply, _go_on) = held("Half an answer", Reply::Text(vec!["."]));
+    let h = harness(vec![reply]).await;
+    let (_, _page) = asked_until_words(&h, json!({"message": "hi"})).await;
+    let agent = &h.ctx().agent;
+    assert_eq!(agent.stop_all(), 1);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    agent.finish(deadline).await;
+    assert_eq!(answers_stored(&h), ["Half an answer"]);
 }

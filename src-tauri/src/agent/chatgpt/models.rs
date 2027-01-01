@@ -68,6 +68,8 @@ pub fn entry(max_input_tokens: u64) -> Entry {
         cache_read_cost: None,
         supports_function_calling: Some(true),
         supports_vision: Some(true),
+        // Not known: read from the model's own entry.
+        supports_pdf_input: None,
         supports_reasoning: Some(true),
     }
 }
@@ -145,7 +147,7 @@ pub struct PlanModel {
 
 impl PlanModel {
     /// The id a plan row stores.
-    fn id(&self) -> String {
+    pub fn id(&self) -> String {
         format!("{}/{}", PROVIDER, self.slug)
     }
 

@@ -78,6 +78,23 @@ async fn building_it_does_no_network_work() {
     assert!(tools.iter().all(|t| !t.spec().needs_approval));
 }
 
+/// The web's `test_a_connector_call_names_the_connector`.
+#[tokio::test]
+async fn a_call_says_which_connector_it_works_in() {
+    let s = setup();
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    let doing = |n: usize, server: &str| {
+        let args = json!({"server": server, "tool": "get_market_mood"});
+        tools[n].at_work(args.as_object().unwrap()).phrase
+    };
+    assert_eq!(
+        doing(0, "demo_eod"),
+        "Looking at what Demo end-of-day data can do"
+    );
+    assert_eq!(doing(1, " DEMO_EOD"), "Working in Demo end-of-day data");
+    assert_eq!(doing(1, "gone"), "Working in a connector");
+}
+
 #[tokio::test]
 async fn the_catalogue_is_compact_and_wrapped_as_third_party() {
     let s = setup();
@@ -365,7 +382,7 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         )
         .await;
     assert!(out.text().starts_with(
-        "<tool_result tool=\"call_mcp_tool\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
+        "<tool_result tool=\"call_mcp_tool\" outcome=\"failed\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
     ));
     let p = payload(&out);
     assert_eq!(

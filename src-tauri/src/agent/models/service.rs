@@ -49,7 +49,8 @@ fn internal(e: impl std::fmt::Display) -> Refusal {
 /// One row as the routes answer it, with `supports_reasoning` resolved
 /// against the catalogue (the web's `_with_resolved_capabilities`): the
 /// catalogue decides for a model it knows, the stored box for one it does
-/// not. The column keeps the trader's choice.
+/// not. The column keeps the trader's choice. `supports_pdf` has no column,
+/// and `context_window` is what the page measures a long chat against.
 fn row_json(catalog: &Catalog, row: &ModelRow, secrets: &HashMap<String, SecretInfo>) -> Value {
     let mut out = row.to_json(secrets);
     if let Ok(id) = catalog_id(&row.provider_kind, &row.model_name) {
@@ -59,6 +60,8 @@ fn row_json(catalog: &Catalog, row: &ModelRow, secrets: &HashMap<String, SecretI
             row.supports_reasoning,
             Probe::Reasoning,
         ));
+        out["supports_pdf"] = Value::Bool(capable(catalog, &id, false, Probe::Pdf));
+        out["context_window"] = json!(catalog.input_window(&id));
     }
     out
 }

@@ -21,10 +21,10 @@ use std::sync::{Barrier, Weak};
 
 const NEW: &str = "Fresh@12345";
 
-type End = fn(&AppState, &str);
+pub(super) type End = fn(&AppState, &str);
 
 /// Every way a signed-in session ends, as the app does each.
-const ENDS: [(&str, End); 9] = [
+pub(super) const ENDS: [(&str, End); 9] = [
     ("a password change", |app, _| {
         AuthService::change_password(app, USER, "Str0ng!Passw0rd", NEW, NEW).unwrap();
     }),

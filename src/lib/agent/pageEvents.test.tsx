@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentQueryKeys } from '@/api/agent'
 import { testSocket as socket } from '@/test/fakeSocket'
+import { useChatStep } from './liveStatus'
 import { useAgentEvents } from './pageEvents'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
@@ -18,6 +19,8 @@ const KEYS = {
   chatgpt: agentQueryKeys.chatgpt(),
   models: agentQueryKeys.models(),
   settings: agentQueryKeys.settings(),
+  waiting: agentQueryKeys.queue(7),
+  waitingElsewhere: agentQueryKeys.queue(8),
   bots: agentQueryKeys.bots(),
   botChanges: agentQueryKeys.botChanges(3),
 }
@@ -71,6 +74,16 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ list: 1, open: 1, models: 1 })
   })
 
+  it("reads a chat's waiting messages again when they change, and the lists that count them", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.waiting).toBe(1))
+
+    socket.push('agent_queue', { conversation_id: 7 })
+
+    await waitFor(() => expect(reads).toMatchObject({ waiting: 2, list: 2, otherList: 2 }))
+    expect(reads).toMatchObject({ waitingElsewhere: 1, open: 1, settings: 1 })
+  })
+
   it('reads every agent route again each time the socket connects, the first time too', async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.open).toBe(1))
@@ -85,15 +98,29 @@ describe('useAgentEvents', () => {
         chatgpt: 2,
         models: 2,
         settings: 2,
+        waiting: 2,
+        waitingElsewhere: 2,
         bots: 2,
         botChanges: 2,
       })
     )
   })
 
+  it("keeps a chat's step for its row in the list, until its turn ends", async () => {
+    mountAll()
+    const row = renderHook(() => useChatStep(7))
+
+    socket.push('agent_status', { conversation_id: 7, step: 'prices' })
+    socket.push('agent_status', { conversation_id: 7, step: 'get_quotes' })
+    await waitFor(() => expect(row.result.current).toBe('prices'))
+
+    socket.push('agent_conversations', { conversation_id: 7, running: false })
+    await waitFor(() => expect(row.result.current).toBeNull())
+  })
+
   it('stops listening when the page goes', () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(3)
+    expect(socket.listeners()).toBe(5)
 
     view.unmount()
 

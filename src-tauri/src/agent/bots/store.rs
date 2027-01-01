@@ -14,6 +14,7 @@
 use super::history::Change;
 use super::Bot;
 use crate::agent::conversations::store::{iso, stamp};
+use crate::agent::follow_ups::store::{bot_deleted, Left};
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
@@ -279,20 +280,28 @@ pub fn save(conn: &Connection, user: &str, bot: Bot, now: DateTime<Utc>) -> Resu
 }
 
 /// Remove a bot with its history. Its chats and what they spent stay, under
-/// the built-in bot. False when there is no such bot.
+/// the built-in bot. None when there is no such bot, else what it left
+/// waiting: those messages were written to it, and are not asked as the
+/// built-in bot unless the trader sends them again.
 ///
 /// An approval that waits in one of them ends here: it was asked for with
 /// this bot's switches, and the built-in bot may trade where this one may
 /// not, or Live where this one trades in the sandbox.
-pub fn delete(conn: &Connection, id: i64, user: &str, now: DateTime<Utc>) -> Result<bool> {
+pub fn delete(
+    conn: &Connection,
+    id: i64,
+    user: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<Vec<Left>>> {
     let tx = write_transaction(conn)?;
     if tx.execute(
         "DELETE FROM ag_bot WHERE id = ?1 AND user_id = ?2",
         params![id, user],
     )? == 0
     {
-        return Ok(false);
+        return Ok(None);
     }
+    let waiting = bot_deleted(&tx, id, user)?;
     tx.execute(
         "UPDATE ag_paused_run SET expires_at = ?3
          WHERE state = 'paused' AND expires_at > ?3 AND conversation_id IN
@@ -312,7 +321,7 @@ pub fn delete(conn: &Connection, id: i64, user: &str, now: DateTime<Utc>) -> Res
         params![id, user],
     )?;
     tx.commit()?;
-    Ok(true)
+    Ok(Some(waiting))
 }
 
 /// What every bot is called, the built-in one under none.

@@ -48,12 +48,12 @@
  *   decision, because it reads the bytes and this can only read what the
  *   operating system guessed.
  * - **An image is refused on a model that cannot see**, with the reason in the
- *   menu naming the model. A text file needs no vision and attaches on any
- *   model. See `lib/agent/useVisionCapable.ts` for why that answer is assembled
- *   rather than read off the model row.
+ *   menu naming the model. A text, Word, Excel or zip file needs no vision and
+ *   attaches on any model. See `lib/agent/useVisionCapable.ts` for why that
+ *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
+import { Camera, Globe, Loader2, Paperclip, Plus, Send } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -84,10 +84,22 @@ import {
   rejectReason,
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
+import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
+import {
+  DEFAULT_FOLLOW_UP,
+  type FollowUp,
+  type FollowUpDefault,
+  followUpChoices,
+  followUpPlaceholder,
+  isAlternateSend,
+  resolveFollowUp,
+} from '@/lib/agent/followUp'
 import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
+import { FollowUpSend } from './FollowUpSend'
+import { StopTurnButton } from './StopTurnButton'
 
 /** The textarea stops growing here and scrolls inside itself. */
 const MAX_HEIGHT_PX = 200
@@ -105,6 +117,17 @@ export interface ComposerProps {
   onSend: (text: string, turn: ComposerTurn) => void
   /** Called when the operator stops a running turn. */
   onStop: () => void
+  /**
+   * Called instead of `onSend` while a turn runs, with what the trader chose
+   * to do with the message. Without it nothing can be sent until the turn ends.
+   */
+  onFollowUp?: (text: string, turn: ComposerTurn, followUp: FollowUp) => void
+  /** The running turn takes a message now: it is not waiting on the trader's own answer. */
+  steers?: boolean
+  /** What Enter does with a message sent while the bot works. */
+  followUpDefault?: FollowUpDefault
+  /** The bot answering, as the composer names it while it works. */
+  botName?: string
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -119,6 +142,12 @@ export interface ComposerProps {
    * them, and a control three regions away does not read as part of it.
    */
   controls?: ReactNode
+  /** The context ring, beside the send control on every surface. */
+  contextControl?: ReactNode
+  /** Answers the composer's own words, such as `/compact`, instead of sending them. */
+  onCommand?: CommandHandler
+  /** A key this chat's box takes before typing, such as Ctrl+Shift+K; true when taken. */
+  onShortcut?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
   /**
    * Whether a turn sent from here can reach an order tool.
    *
@@ -147,8 +176,15 @@ export interface ComposerProps {
 export function Composer({
   onSend,
   onStop,
+  onFollowUp,
+  steers = false,
+  followUpDefault = DEFAULT_FOLLOW_UP,
+  botName,
   running,
   controls,
+  contextControl,
+  onCommand,
+  onShortcut,
   canOrder = true,
   disabled = false,
   modelId = null,
@@ -168,6 +204,7 @@ export function Composer({
   // first still counts what the first added.
   const attachmentsRef = useRef<AgentAttachment[]>(attachments)
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [commandRefusal, setCommandRefusal] = useState<string | null>(null)
   const [webSearch, setWebSearch] = useState(true)
 
   // A drag entering a child fires dragleave on the parent, so the highlight is
@@ -175,7 +212,8 @@ export function Composer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
 
-  const { canSee, label } = useVisionCapable(modelId)
+  const { canSee, canReadPdf, label } = useVisionCapable(modelId)
+  const pdfRefusal = `${label || 'This model'} cannot read PDF files. Pick a model that reads them to attach one.`
   const imageRefusal = label
     ? `${label} cannot read images. Pick a model that supports vision to attach one.`
     : 'This model cannot read images.'
@@ -197,6 +235,7 @@ export function Composer({
 
   const handleInput = useCallback(() => {
     resize()
+    setCommandRefusal(null)
     const filled = (textareaRef.current?.value ?? '').trim().length > 0
     if (filled !== hasTextRef.current) {
       hasTextRef.current = filled
@@ -228,6 +267,10 @@ export function Composer({
             refusal = imageRefusal
             break
           }
+          if (item.kind === 'pdf' && !canReadPdf) {
+            refusal = pdfRefusal
+            break
+          }
           accepted.push(item)
         } catch (cause) {
           refusal = cause instanceof Error ? cause.message : 'That file could not be read.'
@@ -241,7 +284,7 @@ export function Composer({
       }
       setAttachError(refusal)
     },
-    [canSee, imageRefusal]
+    [canSee, canReadPdf, imageRefusal, pdfRefusal]
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -250,22 +293,48 @@ export function Composer({
     setAttachError(null)
   }, [])
 
-  const submit = useCallback(() => {
-    const element = textareaRef.current
-    if (!element || running || disabled) return
-    const text = element.value.trim()
-    if (!text) return
+  const followUpFor = useCallback(
+    (alternate: boolean) =>
+      resolveFollowUp({
+        running: running && Boolean(onFollowUp),
+        alternate,
+        preferred: followUpDefault,
+        canSteer: steers,
+      }),
+    [followUpDefault, onFollowUp, running, steers]
+  )
 
-    const carried = attachmentsRef.current
-    element.value = ''
-    hasTextRef.current = false
-    setHasText(false)
-    attachmentsRef.current = []
-    setAttachments([])
-    setAttachError(null)
-    resize()
-    onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onSend, resize, running, webSearch])
+  const submit = useCallback(
+    (choice: FollowUp | null = followUpFor(false)) => {
+      const element = textareaRef.current
+      if (!element || disabled || (running && !onFollowUp)) return
+      const text = element.value.trim()
+      if (!text) return
+
+      const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
+      if (onCommand && command) {
+        const refusal = onCommand(command)
+        setCommandRefusal(refusal)
+        if (refusal !== null) return
+        element.value = ''
+        hasTextRef.current = false
+        setHasText(false)
+        resize()
+        return
+      }
+      const carried = attachmentsRef.current
+      element.value = ''
+      hasTextRef.current = false
+      setHasText(false)
+      attachmentsRef.current = []
+      setAttachments([])
+      setAttachError(null)
+      resize()
+      if (running && choice) onFollowUp?.(text, { attachments: carried, webSearch }, choice)
+      else onSend(text, { attachments: carried, webSearch })
+    },
+    [disabled, followUpFor, onCommand, onFollowUp, onSend, resize, running, webSearch]
+  )
 
   useEffect(
     () =>
@@ -288,13 +357,17 @@ export function Composer({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (onShortcut?.(event)) {
+        event.preventDefault()
+        return
+      }
       if (event.key !== 'Enter' || event.shiftKey) return
       // An open IME composition owns this Enter: it commits the candidate.
       if (event.nativeEvent.isComposing) return
       event.preventDefault()
-      submit()
+      submit(followUpFor(isAlternateSend(event)))
     },
-    [submit]
+    [followUpFor, onShortcut, submit]
   )
 
   /**
@@ -378,6 +451,8 @@ export function Composer({
     }
   }, [addFiles, onCaptureChart])
 
+  const enterDoes = followUpFor(false)
+
   return (
     <div className={cn('space-y-1.5', className)}>
       {/* A drop target, not a control: the same files go in through the menu
@@ -425,7 +500,7 @@ export function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          placeholder={placeholder}
+          placeholder={enterDoes ? followUpPlaceholder(botName ?? '', enterDoes) : placeholder}
           aria-label="Message the agent"
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
@@ -469,7 +544,8 @@ export function Composer({
                 )}
                 {!canSee && (
                   <p className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {imageRefusal} Text files still attach.
+                    {imageRefusal} {canReadPdf ? 'PDF, text' : 'Text'}, Word, Excel and zip files
+                    still attach.
                   </p>
                 )}
                 <DropdownMenuSeparator />
@@ -488,29 +564,16 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
-          {running ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={onStop}
-              aria-label="Stop the running turn"
-              title="Stop"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="icon-sm"
-              onClick={submit}
-              disabled={disabled || !hasText}
-              aria-label="Send the message"
-              title="Send"
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          )}
+          {contextControl}
+          <ComposerSend
+            running={running}
+            followingUp={Boolean(onFollowUp)}
+            choices={followUpChoices(followUpDefault, steers)}
+            botName={botName}
+            canSend={!disabled && hasText}
+            onSend={submit}
+            onStop={onStop}
+          />
         </div>
       </div>
 
@@ -532,12 +595,15 @@ export function Composer({
           {attachError}
         </p>
       )}
+      {commandRefusal && (
+        <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
+      )}
 
       <p className="px-1 text-[11px] text-muted-foreground">
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            Running. Stop ends the turn on the server, not just here.
+            {runningHint(enterDoes)}
           </span>
         ) : attachments.length > 0 && !hasText ? (
           'A file is not a question. Say what you want done with it.'
@@ -547,5 +613,58 @@ export function Composer({
         {!webSearch && <span className="ml-2">Web search is off for this conversation.</span>}
       </p>
     </div>
+  )
+}
+
+function runningHint(enterDoes: FollowUp | null): string {
+  if (enterDoes === 'steer') return 'Running. Enter steers your message into this answer.'
+  if (enterDoes === 'queue') return 'Running. Enter keeps your message for when it ends.'
+  return 'Running. Stop ends the turn on the server, not just here.'
+}
+
+interface ComposerSendProps {
+  running: boolean
+  /** The surface takes a message while the bot works. */
+  followingUp: boolean
+  choices: readonly FollowUp[]
+  botName?: string
+  canSend: boolean
+  onSend: (choice?: FollowUp | null) => void
+  onStop: () => void
+}
+
+/** The send menu and Stop while the bot works and the surface takes a message then; else Send or Stop. */
+function ComposerSend({
+  running,
+  followingUp,
+  choices,
+  botName = '',
+  canSend,
+  onSend,
+  onStop,
+}: ComposerSendProps) {
+  if (running && followingUp) {
+    return (
+      <FollowUpSend
+        choices={choices}
+        botName={botName}
+        canSend={canSend}
+        onSend={onSend}
+        onStop={onStop}
+      />
+    )
+  }
+  if (running) return <StopTurnButton onStop={onStop} />
+  return (
+    <Button
+      type="button"
+      size="icon-sm"
+      onClick={() => onSend()}
+      disabled={!canSend}
+      aria-label="Send the message"
+      title="Send"
+    >
+      <Send className="h-3.5 w-3.5" aria-hidden />
+    </Button>
   )
 }

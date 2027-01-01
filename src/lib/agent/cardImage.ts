@@ -237,15 +237,3 @@ export function cardFileName(title: string, now: Date): string {
     `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   return `openalgo-${slug}-${stamp}`
 }
-
-/** Hand a file to the browser's downloads. */
-export function downloadBlob(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
-}

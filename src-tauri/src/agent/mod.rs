@@ -30,13 +30,15 @@
 //! - `tool_guard`: a call's arguments read, checked and coerced before the
 //!   tool runs, and the correction the model reads when they do not fit.
 //! - `redact`: secrets out of anything shown, stored or logged.
-//! - `reordering`: the invisible characters that make text read differently
-//!   from what is saved.
+//! - `reordering`: the characters that cannot be seen, refused in what is
+//!   saved and taken out of a question's card and of the trader's words.
 //! - `words`: what a word of a message is to the two taint boundaries
-//!   (web search and external data).
+//!   (web search and external data), and which words are the trader's.
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
-//!   and its stored state; `stream/`: its frames as SSE; `reply`: a refusal
-//!   before anything streams.
+//!   and its stored state; `follow_ups/`: what the trader sends while a chat
+//!   answers (migration `144_agent_follow_ups`); `long_chats/`: the summary
+//!   a long chat goes on from, and the fresh start; `stream/`: a turn's
+//!   frames as SSE; `reply`: a refusal before anything streams.
 //! - `events`: what the pages update on instead of asking again and again.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
@@ -73,14 +75,18 @@ pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
 pub(crate) mod data;
+pub mod documents;
 pub mod events;
+pub mod follow_ups;
 pub mod indicators;
+pub mod long_chats;
 pub mod mcp;
 pub mod models;
 pub mod outbound;
 pub mod plan;
 pub mod prompts;
 pub mod providers;
+pub mod quick_model;
 pub mod redact;
 pub mod reordering;
 pub mod reply;
@@ -106,6 +112,8 @@ use contract::approval::ApprovalHook;
 use contract::model::{ModelResolver, NoModelConfigured};
 use contract::policy::{DefaultPolicy, RunPolicy, SectionSource};
 use contract::tool::ToolGroup;
+use follow_ups::owners::Owners;
+use long_chats::folds::Folds;
 use parking_lot::{Mutex, RwLock};
 use plan::{NoPlanSignIn, PlanSignIn};
 use run::client::ModelClient;
@@ -124,6 +132,10 @@ pub struct AgentModule {
     toolkits: RwLock<&'static [ToolGroup]>,
     /// The answers being written now, and the ones that just ended.
     runs: Arc<LiveTurns>,
+    /// Who sent the messages that wait in the chats.
+    follow_ups: Arc<Owners>,
+    /// The chats a summary is being written of.
+    folds: Arc<Folds>,
     /// The answers streaming now.
     slots: StreamSlots,
     /// The provider connection, built on first use.
@@ -155,6 +167,8 @@ impl AgentModule {
             sections: RwLock::new(Vec::new()),
             toolkits: RwLock::new(tools::TOOLKITS),
             runs: Arc::new(LiveTurns::default()),
+            follow_ups: Arc::new(Owners::default()),
+            folds: Arc::new(Folds::default()),
             slots: StreamSlots::default(),
             client: Mutex::new(None),
             turn_limit: RwLock::new(run::MAX_TURN),
@@ -185,6 +199,16 @@ impl AgentModule {
     /// The answers being written now, and the ones that just ended.
     pub fn runs(&self) -> Arc<LiveTurns> {
         self.runs.clone()
+    }
+
+    /// Who sent the messages that wait in the chats.
+    pub fn follow_ups(&self) -> Arc<Owners> {
+        self.follow_ups.clone()
+    }
+
+    /// The chats a summary is being written of.
+    pub fn folds(&self) -> Arc<Folds> {
+        self.folds.clone()
     }
 
     /// The stream slots.
@@ -226,6 +250,7 @@ impl AgentModule {
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
+        self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
@@ -309,12 +334,13 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: end a browser session's answers with it from now on, tell the
-/// pages when an answer starts or ends, close
-/// runs a quit left `running` (they never finished, so they are not
-/// history), then sweep expired approvals once a minute, telling the
-/// approval hook each one will never resume. The task is owned by the app
-/// and ends with it.
+/// At startup: from now on a browser session's answers, the summaries
+/// written for it and its right to have waiting messages asked end with it;
+/// tell the pages when an answer starts or ends, and ask what waits in a chat
+/// when it is free; close runs a quit left `running` (they never finished, so
+/// they are not history) and put what they were handed back to wait; then
+/// sweep expired approvals once a minute, telling the approval hook each one
+/// will never resume. The task is owned by the app and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -326,7 +352,20 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
         }
     });
-    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
+    runs.on_free({
+        let me = me.clone();
+        move |conversation| {
+            if let Some(app) = me.upgrade() {
+                follow_ups::chat_is_free(&app, conversation);
+            }
+        }
+    });
+    let (senders, folds) = (app.agent.follow_ups(), app.agent.folds());
+    app.sessions.on_ended(move |ids| {
+        senders.sessions_ended(ids);
+        folds.sessions_ended(ids);
+        runs.sessions_ended(ids);
+    });
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
@@ -337,6 +376,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                     // the chats it names: their ids are not given again.
                     let audited = safety::audit::store::highest_conversation(&*c.logs.conn()?)?;
                     conversations::store::raise_id_floor(&conn, audited)?;
+                    follow_ups::store::unmark_all_steering(&conn)?;
                     conversations::store::close_interrupted_runs(&conn, now)
                 })
                 .await

@@ -55,6 +55,8 @@ impl Totals {
 /// The turn's meter.
 pub struct UsageMeter {
     totals: Totals,
+    /// What the last call that said what it read holds of the chat.
+    context: Option<u64>,
     last: Option<Totals>,
     began: Instant,
     ttft_ms: Option<f64>,
@@ -66,6 +68,7 @@ impl UsageMeter {
     pub fn new(model: &ResolvedModel) -> UsageMeter {
         UsageMeter {
             totals: Totals::default(),
+            context: None,
             last: None,
             began: Instant::now(),
             ttft_ms: None,
@@ -85,6 +88,9 @@ impl UsageMeter {
     /// Add one model call and answer the frame to send, if any.
     pub fn record(&mut self, call: Totals, model: &ResolvedModel) -> Option<Frame> {
         self.totals.add(call);
+        if call.input > 0 {
+            self.context = Some(call.input.saturating_add(call.output));
+        }
         if self.totals.is_empty() || self.last == Some(self.totals) {
             return None;
         }
@@ -108,6 +114,8 @@ impl UsageMeter {
             billing,
             model: Some(self.model.clone()),
             ttft_ms: self.ttft_ms,
+            context_tokens: self.context,
+            context_window: model.context_window,
         }))
     }
 }
@@ -161,6 +169,39 @@ mod tests {
         };
         assert_eq!(u.input_tokens, 20);
         assert!(meter.record(Totals::default(), &m).is_none(), "nothing new");
+    }
+
+    /// The web's `test_the_last_model_call_is_what_the_context_holds` and
+    /// `test_a_model_the_catalog_does_not_know_has_no_window`.
+    #[test]
+    fn the_last_call_says_how_full_the_context_is() {
+        let mut m = model(Pricing::Metered(None));
+        m.context_window = Some(128_000);
+        let mut meter = UsageMeter::new(&m);
+        let mut read = |input, output, m: &ResolvedModel| {
+            let call = Totals {
+                input,
+                output,
+                ..Default::default()
+            };
+            let Some(Frame::Usage(u)) = meter.record(call, m) else {
+                panic!("no frame")
+            };
+            (u.input_tokens, u.context_tokens, u.context_window)
+        };
+        assert_eq!(read(900, 40, &m), (900, Some(940), Some(128_000)));
+        assert_eq!(
+            read(1_000, 60, &m),
+            (1_900, Some(1_060), Some(128_000)),
+            "the last call, not the turn's total"
+        );
+        assert_eq!(
+            read(0, 5, &m),
+            (1_900, Some(1_060), Some(128_000)),
+            "a call that does not say what it read changes nothing"
+        );
+        m.context_window = None;
+        assert_eq!(read(10, 1, &m), (1_910, Some(11), None));
     }
 
     #[test]
