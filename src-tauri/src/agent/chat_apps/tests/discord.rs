@@ -230,6 +230,7 @@ async fn nobody_but_the_paired_account_is_answered() {
         "stop",
         "bots",
         "help",
+        "usage",
         "unpair",
         "pair",
     ] {
@@ -264,7 +265,7 @@ async fn nobody_but_the_paired_account_is_answered() {
         edited["t"] = json!("MESSAGE_UPDATE");
         others.push(edited);
     }
-    for name in ["new", "stop", "bots", "help", "unpair"] {
+    for name in ["new", "stop", "bots", "usage", "help", "unpair"] {
         others.push(slash(STRANGER, theirs, name, json!([])));
         others.push(slash(STRANGER, DIRECT, name, json!([])));
         others.push(of_the_server(slash(STRANGER, PICKED, name, json!([]))));
@@ -419,6 +420,7 @@ async fn each_command_answers_the_paired_account() {
     for (n, (text, says)) in [
         ("new", "Your next message starts a new chat with OpenAlgo."),
         ("/stop", "Nothing is running."),
+        ("usage", "Agent usage, "),
         ("help", "Commands: pair CODE pairs this account"),
     ]
     .into_iter()
@@ -435,6 +437,7 @@ async fn each_command_answers_the_paired_account() {
             "Now talking to OpenAlgo.",
         ),
         ("help", json!([]), "Commands: pair CODE pairs this account"),
+        ("usage", json!([]), "Agent usage, "),
         ("stop", json!([]), "Nothing is running."),
     ]
     .into_iter()
@@ -453,14 +456,14 @@ async fn each_command_answers_the_paired_account() {
     }
 
     b.fake.sends(&typed(TRADER, DIRECT, "bots"));
-    let offer = b.fake.asked(&discord_says(DIRECT), 5).await.pop().unwrap();
+    let offer = b.fake.asked(&discord_says(DIRECT), 6).await.pop().unwrap();
     let bot = format!("agent:bot:{}", desk);
     assert_eq!(
         buttons(&offer),
         ["agent:bot:builtin".to_string(), bot.clone()]
     );
     b.fake.sends(&press(TRADER, DIRECT, &bot, &offer));
-    let edited = b.fake.asked(&edits(), 4).await.pop().unwrap();
+    let edited = b.fake.asked(&edits(), 5).await.pop().unwrap();
     let says = edited["content"].as_str().unwrap();
     assert!(says.starts_with("Now talking to Options desk."), "{}", says);
     assert_eq!(edited["components"], json!([]));

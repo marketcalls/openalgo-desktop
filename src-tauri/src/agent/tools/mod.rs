@@ -54,6 +54,7 @@ pub mod symbols;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod trading_sessions;
+pub mod usage;
 pub mod values;
 pub mod viz;
 pub mod watch;
@@ -96,6 +97,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     check_back::GROUP,
     // Order 78, chat and chart.
     watch::GROUP,
+    // Order 79, chat and chart.
+    usage::GROUP,
     // Order 80, every surface, requires WebSearch.
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.

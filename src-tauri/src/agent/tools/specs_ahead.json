@@ -753,6 +753,20 @@
       },
       "needs_approval": false
     },
+    "usage_report": {
+      "description": "The agent's usage in one IST week (Monday to Sunday) as text to show or send on:\ntokens, API spend, and plan or engine tokens, by who started the work (you,\nroutines, chat apps, bots) and by bot, with this month's spend. Plan and engine\ntokens have no per-token cost; never call them free.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "weeks_ago": {
+            "type": "integer",
+            "description": "0 for this week, 1 for last week, up to 52."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {
@@ -866,6 +880,21 @@
       "tools": [
         "watch_price",
         "watch_order"
+      ]
+    },
+    {
+      "key": "usage",
+      "class": "UsageToolkit",
+      "module": "services.agent.tools.usage",
+      "order": 79,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Read the agent's weekly usage report: tokens and spend by source and bot.",
+      "tools": [
+        "usage_report"
       ]
     },
     {

@@ -152,6 +152,8 @@ async fn nobody_but_the_paired_account_is_answered() {
         message(STRANGER, STRANGER, "/new"),
         message(STRANGER, STRANGER, "/stop"),
         message(STRANGER, STRANGER, "/bots"),
+        message(STRANGER, STRANGER, "/usage"),
+        message(TRADER, GROUP, "/usage"),
         message(TRADER, GROUP, "/bots"),
         press(STRANGER, STRANGER, 1, "agent:bot:builtin"),
         press(TRADER, GROUP, 1, "agent:bot:builtin"),
@@ -395,13 +397,13 @@ async fn a_paused_app_changes_nothing() {
     t.fake.told(2).await;
     let before = t.listed().await[0].clone();
     t.switch(json!({"enabled": false})).await;
-    for command in ["/new", "/stop", "/bots", "/bot 1"] {
+    for command in ["/new", "/stop", "/bots", "/bot 1", "/usage"] {
         assert_eq!(t.told(command).await, PAUSED, "{}", command);
     }
     t.presses(7, "agent:bot:builtin").await;
     assert_eq!(t.fake.of("editMessageText")[0]["text"], PAUSED);
     t.says("Buy 1 SBIN").await;
-    assert_eq!(t.fake.told(7).await[6], PAUSED);
+    assert_eq!(t.fake.told(8).await[7], PAUSED);
     go_on.notify_one();
     t.settled().await;
     // The message that waited was not asked, and the page says why.
@@ -426,7 +428,9 @@ async fn nothing_is_answered_while_nobody_is_signed_in() {
     t.h.ctx().sessions.remove(t.h.browser_session());
     t.says("NIFTY?").await;
     assert_eq!(t.fake.told(2).await[1], SIGNED_OUT);
-    for text in ["NIFTY?", "/new", "/bots", "/stop", "/bot 1", "and now?"] {
+    for text in [
+        "NIFTY?", "/new", "/bots", "/stop", "/bot 1", "/usage", "and now?",
+    ] {
         t.says(text).await;
     }
     t.presses(7, "agent:bot:builtin").await;
@@ -436,6 +440,19 @@ async fn nothing_is_answered_while_nobody_is_signed_in() {
     assert!(t.h.fake.sent().is_empty());
     t.h.t.clock.advance(Duration::hours(1));
     assert_eq!(t.told("/new").await, SIGNED_OUT);
+}
+
+/// The web's `test_telegram_answers_usage_with_the_report`.
+#[tokio::test]
+async fn the_weeks_usage_is_told() {
+    let t = paired(vec![says("Up.")]).await;
+    t.says("NIFTY?").await;
+    t.fake.told(2).await;
+    t.settled().await;
+    let week = t.told("/usage").await;
+    assert!(week.starts_with("Agent usage, "), "{}", week);
+    assert!(week.contains("\nChat apps: 110 tokens"), "{}", week);
+    assert!(week.contains("\nOpenAlgo: 110 tokens"), "{}", week);
 }
 
 /// The web's `test_a_message_asks_for_trading_only_when_switched_on`.

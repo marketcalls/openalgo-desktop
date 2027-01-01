@@ -84,6 +84,7 @@ fn commands() -> Value {
         one("stop", "Stop the answer running", json!([])),
         one("bots", "Pick the bot to talk to", json!([])),
         one("bot", "Talk to a bot by its number in /bots", number),
+        one("usage", "This week's agent usage", json!([])),
         one(
             "pair",
             "Pair with OpenAlgo, in a direct message with this bot",

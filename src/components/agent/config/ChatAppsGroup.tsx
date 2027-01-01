@@ -224,7 +224,8 @@ function WhatsAppOn({ channel, running }: { channel: ChatChannel; running: boole
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
         Messages {channel.label} sends itself go to your bots, and their answers come back there.
-        Send /bots there to pick a bot, /new for a new chat and /stop to stop an answer.
+        Send /bots there to pick a bot, /new for a new chat, /stop to stop an answer and /usage for
+        this week's usage.
       </p>
       {running ? null : (
         <p className="text-sm text-muted-foreground">

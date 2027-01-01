@@ -152,7 +152,15 @@ async fn a_code_pairs_nobody_from_anywhere_else() {
 #[tokio::test]
 async fn nobody_but_the_paired_member_is_answered() {
     let b = paired(vec![]).await;
-    for text in ["Buy 1 SBIN", "new", "stop", "bots", "help", "unpair"] {
+    for text in [
+        "Buy 1 SBIN",
+        "new",
+        "stop",
+        "bots",
+        "usage",
+        "help",
+        "unpair",
+    ] {
         b.slack_event(typed("U2", "D2", text)).await;
         // Another chat of the trader's, and one of somebody else's that says
         // it is theirs.
@@ -260,6 +268,7 @@ async fn each_command_answers_the_paired_member() {
         ("new", "Your next message starts a new chat with OpenAlgo."),
         ("/stop", "Nothing is running."),
         ("HELP", "Commands: pair CODE pairs this account"),
+        ("usage", "Agent usage, "),
         ("bot 1", "Now talking to OpenAlgo."),
         ("bot 9", "There is no bot 9. Send bots for the list."),
         ("pair", "Send pair and the code from OpenAlgo"),

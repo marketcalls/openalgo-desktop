@@ -46,6 +46,7 @@ async fn the_list_has_the_builtin_bot_and_the_toolkits_a_bot_can_be_given() {
         "skills",
         "skill_card",
         "show_data",
+        "usage",
         "settings_card",
         "chart",
     ] {

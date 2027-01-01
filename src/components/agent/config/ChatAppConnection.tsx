@@ -295,7 +295,7 @@ function Paired({ kind, channel }: { kind: ChatAppKind; channel: ChatChannel }) 
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
         {channel.label} talks to your bots in a direct message with the bot. Send bots there to pick
-        a bot, new for a new chat and stop to stop an answer
+        a bot, new for a new chat, stop to stop an answer and usage for this week's usage
         {kind === 'slack' ? ', or use /openalgo' : ', or use the slash commands'}.
       </p>
       <AnswerSwitch kind={kind} enabled={channel.enabled} />

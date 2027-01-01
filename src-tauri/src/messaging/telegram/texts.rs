@@ -522,6 +522,7 @@ pub const HELP_TEXT: &str = "
 /bots - Choose which bot to talk to
 /new - Start a new chat with the bot
 /stop - Stop the bot's answer
+/usage - This week's tokens and spend, by source and by bot
 Once paired, any other message goes to your bot.
 
 *Trading Information:*

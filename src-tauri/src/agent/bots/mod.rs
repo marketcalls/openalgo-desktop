@@ -56,13 +56,15 @@ pub const BUILTIN_STAYS: &str = "The built-in bot answers every chat without a b
 
 /// The toolkits no bot is set up with: `orders` follows its trading switch,
 /// `skills` and `skill_card` which skills are on for it and which are not,
-/// `show_data` draws only what the answer's own reads returned, and
-/// `settings_card` names a switch that is off.
+/// `show_data` draws only what the answer's own reads returned, `usage` reads
+/// only the usage ledger's totals, and `settings_card` names a switch that is
+/// off.
 const NOT_CHOSEN: &[&str] = &[
     "orders",
     "skills",
     "skill_card",
     "show_data",
+    "usage",
     "settings_card",
 ];
 

@@ -10,6 +10,7 @@ use super::bridge::{self, Reached};
 use super::store::Account;
 use super::{codes, pairing};
 use crate::agent::bots::of_ref;
+use crate::agent::usage;
 use crate::error::AppError;
 use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
@@ -35,6 +36,8 @@ pub(crate) enum Command {
     Bot(usize),
     /// Talk to the bot a button names ([`bots::picked`]).
     TalkTo(String),
+    /// This week's usage.
+    Usage,
     Help,
 }
 
@@ -46,6 +49,7 @@ impl Command {
             "new" => Some(Command::New),
             "stop" => Some(Command::Stop),
             "bots" => Some(Command::Bots),
+            "usage" => Some(Command::Usage),
             "bot" => match args {
                 [number] => Some(number.parse().map_or(Command::Bots, Command::Bot)),
                 _ => Some(Command::Bots),
@@ -70,7 +74,7 @@ impl Command {
             }
             ("unpair", []) => Some(Command::Unpair),
             ("help", []) => Some(Command::Help),
-            ("new" | "stop" | "bots", []) => Command::of_the_bots(name, &rest),
+            ("new" | "stop" | "bots" | "usage", []) => Command::of_the_bots(name, &rest),
             ("bot", [number]) if number.parse::<usize>().is_ok() => {
                 Command::of_the_bots(name, &rest)
             }
@@ -104,6 +108,8 @@ pub(crate) enum Said {
     TalksTo(String),
     NoBot(usize),
     BotGone,
+    /// This week's usage, or why it is not told.
+    Usage(String),
     NotRead,
     /// What Slack and Discord answer "help" with; the bots of Telegram and
     /// WhatsApp have a help of their own.
@@ -174,6 +180,10 @@ async fn with_the_bots(
         Command::Stop if bridge::stop(app, &pairing) => return Ok(Said::Stopped),
         Command::Stop => return Ok(Said::NothingRuns),
         Command::Help => return Ok(Said::Help),
+        Command::Usage => {
+            let week = usage::text::of_week(app, 0).await;
+            return Ok(Said::Usage(week.unwrap_or_else(String::from)));
+        }
         Command::New => {
             let bot = bots::talk_to(app, &pairing, pairing.bot).await?;
             return Ok(bot.map_or(Said::BotGone, Said::NewChat));
@@ -249,7 +259,7 @@ impl Said {
             Said::NotUnpaired => {
                 "OpenAlgo could not unpair this account. Try again in a moment.".into()
             }
-            Said::NotNow(why) => why.clone(),
+            Said::NotNow(words) | Said::Usage(words) => words.clone(),
             Said::NewChat(bot) => format!("Your next message starts a new chat with {bot}."),
             Said::Stopped => "Stopped.".into(),
             Said::NothingRuns => "Nothing is running.".into(),
@@ -270,7 +280,7 @@ impl Said {
             Said::NotRead => "OpenAlgo could not read this pairing. Try again in a moment.".into(),
             Said::Help => "Commands: pair CODE pairs this account with OpenAlgo; new starts a new \
                 chat; stop stops the answer running; bots lists your bots and bot N picks one; \
-                unpair ends the pairing. Anything else you send goes to your bot."
+                usage shows this week's agent usage; unpair ends the pairing. Anything else you send goes to your bot."
                 .into(),
         }
     }

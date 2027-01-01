@@ -175,6 +175,7 @@ async fn the_trader_picks_who_answers_by_number() {
         "Your next message starts a new chat with Scout."
     );
     assert_eq!(w.told("/stop").await, "Nothing is running.");
+    assert!(w.told("/usage").await.starts_with("Agent usage, "));
 }
 
 /// A trader who may trade from WhatsApp, whose bot asks for an order.

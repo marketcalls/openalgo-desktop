@@ -10,7 +10,7 @@ use crate::state::AppState;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub const HELP: &str = "OpenAlgo WhatsApp Bot\n/status - connection + paired status\n/orderbook - today's orders\n/tradebook - today's trades\n/positions - open positions\n/holdings - holdings\n/funds - account funds\n/pnl - net P&L\n/quote <symbol> [exchange] - last traded price\n/closeall - square off all positions\n/mode - live or analyze mode\n/bots, /bot N - pick the bot you talk to here\n/new - a new chat with your bot\n/stop - stop your bot's answer";
+pub const HELP: &str = "OpenAlgo WhatsApp Bot\n/status - connection + paired status\n/orderbook - today's orders\n/tradebook - today's trades\n/positions - open positions\n/holdings - holdings\n/funds - account funds\n/pnl - net P&L\n/quote <symbol> [exchange] - last traded price\n/closeall - square off all positions\n/mode - live or analyze mode\n/bots, /bot N - pick the bot you talk to here\n/new - a new chat with your bot\n/stop - stop your bot's answer\n/usage - this week's tokens and spend";
 
 /// Every command the bot answers.
 pub const COMMANDS: &[&str] = &[
