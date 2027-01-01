@@ -83,12 +83,12 @@ fn without_login(page: &str) -> String {
     format!("{}://{}{}", scheme, host, path)
 }
 
-/// One part of the query as it is told. One without a value is masked whole:
-/// what it says may be the key.
+/// One part of the query as it is told. One without a value, also where it
+/// ends with `=` signs, is masked whole: what it says may be the key.
 fn field(text: &str, masked: &mut Vec<String>) -> String {
     let (name, value) = match text.split_once('=') {
-        Some((name, value)) if !value.is_empty() => (Some(name), value),
-        _ => (None, text),
+        Some((name, value)) if value.bytes().any(|b| b != b'=') => (Some(name), value),
+        _ => (None, text.trim_end_matches('=')),
     };
     let told = name.is_some_and(|name| is_plain(value) && !is_a_key(name));
     if told || value.is_empty() {

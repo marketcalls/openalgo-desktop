@@ -118,7 +118,9 @@ mod tests {
                 "visualization",
                 "data_cards",
                 "show_data",
-                "live"
+                "live",
+                // Its place is beside what the real prompt begins with.
+                "data_not_instructions"
             ]
         );
         assert!(!base[1].body.contains("older") && base[1].body.contains("show_data"));

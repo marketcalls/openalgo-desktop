@@ -128,8 +128,8 @@ impl Bench {
     }
 }
 
-#[test]
-fn it_waits_as_a_row_and_has_its_turn_in_a_chat_of_its_own() {
+#[tokio::test]
+async fn it_waits_as_a_row_and_has_its_turn_in_a_chat_of_its_own() {
     let b = bench(json!({"options": {"trading_enabled": true}}));
     let run = b.accepted("order_filled:a:2504", at(10, 0));
     assert_eq!(b.row(run).status, "waiting");
@@ -153,8 +153,8 @@ fn it_waits_as_a_row_and_has_its_turn_in_a_chat_of_its_own() {
     assert!(b.finds(at(10, 1)).is_empty());
 }
 
-#[test]
-fn the_same_thing_told_again_finds_its_run() {
+#[tokio::test]
+async fn the_same_thing_told_again_finds_its_run() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     assert_eq!(b.admits("one", at(10, 0)), Admitted::Repeated(run));
@@ -163,8 +163,8 @@ fn the_same_thing_told_again_finds_its_run() {
     assert_eq!(b.rows(), ["started: "]);
 }
 
-#[test]
-fn what_comes_while_a_run_waits_or_answers_is_skipped() {
+#[tokio::test]
+async fn what_comes_while_a_run_waits_or_answers_is_skipped() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     let skipped = Admitted::Skipped {
@@ -180,8 +180,8 @@ fn what_comes_while_a_run_waits_or_answers_is_skipped() {
     b.accepted("four", at(10, 3));
 }
 
-#[test]
-fn past_thirty_an_hour_it_is_skipped() {
+#[tokio::test]
+async fn past_thirty_an_hour_it_is_skipped() {
     let b = bench(json!({"ai_runs_per_day": 100}));
     for n in 0..RUNS_PER_HOUR {
         let run = b.accepted(&format!("call {}", n), at(10, 0));
@@ -194,8 +194,8 @@ fn past_thirty_an_hour_it_is_skipped() {
     b.accepted("an hour later", at(11, 1));
 }
 
-#[test]
-fn past_the_daily_limit_it_is_skipped_and_the_trader_told_once() {
+#[tokio::test]
+async fn past_the_daily_limit_it_is_skipped_and_the_trader_told_once() {
     let b = bench(json!({"ai_runs_per_day": 1}));
     let run = b.accepted("one", at(10, 0));
     b.runs_through(run, at(10, 0));
@@ -210,8 +210,8 @@ fn past_the_daily_limit_it_is_skipped_and_the_trader_told_once() {
 }
 
 /// Each was true when it was found waiting, and not when its turn came.
-#[test]
-fn what_the_trader_turned_off_since_does_not_start() {
+#[tokio::test]
+async fn what_the_trader_turned_off_since_does_not_start() {
     type Off = fn(&Bench);
     let offs: [(&str, Off); 4] = [
         ("paused", |b| b.change(json!({"enabled": false}), at(10, 1))),
@@ -247,8 +247,8 @@ fn what_the_trader_turned_off_since_does_not_start() {
     }
 }
 
-#[test]
-fn one_that_was_turned_off_is_passed_by_at_the_next_look() {
+#[tokio::test]
+async fn one_that_was_turned_off_is_passed_by_at_the_next_look() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     b.change(json!({"enabled": false}), at(10, 1));
@@ -258,8 +258,8 @@ fn one_that_was_turned_off_is_passed_by_at_the_next_look() {
 }
 
 /// OpenAlgo was closed, or the trader signed out, before its turn came.
-#[test]
-fn one_found_long_after_it_came_is_passed_by() {
+#[tokio::test]
+async fn one_found_long_after_it_came_is_passed_by() {
     let b = bench(json!({}));
     b.accepted("one", at(10, 0));
     assert_eq!(b.finds(at(10, 11)).len(), 1);
@@ -269,8 +269,8 @@ fn one_found_long_after_it_came_is_passed_by() {
 }
 
 /// The day it would start on is full by now.
-#[test]
-fn one_past_a_lower_limit_is_passed_by_and_the_trader_told() {
+#[tokio::test]
+async fn one_past_a_lower_limit_is_passed_by_and_the_trader_told() {
     let b = bench(json!({}));
     let first = b.accepted("one", at(10, 0));
     b.runs_through(first, at(10, 0));
@@ -283,8 +283,8 @@ fn one_past_a_lower_limit_is_passed_by_and_the_trader_told() {
 }
 
 /// Run now of it answers meanwhile.
-#[test]
-fn one_waits_while_another_run_of_it_answers() {
+#[tokio::test]
+async fn one_waits_while_another_run_of_it_answers() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     let conn = b.conn();
@@ -307,8 +307,8 @@ fn one_waits_while_another_run_of_it_answers() {
 
 /// A busy run leaves many skipped rows: none of them pushes the waiting one
 /// out.
-#[test]
-fn skipped_calls_never_trim_away_the_one_that_waits() {
+#[tokio::test]
+async fn skipped_calls_never_trim_away_the_one_that_waits() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     for n in 0..300 {
@@ -319,14 +319,14 @@ fn skipped_calls_never_trim_away_the_one_that_waits() {
 }
 
 /// The trigger is not in the schedules the clock reads.
-#[test]
-fn the_schedules_clock_never_reads_it() {
+#[tokio::test]
+async fn the_schedules_clock_never_reads_it() {
     let b = bench(json!({}));
     assert!(store::scheduled(&b.conn(), USER).unwrap().is_empty());
 }
 
-#[test]
-fn a_waiting_run_is_not_taken_for_one_whose_answer_died() {
+#[tokio::test]
+async fn a_waiting_run_is_not_taken_for_one_whose_answer_died() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     assert!(runs::open(&b.conn(), USER).unwrap().is_empty());
@@ -334,8 +334,8 @@ fn a_waiting_run_is_not_taken_for_one_whose_answer_died() {
     assert_eq!(runs::open(&b.conn(), USER).unwrap().len(), 1);
 }
 
-#[test]
-fn another_traders_runs_are_not_found() {
+#[tokio::test]
+async fn another_traders_runs_are_not_found() {
     let b = bench(json!({}));
     let run = b.accepted("one", at(10, 0));
     let conn = b.conn();

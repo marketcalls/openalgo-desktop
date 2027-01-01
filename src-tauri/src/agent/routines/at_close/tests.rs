@@ -47,8 +47,8 @@ fn makes(t: &TestCtx, name: &str, more: Value) -> i64 {
 
 /// A restart takes minutes, so an automation of this afternoon is not in the
 /// way of an update now; one of five minutes from now is.
-#[test]
-fn what_runs_and_what_is_due_within_minutes_is_counted() {
+#[tokio::test]
+async fn what_runs_and_what_is_due_within_minutes_is_counted() {
     let t = app();
     let close = || close_to_now(&t.ctx).unwrap();
     let later = makes(&t, "Later", json!({}));
@@ -81,16 +81,16 @@ fn what_runs_and_what_is_due_within_minutes_is_counted() {
 }
 
 /// Signed out nothing runs, so nothing is in the way.
-#[test]
-fn nothing_is_in_the_way_while_nobody_is_signed_in() {
+#[tokio::test]
+async fn nothing_is_in_the_way_while_nobody_is_signed_in() {
     let t = app();
     makes(&t, "Soon", json!({"schedule": "daily at 10:05"}));
     t.ctx.sessions.clear();
     assert_eq!(close_to_now(&t.ctx).unwrap(), Close::default());
 }
 
-#[test]
-fn a_quit_names_those_that_are_on() {
+#[tokio::test]
+async fn a_quit_names_those_that_are_on() {
     let t = app();
     makes(&t, "Open", json!({}));
     makes(&t, "Off", json!({"enabled": false}));

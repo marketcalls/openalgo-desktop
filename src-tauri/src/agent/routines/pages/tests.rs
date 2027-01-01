@@ -99,7 +99,14 @@ fn what_was_masked_in_the_address_is_not_kept_of_the_page() {
         "INFY x1: [redacted], [redacted] and [redacted]"
     );
     let bare = "https://example.com/feed?ABCD1234";
-    assert_eq!(of(bare, "Your key is ABCD1234."), "Your key is [redacted].");
+    for url in [
+        bare.to_string(),
+        format!("{}=", bare),
+        format!("{}==", bare),
+    ] {
+        let kept = of(&url, "Your key is ABCD1234.");
+        assert_eq!(kept, "Your key is [redacted].");
+    }
     let long = format!("{}ABCD1234", "word ".repeat(3999));
     let kept = of(bare, &long);
     assert!(kept.ends_with("word [reda"), "{}", &kept[kept.len() - 20..]);
@@ -210,6 +217,7 @@ fn an_address_is_told_without_its_keys() {
         ("k=ABCD1234", "k=[redacted]"),
         ("ABCD1234", "[redacted]"),
         ("ABCD1234=&page=2", "[redacted]&page=2"),
+        ("ABCD1234==", "[redacted]"),
         ("a=1;apikey=ab", "a=[redacted]"),
         ("q=board+meeting", "q=[redacted]"),
         (
@@ -354,8 +362,8 @@ fn began() -> TurnStart {
 }
 
 /// Web `test_it_wakes_the_bot_only_when_the_page_changes_with_what_changed`.
-#[test]
-fn the_bot_is_asked_only_when_the_page_changed() {
+#[tokio::test]
+async fn the_bot_is_asked_only_when_the_page_changed() {
     let b = bench(json!({}));
     assert!(b.reads(at(9, 15), Ok(read("Notices\nOld line"))).is_none());
     assert!(b
@@ -396,8 +404,8 @@ fn the_bot_is_asked_only_when_the_page_changed() {
 }
 
 /// Web `test_a_page_that_cannot_be_read_fails_and_is_no_change`.
-#[test]
-fn a_page_that_cannot_be_read_fails_and_is_no_change() {
+#[tokio::test]
+async fn a_page_that_cannot_be_read_fails_and_is_no_change() {
     let b = bench(json!({}));
     b.reads(at(9, 15), Ok(read("Old line")));
     assert!(b
@@ -421,8 +429,8 @@ fn a_page_that_cannot_be_read_fails_and_is_no_change() {
 
 /// SECURITY: a short key has no look of one. It goes by the name it stands
 /// under, whatever the run comes to, and the page names itself with it too.
-#[test]
-fn a_key_in_the_address_reaches_no_bot_and_no_reason() {
+#[tokio::test]
+async fn a_key_in_the_address_reaches_no_bot_and_no_reason() {
     for (url, told, key) in [
         (
             "https://example.com/feed?apikey=ABCD1234",
@@ -462,8 +470,8 @@ fn a_key_in_the_address_reaches_no_bot_and_no_reason() {
 
 /// A change that could not be told is found again at the next time, and one
 /// that was told is told once.
-#[test]
-fn a_change_is_kept_once_its_answer_began() {
+#[tokio::test]
+async fn a_change_is_kept_once_its_answer_began() {
     let b = bench(json!({}));
     b.reads(at(9, 15), Ok(read("Old line")));
     for (minute, answer) in [
@@ -481,8 +489,8 @@ fn a_change_is_kept_once_its_answer_began() {
     assert!(b.reads(at(9, 35), Ok(read("New line"))).is_none());
 }
 
-#[test]
-fn another_provider_or_address_begins_again() {
+#[tokio::test]
+async fn another_provider_or_address_begins_again() {
     let b = bench(json!({}));
     b.reads(at(9, 15), Ok(by("exa", "Notices")));
     assert!(b
@@ -507,8 +515,8 @@ fn another_provider_or_address_begins_again() {
 
 /// SECURITY: reading a page takes a while. What was turned off or changed
 /// meanwhile asks nobody, and leaves no row that counts.
-#[test]
-fn what_was_turned_off_while_the_page_was_read_asks_nobody() {
+#[tokio::test]
+async fn what_was_turned_off_while_the_page_was_read_asks_nobody() {
     type Meanwhile = fn(&Bench);
     let ways: [(&str, Meanwhile); 6] = [
         ("paused", |b| b.change(json!({"enabled": false}))),
@@ -547,8 +555,8 @@ fn what_was_turned_off_while_the_page_was_read_asks_nobody() {
 }
 
 /// A run that was closed while its page was read writes nothing more.
-#[test]
-fn a_run_that_was_closed_meanwhile_stays_closed() {
+#[tokio::test]
+async fn a_run_that_was_closed_meanwhile_stays_closed() {
     let b = bench(json!({}));
     let look = b.claims(Source::Schedule, at(9, 15)).unwrap();
     let closed = runs::failed(&b.conn(), look.run, "It was closed.", at(9, 21));
@@ -560,8 +568,8 @@ fn a_run_that_was_closed_meanwhile_stays_closed() {
 
 /// Web `test_a_check_past_its_daily_limit_does_not_run`, and only the runs
 /// that asked the bot bring it there.
-#[test]
-fn only_what_asks_the_bot_counts_for_its_day() {
+#[tokio::test]
+async fn only_what_asks_the_bot_counts_for_its_day() {
     let b = bench(json!({"ai_runs_per_day": 1}));
     b.reads(at(9, 15), Ok(read("One")));
     let run = b.reads(at(9, 20), Ok(read("Two"))).unwrap();
@@ -579,8 +587,8 @@ fn only_what_asks_the_bot_counts_for_its_day() {
 
 /// A page watch that stops after so many runs counts every read, as the web
 /// does; a run now counts for nothing.
-#[test]
-fn each_read_uses_up_a_run_of_its_schedule() {
+#[tokio::test]
+async fn each_read_uses_up_a_run_of_its_schedule() {
     let schedule = json!({"kind": "interval", "at": "09:15", "until": "15:30",
                           "every_minutes": 5, "repeat": 2});
     let b = bench(json!({"schedule": schedule}));
@@ -595,8 +603,8 @@ fn each_read_uses_up_a_run_of_its_schedule() {
 
 /// Web `test_the_turn_a_page_wakes_never_trades_on_its_own`: one that may
 /// offer orders has the tools for it, and the guard holds each.
-#[test]
-fn it_offers_orders_only_where_the_trader_said_so() {
+#[tokio::test]
+async fn it_offers_orders_only_where_the_trader_said_so() {
     let b = bench(json!({"options": {"trading_enabled": true}}));
     b.reads(at(9, 15), Ok(read("One")));
     assert!(b.reads(at(9, 20), Ok(read("Two"))).unwrap().trading);
@@ -607,8 +615,8 @@ fn it_offers_orders_only_where_the_trader_said_so() {
 
 // ------------------------------------------------------------- what is asked
 
-#[test]
-fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
+#[tokio::test]
+async fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
     let b = bench(json!({}));
     let made = |values: Value| service::make(&b.conn(), &owner(), &asked(values), at(9, 0));
     let refused = |values: Value| made(values).unwrap().unwrap_err();
@@ -635,8 +643,8 @@ fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
 }
 
 /// Nothing here reads a page without a key: that is said when it is made.
-#[test]
-fn it_needs_a_provider_that_reads_pages() {
+#[tokio::test]
+async fn it_needs_a_provider_that_reads_pages() {
     let b = bench(json!({}));
     let values = watch(json!({})).as_object().cloned().unwrap();
     let on_page = || Asked::on_page(&b.t.ctx, values.clone(), &Default::default());
@@ -644,8 +652,8 @@ fn it_needs_a_provider_that_reads_pages() {
     assert!(why.contains("Exa, Firecrawl or TinyFish key"), "{}", why);
 }
 
-#[test]
-fn its_times_ahead_are_not_held_to_its_ai_runs() {
+#[tokio::test]
+async fn its_times_ahead_are_not_held_to_its_ai_runs() {
     let b = bench(json!({"ai_runs_per_day": 1}));
     let routine = store::get(&b.conn(), b.id, USER).unwrap().unwrap();
     let ahead = crate::agent::routines::ahead::next_runs;

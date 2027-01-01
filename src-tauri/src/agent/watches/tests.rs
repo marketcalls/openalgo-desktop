@@ -549,15 +549,19 @@ async fn a_price_is_kept_only_where_it_is_another() {
 #[tokio::test]
 async fn a_switch_over_automations_is_told_at_once() {
     let h = harness(vec![]).await;
+    // The app's own reader of them would hear it first; it ends with the app.
+    h.ctx().shutdown.cancel();
+    tokio::time::sleep(Wait::from_millis(50)).await;
+    let changed = &h.ctx().agent.watches().changed;
     for (method, path, body) in [
         ("PUT", "automations/pause", json!({"paused": true})),
         ("PATCH", "bots/builtin/automations", json!({"on": false})),
     ] {
         let path = format!("/agent/api/{}", path);
+        let _ = tokio::time::timeout(Wait::ZERO, changed.notified()).await;
         let (s, v) = h.json(method, &path, Some(body)).await;
         assert_eq!(s, StatusCode::OK, "{}", v);
-        let told = h.ctx().agent.watches().changed.notified();
-        let told = tokio::time::timeout(Wait::from_secs(5), told).await;
+        let told = tokio::time::timeout(Wait::from_secs(5), changed.notified()).await;
         assert!(told.is_ok(), "{}", path);
     }
 }

@@ -74,10 +74,8 @@ impl Schedule {
         }
         let floor = since.max(now - Duration::days(LOOKBACK_DAYS));
         let first = ist(floor).date();
-        ist(now)
-            .date()
-            .iter_days()
-            .rev()
+        // `iter_days().rev()` begins at the last day there is, not at this one.
+        std::iter::successors(Some(ist(now).date()), NaiveDate::pred_opt)
             .take_while(|day| *day >= first)
             .find_map(|day| {
                 let times = self.times_on(day, trading_day);

@@ -207,8 +207,8 @@ fn one_that_runs_often_reports_apart() {
 }
 
 /// The web's `test_a_report_is_written_into_the_bots_main_chat_once`.
-#[test]
-fn a_report_is_in_the_bots_main_chat_once() {
+#[tokio::test]
+async fn a_report_is_in_the_bots_main_chat_once() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({}));
     let end = b.answered(&routine, 0, "Found 3 setups.");
@@ -248,8 +248,8 @@ fn a_report_is_in_the_bots_main_chat_once() {
 }
 
 /// The web's `test_a_quiet_run_writes_sends_and_opens_nothing`.
-#[test]
-fn a_quiet_run_and_a_stopped_one_write_nothing() {
+#[tokio::test]
+async fn a_quiet_run_and_a_stopped_one_write_nothing() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({}));
     let quiet = b.answered(&routine, 0, "Checked all 40 names.\nNOTHING NEW");
@@ -270,8 +270,8 @@ fn a_quiet_run_and_a_stopped_one_write_nothing() {
 }
 
 /// The web's `test_a_question_asks_in_the_chat_and_the_inbox`.
-#[test]
-fn a_question_is_an_item_of_the_chat_it_is_in() {
+#[tokio::test]
+async fn a_question_is_an_item_of_the_chat_it_is_in() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({"trading_enabled": true}));
     let end = b.answered(&routine, 0, "NIFTY broke out.\nNEEDS INPUT: Buy it?");
@@ -294,8 +294,8 @@ fn a_question_is_an_item_of_the_chat_it_is_in() {
 
 /// The web's `test_a_chosen_chat_is_used_only_when_it_is_the_traders` and
 /// `test_a_report_never_goes_to_the_trading_panel_or_voice`.
-#[test]
-fn a_chosen_chat_is_used_only_while_it_takes_reports() {
+#[tokio::test]
+async fn a_chosen_chat_is_used_only_while_it_takes_reports() {
     let b = bench();
     let mine = b.a_chat("chat");
     let chosen = b.made("weekdays at 9:20", json!({"report_to": mine}));
@@ -314,8 +314,8 @@ fn a_chosen_chat_is_used_only_while_it_takes_reports() {
 }
 
 /// The web's `test_a_webhook_routine_reports_into_its_results_chat`.
-#[test]
-fn a_results_chat_is_the_automations_own() {
+#[tokio::test]
+async fn a_results_chat_is_the_automations_own() {
     let b = bench();
     let often = b.made("every 5 minutes from 9:15 to 15:30", json!({}));
     let asked = b.made("weekdays at 9:20", json!({"report_to": "results"}));
@@ -334,8 +334,8 @@ fn a_results_chat_is_the_automations_own() {
 }
 
 /// The web's `test_a_held_report_whose_chat_was_deleted_goes_to_the_bot_s_new_main_chat`.
-#[test]
-fn a_report_whose_chat_was_deleted_goes_to_a_new_one() {
+#[tokio::test]
+async fn a_report_whose_chat_was_deleted_goes_to_a_new_one() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({}));
     b.answered(&routine, 0, "First.");
@@ -354,8 +354,8 @@ fn a_report_whose_chat_was_deleted_goes_to_a_new_one() {
 }
 
 /// The web's `test_a_deleted_bot_s_main_chat_never_becomes_the_built_in_bot_s`.
-#[test]
-fn a_deleted_bots_main_chat_is_a_plain_one() {
+#[tokio::test]
+async fn a_deleted_bots_main_chat_is_a_plain_one() {
     let mut b = bench();
     let bot = Bot {
         name: "Scout".into(),
@@ -378,8 +378,8 @@ fn a_deleted_bots_main_chat_is_a_plain_one() {
 
 /// SECURITY: what the run has read, the chat it reports into has read from
 /// then on, also when the run's own chat is gone by then.
-#[test]
-fn what_a_run_read_from_outside_goes_with_its_report() {
+#[tokio::test]
+async fn what_a_run_read_from_outside_goes_with_its_report() {
     for (outside, deleted, marked) in [
         (false, false, false),
         (true, false, true),
@@ -409,8 +409,8 @@ fn what_a_run_read_from_outside_goes_with_its_report() {
 /// SECURITY: the run's chat is deleted after the look read what waits and
 /// before the report is written. What it had read is not known any more, so
 /// the chat the report goes to asks before it keeps anything.
-#[test]
-fn a_run_chat_deleted_before_the_write_marks_the_other() {
+#[tokio::test]
+async fn a_run_chat_deleted_before_the_write_marks_the_other() {
     let b = bench();
     let conn = b.conn();
     let routine = b.made("weekdays at 9:20", json!({}));
@@ -434,8 +434,8 @@ fn a_run_chat_deleted_before_the_write_marks_the_other() {
 }
 
 /// A report that was sent elsewhere since it was read is not written here.
-#[test]
-fn a_report_that_goes_elsewhere_since_is_not_written() {
+#[tokio::test]
+async fn a_report_that_goes_elsewhere_since_is_not_written() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({}));
     let end = b.answered(&routine, 0, "Flat.");
@@ -450,8 +450,8 @@ fn a_report_that_goes_elsewhere_since_is_not_written() {
 }
 
 /// The web's `test_the_section_wraps_each_report`.
-#[test]
-fn an_answer_is_told_of_the_newest_reports_as_outside_text() {
+#[tokio::test]
+async fn an_answer_is_told_of_the_newest_reports_as_outside_text() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({}));
     for (minutes, said) in ["One.", "Two.", "Three."].into_iter().enumerate() {
@@ -484,8 +484,8 @@ fn an_answer_is_told_of_the_newest_reports_as_outside_text() {
 }
 
 /// The web's `test_a_summary_reads_a_report_as_outside_text`.
-#[test]
-fn a_summary_reads_a_report_as_outside_text() {
+#[tokio::test]
+async fn a_summary_reads_a_report_as_outside_text() {
     let b = bench();
     let mine = b.a_chat("chat");
     let routine = b.made("weekdays at 9:20", json!({"report_to": mine}));
@@ -503,8 +503,8 @@ fn a_summary_reads_a_report_as_outside_text() {
 }
 
 /// The web's `test_a_report_after_a_paused_turn_leaves_it_paused`.
-#[test]
-fn a_question_still_waits_when_a_report_follows_it() {
+#[tokio::test]
+async fn a_question_still_waits_when_a_report_follows_it() {
     let b = bench();
     let mine = b.a_chat("chat");
     let routine = b.made("weekdays at 9:20", json!({"report_to": mine}));
@@ -517,8 +517,8 @@ fn a_question_still_waits_when_a_report_follows_it() {
 }
 
 /// A report that fails late never stands over the one after it.
-#[test]
-fn the_newest_report_decides_what_could_not_be_sent() {
+#[tokio::test]
+async fn the_newest_report_decides_what_could_not_be_sent() {
     let b = bench();
     let routine = b.made("daily at 09:30", json!({}));
     let first = b.run(&routine, 1).started_for.row;

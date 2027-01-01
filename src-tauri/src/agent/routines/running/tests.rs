@@ -165,8 +165,8 @@ fn every_minute() -> Value {
     json!({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1, "days": "12345"})
 }
 
-#[test]
-fn a_due_time_runs_once_in_a_chat_of_its_own() {
+#[tokio::test]
+async fn a_due_time_runs_once_in_a_chat_of_its_own() {
     let b = bench();
     let id = b.made(daily(), json!({}), at(9, 9, 0));
     assert!(b.due(at(9, 9, 19)).is_empty());
@@ -196,8 +196,8 @@ fn a_due_time_runs_once_in_a_chat_of_its_own() {
     assert!(listed.is_empty());
 }
 
-#[test]
-fn what_the_trader_turned_off_since_it_was_found_does_not_start() {
+#[tokio::test]
+async fn what_the_trader_turned_off_since_it_was_found_does_not_start() {
     type TurnOff = fn(&Bench, i64, DateTime<Utc>);
     let ways: [TurnOff; 5] = [
         |b, id, now| {
@@ -227,8 +227,8 @@ fn what_the_trader_turned_off_since_it_was_found_does_not_start() {
 }
 
 /// A switch turned on again brings back no time that passed meanwhile.
-#[test]
-fn no_time_that_passed_while_it_was_off_runs() {
+#[tokio::test]
+async fn no_time_that_passed_while_it_was_off_runs() {
     type Switch = fn(&Bench, i64, bool, DateTime<Utc>);
     let switches: [Switch; 3] = [
         |b, id, on, now| {
@@ -250,15 +250,15 @@ fn no_time_that_passed_while_it_was_off_runs() {
     }
 }
 
-#[test]
-fn a_time_before_it_was_made_never_runs() {
+#[tokio::test]
+async fn a_time_before_it_was_made_never_runs() {
     let b = bench();
     b.made(daily(), json!({}), at(9, 9, 30));
     assert!(b.due(at(9, 9, 31)).is_empty());
 }
 
-#[test]
-fn after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed() {
+#[tokio::test]
+async fn after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed() {
     let b = bench();
     let id = b.made(every_minute(), json!({}), at(9, 9, 0));
     // Found at 15:45: 15:30 runs, and none of the 375 before it.
@@ -279,8 +279,8 @@ fn after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed() {
     assert_eq!(b.history(id).len(), 2, "it is said once");
 }
 
-#[test]
-fn times_behind_a_run_that_answers_share_one_row() {
+#[tokio::test]
+async fn times_behind_a_run_that_answers_share_one_row() {
     let b = bench();
     let id = b.made(every_minute(), json!({}), at(9, 9, 0));
     b.due(at(9, 9, 15));
@@ -299,8 +299,8 @@ fn times_behind_a_run_that_answers_share_one_row() {
 }
 
 /// A run with its row and no answer yet holds the next one back as well.
-#[test]
-fn a_run_that_is_being_started_is_not_overlapped() {
+#[tokio::test]
+async fn a_run_that_is_being_started_is_not_overlapped() {
     let b = bench();
     let id = b.made(every_minute(), json!({}), at(9, 9, 0));
     b.due(at(9, 9, 15));
@@ -312,8 +312,8 @@ fn a_run_that_is_being_started_is_not_overlapped() {
 }
 
 /// A card nobody answers holds up no later run.
-#[test]
-fn a_run_that_waits_for_the_trader_holds_no_other_up() {
+#[tokio::test]
+async fn a_run_that_waits_for_the_trader_holds_no_other_up() {
     let b = bench();
     let id = b.made(every_minute(), json!({}), at(9, 9, 0));
     b.due(at(9, 9, 15));
@@ -333,8 +333,8 @@ fn a_run_that_waits_for_the_trader_holds_no_other_up() {
     assert_eq!(b.due(at(9, 9, 16)), [at(9, 9, 16)]);
 }
 
-#[test]
-fn a_start_that_found_no_room_gives_its_time_back() {
+#[tokio::test]
+async fn a_start_that_found_no_room_gives_its_time_back() {
     let b = bench();
     let id = b.made(daily(), json!({}), at(9, 9, 0));
     b.due(at(9, 9, 20));
@@ -343,8 +343,8 @@ fn a_start_that_found_no_room_gives_its_time_back() {
     assert_eq!(b.due(at(9, 9, 21)), [at(9, 9, 20)], "it is due still");
 }
 
-#[test]
-fn a_refused_run_says_why_and_leaves_one_item_until_it_runs() {
+#[tokio::test]
+async fn a_refused_run_says_why_and_leaves_one_item_until_it_runs() {
     let b = bench();
     let id = b.made(daily(), json!({}), at(9, 9, 0));
     let no_model = || TurnStart::Refused("No model is configured.".into());
@@ -370,8 +370,8 @@ fn a_refused_run_says_why_and_leaves_one_item_until_it_runs() {
     assert_eq!(b.routine(id).failures, 0);
 }
 
-#[test]
-fn three_failures_in_a_row_space_out_the_next_run() {
+#[tokio::test]
+async fn three_failures_in_a_row_space_out_the_next_run() {
     let b = bench();
     let id = b.made(every_minute(), json!({}), at(9, 9, 0));
     let fails = |now| {
@@ -400,8 +400,8 @@ fn once() -> Value {
     json!({"kind": "once", "at": "2026-10-09T09:20"})
 }
 
-#[test]
-fn a_one_time_automation_turns_off_however_its_time_goes() {
+#[tokio::test]
+async fn a_one_time_automation_turns_off_however_its_time_goes() {
     // It ran, and it was refused.
     let refused = TurnStart::Refused("No.".into());
     let started = TurnStart::Started { run_id: "r".into() };
@@ -427,8 +427,8 @@ fn a_one_time_automation_turns_off_however_its_time_goes() {
 }
 
 /// A new time set while its run was starting is kept.
-#[test]
-fn a_new_time_set_meanwhile_keeps_a_one_time_automation_on() {
+#[tokio::test]
+async fn a_new_time_set_meanwhile_keeps_a_one_time_automation_on() {
     let b = bench();
     let id = b.made(once(), json!({}), at(9, 9, 0));
     b.due(at(9, 9, 20));
@@ -447,8 +447,8 @@ fn a_new_time_set_meanwhile_keeps_a_one_time_automation_on() {
     assert_eq!(b.due(at(12, 9, 30)), [at(12, 9, 30)]);
 }
 
-#[test]
-fn a_repeat_stops_after_its_runs_and_turning_it_on_starts_them_again() {
+#[tokio::test]
+async fn a_repeat_stops_after_its_runs_and_turning_it_on_starts_them_again() {
     let b = bench();
     let mut schedule = every_minute();
     schedule["repeat"] = json!(2);
@@ -472,8 +472,8 @@ fn a_repeat_stops_after_its_runs_and_turning_it_on_starts_them_again() {
 }
 
 /// A count set while its run was starting is not spent by that run.
-#[test]
-fn a_repeat_set_meanwhile_keeps_its_own_count() {
+#[tokio::test]
+async fn a_repeat_set_meanwhile_keeps_its_own_count() {
     let b = bench();
     let mut schedule = every_minute();
     schedule["repeat"] = json!(1);
@@ -487,8 +487,8 @@ fn a_repeat_set_meanwhile_keeps_its_own_count() {
     assert_eq!((kept.runs_left, kept.fields.enabled), (Some(3), true));
 }
 
-#[test]
-fn past_the_daily_limit_it_skips_and_tells_the_trader_once_a_day() {
+#[tokio::test]
+async fn past_the_daily_limit_it_skips_and_tells_the_trader_once_a_day() {
     let b = bench();
     let id = b.made(every_minute(), json!({"ai_runs_per_day": 2}), at(9, 9, 0));
     b.runs_through(id, at(9, 9, 15));
@@ -514,8 +514,8 @@ fn past_the_daily_limit_it_skips_and_tells_the_trader_once_a_day() {
 
 /// What was claimed counts at once: of two automations of one limit each
 /// holds its own, and a claim past the limit gets nothing.
-#[test]
-fn a_claim_past_the_daily_limit_gets_nothing() {
+#[tokio::test]
+async fn a_claim_past_the_daily_limit_gets_nothing() {
     let b = bench();
     let id = b.made(every_minute(), json!({"ai_runs_per_day": 1}), at(9, 9, 0));
     b.runs_through(id, at(9, 9, 15));
@@ -525,8 +525,8 @@ fn a_claim_past_the_daily_limit_gets_nothing() {
 /// A time is found before the transaction that records it, and what the
 /// trader did in between holds: nothing is said of a time that is not the
 /// automation's any more, and none is skipped for a limit that was raised.
-#[test]
-fn what_changed_since_a_time_was_found_is_not_recorded() {
+#[tokio::test]
+async fn what_changed_since_a_time_was_found_is_not_recorded() {
     let now = at(9, 9, 17);
     let found = |why: Why, meanwhile: &dyn Fn(&Bench, i64)| {
         let b = bench();
@@ -563,8 +563,8 @@ fn what_changed_since_a_time_was_found_is_not_recorded() {
 }
 
 /// Run now neither counts nor is held back, and waits for the run before it.
-#[test]
-fn a_run_the_trader_starts_is_outside_the_daily_limit() {
+#[tokio::test]
+async fn a_run_the_trader_starts_is_outside_the_daily_limit() {
     let b = bench();
     let id = b.made(every_minute(), json!({"ai_runs_per_day": 1}), at(9, 9, 0));
     let by_hand = |now| {
@@ -608,8 +608,8 @@ async fn a_run_that_never_began_is_closed_and_says_so() {
 }
 
 /// One that began between the look and the write is left alone.
-#[test]
-fn a_run_that_began_since_it_was_looked_at_is_not_closed() {
+#[tokio::test]
+async fn a_run_that_began_since_it_was_looked_at_is_not_closed() {
     let b = bench();
     let id = b.made(daily(), json!({}), at(9, 9, 0));
     let run = b.claim(id, at(9, 9, 20), at(9, 9, 20)).unwrap();
@@ -622,8 +622,8 @@ fn a_run_that_began_since_it_was_looked_at_is_not_closed() {
     assert!(b.inbox().is_empty());
 }
 
-#[test]
-fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
+#[tokio::test]
+async fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
     let b = bench();
     let conn = b.conn();
     let bot = crate::agent::bots::store::insert(
@@ -664,8 +664,8 @@ fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
 }
 
 /// Dussehra, 20 October, is a Tuesday on which NSE does not trade.
-#[test]
-fn on_trading_days_only_it_passes_a_holiday_by() {
+#[tokio::test]
+async fn on_trading_days_only_it_passes_a_holiday_by() {
     let b = bench();
     let mut schedule = daily();
     schedule["trading_days"] = json!(true);
@@ -678,8 +678,8 @@ fn on_trading_days_only_it_passes_a_holiday_by() {
 
 /// What a long history leaves: the newest runs with their chats, and a chat
 /// the trader wrote in.
-#[test]
-fn old_runs_go_with_their_chats_but_not_one_the_trader_wrote_in() {
+#[tokio::test]
+async fn old_runs_go_with_their_chats_but_not_one_the_trader_wrote_in() {
     let b = bench();
     let id = b.made(
         every_minute(),

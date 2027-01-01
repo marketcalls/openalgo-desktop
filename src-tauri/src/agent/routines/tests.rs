@@ -115,7 +115,8 @@ async fn one_is_made_listed_changed_and_deleted() {
         ("ai_runs_per_day", json!(limits::USUAL)),
         (
             "options",
-            json!({"web_search": true, "trading_enabled": false, "report_to": "main"}),
+            json!({"web_search": true, "trading_enabled": false, "report_to": "main",
+                   "send_to": []}),
         ),
         ("next_at", json!("2026-12-08T03:50:00+00:00")),
         ("runs_per_day", json!(1)),
