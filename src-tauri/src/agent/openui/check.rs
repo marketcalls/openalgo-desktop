@@ -24,6 +24,7 @@
 //! - **A program nested deeper, or reusing its names more, than is followed.**
 
 use super::budget::{number_text, Budget, TooLarge};
+use super::connectors::{self, ConnectorRead};
 use super::constant::{constant, scalar};
 use super::dashboard;
 use super::figures::Refusal;
@@ -34,6 +35,7 @@ use super::reader::MAX_DEPTH;
 use super::tree::{children, identity, walk, Call, Literal, Node, N};
 use super::web_pages::{self, WebPages};
 use crate::agent::settings::pyrepr::repr_str;
+use crate::agent::views::connector::connector_tool;
 use crate::agent::views::registry::{
     is_card, is_live_field, is_server_read, query_names, MIN_REFRESH_SECONDS,
 };
@@ -78,6 +80,8 @@ pub struct Checked {
     pub pages: Vec<String>,
     /// Values its entry does not reach, which are not shown.
     pub orphans: Vec<String>,
+    /// The connectors' tools it reads, which the caller has to check.
+    pub connectors: Vec<ConnectorRead>,
 }
 
 type Check = Result<(), Refusal>;
@@ -130,7 +134,7 @@ pub fn check(text: &str, pages: &WebPages) -> Result<Checked, Refusal> {
     cited.check(pages)?;
     check_calls(&program, known)?;
     check_arguments(&program, known)?;
-    check_queries(&program, &budget)?;
+    let connectors = check_queries(&program, &budget)?;
     check_names(&program, known, &budget)?;
     if !program.unresolved.is_empty() {
         let names: BTreeSet<&str> = program.unresolved.iter().map(|name| &**name).collect();
@@ -146,6 +150,7 @@ pub fn check(text: &str, pages: &WebPages) -> Result<Checked, Refusal> {
     Ok(Checked {
         pages: cited.distinct(),
         orphans: program.orphans.iter().map(ToString::to_string).collect(),
+        connectors,
     })
 }
 
@@ -546,18 +551,20 @@ fn check_argument(place: &Place<'_>, parameter: &Parameter, passed: Option<&Node
     )
 }
 
-fn check_queries(program: &Program, budget: &Budget) -> Check {
+/// Check every Query, and take out those that read a connector.
+fn check_queries(program: &Program, budget: &Budget) -> Result<Vec<ConnectorRead>, Refusal> {
+    let mut connectors = Vec::new();
     for (name, statement) in &program.statements {
         if let Some(call) = statement.value.call() {
             if statement.kind == Kind::Query {
-                check_query(name, call, budget)?;
+                connectors.extend(check_query(name, call, budget)?);
             }
         }
     }
-    Ok(())
+    Ok(connectors)
 }
 
-fn check_query(name: &str, call: &Call, budget: &Budget) -> Check {
+fn check_query(name: &str, call: &Call, budget: &Budget) -> Result<Option<ConnectorRead>, Refusal> {
     let place = format!("Query {name}");
     let mut args = call.args.iter();
     let tool = match args.next() {
@@ -571,10 +578,8 @@ fn check_query(name: &str, call: &Call, budget: &Budget) -> Check {
         );
     };
     check_readable(&place, tool)?;
-    if args
-        .next()
-        .is_some_and(|args| !matches!(**args, Node::Obj(_)))
-    {
+    let sent = args.next();
+    if sent.is_some_and(|args| !matches!(**args, Node::Obj(_))) {
         return refuse(
             format!("{place} passes its arguments as something other than {{...}}"),
             "Pass them as an object, e.g. {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}.",
@@ -593,18 +598,22 @@ fn check_query(name: &str, call: &Call, budget: &Budget) -> Check {
             "Give the default its result's shape with empty lists and no figures, as Default values for Query results lists it: {positions: []} for positions, or {} or [].",
         );
     }
-    check_refresh(&place, tool, args.next(), budget)
+    check_refresh(&place, tool, args.next(), budget)?;
+    connectors::read_of(&place, tool, sent, budget)
 }
 
 fn check_readable(place: &str, tool: &str) -> Check {
-    if is_server_read(tool) || is_live_field(tool) {
+    if is_server_read(tool) || is_live_field(tool) || connector_tool(tool).is_some() {
         return Ok(());
     }
     let fix = if is_card(tool) {
         "Draw that with its market component instead.".to_string()
     } else {
         let names: Vec<&str> = query_names().into_iter().collect();
-        format!("Read one of: {}.", names.join(", "))
+        format!(
+            "Read one of: {}, or mcp:<connector>/<tool> for a connector tool set to Allow.",
+            names.join(", ")
+        )
     };
     refuse(
         format!("{place} reads {}, which a view cannot read", repr_str(tool)),

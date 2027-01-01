@@ -3,7 +3,7 @@
 //! the kept answer. What the model is told of an answer is in [`answer`].
 
 use super::answer::{self, Sent, Wants};
-use super::{python_dumps_len, McpTool, ACTION, MAX_ARGUMENT_CHARS};
+use super::{fits, McpTool, ACTION, MAX_ARGUMENT_CHARS};
 use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::mcp::client::McpClient;
@@ -72,7 +72,7 @@ pub(super) fn read_out(args: &Map<String, Value>) -> Map<String, Value> {
 
 /// The arguments of a call the Agent makes on its own are short.
 fn too_long(args: &Map<String, Value>) -> Option<ToolOutcome> {
-    (python_dumps_len(args) > MAX_ARGUMENT_CHARS).then(|| {
+    (!fits(args)).then(|| {
         ToolOutcome::invalid_argument(
             "arguments",
             &format!("they exceed {} characters.", MAX_ARGUMENT_CHARS),

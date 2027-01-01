@@ -32,6 +32,7 @@ mod service;
 mod shown;
 mod sign_in;
 mod toolkit;
+mod views;
 
 use super::client::McpClient;
 use super::registry::McpServerSpec;

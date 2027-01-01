@@ -116,22 +116,21 @@ mod tests {
         assert_eq!(guide(""), None);
     }
 
-    /// Nothing the model is taught opens a page or changes anything, and a
-    /// connector's tools are not among the reads here, nor a map among the
-    /// parts.
+    /// Nothing the model is taught opens a page or changes anything, and no
+    /// map is among the parts. What it is taught of a connector's tool is how
+    /// one set to Allow is read, and that what it sends is written out.
     #[test]
     fn no_guide_teaches_what_a_view_may_not_hold() {
         for topic in guide_topics() {
             let text = guide(topic).unwrap();
-            for taught in [
-                "OpenUrl",
-                "Mutation(",
-                "mcp:",
-                "connector",
-                "GeoMap",
-                "PointMap",
-            ] {
+            for taught in ["OpenUrl", "Mutation(", "GeoMap", "PointMap"] {
                 assert!(!text.contains(taught), "{topic} teaches {taught}");
+            }
+            for rule in [
+                "A connector tool the operator set to Allow is read with Query(\"mcp:<connector>/<tool>\"",
+                "with no $variable, other Query or calculation in them.",
+            ] {
+                assert!(text.contains(rule), "{topic} leaves out: {rule}");
             }
         }
     }

@@ -140,6 +140,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-91 | `src-tauri/src/agent/media/` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-92 | `src-tauri/src/agent/media/store.rs`, `src-tauri/src/server/routes/agent/media.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-93 | `src-tauri/src/agent/tools/mcp/query.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-94 | `src-tauri/src/agent/views/connector.rs`, `src-tauri/src/agent/openui/connectors.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-100 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-101 | `src-tauri/src/agent/bots/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-102 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |

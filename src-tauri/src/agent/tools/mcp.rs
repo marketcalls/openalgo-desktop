@@ -38,6 +38,8 @@ mod paging;
 mod query;
 mod sign_in;
 
+pub(crate) use answer::{answer_key, readable};
+
 use super::specs::web_or_log;
 use crate::agent::contract::tool::{
     AgentTool, Asked, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
@@ -68,6 +70,11 @@ const SHOW: &str = "show_media";
 /// Ceiling on the arguments the model may send on its own, serialised as the
 /// web measures them.
 pub const MAX_ARGUMENT_CHARS: usize = 4000;
+
+/// Whether the arguments of a call nobody approved are short enough to send.
+pub fn fits(args: &Map<String, Value>) -> bool {
+    python_dumps_len(args) <= MAX_ARGUMENT_CHARS
+}
 
 /// What the model is told to do after a server failed.
 const UNAVAILABLE: &str = "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.";

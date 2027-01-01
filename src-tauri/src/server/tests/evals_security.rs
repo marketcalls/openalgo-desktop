@@ -544,6 +544,7 @@ const CACHES: &[(&str, usize, &str)] = &[
         "agent::chatgpt::models::PlanModelLists",
     ),
     ("agent/mcp/mod.rs", 1, "ExternalData.saved"),
+    ("agent/mcp/view_reads.rs", 1, "ExternalData.views"),
     (
         "agent/tools/price_reference.rs",
         1,

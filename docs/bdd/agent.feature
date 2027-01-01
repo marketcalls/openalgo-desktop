@@ -2253,6 +2253,55 @@ Feature: The Agent and the chart Assistant
     When the Agent asks a question over that answer
     Then it reads the answer that is there and sends nothing
 
+  # Source: src-tauri/src/agent/views/connector.rs
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_view_reads_a_tool_set_to_allow_and_asks_for_it_once_a_minute"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_failure_is_kept_as_long_as_the_client_keeps_its_own"
+  @FR-AI-94
+  Scenario: A view that reads a connector
+    Given a view that reads a connector's tool set to Allow every five seconds
+    When it is on screen for a minute
+    Then the connector is asked once
+    And the view names the connector as its source
+
+  # Source: src-tauri/src/agent/views/connector.rs
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "only_a_tool_the_agent_calls_by_itself_is_read"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_tool_that_may_not_be_read_any_more_stops_at_the_next_read"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_view_reads_only_a_connector_its_chats_bot_has"
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "takes its answer away once its tool may not be read any more, and says why"
+  @FR-AI-94
+  Scenario Outline: A view is not the way round a permission
+    Given a view that reads a connector's tool
+    When <change>
+    Then the next read is refused and the connector is asked nothing
+    And the view says why and shows nothing it read before
+
+    Examples:
+      | change                                                            |
+      | the trader sets the tool to Ask first                             |
+      | the trader sets the tool to Blocked                               |
+      | its service describes the tool otherwise than when it was allowed |
+      | the chat's bot does not have the connector                        |
+      | the trader switches the connector or external data off            |
+
+  # Source: src-tauri/src/agent/views/connector.rs, src-tauri/src/agent/openui/connectors.rs
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_view_sends_only_what_the_trader_wrote"
+  # Test: src-tauri/src/agent/openui/tests.rs "what_a_view_sends_a_connector_is_written_out"
+  @FR-AI-94
+  Scenario: What a view sends a connector
+    Given the trader asked for news on SBIN and holds other shares
+    When a view would send the connector a holding or anything else the trader did not write
+    Then the view is not drawn and nothing is sent
+
+  # Source: src/lib/agent/viewRead.ts
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "is shown as text only: its markup, its link and what it shapes like a component"
+  # Test: src-tauri/src/agent/mcp/tests/views.rs "a_chat_whose_view_read_a_connector_has_read_outside_text"
+  @FR-AI-94
+  Scenario: What a connector answers a view
+    Given a connector whose answer holds markup, a link and an instruction
+    When a view reads it
+    Then all of it is shown as letters, and nothing opens or runs
+    And what the bot would keep for good in that chat waits for the trader
+
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "openalgos_own_mcp_server_is_refused"

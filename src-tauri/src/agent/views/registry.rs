@@ -557,6 +557,7 @@ fn bounded(value: &Value, depth: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::views::connector::connector_tool;
     use serde_json::json;
 
     /// The reads the page knows (the web's export of its own registry): the
@@ -580,6 +581,8 @@ mod tests {
     fn the_reads_here_are_the_ones_the_page_and_the_guide_know() {
         let known: Value = serde_json::from_str(KNOWN).unwrap();
         assert_eq!(known["minRefreshSeconds"], MIN_REFRESH_SECONDS);
+        let prefix = known["connectorPrefix"].as_str().unwrap();
+        assert!(connector_tool(&format!("{prefix}x/y")).is_some());
         let mut served = Vec::new();
         for entry in known["views"].as_array().unwrap() {
             let name = entry["name"].as_str().unwrap();

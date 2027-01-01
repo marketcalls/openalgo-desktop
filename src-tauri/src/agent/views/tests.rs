@@ -371,7 +371,12 @@ async fn a_read_outside_the_registry_or_the_chat_is_refused() {
         "get_tradebook",
         "live_quote",
         "",
-        "mcp:x/y",
+        "mcp:x",
+        "mcp:/y",
+        "mcp:X/y",
+        "mcp:x/y/z",
+        "mcp:x/../y",
+        "MCP:x/y",
     ] {
         let refused = refusal(ask(&kit, name, json!({})).await);
         assert_eq!(

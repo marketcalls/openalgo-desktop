@@ -52,7 +52,7 @@ impl Sent<'_> {
 
 /// The kept answer's key: the server as it was set up when it answered, the
 /// tool and the arguments sent.
-fn answer_key(server: &McpServerSpec, tool: &str, args: &Map<String, Value>) -> String {
+pub(crate) fn answer_key(server: &McpServerSpec, tool: &str, args: &Map<String, Value>) -> String {
     let canonical = serde_json::to_string(args).unwrap_or_default();
     let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
     format!(
@@ -110,7 +110,7 @@ fn failed(ctx: &ToolCtx, sent: &Sent<'_>, e: &McpError) -> ToolOutcome {
 /// The answer as the model reads it. A server that sends the data its tool
 /// declares is asked to send it as text too; where that text is prose, the
 /// data goes beside it, or its figures would be read by nobody.
-fn readable(result: &ToolResult) -> String {
+pub(crate) fn readable(result: &ToolResult) -> String {
     let text = result.text.trim();
     let is_json = || text.starts_with(['{', '[']) && serde_json::from_str::<Value>(text).is_ok();
     match &result.structured {

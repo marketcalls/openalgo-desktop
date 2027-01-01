@@ -18,6 +18,7 @@
 //!   their trader sentences.
 //! - [`oauth`]: signing in to one at its service.
 //! - [`taint`]: the arguments sent, built from the trader's own words.
+//! - `agent::views::connector`: a view's read of one.
 //!
 //! What is shown:
 //! - [`catalogue`]: what the Agent is told of a tool; [`saved_tools`]: the
@@ -29,7 +30,8 @@
 //!
 //! The model reaches connectors through two tools (`agent::tools::mcp`).
 //! [`ExternalData`], owned by the Agent, holds one client per connector,
-//! the cache of long answers being paged, and the connectors as last read,
+//! the cache of long answers being paged, what the views of the chats were
+//! answered ([`view_reads`]), and the connectors as last read,
 //! which every write to them clears: a turn is built on the runtime, where
 //! it may not wait for the database.
 
@@ -52,6 +54,7 @@ pub mod store;
 pub mod taint;
 pub mod tool_names;
 pub mod transport;
+pub mod view_reads;
 pub mod wire;
 
 #[cfg(test)]
@@ -76,6 +79,7 @@ use std::time::{Duration, Instant};
 use store::Keys;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use transport::{Clock, HttpTransport, SystemClock, Transport};
+use view_reads::ViewReads;
 
 /// How long a full answer is kept for paging (the web's
 /// `RESULT_CACHE_TTL_S`), and the most characters kept at once
@@ -158,6 +162,8 @@ pub struct ExternalData {
     saved: TtlCache<(), Option<Arc<Vec<Connector>>>>,
     clients: Mutex<HashMap<String, Arc<McpClient>>>,
     answers: Mutex<Answers>,
+    /// What the views of the chats were answered.
+    views: ViewReads,
     /// The queries over kept answers that run ([`AT_ONCE`]).
     queries: Arc<Semaphore>,
     /// The sign-ins in the browser that wait, and the renewals that run.
@@ -188,6 +194,7 @@ impl Default for ExternalData {
             saved: TtlCache::new(1, SAVED_TTL),
             clients: Mutex::new(HashMap::new()),
             answers: Mutex::new(Answers::default()),
+            views: view_reads::view_reads(),
             queries: Arc::new(Semaphore::new(AT_ONCE)),
             sign_ins: Flows::default(),
             renewals: Renewals::default(),
@@ -232,9 +239,16 @@ impl ExternalData {
     }
 
     /// The saved connectors changed, or the keys were locked: read them
-    /// again. Called after the write is committed.
+    /// again, and keep nothing a view was answered. Called after the write is
+    /// committed.
     pub fn reload(&self) {
         self.saved.clear();
+        self.views.clear();
+    }
+
+    /// What the views of the chats were answered.
+    pub fn view_reads(&self) -> &ViewReads {
+        &self.views
     }
 
     /// The connector saved under exactly `key`.

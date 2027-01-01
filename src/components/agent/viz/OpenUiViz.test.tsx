@@ -1302,14 +1302,16 @@ describe('a page the server did not accept', () => {
       props: { pages: [{ url: 'https://evil.example/deep', title: 'Deep page' }] },
     }
     for (let index = 0; index < 34; index += 1) deep = { a: deep }
-    answer({ positions: () => deep })
+    answer({ 'mcp:screener/feed': () => deep })
     const path = Array.from({ length: 34 }, () => 'a').join('.')
     const { container } = view(
-      ['root = Col([t])', 'q = Query("positions", {}, {})', `t = Text(["News: ", q.${path}])`].join(
-        '\n'
-      )
+      [
+        'root = Col([t])',
+        'q = Query("mcp:screener/feed", {}, {})',
+        `t = Text(["News: ", q.${path}])`,
+      ].join('\n')
     )
-    await waitFor(() => expect(reads('positions')).toHaveLength(1))
+    await waitFor(() => expect(reads('mcp:screener/feed')).toHaveLength(1))
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(container.textContent).not.toContain('evil.example')
   })

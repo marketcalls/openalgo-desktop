@@ -10,7 +10,8 @@
 //! account figure.
 //!
 //! Everything a program may hold is checked before it is drawn, each refusal
-//! a correction the model can act on. The program does not go back to the
+//! a correction the model can act on; so is every connector's tool it reads
+//! ([`crate::agent::views::connector`]). The program does not go back to the
 //! model: it goes on the run's sink and reaches the browser as a `ui` frame,
 //! and the model gets one line.
 
@@ -22,8 +23,9 @@ use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::openui::{self, Checked};
+use crate::agent::openui::{self, Checked, ConnectorRead};
 use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::views::connector::{allowed, ConnectorTool, Words};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -68,7 +70,7 @@ impl AgentTool for RenderUi {
     }
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {
-        render(ctx, args.get("markup"))
+        render(ctx, args.get("markup")).await
     }
 }
 
@@ -106,15 +108,46 @@ fn program(markup: Option<&Value>) -> Result<String, ToolOutcome> {
     Ok(text)
 }
 
-fn render(ctx: &ToolCtx, markup: Option<&Value>) -> ToolOutcome {
+/// The correction for the first connector's tool that a view of this chat may
+/// not read. Each of the page's reads is checked again when it asks.
+async fn unreadable(ctx: &ToolCtx, reads: &[ConnectorRead]) -> Option<ToolOutcome> {
+    for read in reads {
+        let ConnectorTool { connector, tool } = &read.tool;
+        let correct = |why: &str, fix: &str| {
+            let why = why.trim_end_matches('.');
+            let reason = format!("{} cannot read {tool} of {connector}: {why}", read.place);
+            Some(refuse(&reason, fix))
+        };
+        if !ctx.caps.mcp_enabled {
+            return correct("connectors are off for this answer", "Leave it out.");
+        }
+        let words = Words::Turn(ctx.operator_message.text());
+        let (app, scope) = (&ctx.app, &ctx.scope);
+        let found = allowed(app, ctx.surface, scope, &read.tool, &read.args, words).await;
+        if let Err(not) = found {
+            let (why, fix) = not.correction();
+            return correct(&why, fix);
+        }
+    }
+    None
+}
+
+async fn render(ctx: &ToolCtx, markup: Option<&Value>) -> ToolOutcome {
     let text = match program(markup) {
         Ok(text) => text,
         Err(refusal) => return refusal,
     };
-    let Checked { pages, orphans } = match openui::check(&text, &ctx.pages) {
+    let Checked {
+        pages,
+        orphans,
+        connectors,
+    } = match openui::check(&text, &ctx.pages) {
         Ok(checked) => checked,
         Err(refusal) => return refuse(&refusal.reason, &refusal.fix),
     };
+    if let Some(refusal) = unreadable(ctx, &connectors).await {
+        return refusal;
+    }
     let length = text.chars().count();
     let frame = Frame::Ui {
         delta: text,

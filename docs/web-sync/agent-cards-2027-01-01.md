@@ -176,9 +176,9 @@ combined_premium, positions, holdings, order_book, trade_book and funds.
   zero of `/api/v1/optionchain` for a reading and adds it to the totals and
   the put-call ratio. The public answer is unchanged: the Agent marks its own
   request inside the app, and a client cannot.
-
-- **A connector's tools** (`mcp:<connector>/<tool>`) are not read by a view.
-  The guides, the tool's description and the check say nothing of them.
+- **A connector's tools** (`mcp:<connector>/<tool>`) are read too, with stricter
+  rules than the web's: see "A connector's tool in a view" in
+  [agent-connectors-2027-01-01.md](agent-connectors-2027-01-01.md).
 
 ## Views the Agent puts together (marketcalls/openalgo#2746, #2888)
 
@@ -217,9 +217,8 @@ Different on purpose:
 - **An unpaired surrogate** (`\ud800` alone) in a program is read as the
   replacement character, where Python keeps the half.
 
-Not carried: a connector's tools in a view, and the sentence of the web's
-prompt that asks the model to draw on purpose, which the desktop's older chat
-section already says.
+Not carried: the sentence of the web's prompt that asks the model to draw on
+purpose, which the desktop's older chat section already says.
 
 ## Views in a chat that goes on (#2598, #2604, #2610, #2821)
 

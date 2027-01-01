@@ -244,11 +244,12 @@ If a picker is shown, every Query and component it is about reads its $variable,
 1. Read with Query on the tools below, or draw with a market component. Never type their numbers into the view.
 2. A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it, and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]). A price over time is a Candlestick, never a Chart.
-4. A figure a read here can bring is bound with Query, never copied. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working, such as a company's shareholding or other fundamentals from the web: cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%"): show them with @Format, or a Chart's format.
+4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {rows: []}), its default shaped like what it returned to you, whose fields it reads. Write its {args} out in the operator's own words, with no $variable, other Query or calculation in them.
+5. A figure a read here can bring is bound with Query, never copied. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working, such as a company's shareholding or other fundamentals from the web: cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%"): show them with @Format, or a Chart's format.
 
 ## Available Tools
 
-Read these with Query(). Use ONLY these.
+Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connector tool set to Allow.
 
 - quotes(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, quote?: object}
   One instrument's quote: last price, day open, high, low, previous close, volume.
@@ -359,6 +360,13 @@ chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expir
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
 call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {matches: []})
 buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.matches[0].lotsize), "outline")
+
+A connector tool set to Allow, charted and listed from the same read:
+
+root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), chart, table])
+g = Query("mcp:screener/top_gainers", {}, {rows: []})
+chart = Chart("bar", g.rows, "symbol", ["change"])
+table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))
 
 Shareholding from a page you opened this turn, as a donut cited at the address you opened:
 

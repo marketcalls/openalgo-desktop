@@ -392,6 +392,7 @@ fn shown(value: &Literal) -> Cow<'_, str> {
 }
 
 /// Why a view is refused, and how to fix it.
+#[derive(Debug)]
 pub struct Refusal {
     pub reason: String,
     pub fix: String,

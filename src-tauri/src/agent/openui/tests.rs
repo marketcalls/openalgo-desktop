@@ -10,10 +10,11 @@ use super::library::{library, COL, DASHBOARD, MAPS};
 use super::parse::{parse, Program};
 use super::tree::{Node, Text, N};
 use super::web_pages::{refusal, WebPages};
-use super::{check, Checked};
+use super::{check, Checked, ConnectorRead};
 use crate::agent::tools::openui::MAX_MARKUP_CHARS;
+use crate::agent::views::connector::ConnectorTool;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
@@ -37,10 +38,6 @@ struct Case {
 const GOLDEN: &str = include_str!("../../../tests/fixtures/agent/openui_checks.json");
 const FIGURES: &str = include_str!("../../../tests/fixtures/agent/typed_figures.json");
 
-/// What the web adds to its list of reads: a view there may read a
-/// connector's tool. The desktop's may not.
-const WEB_CONNECTORS: &str = ", or mcp:<connector>/<tool> for a connector tool set to Allow";
-
 /// A difference from the web on purpose: its dashboards draw maps, and no view
 /// does here ([`MAPS`]).
 const NO_MAP: &str = "refused it draws a map, and OpenAlgo Desktop shows none ";
@@ -48,7 +45,7 @@ const NO_MAP: &str = "refused it draws a map, and OpenAlgo Desktop shows none ";
 /// The answer as one line, the refusal as the model reads it.
 fn said(markup: &str, pages: &WebPages) -> String {
     match check(markup, pages) {
-        Ok(Checked { pages, orphans }) => format!("drawn {pages:?} {orphans:?}"),
+        Ok(Checked { pages, orphans, .. }) => format!("drawn {pages:?} {orphans:?}"),
         Err(refused) => format!("refused {} {}", refused.reason, refused.fix),
     }
 }
@@ -68,12 +65,6 @@ fn every_view_is_answered_as_the_web_answers_it() {
     let mut wrong = Vec::new();
     let mut maps = 0;
     for case in &golden.cases {
-        if case.markup.contains("Query(\"mcp:") {
-            // A connector's tool is not among the reads of a view here.
-            let answered = said(&case.markup, &WebPages::default());
-            assert!(answered.contains("which a view cannot read"), "{answered}");
-            continue;
-        }
         if MAPS.iter().any(|map| case.markup.contains(map)) {
             let answered = said(&case.markup, &WebPages::default());
             assert!(answered.starts_with(NO_MAP), "{answered}");
@@ -83,7 +74,7 @@ fn every_view_is_answered_as_the_web_answers_it() {
         let noted: Vec<&str> = case.noted.iter().map(String::as_str).collect();
         let ours = said(&case.markup, &seen(&noted));
         let web = match &case.refused {
-            Some(refused) => format!("refused {}", refused.replace(WEB_CONNECTORS, "")),
+            Some(refused) => format!("refused {refused}"),
             None => format!("drawn {:?} {:?}", case.pages, case.orphans),
         };
         if ours != web {
@@ -123,6 +114,54 @@ fn a_map_is_refused_and_named_to_no_model() {
             assert!(!known.components.contains(map), "{root} {map}");
             assert!(!known.parameters.contains_key(map), "{root} {map}");
         }
+    }
+}
+
+/// What a view sends a connector is written out in its Query, so neither what
+/// the trader picks nor what another read answered ever goes there. The web
+/// takes both.
+#[test]
+fn what_a_view_sends_a_connector_is_written_out() {
+    let view = |args: &str| {
+        let lines = [
+            "root = Col([t])",
+            "$day = \"today\"",
+            "day = \"today\"",
+            "pos = Query(\"positions\", {}, {positions: []})",
+            &format!("q = Query(\"mcp:acme/search-notes.v2\", {args}, {{rows: []}}, 30)"),
+            "t = Table([\"Note\"], @Each(q.rows, \"r\", [r.text]))",
+        ];
+        check(&lines.join("\n"), &WebPages::default())
+    };
+    let written =
+        "{query: \"SBIN\", days: 30, part: -1.5, all: true, none: null, tags: [\"a\", {b: \"c\"}]}";
+    let sent = json!({"query": "SBIN", "days": 30, "part": -1.5, "all": true, "none": null,
+                      "tags": ["a", {"b": "c"}]});
+    for (args, sent) in [("{}", json!({})), (written, sent)] {
+        let checked = view(args).unwrap_or_else(|refused| panic!("{args}: {refused:?}"));
+        let read = ConnectorRead {
+            place: "Query q".into(),
+            tool: ConnectorTool {
+                connector: "acme".into(),
+                tool: "search-notes.v2".into(),
+            },
+            args: sent.as_object().cloned().unwrap(),
+        };
+        assert_eq!(checked.connectors, [read], "{args}");
+    }
+    for args in [
+        "{query: $day}",
+        "{query: day}",
+        "{query: pos.positions[0].symbol}",
+        "{query: \"on \" + $day}",
+        "{days: @Count(pos.positions)}",
+        "{tags: [\"a\", {b: pos.positions}]}",
+    ] {
+        let refused = view(args).unwrap_err();
+        assert_eq!(
+            refused.reason, "Query q works out what it sends a connector",
+            "{args}"
+        );
     }
 }
 

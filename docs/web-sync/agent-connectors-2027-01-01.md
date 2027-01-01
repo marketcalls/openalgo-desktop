@@ -252,6 +252,44 @@ records is paged as `columns` and `rows`, as on the web.
   reads the answer while it is kept (five minutes), and after that it is refused. A new
   request needs a new approval, and `request_mcp_action` takes no `sql`.
 
+## A connector's tool in a view (#2746)
+
+`Query("mcp:<connector>/<tool>", {...})` in a view reads a connector's tool, as on the
+web: only one the Agent may call by itself in that chat (the bot has the connector,
+external data is on, the tool is set to Allow and only reads), checked again at every
+read, a kept answer included. A tool that asks first, is blocked, is up for review or
+is named for an order is refused and never asked for. A view is never the way round
+what the trader set.
+
+What differs from the web:
+
+- **Checked when the view is drawn too.** The Agent is told at once which read is not
+  allowed and draws another view. The web draws it, and the card then says so.
+- **What is sent is written out in the view, in the trader's words.** The web takes
+  arguments the trader picks or another read answered, so a view there can send a
+  position to a connector each time it reads again. Here the arguments are plain values
+  in the Query, held to the same boundary as the Agent's own call (`agent::mcp::taint`):
+  against the trader's message when the view is drawn, and against what they wrote in
+  the chat when it reads. A picker narrows what came back with `@Filter`.
+- **The view gets what the model read.** Where a server sends prose beside its data, the
+  model is given both (`summary` and `data`), and so is the view. The web gives the view
+  the data alone, in which the fields the model names are not where it saw them.
+- **The chat counts as having read outside text**, so a change the bot keeps for good
+  waits for the trader in it from then on.
+- **A failure is kept too**, for 30 seconds, and that an answer was too large for a
+  minute, so a view that reads again every five seconds does not ask a server that is
+  down twelve times a minute.
+
+An answer is drawn as text: markup, a link and an object shaped like a part of a view
+stay letters. No image, video or sound it names is fetched.
+
+## Saved keys in what comes back (#2581, #2622)
+
+The values a connector is sent (its headers and the access of a sign-in) are taken out
+of everything it answers, before the Agent or a view sees it. The web also keeps every
+saved key in memory to look for it in all outside text; here no key stays in memory for
+that, because a page or a connector can only send back what it was sent.
+
 ## The chat's own small parts
 
 - **Used in this session** (#2816) lists the connectors, skills and web pages a chat

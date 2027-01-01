@@ -14,6 +14,7 @@
 
 mod budget;
 mod check;
+mod connectors;
 mod constant;
 mod dashboard;
 mod figure_text;
@@ -28,6 +29,7 @@ mod tree;
 pub mod web_pages;
 
 pub use check::{check, Checked, UI_GUIDE_TOOL};
+pub use connectors::ConnectorRead;
 
 #[cfg(test)]
 mod tests;

@@ -542,6 +542,27 @@ pub fn list_messages(conn: &Connection, conversation_id: i64, limit: i64) -> Res
     Ok(rows)
 }
 
+/// The trader's own among a conversation's newest `limit` of them, oldest
+/// first, each with whether it was sent while an answer was written.
+pub fn trader_messages(
+    conn: &Connection,
+    conversation_id: i64,
+    limit: i64,
+) -> Result<Vec<(String, bool)>> {
+    let mut st = conn.prepare(
+        "SELECT content, sent_mid_turn FROM ag_message
+         WHERE conversation_id = ?1 AND role = 'user'
+         ORDER BY created_at DESC, id DESC LIMIT ?2",
+    )?;
+    let mut rows = st
+        .query_map(params![conversation_id, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.reverse();
+    Ok(rows)
+}
+
 /// How many of a conversation's newest messages reach back to `message_id`,
 /// as a search result opens it: `usual` when it is among those, and never
 /// more than `most`.
