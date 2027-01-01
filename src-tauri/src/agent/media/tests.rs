@@ -23,6 +23,7 @@ use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -683,6 +684,32 @@ async fn a_start_removes_what_no_chat_names() {
     let again = d.keep(&[block("image/png", png())]).await;
     assert_ne!(shown(&again, 0)["id"], json!(id));
     assert_eq!(d.rows(), 2);
+}
+
+/// The start's tidying runs beside the first answers: it takes no folder that
+/// a file is about to be written in.
+#[tokio::test]
+async fn a_start_leaves_the_folder_a_file_is_being_written_in() {
+    let d = desk().await;
+    let data = d.t.ctx.data_dir.clone();
+    let folder = file::folder(&data, d.chat);
+    let done = Arc::new(AtomicBool::new(false));
+    let tidying = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            while !done.load(Ordering::Relaxed) {
+                file::remove_empty(&folder);
+            }
+        }
+    });
+    let mut refused = 0;
+    for _ in 0..500 {
+        let part = Part::create(&data, d.chat, &file::new_id()).await;
+        refused += usize::from(part.is_err());
+    }
+    done.store(true, Ordering::Relaxed);
+    tidying.join().unwrap();
+    assert_eq!(refused, 0);
 }
 
 // --------------------------------------------- the addresses to choose from
