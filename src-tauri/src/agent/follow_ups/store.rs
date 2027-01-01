@@ -20,6 +20,10 @@ use std::collections::HashMap;
 /// `MAX_QUEUED_PER_CONVERSATION`).
 pub const MAX_WAITING: i64 = 10;
 
+/// Why a message of a deleted bot waits.
+pub const BOT_DELETED: &str =
+    "The bot you wrote this to was deleted. Send it to ask the built-in bot, or remove it.";
+
 /// Migration `144_agent_follow_ups`. Ids are never given twice
 /// (`AUTOINCREMENT`): who sent a message is known by its id alone.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -281,7 +285,8 @@ pub fn hold_for_trader(conn: &Connection, conversation_id: i64) -> Result<bool> 
     )? > 0)
 }
 
-/// Note why messages could not be sent.
+/// Note why messages could not be sent. A reason they have already stays: a
+/// start that was under way when their bot was deleted ends after it.
 pub fn refused(
     conn: &Connection,
     conversation_id: i64,
@@ -289,11 +294,40 @@ pub fn refused(
     reason: Option<&str>,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE ag_queued_message SET reason = ?3
+        "UPDATE ag_queued_message SET reason = COALESCE(reason, ?3)
          WHERE conversation_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
         params![conversation_id, ids_json(ids)?, reason],
     )?;
     Ok(())
+}
+
+/// A message a deleted bot left waiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Left {
+    pub conversation: i64,
+    pub message: i64,
+}
+
+/// A bot is being deleted, and its chats become the built-in one's: what
+/// waits in them was written to that bot, so it is not asked until the
+/// trader sends it again. Called in the transaction that deletes the bot,
+/// before its chats are given away.
+pub fn bot_deleted(conn: &Connection, bot: i64, user: &str) -> Result<Vec<Left>> {
+    let mut st = conn.prepare(
+        "UPDATE ag_queued_message SET reason = ?3
+         WHERE conversation_id IN
+             (SELECT id FROM ag_conversation WHERE bot_id = ?1 AND user_id = ?2)
+         RETURNING conversation_id, id",
+    )?;
+    let rows = st
+        .query_map(params![bot, user, BOT_DELETED], |r| {
+            Ok(Left {
+                conversation: r.get(0)?,
+                message: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// What became of waiting messages that were to be asked.
@@ -303,7 +337,8 @@ pub enum Asked {
     Stored(i64),
     /// A card for the trader came up in the chat: it is not passed.
     WaitsForTrader,
-    /// One of them is gone, or was handed to an answer.
+    /// One of them is gone, was handed to an answer, or waits for the trader
+    /// to send it again ([`bot_deleted`]).
     NotWaiting,
     NoChat,
 }
@@ -323,7 +358,7 @@ pub fn ask(
     }
     let taken = tx.execute(
         "DELETE FROM ag_queued_message
-         WHERE conversation_id = ?1 AND steering = 0
+         WHERE conversation_id = ?1 AND steering = 0 AND reason IS NULL
            AND id IN (SELECT value FROM json_each(?2))",
         params![conversation_id, ids_json(ids)?],
     )?;

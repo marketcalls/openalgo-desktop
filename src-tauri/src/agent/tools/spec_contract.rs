@@ -113,10 +113,13 @@ pub fn assert_tool(spec: &ToolSpec) {
     let description = web["description"].as_str().unwrap_or_default();
     assert_eq!(
         spec.description.as_ref(),
-        match newer {
-            Some(_) => description.to_string(),
-            None => specs::carry(spec.name, description),
-        },
+        specs::desktop_words(
+            spec.name,
+            &match newer {
+                Some(_) => description.to_string(),
+                None => specs::carry(spec.name, description),
+            }
+        ),
         "description of {}",
         spec.name
     );
@@ -192,6 +195,7 @@ pub fn all_capabilities() -> Capabilities {
 mod tests {
     use super::*;
     use crate::agent::mcp::testing as mcp;
+    use crate::agent::switches::Switch;
     use crate::agent::tools::{build_tools, testing};
 
     #[test]
@@ -224,7 +228,9 @@ mod tests {
                 .into_iter()
                 .find(|s| group.surfaces.contains(*s))
                 .unwrap_or(Surface::Chat);
-            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            let mut ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            // The card that names a switch is offered while one is off.
+            ctx.switches_off = vec![Switch::Connectors];
             assert_toolkit(group, &ctx);
         }
         for surface in SURFACES {
@@ -243,9 +249,9 @@ mod tests {
 
     #[test]
     fn a_drifted_spec_is_caught() {
-        let web = tool("get_funds");
+        let web = tool("get_open_position");
         let mut spec = ToolSpec {
-            name: "get_funds",
+            name: "get_open_position",
             description: web["description"]
                 .as_str()
                 .unwrap_or_default()
@@ -255,7 +261,7 @@ mod tests {
             needs_approval: false,
         };
         assert_tool(&spec);
-        spec.description = "Fetch the funds.".into();
+        spec.description = "Fetch one position.".into();
         assert!(std::panic::catch_unwind(|| assert_tool(&spec)).is_err());
     }
 }

@@ -4,7 +4,8 @@
 //! directory in a chat is in `chat/tests/directory.rs`.
 
 use super::*;
-use crate::agent::contract::tool::Capabilities;
+use crate::agent::bots::{self, Bot};
+use crate::agent::contract::tool::{BotScope, Capabilities};
 use crate::agent::prompts::{build_system_prompt, SystemPrompt};
 use crate::agent::tools::testing::{ctx, Echo};
 use crate::agent::tools::{build_tools, specs, TOOLKITS};
@@ -218,13 +219,66 @@ async fn nothing_that_asks_the_trader_first_can_be_called_through_it() {
             .filter(|t| t.spec().needs_approval || t.ends_answer())
             .map(|t| t.spec().name)
             .collect();
-        assert!(gated.contains(&"place_order") && gated.contains(&"call_mcp_tool"));
+        assert!(gated.contains(&"place_order") && gated.contains(&"ask_trader"));
         for name in gated.into_iter().chain([CALL_TOOL, DESCRIBE_TOOL]) {
             let call = called(CALL_TOOL, json!({"name": name, "arguments": {}}));
             let why = refusal(directory.meant(&call));
             assert!(why.starts_with(&format!("There is no tool named {} ", name)));
         }
     }
+}
+
+/// A toolkit switched off for the bot is out of the directory as well: its
+/// tools are in neither list, and `call_tool` finds none of them. Whichever
+/// toolkit it is, `ask_trader` and the cards included.
+#[tokio::test]
+async fn a_toolkit_its_bot_may_not_use_is_neither_named_nor_found() {
+    let t = app();
+    let every: Vec<&str> = bots::choices(TOOLKITS).map(|g| g.key).collect();
+    let (mut whole, mut behind) = (0, 0);
+    for off in &every {
+        let mut ctx = ctx(t.ctx.clone(), Surface::Chat, ALL);
+        let names_of = |ctx: &ToolCtx| -> HashSet<&'static str> {
+            let tools = build_tools(TOOLKITS, ctx);
+            tools.iter().map(|t| t.spec().name).collect()
+        };
+        let all = names_of(&ctx);
+        let bot = Bot {
+            toolkits: Some(
+                every
+                    .iter()
+                    .filter(|key| *key != off)
+                    .map(|key| key.to_string())
+                    .collect(),
+            ),
+            ..Bot::default()
+        };
+        ctx.scope = bot.scope(TOOLKITS, false);
+        let gone: Vec<&str> = all.difference(&names_of(&ctx)).copied().collect();
+        let tools = build_tools(TOOLKITS, &ctx);
+        let directory = Directory::of(Surface::Chat, &tools);
+        let offered = directory.offered(&tools);
+        let list = &offered[offered.len() - 2].description;
+        for name in gone {
+            assert!(!names(&offered).contains(&name), "{}: {}", off, name);
+            assert!(
+                !list.contains(&format!("- {}: ", name)),
+                "{}: {}",
+                off,
+                name
+            );
+            let call = called(CALL_TOOL, json!({"name": name, "arguments": {}}));
+            let why = refusal(directory.meant(&call));
+            assert!(why.starts_with("There is no tool named "), "{}", why);
+            match SENT_WHOLE.contains(&name) {
+                true => whole += 1,
+                false => behind += 1,
+            }
+        }
+        // What no bot is set up with, every bot has.
+        assert!(names(&offered).contains(&"show_data"), "{}", off);
+    }
+    assert!(whole > 10 && behind > 10, "{} and {}", whole, behind);
 }
 
 /// The web's `test_every_tool_the_prompt_names_is_listed_whole`.
@@ -246,7 +300,7 @@ async fn every_tool_the_prompt_names_is_sent_whole() {
                     .agent
                     .section_sources()
                     .iter()
-                    .flat_map(|s| s.sections(&t.ctx, surface, &ALL))
+                    .flat_map(|s| s.sections(&t.ctx, surface, &ALL, &BotScope::default()))
                     .collect(),
                 ..Default::default()
             });

@@ -251,7 +251,21 @@ describe('hydrateMessages', () => {
       runId: 'run-1',
       sessionId: 'session-1',
       requirements: confirm.requirements,
+      paper: false,
     })
+  })
+
+  it('remembers that the waiting orders go to the sandbox', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+      paper: true,
+    }
+    expect(hydrateMessages([storedMessage({ id: 1, notices: [confirm] })])[0].pending?.paper).toBe(
+      true
+    )
   })
 
   it('offers a confirmation again only while its approval is open, wherever it sits', () => {

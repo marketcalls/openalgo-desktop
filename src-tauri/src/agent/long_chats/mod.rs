@@ -31,11 +31,14 @@
 //!   quick model switched on that one writes it, when it has the room
 //!   ([`crate::agent::quick_model`]).
 //! - **It ends with the session it is written for**, as an answer does.
+//! - **It is the chat's own bot's**: that bot's model writes it, and a chat
+//!   whose bot cannot be read is not summarised.
 
 pub mod folds;
 pub mod store;
 pub mod summary;
 
+use crate::agent::bots::service as bots;
 use crate::agent::chat::{self, build, Caller};
 use crate::agent::contract::frames::CompactedBy;
 use crate::agent::contract::model::ResolvedModel;
@@ -104,8 +107,8 @@ struct Job {
     by: CompactedBy,
 }
 
-/// The model a summary is written by, the chat's own, once the spend limit
-/// lets it be asked.
+/// The model a summary is written by, the chat's own or else its bot's, once
+/// the spend limit lets it be asked.
 async fn writer(app: &Arc<AppState>, model_id: Option<i64>) -> Result<ResolvedModel, Refusal> {
     let model = app
         .agent
@@ -291,7 +294,9 @@ pub async fn compact(
     body: &Map<String, Value>,
 ) -> Result<Value, Refusal> {
     let chat = owned(app, caller, conversation).await?;
-    let model_id = build::model_of_turn(&chat, build::model_id_of(body)?);
+    let asked = build::model_id_of(body)?;
+    let bot = bots::of_chat(app, &chat).await?;
+    let model_id = build::model_of_turn(&chat, &bot, asked);
     if app.agent.runs().is_running(conversation) {
         return Err(busy("Stop the answer first, then compact the chat."));
     }

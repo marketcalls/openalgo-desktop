@@ -1,0 +1,125 @@
+# The Agent's cards and charts, carried from OpenAlgo web (2027-01-01)
+
+What the web's Agent shows in an answer at `59a10bb48` (#2746 and what
+followed): the contract a bare name stands for, the last trading sessions, the
+price a chart is coloured against, a card for what a data tool read, and the
+reads a card makes. This page records where the desktop does otherwise and why.
+
+## The contract a bare name stands for
+
+`agent::tools::near_month`, the web's `near_month.py`.
+
+- **A currency future on its expiry day.** It stops trading at 12:30 while the
+  segment trades on to 17:00. The web keeps it as the near month until the
+  segment closes; the desktop moves to the next month at 12:30, so a contract
+  that no longer trades is not read for the rest of the afternoon.
+- **How to load the instruments** is said in the app's own words (the Master
+  Contract page and Force Download).
+
+## Cards
+
+`agent::tools::snapshot_cards`, the web's `snapshot_cards.py`. The figures are
+taken out of the tool's own answer, and the card is refreshed through
+`POST /agent/api/view-data` (`agent::views`, the web's `views.py`,
+`view_reads.py` and `blueprints/agent_views.py`).
+
+- **Nothing is kept between two reads.** The web keeps a read for 5 to 30
+  seconds and drops the account's on every order event (#2845). The desktop
+  asks the broker each time, so an account figure is never older than the order
+  that changed it, also for an order placed in the broker's own app. The reads
+  are limited to 300 a minute, as on the web.
+- **A read that failed** is told in a sentence for a trader. The web shows the
+  tool's own text, written for the model; the desktop keeps that for the log.
+- **The total P&L of a positions card** is shown only when every listed row has
+  a P&L. The web adds up the rows it knows, which reads as the whole book's.
+- **The registry is shorter for now**: the eight reads of the cards (quote,
+  quotes, depth, candles, positions, holdings, order book, funds). The reads of
+  the interactive views join with them.
+
+## The card of a switch that is off
+
+`agent::switches` and `agent::tools::settings_card`, the web's `switches.py`
+and `settings_card.py` (#2754).
+
+- **Three switches**: orders, orders by voice and connectors. The web also
+  names a bot's, a chat app's and the commands' switches; each joins with the
+  part it belongs to.
+- **What a run without order tools is told** keeps the desktop's recorded
+  sentence unless a switch is named. Then it is the web's shorter one, so the
+  Agent points to the switch instead of saying that an order is not possible.
+
+## Which web commit the tools are recorded from
+
+The Agent's tool descriptions are recorded whole at the commit the Agent was
+last carried from (`specs.json`). A tool whose arguments changed since, or that
+is new, is recorded alone with `scripts/agent/capture_web_tools.py --ahead
+<tool>` into `specs_ahead.json`, and the contract test compares it with that
+recording. The next full capture makes the second file empty.
+
+## Saving a card (marketcalls/openalgo#2613)
+
+- The menu, the picture and the PDF are the web's (`SavableCard.tsx`,
+  `cardImage.ts`).
+- In the app window the file goes through a shell command, `save_card`, and
+  the system's save window: the web view on macOS drops a download link
+  when the app registers no download handler, and this one does not. The
+  page names no path; only a PNG or a PDF with a plain name, at most
+  32 MiB, is written, and only for the signed-in user on the app's own page.
+- A browser opened on the app downloads the file, as on the web.
+
+## A read as the view it fits (marketcalls/openalgo#2786, #2828)
+
+`agent::data` and `agent::tools::show_data`, the web's `data_results.py`,
+`data_table.py`, `data_shapes.py` and `tools/show_data.py`. What the web draws
+of 36 reads in 456 cases is recorded by `scripts/agent/capture_web_views.py`
+into `data_views.json`, and the desktop must choose the same field for field.
+
+Not copied, because the web is wrong there:
+
+- **Two columns for one move.** The web adds the move it works out to a read
+  that has a `change_pct` of its own, and a heading without cells when it has
+  no pair of prices. The desktop adds the column only when it worked the move
+  out. The three recorded cases are marked `web_defect`.
+- **A move beside another row's prices.** With several reads the table shows
+  200 rows of each; the web puts the moves of the first rows beside them,
+  which are other rows once a read has more than 200. Each move here is its
+  own row's.
+- **A figure past the 48th column** that was not named makes a table here; the
+  web fails on it.
+
+Otherwise different:
+
+- A date with a two-digit year stays text. It is never read as the year 26.
+- A cell or an argument that holds a secret is hidden, as in the list of tool
+  calls: a view is on the screen and in the stored answer.
+- The model is not sent to `read_ui_guide` or told to cite with `WebSources`,
+  which the desktop's `render_ui` does not have.
+- A read a tool marked failed gets no label, so it cannot be drawn.
+
+Not carried yet: the hint and the shape a connector's `connector.json` may
+give, the text tables of the chat apps, and the chart side of the card. The
+web draws the chart with `@openuidev/dashboard-library`; until that library is
+decided on, the card shows the rows of every view and says that the chart is
+not drawn.
+
+## What a view may read (marketcalls/openalgo#2746, #2888)
+
+`agent::views`, the web's `services/agent/views.py`, `view_reads.py` and
+`view_shapes.py`. Every read the web's server answers is there, with the web's
+names, arguments and answers: quotes, multi_quotes, depth, history, intervals,
+expiries, symbol_search, option_chain, option_greeks, oi_by_strike,
+combined_premium, positions, holdings, order_book, trade_book and funds.
+
+- **Nothing is kept between two reads.** The web keeps an answer for 5 seconds
+  to 10 minutes and drops the account's at an order event.
+- **A missing open interest is null**, in `oi_by_strike`, `option_chain`, the
+  Agent's own `get_option_chain` and `plot_open_interest`. The web takes the
+  zero of `/api/v1/optionchain` for a reading and adds it to the totals and
+  the put-call ratio. The public answer is unchanged: the Agent marks its own
+  request inside the app, and a client cannot.
+
+Not carried yet: the live fields the page serves itself (`live_quote`,
+`live_ltp`, `live_depth`), the cards a view draws (`candles`, `payoff`,
+`live_quotes`, `live_combo`), a connector's tools (`mcp:<connector>/<tool>`),
+the views themselves and the guide the model reads. They need the library
+that draws a view.

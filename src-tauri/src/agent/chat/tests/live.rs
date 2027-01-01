@@ -163,6 +163,9 @@ async fn a_question_right_after_stop_waits_for_the_stopped_answer() {
     let (start, body) = open_until_start(&h, json!({"message": "first"})).await;
     let run = start["run_id"].as_str().unwrap();
     let conv = start["conversation_id"].as_i64().unwrap();
+    // Stopped sooner, the first question never reaches the model and the
+    // second one is given the reply that never ends.
+    h.fake.wait_for_requests(1).await;
     h.json("POST", &format!("/agent/api/chat/{}/cancel", run), None)
         .await;
     drop(body);

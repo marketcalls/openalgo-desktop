@@ -19,7 +19,7 @@ fn queue_of(conv: i64) -> String {
 }
 
 /// Send a message to a chat's list as the page does; what became of it.
-async fn follow_up(h: &Harness, conv: i64, body: Value) -> Value {
+pub(super) async fn follow_up(h: &Harness, conv: i64, body: Value) -> Value {
     let (s, v) = h.json("POST", &queue_of(conv), Some(body)).await;
     assert_eq!(s, StatusCode::CREATED, "{}", v);
     v
@@ -34,12 +34,18 @@ pub(super) async fn queue(h: &Harness, conv: i64, message: &str) -> Value {
 }
 
 /// Press a waiting message's own button.
-async fn press(h: &Harness, conv: i64, id: &Value, button: &str, all: bool) -> (StatusCode, Value) {
+pub(super) async fn press(
+    h: &Harness,
+    conv: i64,
+    id: &Value,
+    button: &str,
+    all: bool,
+) -> (StatusCode, Value) {
     let path = format!("{}/{}/{}", queue_of(conv), id, button);
     h.json("POST", &path, Some(json!({"all": all}))).await
 }
 
-async fn waiting(h: &Harness, conv: i64) -> Vec<Value> {
+pub(super) async fn waiting(h: &Harness, conv: i64) -> Vec<Value> {
     let (s, v) = h.json("GET", &queue_of(conv), None).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     v["data"].as_array().cloned().unwrap()

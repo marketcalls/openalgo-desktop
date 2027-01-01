@@ -5,7 +5,7 @@
 
 use crate::api_v1_support::H;
 use openalgo_desktop_lib::agent::contract::tool::{
-    AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome,
+    AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome, TurnResults,
 };
 use openalgo_desktop_lib::agent::contract::viz::VizSink;
 use openalgo_desktop_lib::agent::run::failures;
@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 /// The trader's Agent settings, as rows (the config part owns the table;
 /// it is created here when that part is not in this build).
-fn settings(h: &H, pairs: &[(&str, &str)]) {
+pub(crate) fn settings(h: &H, pairs: &[(&str, &str)]) {
     let c = h.ctx.sqlite.conn().unwrap();
     c.execute_batch("CREATE TABLE IF NOT EXISTS ag_setting (key TEXT PRIMARY KEY, value TEXT)")
         .unwrap();
@@ -40,7 +40,7 @@ fn trading(h: &H) {
 }
 
 /// A run of the chat `session`, whose calls the trader approves now.
-fn run(h: &H, session: &str) -> ToolCtx {
+pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
     ToolCtx {
         app: h.ctx.clone(),
         surface: Surface::Chat,
@@ -54,11 +54,14 @@ fn run(h: &H, session: &str) -> ToolCtx {
             trading_enabled: true,
             ..Default::default()
         },
+        scope: Default::default(),
+        switches_off: Vec::new(),
         analyzer_mode: false,
         operator_message: Default::default(),
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
+        results: TurnResults::new(),
         cancel: CancellationToken::new(),
     }
 }
@@ -77,7 +80,7 @@ async fn answer(ctx: &ToolCtx, name: &str, args: Value) -> ToolOutcome {
 
 /// What the model reads: the JSON inside the `<tool_result>` block. What the
 /// trader reads of it, the step's mark, says the same.
-async fn call(ctx: &ToolCtx, name: &str, args: Value) -> Value {
+pub(crate) async fn call(ctx: &ToolCtx, name: &str, args: Value) -> Value {
     let outcome = answer(ctx, name, args).await;
     let ended = failures::ended(&outcome);
     match outcome {
@@ -98,7 +101,7 @@ async fn call(ctx: &ToolCtx, name: &str, args: Value) -> Value {
     }
 }
 
-fn buy(symbol: &str) -> Value {
+pub(crate) fn buy(symbol: &str) -> Value {
     json!({"symbol": symbol, "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS"})
 }
 
@@ -760,7 +763,7 @@ async fn closing_a_position_reads_it_first() {
     h.shutdown().await;
 }
 
-fn held(h: &H, quantity: i32) {
+pub(crate) fn held(h: &H, quantity: i32) {
     h.mock
         .positions
         .lock()
@@ -783,11 +786,11 @@ fn held(h: &H, quantity: i32) {
         }]));
 }
 
-fn sbin_ltp(h: &H) -> f64 {
+pub(crate) fn sbin_ltp(h: &H) -> f64 {
     h.mock.quotes.lock().get("NSE:SBIN").map(|q| q.ltp).unwrap()
 }
 
-fn target(position_size: i64) -> Value {
+pub(crate) fn target(position_size: i64) -> Value {
     json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 0,
         "position_size": position_size, "product": "MIS"})
 }
@@ -956,7 +959,7 @@ fn working_order(h: &H, id: &str) {
         }]));
 }
 
-fn modify(symbol: &str, quantity: i64, price: f64) -> Value {
+pub(crate) fn modify(symbol: &str, quantity: i64, price: f64) -> Value {
     json!({"order_id": "A1", "symbol": symbol, "exchange": "NSE", "action": "BUY",
         "quantity": quantity, "product": "MIS", "price_type": "LIMIT", "price": price})
 }

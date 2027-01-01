@@ -4,11 +4,14 @@ import { agentErrorMessage, agentQueryKeys, setConversationModel } from '@/api/a
 import { useLastPick } from './useModelChoice'
 
 export interface ChatModel {
-  /** The chat's own model, or the one picked for a new chat; null follows the default. */
+  /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   own: number | null
-  /** What a chat without its own model follows while no model is the default: the last pick. */
+  /**
+   * What a chat without its own model follows: its bot's model, else, while no
+   * model is the default, the last pick; null is the configured default.
+   */
   followed: number | null
-  /** The model the next turn names; null is the configured default. */
+  /** The model the next turn names; null leaves it to the chat's bot and the default. */
   modelId: number | null
   /** True while a stored chat is being moved. */
   moving: boolean
@@ -29,15 +32,17 @@ export interface ChatModel {
  *
  * A chat keeps the model it started on or was moved to, so picking another in
  * one chat, or in another tab, leaves every other chat as it was.
+ *
+ * @param botModelId - The model of the chat's bot; undefined until it is known.
  */
-export function useChatModel(): ChatModel {
+export function useChatModel(botModelId: number | null | undefined): ChatModel {
   const queryClient = useQueryClient()
   const [own, setOwn] = useState<number | null>(null)
   /** True until a new chat's first turn; an opened chat never follows the last pick. */
   const [followsLastPick, setFollowsLastPick] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [lastPick, rememberPick] = useLastPick(null)
-  const followed = followsLastPick ? lastPick : null
+  const [lastPick, rememberPick] = useLastPick(botModelId)
+  const pick = followsLastPick ? lastPick : null
   /** Counts the chats put on screen, so a slow answer never lands in the next one. */
   const shown = useRef(0)
 
@@ -63,8 +68,8 @@ export function useChatModel(): ChatModel {
 
   return {
     own,
-    followed,
-    modelId: own ?? followed,
+    followed: botModelId ?? pick,
+    modelId: own ?? pick,
     moving: isPending,
     error,
     change: useCallback(
@@ -80,7 +85,7 @@ export function useChatModel(): ChatModel {
     startNew: useCallback(() => show(null, true), [show]),
     turnAsked: useCallback(() => {
       setFollowsLastPick(false)
-      setOwn((current) => current ?? followed)
-    }, [followed]),
+      setOwn((current) => current ?? pick)
+    }, [pick]),
   }
 }

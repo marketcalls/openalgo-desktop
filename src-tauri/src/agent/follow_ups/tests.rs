@@ -495,6 +495,40 @@ fn a_waiting_message_is_not_asked_past_an_open_approval() {
     );
 }
 
+/// A deleted bot's chats are the built-in one's from then on. What waits in
+/// them was written to the bot that is gone: a start that was under way does
+/// not ask it, and its own refusal does not hide why.
+#[test]
+fn what_was_written_to_a_deleted_bot_is_asked_only_when_it_is_sent_again() {
+    let c = db();
+    let (of_bot, of_another) = (chat(&c), chat(&c));
+    for (chat, bot) in [(of_bot, 7), (of_another, 8)] {
+        c.execute(
+            "UPDATE ag_conversation SET bot_id = ?1 WHERE id = ?2",
+            [bot, chat],
+        )
+        .unwrap();
+    }
+    let (m, other) = (
+        queue(&c, of_bot, "Buy 1 SBIN"),
+        queue(&c, of_another, "And my funds?"),
+    );
+    let left = Left {
+        conversation: of_bot,
+        message: m.id,
+    };
+    assert_eq!(bot_deleted(&c, 7, "another trader").unwrap(), []);
+    assert_eq!(bot_deleted(&c, 7, USER).unwrap(), [left]);
+    let asks = |chat, id| ask(&c, chat, &[id], "asked", None, t0()).unwrap();
+    assert_eq!(asks(of_bot, m.id), Asked::NotWaiting);
+    refused(&c, of_bot, &[m.id], Some("It is no longer waiting")).unwrap();
+    assert_eq!(waiting(&c, of_bot)[0].reason.as_deref(), Some(BOT_DELETED));
+    assert!(matches!(asks(of_another, other.id), Asked::Stored(_)));
+    // The trader sends it again, to the bot the chat has now.
+    assert_eq!(hold(&c, of_bot, &[m.id], None).unwrap(), 1);
+    assert!(matches!(asks(of_bot, m.id), Asked::Stored(_)));
+}
+
 #[test]
 fn a_refused_message_says_why_until_it_is_sent_again() {
     let c = db();

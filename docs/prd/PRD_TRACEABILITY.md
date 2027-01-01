@@ -131,6 +131,31 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-82 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-83 | `src/components/agent/config/UsagePanel.tsx` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-84 | `src-tauri/src/agent/run/turn.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-100 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-101 | `src-tauri/src/agent/bots/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-102 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-103 | `src-tauri/src/services/sandbox_only.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-104 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-105 | `src-tauri/src/agent/bots/service.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-106 | `src-tauri/src/agent/bots/history.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-107 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-108 | `src/components/agent/bot-panel/BotSidePanel.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-109 | `src/components/trading/AgentPanel.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-130 | `src-tauri/src/agent/tools/near_month.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-131 | `src-tauri/src/agent/tools/trading_sessions.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-132 | `src-tauri/src/agent/tools/price_reference.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-133 | `src-tauri/src/agent/tools/snapshot_cards.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-134 | `src-tauri/src/agent/contract/viz.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-135 | `src-tauri/src/agent/views/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-136 | `src/components/agent/viz/snapshot/SnapshotCard.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-137 | `src/components/agent/viz/snapshot/AccountCards.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-138 | `src-tauri/src/agent/switches.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-139 | `src-tauri/src/commands/save_card.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-140 | `src-tauri/src/agent/tools/show_data.rs` | [agent](../bdd/agent.feature) | 5 of 5 |
+| FR-AI-141 | `src-tauri/src/agent/data/shapes/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-142 | `src/components/agent/viz/DataViewCard.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-143 | `src-tauri/src/agent/views/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-144 | `src-tauri/src/services/options_service/chain_answer.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-160 | `src-tauri/src/agent/follow_ups/mod.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-161 | `src-tauri/src/agent/follow_ups/store.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-162 | `src-tauri/src/agent/follow_ups/owners.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
@@ -145,20 +170,23 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-171 | `src-tauri/src/agent/usage/ledger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-172 | `src-tauri/src/agent/long_chats/folds.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-173 | `src-tauri/src/agent/long_chats/store.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
-| FR-AI-174 | `src-tauri/src/agent/run/status.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-174 | `src-tauri/src/agent/run/status.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-175 | `src/components/agent/ToolTimeline.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-176 | `src-tauri/src/agent/run/failures.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-177 | `src/lib/agent/failedActions.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-178 | `src-tauri/src/agent/run/repeats.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-179 | `src-tauri/src/agent/quick_model/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-180 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
-| FR-AI-181 | `src-tauri/src/agent/tools/directory.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-181 | `src-tauri/src/agent/tools/directory.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-182 | `src-tauri/src/agent/models/menu/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-183 | `src/components/agent/AnswerTable.tsx` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-184 | `src-tauri/src/agent/documents/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-185 | `src-tauri/src/agent/documents/archive.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-186 | `src-tauri/src/agent/attachments.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-187 | `src-tauri/src/agent/run/history.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-188 | `src-tauri/src/agent/follow_ups/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-189 | `src-tauri/src/agent/follow_ups/store.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-190 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
@@ -203,6 +231,7 @@ scenarios that name an automated test; the others are tagged
 | FR-APP-39 | `src/lib/scrollbars.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-35 | `src/stores/themeStore.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-36 | `src-tauri/tauri.conf.json` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
+| FR-APP-40 | `src-tauri/src/commands/downloads.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 2 of 2 |
 
 ## [Brokers and their sessions](brokers.md)
 

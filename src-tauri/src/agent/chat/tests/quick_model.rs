@@ -3,6 +3,7 @@
 //! answers, that it can ask for no order and change nothing, and that the
 //! chat's own model answers whenever it cannot.
 
+use super::bots::{change, made, prompt_of, tools_of};
 use super::follow_ups::asked;
 use super::live::{asked_until_words, chat_of, held, idle, order};
 use super::*;
@@ -57,6 +58,8 @@ async fn with_quick(script: Vec<Reply>) -> Harness {
     ctx.agent.set_toolkits(TEST_TOOLKITS);
     ctx.agent
         .set_resolver(Arc::new(FakeModels(models(&h).into())));
+    let on = json!({"trading_enabled": true});
+    settings::update(ctx, on.as_object().unwrap()).unwrap();
     switch(&h, true);
     h
 }
@@ -199,6 +202,78 @@ async fn a_chat_it_has_no_room_for_or_that_used_a_tool_stays_on_the_chosen_model
     assert_eq!(last_sent(&h).0, CHOSEN);
     ask(&h, conv, "Where is INFY?", noted()).await;
     assert_eq!(last_sent(&h).0, QUICK, "no tool since");
+}
+
+/// Which model answers in the chat of a bot with its own: the one the
+/// message names, else the chat's, else the bot's, and the trader's switch
+/// then hands a simple message to the quick one of that model's provider (the
+/// web's order, `_api_quick`). It is that bot all the same, within its tools
+/// and its sandbox, and has no order tool whatever the bot may do.
+#[tokio::test]
+async fn a_bots_simple_message_is_answered_by_its_models_quick_one_within_its_limits() {
+    let h = with_quick(vec![]).await;
+    h.ctx().agent.set_toolkits(crate::agent::tools::TOOLKITS);
+    sql(
+        &h,
+        "INSERT INTO ag_provider_model
+             (id, provider_kind, model_name, display_name, last_test_ok, created_at, updated_at)
+         VALUES (9, 'openrouter', 'other', 'other', 1, '2026-01-02T04:30:00', '2026-01-02T04:30:00')",
+    );
+    let other = ResolvedModel {
+        id: 9,
+        model_name: "other".into(),
+        ..models(&h)[0].clone()
+    };
+    let known = models(&h).into_iter().chain([other]).collect();
+    h.ctx().agent.set_resolver(Arc::new(FakeModels(known)));
+    let bot = made(
+        &h,
+        json!({"name": "Desk", "model_id": 7, "toolkits": ["market"], "may_trade": true,
+            "paper": true, "reasoning_effort": "high"}),
+    )
+    .await;
+    async fn asks(h: &Harness, mut body: Value) -> (Value, usize) {
+        h.fake.push(Reply::Text(vec!["A."]));
+        body["message"] = json!("What is a covered call?");
+        body["trading_enabled"] = json!(true);
+        let (s, _, raw) = h.chat(CHAT, body).await;
+        assert_eq!(s, StatusCode::OK, "{}", raw);
+        idle(h).await;
+        let sent = h.fake.sent();
+        let last = sent.len() - 1;
+        (sent[last]["model"].clone(), last)
+    }
+    let orders = |n: usize| tools_of(&h, n).iter().any(|t| t == "place_order");
+
+    let (model, n) = asks(&h, json!({"bot_id": bot})).await;
+    assert_eq!(model, QUICK);
+    assert!(h.fake.sent()[n]["reasoning_effort"].is_null());
+    let (told, tools) = (prompt_of(&h, n), tools_of(&h, n));
+    for own in [
+        "YOU ARE DESK",
+        "This bot trades in the sandbox.",
+        quick_model::TOLD,
+    ] {
+        assert!(told.contains(own), "{}: {}", own, told);
+    }
+    assert!(tools.iter().any(|t| t == "get_quote"), "{:?}", tools);
+    assert!(!tools.iter().any(|t| t == "get_funds"), "{:?}", tools);
+    assert!(!orders(n), "{:?}", tools);
+
+    // A bot that may not trade is told of its own switch, not of a model.
+    change(&h, bot, json!({"may_trade": false})).await;
+    let (model, n) = asks(&h, json!({"bot_id": bot})).await;
+    let told = prompt_of(&h, n);
+    assert_eq!(model, QUICK);
+    assert!(!told.contains(quick_model::TOLD) && told.contains("[bot_trading]"));
+    change(&h, bot, json!({"may_trade": true, "model_id": 9})).await;
+
+    // Its model is another provider's, which has no quick one here.
+    let (model, n) = asks(&h, json!({"bot_id": bot})).await;
+    assert_eq!((model, orders(n)), (json!("other"), true));
+    // Named with the message, so that model's.
+    let (model, n) = asks(&h, json!({"bot_id": bot, "model_id": 7})).await;
+    assert_eq!((model, orders(n)), (json!(QUICK), false));
 }
 
 /// The web reads only the last of the rows a message splits an answer into,

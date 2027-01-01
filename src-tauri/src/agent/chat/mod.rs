@@ -20,7 +20,6 @@ pub mod request;
 use crate::agent::attachments;
 use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
-use crate::agent::conversations::store;
 use crate::agent::long_chats;
 use crate::agent::run::output::FrameOut;
 use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
@@ -157,7 +156,7 @@ pub async fn start(
             .and_then(Value::as_object)
             .cloned(),
         runtime_lines: lines.clone(),
-        model_id: build::model_of_turn(&conversation, model_id),
+        model_id,
         effort: effort.clone(),
         files: attachments::Carried::by(&files),
         resuming: false,
@@ -178,7 +177,7 @@ pub async fn start(
         web_search,
         attachments::stored_metadata(&files),
     );
-    build::keep_first_model(app, conversation.id, model_id).await;
+    build::keep_first_model(app, conversation.id, model_id, parts.bot_model).await;
     let user_row = match waiting {
         [] => build::store_user_message(app, conversation.id, &message, notices).await?,
         ids => Some(build::ask_waiting(app, conversation.id, ids, &message, notices).await?),
@@ -245,6 +244,7 @@ fn launch(
         tools,
         history,
         client,
+        bot_model: _,
         told_first,
         model_id,
         switches,
@@ -252,6 +252,7 @@ fn launch(
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
+    let bot = ctx.scope.bot_id;
     let spec = RunSpec {
         ctx,
         model,
@@ -263,7 +264,7 @@ fn launch(
         start,
     };
     if let Some(switches) = switches {
-        turn.steering().open(switches);
+        turn.steering().open(switches, bot);
     }
     held.answering.started();
     let conversation = turn.conversation;
@@ -359,7 +360,7 @@ pub async fn resume(
     let lines = Some(request::runtime_lines(body.get("chart_context")))
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
-    let model_id = build::model_of_turn(&conversation, build::model_id_of(&body)?);
+    let model_id = build::model_id_of(&body)?;
     let mut conversation = conversation;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
@@ -433,8 +434,8 @@ pub fn cancel(app: &AppState, caller: &Caller, run_id: &str) -> Result<Value, Re
 }
 
 /// The paused state a resume claimed, ready for the run.
-pub(crate) fn paused_state(row: &store::PausedRow) -> Option<PausedState> {
-    serde_json::from_str(&row.pending).ok()
+pub(crate) fn paused_state(pending: &str) -> Option<PausedState> {
+    serde_json::from_str(pending).ok()
 }
 
 #[cfg(test)]

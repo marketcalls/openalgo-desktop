@@ -100,9 +100,11 @@ Left out: "Waiting for your approval" and "Waiting for your answer" (an answer
 ends at either here, so nothing is running to say it under), the two silence
 limits (an answer ends after 15 minutes and a page stops waiting after 5), the
 marks for a call that only loaded a tool's details, was misnamed or declined, and
-a command's output as it comes (all from engines, which are not decided yet), the
-bot's mascot in front of the line (with the bots), and a connector's own view and
-media (with the connectors).
+a command's output as it comes (all from engines, which are not decided yet), and
+a connector's own view and media (with the connectors).
+
+A chat's row with waiting messages says how many, with the step while it answers
+and in place of the time when it does not, as on the web.
 
 ## The quick model (#2596, #2609, #2611)
 
@@ -121,6 +123,13 @@ web's, with its cases as tests. What the desktop does otherwise:
 
 The web names the quick model of an engine too; the desktop has no engines.
 
+In the chat of a bot the order is the web's: the quick model belongs to the model
+the chat runs on, which is the one picked for the question, else the chat's own,
+else the bot's, else the default. So a bot with a model of its own is answered by
+the fast one of that provider, within the bot's tools, and only while the trader
+has the quick model switched on. The line that this answer alone has no order
+tools is left out where the bot may place none anyway.
+
 ## Fewer words with every question (#2598, #2754)
 
 `describe_tools` and `call_tool`, what is sent whole, each line and every answer
@@ -131,7 +140,23 @@ the desktop does otherwise:
 | What | The web | The desktop | Why |
 | --- | --- | --- | --- |
 | A tool behind the list called by its own name | "The requested tool does not exist" | It runs, checked as any other | A chat from before the change shows its model such calls, and the Flow skill names one; nothing that asks the trader first is behind the list |
+| `validate_flow` | Behind the list | Sent whole | The Flow skill is in the desktop's prompt from the start and names it; on the web no skill is until the trader turns one on |
 | A call the list cannot place (no such tool, an order) | A failed step | No step, as for every other unknown tool here | The same answer to the model either way |
+
+## The chat's own bot
+
+What starts by itself in a chat runs as the chat's bot (`agent/follow_ups`,
+`agent/long_chats`). What the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| A message that waits when its bot is deleted | Asked by the built-in bot, in whose list the chat then is | Stays with the reason until the trader sends it | The built-in bot may trade, and Live, where the deleted one could not |
+| A message that waits when its bot is archived, or cannot be read | Not asked, and put back in the list without a word | Not asked, and the list says why | The trader must know what to do |
+| A message for a chat that was given to another bot while its answer runs | Goes into that answer | Waits for an answer of the chat's own bot | The running answer has the tools of the bot that began it |
+
+A summary runs on the bot's model but has its own instructions and no tools, as
+on the web. A bot that is changed, not deleted, while its answer runs: a message
+taken in goes on with the answer's tools, and every approval reads the bot again.
 
 ## The model menu (#2657, #2814)
 

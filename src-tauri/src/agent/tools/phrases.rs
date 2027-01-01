@@ -222,6 +222,11 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Plain("Reading how to draw a view"),
     ),
     (
+        "show_setting",
+        Step::Reading,
+        Plain("Finding the setting for that"),
+    ),
+    (
         "describe_tools",
         Step::Reading,
         Plain("Looking through its tools"),

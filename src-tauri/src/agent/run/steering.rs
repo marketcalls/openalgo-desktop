@@ -45,6 +45,8 @@ pub struct Steered {
 struct Open {
     /// The answer's own switches while it takes messages.
     switches: Option<Switches>,
+    /// The bot that answers; none is the built-in one.
+    bot: Option<i64>,
     messages: Vec<Steered>,
 }
 
@@ -54,14 +56,19 @@ struct Open {
 pub struct Steering(Mutex<Open>);
 
 impl Steering {
-    /// Take messages from here on.
-    pub fn open(&self, switches: Switches) {
-        self.0.lock().switches = Some(switches);
+    /// Take messages from here on, for the answer of `bot`.
+    pub fn open(&self, switches: Switches, bot: Option<i64>) {
+        let mut open = self.0.lock();
+        open.switches = Some(switches);
+        open.bot = bot;
     }
 
-    /// The answer's switches while it takes messages, none once it does not.
-    pub fn takes(&self) -> Option<Switches> {
-        self.0.lock().switches
+    /// The answer's switches while it takes messages of a chat of `bot`; none
+    /// once it takes none, and when another bot is the one that answers: the
+    /// chat's was deleted meanwhile.
+    pub fn takes(&self, bot: Option<i64>) -> Option<Switches> {
+        let open = self.0.lock();
+        open.switches.filter(|_| open.bot == bot)
     }
 
     /// Hand a message over; false once the answer takes no more.
@@ -221,8 +228,10 @@ mod tests {
     fn a_message_is_given_out_once_or_refused() {
         let s = Steering::default();
         assert!(!s.put(message(1, "a")), "the run has not begun");
-        s.open(ON);
-        assert_eq!(s.takes(), Some(ON));
+        s.open(ON, Some(3));
+        assert_eq!(s.takes(Some(3)), Some(ON));
+        // The chat is another bot's, or the built-in one's, by now.
+        assert_eq!((s.takes(None), s.takes(Some(4))), (None, None));
         assert!(s.put(message(1, "a")) && s.put(message(2, "a")));
         assert_eq!(ids(s.take()), [1, 2]);
         assert!(s.take().is_empty());
@@ -232,13 +241,13 @@ mod tests {
         assert_eq!(ids(s.settle()), [4]);
         assert!(s.settle().is_empty());
         assert!(!s.put(message(5, "a")), "the answer is over");
-        assert_eq!(s.takes(), None);
+        assert_eq!(s.takes(Some(3)), None);
     }
 
     #[test]
     fn what_an_ended_answer_or_session_was_sent_is_not_taken_in() {
         let s = Steering::default();
-        s.open(ON);
+        s.open(ON, None);
         s.put(message(1, "a"));
         s.put(message(2, "b"));
         s.sessions_ended(&["a".to_string()]);

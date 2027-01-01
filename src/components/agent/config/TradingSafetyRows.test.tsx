@@ -27,6 +27,8 @@ const settings: AgentSettings = {
   kill_switch: false,
   kill_switch_file: '/data/agent_kill_switch',
   mcp_enabled: true,
+  monthly_spend_limit_usd: '0',
+  show_usage: false,
 }
 
 const api = vi.hoisted(() => ({

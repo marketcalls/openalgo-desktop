@@ -11,10 +11,12 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BotRef, BotValues, BuiltinBot } from '@/api/agent'
 import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
 import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { builtinBot } from '@/test/botFixtures'
 import { modelInMenu } from '@/test/modelMenu'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
@@ -75,10 +77,24 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   // reason to refuse a file.
   listModels: async () => models,
   listModelCatalog: async () => [],
+  listBots: async () => ({
+    bots: [],
+    builtin: builtinBot(builtin),
+    toolkits: [],
+  }),
   getSettings: async () => ({
     data: { trading_enabled: tradingOn, show_usage: usageOn, show_tool_calls: stepsOn },
     defaults: { trading_enabled: false },
   }),
+  updateBot: async (bot: BotRef, values: BotValues) => {
+    saved.push([bot, values])
+    builtin = { ...builtin, ...values } as Partial<BuiltinBot>
+    return builtinBot(builtin)
+  },
+  listConversations: async (params: unknown) => {
+    listed.push(params)
+    return [{ ...storedChat(7).conversation, title: 'Levels on RELIANCE' }]
+  },
   getConversation: async (id: number) => {
     const read = chats[id]
     if (!read) throw { response: { status: 404, data: { message: 'Conversation not found' } } }
@@ -112,6 +128,12 @@ function divider(conversationId: number, by: string) {
     created_at: '2026-12-11T09:01:00Z',
   }
 }
+/** What the trader changed of the built-in bot. */
+let builtin: Partial<BuiltinBot> = {}
+
+/** Every change saved to a bot, and every list of chats asked for. */
+const saved: [BotRef, BotValues][] = []
+const listed: unknown[] = []
 
 /** How a chat is moved to another model. */
 let move = async (id: number, modelId: number | null): Promise<unknown> => ({
@@ -185,6 +207,9 @@ beforeEach(() => {
   usageOn = false
   stepsOn = false
   models = []
+  builtin = {}
+  saved.length = 0
+  listed.length = 0
   chats = {}
   localStorage.clear()
   sessionStorage.clear()
@@ -237,7 +262,7 @@ describe('AgentPanel closed and opened again', () => {
     wrap(panel())
 
     await waitFor(() => expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull())
-    expect(screen.getByText('Ask about this chart')).toBeInTheDocument()
+    expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -276,7 +301,7 @@ describe('AgentPanel closed and opened again', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
 
-    expect(screen.getByText('Ask about this chart')).toBeInTheDocument()
+    expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
     expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull()
   })
 })
@@ -302,6 +327,25 @@ describe('AgentPanel context', () => {
       ['fresh', 61, null],
       ['undo', 61, 90],
     ])
+  })
+
+  it("rings the window of the bot's own model, not the default's", async () => {
+    models = [
+      model(1, 'default-one', { is_default: true, context_window: 200_000 }),
+      model(2, 'own-one', { context_window: 300_000 }),
+    ]
+    builtin = { model_id: 2 }
+    replies = [
+      { type: 'token', delta: 'Support holds.' },
+      { type: 'usage', input_tokens: 1, output_tokens: 1, context_tokens: 150_000 },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await userEvent.type(box(), 'read this chart{Enter}')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('context-ring')).toHaveAccessibleName('Context: 50% used')
+    )
   })
 
   it('compacts with the model the chat runs on', async () => {
@@ -537,6 +581,7 @@ describe('AgentPanel while the chat answers', () => {
     let charted = context()
     wrap(<AgentPanel getChartContext={() => charted} onChartCommand={vi.fn()} />)
     await screen.findByRole('button', { name: 'Stop the running turn' })
+    expect(box()).toHaveAttribute('placeholder', expect.stringMatching(/^OpenAlgo is working/))
 
     charted = context({ symbol: 'INFY' })
     await userEvent.type(box(), 'And now?{Enter}')
@@ -704,6 +749,116 @@ describe('AgentPanel setup gate', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Message the agent')).toBeInTheDocument())
     expect(screen.queryByText('Set up your agent')).not.toBeInTheDocument()
+  })
+})
+
+describe('AgentPanel draws and edits the built-in bot', () => {
+  const real = window.matchMedia
+  // Motion is off, so the bot's panel closes at once: no animation ends in jsdom.
+  beforeEach(() => {
+    const off = (query: string) => ({ ...real(query), matches: query.includes('reduce') })
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: off })
+  })
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: real })
+  })
+
+  const panel = () => <AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />
+
+  it('draws the green hexagon and the name on a new install', async () => {
+    wrap(panel())
+
+    const header = await screen.findByRole('button', { name: 'OpenAlgo' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
+  })
+
+  it('draws the look and name the trader gave it, and answers as no other bot', async () => {
+    builtin = { name: 'Desk', color: 'purple', shape: 'star' }
+    wrap(panel())
+
+    const header = await screen.findByRole('button', { name: 'Desk' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
+    expect(screen.getByText('Ask Desk about this chart')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Ask Desk about this chart')).toBeInTheDocument()
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body).not.toHaveProperty('bot_id')
+  })
+
+  it('opens its panel over the column, and a change there is saved to it', async () => {
+    const user = userEvent.setup()
+    wrap(panel())
+
+    await user.click(await screen.findByRole('button', { name: 'OpenAlgo' }))
+    const about = await screen.findByRole('complementary', { name: 'OpenAlgo' })
+    await user.click(within(about).getByRole('switch', { name: 'Trade in the sandbox' }))
+
+    await waitFor(() => expect(saved).toEqual([['builtin', { paper: true }]]))
+    expect(within(about).queryByRole('button', { name: /^Delete/ })).toBeNull()
+  })
+
+  it('follows its model, which the server reads, until another is picked here', async () => {
+    models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'gpt-5.1')]
+    builtin = { name: 'Ava', model_id: 2 }
+    const user = userEvent.setup()
+    wrap(panel())
+
+    const picker = await screen.findByRole('button', { name: /gpt-5\.1/ })
+    await user.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body).not.toHaveProperty('model_id')
+
+    await user.click(picker)
+    expect(await screen.findByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
+    await user.click(screen.getByRole('menuitemradio', { name: /gpt-4\.1/ }))
+    await user.type(box(), 'and now{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body.model_id).toBe(1)
+  })
+
+  it('reopens a chat asked beside the chart, and says so when that one is gone', async () => {
+    const user = userEvent.setup()
+    wrap(panel())
+    await user.click(await screen.findByRole('button', { name: 'OpenAlgo' }))
+    await user.click(await screen.findByRole('button', { name: /^Levels on RELIANCE/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Conversation not found')
+
+    chats[7] = async () => storedChat(7, { answer: 'Four levels held.' })
+    await user.click(screen.getByRole('button', { name: 'OpenAlgo' }))
+    await user.click(await screen.findByRole('button', { name: /^Levels on RELIANCE/ }))
+
+    expect(await screen.findByText('Four levels held.')).toBeInTheDocument()
+    expect(listed).toContainEqual(expect.objectContaining({ surface: ['chart'] }))
+  })
+
+  it('stays on a new chat started while the chosen one was still being read', async () => {
+    let answer = (_chat: unknown) => {}
+    chats[7] = () => new Promise((resolve) => (answer = resolve))
+    const user = userEvent.setup()
+    wrap(panel())
+    await user.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    await user.click(await screen.findByRole('button', { name: 'OpenAlgo' }))
+    await user.click(await screen.findByRole('button', { name: /^Levels on RELIANCE/ }))
+    await user.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+
+    await act(async () => answer(storedChat(7, { answer: 'Four levels held.' })))
+
+    expect(screen.queryByText('Four levels held.')).toBeNull()
+    expect(screen.queryByText('read this chart')).toBeNull()
+  })
+
+  it.each([
+    [false, true, 'Trading is off in the agent settings, so it places no orders.'],
+    [true, false, 'May place orders is off for OpenAlgo, so it places none.'],
+    [true, true, 'Orders you ask for wait for your approval here before they are placed.'],
+  ])('says whether an order can be asked for: account %s, bot %s', async (account, bot, line) => {
+    tradingOn = account
+    builtin = { may_trade: bot }
+    wrap(panel())
+
+    expect(await screen.findByText(line, { exact: false })).toBeInTheDocument()
   })
 })
 

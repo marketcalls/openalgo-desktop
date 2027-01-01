@@ -19,11 +19,17 @@
 //!   it. The web starts it whoever is signed in.
 //! - **A start that was refused is not tried again by itself.** The list
 //!   says why, and the trader sends or removes the message.
+//! - **The chat's own bot answers**, read when the question starts: an
+//!   archived one or one that cannot be read refuses it, and what was written
+//!   to a bot that is deleted waits for the trader ([`bot_deleted`]). The web
+//!   asks those as the built-in bot. Nothing goes into the answer of another
+//!   bot than the chat's.
 
 pub mod admission;
 pub mod owners;
 pub mod store;
 
+use crate::agent::bots::store as bots;
 use crate::agent::chat::{self, build, request, Caller, Refusal, Streaming, NOT_FOUND};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store as conversations;
@@ -37,7 +43,7 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use store::{Kept, NewWaiting, Waiting};
+use store::{Kept, Left, NewWaiting, Waiting};
 
 /// The web's `QUEUE_FULL`.
 pub const QUEUE_FULL: &str = "At most 10 messages can wait in a chat. Send or remove one first.";
@@ -389,14 +395,20 @@ async fn send_on(
     if !own(app, conversation, &ids, &caller.session) {
         return Err(chat::signed_out());
     }
-    let now = app.now();
-    let awaits_trader = db(app, NOT_READ, move |c| {
-        conversations::awaits_trader(c, conversation, now)
+    let (now, user) = (app.now(), caller.user.clone());
+    let (awaits_trader, bot) = db(app, NOT_READ, move |c| {
+        Ok((
+            conversations::awaits_trader(c, conversation, now)?,
+            bot_of(c, conversation, &user)?,
+        ))
     })
     .await?;
     let running = app.agent.runs().running(conversation);
     let now = match &running {
-        Some(turn) => Situation::Answering(turn.steering().takes().filter(|_| !turn.is_settling())),
+        Some(turn) => Situation::Answering(
+            bot.and_then(|bot| turn.steering().takes(bot))
+                .filter(|_| !turn.is_settling()),
+        ),
         None if awaits_trader => Situation::WaitsForTrader,
         None => Situation::Free,
     };
@@ -422,6 +434,19 @@ async fn send_on(
         app.agent.runs().cancel(turn.run_id(), &caller.session);
     }
     Ok((false, held))
+}
+
+/// The bot a chat belongs to now, for an answer that is to take a message in;
+/// none when that one is archived or cannot be read, and the message waits for
+/// the start that says so.
+fn bot_of(conn: &Connection, conversation: i64, user: &str) -> Stored<Option<Option<i64>>> {
+    let Some(chat) = conversations::get_conversation(conn, conversation, user)? else {
+        return Ok(None);
+    };
+    Ok(match bots::get(conn, chat.bot_id, user) {
+        Ok(Some(bot)) if !bot.archived => Some(bot.id),
+        _ => None,
+    })
 }
 
 /// Hand messages to the running answer as one; whether it takes them. They
@@ -487,6 +512,17 @@ pub fn chat_is_free(app: &Arc<AppState>, conversation: i64) {
         }
         start_waiting(&me, conversation).await;
     });
+}
+
+/// A bot was deleted: what it left waiting has no sender any more, and the
+/// pages read why.
+pub fn bot_deleted(app: &AppState, left: &[Left]) {
+    for (i, m) in left.iter().enumerate() {
+        app.agent.follow_ups().forget(m.conversation, &[m.message]);
+        if left[..i].iter().all(|o| o.conversation != m.conversation) {
+            events::queue_changed(app, m.conversation);
+        }
+    }
 }
 
 /// [`start_waiting`] as a task of the app: a page that leaves meanwhile does
@@ -574,7 +610,7 @@ async fn next(app: &Arc<AppState>, conversation: i64) -> Option<Next> {
 /// The messages that are asked next, as the request that asks them.
 fn question(conn: &Connection, conversation: i64, senders: &HashMap<i64, String>) -> Stored<Found> {
     let mut waiting = store::list(conn, conversation)?;
-    waiting.retain(|m| !m.steering && senders.contains_key(&m.id));
+    waiting.retain(|m| !m.steering && m.reason.is_none() && senders.contains_key(&m.id));
     let mut group = admission::next_question(&waiting);
     let Some((first, session)) = group
         .first()

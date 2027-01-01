@@ -23,7 +23,13 @@ function renderResults() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MessageSearchResults query="nifty" surface="chat" busy={false} onOpen={vi.fn()} />
+      <MessageSearchResults
+        query="nifty"
+        surface="chat"
+        busy={false}
+        botName={() => 'OpenAlgo'}
+        onOpen={vi.fn()}
+      />
     </QueryClientProvider>
   )
 }

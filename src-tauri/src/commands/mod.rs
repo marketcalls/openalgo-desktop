@@ -9,9 +9,12 @@
 //! | `reset_account`  | the main window on the app's own page, after a native confirmation | start over with a new account |
 //! | `start_fresh`    | the main window on the app's own page, after a native confirmation | a new password without the old one: forgotten, or an earlier build's keys unreadable (KEY-01) |
 //! | `window_proof`   | the main window on the app's own page | the proof its sign-in carries, so only the app window moves an earlier build's keys and hears why keys could not be opened (KEY-01) |
+//! | `save_card` | signed-in user, the main window on the app's own page | save a card of the Agent's answer as PNG or PDF where the trader says in the system's save window (`save_card`) |
 //! | `restart_to_update` | signed-in user, the main window on the app's own page | install the downloaded, verified update and restart (`services::update` decides; it asks again if new activity appeared) |
 
+pub mod downloads;
 pub mod quit;
+mod save_card;
 
 use crate::error::{AppError, Result};
 use crate::server::{self, ServerHandle};
@@ -71,7 +74,7 @@ pub fn require_user(ctx: &AppState) -> Result<String> {
 /// basics, opening http(s) links, and the account reset. Granted at run
 /// time to the exact origin the server listens on, never to every port on
 /// loopback (security review S-08).
-pub const REMOTE_APP_PERMISSIONS: [&str; 11] = [
+pub const REMOTE_APP_PERMISSIONS: [&str; 12] = [
     "core:app:allow-version",
     "core:window:allow-set-title",
     "core:window:allow-minimize",
@@ -83,6 +86,7 @@ pub const REMOTE_APP_PERMISSIONS: [&str; 11] = [
     "allow-start-fresh",
     "allow-window-proof",
     "allow-restart-to-update",
+    "allow-save-card",
 ];
 
 /// The page addresses trusted with [`REMOTE_APP_PERMISSIONS`]: the server's
@@ -522,6 +526,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         start_fresh,
         window_proof,
         restart_to_update,
+        save_card::save_card,
     ]
 }
 

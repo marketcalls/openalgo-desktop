@@ -18,6 +18,7 @@
 pub mod account;
 pub mod answer;
 pub mod ask;
+pub mod candles_card;
 pub mod chart;
 pub mod directory;
 pub mod flow_gen;
@@ -26,6 +27,7 @@ pub mod instrument;
 pub mod live;
 pub mod market;
 pub mod mcp;
+pub mod near_month;
 pub mod numbers;
 pub mod openscript_gen;
 pub mod openui;
@@ -35,15 +37,20 @@ pub mod options_common;
 pub mod order_vocab;
 pub mod orders;
 pub mod phrases;
+pub mod price_reference;
 pub mod save_card;
 pub mod service;
+pub mod settings_card;
+pub mod show_data;
 pub mod skills;
+pub mod snapshot_cards;
 #[cfg(test)]
 pub(crate) mod spec_contract;
 pub mod specs;
 pub mod symbols;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod trading_sessions;
 pub mod values;
 pub mod viz;
 pub mod websearch;
@@ -65,6 +72,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     option_viz::GROUP,
     viz::GROUP,
     openui::GROUP,
+    // Order 45, every surface.
+    show_data::GROUP,
     // Order 48, chat and chart.
     ask::GROUP,
     // Order 50, every surface, requires Trading.
@@ -79,13 +88,16 @@ pub const TOOLKITS: &[ToolGroup] = &[
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.
     mcp::GROUP,
+    // Order 90, chat and chart, only while a switch is off.
+    settings_card::GROUP,
 ];
 
-/// The groups a run is offered, ordered by `order` then `key`.
+/// The groups a run is offered, what its bot may use among them, ordered by
+/// `order` then `key`.
 pub fn select<'a>(groups: &'a [ToolGroup], ctx: &ToolCtx) -> Vec<&'a ToolGroup> {
     let mut selected: Vec<&ToolGroup> = groups
         .iter()
-        .filter(|g| g.matches(ctx.surface, &ctx.caps))
+        .filter(|g| g.matches(ctx.surface, &ctx.caps) && ctx.scope.may_use(g.key))
         .collect();
     selected.sort_by(|a, b| a.order.cmp(&b.order).then(a.key.cmp(b.key)));
     selected
@@ -130,6 +142,7 @@ pub(crate) mod testing {
         AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome, ToolSpec,
     };
     use crate::agent::contract::viz::VizSink;
+    use crate::agent::data::results::TurnResults;
     use crate::security::Secret;
     use crate::state::AppState;
     use async_trait::async_trait;
@@ -148,11 +161,14 @@ pub(crate) mod testing {
             user_id: "trader".into(),
             api_key: Secret::new("test-key"),
             caps,
+            scope: Default::default(),
+            switches_off: Vec::new(),
             analyzer_mode: false,
             operator_message: Default::default(),
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),
+            results: TurnResults::tagged("kqd".into()),
             cancel: CancellationToken::new(),
         }
     }

@@ -12,6 +12,7 @@ import {
   compactionMessage,
   createAgentMessage,
 } from '@/lib/agent/useAgentStream'
+import { builtinBot } from '@/test/botFixtures'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
@@ -19,6 +20,9 @@ const send = vi.fn(async () => false)
 const appendCompaction = vi.fn()
 const removeCompaction = vi.fn()
 const stream = { messages: [] as AgentMessage[] }
+
+/** The model of the chat's bot; null follows the default. */
+let botModel: number | null = null
 
 /** Answers the compact call the page is waiting on. */
 let written: (row: unknown) => void = () => {}
@@ -29,7 +33,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listQueued: async () => [],
   getSettings: async () => ({ data: { trading_enabled: false } }),
-  listModels: async () => [{ id: 7, is_default: true, context_window: 200_000 }],
+  listModels: async () => [
+    { id: 7, is_default: true, context_window: 200_000 },
+    { id: 9, is_default: false, context_window: 300_000 },
+  ],
+  listBots: async () => ({ bots: [], builtin: builtinBot({ model_id: botModel }), toolkits: [] }),
   listConversations: async () => [],
   getVoiceConfig: async () => ({ data: {} }),
   compactConversation: (conversationId: number, modelId: unknown) => {
@@ -92,6 +100,7 @@ beforeEach(() => {
   compacted.length = 0
   undone.length = 0
   stream.messages = ANSWERED
+  botModel = null
 })
 
 describe('AgentChat context', () => {
@@ -100,6 +109,15 @@ describe('AgentChat context', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('context-ring')).toHaveAccessibleName('Context: 75% used')
+    )
+  })
+
+  it("rings the window of its bot's own model, not the default's", async () => {
+    botModel = 9
+    wrap(<AgentChat />)
+
+    await waitFor(() =>
+      expect(screen.getByTestId('context-ring')).toHaveAccessibleName('Context: 50% used')
     )
   })
 

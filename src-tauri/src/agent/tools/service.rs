@@ -15,7 +15,9 @@
 
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::mcp::dispatch::{self, Raw, Transport};
+use crate::services::options_service::GapsAsNull;
 use crate::services::order_service::ClosesPosition;
+use crate::services::sandbox_only::SandboxOnly;
 use axum::body::Body;
 use axum::http::Request;
 use regex::Regex;
@@ -99,17 +101,34 @@ impl ToolCtx {
     /// Every platform call of a tool leaves here. A stopped answer (Stop, a
     /// deleted chat, the end of the session that asked for it, a quit) sends
     /// nothing more, however far its tool is: an approved order whose checks
-    /// were still going on is not placed.
+    /// were still going on is not placed. Everything a bot that trades in
+    /// the sandbox sends is marked here, so none of it can reach the broker's
+    /// account.
     async fn send(&self, req: Result<Request<Body>, Transport>, timeout: Duration) -> ServiceReply {
         if self.cancel.is_cancelled() {
             return ServiceReply::NoAnswer(Transport::NotSent);
         }
         match req {
-            Ok(req) => ServiceReply::from_raw(
-                dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await,
-            ),
+            Ok(mut req) => {
+                if self.scope.sandbox_only {
+                    req.extensions_mut().insert(SandboxOnly);
+                }
+                ServiceReply::from_raw(
+                    dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await,
+                )
+            }
             Err(t) => ServiceReply::NoAnswer(t),
         }
+    }
+
+    /// Whether what this run sends now goes to the sandbox: always for a bot
+    /// that trades there, else analyzer mode as it stands (the trader may
+    /// have moved it since the run started).
+    pub(crate) fn sandbox_now(&self) -> crate::error::Result<bool> {
+        if self.scope.sandbox_only {
+            return Ok(true);
+        }
+        self.app.sqlite.get_analyze_mode()
     }
 
     /// GET `/api/v1/<endpoint>?<query>` with the run's key.
@@ -134,6 +153,21 @@ impl ToolCtx {
         unwrap(
             label,
             self.api_post(endpoint, payload, SERVICE_TIMEOUT).await,
+        )
+    }
+
+    /// The option chain, with null for what the broker did not send: the
+    /// public answer has the web's zero there, and a missing open interest
+    /// read as zero passes for a quiet strike.
+    pub async fn chain_read(&self, payload: Map<String, Value>) -> Result<Value, ToolOutcome> {
+        let req = dispatch::post_request(self.api_key.expose(), "optionchain", payload);
+        let marked = req.map(|mut req| {
+            req.extensions_mut().insert(GapsAsNull);
+            req
+        });
+        unwrap(
+            "option_chain_service.get_option_chain",
+            self.send(marked, SERVICE_TIMEOUT).await,
         )
     }
 }

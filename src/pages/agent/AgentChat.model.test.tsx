@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
+import { builtinBot } from '@/test/botFixtures'
 import { modelOfThisAi } from '@/test/modelMenu'
 import AgentChat from './AgentChat'
 
@@ -66,13 +67,14 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: AgentStreamRequest) => {
-    api.sent.push(request.body)
+    const asked = request.body as Record<string, unknown>
+    api.sent.push(asked)
     const frames: AgentFrame[] = [
       {
         type: 'start',
         run_id: 'run-1',
         session_id: 'session-1',
-        conversation_id: Number(request.body.conversation_id ?? 50),
+        conversation_id: Number(asked.conversation_id ?? 50),
       },
       { type: 'token', delta: 'Done.' },
       { type: 'done', reason: 'stop' },
@@ -86,6 +88,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listQueued: async () => [],
   listModels: async () => api.models,
   listModelCatalog: async () => [],
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => api.chats,
@@ -184,7 +187,7 @@ describe('AgentChat with a default model', () => {
 
     await userEvent.click(await picker('Terra'))
     await userEvent.click(
-      await screen.findByRole('menuitemradio', { name: /^Use the default model/ })
+      await screen.findByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
     )
     await picker('Luna')
     await ask('again')
@@ -272,7 +275,7 @@ describe('AgentChat with no default model', () => {
     open()
     await picker('Terra')
     await userEvent.click(await picker('Terra'))
-    const follow = /^Use the default model/
+    const follow = /^Use OpenAlgo's model/
     expect(await screen.findByRole('menuitemradio', { name: follow })).toHaveTextContent('Terra')
     await userEvent.keyboard('{Escape}')
     await ask('hello')

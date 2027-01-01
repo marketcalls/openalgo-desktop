@@ -13,10 +13,14 @@
 //!   `/api/v1` path the tools reach OpenAlgo through.
 //! - `indicators/`: the 128 `openalgo.ta` indicators the indicator tools
 //!   compute, on `oa_core`, with the web's registry and refusals.
+//! - `data/`: what a turn's tools read, kept by name, and the views
+//!   `show_data` draws of it.
 //! - `prompts/`: the system prompt, its sections and the untrusted-text
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
+//! - `bots/`: the trader's bots and the built-in one: what each answers with
+//!   and may use, and its history (migration `127_agent_bots`).
 //! - `attachments`: files on a turn, the vision check's input.
 //! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
@@ -61,6 +65,7 @@
 //! sign-out, lock, reset and quit.
 
 pub mod attachments;
+pub mod bots;
 pub mod catalog;
 pub mod chart_catalogue;
 pub mod chart_contract;
@@ -69,6 +74,7 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub(crate) mod data;
 pub mod documents;
 pub mod events;
 pub mod follow_ups;
@@ -91,11 +97,13 @@ pub mod settings;
 pub mod setup_gate;
 pub mod skills;
 pub mod stream;
+pub mod switches;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
 pub mod usage;
+pub mod views;
 pub mod voice;
 pub mod websearch;
 pub mod words;
@@ -140,6 +148,8 @@ pub struct AgentModule {
     mcp: mcp::ExternalData,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
+    /// The previous closes the charts are coloured against.
+    previous_closes: tools::price_reference::PreviousCloses,
 }
 
 impl Default for AgentModule {
@@ -166,7 +176,13 @@ impl AgentModule {
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
             spend_warned: usage::spend_cap::Warned::default(),
+            previous_closes: Default::default(),
         }
+    }
+
+    /// The previous closes the charts are coloured against.
+    pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
+        &self.previous_closes
     }
 
     /// The toolkits a run is built from.
@@ -406,7 +422,7 @@ mod tests {
     use super::contract::approval::{Decision, DecisionScope};
     use super::contract::model::ModelError;
     use super::contract::policy::RunSettings;
-    use super::contract::tool::{Capabilities, Surface};
+    use super::contract::tool::{BotScope, Capabilities, Surface};
     use super::prompts::PromptSection;
     use super::*;
     use crate::state::AppState;
@@ -424,7 +440,13 @@ mod tests {
 
     struct Skills;
     impl SectionSource for Skills {
-        fn sections(&self, _: &AppState, _: Surface, _: &Capabilities) -> Vec<PromptSection> {
+        fn sections(
+            &self,
+            _: &AppState,
+            _: Surface,
+            _: &Capabilities,
+            _: &BotScope,
+        ) -> Vec<PromptSection> {
             vec![PromptSection::new("skills", "SKILLS", "x", 52)]
         }
     }
@@ -456,5 +478,35 @@ mod tests {
         m.set_resolver(Arc::new(NoModelConfigured));
         assert!(m.policy().settings(&t.ctx, Surface::Chat).trading_enabled);
         assert_eq!(m.section_sources().len(), 1);
+    }
+
+    /// The order audit outlives the chats it names, in a database of its own.
+    /// A chat begun after a start takes no number a row there carries, or it
+    /// would show the orders of a deleted chat as its own.
+    #[tokio::test]
+    async fn a_start_numbers_chats_past_the_ones_the_audit_names() {
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let conn = t.ctx.sqlite.conn().unwrap();
+        // Before this test's first await, so the start has read nothing yet.
+        let sql = "INSERT INTO ag_audit (ts, phase, tool, conversation_id) VALUES ('t', 'attempt', 'place_order', 40)";
+        t.ctx.logs.conn().unwrap().execute(sql, []).unwrap();
+        start(&t.ctx);
+        let floor = || {
+            let sql = "SELECT highest FROM ag_conversation_id_floor";
+            conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap()
+        };
+        let raised = async {
+            while floor() < 40 {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), raised)
+            .await
+            .expect("the start passes the audit's chats");
+        let new =
+            conversations::store::create_conversation(&conn, "trader", None, "chat", t.ctx.now())
+                .unwrap();
+        assert_eq!(new.id, 41);
     }
 }

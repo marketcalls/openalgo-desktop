@@ -1,5 +1,5 @@
 /**
- * The assistant, docked beside the chart.
+ * The built-in bot, docked beside the chart.
  *
  * **There is no second chat implementation here.** The thread is
  * `useAgentStream` on `surface: 'chart'`, the turns are the same `Message`
@@ -9,7 +9,7 @@
  * it. Everything else it inherits, which is the point: a fix to how a tool call
  * or a code artifact renders lands on both surfaces at once.
  *
- * Four behaviours are worth stating, because each has an obvious wrong version:
+ * Five behaviours are worth stating, because each has an obvious wrong version:
  *
  * - **The context is read fresh at send time**, never captured at mount.
  *   `getChartContext` is called by the hook inside `send`, so an operator who
@@ -35,6 +35,10 @@
  *   as long as this window's page session lasts, and follows an answer still
  *   being written.
  *
+ * - **The header is the bot's.** It draws the built-in bot's own look and name
+ *   and opens the same settings panel `/agent` does, over this one, with the
+ *   chats asked beside the chart to come back to.
+ *
  * A narrow column is the constraint the layout answers to. The header carries
  * no instrument, because the pane toolbar beside it already does; the chips
  * wrap and step aside while a turn runs; and the tool timeline each turn
@@ -42,7 +46,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SquarePen } from 'lucide-react'
+import { AlertCircle, SquarePen } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
@@ -54,6 +58,8 @@ import {
   type ReasoningEffort,
 } from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
+import { BotAvatar } from '@/components/agent/BotAvatar'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { sectionPath } from '@/components/agent/config/sections'
@@ -66,10 +72,13 @@ import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
+import type { PanelView } from '@/lib/agent/panelPages'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useCardAnswer } from '@/lib/agent/useCardAnswer'
+import { useChatBot } from '@/lib/agent/useChatBot'
 import { useChatModel } from '@/lib/agent/useChatModel'
 import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
@@ -115,6 +124,18 @@ const CHIPS: { label: string; fill: (context: ChartContext | null) => string }[]
 
 const OPEN_FAILED =
   'Could not open the last chat. Close the panel and open it again to retry, or ask below to start a new one.'
+
+const CHOSEN_FAILED = 'Could not open that chat. Choose it again, or ask below.'
+
+/** The chats the panel lists: the ones asked beside the chart. */
+const PANEL_SURFACES = ['chart'] as const
+
+/** Whether an order can be asked for here, in the words of the empty panel. */
+function ordersLine(accountOn: boolean, botOn: boolean, botName: string): string {
+  if (!accountOn) return 'Trading is off in the agent settings, so it places no orders.'
+  if (!botOn) return `May place orders is off for ${botName}, so it places none.`
+  return 'Orders you ask for wait for your approval here before they are placed.'
+}
 
 function isNotFound(cause: unknown): boolean {
   return (cause as { response?: { status?: number } } | null)?.response?.status === 404
@@ -166,7 +187,9 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const threadRef = useRef<HTMLDivElement>(null)
 
   // Effort belongs to the question, so it is per turn and not remembered.
-  const model = useChatModel()
+  const { listing, builtin: bot, modelId: botModelId } = useChatBot()
+  const [view, setView] = useState<PanelView | null>(null)
+  const model = useChatModel(botModelId)
   const [effort, setEffort] = useState<ReasoningEffort>('off')
 
   // The trading switch lives on the config page; the panel only reads it, and
@@ -178,6 +201,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     staleTime: 30_000,
   })
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
+  const canOrder = tradingEnabled && bot.may_trade
   const showUsage = settings.data?.data.show_usage ?? false
   const showToolCalls = settings.data?.data.show_tool_calls ?? false
 
@@ -214,7 +238,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     messages,
     running,
     modelId: model.modelId,
-    modelWindow: useModelWindow(model.modelId),
+    modelWindow: useModelWindow(model.own ?? model.followed),
     onDivider: appendCompaction,
     onUndone: removeCompaction,
   })
@@ -225,8 +249,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
 
   const [openError, setOpenError] = useState<string | null>(null)
   const openStored = useStoredChat({ rejoin, isIdleIn, setConversation }, setOpenError)
-  /** True once a question was asked here, which a late read must not replace. */
-  const taken = useRef(false)
+  /** Counts what was put on screen, so a late read never replaces a question asked since. */
+  const shown = useRef(0)
   useEffect(() => {
     if (conversationId !== null) writeOpenChat(conversationId)
   }, [conversationId])
@@ -240,22 +264,30 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     [openModel, openStored]
   )
 
-  /** Open the chat the panel had. */
-  const restoreChat = useCallback(
-    async (id: number) => {
+  /**
+   * Open a chat of the panel.
+   *
+   * @param chosen - The trader chose it in the list, so its absence is said.
+   */
+  const openChat = useCallback(
+    async (id: number, chosen: boolean) => {
+      shown.current += 1
+      const mine = shown.current
       try {
         const detail = await getConversation(id)
-        if (taken.current) return
+        if (shown.current !== mine) return
         if (detail.conversation.surface !== 'chart') {
           writeOpenChat(null)
           return
         }
+        setOpenError(null)
         await showChat(id, detail)
       } catch (cause) {
-        if (taken.current) return
+        if (shown.current !== mine) return
         // Deleted since: an empty panel is the right answer. Any other failure
         // keeps the chat, so opening the panel again finds it.
-        if (isNotFound(cause)) writeOpenChat(null)
+        if (chosen) setOpenError(agentErrorMessage(cause, CHOSEN_FAILED))
+        else if (isNotFound(cause)) writeOpenChat(null)
         else setOpenError(agentErrorMessage(cause, OPEN_FAILED))
       }
     },
@@ -267,11 +299,11 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     if (restored.current) return
     restored.current = true
     const id = readOpenChat()
-    if (id !== null) void restoreChat(id)
-  }, [restoreChat])
+    if (id !== null) void openChat(id, false)
+  }, [openChat])
 
   const startChat = useCallback(() => {
-    taken.current = true
+    shown.current += 1
     writeOpenChat(null)
     setOpenError(null)
     startNewModel()
@@ -297,7 +329,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
       lastWebSearch.current = turn.webSearch
-      taken.current = true
+      shown.current += 1
       setOpenError(null)
       turnAsked()
       void send(text, turn).then((kept) => {
@@ -325,6 +357,9 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     [confirm]
   )
 
+  const beat = useTurnBeat(running, 'builtin', error !== null)
+  const mascotState = running ? 'working' : 'idle'
+
   return (
     <PanelShell
       id="oa-panel-agent"
@@ -340,10 +375,27 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           thing to keep in step with a symbol the operator can change at any
           moment without saying anything to the agent. */}
       <div className={PANEL_HEADER}>
-        <Bot className="ml-1 size-4 shrink-0 text-text-2" aria-hidden />
-        <span className="ml-1 min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-          Assistant
-        </span>
+        <button
+          type="button"
+          onClick={() => setView((open) => (open ? null : { tab: 'details', pages: [] }))}
+          aria-expanded={view !== null}
+          title={`About ${bot.name}`}
+          className={cn(
+            'mr-auto flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5',
+            'transition-colors duration-120 hover:bg-raised motion-reduce:transition-none',
+            FOCUS
+          )}
+        >
+          <BotAvatar
+            color={bot.color}
+            faceColor={bot.face_color}
+            shape={bot.shape}
+            size={20}
+            state={mascotState}
+            beat={beat}
+          />
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">{bot.name}</span>
+        </button>
         <Button
           type="button"
           variant="ghost"
@@ -370,14 +422,16 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           >
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-                <Bot className="size-6 text-text-3" aria-hidden />
-                <p className="text-sm font-medium">Ask about this chart</p>
+                <BotAvatar
+                  color={bot.color}
+                  faceColor={bot.face_color}
+                  shape={bot.shape}
+                  size={40}
+                />
+                <p className="text-sm font-medium">Ask {bot.name} about this chart</p>
                 <p className={HELP}>
                   It reads the symbol, interval and bars you are looking at, and it can mark up the
-                  chart.{' '}
-                  {tradingEnabled
-                    ? 'Orders you ask for wait for your approval here before they are placed.'
-                    : 'Trading is off in the agent settings, so it places no orders.'}
+                  chart. {ordersLine(tradingEnabled, bot.may_trade, bot.name)}
                 </p>
               </div>
             ) : (
@@ -392,11 +446,14 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                       busy={running}
                       showUsage={showUsage}
                       showToolCalls={showToolCalls}
+                      conversationId={conversationId}
                       onConfirm={handleConfirm}
                       onAnswer={message === newest ? handleAnswer : undefined}
                       onUndoFreshStart={
                         message.id === undoable ? context.undoFreshStart : undefined
                       }
+                      sandboxBot={bot.paper}
+                      look={bot}
                     />
                   </Fragment>
                 ))}
@@ -442,7 +499,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               running={running}
               canSteer={followUps.steers}
               waitsOnCard={followUps.waitsOnCard}
-              botName=""
+              botName={bot.name}
               error={waiting.error}
               onRemove={waiting.remove}
               onEdit={followUps.onEdit}
@@ -460,17 +517,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               onCommand={context.handleCommand}
               contextControl={<ContextRing controls={context} />}
               onShortcut={context.shortcut}
-              placeholder="Ask about this chart"
+              botName={bot.name}
+              placeholder={`Ask ${bot.name} about this chart`}
               // The row the picker shows, so the attach control and the turn
               // agree about which model has to read a file or a screenshot.
-              modelId={model.modelId}
+              modelId={model.own ?? model.followed}
               controls={
                 <ModelPicker
                   value={model.own}
                   onChange={(next) => changeModel(conversationId, next)}
                   effort={effort}
                   onEffortChange={setEffort}
-                  follow={{ modelId: model.followed }}
+                  follow={{ botName: bot.name, modelId: model.followed }}
                   onManage={() => navigate(sectionPath('models'))}
                   disabled={running || model.moving}
                 />
@@ -479,10 +537,28 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               // An answer's Buy and Sell controls write an order request into
               // this box. Offered only while trading is on: a request the
               // panel can only refuse reads as a route to a trade.
-              canOrder={tradingEnabled}
+              canOrder={canOrder}
             />
           </div>
         </>
+      )}
+      {view !== null && (
+        <BotSidePanel
+          covers
+          bot={bot}
+          builtinName={bot.name}
+          toolkits={listing?.toolkits ?? []}
+          surface={PANEL_SURFACES}
+          activeId={conversationId}
+          running={running}
+          state={mascotState}
+          view={view}
+          onViewChange={setView}
+          onClose={() => setView(null)}
+          onSelectChat={(id) => void openChat(id, true)}
+          onNewChat={startChat}
+          onDeleted={() => setView(null)}
+        />
       )}
     </PanelShell>
   )

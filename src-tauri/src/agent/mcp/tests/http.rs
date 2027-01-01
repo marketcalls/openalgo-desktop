@@ -256,12 +256,14 @@ async fn a_tool_that_never_finishes_costs_its_deadline_and_is_sent_once() {
     assert_eq!(f.seen.lock().dripped, 1);
 }
 
+/// Windows asks a closed port on this computer three times and says no after
+/// about two seconds, so this waits longer than the other tests.
 #[tokio::test]
 async fn a_refused_connection_never_counts_as_sent() {
     let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = closed.local_addr().unwrap().port();
     drop(closed);
-    let c = client(port, "/mcp", READ);
+    let c = client(port, "/mcp", Duration::from_secs(20));
     let e = c.call_tool("get_close", &Map::new()).await.unwrap_err();
     assert_eq!((e.code(), e.may_have_run), ("unavailable", false));
 }

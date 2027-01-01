@@ -727,6 +727,103 @@ export interface OpenRequest {
 }
 
 /**
+ * A bot: its own instructions, model and tool scope.
+ *
+ * A bot only narrows what a chat would get. Null `toolkits` or `connectors`
+ * means every one; `may_trade` is ANDed with the chat's trading switch and the
+ * operator's, and is the only control of the order tools.
+ */
+export interface Bot {
+  id: number
+  name: string
+  description: string | null
+  instructions: string | null
+  color: string | null
+  /** The ink of the mascot's face; null cuts the face out of the body. */
+  face_color: 'white' | 'black' | null
+  /** The mascot's body, one of the server's `BODY_SHAPES`; null is the candle. */
+  shape: string | null
+  /** Null runs on the default model set in Agent settings. */
+  model_id: number | null
+  /** Null uses the model row's own. */
+  reasoning_effort: ReasoningEffort | null
+  toolkits: string[] | null
+  connectors: string[] | null
+  /** The skills turned on for it. Stored, and read by no screen of the desktop yet. */
+  skills: string[] | null
+  may_trade: boolean
+  /**
+   * Its orders and account reads go to the sandbox whatever the platform's
+   * mode. Off by default.
+   */
+  paper: boolean
+  /** Out of the sidebar and unable to answer until restored; its chats are kept. */
+  archived: boolean
+  position: number
+  /** Its routines start runs. Stored, and read by no screen of the desktop yet. */
+  automations_on: boolean
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * The built-in bot every chat without a bot of its own belongs to, and the one
+ * the panel on the Charts page runs: every field of a bot under id null. It is never
+ * archived or deleted.
+ */
+export type BuiltinBot = Omit<Bot, 'id'> & { id: null }
+
+/** One of the trader's bots, or the built-in bot. */
+export type AnyBot = Bot | BuiltinBot
+
+/** How a route names a bot: its id, or `builtin` for the built-in bot. */
+export type BotRef = number | 'builtin'
+
+export const BUILTIN_REF = 'builtin'
+
+export function botRef(bot: Pick<AnyBot, 'id'>): BotRef {
+  return bot.id ?? BUILTIN_REF
+}
+
+/** Whether a bot is one the trader made, which can be archived and deleted. */
+export function isOwnBot(bot: AnyBot): bot is Bot {
+  return bot.id !== null
+}
+
+/** The fields a bot is created or changed with. */
+export type BotValues = Partial<
+  Pick<
+    Bot,
+    | 'name'
+    | 'description'
+    | 'instructions'
+    | 'color'
+    | 'face_color'
+    | 'shape'
+    | 'model_id'
+    | 'reasoning_effort'
+    | 'toolkits'
+    | 'connectors'
+    | 'may_trade'
+    | 'paper'
+    | 'archived'
+    | 'position'
+  >
+>
+
+/** A toolkit a bot can be given. */
+export interface BotToolkit {
+  key: string
+  description: string
+}
+
+export interface BotListing {
+  bots: Bot[]
+  builtin: BuiltinBot
+  toolkits: BotToolkit[]
+}
+
+/**
  * One tool call, as both the live stream and a stored message describe it.
  *
  * `tool_start` supplies id, name and args; the matching `tool_end` adds ok,
@@ -894,7 +991,13 @@ export type MessageNotice =
   | { type: 'notice'; level: NoticeLevel; message: string }
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
-  | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
+  | {
+      type: 'confirm'
+      run_id: string
+      session_id: string
+      requirements: ConfirmRequirement[]
+      paper?: boolean
+    }
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | { type: 'question'; id: string; questions: unknown[] }
@@ -1493,6 +1596,8 @@ export function isDirectSignInRefused(error: unknown): boolean {
 export interface ListConversationsParams {
   /** One surface, or several for a page that serves more than one. */
   surface?: AgentSurface | readonly AgentSurface[]
+  /** Only this bot's chats; left out, every bot's. */
+  bot_id?: BotRef
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
 }
@@ -1565,6 +1670,61 @@ export async function setConversationModel(
   const response = await webClient.put<{ data: Conversation }>(
     `${AGENT_API_BASE}/conversations/${id}/model`,
     { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** The user's bots, the built-in bot, and the toolkits a bot can be given. */
+export async function listBots(): Promise<BotListing> {
+  const response = await webClient.get<{
+    data: Bot[]
+    builtin: BotListing['builtin']
+    toolkits: BotToolkit[]
+  }>(`${AGENT_API_BASE}/bots`)
+  return {
+    bots: response.data.data ?? [],
+    builtin: response.data.builtin,
+    toolkits: response.data.toolkits ?? [],
+  }
+}
+
+export async function createBot(values: BotValues): Promise<Bot> {
+  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots`, values)
+  return response.data.data
+}
+
+/** Change the fields `values` names; the rest stay. */
+export function updateBot(ref: number, values: BotValues): Promise<Bot>
+export function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot>
+export async function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot> {
+  const response = await webClient.patch<{ data: AnyBot }>(`${AGENT_API_BASE}/bots/${ref}`, values)
+  return response.data.data
+}
+
+/** Delete a bot. Its chats stay, under the built-in bot. */
+export async function deleteBot(id: number): Promise<AgentAck> {
+  const response = await webClient.delete<AgentAck>(`${AGENT_API_BASE}/bots/${id}`)
+  return response.data
+}
+
+/** One field of a bot as the trader changed it. Values have secrets masked. */
+export interface BotChange {
+  id: number
+  at: string
+  actor: 'person' | 'bot'
+  field: string
+  summary: string
+  /** The whole earlier instructions; one line for any other field. */
+  before: string
+  after: string
+  /** Whether `before` is the exact earlier instructions, so the editor can put them back. */
+  restorable: boolean
+}
+
+/** The bot's latest 50 changes, newest edit first. */
+export async function getBotChanges(botId: BotRef): Promise<BotChange[]> {
+  const response = await webClient.get<{ data: BotChange[] }>(
+    `${AGENT_API_BASE}/bots/${botId}/changes`
   )
   return response.data.data
 }
@@ -1756,6 +1916,8 @@ export const agentQueryKeys = {
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
   queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
+  bots: () => [...agentQueryKeys.all, 'bots'] as const,
+  botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
 }
 
 /** The questions waiting in a chat, oldest first. */
@@ -1788,16 +1950,18 @@ export async function deleteQueued(
  * @param role - `trader` for the microphone, `agent` for what was spoken back.
  * @param text - The transcribed line.
  * @param conversationId - The conversation it belongs to, when there is one.
+ * @param botId - The bot of the chat the first line opens; null for the built-in one.
  */
 export async function recordVoiceTranscript(
   role: 'trader' | 'agent',
   text: string,
-  conversationId: number | null
+  conversationId: number | null,
+  botId: number | null
 ): Promise<number | null> {
   try {
     const response = await webClient.post<{ data?: { conversation_id?: number | null } }>(
       `${VOICE_BASE}/transcript`,
-      { role, text, conversation_id: conversationId }
+      { role, text, conversation_id: conversationId, bot_id: botId }
     )
     // The first line of a spoken session opens a thread, and the id comes back
     // so the rest of the session lands in it rather than opening one per line.

@@ -13,6 +13,8 @@
 //! cancellation token.
 
 use super::viz::VizSink;
+pub use crate::agent::data::results::TurnResults;
+use crate::agent::switches::Switch;
 use crate::agent::tools::phrases::{self, Working};
 use crate::agent::words::said_by_trader;
 use crate::security::Secret;
@@ -22,6 +24,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -120,6 +123,34 @@ impl Capabilities {
             Capability::WebSearch => self.web_search_enabled,
             Capability::Mcp => self.mcp_enabled,
         }
+    }
+}
+
+/// What a run's bot narrows, read once with the bot when the run is built
+/// (the web's `bots.scoped`). The default narrows nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BotScope {
+    /// The bot; none is the built-in one.
+    pub bot_id: Option<i64>,
+    /// The toolkits it may use; none is every one.
+    pub toolkits: Option<BTreeSet<String>>,
+    /// The connectors it may reach; none is every one switched on.
+    pub connectors: Option<BTreeSet<String>>,
+    /// Its orders and account reads go to the sandbox, whatever analyzer
+    /// mode says (`services::sandbox_only`). Decided when the run is built
+    /// and never widened while it goes on.
+    pub sandbox_only: bool,
+}
+
+impl BotScope {
+    /// Whether the bot may use the toolkit `key`.
+    pub fn may_use(&self, key: &str) -> bool {
+        self.toolkits.as_ref().is_none_or(|t| t.contains(key))
+    }
+
+    /// Whether the bot may reach the connector `key`.
+    pub fn may_reach(&self, key: &str) -> bool {
+        self.connectors.as_ref().is_none_or(|c| c.contains(key))
     }
 }
 
@@ -342,8 +373,14 @@ pub struct ToolCtx {
     /// a result.
     pub api_key: Secret,
     pub caps: Capabilities,
-    /// Analyzer mode when the run was built (the risk guard and the prompt;
-    /// it never selects tools).
+    /// The trader's switches that keep an ability of this run off, for the
+    /// card that names one (`tools::settings_card`).
+    pub switches_off: Vec<Switch>,
+    /// What the run's bot narrows.
+    pub scope: BotScope,
+    /// Whether the run's orders go to the sandbox, as it stood when the run
+    /// was built: analyzer mode, or a bot that trades there (the risk guard
+    /// and the prompt; it never selects tools).
     pub analyzer_mode: bool,
     /// The trader's own message for this turn: the web search taint
     /// boundary builds every outbound query from it.
@@ -358,9 +395,38 @@ pub struct ToolCtx {
     /// Where a rendering tool leaves its frame (charts, cards, OpenUI,
     /// chart commands), so the payload never travels through the model.
     pub viz: VizSink,
+    /// What this turn's tools read, for `show_data`.
+    pub results: TurnResults,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
+}
+
+impl ToolCtx {
+    /// The context of a read the page makes itself, outside any answer: it
+    /// can neither trade, search nor draw.
+    pub fn for_page(app: &Arc<AppState>, user: &str, api_key: Secret) -> ToolCtx {
+        ToolCtx {
+            app: app.clone(),
+            surface: Surface::Chat,
+            conversation_id: None,
+            run_id: String::new(),
+            session_id: String::new(),
+            approved_at: app.now(),
+            user_id: user.to_string(),
+            api_key,
+            caps: Capabilities::default(),
+            scope: BotScope::default(),
+            switches_off: Vec::new(),
+            analyzer_mode: false,
+            operator_message: OperatorWords::default(),
+            operator_history: String::new(),
+            chart_context: None,
+            viz: VizSink::none(),
+            results: TurnResults::none(),
+            cancel: CancellationToken::new(),
+        }
+    }
 }
 
 impl std::fmt::Debug for ToolCtx {
@@ -370,6 +436,7 @@ impl std::fmt::Debug for ToolCtx {
             .field("conversation_id", &self.conversation_id)
             .field("run_id", &self.run_id)
             .field("caps", &self.caps)
+            .field("scope", &self.scope)
             .field("analyzer_mode", &self.analyzer_mode)
             .finish_non_exhaustive()
     }

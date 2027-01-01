@@ -234,7 +234,10 @@ async fn a_fresh_server_is_set_up_from_the_form_like_the_web() {
     for r in routes::table() {
         let p = r.path.to_ascii_lowercase();
         // An Agent chat begun afresh, which changes no account.
-        if p == "/agent/api/conversations/{id}/fresh-start" {
+        const CHAT: &str = "/agent/api/conversations/{id}/fresh-start";
+        if p.strip_prefix(CHAT)
+            .is_some_and(|rest| ["", "/undo"].contains(&rest))
+        {
             continue;
         }
         assert!(

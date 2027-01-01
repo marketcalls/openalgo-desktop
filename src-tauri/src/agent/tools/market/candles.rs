@@ -45,6 +45,20 @@ impl Columns {
     }
 }
 
+/// The rows of a history response that are objects.
+pub(crate) fn history_records(response: Value) -> Vec<Map<String, Value>> {
+    match super::data_of(response) {
+        Value::Array(rows) => rows
+            .into_iter()
+            .filter_map(|r| match r {
+                Value::Object(m) => Some(m),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The candle fields of one row, matched case-insensitively.
 pub fn candle_columns(row: &Map<String, Value>) -> Columns {
     let mut lowered: Vec<(String, &String)> = Vec::new();

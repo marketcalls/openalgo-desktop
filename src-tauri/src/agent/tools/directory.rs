@@ -14,6 +14,9 @@
 //! (`run::calls`). A model that calls one of them by its own name reaches it
 //! too, as an older answer in the chat shows it; the web says there is no
 //! such tool.
+//!
+//! The directory is made of the tools the run was built with, so what its
+//! bot may not use is neither named in it nor found through it.
 
 use crate::agent::contract::tool::{AgentTool, Surface, ToolCtx, ToolOutcome, ToolSpec};
 use crate::agent::tool_guard::{self, read_arguments, Refusal};
@@ -87,6 +90,11 @@ const SENT_WHOLE: &[&str] = &[
     "web_search",
 ];
 
+/// Sent whole as well: the desktop's note on the `flow-builder` skill, which
+/// every chat's prompt carries, says to call it. The web's skills are off
+/// until they are turned on, and its own list leaves it out.
+const NAMED_BY_SKILLS: &[&str] = &["validate_flow"];
+
 /// A call's tool, with the arguments meant for it.
 pub type Meant = (Arc<dyn AgentTool>, Map<String, Value>);
 
@@ -130,10 +138,12 @@ impl Directory {
     /// The directory of a run on `surface` that was built with `tools`.
     pub fn of(surface: Surface, tools: &[Arc<dyn AgentTool>]) -> Directory {
         let waits = |t: &&Arc<dyn AgentTool>| {
+            let name = t.spec().name;
             surface != Surface::Voice
                 && !t.spec().needs_approval
                 && !t.ends_answer()
-                && !SENT_WHOLE.contains(&t.spec().name)
+                && !SENT_WHOLE.contains(&name)
+                && !NAMED_BY_SKILLS.contains(&name)
         };
         let behind = Arc::new(Behind {
             tools: tools.iter().filter(waits).cloned().collect(),

@@ -1,0 +1,104 @@
+//! Sections the web changed or added after the recorded `sections.json`,
+//! which the desktop ships before the next full capture.
+//!
+//! `sections_ahead.json` is generated from the web at its own commit
+//! (`capture_web_prompts.py --ahead`), as `tools/specs_ahead.json` is for
+//! tools: when to draw something, what a data tool's card means for the
+//! answer, and drawing a read with `show_data`.
+
+use super::PromptSection;
+use serde::Deserialize;
+use std::sync::LazyLock;
+
+#[derive(Debug, Deserialize)]
+struct Ahead {
+    base: Vec<PromptSection>,
+}
+
+static AHEAD: LazyLock<Vec<PromptSection>> = LazyLock::new(|| {
+    serde_json::from_str::<Ahead>(include_str!("sections_ahead.json"))
+        .map(|ahead| ahead.base)
+        .unwrap_or_else(|e| {
+            tracing::error!("The Agent's newer prompt sections could not be read: {}", e);
+            Vec::new()
+        })
+});
+
+/// `base` with the newer sections: one it has is replaced in its place, a
+/// new one follows the newer section before it, as the web lists them.
+pub(super) fn carry(base: &mut Vec<PromptSection>) {
+    let mut next = base.len();
+    for section in AHEAD.iter() {
+        let at = match base.iter().position(|known| known.key == section.key) {
+            Some(at) => {
+                base[at] = section.clone();
+                at
+            }
+            None => {
+                base.insert(next, section.clone());
+                next
+            }
+        };
+        next = at + 1;
+    }
+}
+
+/// A prompt the web rendered at the older commit, as it reads with the newer
+/// sections (test only). One that left the section out stays as it is.
+#[cfg(test)]
+pub(super) fn carried_prompt(older: &str, recorded: &[PromptSection]) -> String {
+    let newer: Vec<String> = AHEAD.iter().map(PromptSection::render).collect();
+    let first = AHEAD.first().map_or("", |section| section.key.as_str());
+    let replaced = recorded.iter().find(|section| section.key == first);
+    let replaced = replaced.map(PromptSection::render).unwrap_or_default();
+    assert!(!replaced.is_empty(), "the capture has no section {first}");
+    older.replace(&replaced, &newer.join("\n\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::contract::tool::Surface;
+    use crate::agent::prompts::{build_system_prompt, SystemPrompt};
+
+    #[test]
+    fn every_surface_is_told_how_a_read_is_drawn() {
+        for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+            let prompt = build_system_prompt(&SystemPrompt {
+                surface: Some(surface),
+                ..Default::default()
+            });
+            let at = |heading: &str| {
+                let found: Vec<usize> = prompt.match_indices(heading).map(|(at, _)| at).collect();
+                assert_eq!(found.len(), 1, "{heading}");
+                found[0]
+            };
+            let order = [
+                at("WHEN TO DRAW SOMETHING\n"),
+                at("A DATA TOOL'S CARD\n"),
+                at("DRAWING WHAT A TOOL READ\n"),
+                at("WHEN TO OPEN A LIVE CARD\n"),
+            ];
+            assert!(order.is_sorted(), "{order:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_section_follows_the_one_before_it() {
+        let named = |key: &str| PromptSection::new(key, "", "older", 55);
+        let mut base = vec![named("identity"), named("visualization"), named("live")];
+        carry(&mut base);
+        let keys: Vec<&str> = base.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "identity",
+                "visualization",
+                "data_cards",
+                "show_data",
+                "live"
+            ]
+        );
+        assert!(!base[1].body.contains("older") && base[1].body.contains("show_data"));
+    }
+}

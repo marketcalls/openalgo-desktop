@@ -3,17 +3,20 @@
 //!
 //! The prose is the token deltas, with a paragraph between what was written
 //! before a tool call and after it; each tool call is one timeline entry that
-//! knows how much of the prose came before it (`at`); everything else beside the prose (notices, errors, a confirmation, the
-//! questions asked, up to four charts, the OpenUI markup, the last usage)
-//! goes in `notices`, in the order it happened, with the run id last so an
+//! knows how much of the prose came before it (`at`); everything else beside
+//! the prose (notices, errors, a confirmation, the questions asked, up to four
+//! charts, four `show_data` views and eight data tool cards, the OpenUI
+//! markup, the last usage) goes in `notices`, in the order it happened, with
+//! the run id last so an
 //! edit can forget the run.
 
 use crate::agent::contract::frames::{Frame, Usage};
+use crate::agent::contract::viz::{Counted, MAX_TURN_CHARTS, MAX_TURN_VIEWS};
 use serde_json::{json, Map, Value};
 
-/// How many `viz` charts one stored turn keeps (a chart spec is a series,
-/// not a sentence).
-pub const MAX_STORED_VIZ: usize = 4;
+/// How many data tool cards one stored turn keeps (the web's
+/// `MAX_STORED_SNAPSHOTS`), beside its [`MAX_TURN_CHARTS`] charts.
+pub const MAX_STORED_SNAPSHOTS: usize = 8;
 
 /// What to add before the first prose after a tool call (the web's
 /// `prose_after_step`): a paragraph break where neither side has a space, so
@@ -39,6 +42,9 @@ pub struct TurnRecorder {
     opening: Vec<Value>,
     notices: Vec<Value>,
     viz: Vec<Value>,
+    charts: usize,
+    views: usize,
+    snapshots: usize,
     ui: String,
     usage: Option<Usage>,
     pub run_id: String,
@@ -121,11 +127,7 @@ impl TurnRecorder {
                     entry.insert("reason".into(), json!(reason));
                 }
             }
-            Frame::Viz { .. } => {
-                if self.viz.len() < MAX_STORED_VIZ {
-                    self.viz.push(frame.to_value());
-                }
-            }
+            Frame::Viz { kind, .. } => self.keep_card(Counted::of(kind), frame),
             Frame::Usage(usage) => self.usage = Some(usage.clone()),
             Frame::Notice { .. }
             | Frame::Error { .. }
@@ -141,6 +143,19 @@ impl TurnRecorder {
             | Frame::Steered { .. }
             | Frame::Status { .. }
             | Frame::Done { .. } => {}
+        }
+    }
+
+    /// Keep a chart, a view or a card, up to what one answer may hold.
+    fn keep_card(&mut self, counted: Counted, frame: &Frame) {
+        let (kept, most) = match counted {
+            Counted::Chart => (&mut self.charts, MAX_TURN_CHARTS),
+            Counted::View => (&mut self.views, MAX_TURN_VIEWS),
+            Counted::Card => (&mut self.snapshots, MAX_STORED_SNAPSHOTS),
+        };
+        if *kept < most {
+            *kept += 1;
+            self.viz.push(frame.to_value());
         }
     }
 
@@ -226,6 +241,34 @@ impl TurnRecorder {
 mod tests {
     use super::*;
     use crate::agent::contract::frames::{DoneReason, NoticeLevel, Usage, WireId};
+
+    /// The cards of the data tools and the `show_data` views each have their
+    /// own share, so neither pushes a chart out of the stored answer.
+    #[test]
+    fn cards_views_and_charts_are_kept_apart() {
+        let drawn = |kind: &str| Frame::Viz {
+            kind: kind.into(),
+            spec: Map::new(),
+            title: String::new(),
+            source: String::new(),
+        };
+        let mut r = TurnRecorder::default();
+        for _ in 0..MAX_STORED_SNAPSHOTS + 2 {
+            r.observe(&drawn("snapshot"));
+        }
+        for _ in 0..MAX_TURN_VIEWS + 2 {
+            r.observe(&drawn("data_view"));
+        }
+        for _ in 0..MAX_TURN_CHARTS + 2 {
+            r.observe(&drawn("candles"));
+        }
+        let kept = r.sidecar().unwrap_or_default();
+        let of = |kind: &str| {
+            let entries = kept.as_array().into_iter().flatten();
+            entries.filter(|e| e["kind"] == kind).count()
+        };
+        assert_eq!((of("snapshot"), of("data_view"), of("candles")), (8, 4, 4));
+    }
 
     #[test]
     fn a_turn_is_folded_as_the_web_folds_it() {

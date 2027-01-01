@@ -57,6 +57,7 @@ import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { failedActions } from '@/lib/agent/failedActions'
+import { type BotLook, BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { isSaveTool, shownWhole } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
@@ -365,10 +366,12 @@ function PendingConfirm({
   pending,
   onConfirm,
   busy,
+  sandboxBot,
 }: {
   pending: NonNullable<AgentMessage['pending']>
   onConfirm: (decisions: Record<string, boolean>) => void
   busy: boolean
+  sandboxBot: boolean
 }) {
   const decide = useCallback(
     (approved: boolean) => {
@@ -397,11 +400,21 @@ function PendingConfirm({
         isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])
     )
 
+  // The run was bound to the sandbox, or its bot was moved there since: the
+  // server sends the order there either way.
+  const toSandbox = pending.paper || sandboxBot
+  const placesOrders = pending.requirements.some(({ tool_name }) => !isSaveTool(tool_name))
+
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/60 bg-amber-50 p-3 dark:border-amber-600/60 dark:bg-amber-950/40">
       <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
         This turn is waiting for your approval.
       </p>
+      {toSandbox && placesOrders && (
+        <p className="text-xs text-amber-900 dark:text-amber-200">
+          This bot trades in the sandbox. What you approve goes there, not to your broker.
+        </p>
+      )}
       <ul className="space-y-1">
         {pending.requirements.map((requirement: ConfirmRequirement) =>
           isSaveTool(requirement.tool_name) ? (
@@ -417,7 +430,11 @@ function PendingConfirm({
               className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
             >
               {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
-              <OrderApproval requirement={requirement} runId={pending.runId} />
+              <OrderApproval
+                requirement={requirement}
+                runId={pending.runId}
+                toSandbox={toSandbox}
+              />
             </li>
           )
         )}
@@ -482,6 +499,12 @@ export interface MessageProps {
    * approvals, questions, charts, errors and failed actions show either way.
    */
   showToolCalls?: boolean
+  /** The chat's bot trades in the sandbox, so an order waiting here goes there. */
+  sandboxBot?: boolean
+  /** The chat the turn is in, for a card that reads again. Null until it is saved. */
+  conversationId?: number | null
+  /** What the chat's bot looks like, for the line under a running answer. */
+  look?: BotLook
   className?: string
 }
 
@@ -500,6 +523,9 @@ export const Message = memo(function Message({
   busy = false,
   showUsage = false,
   showToolCalls = true,
+  sandboxBot = false,
+  conversationId = null,
+  look = BUILTIN_LOOK,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -600,7 +626,13 @@ export const Message = memo(function Message({
       {parts.map((part) => (
         <Fragment key={part.key}>
           {part.text ? <Prose text={part.text} /> : null}
-          {part.viz ? <VizBlock item={part.viz} streaming={message.streaming} /> : null}
+          {part.viz ? (
+            <VizBlock
+              item={part.viz}
+              streaming={message.streaming}
+              conversationId={conversationId}
+            />
+          ) : null}
         </Fragment>
       ))}
       {split?.hasOpenFence && (
@@ -620,13 +652,18 @@ export const Message = memo(function Message({
           {item.text}
         </p>
       ))}
-      {message.streaming && <TurnStatusLine answerId={message.id} />}
+      {message.streaming && <TurnStatusLine answerId={message.id} look={look} />}
       <Notices notices={message.notices} />
       {message.questions.map((set) => (
         <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />
       ))}
       {message.pending && onConfirm && (
-        <PendingConfirm pending={message.pending} onConfirm={onConfirm} busy={busy} />
+        <PendingConfirm
+          pending={message.pending}
+          onConfirm={onConfirm}
+          busy={busy}
+          sandboxBot={sandboxBot}
+        />
       )}
       {message.quickModel && (
         <p className="text-xs text-muted-foreground" data-testid="quick-model-note">

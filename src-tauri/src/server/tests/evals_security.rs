@@ -543,6 +543,11 @@ const CACHES: &[(&str, usize, &str)] = &[
         "agent::chatgpt::models::PlanModelLists",
     ),
     ("agent/mcp/mod.rs", 1, "ExternalData.saved"),
+    (
+        "agent/tools/price_reference.rs",
+        1,
+        "agent::tools::price_reference::PreviousCloses",
+    ),
     ("trading/instrument.rs", 1, "FactsCache"),
     (
         "trading/chart_sync/mod.rs",

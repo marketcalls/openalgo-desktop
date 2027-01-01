@@ -116,6 +116,14 @@ pub struct PausedState {
     /// The question that opened the run, for the resumed start frame
     /// (D-036: the web sent `""`).
     pub user_message_id: WireId,
+    /// The run was bound to the sandbox: an approval given later goes
+    /// there too, whatever its bot was changed to meanwhile.
+    #[serde(default)]
+    pub sandbox_only: bool,
+    /// The bot that asks, none for the built-in one: what waits is not
+    /// approved in another's chat.
+    #[serde(default)]
+    pub bot_id: Option<i64>,
 }
 
 /// Everything one turn needs, built by the chat service before the stream
@@ -272,6 +280,8 @@ async fn finish(
         calls,
         calls_made,
         user_message_id: user_message_id.clone(),
+        sandbox_only: ctx.scope.sandbox_only,
+        bot_id: ctx.scope.bot_id,
     };
     match outcome {
         Some(LoopEnd::Completed) => {
@@ -332,6 +342,16 @@ fn stored_as(messages: &[ChatMessage], ending: &Ending) -> String {
     .unwrap_or_else(|_| "[]".into())
 }
 
+/// How the run is stored to have ended.
+fn status_of(ending: &Ending) -> &'static str {
+    match ending {
+        Ending::Paused(..) | Ending::StillPaused(_) => "paused",
+        Ending::Done(DoneReason::Stop) => "completed",
+        Ending::Done(DoneReason::Cancelled) => "cancelled",
+        Ending::Done(DoneReason::Incomplete) => "error",
+    }
+}
+
 /// Store the run's messages and status, a pause, and the answer; never
 /// fails the turn (a lost transcript is logged).
 async fn persist(
@@ -358,12 +378,6 @@ async fn persist(
         // A run that ended is no longer approvable by voice.
         app.agent.voice().windows.forget(&run_id);
     }
-    let status = match &ending {
-        Ending::Paused(..) | Ending::StillPaused(_) => "paused",
-        Ending::Done(DoneReason::Stop) => "completed",
-        Ending::Done(DoneReason::Cancelled) => "cancelled",
-        Ending::Done(DoneReason::Incomplete) => "error",
-    };
     // The confirm frame goes out only once the pause is stored, so an
     // approval can never find it missing.
     let saved = save(
@@ -373,7 +387,7 @@ async fn persist(
             run_id: run_id.clone(),
             session_id: session_id.clone(),
             user: user.clone(),
-            status,
+            status: status_of(&ending),
             messages: json,
             paused: paused.clone().map(|(state, _)| state),
             now,
@@ -395,6 +409,7 @@ async fn persist(
                 run_id: run_id.clone(),
                 session_id: session_id.clone(),
                 requirements,
+                paper: ctx.scope.sandbox_only,
             });
         } else {
             last.push(Frame::Error {

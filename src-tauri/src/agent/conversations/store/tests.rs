@@ -52,7 +52,7 @@ fn rows_read_back_as_the_web_writes_them() {
         "2026-10-27T09:00:00.001500+00:00"
     );
     // Adding a message moves the conversation up.
-    let listed = list_conversations(&c, "trader", &[], 100).unwrap();
+    let listed = list_conversations(&c, "trader", &[], OfBot::Any, 100).unwrap();
     assert_eq!(listed[0].updated_at, stamp(later));
 }
 
@@ -75,12 +75,24 @@ fn listing_filters_surfaces_and_orders_newest_first() {
     let a = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
     let b = create_conversation(&c, "trader", None, "voice", t0() + Duration::seconds(1)).unwrap();
     create_conversation(&c, "trader", None, "chart", t0() + Duration::seconds(2)).unwrap();
-    let both = list_conversations(&c, "trader", &["chat".into(), "voice".into()], 100).unwrap();
+    let both = list_conversations(
+        &c,
+        "trader",
+        &["chat".into(), "voice".into()],
+        OfBot::Any,
+        100,
+    )
+    .unwrap();
     assert_eq!(
         both.iter().map(|x| x.id).collect::<Vec<_>>(),
         vec![b.id, a.id]
     );
-    assert_eq!(list_conversations(&c, "trader", &[], 2).unwrap().len(), 2);
+    assert_eq!(
+        list_conversations(&c, "trader", &[], OfBot::Any, 2)
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -194,7 +206,7 @@ fn a_paused_run_expires_after_ten_minutes() {
 fn deleting_a_conversation_takes_its_runs_and_paused_runs() {
     let c = db();
     paused(&c, "r1", t0());
-    let conv = list_conversations(&c, "trader", &[], 1).unwrap()[0].clone();
+    let conv = list_conversations(&c, "trader", &[], OfBot::Any, 1).unwrap()[0].clone();
     insert_run(&c, "r1", conv.id, "s", t0()).unwrap();
     assert!(delete_conversation(&c, conv.id, "trader").unwrap());
     assert_eq!(

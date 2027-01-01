@@ -1,12 +1,31 @@
-/** The chat list while an answer is being written (web #2604), and its search (web #2607). */
+/**
+ * The chat list with each bot's chats under it (web #2626), while an answer is
+ * being written (web #2604), and its search (web #2607).
+ */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Conversation, MessageHit, SearchMessagesParams } from '@/api/agent'
+import type {
+  Bot,
+  BuiltinBot,
+  Conversation,
+  ListConversationsParams,
+  MessageHit,
+  SearchMessagesParams,
+} from '@/api/agent'
 import { _resetLiveStatusForTests, putChatStep } from '@/lib/agent/liveStatus'
+import { mascotFill } from '@/lib/agent/mascot/palette'
+import { builtinBot, ownBot } from '@/test/botFixtures'
+import { testSocket } from '@/test/fakeSocket'
+import { AgentEvents } from './AgentEvents'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const fake = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: fake.testSocket, playAlertSound: () => {} }) }
+})
 
 function chat(id: number, title: string): Conversation {
   return {
@@ -35,18 +54,51 @@ function hit(conversationId: number, messageId: number, role: MessageHit['role']
   }
 }
 
+const OPTIONS_DESK: Bot = ownBot(7, {
+  name: 'Options desk',
+  color: 'amber',
+  face_color: 'white',
+  shape: 'star',
+})
+const deskChats = Array.from({ length: 8 }, (_, index) =>
+  chat(100 + index, `Desk chat ${index + 1}`)
+)
+const shelf = {
+  bots: [] as Bot[],
+  desk: {} as Partial<Bot>,
+  builtin: builtinBot() as BuiltinBot,
+  updated: [] as Array<[number, unknown]>,
+}
+
 const answering = new Set<number>()
-let asked = 0
+/** How many questions wait in a chat. */
+const waiting = new Map<number, number>()
+let asked: Array<ListConversationsParams | undefined> = []
 let searched: SearchMessagesParams[] = []
 let opened: Array<[number, number | undefined]> = []
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  listConversations: async () => {
-    asked += 1
-    return [chat(1, 'Nifty outlook'), chat(2, 'Weekly straddle')].map((row) => ({
+  listBots: async () => ({
+    bots: [{ ...OPTIONS_DESK, ...shelf.desk }, ...shelf.bots],
+    builtin: shelf.builtin,
+    toolkits: [],
+  }),
+  updateBot: async (id: number, values: Partial<Bot>) => {
+    shelf.updated.push([id, values])
+    shelf.bots = shelf.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
+    return shelf.bots.find((bot) => bot.id === id)
+  },
+  listConversations: async (params?: ListConversationsParams) => {
+    asked.push(params)
+    const rows =
+      params?.bot_id === OPTIONS_DESK.id
+        ? deskChats
+        : [chat(1, 'Nifty outlook'), chat(2, 'Weekly straddle')]
+    return rows.map((row) => ({
       ...row,
       running: answering.has(row.id),
+      queued: waiting.get(row.id) ?? 0,
     }))
   },
   searchMessages: async (params: SearchMessagesParams) => {
@@ -62,7 +114,14 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 beforeEach(() => {
   window.localStorage.setItem('oa-agent-sidebar-collapsed', '0')
   answering.clear()
-  asked = 0
+  waiting.clear()
+  testSocket.reset()
+  _resetLiveStatusForTests()
+  asked = []
+  shelf.bots = []
+  shelf.desk = {}
+  shelf.builtin = builtinBot()
+  shelf.updated = []
   searched = []
   opened = []
 })
@@ -78,9 +137,207 @@ function renderSidebar(first: Partial<ConversationSidebarProps>) {
   return { rerender: (next: Partial<ConversationSidebarProps>) => view.rerender(ui(next)) }
 }
 
+describe('ConversationSidebar bots', () => {
+  it("lists the built-in bot first with its chats open, and a bot's chats once it is opened", async () => {
+    const user = userEvent.setup()
+    renderSidebar({})
+
+    const builtin = await screen.findByRole('button', { name: 'OpenAlgo' })
+    const desk = screen.getByRole('button', { name: 'Options desk' })
+    expect(builtin.compareDocumentPosition(desk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(builtin).toHaveAttribute('aria-expanded', 'true')
+    expect(desk).toHaveAttribute('aria-expanded', 'false')
+    expect(await screen.findByRole('button', { name: /^Nifty outlook/ })).toBeInTheDocument()
+    expect(asked.some((params) => params?.bot_id === OPTIONS_DESK.id)).toBe(false)
+
+    await user.click(desk)
+
+    expect(desk).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByRole('button', { name: /^Desk chat 1/ })).toBeInTheDocument()
+    expect(asked).toContainEqual({ surface: 'chat', bot_id: OPTIONS_DESK.id })
+    expect(asked).toContainEqual({ surface: 'chat', bot_id: 'builtin' })
+  })
+
+  it('shows six chats under a bot and the rest behind Show all', async () => {
+    const user = userEvent.setup()
+    renderSidebar({ activeBotId: OPTIONS_DESK.id })
+
+    const section = await screen.findByRole('region', { name: 'Options desk' })
+    await within(section).findByRole('button', { name: /^Desk chat 1/ })
+    expect(within(section).queryByRole('button', { name: /^Desk chat 7/ })).toBeNull()
+
+    await user.click(within(section).getByRole('button', { name: 'Show all (8)' }))
+
+    expect(within(section).getByRole('button', { name: /^Desk chat 8/ })).toBeInTheDocument()
+    expect(within(section).getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
+  })
+
+  it('keeps the open chat in view when it is past the first six', async () => {
+    renderSidebar({ activeId: 107, activeBotId: OPTIONS_DESK.id })
+
+    const section = await screen.findByRole('region', { name: 'Options desk' })
+    const open = await within(section).findByRole('button', { name: /^Desk chat 8/ })
+    expect(open).toHaveAttribute('aria-current', 'true')
+    expect(within(section).queryByRole('button', { name: /^Desk chat 7/ })).toBeNull()
+  })
+
+  it("starts a chat with a bot from its row, and opens a bot's settings or a new bot's", async () => {
+    const user = userEvent.setup()
+    const handlers = { onNewChat: vi.fn(), onEditBot: vi.fn(), onCreateBot: vi.fn() }
+    renderSidebar(handlers)
+
+    await user.click(await screen.findByRole('button', { name: 'New chat with Options desk' }))
+    expect(handlers.onNewChat).toHaveBeenLastCalledWith(OPTIONS_DESK.id)
+
+    await user.click(screen.getByRole('button', { name: 'New chat with OpenAlgo' }))
+    expect(handlers.onNewChat).toHaveBeenLastCalledWith(null)
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Edit profile' }))
+    expect(handlers.onEditBot).toHaveBeenLastCalledWith(OPTIONS_DESK)
+
+    await user.click(screen.getByRole('button', { name: 'New bot' }))
+    expect(handlers.onCreateBot).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Edit profile' }))
+    expect(handlers.onEditBot).toHaveBeenLastCalledWith(builtinBot())
+  })
+
+  it("opens a bot's actions from its row with a right-click, and asks to delete it", async () => {
+    const user = userEvent.setup()
+    const onDeleteBot = vi.fn()
+    const onArchiveBot = vi.fn()
+    renderSidebar({ onDeleteBot, onArchiveBot, onEditBot: vi.fn() })
+
+    const desk = await screen.findByRole('region', { name: 'Options desk' })
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: within(desk).getByRole('button', { name: 'Options desk' }),
+    })
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Edit profile', 'Archive', 'Delete'])
+    await user.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    expect(onDeleteBot).toHaveBeenCalledWith(OPTIONS_DESK)
+
+    const builtin = screen.getByRole('region', { name: 'OpenAlgo' })
+    await user.click(within(builtin).getByRole('button', { name: 'Actions for OpenAlgo' }))
+    expect(
+      within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Edit profile'])
+  })
+
+  it('draws each bot in its own look, the built-in bot in the one it keeps', async () => {
+    shelf.builtin = builtinBot({ color: 'purple', shape: 'star' })
+    renderSidebar({})
+
+    const desk = await screen.findByRole('button', { name: 'Options desk' })
+    expect(desk.querySelector('[data-mascot-shape]')).toHaveAttribute('data-mascot-shape', 'star')
+    const builtin = screen.getByRole('button', { name: 'OpenAlgo' })
+    expect(builtin.querySelector('[data-mascot-shape]')).toHaveAttribute(
+      'data-mascot-shape',
+      'star'
+    )
+  })
+
+  it('draws the built-in bot as the green hexagon on a new install', async () => {
+    renderSidebar({})
+
+    const builtin = await screen.findByRole('button', { name: 'OpenAlgo' })
+    expect(builtin.querySelector('[data-mascot-shape]')).toHaveAttribute(
+      'data-mascot-shape',
+      'hexagon'
+    )
+  })
+
+  it('keeps an archived bot out of the list, and restores it or asks to delete it from Archived bots', async () => {
+    shelf.bots = [{ ...OPTIONS_DESK, id: 9, name: 'Old desk', archived: true }]
+    const user = userEvent.setup()
+    const onDeleteBot = vi.fn()
+    const onArchiveBot = vi.fn()
+    renderSidebar({ onDeleteBot, onArchiveBot })
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
+    expect(onArchiveBot).toHaveBeenCalledWith(OPTIONS_DESK)
+
+    expect(screen.queryByRole('region', { name: 'Old desk' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '1 archived' }))
+    let archived = screen.getByRole('dialog', { name: 'Archived bots' })
+    await user.click(within(archived).getByRole('button', { name: 'Delete Old desk' }))
+    expect(onDeleteBot).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }))
+    expect(screen.queryByRole('dialog', { name: 'Archived bots' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '1 archived' }))
+    archived = screen.getByRole('dialog', { name: 'Archived bots' })
+    await user.click(within(archived).getByRole('button', { name: 'Restore Old desk' }))
+
+    await waitFor(() => expect(shelf.updated).toEqual([[9, { archived: false }]]))
+    expect(await screen.findByRole('region', { name: 'Old desk' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '1 archived' })).toBeNull()
+  })
+
+  it('disables every bot action while work runs that leaving would lose', async () => {
+    const user = userEvent.setup()
+    renderSidebar({
+      busy: true,
+      onCreateBot: vi.fn(),
+      onEditBot: vi.fn(),
+      onDeleteBot: vi.fn(),
+    })
+
+    expect(await screen.findByRole('button', { name: 'New chat with Options desk' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'New bot' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    expect(screen.getByRole('menuitem', { name: 'Edit profile' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+  })
+})
+
 describe('ConversationSidebar answering', () => {
+  it('shows a bot, what waits in its chat and what it does there together, as each event arrives', async () => {
+    answering.add(100)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentEvents />
+        <ConversationSidebar activeId={1} onNewChat={vi.fn()} onSelect={vi.fn()} />
+      </QueryClientProvider>
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Options desk' }))
+    await screen.findByRole('button', { name: /^Desk chat 1/ })
+
+    shelf.desk = { name: 'Spreads desk', color: 'blue' }
+    waiting.set(100, 2)
+    waiting.set(101, 1)
+    act(() => {
+      testSocket.push('agent_bots', {})
+      testSocket.push('agent_queue', { conversation_id: 100 })
+      testSocket.push('agent_status', { conversation_id: 100, step: 'prices' })
+    })
+
+    const desk = await screen.findByRole('region', { name: 'Spreads desk' })
+    const row = within(desk).getByRole('button', { name: /^Desk chat 1/ })
+    expect(await within(row).findByText('Checking prices · 2 queued')).toBeInTheDocument()
+    expect(within(row).getByTestId('working-dots').firstElementChild).toHaveStyle({
+      backgroundColor: mascotFill('blue'),
+    })
+    expect(within(desk).getByRole('button', { name: /^Desk chat 2/ })).toHaveTextContent('1 queued')
+  })
+
   it('says what is being done in a running chat, in plain words', async () => {
-    _resetLiveStatusForTests()
     answering.add(2)
     renderSidebar({ activeId: 1 })
     const answeringRow = await screen.findByRole('button', { name: /^Weekly straddle/ })
@@ -88,7 +345,6 @@ describe('ConversationSidebar answering', () => {
     act(() => putChatStep(2, 'prices'))
 
     expect(await within(answeringRow).findByText('Checking prices')).toBeInTheDocument()
-    _resetLiveStatusForTests()
   })
 
   it('leaves every chat to use while the one on screen answers, and marks those answering', async () => {
@@ -118,13 +374,13 @@ describe('ConversationSidebar answering', () => {
     const { rerender } = renderSidebar({ activeId: 1 })
     await screen.findByRole('button', { name: /^Nifty outlook/ })
 
-    const before = asked
+    const before = asked.length
     rerender({ activeId: 1, answering: true })
-    await waitFor(() => expect(asked).toBeGreaterThan(before))
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before))
 
-    const during = asked
+    const during = asked.length
     rerender({ activeId: 1, answering: false })
-    await waitFor(() => expect(asked).toBeGreaterThan(during))
+    await waitFor(() => expect(asked.length).toBeGreaterThan(during))
   })
 })
 

@@ -9,7 +9,7 @@
  * compiler and a real highlighter behind it and only the server faked.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { forgetDraftsInPage } from '@/lib/trading/openscriptDrafts'
 import { starterFor } from '@/lib/trading/openscriptFiles'
 import { act, render, screen, userEvent, waitFor } from '@/test/test-utils'
@@ -44,6 +44,14 @@ const A = 'alpha.oscript'
 const B = 'beta.oscript'
 const SOURCE_A = starterFor('alpha', 'strategy')
 const SOURCE_B = starterFor('beta', 'study')
+
+// The panel loads the script engine when it first opens a script and says
+// "Working" until it has it, which on a busy machine took longer than the
+// second a test waits. What is tested here begins once the engine is there.
+beforeAll(async () => {
+  await import('openalgo-script')
+  await import('openalgo-script/editor')
+}, 60_000)
 
 beforeEach(() => {
   localStorage.clear()

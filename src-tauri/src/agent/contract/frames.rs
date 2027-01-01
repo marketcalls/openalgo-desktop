@@ -292,6 +292,11 @@ pub enum Frame {
         session_id: String,
         #[serde(default)]
         requirements: Vec<Requirement>,
+        /// Its orders go to the sandbox for its bot's sake, whatever
+        /// analyzer mode says. Left out when they do not: the web's frame
+        /// has no such field (it says this on an engine's request).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        paper: bool,
     },
     /// A message about the run, shown beside the conversation.
     Notice { level: NoticeLevel, message: String },
@@ -543,6 +548,7 @@ mod tests {
                 run_id: String::new(),
                 session_id: String::new(),
                 requirements: vec![],
+                paper: false,
             },
             Frame::Notice {
                 level: NoticeLevel::Info,

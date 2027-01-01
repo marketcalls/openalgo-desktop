@@ -116,6 +116,7 @@ describe('a message sent while the chat answers', () => {
     server.running = true
     open()
     await screen.findByRole('button', { name: 'Stop the running turn' })
+    expect(box()).toHaveAttribute('placeholder', expect.stringMatching(/^OpenAlgo is working/))
 
     await userEvent.type(box(), 'And BANKNIFTY?{Enter}')
 

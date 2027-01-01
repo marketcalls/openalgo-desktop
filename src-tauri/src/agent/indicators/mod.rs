@@ -40,7 +40,7 @@ mod coerce;
 mod compute;
 mod descriptions;
 mod discovery;
-mod json;
+pub(crate) mod json;
 mod registry;
 mod scan;
 // The Flow Indicator node calls the library directly

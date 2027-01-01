@@ -40,13 +40,17 @@
  * in flight.
  *
  * **The address names the chat** (`/agent/c/<id>`, web #2604). A reload, Back,
- * Forward and a link all open the chat it names; a new chat stays at `/agent`
- * until its first answer gives it an id, and then takes its address without a
- * second history entry.
+ * Forward and a link all open the chat it names; a new chat stays at `/agent`,
+ * or at `/agent?bot=<id>` with a bot, until its first answer gives it an id,
+ * and then takes its address without a second history entry.
+ *
+ * **Every chat belongs to a bot** (web #2626): the header draws it and opens
+ * its panel, and the chat follows its model until the picker gives the chat
+ * one of its own.
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SlidersHorizontal } from 'lucide-react'
+import { AlertCircle, SlidersHorizontal } from 'lucide-react'
 import {
   Fragment,
   useCallback,
@@ -57,10 +61,12 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type Bot,
+  BUILTIN_REF,
   type Conversation,
   type ConversationDetail,
   getConversation,
@@ -70,6 +76,9 @@ import {
   recordVoiceTranscript,
   truncateConversation,
 } from '@/api/agent'
+import { BotAvatar } from '@/components/agent/BotAvatar'
+import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -82,11 +91,15 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { botOf } from '@/lib/agent/builtinBot'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
+import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useCardAnswer } from '@/lib/agent/useCardAnswer'
+import { useChatBot } from '@/lib/agent/useChatBot'
 import { useChatModel } from '@/lib/agent/useChatModel'
 import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
@@ -114,7 +127,11 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
 const AGENT_SURFACES = ['chat', 'voice'] as const
 
 /** A new chat's address: nothing is stored until it is asked something. */
-const NEW_CHAT_PATH = '/agent'
+function newChatPath(botId: number | null): string {
+  return botId === null ? '/agent' : `/agent?bot=${botId}`
+}
+
+const DETAILS: PanelView = { tab: 'details', pages: [] }
 
 /** A whole number from the address, or null for anything else. */
 function idFrom(value: string | null | undefined): number | null {
@@ -124,8 +141,22 @@ function idFrom(value: string | null | undefined): number | null {
 export default function AgentChat() {
   const navigate = useNavigate()
   const routeId = idFrom(useParams().conversationId)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const routeBot = idFrom(searchParams.get('bot'))
+  const routeSettings = searchParams.get('settings')
   const [routeError, setRouteError] = useState<string | null>(null)
-  const model = useChatModel()
+  const {
+    botId,
+    show: showBot,
+    listing,
+    builtin,
+    drawn,
+    modelId: botModelId,
+  } = useChatBot(routeBot)
+  /** The bot whose panel is open beside the chat, and where in it. */
+  const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
+  const [question, setQuestion] = useState<BotQuestion | null>(null)
+  const model = useChatModel(botModelId)
   // Per turn, not persisted: effort belongs to the question being asked.
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const [editError, setEditError] = useState<string | null>(null)
@@ -158,6 +189,7 @@ export default function AgentChat() {
   } = useAgentStream({
     surface: 'chat',
     modelId: model.modelId,
+    botId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
     // operator's own trading setting, so a session that asks while trading is
@@ -270,24 +302,28 @@ export default function AgentChat() {
 
   const handleSpokenLine = useCallback(
     (role: 'trader' | 'agent', text: string) => {
-      void recordVoiceTranscript(role, text, conversationIdRef.current).then((opened) => {
-        // The first line of a spoken session opens a thread. Adopting it here
-        // is what keeps the whole session - the lines the agent never saw, and
-        // the turns it did - in one place an operator can open again later.
-        if (opened != null && conversationIdRef.current == null) {
-          conversationIdRef.current = opened
-          setConversation(opened)
+      void recordVoiceTranscript(role, text, conversationIdRef.current, botIdRef.current).then(
+        (opened) => {
+          // The first line of a spoken session opens a thread. Adopting it here
+          // is what keeps the whole session - the lines the agent never saw, and
+          // the turns it did - in one place an operator can open again later.
+          if (opened != null && conversationIdRef.current == null) {
+            conversationIdRef.current = opened
+            setConversation(opened)
+          }
         }
-      })
+      )
     },
     [setConversation]
   )
 
   const conversationIdRef = useRef<number | null>(conversationId ?? null)
+  const botIdRef = useRef(botId)
   // Updated after each commit, ahead of every effect, rather than during render,
   // which React may throw away before it reaches the screen.
   useInsertionEffect(() => {
     conversationIdRef.current = conversationId ?? null
+    botIdRef.current = botId
   })
 
   /**
@@ -332,7 +368,7 @@ export default function AgentChat() {
     messages,
     running,
     modelId: model.modelId,
-    modelWindow: useModelWindow(model.modelId),
+    modelWindow: useModelWindow(model.own ?? model.followed),
     onDivider: appendCompaction,
     onUndone: removeCompaction,
   })
@@ -470,10 +506,11 @@ export default function AgentChat() {
       // Ahead of the commit, so the route effect sees this chat as already open.
       conversationIdRef.current = id
       setRouteError(null)
+      showBot(conversation.bot_id ?? null)
       openModel(conversation.model_id ?? null)
       void openStored(id, loaded, conversation.running ?? false)
     },
-    [openModel, openStored]
+    [openModel, openStored, showBot]
   )
 
   const reopenChat = useCallback(
@@ -532,18 +569,50 @@ export default function AgentChat() {
     [navigate, routeId, showConversation]
   )
 
-  /** An empty thread; nothing is stored until it is asked something. */
-  const startChat = useCallback(() => {
-    conversationIdRef.current = null
-    startNewModel()
-    reset()
-  }, [reset, startNewModel])
+  /** An empty thread with `nextBot`; nothing is stored until it is asked something. */
+  const startChat = useCallback(
+    (nextBot: number | null) => {
+      conversationIdRef.current = null
+      showBot(nextBot)
+      startNewModel()
+      reset()
+    },
+    [reset, showBot, startNewModel]
+  )
 
-  const handleNewChat = useCallback(() => {
-    setRouteError(null)
-    startChat()
-    navigate(NEW_CHAT_PATH)
-  }, [navigate, startChat])
+  const handleNewChat = useCallback(
+    (nextBot: number | null) => {
+      setRouteError(null)
+      startChat(nextBot)
+      navigate(newChatPath(nextBot))
+    },
+    [navigate, startChat]
+  )
+
+  const openPanel = (id: number | null, view: PanelView = DETAILS) =>
+    setPanel({ botId: id, ...view })
+  const togglePanel = () => {
+    if (panel?.botId === botId) setPanel(null)
+    else openPanel(botId)
+  }
+  const handleBotCreated = (created: Bot) => {
+    handleNewChat(created.id)
+    openPanel(created.id)
+  }
+  /** Its panel has nothing left to show, and its new chat nobody to answer. */
+  const handleBotGone = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId && conversationId === null) handleNewChat(null)
+  }
+  const handleBotArchived = (id: number) => {
+    handleBotGone(id)
+    if (id === botId && conversationId !== null) handleNewChat(null)
+  }
+  const handleBotDeleted = (id: number) => {
+    handleBotGone(id)
+    // Its chats are the built-in bot's now, the one on screen too.
+    if (id === botId) showBot(null)
+  }
 
   // A token per open, so an address the operator has already left cannot land.
   const routeToken = useRef(0)
@@ -553,10 +622,10 @@ export default function AgentChat() {
    * a change of address runs it, so a new chat taking its id from its first
    * answer, which changes the chat but not the address, never resets it.
    */
-  const followRoute = useEffectEvent((id: number | null) => {
+  const followRoute = useEffectEvent((id: number | null, nextBot: number | null) => {
     routeToken.current += 1
     if (id === null) {
-      if (conversationIdRef.current !== null) startChat()
+      if (conversationIdRef.current !== null || nextBot !== botId) startChat(nextBot)
       return
     }
     if (id === conversationIdRef.current) return
@@ -575,13 +644,31 @@ export default function AgentChat() {
         setRouteError(agentErrorMessage(cause, 'Could not open that chat'))
         // Back to the chat still on screen, so the address names what is shown.
         const shown = conversationIdRef.current
-        navigate(shown === null ? NEW_CHAT_PATH : `/agent/c/${shown}`, { replace: true })
+        navigate(shown === null ? newChatPath(botId) : `/agent/c/${shown}`, { replace: true })
       })
   })
 
   useEffect(() => {
-    followRoute(routeId)
-  }, [routeId])
+    followRoute(routeId, routeBot)
+  }, [routeId, routeBot])
+
+  /** An address that names a setting opens the bot's panel there, then drops the name. */
+  const openSettings = useEffectEvent((value: string) => {
+    const view = viewForSettings(value)
+    if (view !== null) openPanel(routeBot ?? botId, view)
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('settings')
+        return next
+      },
+      { replace: true }
+    )
+  })
+  const routeChatShown = routeId === null || conversationId === routeId
+  useEffect(() => {
+    if (routeSettings !== null && routeChatShown) openSettings(routeSettings)
+  }, [routeSettings, routeChatShown])
 
   // A new chat's first answer gives it an id; the address takes it without a
   // second history entry. Going back to the new chat's address leaves the chat
@@ -593,25 +680,60 @@ export default function AgentChat() {
     navigate(`/agent/c/${conversationId}`, { replace: true })
   }, [conversationId, navigate, routeId])
 
+  const headerBeat = useTurnBeat(running, String(botId ?? BUILTIN_REF), error !== null)
+  const mascotState = running ? 'working' : 'idle'
+  const panelBot = panel === null ? null : botOf(listing, panel.botId)
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The sidebar owns its own width and its own right border; the column
           beside it is min-w-0 so a wide tool result shrinks the thread rather
           than pushing the page sideways. */}
       <ConversationSidebar
         activeId={conversationId}
+        activeBotId={botId}
         surface={AGENT_SURFACES}
         busy={replacing || speaking || compacting}
         answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
         onFocusMessage={handleFocusMessage}
+        onCreateBot={() => setQuestion({ ask: 'create' })}
+        onEditBot={(bot) => openPanel(bot.id)}
+        onArchiveBot={(bot) => setQuestion({ ask: 'archive', bot })}
+        onDeleteBot={(bot) => setQuestion({ ask: 'delete', bot })}
+      />
+      <BotDialogs
+        question={question}
+        listing={listing}
+        onClose={() => setQuestion(null)}
+        onCreated={handleBotCreated}
+        onArchived={handleBotArchived}
+        onDeleted={handleBotDeleted}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
         <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-          <h1 className="text-base font-semibold tracking-tight">Agent</h1>
+          <h1 className="flex min-w-0 items-center text-base font-semibold tracking-tight">
+            <button
+              type="button"
+              onClick={togglePanel}
+              aria-expanded={panel !== null && panel.botId === botId}
+              className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+              title={`About ${drawn.name}`}
+            >
+              <BotAvatar
+                color={drawn.color}
+                faceColor={drawn.face_color}
+                shape={drawn.shape}
+                size={28}
+                state={mascotState}
+                beat={headerBeat}
+              />
+              <span className="truncate">{drawn.name}</span>
+            </button>
+          </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
             {/* What the whole conversation has cost, hydrated turns included.
                 New chat lives in the sidebar, which is the one place a thread
@@ -654,10 +776,15 @@ export default function AgentChat() {
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <Bot className="h-10 w-10 text-muted-foreground/50" aria-hidden />
+              <BotAvatar
+                color={drawn.color}
+                faceColor={drawn.face_color}
+                shape={drawn.shape}
+                size={64}
+              />
               {conversationId === null ? (
                 <>
-                  <p className="text-sm font-medium">Ask the agent</p>
+                  <p className="text-sm font-medium">Ask {drawn.name}</p>
                   <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
                     It reads your account, quotes and charts through the same services the rest of
                     OpenAlgo uses, and answers from what they return.
@@ -703,6 +830,9 @@ export default function AgentChat() {
                     busy={running}
                     showUsage={showUsage}
                     showToolCalls={showToolCalls}
+                    sandboxBot={drawn.paper}
+                    look={drawn}
+                    conversationId={conversationId}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -732,7 +862,7 @@ export default function AgentChat() {
               running={running}
               canSteer={followUps.steers}
               waitsOnCard={followUps.waitsOnCard}
-              botName=""
+              botName={drawn.name}
               error={waiting.error}
               onRemove={waiting.remove}
               onEdit={followUps.onEdit}
@@ -745,6 +875,7 @@ export default function AgentChat() {
               onFollowUp={onFollowUp ? handleFollowUp : undefined}
               steers={followUps.steers}
               followUpDefault={followUps.followUpDefault}
+              botName={drawn.name}
               onCommand={context.handleCommand}
               contextControl={<ContextRing controls={context} />}
               onShortcut={context.shortcut}
@@ -752,7 +883,7 @@ export default function AgentChat() {
               disabled={compacting}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
-              modelId={model.modelId}
+              modelId={model.own ?? model.followed}
               controls={
                 <>
                   <ModelPicker
@@ -760,7 +891,7 @@ export default function AgentChat() {
                     onChange={(next) => changeModel(conversationId, next)}
                     effort={effort}
                     onEffortChange={setEffort}
-                    follow={{ modelId: model.followed }}
+                    follow={{ botName: drawn.name, modelId: model.followed }}
                     onManage={() => navigate(sectionPath('models'))}
                     disabled={running || model.moving}
                   />
@@ -785,6 +916,25 @@ export default function AgentChat() {
           </div>
         </div>
       </div>
+
+      {panel !== null && panelBot !== null && (
+        <BotSidePanel
+          key={panel.botId ?? BUILTIN_REF}
+          bot={panelBot}
+          builtinName={builtin.name}
+          toolkits={listing?.toolkits ?? []}
+          surface={AGENT_SURFACES}
+          activeId={conversationId}
+          running={running && panel.botId === botId}
+          state={panel.botId === botId ? mascotState : 'idle'}
+          view={panel}
+          onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
+          onClose={() => setPanel(null)}
+          onSelectChat={(id) => navigate(`/agent/c/${id}`)}
+          onNewChat={handleNewChat}
+          onDeleted={handleBotDeleted}
+        />
+      )}
     </div>
   )
 }

@@ -27,16 +27,16 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 2.0.0: 28 files, 1175 scenarios (228 of them outlines with several
+As of 2.0.0: 28 files, 1231 scenarios (245 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
 | --- | --- | --- | --- | --- |
 | [account.feature](account.feature) | Books, funds, margin and P&L | 55 | 13 | 1 |
 | [action_center.feature](action_center.feature) | Semi-Auto and the Action Center | 10 | 1 | 0 |
-| [agent.feature](agent.feature) | The Agent and the chart Assistant | 160 | 55 | 0 |
+| [agent.feature](agent.feature) | The Agent and the chart Assistant | 214 | 72 | 0 |
 | [analysis_tools.feature](analysis_tools.feature) | Options and analysis tools | 50 | 8 | 1 |
-| [app_lifecycle.feature](app_lifecycle.feature) | Starting, quitting, sleeping and updating | 34 | 6 | 0 |
+| [app_lifecycle.feature](app_lifecycle.feature) | Starting, quitting, sleeping and updating | 36 | 6 | 0 |
 | [broker_inventory.feature](broker_inventory.feature) | The brokers OpenAlgo knows | 4 | 2 | 0 |
 | [broker_sessions.feature](broker_sessions.feature) | Broker keys, sign-in and sessions | 57 | 5 | 0 |
 | [charting_terminal.feature](charting_terminal.feature) | The charting terminal | 45 | 7 | 3 |

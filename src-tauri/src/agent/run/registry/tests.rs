@@ -341,7 +341,7 @@ async fn a_message_goes_only_into_an_answer_that_is_written_on() {
     assert!(!steer(1), "nothing is answered");
     let a = ask(&reg, 1, "r1", true).await.unwrap();
     assert!(!steer(1), "the run has not begun");
-    a.turn().steering().open(ON);
+    a.turn().steering().open(ON, None);
     assert!(steer(1));
     assert!(!steer(2), "another chat");
     assert!(!reg.steer(1, message("a"), &|| false), "signed out");
@@ -350,7 +350,7 @@ async fn a_message_goes_only_into_an_answer_that_is_written_on() {
     assert_eq!(a.turn().steering().take().len(), 1);
 
     let b = ask(&reg, 3, "r2", true).await.unwrap();
-    b.turn().steering().open(ON);
+    b.turn().steering().open(ON, None);
     b.turn().ending();
     assert!(!steer(3), "it is being stored");
 }
@@ -365,7 +365,7 @@ fn a_message_and_the_end_of_its_session_never_miss_each_other() {
     let told = turns.clone();
     sessions.on_ended(move |ids| told.sessions_ended(ids));
     let answering = runtime.block_on(ask(&turns, 1, "r1", true)).unwrap();
-    answering.turn().steering().open(ON);
+    answering.turn().steering().open(ON, None);
     let now = chrono::Utc::now();
     for i in 0..500 {
         let s = sessions.create(now);

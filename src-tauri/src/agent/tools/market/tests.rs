@@ -2,9 +2,10 @@
 //! and against the mock broker through the in-process `/api/v1`.
 
 use super::candles::*;
+use super::contract::Contract;
 use super::normalise::*;
 use super::*;
-use crate::agent::tools::testkit::{body, map, tag, Kit};
+use crate::agent::tools::testkit::{body, future_rows, map, tag, Kit};
 use crate::brokers::types::{Candle, Quote};
 use chrono::NaiveDate;
 use serde_json::json;
@@ -359,12 +360,17 @@ fn an_index_on_its_cash_exchange_still_moves() {
     );
 }
 
+/// A list of instruments against the `listed` fixture.
+fn listed_pairs(raw: &Value, limit: usize, truncate: bool) -> Result<PairList, ToolOutcome> {
+    let one = |symbol: Option<&Value>, exchange: Option<&Value>| {
+        normalise_pair(&listed, symbol, exchange)
+    };
+    symbol_pairs(one, Some(raw), "symbols", limit, truncate)
+}
+
 #[test]
 fn symbol_lists_take_every_documented_shape() {
-    let pairs = |raw: Value| {
-        symbol_pairs(&listed, Some(&raw), "symbols", 50, false)
-            .unwrap_or_else(|r| panic!("{:?}", r))
-    };
+    let pairs = |raw: Value| listed_pairs(&raw, 50, false).unwrap_or_else(|r| panic!("{:?}", r));
     let (three, notices) = pairs(v("NSE:INFY, NSE:SBIN; NSE_INDEX:NIFTY"));
     assert_eq!(
         three,
@@ -394,40 +400,28 @@ fn symbol_lists_take_every_documented_shape() {
         vec!["1 duplicate entries were requested once each rather than repeatedly."]
     );
     refused(
-        symbol_pairs(&listed, Some(&v("INFY, SBIN")), "symbols", 50, false),
+        listed_pairs(&v("INFY, SBIN"), 50, false),
         "'symbols' argument",
     );
     refused(
-        symbol_pairs(&listed, Some(&json!([])), "symbols", 50, false),
+        listed_pairs(&json!([]), 50, false),
         "it is empty or is not a list",
     );
     refused(
-        symbol_pairs(&listed, Some(&json!([5])), "symbols", 50, false),
+        listed_pairs(&json!([5]), 50, false),
         "entry 1 is int, not an object",
     );
     refused(
-        symbol_pairs(
-            &listed,
-            Some(&json!([{"symbol": "INFY"}])),
-            "symbols",
-            50,
-            false,
-        ),
+        listed_pairs(&json!([{"symbol": "INFY"}]), 50, false),
         "entry 1 is missing 'symbol' or 'exchange'",
     );
     let many: Vec<Value> = (0..3).map(|_| v("NSE:INFY")).collect();
     refused(
-        symbol_pairs(
-            &listed,
-            Some(&Value::Array(many.clone())),
-            "symbols",
-            2,
-            false,
-        ),
+        listed_pairs(&Value::Array(many.clone()), 2, false),
         "it carries 3 entries, more than the 2 allowed in one call",
     );
-    let (kept, notices) = symbol_pairs(&listed, Some(&Value::Array(many)), "symbols", 2, true)
-        .unwrap_or_else(|r| panic!("{:?}", r));
+    let (kept, notices) =
+        listed_pairs(&Value::Array(many), 2, true).unwrap_or_else(|r| panic!("{:?}", r));
     assert_eq!(kept.len(), 1);
     assert_eq!(
         notices[0],
@@ -819,6 +813,107 @@ async fn get_history_answers_weekly_from_daily() {
         bad_source,
         ToolOutcome::Retry("The 'source' argument is invalid: 'cache' is not a data source Use 'api' for live broker history, or 'db' for candles already downloaded into the local Historify store.".into())
     );
+}
+
+/// "The last session" is the last day that traded: on a five-minute chart of
+/// Thursday and Friday it is Friday's bars alone, and the summary is of them.
+#[tokio::test]
+async fn get_history_keeps_the_last_trading_sessions() {
+    let kit = Kit::new();
+    let bar = |timestamp: i64, open: f64, close: f64| Candle {
+        timestamp,
+        open,
+        high: open.max(close),
+        low: open.min(close),
+        close,
+        volume: 10,
+        oi: 0,
+    };
+    // 15:20 and 15:25 IST on the 8th, 09:15 and 09:20 on the 9th.
+    *kit.mock.history.lock() = Some(Ok(vec![
+        bar(1_791_453_000, 1500.0, 1502.0),
+        bar(1_791_453_300, 1502.0, 1504.0),
+        bar(1_791_517_500, 1510.0, 1511.0),
+        bar(1_791_517_800, 1511.0, 1512.0),
+    ]));
+    let ask = |sessions: Value| json!({"symbol": "INFY", "exchange": "NSE", "interval": "5m", "sessions": sessions});
+    let b = body(&kit.call(&GROUP, "get_history", ask(json!(1))).await);
+    assert_eq!(b["rows_total"], 2);
+    assert_eq!(b["candles"][0]["timestamp"], "2026-10-09T09:15:00+05:30");
+    assert_eq!(b["summary"]["first_open"], 1510.0);
+    assert_eq!(b["summary"]["total_volume"], 20.0);
+    let b = body(&kit.call(&GROUP, "get_history", ask(json!(2))).await);
+    assert_eq!(b["rows_total"], 4);
+    let out = kit.call(&GROUP, "get_history", ask(json!(61))).await;
+    assert!(
+        out.text()
+            .contains("61 is not a whole number between 1 and 60"),
+        "{:?}",
+        out
+    );
+}
+
+// --------------------------------------------- the contract a name stands for
+
+fn contract(kit: &Kit, symbol: &str, exchange: &str) -> Contract {
+    normalise_contract(kit.app(), Some(&v(symbol)), Some(&v(exchange)))
+        .unwrap_or_else(|r| panic!("{:?}", r))
+}
+
+/// NIFTY on the derivatives exchange is its near-month future; on the cash
+/// exchange, or its own index exchange, it is the index. A listed contract
+/// is never moved.
+#[tokio::test]
+async fn a_name_is_the_future_only_on_a_derivatives_exchange() {
+    let kit = Kit::new();
+    kit.app().symbols.load(future_rows());
+    let future = contract(&kit, "NIFTY", "NFO");
+    assert_eq!(
+        (future.symbol.as_str(), future.exchange.as_str()),
+        ("NIFTY27OCT26FUT", "NFO")
+    );
+    assert_eq!(future.heading(), "NIFTY, near month: NIFTY27OCT26FUT");
+    for exchange in ["NSE", "NSE_INDEX"] {
+        let index = contract(&kit, "NIFTY", exchange);
+        assert_eq!(index.exchange, "NSE_INDEX", "{}", exchange);
+        assert!(index.near.is_none());
+        assert_eq!(index.heading(), "NIFTY");
+    }
+    let named = contract(&kit, "NFO:NIFTY24NOV26FUT", "");
+    assert_eq!(named.symbol, "NIFTY24NOV26FUT");
+    assert!(named.near.is_none() && named.notices.is_empty());
+    let share = contract(&kit, "RELIANCE", "NSE");
+    assert_eq!((share.exchange.as_str(), share.near), ("NSE", None));
+}
+
+/// A read that fails says what is listed near the name, or that the
+/// exchange's instruments are not loaded.
+#[tokio::test]
+async fn a_failed_read_says_why_the_name_was_not_placed() {
+    let kit = Kit::new();
+    let ask = |symbol: &str| json!({"symbol": symbol, "exchange": "MCX"});
+    let out = kit.call(&GROUP, "get_quote", ask("CRUDEOIL")).await;
+    assert!(!out.is_ok());
+    assert!(
+        out.text().contains("OpenAlgo holds no MCX instruments"),
+        "{}",
+        out.text()
+    );
+    kit.app().symbols.load(future_rows());
+    let out = kit.call(&GROUP, "get_depth", ask("GOLDPET")).await;
+    assert!(
+        out.text()
+            .ends_with("Near matches on MCX: GOLDPETAL30OCT26FUT."),
+        "{}",
+        out.text()
+    );
+    // One bad name in a list costs its own row, and is explained once.
+    kit.mock.set_quote(quote("INFY", "NSE", 1520.5));
+    let asked = json!({"symbols": "NSE:INFY, MCX:GOLDPET"});
+    let b = body(&kit.call(&GROUP, "get_quotes", asked).await);
+    assert_eq!(b["results"].as_array().map(Vec::len), Some(2));
+    let notices = b["notices"].as_array().cloned().unwrap_or_default();
+    assert_eq!(notices.len(), 1, "{:?}", notices);
 }
 
 #[tokio::test]

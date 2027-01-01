@@ -239,6 +239,29 @@ fn logs_in_use_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<u3
     })
 }
 
+/// Wait until the Agent's own read of the logs database is over, which the
+/// app begins when it opens: on a busy runner it overlapped the refreshes
+/// and was counted as a second one of theirs. It ends by raising the floor
+/// of the conversation ids, put below every id here. Called before the
+/// test's first await, so the read has not begun.
+async fn agent_started(h: &H) {
+    let conn = h.ctx.sqlite.conn().unwrap();
+    conn.execute("UPDATE ag_conversation_id_floor SET highest = -1", [])
+        .unwrap();
+    let raised = || {
+        let sql = "SELECT highest >= 0 FROM ag_conversation_id_floor";
+        conn.query_row(sql, [], |r| r.get::<_, bool>(0)).unwrap()
+    };
+    let wait = async {
+        while !raised() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .expect("the Agent's read at the start");
+}
+
 /// Four Traffic page refreshes at once share one computation of the
 /// statistics (single flight), which holds one logs connection. Computed
 /// apiece on the blocking pool, the four held all four of the logs pool's
@@ -247,6 +270,7 @@ fn logs_in_use_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<u3
 #[tokio::test]
 async fn traffic_stats_refreshes_share_one_computation() {
     let (h, c, _) = signed_in();
+    agent_started(&h).await;
     seed_traffic(&h);
     let app = app(&h);
     let stop = Arc::new(AtomicBool::new(false));

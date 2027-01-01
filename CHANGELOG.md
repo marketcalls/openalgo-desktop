@@ -23,6 +23,38 @@ name means the Sensex future. Update in this order:
 **If you leave a strategy running across the update, its exit can open a
 position in the Sensex future and leave the Sensex 50 one open.**
 
+### Before you update: sandbox mode, Firstock and the Agent
+
+- **Sandbox mode:**
+  - Look at your open stop-limit (SL) orders. One whose trigger was already
+    reached, and that still waits for its limit, waits for its trigger once more
+    after the update. If you want it to work as a limit order right away, cancel
+    it and place a limit order.
+  - Your available funds can be lower after the update. OpenAlgo adds up the
+    margin of your open positions, orders and GTT orders again at every start,
+    and corrects the figure where it had drifted.
+  - Orders from earlier days that are still open are listed in the Order Book,
+    and **Cancel All cancels them too**. They were open before, but not shown.
+  - If you ever go back to an earlier version, close sandbox positions and
+    orders for a fraction of a coin first. The earlier version cannot read them.
+- **Firstock:** daily candles already downloaded in Historify are dated a day
+  early. Delete them and download them again.
+- **Agent with a ChatGPT plan: sign in once more after the update**, under
+  System, Admin, Agent Config, Models, ChatGPT plan. OpenAI's page opens in your
+  browser and comes back to OpenAlgo by itself. Do it on the computer OpenAlgo
+  runs on.
+- **Agent with OpenAI-compatible or Ollama models at more than one server and
+  one saved key: enter the key again after the update.** OpenAlgo used to send
+  that one key to all of them. It cannot tell which server the key belongs to,
+  so it sends it to none, and the model says which server needs its key. A
+  server on this computer that checks a key needs it entered too. With one
+  server, or with OpenAI, Anthropic or another provider from the list, there is
+  nothing to do.
+- **Agent: look in Diagnostics for an API key of your model provider.** Until
+  now a provider that quoted your key in an error could bring it there. If you
+  find one, replace the key at the provider, and check before you share a log or
+  a screenshot.
+
 ### Brokers
 
 - **Shoonya and Zebu: BSE futures and options have their full names**
@@ -56,6 +88,27 @@ position in the Sensex future and leave the Sensex 50 one open.**
   the whole chart. Such bars are left out now, and a trade right after the
   close counts in the last bar of the day.
 
+- **Firstock: seconds charts** (openalgo#3009). 1, 5, 15 and 30 second candles
+  for the last two market days, and 2 minute and 3 hour candles. Do not add up
+  the volume of 1 second candles: a second without a trade repeats the one
+  before it.
+- **Firstock: OCO orders.** Place, change and cancel a stop-loss and a target
+  together through GTT. Firstock has no single trigger and does not share its
+  list, and the GTT tab says so. Keep the trigger ID, or use the Firstock app.
+- **Firstock: live order updates** when an order is accepted, filled, rejected
+  or cancelled. Strategy P&L in Flow counts Firstock's Live trades from now on.
+- **Firstock: complete charts.** Daily candles have the right date, and today's
+  shows while the market is open. Futures and options have their open interest
+  (it was always 0), the first day asked for is included, daily volume on NFO is
+  in units, and 45 minute and 4 hour charts load. A request that fails is an
+  error now, never a gap.
+  - `/api/v1/history` no longer takes `4h` at Firstock, which has none. Charts
+    still show 4 hours, built from shorter candles.
+- **Firstock: a search for type EQ finds every share and index.** Nothing to do:
+  the stored list is corrected on the first start.
+- **Firstock: live prices connect again after a refusal** that used to stop them
+  until the next login.
+
 ### Freeze limits
 
 - **NSE's freeze limits are those of January 2027.** NSE takes no single order
@@ -68,6 +121,126 @@ position in the Sensex future and leave the Sensex 50 one open.**
     JSWENERGY 53,750 and KEI 7,000.
 - **If you entered a limit yourself for one of these on the Freeze Quantities
   page, check it.** Your entry still comes first.
+
+### Sandbox mode
+
+- **A stop-limit order fills once its trigger was reached** (openalgo#2891,
+  #2908). When the price jumped past the limit, the order stayed open and then
+  asked for the trigger again, so it could miss its fill. Now it is a limit
+  order from the first touch on and fills at its limit. From then on its trigger
+  can no longer be changed; its price and quantity can.
+- **Changing an order moves its margin.** A larger quantity or a higher price
+  blocks more, a smaller one gives margin back. A change you do not have the
+  funds for is refused, and the order stays as it was. A delivery sale cannot be
+  changed to more shares than you hold.
+- **A position holds only the margin it needs.** What an order blocked beyond
+  that goes back to your available funds when it fills.
+- **Crypto contracts keep their size.** The size (for example 0.001 BTC) is
+  saved with the position, so its profit is right on the day it expires, when
+  the broker no longer lists it. If a size is not known, the position stays open
+  with its margin and the Positions page says why; a sandbox reset closes it.
+- **Crypto orders can be for a fraction of a coin**, in the lots the broker
+  lists. Flow and split orders still take whole quantities.
+- **Crypto prices are shown in full**, not cut to two decimals.
+- A position your logged-in broker does not offer is no longer tried again every
+  minute at square-off. It waits until you log in to a broker that offers it,
+  and the Positions page says so.
+- With a crypto broker, the sandbox settings leave out square-off times and
+  equity leverage, which crypto does not use.
+- An order refused for its quantity says what a quantity has to be.
+
+### macOS
+
+- **What you export in the OpenAlgo window on a Mac is now saved.** Until now it
+  was not: the page said "Downloaded", and no file came.
+  That was so for the Order Book, Trade Book, Positions, Holdings, GTT orders
+  and logs as CSV, a chart or the Sector Rotation map as a picture, Flow
+  workflows, watchlists and saved chart layouts. The file goes to your Downloads
+  folder; one with the same name is kept and the new one gets a number. The first
+  time, macOS can ask whether OpenAlgo may use that folder: choose Allow. If a
+  file cannot be saved, OpenAlgo says so.
+
+### The Agent's bots
+
+- **The Agent has bots.** Make one with New bot: a name, a job, a look, its own
+  instructions, model, tools and connectors. The Agent you know is the bot
+  OpenAlgo, with everything you had set. There is nothing to do before or after
+  the update; your own instructions in the Agent settings hold for every bot.
+- **A new bot may not place orders** until you switch on May place orders for
+  it, and only if trading is on in the Agent settings too. Every order still
+  waits for your approval. All bots share your order limits.
+- **Trade in the sandbox** lets one bot practise while OpenAlgo is Live. Its
+  orders never reach your broker, and the approval card says so. In Semi-Auto
+  they are filled in the sandbox as soon as you approve them and do not go to
+  the Action Center.
+- Archive a bot to put it away with its chats, or delete it: its chats go to
+  OpenAlgo, and orders that wait for approval there are not placed.
+- Each bot keeps a history of its settings, and you can put earlier instructions
+  back.
+
+### The Agent's cards and charts
+
+- **The Agent took an option's missing open interest for zero** and added it to
+  the totals and the put-call ratio, in every version since 1.0.4. It now says
+  how many values are missing and gives no total.
+- Quotes, depth, funds, positions, holdings and orders show as cards, with the
+  time in IST and a mark in analyzer mode. A card can read its figures again,
+  and quotes and depth can go live.
+- Ask for a comparison, a ranking or a trend of what the Agent read, and it
+  shows the rows as a view. A value the broker did not send is marked as
+  missing.
+- Save a card as a PNG or a PDF.
+- The Agent finds the near-month future of a commodity or currency by name, and
+  can chart the last trading sessions you ask for.
+- When something you ask for is switched off, the Agent names the switch and
+  shows a button to its page.
+
+### The Agent's conversations
+
+- **An answer goes on when you leave the page** or open another conversation,
+  and is there when you come back. It ends when you sign out, lock or quit. An
+  order still waits for your approval and is never placed without it.
+- **If a model provider stops in the middle of an answer, the Agent says that the
+  answer is not complete** and takes no order or tool call from it. Before, such
+  an answer looked finished, and with Google Gemini and Ollama an order in it
+  went up for your approval. A finished answer whose connection drops at the very
+  end is no longer forgotten.
+- Each conversation has its own address: reload, Back and a link open it.
+- Search all your conversations (Ctrl+K, on a Mac Cmd+K).
+- Each conversation keeps its own model. Before, a pick in the model menu held
+  everywhere; now a new conversation starts on the default model. If you want
+  another one, make it the default in Agent settings.
+- Attach a text file to a question on any model. Text pasted from a web page no
+  longer has a blank line between each line.
+- Conversations show when they were written.
+- An API key that a model provider quotes back no longer reaches the log,
+  Diagnostics or the conversation.
+
+### The Agent's settings
+
+- **Settings are sections with their own addresses**, one row for each setting
+  with its state. Models show as cards on a phone.
+- **Connectors: give the Agent data from services of your own.** OpenAlgo tests a
+  connector before it saves it, keeps its key encrypted, and never offers a tool
+  that reads as a trading or money action. Moving a connector to another server
+  asks for its key again, and a request that may have arrived is never sent a
+  second time.
+- **NSE India's data is back in the Agent, and on.** What the Agent looks up
+  there is asked of NSE's own servers, so the words it searches for go to NSE. To
+  turn it off: System, Admin, Agent Config, Connectors, NSE India, More actions,
+  Turn off.
+- **Usage:** see what the Agent used in any of the last 13 weeks, by day, by who
+  asked and by who pays.
+- **A monthly spend limit for API models**, in dollars, under Behaviour and
+  limits. At the limit the Agent takes no new question for a model billed per
+  token; a ChatGPT plan model goes on answering.
+- Tokens and cost under each answer are off at first. To see them: Behaviour and
+  limits, Show token usage in chats.
+- **A key saved for one OpenAI-compatible or Ollama server is never sent to
+  another.** Changing a model's address to another server asks for its key again.
+- A model that you change while it is being tested is not marked as tested.
+- OpenAlgo server: the ChatGPT sign-in is made on your own computer, with a small
+  tool from the page and an import code that works once.
 
 ## 1.0.16
 

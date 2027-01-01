@@ -191,6 +191,214 @@ Feature: The Agent and the chart Assistant
       | is a name that leads to 169.254.169.254          |
       | answers with a redirect to 169.254.169.254       |
 
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_answer_has_its_bots_name_job_instructions_and_effort"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_answer_runs_on_its_bots_model_and_effort_unless_another_is_named"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "a_bot_has_the_tools_it_was_given_and_no_others"
+  @FR-AI-100
+  Scenario: A question to one of the trader's bots
+    Given a bot "Options desk" with instructions, a model and two kinds of tools of its own
+    When the trader asks it a question
+    Then the model is told the bot's name, its job and its instructions
+    And the answer runs on the bot's model
+    And no other tool is offered
+
+  # Source: src-tauri/src/agent/bots/service.rs
+  # Test: src-tauri/src/agent/bots/tests/routes.rs "fifty_bots_are_the_most_with_the_archived_among_them"
+  # Test: src/pages/agent/AgentChat.bots.test.tsx "says inside the dialog why a bot could not be made, keeping what was picked"
+  @FR-AI-100
+  Scenario: One bot too many
+    Given the trader has 50 bots, some of them archived
+    When they make another
+    Then the dialog says that 50 is the most and keeps what they picked
+
+  # Source: src-tauri/src/agent/bots/store.rs
+  # Test: src-tauri/src/agent/bots/tests.rs "the_update_keeps_everything_the_trader_has_set"
+  # Test: src-tauri/src/agent/bots/tests.rs "the_prompt_section_is_what_the_trader_wrote"
+  @FR-AI-101
+  Scenario: The Agent after the update to bots
+    Given a trader who used the Agent before there were bots
+    And had written instructions of their own, chosen a model and set order limits
+    When they open the updated app
+    Then their chats are listed under the bot "OpenAlgo"
+    And every setting is as they left it
+    And their own instructions still take the place of the built-in ones
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "a_bot_that_may_not_trade_has_no_order_tool_on_any_way_in"
+  # Test: src-tauri/src/agent/bots/tests.rs "a_new_bot_may_not_trade"
+  @FR-AI-102
+  Scenario Outline: Who may place an order
+    Given trading is <account> in the Agent settings
+    And "May place orders" is <bot> for the bot
+    When the trader asks it <way> to buy SBIN
+    Then <result>
+
+    Examples:
+      | account | bot                   | way        | result                                       |
+      | on      | off, as for a new bot | in writing | the model has no tool to place an order with |
+      | on      | off                   | by voice   | the model has no tool to place an order with |
+      | off     | on                    | in writing | the model has no tool to place an order with |
+      | on      | on                    | in writing | an approval card appears                     |
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_approval_after_trading_was_turned_off_places_nothing"
+  @FR-AI-102
+  Scenario: Orders switched off while one waits
+    Given an order of a bot waits for approval
+    And the trader has since switched off "May place orders" for that bot
+    When they approve the order
+    Then nothing is placed, in the sandbox or at the broker
+
+  # Source: src-tauri/src/services/sandbox_only.rs
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "every_order_tool_reaches_the_sandbox_and_never_the_broker"
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "every_account_read_is_the_sandboxs_and_says_so"
+  # Test: src-tauri/src/services/sandbox_only/tests.rs "every_order_goes_to_the_sandbox_while_openalgo_is_live"
+  @FR-AI-103
+  Scenario Outline: A bot that trades in the sandbox while OpenAlgo is Live
+    Given OpenAlgo is Live
+    And "Trade in the sandbox" is on for the bot
+    When the trader approves <action> of the bot
+    Then it is done in the sandbox
+    And nothing reaches the broker
+
+    Examples:
+      | action                 |
+      | a new order            |
+      | a smart order          |
+      | a change to an order   |
+      | a cancellation         |
+      | closing a position     |
+      | closing every position |
+      | cancelling all orders  |
+
+  # Source: src-tauri/src/services/sandbox_only.rs
+  # Test: src-tauri/src/services/sandbox_only/tests.rs "an_endpoint_outside_the_list_is_not_sent"
+  @FR-AI-103
+  Scenario: A call that is not known to be safe for a sandbox bot
+    Given "Trade in the sandbox" is on for the bot
+    When one of its tools would use a part of OpenAlgo nobody has checked for it
+    Then the call is not made and the Agent says why
+
+  # Source: src-tauri/src/agent/safety/guard.rs
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "the_kill_switch_the_limits_and_the_trading_switch_hold_for_it"
+  @FR-AI-103
+  Scenario Outline: The account's rules hold for a sandbox bot
+    Given "Trade in the sandbox" is on for the bot
+    And <rule>
+    When the trader approves its order
+    Then the order is refused, and the sandbox has none
+
+    Examples:
+      | rule                                          |
+      | the Agent's kill switch is on                 |
+      | the order is larger than the account allows   |
+      | trading is switched off in the Agent settings |
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_approved_order_goes_to_the_sandbox_when_its_bot_trades_there_or_did"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_approved_order_of_a_live_bot_goes_to_the_broker"
+  # Test: src/components/agent/Message.approval.test.tsx "says an order goes to the sandbox when %s"
+  @FR-AI-104
+  Scenario Outline: The bot is changed while its order waits
+    Given an order of a bot waits for approval, asked for while the bot traded <then>
+    And since then <change>
+    When the trader approves it
+    Then it goes to <where>
+
+    Examples:
+      | then           | change                           | where       |
+      | Live           | nothing changed                  | the broker  |
+      | Live           | the bot was moved to the sandbox | the sandbox |
+      | in the sandbox | nothing changed                  | the sandbox |
+      | in the sandbox | the bot was moved to Live        | the sandbox |
+
+  # Source: src-tauri/src/agent/bots/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_archived_bot_answers_nothing_until_it_is_restored"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "keeps an archived bot out of the list, and restores it or asks to delete it from Archived bots"
+  @FR-AI-105
+  Scenario: An archived bot
+    Given the trader archived a bot while one of its orders waited
+    Then the bot is no longer in the list, and its chats are kept
+    And a question or an approval in them is refused
+    When the trader restores it
+    Then it is in the list again and the order can be decided
+
+  # Source: src-tauri/src/agent/bots/store.rs
+  # Test: src-tauri/src/agent/bots/tests.rs "deleting_a_bot_leaves_its_chats_and_their_spending_with_the_builtin_bot"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_order_of_a_deleted_bot_is_not_placed"
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "an_order_is_not_placed_in_a_chat_that_became_another_bots"
+  # Test: src/pages/agent/AgentChat.bots.test.tsx "deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot"
+  @FR-AI-105
+  Scenario: A deleted bot
+    Given a bot with chats
+    When the trader deletes it and confirms
+    Then its chats are listed under "OpenAlgo"
+    And an order that waited for approval in them can no longer be approved
+    And what they cost stays in this month's spend
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "a_chat_whose_bot_cannot_be_read_does_not_answer"
+  # Test: src-tauri/src/agent/bots/tests.rs "a_list_that_cannot_be_read_is_an_error_and_never_every_tool"
+  @FR-AI-105
+  Scenario: A bot that cannot be read
+    Given the stored settings of a bot are damaged
+    When the trader asks it a question
+    Then it does not answer and says that its settings could not be read
+    And no other bot answers in its place
+
+  # Source: src-tauri/src/agent/bots/history.rs
+  # Test: src-tauri/src/agent/bots/tests.rs "the_history_says_what_each_save_changed_and_who"
+  # Test: src-tauri/src/agent/bots/tests.rs "the_newest_two_hundred_changes_are_kept_and_fifty_shown"
+  # Test: src-tauri/src/agent/bots/tests.rs "a_key_in_the_instructions_is_masked_and_that_version_is_not_offered_back"
+  # Test: src/components/agent/bot-panel/BotSidePanel.test.tsx "puts earlier instructions from the history on the instructions page, to save"
+  @FR-AI-106
+  Scenario: Earlier instructions are put back
+    Given the trader changed a bot's instructions twice
+    When they open its history
+    Then each change is listed with the time and who made it
+    And they can put the instructions of before back into the editor
+    But not a version in which a key had to be masked
+
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.bots.test.tsx "starts a bot's chat on the bot's model, sends the bot, and takes the new id into the address"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "lists the built-in bot first with its chats open, and a bot's chats once it is opened"
+  @FR-AI-107
+  Scenario: A new chat with a bot
+    Given the trader has a bot "Options desk"
+    When they choose "New chat with Options desk" and ask a question
+    Then "Options desk" answers on its own model
+    And the chat is listed under it, with an address of its own
+
+  # Source: src-tauri/src/agent/voice/transcript.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "a_chat_opened_by_voice_is_the_bots_it_was_opened_for"
+  # Test: src/pages/agent/AgentChat.bots.test.tsx "records a spoken line in a chat of the bot on screen"
+  @FR-AI-107
+  Scenario: Talking to a bot
+    Given a new chat with the bot "Options desk" is on screen
+    When the trader speaks a question
+    Then the chat belongs to "Options desk", with its tools and its switches
+
+  # Source: src/lib/agent/useBotPatch.ts
+  # Test: src/components/agent/bot-panel/BotSidePanel.test.tsx "puts the old value back and says so when a save is refused"
+  # Test: src-tauri/src/server/tests/agent_events.rs "a_changed_bot_is_announced_to_every_page"
+  @FR-AI-108
+  Scenario: A change that could not be saved
+    Given the settings of a bot are open beside its chat
+    When the trader switches on "May place orders" and the server refuses it
+    Then the switch goes back to off
+    And the reason is shown
+
+  # Source: src/components/trading/AgentPanel.tsx
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "the_charts_assistant_stays_out_of_other_bots_chats"
+  # Test: src/components/trading/AgentPanel.test.tsx "draws the look and name the trader gave it, and answers as no other bot"
+  @FR-AI-109
+  Scenario: The Assistant beside the chart
+    Given the trader renamed the built-in bot to "Desk"
+    When they open the Assistant beside the chart
+    Then it is called "Desk" and has its look
+    And it cannot answer in the chat of another bot
+
   # Source: src-tauri/src/agent/run/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "stop_ends_the_turn_server_side"
   # Test: src-tauri/src/agent/chat/tests.rs "a_listener_that_leaves_stops_a_spoken_answer"
@@ -721,6 +929,15 @@ Feature: The Agent and the chart Assistant
       | code                  |
       | a password or a key   |
 
+  # Source: src/components/agent/TurnStatusLine.tsx
+  # Test: src/components/agent/Message.steps.test.tsx "shows the bot in its colour thinking, then its working dots"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "shows a bot, what waits in its chat and what it does there together, as each event arrives"
+  @FR-AI-174
+  Scenario: Whose answer is being written
+    Given two messages wait in the conversation of a blue bot while it answers
+    Then the line under the answer begins with the bot's mascot, which turns into blue dots
+    And the conversation's row, under the bot's name, has blue dots, the step and "2 queued"
+
   # Source: src/components/agent/RunningLine.tsx
   # Test: src/lib/agent/pageEvents.test.tsx "keeps a chat's step for its row in the list, until its turn ends"
   # Test: src/components/agent/ConversationSidebar.test.tsx "says what is being done in a running chat, in plain words"
@@ -875,6 +1092,15 @@ Feature: The Agent and the chart Assistant
   Scenario: An order is not reached that way
     When the Agent asks for an order through the list of other tools
     Then no approval card shows and nothing is placed
+
+  # Source: src-tauri/src/agent/tools/directory.rs
+  # Test: src-tauri/src/agent/tools/directory/tests.rs "a_toolkit_its_bot_may_not_use_is_neither_named_nor_found"
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "a_toolkit_off_for_the_bot_is_reached_by_no_name"
+  @FR-AI-181
+  Scenario: A tool the bot may not use
+    Given the trader switched the option tools off for a bot
+    When the bot asks for one of them, by its name or through the list
+    Then it is told that there is no such tool, and nothing runs
 
   # Source: src/components/agent/ModelPicker.tsx
   # Test: src/components/agent/ModelPicker.test.tsx "adds the row of a model never used before, then picks it"
@@ -1049,6 +1275,63 @@ Feature: The Agent and the chart Assistant
     Given the Agent saved a Flow of thirty thousand characters
     When the trader asks the next question
     Then the Flow's text is not sent again, and the result of saving it is
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waited_or_was_taken_in_is_the_chats_own_bots_and_so_is_its_order"
+  @FR-AI-188
+  Scenario Outline: A message sent while a bot that trades in the sandbox answers
+    Given a bot of the trader's that trades in the sandbox is answering while OpenAlgo is Live
+    When the trader sends "Buy 1 SBIN" and it <goes>
+    Then the same bot answers it, with its own instructions and tools
+    And the order waits for the trader's approval, and is then filled in the sandbox
+    And nothing goes to the broker or to the Action Center, also in Semi-Auto
+
+    Examples:
+      | goes                           |
+      | goes into the running answer   |
+      | waits for an answer of its own |
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "a_waiting_question_and_a_summary_run_on_the_bots_own_model"
+  @FR-AI-188
+  Scenario: A bot with a model of its own
+    Given a conversation follows the model of its bot, which is not the default
+    When a waiting message is asked in it, and later its earlier turns are summarised
+    Then the bot's model answers the one and writes the other
+
+  # Source: src-tauri/src/agent/follow_ups/store.rs
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waits_for_a_bot_that_cannot_be_read_is_not_asked"
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waits_for_an_archived_bot_is_asked_once_it_is_back_and_the_trader_sends_it"
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waits_for_a_deleted_bot_is_not_asked_as_the_builtin_one"
+  @FR-AI-189
+  Scenario Outline: The bot a message waits for is gone
+    Given a message waits in a conversation that is answering
+    When its bot <happens> and the answer ends
+    Then the message is not asked, by this bot or the built-in one
+    And it stays in the list with the reason
+
+    Examples:
+      | happens                          |
+      | is archived                      |
+      | is deleted                       |
+      | has settings that cannot be read |
+
+  # Source: src-tauri/src/agent/bots/store.rs
+  # Test: src-tauri/src/agent/follow_ups/tests.rs "what_was_written_to_a_deleted_bot_is_asked_only_when_it_is_sent_again"
+  @FR-AI-189
+  Scenario: Sending what was written to a deleted bot
+    Given a message that waited for a bot that was deleted
+    When the trader sends it
+    Then the built-in bot, whose conversation it is now, answers it
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_bots_simple_message_is_answered_by_its_models_quick_one_within_its_limits"
+  @FR-AI-190
+  Scenario: The quick model in the conversation of a bot
+    Given the quick model is switched on and a bot has a model of its own and only some of the tools
+    When the trader asks the bot a short question with nothing to act on
+    Then the faster model of the bot's own provider answers, and the answer names it
+    And it has none of the tools the bot may not use
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
@@ -1343,7 +1626,7 @@ Feature: The Agent and the chart Assistant
 
     Examples:
       | what happens                                          |
-      | they choose "Use the default model" in its model menu |
+      | they choose "Use OpenAlgo's model" in its model menu  |
       | "Sol" is deleted in the Agent settings                |
 
   # Source: src-tauri/src/agent/chat/build.rs
@@ -1893,3 +2176,365 @@ Feature: The Agent and the chart Assistant
       | voice  | yes, buy 50 more  | 5       | not approved |
       | voice  | yes               | 120     | not approved |
       | typing | yes               | 5       | not approved |
+
+  # Source: src-tauri/src/agent/tools/near_month.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_bare_name_is_its_own_near_month_future"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_bare_commodity_names_its_contract_on_the_card"
+  @FR-AI-130
+  Scenario Outline: A commodity asked for by its name alone
+    Given today is 9 October 2026
+    When the trader asks the Agent for the price of <name> on <exchange>
+    Then it reads <contract>
+    And the card is headed "<name>, near month: <contract>"
+    And the answer says that this is not a spot price
+
+    Examples:
+      | name     | exchange | contract           |
+      | CRUDEOIL | MCX      | CRUDEOIL19OCT26FUT |
+      | GOLD     | MCX      | GOLD04DEC26FUT     |
+      | NIFTY    | NFO      | NIFTY27OCT26FUT    |
+
+  # Source: src-tauri/src/agent/tools/near_month.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "on_its_expiry_day_a_contract_is_near_until_it_stops_trading"
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_currency_contract_gives_way_at_half_past_twelve"
+  @FR-AI-130
+  Scenario Outline: A bare name on the day its contract expires
+    Given the <first> future expires today and the <next> one later
+    When the trader asks for <name> at <time>
+    Then the Agent reads the one that expires <which>
+
+    Examples:
+      | name       | first     | next      | time  | which |
+      | NATURALGAS | 09-OCT-26 | 28-OCT-26 | 10:00 | today |
+      | NATURALGAS | 09-OCT-26 | 28-OCT-26 | 23:59 | later |
+      | USDINR     | 09-OCT-26 | 28-OCT-26 | 12:29 | today |
+      | USDINR     | 09-OCT-26 | 28-OCT-26 | 12:31 | later |
+
+  # Source: src-tauri/src/agent/tools/market/contract.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "an_exchange_without_instruments_says_how_to_load_them"
+  # Test: src-tauri/src/agent/tools/market/tests.rs "a_failed_read_says_why_the_name_was_not_placed"
+  @FR-AI-130
+  Scenario: A name that is not an instrument
+    When the Agent reads a name that MCX does not list
+    Then it is told which listed symbols start with that name
+    But while no MCX instruments are loaded it is told how to load them
+
+  # Source: src-tauri/src/agent/tools/trading_sessions.rs
+  # Test: src-tauri/src/agent/tools/market/tests.rs "get_history_keeps_the_last_trading_sessions"
+  # Test: src-tauri/src/agent/tools/trading_sessions.rs "sessions_are_the_days_that_traded"
+  @FR-AI-131
+  Scenario: The last two sessions after a weekend
+    Given the market traded on Thursday, Friday and Monday
+    When the trader asks on Monday for the last two sessions
+    Then the candles of Friday and Monday are read
+
+  # Source: src-tauri/src/agent/tools/price_reference.rs
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "an_intraday_chart_is_measured_from_the_previous_close"
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "a_daily_chart_is_measured_from_its_first_bar"
+  @FR-AI-132
+  Scenario Outline: What a chart is coloured against
+    Given INFY closed yesterday at 1,499.50
+    When the Agent draws INFY in <bars> bars
+    Then the chart is green at or above <price>, and says so
+
+    Examples:
+      | bars     | price                |
+      | 5 minute | 1,499.50             |
+      | daily    | the first bar's close |
+
+  # Source: src-tauri/src/agent/tools/price_reference.rs
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "an_unreadable_previous_close_is_said"
+  @FR-AI-132
+  Scenario: The close of the session before cannot be read
+    When the Agent draws a 5 minute chart and the broker does not give yesterday's close
+    Then the chart is coloured against its first bar
+    And a note under it says so
+
+  # Source: src-tauri/src/agent/tools/snapshot_cards.rs
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_quote_is_drawn_from_the_tools_own_answer_once"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "an_account_card_says_its_mode_and_an_empty_book_is_drawn"
+  @FR-AI-133
+  Scenario Outline: The figures the Agent read are on a card
+    Given <mode> is on
+    When the Agent reads the <read>
+    Then the answer has one card with the figures as they were read
+    And the card says when they were read and that they are of <mode>
+
+    Examples:
+      | read      | mode          |
+      | positions | Live          |
+      | funds     | analyzer mode |
+      | holdings  | analyzer mode |
+      | orders    | analyzer mode |
+
+  # Source: src-tauri/src/agent/tools/snapshot_cards.rs
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "no_card_is_claimed_where_none_is_drawn"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_history_is_charted_once_with_the_price_charts_own_spec"
+  @FR-AI-133
+  Scenario: No card where there is nothing to show
+    When a read fails
+    Then the answer has no card, and the Agent is not told that there is one
+
+  # Source: src-tauri/src/agent/contract/viz.rs
+  # Test: src-tauri/src/agent/contract/viz.rs "an_answer_shows_four_charts_and_any_card_beside_them"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_chart_past_the_answers_four_is_said_to_be_left_out"
+  @FR-AI-134
+  Scenario: The fifth chart of an answer
+    Given an answer already shows four charts
+    When the Agent draws another
+    Then it is left out
+    And the Agent is told so, by the name of the instrument
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_read_outside_the_registry_or_the_chat_is_refused"
+  # Test: src-tauri/src/server/tests/agent_views.rs "a_card_reads_only_for_the_signed_in_trader"
+  @FR-AI-135
+  Scenario Outline: What a card may not do
+    When a page asks a card's read for <what>
+    Then it is refused
+
+    Examples:
+      | what                             |
+      | an order                         |
+      | another person's conversation    |
+      | figures without being signed in  |
+
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/views/tests.rs "an_account_read_is_never_an_earlier_one"
+  @FR-AI-135
+  Scenario: Positions are read again
+    Given a positions card in an answer
+    When the trader switches analyzer mode on and the card is refreshed
+    Then it shows the positions of analyzer mode
+
+  # Source: src/components/agent/viz/snapshot/SnapshotCard.tsx
+  # Test: src/components/agent/viz/snapshot/SnapshotCard.test.tsx "swaps a quote for the realtime card in Quote mode, in place"
+  # Test: src/components/agent/viz/snapshot/SnapshotCard.test.tsx "streams at most twelve instruments, and gives every one back when the page is left"
+  @FR-AI-136
+  Scenario: A card of fifteen quotes goes live
+    Given an answer has a card of 15 quotes
+    When the trader presses Go live
+    Then 12 of them show live prices, and the card says that 3 are not on it
+    And no price is taken for the card once the page is left
+
+  # Source: src/components/agent/viz/snapshot/WatchlistCard.tsx
+  # Test: src/components/agent/viz/snapshot/WatchlistCard.test.tsx "draws no line for a row whose read failed, and keeps the rest"
+  # Test: src/components/agent/viz/VizBlock.test.tsx "draws a snapshot, whose trend line reads in the chat the block is in"
+  @FR-AI-136
+  Scenario: The last session of one instrument cannot be read
+    Given an answer has a card of several quotes
+    When the candles of one of them cannot be read
+    Then that row has no line, and its figures stay
+    And the other rows have theirs
+
+  # Source: src/components/agent/viz/snapshot/AccountCards.tsx
+  # Test: src/components/agent/viz/snapshot/AccountCards.test.tsx "gives no total while the P&L of one row is missing"
+  # Test: src/components/agent/viz/snapshot/AccountCards.test.tsx "marks Analyzer funds, and says when a figure is missing rather than writing zero"
+  @FR-AI-137
+  Scenario: The broker did not report the P&L of one position
+    Given an answer has a card of two positions
+    When the P&L of one of them is missing
+    Then that figure is shown as not reported
+    And the card shows no total P&L
+
+  # Source: src-tauri/src/agent/switches.rs
+  # Test: src-tauri/src/agent/chat/tests/switches.rs "an_order_asked_for_with_trading_off_shows_the_switchs_card"
+  # Test: src/components/agent/viz/SettingOffCard.test.tsx "names the switch and where it is, and its button opens that page"
+  @FR-AI-138
+  Scenario: An order is asked for while trading from the Agent is off
+    Given Let the agent place orders is off
+    When the trader asks the Agent to buy
+    Then the answer has a card that names the switch and its page, Agent settings, Trading
+    And its button opens that page
+    And the switch is still off
+
+  # Source: src-tauri/src/agent/settings/policy.rs
+  # Test: src-tauri/src/agent/settings/tests.rs "a_run_is_told_the_switches_that_are_off_on_its_surface"
+  # Test: src-tauri/src/agent/mcp/tests/toolkit.rs "the_switch_and_a_connector_decide_the_toolkit_and_the_section"
+  @FR-AI-138
+  Scenario Outline: The switches the Agent names
+    Given <switch> is off
+    When the trader asks <where>
+    Then the Agent <answer>
+
+    Examples:
+      | switch                                     | where                             | answer             |
+      | Let a spoken request reach the order tools | by voice                          | names the switch   |
+      | Let a spoken request reach the order tools | in the chat                       | does not name it   |
+      | Let the agent use connectors               | with a connector set up           | names the switch   |
+      | Let the agent use connectors               | with no connector set up          | does not name it   |
+
+  # Source: src/lib/desktop.ts
+  # Test: src/lib/desktop.test.ts "asks the app window for its save window, and downloads nothing"
+  # Test: src/lib/desktop.test.ts "downloads the file in a browser"
+  # Test: src-tauri/src/commands/save_card.rs "a_card_is_saved_as_the_bytes_the_page_drew"
+  @FR-AI-139
+  Scenario Outline: A card is saved
+    Given an answer with a card, open <where>
+    When the trader chooses <format> under "Save this card"
+    Then <result>
+
+    Examples:
+      | where             | format      | result                                                  |
+      | in the app window | Save as PNG | the save window opens, and the PNG goes where they say   |
+      | in the app window | Save as PDF | the save window opens, and the PDF goes where they say   |
+      | in a browser      | Save as PNG | the browser downloads the PNG                            |
+      | in a browser      | Save as PDF | the browser downloads the PDF                            |
+
+  # Source: src-tauri/src/commands/save_card.rs
+  # Test: src-tauri/src/commands/save_card.rs "a_place_that_cannot_be_written_is_told_without_its_path"
+  # Test: src/components/agent/viz/SavableCard.test.tsx "says so when the card cannot be drawn"
+  @FR-AI-139
+  Scenario: A card cannot be saved
+    Given the folder the trader chose cannot be written
+    When they save the card there
+    Then they are told that it was not saved
+    And the card can be saved again
+
+  # Source: src-tauri/src/agent/tools/show_data.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_read_is_labelled_drawn_and_kept_with_the_answer"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "every_read_is_drawn_as_the_web_draws_it"
+  @FR-AI-140
+  Scenario: A read is shown as the view it fits
+    Given the Agent read the day's change of three shares
+    When it shows them as a change
+    Then the view has those three figures, as the tool answered them
+    And the model was told which view was drawn, and none of its figures
+    And the view is there when the chat is opened again
+
+  # Source: src-tauri/src/agent/run/recorder.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_view_and_a_question_in_one_answer_are_both_shown_and_kept"
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_message_taken_in_keeps_the_answers_reads_and_its_count_of_views"
+  @FR-AI-140
+  Scenario: A view, a question and a message in one answer
+    Given the Agent read figures and drew a view of them
+    When the trader sends a message into the answer
+    Then the Agent can still draw what it read, up to the answer's four views
+    And a question it asks at the end stands beside the views, also when the chat is opened again
+
+  # Source: src-tauri/src/agent/data/results.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_read_of_an_earlier_turn_is_not_drawn_again"
+  @FR-AI-140
+  Scenario Outline: A read of an earlier answer
+    Given the Agent read figures in an earlier answer
+    And <since>
+    When it asks to draw them
+    Then nothing is drawn, and it is told to read them again
+
+    Examples:
+      | since                                   |
+      | nothing else happened                   |
+      | the earlier turns were summarised since |
+      | the trader started fresh since          |
+
+  # Source: src-tauri/src/agent/data/shapes/mod.rs
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_read_that_left_rows_out_is_a_table"
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "a_read_that_does_not_fit_is_a_table_that_says_why"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "shows a table, and why, when the result fits no chart"
+  @FR-AI-140
+  Scenario Outline: A read is shown as a table instead
+    Given the Agent read <read>
+    When it asks for a ranking
+    Then the rows are shown as a table
+    And a line says <why>
+
+    Examples:
+      | read                          | why                                    |
+      | one order                     | that a ranking needs at least two rows |
+      | the first rows of a long list | how many rows the read left out        |
+
+  # Source: src-tauri/src/agent/tools/show_data.rs
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "what_it_cannot_draw_is_refused_with_what_to_send"
+  # Test: src-tauri/src/agent/data/results.rs "a_label_of_another_turn_is_told_from_an_unknown_one"
+  # Test: src-tauri/src/agent/chat/tests/views.rs "an_approved_calls_answer_is_never_a_read"
+  @FR-AI-140
+  Scenario Outline: The model names something that is no read of this turn
+    Given the Agent read quotes in this turn
+    When the model asks for a view of <something>
+    Then nothing is drawn
+    And the model is told what it can name
+
+    Examples:
+      | something                     |
+      | a price it typed              |
+      | a read of an earlier question |
+      | an order that was approved    |
+
+  # Source: src-tauri/src/agent/data/shapes/bars.rs
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_move_is_worked_out_from_the_reads_own_two_prices"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_move_stays_beside_its_own_rows_prices"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "instruments_are_indexed_from_the_first_time_they_share"
+  @FR-AI-141
+  Scenario: A move is worked out only where both prices are known
+    Given a read of INFY at 1520.50 with a previous close of 1510.00
+    And of a contract that has no previous close
+    When the Agent shows the change
+    Then INFY is up 0.70 percent
+    And the contract has no move, in the view and in its table
+
+  # Source: src-tauri/src/agent/data/shapes/over_time.rs
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "a_history_says_its_last_day_is_still_running"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "every_read_is_drawn_as_the_web_draws_it"
+  @FR-AI-141
+  Scenario Outline: The last period still runs
+    Given daily closes up to <day>, of a contract on <exchange>
+    When the Agent shows them at <time>
+    Then the last day is marked <mark>
+
+    Examples:
+      | day         | exchange | time      | mark                 |
+      | a trade day | NSE      | 12:00 IST | as still in progress |
+      | a trade day | MCX      | 22:30 IST | as still in progress |
+      | a trade day | MCX      | 23:55 IST | as complete          |
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "marks a value the read does not have, and never writes it as zero"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "gives each result of its own a table and its notes, named by that result"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_missing_open_interest_is_no_bar_of_zero"
+  @FR-AI-142
+  Scenario: The rows behind a view
+    Given a read of open interest in which one contract has none reported
+    When the trader looks at its rows
+    Then that contract's open interest is marked as missing
+    And a contract whose open interest is zero shows 0
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/tests.rs "every_read_names_a_tool_that_only_reads"
+  # Test: src-tauri/src/agent/views/tests.rs "the_choices_of_a_view_are_read_like_its_figures"
+  @FR-AI-143
+  Scenario: A view reads what the Agent's own read tools read
+    Given the list of what a view may read
+    Then each entry is a tool that reads
+    And none of them waits for the trader's approval
+
+  # Source: src-tauri/src/agent/views/shapes.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_combined_premium_is_its_legs_added_where_both_traded"
+  @FR-AI-143
+  Scenario: The combined premium of two legs
+    Given a call that closed at 120 and 125 and a put that closed at 80 and 70
+    And a third candle that only the call has
+    When a view reads their combined premium, both bought
+    Then it has 200 and 195
+    And the third candle is left out, and said to be
+
+  # Source: src-tauri/src/services/options_service/chain_answer.rs
+  # Test: src-tauri/src/services/options_service/pricing_tests.rs "a_gap_is_a_zero_in_public_and_null_for_a_reader_that_asks"
+  # Test: src-tauri/src/agent/tools/options/tests.rs "the_agent_reads_a_missing_open_interest_as_missing"
+  # Test: src-tauri/src/agent/views/tests.rs "open_interest_by_strike_keeps_a_gap_apart_from_a_zero"
+  @FR-AI-144
+  Scenario: The Agent reads a chain with a gap
+    Given an option the broker sent no open interest for
+    And an option whose open interest is zero
+    When the Agent reads the chain
+    Then the first has no open interest and the second has 0
+    And the Agent is told that one option's open interest is missing
+    And a program that asks the public API still gets 0 for both
+
+  # Source: src-tauri/src/agent/tools/viz.rs
+  # Test: src-tauri/src/agent/tools/viz/tests.rs "open_interest_with_a_gap_has_no_total_and_no_ratio"
+  @FR-AI-144
+  Scenario: The open interest chart of a chain with a gap
+    Given an option the broker sent no open interest for
+    When the Agent draws open interest by strike
+    Then that option has no bar
+    And the answer has no total, no put-call ratio and no highest strike

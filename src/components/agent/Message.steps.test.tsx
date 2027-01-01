@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _resetLiveStatusForTests, putTurnStatus } from '@/lib/agent/liveStatus'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import { Message } from './Message'
+import { MASCOT_STANDS_MS } from './TurnStatusLine'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -15,13 +16,34 @@ afterEach(() => {
 })
 
 describe("a running turn's status line", () => {
+  it('shows the bot in its colour thinking, then its working dots', () => {
+    vi.useFakeTimers()
+    const look = { color: '#12ab34', face_color: null, shape: 'star' }
+    const empty = createAgentMessage('assistant', '', { streaming: true })
+    const { container } = render(<Message message={empty} look={look} />)
+
+    const line = screen.getByTestId('turn-status')
+    expect(line).toHaveTextContent('Thinking')
+    expect(line.querySelector('svg')).toHaveAttribute('data-mascot-state', 'thinking')
+    expect(container.querySelector('[id$="-fill"] stop:nth-child(2)')).toHaveAttribute(
+      'stop-color',
+      '#12ab34'
+    )
+
+    act(() => vi.advanceTimersByTime(MASCOT_STANDS_MS))
+    act(() => vi.advanceTimersByTime(300))
+    expect(line.querySelector('svg')).toBeNull()
+    expect(screen.getByTestId('working-dots').firstElementChild).toHaveStyle({
+      backgroundColor: '#12ab34',
+    })
+  })
+
   it('thinks from the first moment, in words that change while it says nothing else', () => {
     vi.useFakeTimers()
     render(<Message message={createAgentMessage('assistant', '', { streaming: true })} />)
 
     const line = screen.getByTestId('turn-status')
     expect(line).toHaveTextContent(/^Thinking$/)
-    expect(screen.getByTestId('working-dots')).toBeInTheDocument()
 
     act(() => vi.advanceTimersByTime(6000))
     expect(line).toHaveTextContent('Thinking it through')

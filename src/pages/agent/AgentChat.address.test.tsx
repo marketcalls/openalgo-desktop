@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, Conversation, MessageHit } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
+import { builtinBot } from '@/test/botFixtures'
 import AgentChat from './AgentChat'
 
 function chat(id: number, title: string): Conversation {
@@ -85,7 +86,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: AgentStreamRequest) => {
-    api.streams.push({ path: request.path, body: request.body })
+    api.streams.push({ path: request.path, body: request.body as Record<string, unknown> })
     for (const frame of api.replies) request.onFrame(frame)
     await api.streaming
   },
@@ -95,6 +96,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listQueued: async () => [],
   listModels: async () => [],
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => Object.values(stored),
@@ -217,7 +219,7 @@ describe('AgentChat addresses', () => {
     expect(address()).toHaveTextContent('/agent/c/41')
 
     await user.click(screen.getByRole('button', { name: 'Browser back' }))
-    expect(await screen.findByText('Ask the agent')).toBeInTheDocument()
+    expect(await screen.findByText('Ask OpenAlgo')).toBeInTheDocument()
     expect(address()).toHaveTextContent(/^\/agent$/)
   })
 
@@ -301,7 +303,7 @@ describe('AgentChat with an answer still running', () => {
     expect(screen.queryByText('Still pricing the legs.')).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'New chat' }))
-    expect(await screen.findByText('Ask the agent')).toBeInTheDocument()
+    expect(await screen.findByText('Ask OpenAlgo')).toBeInTheDocument()
     end()
   })
 })

@@ -7,8 +7,9 @@
 //! sections. Until they are installed a run gets the safe answer: trading
 //! off, no override, no external data, the shipped voice persona.
 
-use crate::agent::contract::tool::{Capabilities, Surface};
+use crate::agent::contract::tool::{BotScope, Capabilities, Surface};
 use crate::agent::prompts::PromptSection;
+use crate::agent::switches::Switch;
 use crate::state::AppState;
 
 /// The settings one run is built with, read once when it is built.
@@ -23,6 +24,11 @@ pub struct RunSettings {
     /// The external data switch (`mcp_enabled`), already false when no
     /// server is registered for the surface.
     pub mcp_enabled: bool,
+    /// The trader has a connector for this surface, whatever the switch says.
+    pub has_connectors: bool,
+    /// The trader's switches that keep an ability off on this surface, for
+    /// the run to name.
+    pub switches_off: Vec<Switch>,
     /// The trader's replacement system prompt (`system_prompt`); blank is
     /// none.
     pub system_prompt_override: Option<String>,
@@ -50,6 +56,13 @@ impl RunPolicy for DefaultPolicy {
 /// section). A source that cannot build its section returns none and logs:
 /// it costs that section, never the run.
 pub trait SectionSource: Send + Sync {
-    fn sections(&self, app: &AppState, surface: Surface, caps: &Capabilities)
-        -> Vec<PromptSection>;
+    /// The sections of a run on `surface` with `caps`, for the bot `scope`
+    /// narrows it to.
+    fn sections(
+        &self,
+        app: &AppState,
+        surface: Surface,
+        caps: &Capabilities,
+        scope: &BotScope,
+    ) -> Vec<PromptSection>;
 }
