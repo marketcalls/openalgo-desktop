@@ -1,23 +1,23 @@
 //! The ChatGPT plan's sign-in, as the model registry sees it.
 //!
-//! A `chatgpt/` model runs on the trader's ChatGPT Plus or Pro sign-in,
-//! not on a key (the web's `chatgpt_oauth.py`). The sign-in itself, its
-//! device flow, its token custody and refresh, belongs to the ChatGPT part
-//! (the chatgpt-voice lane), which installs a [`PlanSignIn`] with
-//! `app.agent.set_plan`. Until it does, no plan is signed in: the setup
-//! gate says so and a plan model is refused with the web's sentence.
+//! A `chatgpt/` model runs on the trader's ChatGPT plan, not on a key (the
+//! web's `chatgpt_oauth.py`). The sign-in itself, the custody of its tokens
+//! and their renewal belong to [`crate::agent::chatgpt`], which installs a
+//! [`PlanSignIn`] with `app.agent.set_plan`. Until it does, no plan is
+//! signed in: the setup gate says so and a plan model is refused with the
+//! web's sentence.
 
 use crate::agent::contract::model::{ModelError, ProviderCredentials};
 use crate::state::AppState;
 use std::sync::Arc;
 
 /// The web's `ensure_ready` refusal when no plan is signed in.
-pub const NOT_SIGNED_IN: &str = "This model runs on a ChatGPT subscription and no subscription is authorised. Sign in to ChatGPT from agent settings.";
+pub const NOT_SIGNED_IN: &str = "Sign in with ChatGPT in agent settings to use your ChatGPT plan.";
 
 /// The ChatGPT plan's sign-in.
 pub trait PlanSignIn: std::any::Any + Send + Sync {
     /// Whether a plan turn can authenticate now: no network, never a
-    /// device login (the setup gate's `chatgpt_authorised`).
+    /// sign-in (the setup gate's `chatgpt_authorised`).
     fn is_authorised(&self, app: &AppState) -> bool;
 
     /// Before a plan model runs or is tested (the web's `ensure_ready`):
@@ -25,7 +25,7 @@ pub trait PlanSignIn: std::any::Any + Send + Sync {
     fn ensure_ready(&self, app: &AppState) -> Result<(), String>;
 
     /// The credential each plan request fetches: the access token, renewed
-    /// when it is about to expire, and the account header.
+    /// when it is about to expire.
     fn credentials(&self, app: &Arc<AppState>) -> Arc<dyn ProviderCredentials>;
 
     /// The app signs out, locks, resets or quits: a sign-in waiting for

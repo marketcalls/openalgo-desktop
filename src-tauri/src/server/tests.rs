@@ -275,6 +275,8 @@ mod agent_config;
 mod agent_chatgpt_search;
 // D-006: the Agent's audit trail, read.
 mod agent_audit;
+// What the Agent's pages update on (services/agent/events.py).
+mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
 // Flow's workflow routes (blueprints/flow.py).
@@ -696,6 +698,8 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         "GET /agent/api/conversations/{id}",
         "DELETE /agent/api/conversations/{id}",
         "DELETE /agent/api/conversations/{id}/messages/{message_id}",
+        "PUT /agent/api/conversations/{id}/model",
+        "POST /agent/api/conversations/{id}/live",
         "POST /agent/api/chat/stream",
         "POST /agent/api/chat/confirm",
         "POST /agent/api/chat/{run_id}/cancel",
@@ -882,11 +886,18 @@ async fn a_completed_sign_in_stamps_the_password_check() {
 
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
-    let public: Vec<String> = routes::table()
+    let mut public: Vec<String> = routes::table()
         .into_iter()
         .filter(|s| !matches!(s.access, Access::User | Access::UserJson))
         .map(|s| format!("{} {}", s.method, s.path))
         .collect();
+    // The server build alone takes the ChatGPT sign-in tool's upload: its
+    // one-use import code, which the signed-in trader made, is the
+    // credential.
+    const IMPORT: &str = "POST /agent/api/chatgpt/import";
+    let import = public.iter().any(|r| r == IMPORT);
+    assert_eq!(import, crate::edition::SERVER);
+    public.retain(|r| r != IMPORT);
     assert_eq!(
         public,
         vec![

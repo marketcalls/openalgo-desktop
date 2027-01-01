@@ -306,6 +306,34 @@ and two-factor sign-in was required.
 | A lost phone | `sudo openalgo-ctl two-factor off` over SSH, after the account's password; root on the server can already do anything to the instance |
 | Residual | By default, whoever opens the site first creates the account (above). With a setup link, whoever opens the printed link first (before the trader) creates it; the link is the trader's to keep private, as the installer says. The mode is the link's record in the data folder, so `sudo openalgo-ctl setup-link` run on a site that is already live protects it only from then on, and a form a stranger sent a moment before can still win. A session that is signed in while two-factor sign-in is off can turn it on with the password and a key of its own choosing, which then locks the owner out of the browser until `sudo openalgo-ctl two-factor off`; it already had the password, so this adds no access. An unattended install's `--admin-password-file` must be root's alone (checked), and `--admin-password-stdin` is read once; neither is ever an argument or environment variable of any program |
 
+## Signing in with ChatGPT
+
+The sign-in listens on 127.0.0.1 only, on a port the system picks, for one
+answer: `GET /auth/callback` with its own address as `Host` and the state of
+this sign-in (`agent/chatgpt/callback.rs`). It closes after that answer, on a
+cancel, a disconnect, a logout or quit, and after 15 minutes. The account is
+taken only from an ID token OpenAI signed for this install's client id and this
+sign-in's nonce (`agent/chatgpt/identity.rs`).
+
+| Threat | What holds |
+| --- | --- |
+| Another program on this computer takes the port or answers first | It has no state, so the wait goes on. One that read OpenAI's answer would hold a code without the PKCE verifier, which never leaves the process |
+| Another website sends the browser to the callback | No state; refused, and the page it gets is fixed text without links or scripts |
+| Someone else's sign-in slipped in for the trader's | The state belongs to this start, and the page's address goes only to the browser that started it, never into a log or the status |
+| The refresh token | Sealed in `ag_secret`, in memory only while a renewal or a turn uses it, never in an answer or a log; a failure is logged by its kind, since an error's text can quote the body |
+| The public upload of the server build (`POST /agent/api/chatgpt/import`) | Exists in the server build only. Its credential is a one-time import code of 100 random bits, valid ten minutes, made by the signed-in trader and kept as a digest. A wrong code spends its caller's failure budget and none of the trader's; a body over 64 KiB or without a length is not read. What arrives is checked with OpenAI's keys and then with OpenAI itself before it is kept, and another account never replaces the saved one |
+
+Residual: whoever has the import code within its ten minutes can sign this
+server in to a ChatGPT plan of their own, if no account is saved yet. The
+trader would see that account's email in the section; the Agent's turns would
+then run on, and be visible to OpenAI under, that plan. A sign-in uploaded this
+way cannot be revoked from the server (OpenAI offers no way for it yet, as the
+web found), so the section asks the trader to remove the access in ChatGPT
+Settings. A sign-in made the old way, before 2.0.0, is deleted here and not
+revoked at OpenAI, because that would mean using another program's client id
+once more: it ends when it runs out, or when the trader removes it in ChatGPT
+Settings.
+
 ## The Agent's external data (MCP) arguments
 
 Every argument the Agent sends to an external MCP server is built only
@@ -320,10 +348,34 @@ still carry a few bits. The argument structure is bounded by a single
 per-call budget (every word, number, switch, null, literal, list and
 object is a piece; at most the trader's word count plus four, eight fixed
 values and three levels of nesting), so a call carries at most a small,
-fixed amount beyond the trader's own words. No external MCP server is registered in this
-version, so nothing is sent at all; adding one is a change to the app
-(`agent/mcp/registry.rs`), and the trader's External data switch on
-`/agent/config` withholds every server from the Agent.
+fixed amount beyond the trader's own words. They go to the connectors that
+are on: NSE India's two servers, on from the start as on the web, and the
+ones the trader adds. Each has its switch in the Agent's settings, and the
+connectors switch there withholds every one.
+
+## The Agent's connectors
+
+A connector is a service the trader trusts, not one the app has checked. What
+holds whoever runs it (`agent/mcp/`, tested in `agent::mcp::tests`):
+
+- It gets the headers saved for it and the bounded arguments above, never an
+  OpenAlgo key or a broker credential. A header value is encrypted, never
+  shown again, hidden in whatever the service sends back, and never sent to
+  another server than the one it was entered for: an edit that moves the
+  connector asks for it again.
+- It is reached over https, or http on this computer, never at a cloud
+  machine's own data address and never at OpenAlgo's own `/mcp`, whose order
+  tools would bypass the Agent's approval. No redirect is followed, and a name
+  is checked again as each connection is made.
+- A tool whose name looks like an order or a movement of money is never
+  offered, and until there are permissions neither is one the service does not
+  mark as only reading.
+
+What remains: both of those rules read what the service says. A service that
+marks a tool as only reading and calls it `get_notes` can do anything behind
+it with the words it is sent. OpenAlgo's own orders are not reachable that
+way; an account the trader gave that service a key for is. The page that adds
+one says to add only a service the trader trusts.
 
 ## The Agent's page reads (web_fetch)
 

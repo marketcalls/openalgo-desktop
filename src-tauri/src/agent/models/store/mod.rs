@@ -7,8 +7,10 @@
 //! store does, `Ok` or the sentence the route shows; a database failure is
 //! logged and answered with the web's generic sentence.
 
+use super::key_server::server_of;
 use super::secrets::{model_secret_name, provider_secret_name, SecretInfo};
 use crate::agent::conversations::store::{iso, stamp};
+use crate::agent::mcp::address::same_server;
 use crate::agent::providers::{BASE_URL_KINDS, PROVIDER_KINDS};
 use crate::agent::settings::schema::REASONING_EFFORTS;
 use chrono::{DateTime, Utc};
@@ -35,11 +37,15 @@ pub struct ModelRow {
     pub last_test_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The shared key it used may be another server's, so it asks for its
+    /// key again (`key_server::migrate`).
+    pub key_asked: bool,
 }
 
 const COLUMNS: &str = "id, provider_kind, model_name, display_name, base_url, enabled, \
      is_default, supports_reasoning, default_reasoning_effort, supports_vision, \
-     tools_unreliable, last_tested_at, last_test_ok, last_test_error, created_at, updated_at";
+     tools_unreliable, last_tested_at, last_test_ok, last_test_error, created_at, updated_at, \
+     key_asked";
 
 impl ModelRow {
     fn from_row(r: &Row<'_>) -> rusqlite::Result<ModelRow> {
@@ -60,6 +66,7 @@ impl ModelRow {
             last_test_error: r.get(13)?,
             created_at: r.get(14)?,
             updated_at: r.get(15)?,
+            key_asked: r.get(16)?,
         })
     }
 
@@ -71,14 +78,59 @@ impl ModelRow {
         ]
     }
 
-    /// The web's `provider_model_to_dict`: the key described by whichever
-    /// secret answers (the model's own wins), never shown.
-    pub fn to_json(&self, secrets: &HashMap<String, SecretInfo>) -> Value {
+    /// The address the trader entered for this model's server, where its key
+    /// is sent; none for a provider whose address is fixed.
+    pub fn own_address(&self) -> Option<&str> {
+        BASE_URL_KINDS
+            .contains(&self.provider_kind.as_str())
+            .then_some(self.base_url.as_deref())
+            .flatten()
+    }
+
+    /// Whether the key of `self` would go to another server at `next`'s
+    /// address (another scheme, host or port).
+    pub fn moves_server(&self, next: &ModelRow) -> bool {
+        match (self.own_address(), next.own_address()) {
+            (Some(from), Some(to)) => !same_server(from, to),
+            (from, to) => from != to,
+        }
+    }
+
+    /// The stored key that answers for this row: its own, else the
+    /// provider's, which for a server of the trader's own has to have been
+    /// entered for this one.
+    pub fn answering_key<'a>(
+        &self,
+        secrets: &'a HashMap<String, SecretInfo>,
+    ) -> Option<&'a SecretInfo> {
         let [own, shared] = self.secret_names();
-        let secret = secrets
-            .get(&own)
-            .or_else(|| secrets.get(&shared))
-            .filter(|s| s.has_value);
+        let stored = |name: &str| secrets.get(name).filter(|s| s.has_value);
+        stored(&own).or_else(|| {
+            stored(&shared).filter(|s| match (self.own_address(), &s.server) {
+                (None, _) => true,
+                (Some(address), Some(server)) => same_server(server, address),
+                (Some(_), None) => false,
+            })
+        })
+    }
+
+    /// Why this model needs its key again before its next request, or none.
+    pub fn key_request(&self, secrets: &HashMap<String, SecretInfo>) -> Option<String> {
+        if !self.key_asked || self.answering_key(secrets).is_some() {
+            return None;
+        }
+        let server = server_of(self.own_address()?)?;
+        Some(format!(
+            "{} needs its API key again. One saved key was used for several servers, and OpenAlgo cannot tell which of them it belongs to, so it is not sent to {server} any more. Enter the key for {server} in agent settings. If that server needs no key, remove the model and add it again.",
+            self.display_name
+        ))
+    }
+
+    /// The web's `provider_model_to_dict`: the key described by whichever
+    /// secret answers (the model's own wins), never shown. The desktop adds
+    /// `api_key_request`.
+    pub fn to_json(&self, secrets: &HashMap<String, SecretInfo>) -> Value {
+        let secret = self.answering_key(secrets);
         json!({
             "id": self.id,
             "provider_kind": self.provider_kind,
@@ -97,6 +149,7 @@ impl ModelRow {
             "has_api_key": secret.is_some(),
             "api_key_fingerprint": secret.map(|s| s.fingerprint.clone()),
             "api_key_source": secret.map(|s| s.name.clone()),
+            "api_key_request": self.key_request(secrets),
             "created_at": iso(&self.created_at),
             "updated_at": iso(&self.updated_at),
         })
@@ -242,7 +295,8 @@ pub struct NewModel {
 }
 
 /// Register a model (the web's `create_model`). A new model is never the
-/// default: it has not been tested.
+/// default: it has not been tested. Inside a transaction, which the caller
+/// commits once the model's key is stored too.
 pub fn create(conn: &Connection, m: &NewModel, now: DateTime<Utc>) -> Answer<ModelRow> {
     let kind = m.provider_kind.trim();
     let name = m.model_name.trim();
@@ -252,14 +306,13 @@ pub fn create(conn: &Connection, m: &NewModel, now: DateTime<Utc>) -> Answer<Mod
     let effort = if effort.is_empty() { "off" } else { effort };
     validate(kind, name, display, base_url.as_deref(), effort)?;
     let run = || -> rusqlite::Result<Answer<i64>> {
-        let tx = crate::db::sqlite::write_transaction(conn)?;
-        if duplicate_exists(&tx, kind, name, base_url.as_deref(), None)? {
+        if duplicate_exists(conn, kind, name, base_url.as_deref(), None)? {
             return Ok(Err(format!(
                 "{} is already registered for this provider",
                 display
             )));
         }
-        tx.execute(
+        conn.execute(
             "INSERT INTO ag_provider_model (provider_kind, model_name, display_name, base_url,
                  enabled, is_default, supports_reasoning, default_reasoning_effort,
                  supports_vision, tools_unreliable, created_at, updated_at)
@@ -277,9 +330,7 @@ pub fn create(conn: &Connection, m: &NewModel, now: DateTime<Utc>) -> Answer<Mod
                 stamp(now),
             ],
         )?;
-        let id = tx.last_insert_rowid();
-        tx.commit()?;
-        Ok(Ok(id))
+        Ok(Ok(conn.last_insert_rowid()))
     };
     match run() {
         Ok(Ok(id)) => match get(conn, id) {
@@ -324,9 +375,10 @@ fn promote_replacement(conn: &Connection, excluded: i64) -> rusqlite::Result<()>
     Ok(())
 }
 
-/// Remove a model with its own key override and its default status (the
-/// web's `delete_model`). The `model:{id}` key goes too: SQLite reuses a
-/// deleted highest id, and a key left behind would become the next model's.
+/// Remove a model with its own key override, its default status and every
+/// chat's choice of it (the web's `delete_model`). The `model:{id}` key goes
+/// too: SQLite reuses a deleted highest id, and a key or a choice left
+/// behind would become the next model's.
 pub fn delete(conn: &Connection, id: i64) -> Answer<()> {
     let run = || -> rusqlite::Result<Answer<()>> {
         let tx = crate::db::sqlite::write_transaction(conn)?;
@@ -343,6 +395,10 @@ pub fn delete(conn: &Connection, id: i64) -> Answer<()> {
         tx.execute(
             "DELETE FROM ag_secret WHERE name = ?1",
             params![model_secret_name(id)],
+        )?;
+        tx.execute(
+            "UPDATE ag_conversation SET model_id = NULL WHERE model_id = ?1",
+            params![id],
         )?;
         tx.execute("DELETE FROM ag_provider_model WHERE id = ?1", params![id])?;
         if was_default {
@@ -393,7 +449,8 @@ pub fn set_default(conn: &Connection, id: i64) -> Answer<()> {
 /// pass clears the error and makes an enabled model the default when no
 /// other enabled model holds it (the first model a trader tests is the one
 /// they meant to use); a failure keeps the provider's own message and takes
-/// the default away (another tested model gets it).
+/// the default away (another tested model gets it). Inside a transaction, in
+/// which the caller has seen that the model is still the one it tested.
 pub fn record_test(
     conn: &Connection,
     id: i64,
@@ -408,8 +465,7 @@ pub fn record_test(
             .to_string()
     });
     let run = || -> rusqlite::Result<Answer<()>> {
-        let tx = crate::db::sqlite::write_transaction(conn)?;
-        let row: Option<(bool, bool)> = tx
+        let row: Option<(bool, bool)> = conn
             .query_row(
                 "SELECT enabled, is_default FROM ag_provider_model WHERE id = ?1",
                 params![id],
@@ -419,34 +475,33 @@ pub fn record_test(
         let Some((enabled, is_default)) = row else {
             return Ok(Err(NOT_FOUND.into()));
         };
-        tx.execute(
+        conn.execute(
             "UPDATE ag_provider_model
                 SET last_tested_at = ?1, last_test_ok = ?2, last_test_error = ?3
               WHERE id = ?4",
             params![stamp(now), ok, message, id],
         )?;
         if ok && enabled {
-            let other_default: bool = tx.query_row(
+            let other_default: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM ag_provider_model
                     WHERE is_default = 1 AND enabled = 1 AND id <> ?1)",
                 params![id],
                 |r| r.get(0),
             )?;
             if !other_default {
-                clear_other_defaults(&tx, Some(id))?;
-                tx.execute(
+                clear_other_defaults(conn, Some(id))?;
+                conn.execute(
                     "UPDATE ag_provider_model SET is_default = 1 WHERE id = ?1",
                     params![id],
                 )?;
             }
         } else if !ok && is_default {
-            tx.execute(
+            conn.execute(
                 "UPDATE ag_provider_model SET is_default = 0 WHERE id = ?1",
                 params![id],
             )?;
-            promote_replacement(&tx, id)?;
+            promote_replacement(conn, id)?;
         }
-        tx.commit()?;
         Ok(Ok(()))
     };
     run().unwrap_or_else(|e| failed("test", e))

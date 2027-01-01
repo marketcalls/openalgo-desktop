@@ -1,11 +1,12 @@
 //! The real HTTP transport against a local fake MCP server on an ephemeral
 //! port, its answers written from rmcp's own model types (the MCP SDK the
 //! desktop's server uses): the handshake, the session header, a JSON and an
-//! event-stream reply, UTF-8, an expired session, no redirect followed and
-//! a read timeout.
+//! event-stream reply, UTF-8, an expired session, no redirect followed, a
+//! read timeout, and a tool call that takes longer than one.
 
 use crate::agent::mcp::client::McpClient;
 use crate::agent::mcp::registry::McpServerSpec;
+use crate::agent::mcp::testing::{found, Keyless};
 use crate::agent::mcp::transport::{HttpTransport, SystemClock};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -26,6 +27,7 @@ struct Seen {
     sessions: Vec<Option<String>>,
     forget_next: bool,
     issued: usize,
+    dripped: usize,
 }
 
 type Shared = Arc<Mutex<Seen>>;
@@ -102,6 +104,30 @@ async fn silent() -> Response {
     StatusCode::OK.into_response()
 }
 
+/// A tool that answers after three read timeouts; everything else at once.
+async fn patient(state: State<Shared>, headers: HeaderMap, body: String) -> Response {
+    if body.contains("tools/call") {
+        tokio::time::sleep(READ * 3).await;
+    }
+    mcp(state, headers, body).await
+}
+
+/// A tool whose answer never ends: a keep-alive comment every now and then.
+async fn drip(state: State<Shared>, headers: HeaderMap, body: String) -> Response {
+    if !body.contains("tools/call") {
+        return mcp(state, headers, body).await;
+    }
+    state.lock().dripped += 1;
+    let comments = futures_util::stream::unfold((), |()| async {
+        tokio::time::sleep(READ / 2).await;
+        Some((Ok::<_, std::io::Error>(": keepalive\n\n"), ()))
+    });
+    let body = axum::body::Body::from_stream(comments);
+    ([("content-type", "text/event-stream")], body).into_response()
+}
+
+const READ: Duration = Duration::from_millis(200);
+
 struct Fake {
     port: u16,
     seen: Shared,
@@ -120,6 +146,8 @@ async fn fake() -> Fake {
         .route("/mcp", post(mcp))
         .route("/moved", post(moved))
         .route("/silent", post(silent))
+        .route("/patient", post(patient))
+        .route("/drip", post(drip))
         .with_state(seen.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -129,7 +157,11 @@ async fn fake() -> Fake {
     Fake { port, seen, task }
 }
 
-fn client(port: u16, path: &str, read: Duration) -> McpClient {
+fn client(port: u16, path: &str, read: Duration) -> Keyless {
+    client_of(port, path, read, Duration::from_secs(25))
+}
+
+fn client_of(port: u16, path: &str, read: Duration, call: Duration) -> Keyless {
     let mut spec = McpServerSpec::new(
         "local",
         "Local data",
@@ -138,13 +170,14 @@ fn client(port: u16, path: &str, read: Duration) -> McpClient {
         "u",
     );
     spec.read_timeout = read;
+    spec.call_deadline = call;
     spec.max_retries = 0;
-    let transport = HttpTransport::new(spec.connect_timeout, spec.read_timeout).unwrap();
-    McpClient::new(
+    let transport = HttpTransport::new(spec.connect_timeout).unwrap();
+    Keyless(McpClient::new(
         Arc::new(spec),
         Arc::new(transport),
         Arc::new(SystemClock::default()),
-    )
+    ))
 }
 
 #[tokio::test]
@@ -152,11 +185,7 @@ async fn the_real_transport_speaks_to_an_mcp_server() {
     let f = fake().await;
     let c = client(f.port, "/mcp", Duration::from_secs(10));
     let check = c.check().await;
-    assert!(check.ok, "{:?}", check);
-    assert_eq!(
-        (check.tool_count, check.server_name.as_str()),
-        (1, "rmcp-fake")
-    );
+    assert_eq!(found(&check), (1, "rmcp-fake"));
     let tools = c.list_tools(false).await.unwrap();
     assert!(tools[0]["description"]
         .as_str()
@@ -202,4 +231,37 @@ async fn a_server_that_holds_the_request_times_out() {
         .unwrap_err();
     assert_eq!(e.code(), "timed_out");
     assert!(e.message.starts_with("Local data took too long to answer."));
+}
+
+/// A silent tool is waited for past the read timeout, up to the call's own
+/// deadline; a listing on the same server is not.
+#[tokio::test]
+async fn a_tool_answer_slower_than_the_read_timeout_is_waited_for() {
+    let f = fake().await;
+    let c = client(f.port, "/patient", READ);
+    let r = c.call_tool("get_close", &Map::new()).await.unwrap();
+    assert_eq!(r.text, "{\"close\":812.5}");
+}
+
+/// Keep-alive comments hold a reply open for ever; the call still ends at
+/// its deadline, sent once.
+#[tokio::test]
+async fn a_tool_that_never_finishes_costs_its_deadline_and_is_sent_once() {
+    let f = fake().await;
+    let c = client_of(f.port, "/drip", READ, Duration::from_millis(900));
+    let started = std::time::Instant::now();
+    let e = c.call_tool("get_close", &Map::new()).await.unwrap_err();
+    assert_eq!((e.code(), e.may_have_run), ("no_answer", true));
+    assert!(started.elapsed() >= Duration::from_millis(700));
+    assert_eq!(f.seen.lock().dripped, 1);
+}
+
+#[tokio::test]
+async fn a_refused_connection_never_counts_as_sent() {
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let c = client(port, "/mcp", READ);
+    let e = c.call_tool("get_close", &Map::new()).await.unwrap_err();
+    assert_eq!((e.code(), e.may_have_run), ("unavailable", false));
 }

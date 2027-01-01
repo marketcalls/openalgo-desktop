@@ -21,9 +21,10 @@ pub const EXPIRY_POLL: Duration = Duration::from_secs(30);
 
 /// One step of the expiry task: if a boundary passed after `last_check`,
 /// end what was authenticated before it: the broker session, its
-/// streaming and stored row (`BrokerAuthService::expire_before`), and the
-/// app's browser sessions. A sign-in made after the boundary, before this
-/// poll or right after a wake from sleep, stays (SES-02). The app's own
+/// streaming and stored row (`BrokerAuthService::expire_before`), the
+/// app's browser sessions (with the Agent's answers they started). A
+/// sign-in made after the boundary, before this poll or right after a wake
+/// from sleep, stays (SES-02). The app's own
 /// sessions expire at the boundary for every broker; only the broker
 /// session of a continuous (crypto) broker is exempt (SES-01). Returns
 /// whether the boundary fired.
@@ -55,15 +56,23 @@ pub async fn expire_if_crossed(ctx: &AppState, last_check: DateTime<Utc>) -> boo
 /// device is using; [`expire_if_crossed`] does that.
 pub fn web_session(ctx: &AppState, id: &str) -> Option<WebSession> {
     let now = ctx.now();
-    let (hour, minute) = {
-        let cfg = ctx.config.read();
-        (cfg.session_expiry_hour, cfg.session_expiry_minute)
-    };
+    let day_began = day_began(ctx, now);
     let mut s = ctx.sessions.get(id, now)?;
-    if s.user.is_some() && !s.since(boundary::last_boundary(now, hour, minute)) {
+    if s.user.is_some() && !s.since(day_began) {
         s.user = None;
     }
     Some(s)
+}
+
+fn day_began(ctx: &AppState, now: DateTime<Utc>) -> DateTime<Utc> {
+    let cfg = ctx.config.read();
+    boundary::last_boundary(now, cfg.session_expiry_hour, cfg.session_expiry_minute)
+}
+
+/// Whether browser session `id` may start something now: it is signed in
+/// as [`web_session`] sees it, and the app is not quitting.
+pub fn is_signed_in(ctx: &AppState, id: &str) -> bool {
+    !ctx.shutdown.is_cancelled() && ctx.sessions.is_signed_in(id, day_began(ctx, ctx.now()))
 }
 
 /// A continuous (crypto) session is not renewed at the daily boundary, so

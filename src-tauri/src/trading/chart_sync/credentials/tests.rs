@@ -27,6 +27,61 @@ fn found(held: &Held) -> BTreeMap<String, Kind> {
     held.pairs().map(|(k, v)| (v.to_string(), k)).collect()
 }
 
+/// The ChatGPT plan's tokens sit inside the saved sign-in; its scopes and
+/// the account's email are not secrets.
+#[tokio::test]
+async fn a_chatgpt_sign_ins_tokens_are_found_inside_its_record() {
+    use crate::agent::chatgpt::record::{save, Record, Tokens};
+    let t = ctx();
+    let record = Record {
+        client_id: value("client"),
+        subject: value("subject"),
+        email: Some("trader@example.com".into()),
+        host_id: value("host"),
+        transferred: false,
+        tokens: Some(Tokens {
+            access: value("access").into(),
+            refresh: value("refresh").into(),
+            id: value("idtoken").into(),
+            scopes: vec!["offline_access".into(), "chatgpt.tokens.use.direct".into()],
+            expires_at: 1.0,
+            earliest_refresh_at: None,
+        }),
+    };
+    assert!(save(&t.ctx, &record));
+    let found = found(&held(&t.ctx).unwrap());
+    for token in ["access", "refresh", "idtoken"] {
+        assert_eq!(
+            found.get(&value(token)),
+            Some(&Kind::ServerSecret),
+            "{token}"
+        );
+    }
+    for plain in [
+        "trader@example.com",
+        "offline_access",
+        "chatgpt.tokens.use.direct",
+    ] {
+        assert!(!found.contains_key(plain), "{plain}");
+    }
+}
+
+/// A connector's header value is searched for whole and without its scheme:
+/// a trader pastes the key alone into an indicator.
+#[tokio::test]
+async fn a_connectors_key_is_found_with_and_without_its_scheme() {
+    use crate::agent::mcp::headers::secret_name;
+    let t = ctx();
+    let (key, header) = (value("connector"), secret_name("acme", "Authorization"));
+    let sent = format!("Bearer {}", key);
+    let conn = t.ctx.sqlite.conn().unwrap();
+    crate::agent::models::secrets::set(&conn, &t.ctx.security, &header, &sent).unwrap();
+    drop(conn);
+    let found = found(&held(&t.ctx).unwrap());
+    assert_eq!(found.get(&key), Some(&Kind::ServerSecret));
+    assert_eq!(found.get(&sent), Some(&Kind::ServerSecret));
+}
+
 /// One credential in every store the reader reads, each written with its
 /// own store's sealing (so a reader that bound a value to another row
 /// would fail here).

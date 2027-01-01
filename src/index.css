@@ -1391,3 +1391,29 @@ select::-webkit-scrollbar-thumb {
     transform: translateX(312.5%);
   }
 }
+
+/* The dots of a chat that is still answering (WorkingDots.tsx). With reduced
+   motion they rest at an even tone. */
+@keyframes working-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.25;
+  }
+}
+
+.working-dot {
+  animation: working-dot 1.6s steps(2, jump-none) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .working-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+}

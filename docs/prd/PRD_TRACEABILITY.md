@@ -62,16 +62,16 @@ scenarios that name an automated test; the others are tagged
 | --- | --- | --- | --- |
 | FR-AI-01 | `src-tauri/src/agent/models/store/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-02 | `src-tauri/src/agent/providers/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-03 | `src-tauri/src/agent/models/secrets.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-03 | `src-tauri/src/agent/models/secrets.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-04 | `src-tauri/src/agent/chatgpt/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-05 | `src-tauri/src/agent/providers/egress.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-06 | `src-tauri/src/agent/run/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-06 | `src-tauri/src/agent/run/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-07 | `src-tauri/src/agent/conversations/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-08 | `src-tauri/src/agent/run/usage.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-08 | `src-tauri/src/agent/run/usage.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-09 | `src/components/agent/Message.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-10 | `src-tauri/src/agent/settings/schema.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-11 | `src-tauri/src/agent/tools/orders/mod.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
-| FR-AI-12 | `src-tauri/src/agent/safety/approval.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-12 | `src-tauri/src/agent/safety/approval.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-13 | `src/components/agent/OrderApproval.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-14 | `src-tauri/src/agent/safety/risk/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-15 | `src-tauri/src/agent/safety/risk/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
@@ -106,6 +106,30 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-44 | `src-tauri/src/mcp/http.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
 | FR-AI-45 | `src-tauri/src/mcp/http.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
 | FR-AI-46 | `src-tauri/src/agent/websearch/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-60 | `src/pages/agent/AgentChat.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-61 | `src-tauri/src/agent/chat/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-62 | `src-tauri/src/session/web.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-63 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-64 | `src-tauri/src/agent/events.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-65 | `src-tauri/src/agent/usage/ledger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-66 | `src-tauri/src/agent/usage/spend_cap.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-67 | `src/components/agent/Composer.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-68 | `src/lib/agent/timeStamps.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-69 | `src-tauri/src/agent/conversations/search.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-70 | `src/lib/agent/useChatModel.ts` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-71 | `src-tauri/src/agent/chatgpt/signin.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-72 | `src-tauri/src/agent/chatgpt/custody.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-73 | `src-tauri/src/agent/chatgpt/transfer.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-74 | `src-tauri/src/agent/mcp/adding.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
+| FR-AI-75 | `src-tauri/src/agent/mcp/registry.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-76 | `src-tauri/src/agent/mcp/address.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-77 | `src-tauri/src/agent/mcp/client.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-78 | `src-tauri/src/agent/models/service.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-79 | `src-tauri/src/agent/resolver/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-80 | `src-tauri/src/agent/models/key_server.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-81 | `src-tauri/src/agent/models/probe.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-82 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-83 | `src/components/agent/config/UsagePanel.tsx` | [agent](../bdd/agent.feature) | 3 of 3 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

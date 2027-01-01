@@ -64,6 +64,7 @@ import {
   suggestSubscriptionDisplayName,
 } from '@/lib/agent/subscription'
 import { cn } from '@/lib/utils'
+import { sharedKeyAnswers, sharedKeyElsewhere } from './modelKeyServer'
 
 /**
  * What each provider kind needs, mirroring `services/agent/providers.py`.
@@ -92,7 +93,7 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     label: 'OpenAI',
     needsKey: true,
     needsBaseUrl: false,
-    modelHint: 'The model name on its own, for example gpt-6.1-sol.',
+    modelHint: 'The model name on its own, for example gpt-6.2-sol.',
   },
   {
     value: 'anthropic',
@@ -247,9 +248,15 @@ export function AddModelDialog({
   const onPlan = isSubscriptionModel(modelId)
   const spec: ProviderKindSpec = onPlan ? { ...baseSpec, needsKey: false } : baseSpec
   const providerSecret = `provider:${kind}`
-  const hasStoredProviderKey = (registered.data ?? []).some(
-    (model) => model.has_api_key && model.api_key_source === providerSecret
-  )
+  // Desktop: for the kinds whose address the operator enters, that key is one
+  // server's. At another address it is not sent, and one entered there is
+  // saved for this model only.
+  const models = registered.data ?? []
+  const elsewhere = spec.needsBaseUrl ? sharedKeyElsewhere(models, kind, baseUrl) : null
+  const keyScope: ApiKeyScope = elsewhere ? 'model' : scope
+  const hasStoredProviderKey = spec.needsBaseUrl
+    ? sharedKeyAnswers(models, kind, baseUrl)
+    : models.some((model) => model.has_api_key && model.api_key_source === providerSecret)
 
   const invalidate = (): void => {
     // models() is the list key and model(id) sits under it, so one call covers
@@ -297,7 +304,7 @@ export function AddModelDialog({
     if (spec.needsBaseUrl) payload.base_url = baseUrl.trim()
     if (apiKey.trim()) {
       payload.api_key = apiKey.trim()
-      payload.api_key_scope = scope
+      payload.api_key_scope = keyScope
     }
 
     try {
@@ -350,7 +357,7 @@ export function AddModelDialog({
 
         {created ? (
           <div className="space-y-4">
-            <div className="rounded-lg border p-3">
+            <div className="rounded-md border border-line p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{created.display_name}</span>
                 <Badge variant="secondary">{created.provider_kind}</Badge>
@@ -371,10 +378,7 @@ export function AddModelDialog({
             {testResult ? (
               <Alert
                 variant={testResult.ok ? 'default' : 'destructive'}
-                className={cn(
-                  testResult.ok &&
-                    'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-200'
-                )}
+                className={cn(testResult.ok && 'border-profit bg-profit-soft text-foreground')}
               >
                 <AlertDescription>
                   {testResult.ok
@@ -517,15 +521,21 @@ export function AddModelDialog({
                   <p id={`${fieldId}-key-hint`} className="text-xs text-muted-foreground">
                     {hasStoredProviderKey
                       ? `A key is already stored for ${spec.label}. Leave this blank to reuse it.`
-                      : spec.keyOptional
-                        ? 'Leave this blank for a server on your own computer or network that checks no key. A key is stored encrypted and never shown again.'
-                        : 'Stored encrypted in your own database. It is never returned by any endpoint, not even masked.'}
+                      : elsewhere
+                        ? `The saved key belongs to ${elsewhere.server} and is not sent to this address. Enter this server's key, or leave this blank if it needs none.`
+                        : spec.keyOptional
+                          ? 'Leave this blank for a server on your own computer or network that checks no key. A key is stored encrypted and never shown again.'
+                          : 'Stored encrypted in your own database. It is never returned by any endpoint, not even masked.'}
                   </p>
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor={`${fieldId}-scope`}>Key applies to</Label>
-                  <Select value={scope} onValueChange={(next) => setScope(next as ApiKeyScope)}>
+                  <Select
+                    value={keyScope}
+                    disabled={elsewhere !== null}
+                    onValueChange={(next) => setScope(next as ApiKeyScope)}
+                  >
                     <SelectTrigger id={`${fieldId}-scope`} className="w-full">
                       <SelectValue />
                     </SelectTrigger>
@@ -535,11 +545,13 @@ export function AddModelDialog({
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">
-                    {scope === 'provider'
-                      ? 'One paste serves every model of this provider, so adding a second one needs no key at all.'
-                      : 'An override for a second account with the same provider. It wins over the shared key.'}
+                    {elsewhere
+                      ? `${elsewhere.name} uses the shared key at ${elsewhere.server}, so this key is saved for this model only.`
+                      : keyScope === 'provider'
+                        ? 'One paste serves every model of this provider, so adding a second one needs no key at all.'
+                        : 'An override for a second account with the same provider. It wins over the shared key.'}
                   </p>
-                  {scope === 'provider' && hasStoredProviderKey && apiKey.trim() ? (
+                  {keyScope === 'provider' && hasStoredProviderKey && apiKey.trim() ? (
                     <p className="text-xs text-muted-foreground">
                       Saving this replaces the stored key for every model of this provider.
                     </p>
@@ -551,9 +563,9 @@ export function AddModelDialog({
               // takes no key but every token still reaches OpenAI, so saying
               // "nothing leaves this machine" here would be false.
               <p className="text-xs text-muted-foreground">
-                This model runs on your ChatGPT Plus or Pro plan, so it takes no API key. Connect
-                the plan in the ChatGPT subscription panel on this page; turns on it are covered by
-                the plan rather than billed against API credits.
+                This model runs on your ChatGPT plan, so it takes no API key. Sign in to the plan in
+                the ChatGPT plan section on this page; turns on it are covered by the plan rather
+                than billed against API credits.
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

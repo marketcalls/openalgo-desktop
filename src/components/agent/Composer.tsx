@@ -44,11 +44,13 @@
  *   apply to one route and not another. Paste is the one that matters most: a
  *   screenshot arrives on the clipboard, not as a file on disk.
  * - **A refusal happens here when the browser can already tell**, which is
- *   count and size. What a file *is* stays the server's decision, because it
- *   reads the bytes and this can only read what the operating system guessed.
- * - **Attaching is withheld from a model that cannot see**, with the reason in
- *   the menu naming the model. See `lib/agent/useVisionCapable.ts` for why that
- *   answer is assembled rather than read off the model row.
+ *   count, size and an image's signature. What a file *is* stays the server's
+ *   decision, because it reads the bytes and this can only read what the
+ *   operating system guessed.
+ * - **An image is refused on a model that cannot see**, with the reason in the
+ *   menu naming the model. A text file needs no vision and attaches on any
+ *   model. See `lib/agent/useVisionCapable.ts` for why that answer is assembled
+ *   rather than read off the model row.
  */
 
 import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
@@ -82,6 +84,7 @@ import {
   rejectReason,
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
+import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -173,8 +176,8 @@ export function Composer({
   const [dragging, setDragging] = useState(false)
 
   const { canSee, label } = useVisionCapable(modelId)
-  const visionRefusal = label
-    ? `${label} cannot read images. Pick a model that supports vision to attach a file.`
+  const imageRefusal = label
+    ? `${label} cannot read images. Pick a model that supports vision to attach one.`
     : 'This model cannot read images.'
 
   const total = useMemo(() => attachmentTotal(attachments), [attachments])
@@ -211,10 +214,6 @@ export function Composer({
   const addFiles = useCallback(
     async (incoming: File[]) => {
       if (incoming.length === 0) return
-      if (!canSee) {
-        setAttachError(visionRefusal)
-        return
-      }
       const accepted: AgentAttachment[] = []
       let refusal: string | null = null
       for (const file of incoming) {
@@ -224,7 +223,12 @@ export function Composer({
           break
         }
         try {
-          accepted.push(await readAttachment(file))
+          const item = await readAttachment(file)
+          if (item.kind === 'image' && !canSee) {
+            refusal = imageRefusal
+            break
+          }
+          accepted.push(item)
         } catch (cause) {
           refusal = cause instanceof Error ? cause.message : 'That file could not be read.'
           break
@@ -237,7 +241,7 @@ export function Composer({
       }
       setAttachError(refusal)
     },
-    [canSee, visionRefusal]
+    [canSee, imageRefusal]
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -294,21 +298,29 @@ export function Composer({
   )
 
   /**
-   * A pasted file becomes an attachment rather than text.
+   * A pasted file becomes an attachment rather than text, and pasted words come
+   * in without the blank lines a browser adds around a copied block.
    *
-   * The default is prevented only when there is a file, so pasting words still
-   * pastes words. A screenshot on the clipboard often carries a filename
-   * alongside it, and letting the default run would drop that name into the
-   * message as well as attaching the image.
+   * A screenshot on the clipboard often carries a filename alongside it, and
+   * letting the default run would drop that name into the message as well as
+   * attaching the image. Words with nothing to trim paste as the browser would.
    */
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const files = filesFrom(event.clipboardData)
-      if (files.length === 0) return
+      if (files.length > 0) {
+        event.preventDefault()
+        void addFiles(files)
+        return
+      }
+      const raw = event.clipboardData?.getData('text/plain') ?? ''
+      const words = pastedText(raw)
+      if (words === asTyped(raw)) return
       event.preventDefault()
-      void addFiles(files)
+      insertIntoBox(event.currentTarget, words)
+      handleInput()
     },
-    [addFiles]
+    [addFiles, handleInput]
   )
 
   const handleDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
@@ -437,7 +449,6 @@ export function Composer({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-[15rem]">
                 <DropdownMenuItem
-                  disabled={!canSee}
                   onSelect={() => fileInputRef.current?.click()}
                   className="text-xs"
                 >
@@ -458,7 +469,7 @@ export function Composer({
                 )}
                 {!canSee && (
                   <p className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {visionRefusal}
+                    {imageRefusal} Text files still attach.
                   </p>
                 )}
                 <DropdownMenuSeparator />

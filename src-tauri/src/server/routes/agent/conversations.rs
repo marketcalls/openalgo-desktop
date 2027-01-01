@@ -30,6 +30,23 @@ pub async fn list(
     answer(r, StatusCode::OK)
 }
 
+/// `GET search`: the questions and answers that contain `q`.
+pub async fn search(
+    State(ctx): Ctx,
+    Caller(c): ApiCaller,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let r = service::search(
+        &ctx,
+        &c.user,
+        q.get("q").map_or("", String::as_str),
+        q.get("surface").map(String::as_str),
+        q.get("limit").map(String::as_str),
+    )
+    .await;
+    answer(r, StatusCode::OK)
+}
+
 /// `POST`: open a conversation on one surface (201).
 pub async fn create(State(ctx): Ctx, Caller(c): ApiCaller, AgentBody(body): AgentBody) -> Response {
     answer(
@@ -44,9 +61,31 @@ pub async fn get_one(
     Caller(c): ApiCaller,
     OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let through = q.get("through").map(String::as_str);
+    match path_id(&id, uri.path()) {
+        Ok(id) => answer(
+            service::get(&ctx, &c.user, id, through).await,
+            StatusCode::OK,
+        ),
+        Err(r) => *r,
+    }
+}
+
+/// `PUT {id}/model`: the chat's own model from its next question on.
+pub async fn set_model(
+    State(ctx): Ctx,
+    Caller(c): ApiCaller,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    AgentBody(body): AgentBody,
 ) -> Response {
     match path_id(&id, uri.path()) {
-        Ok(id) => answer(service::get(&ctx, &c.user, id).await, StatusCode::OK),
+        Ok(id) => answer(
+            service::set_model(&ctx, &c.user, id, &body).await,
+            StatusCode::OK,
+        ),
         Err(r) => *r,
     }
 }
@@ -73,7 +112,7 @@ pub async fn truncate(
 ) -> Response {
     match (path_id(&id, uri.path()), path_id(&message_id, uri.path())) {
         (Ok(id), Ok(message_id)) => answer(
-            service::truncate(&ctx, &c.user, id, message_id).await,
+            service::truncate(&ctx, &c, id, message_id).await,
             StatusCode::OK,
         ),
         (Err(r), _) | (_, Err(r)) => *r,

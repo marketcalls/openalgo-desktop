@@ -269,23 +269,46 @@ describe('attaching follows what the model can actually read', () => {
     expect(screen.queryByText(/cannot read images/)).not.toBeInTheDocument()
   })
 
-  it('is withheld with the reason when the model cannot see', async () => {
+  it('refuses an image but takes a text file when the model cannot see', async () => {
     const user = userEvent.setup()
     models = [model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo' })]
     catalog = [entry({ id: 'gpt-3.5-turbo', catalog_key: 'gpt-3.5-turbo', supports_vision: false })]
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
 
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
-
     expect(
       await screen.findByText(
-        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach a file.'
+        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one. ' +
+          'Text files still attach.'
       )
     ).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).not.toHaveAttribute(
       'aria-disabled',
       'true'
     )
+    await user.keyboard('{Escape}')
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+    fireEvent.paste(box(), {
+      clipboardData: {
+        files: [new File([png], 'shot.png', { type: 'image/png' })],
+        types: ['Files'],
+      },
+    })
+    expect(
+      await screen.findByText(
+        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('shot.png')).not.toBeInTheDocument()
+
+    fireEvent.paste(box(), {
+      clipboardData: {
+        files: [new File(['symbol,qty\nSBIN,1'], 'trades.csv', { type: 'text/csv' })],
+        types: ['Files'],
+      },
+    })
+    expect(await screen.findByText('trades.csv')).toBeInTheDocument()
   })
 
   it('falls back to the operator checkbox for a model the catalogue never heard of', async () => {
@@ -340,5 +363,29 @@ describe('the "+" menu', () => {
     await user.click(screen.getByRole('button', { name: 'Send the message' }))
 
     expect(onSend.mock.calls[0][1].webSearch).toBe(false)
+  })
+})
+
+describe('pasting words', () => {
+  function clipboard(text: string) {
+    return { clipboardData: { files: [], items: [], types: ['text/plain'], getData: () => text } }
+  }
+
+  it('drops the blank lines a copied paragraph brings, where the caret is', () => {
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+    box().value = 'Hi: '
+    box().setSelectionRange(4, 4)
+
+    const browserPasted = fireEvent.paste(box(), clipboard('Show me the NIFTY chain\r\n\r\n'))
+
+    expect(browserPasted).toBe(false)
+    expect(box().value).toBe('Hi: Show me the NIFTY chain')
+    expect(screen.getByRole('button', { name: /send/i })).toBeEnabled()
+  })
+
+  it('leaves words with nothing to trim to the browser', () => {
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+
+    expect(fireEvent.paste(box(), clipboard('plain words\r\nsecond line'))).toBe(true)
   })
 })

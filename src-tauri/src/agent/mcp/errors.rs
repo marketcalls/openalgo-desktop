@@ -20,9 +20,20 @@ pub enum Kind {
     Paused(Duration),
     /// Connected, but no answer in time (`timed_out`).
     TimedOut,
+    /// The server took a tool call and its answer did not come in time
+    /// (`no_answer`). It may still be running it, so it is never sent again,
+    /// and a slow tool says nothing about whether the server is up.
+    NoAnswer,
     /// The server ran the tool and reported failure, or refused its name or
     /// arguments (`tool_error`); the server's own words, third-party text.
     Tool(String),
+    /// The server turned the request away for want of a credential it
+    /// accepts (HTTP 401 or 403), `sign_in` when it named a browser sign-in
+    /// (`protocol_error`).
+    Refused { sign_in: bool },
+    /// The connector was edited, switched off or deleted while the message
+    /// was running, so nothing was sent (`changed`).
+    Changed,
     /// An answer this client cannot use (`protocol_error`); the HTTP status
     /// when the server refused the request outright, else 0.
     Protocol(u16),
@@ -34,6 +45,9 @@ pub struct McpError {
     pub kind: Kind,
     pub message: String,
     pub detail: String,
+    /// A tool call failed after the server may have received it, so it may
+    /// have run, and must not simply be sent again.
+    pub may_have_run: bool,
 }
 
 impl std::fmt::Display for McpError {
@@ -49,15 +63,22 @@ impl McpError {
             Kind::Unavailable => "unavailable",
             Kind::Paused(_) => "paused",
             Kind::TimedOut => "timed_out",
+            Kind::NoAnswer => "no_answer",
             Kind::Tool(_) => "tool_error",
-            Kind::Protocol(_) => "protocol_error",
+            Kind::Refused { .. } | Kind::Protocol(_) => "protocol_error",
+            Kind::Changed => "changed",
         }
     }
 
-    /// A 4xx other than 404 (a firewall's 403, say): every call would be
-    /// answered the same way. A 404 is how a server says a session expired.
+    /// A redirect, or a 4xx other than 404 (a firewall's 403, say): every
+    /// call would be answered the same way. A 404 is how a server says a
+    /// session expired.
     pub fn is_refusal(&self) -> bool {
-        matches!(self.kind, Kind::Protocol(s) if (400..500).contains(&s) && s != 404)
+        match self.kind {
+            Kind::Refused { .. } => true,
+            Kind::Protocol(status) => (300..500).contains(&status) && status != 404,
+            _ => false,
+        }
     }
 
     /// An outage, which counts toward the circuit breaker: the server did
@@ -71,8 +92,12 @@ impl McpError {
     }
 }
 
-/// The sentence that places an outage with whoever runs the server.
+/// The sentence that places an outage with whoever runs the server. The
+/// address of a connector the trader added is theirs to check.
 fn side(spec: &McpServerSpec) -> String {
+    if spec.added {
+        return "The service may be down, or its address may be wrong.".to_string();
+    }
     let owner = if spec.provider.is_empty() {
         "the service's".to_string()
     } else {
@@ -90,6 +115,49 @@ pub fn unreachable(spec: &McpServerSpec, detail: &str) -> McpError {
             side(spec)
         ),
         detail: detail.into(),
+        may_have_run: false,
+    }
+}
+
+/// A tool call the server took and never answered.
+pub fn unanswered(spec: &McpServerSpec, detail: &str) -> McpError {
+    McpError {
+        kind: Kind::NoAnswer,
+        message: format!(
+            "{} took the request and did not answer within {} seconds. It may still be running it, so OpenAlgo did not send it again.",
+            spec.title,
+            spec.call_deadline.as_secs()
+        ),
+        detail: detail.into(),
+        may_have_run: true,
+    }
+}
+
+/// A tool call that failed after it may have reached the server.
+pub fn lost(spec: &McpServerSpec, detail: &str) -> McpError {
+    McpError {
+        kind: Kind::Unavailable,
+        message: format!(
+            "{} failed after it received the request, so it may have run it anyway. OpenAlgo did not send it again. {}",
+            spec.title,
+            side(spec)
+        ),
+        detail: detail.into(),
+        may_have_run: true,
+    }
+}
+
+/// A redirect, which is never followed.
+pub fn redirected(spec: &McpServerSpec, status: u16) -> McpError {
+    McpError {
+        kind: Kind::Protocol(status),
+        message: format!(
+            "{} tried to send this platform to a different address, which OpenAlgo never follows. {} Try again later.",
+            spec.title,
+            side(spec)
+        ),
+        detail: format!("HTTP {} redirect not followed", status),
+        may_have_run: false,
     }
 }
 
@@ -101,6 +169,7 @@ pub fn slow_down(spec: &McpServerSpec) -> McpError {
             spec.title
         ),
         detail: "HTTP 429".into(),
+        may_have_run: false,
     }
 }
 
@@ -113,6 +182,7 @@ pub fn timed_out(spec: &McpServerSpec, detail: &str) -> McpError {
             side(spec)
         ),
         detail: detail.into(),
+        may_have_run: false,
     }
 }
 
@@ -126,6 +196,7 @@ pub fn paused(spec: &McpServerSpec, retry_after: Duration) -> McpError {
             side(spec)
         ),
         detail: "circuit open".into(),
+        may_have_run: false,
     }
 }
 
@@ -134,16 +205,91 @@ pub fn tool_error(message: String, text: String) -> McpError {
         kind: Kind::Tool(text),
         message,
         detail: "tool reported an error".into(),
+        may_have_run: false,
+    }
+}
+
+/// The server wants a credential it accepts.
+pub fn refused(spec: &McpServerSpec, sign_in: bool, detail: &str) -> McpError {
+    let message = if !spec.added {
+        return McpError {
+            kind: Kind::Refused { sign_in },
+            ..protocol(spec, "refused the request", detail, 0)
+        };
+    } else if !spec.header_names.is_empty() {
+        format!(
+            "{} refused the connection with the key it was sent. Check the key and try again.",
+            spec.title
+        )
+    } else if sign_in {
+        format!(
+            "{} asks for a sign-in in the browser, which OpenAlgo cannot do for a connector yet. Use a key if the service offers one.",
+            spec.title
+        )
+    } else {
+        format!(
+            "{} refused the connection without a key. Save the key the service gave you as a header.",
+            spec.title
+        )
+    };
+    McpError {
+        kind: Kind::Refused { sign_in },
+        message,
+        detail: detail.into(),
+        may_have_run: false,
+    }
+}
+
+/// The connector is not the one this turn's tools were built from.
+pub fn changed(spec: &McpServerSpec) -> McpError {
+    McpError {
+        kind: Kind::Changed,
+        message: format!(
+            "{} was changed or switched off in settings while this message was running, so nothing was sent to it. It is used again from the next message.",
+            spec.title
+        ),
+        detail: "connector changed during the turn".into(),
+        may_have_run: false,
+    }
+}
+
+/// The connector's name resolves to an address OpenAlgo never dials.
+pub fn address_refused(spec: &McpServerSpec) -> McpError {
+    McpError {
+        kind: Kind::Unavailable,
+        message: super::address::REFUSED.into(),
+        detail: format!("{} resolves to a refused address", spec.key),
+        may_have_run: false,
+    }
+}
+
+/// A saved header value that cannot be opened: nothing is sent without it.
+pub fn key_unreadable(spec: &McpServerSpec) -> McpError {
+    McpError {
+        kind: Kind::Unavailable,
+        message: format!(
+            "The key saved for {} could not be read, so nothing was sent to it. Enter it again in Agent settings, Connectors.",
+            spec.title
+        ),
+        detail: "saved header value unreadable".into(),
+        may_have_run: false,
     }
 }
 
 pub fn protocol(spec: &McpServerSpec, what: &str, detail: &str, status: u16) -> McpError {
+    let next = if spec.added {
+        "Check that its address is the server's MCP address, often ending in /mcp."
+    } else {
+        "The service may have changed; if this keeps happening, report it so the integration can be updated."
+    };
     McpError {
         kind: Kind::Protocol(status),
-        message: format!(
-            "{} {}. The service may have changed; if this keeps happening, report it so the integration can be updated.",
-            spec.title, what
-        ),
-        detail: if detail.is_empty() { what.into() } else { detail.into() },
+        message: format!("{} {}. {}", spec.title, what, next),
+        detail: if detail.is_empty() {
+            what.into()
+        } else {
+            detail.into()
+        },
+        may_have_run: false,
     }
 }

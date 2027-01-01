@@ -23,7 +23,7 @@ fn data_dir() -> &'static Path {
 fn every_key_default_and_bound_is_the_webs() {
     let f = fixture();
     let keys = f["keys"].as_array().unwrap();
-    assert_eq!(keys.len(), 26);
+    assert_eq!(keys.len(), 28);
     assert_eq!(FIELDS.len(), keys.len());
     for (ours, web) in FIELDS.iter().zip(keys) {
         assert_eq!(ours.key, web["key"], "order");

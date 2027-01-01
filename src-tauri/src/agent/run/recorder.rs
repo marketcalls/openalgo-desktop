@@ -6,7 +6,7 @@
 //! four charts, the OpenUI markup, the last usage) goes in `notices`, in the
 //! order it happened, with the run id last so an edit can forget the run.
 
-use crate::agent::contract::frames::Frame;
+use crate::agent::contract::frames::{Frame, Usage};
 use serde_json::{json, Map, Value};
 
 /// How many `viz` charts one stored turn keeps (a chart spec is a series,
@@ -20,7 +20,7 @@ pub struct TurnRecorder {
     notices: Vec<Value>,
     viz: Vec<Value>,
     ui: String,
-    usage: Option<Value>,
+    usage: Option<Usage>,
     pub run_id: String,
     pub session_id: String,
     pub paused: bool,
@@ -75,7 +75,7 @@ impl TurnRecorder {
                     self.viz.push(frame.to_value());
                 }
             }
-            Frame::Usage(_) => self.usage = Some(frame.to_value()),
+            Frame::Usage(usage) => self.usage = Some(usage.clone()),
             Frame::Notice { .. } | Frame::Error { .. } => self.notices.push(frame.to_value()),
             Frame::Confirm { .. } => {
                 self.paused = true;
@@ -94,6 +94,11 @@ impl TurnRecorder {
             .then(|| Value::Array(self.tools.iter().cloned().map(Value::Object).collect()))
     }
 
+    /// What the turn used, from its last usage frame.
+    pub fn usage(&self) -> Option<&Usage> {
+        self.usage.as_ref()
+    }
+
     /// Everything beside the prose, in the order it happened.
     pub fn sidecar(&self) -> Option<Value> {
         let mut entries = self.notices.clone();
@@ -102,7 +107,7 @@ impl TurnRecorder {
             entries.push(json!({"type": "ui", "content": self.ui}));
         }
         if let Some(u) = &self.usage {
-            entries.push(u.clone());
+            entries.push(Frame::Usage(u.clone()).to_value());
         }
         if !self.run_id.is_empty() {
             entries.push(json!({"type": "run", "run_id": self.run_id}));

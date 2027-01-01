@@ -8,7 +8,7 @@ use super::{
 };
 use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::mcp::client::{tool_text, McpClient};
+use crate::agent::mcp::client::{tool_name, tool_text};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
 use crate::agent::tools::service::py_repr;
@@ -87,11 +87,19 @@ fn page(raw: Option<&Value>) -> Result<usize, ToolOutcome> {
     Ok(number as usize)
 }
 
-/// The kept answer's key: the server, the tool and the arguments sent.
-fn answer_key(server: &str, tool: &str, args: &Map<String, Value>) -> String {
+/// The kept answer's key: the server as it was set up when it answered, the
+/// tool and the arguments sent.
+fn answer_key(server: &McpServerSpec, tool: &str, args: &Map<String, Value>) -> String {
     let canonical = serde_json::to_string(args).unwrap_or_default();
     let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
-    format!("{}:{}:{}", server, tool, &digest[..24])
+    format!(
+        "{}@{}.{}:{}:{}",
+        server.key,
+        server.version.row,
+        server.version.revision,
+        tool,
+        &digest[..24]
+    )
 }
 
 /// What the model asked for, read and checked.
@@ -141,20 +149,23 @@ fn bounded(
 /// there, else a fresh call (kept for its later pages).
 async fn fetch(
     ctx: &ToolCtx,
-    client: &McpClient,
-    spec: &McpServerSpec,
+    spec: &Arc<McpServerSpec>,
     name: &str,
     sent: &Map<String, Value>,
     page_number: usize,
 ) -> Result<(Arc<String>, u64), ToolOutcome> {
-    let key = answer_key(&spec.key, name, sent);
+    let key = answer_key(spec, name, sent);
     let hub = ctx.app.agent.mcp();
     if page_number > 1 {
         if let Some(text) = hub.answer(&key) {
             return Ok((text, 0));
         }
     }
-    match client.call_tool(name, sent).await {
+    let answered = match hub.open(&ctx.app, spec).await {
+        Ok((client, credentials)) => client.call_tool(&credentials, name, sent).await,
+        Err(e) => Err(e),
+    };
+    match answered {
         Ok(result) => {
             let text = match (&result.structured, result.text.is_empty()) {
                 (Some(s), true) => s.to_string(),
@@ -234,22 +245,12 @@ pub(super) async fn call(t: &McpTool, ctx: &ToolCtx, args: &Map<String, Value>) 
         Ok(c) => c,
         Err(r) => return r,
     };
-    let client = match t.client(ctx, &spec, Some(&name)) {
-        Ok(c) => c,
+    let listed = match t.offered(ctx, &spec, Some(&name)).await {
+        Ok(l) => l,
         Err(r) => return r,
     };
-    let listed = match client.list_tools(false).await {
-        Ok(l) => l,
-        Err(e) => return failure("call_mcp_tool", &spec, &e, Some(&name)),
-    };
-    let Some(found) = listed
-        .iter()
-        .find(|x| x.get("name").and_then(Value::as_str) == Some(name.as_str()))
-    else {
-        let mut names: Vec<&str> = listed
-            .iter()
-            .filter_map(|x| x.get("name").and_then(Value::as_str))
-            .collect();
+    let Some(found) = listed.iter().find(|x| tool_name(x) == name) else {
+        let mut names: Vec<&str> = listed.iter().map(tool_name).collect();
         names.sort_unstable();
         return ToolOutcome::invalid_argument(
             "tool",
@@ -268,7 +269,7 @@ pub(super) async fn call(t: &McpTool, ctx: &ToolCtx, args: &Map<String, Value>) 
         Ok(sent) => sent,
         Err(r) => return r,
     };
-    match fetch(ctx, &client, &spec, &name, &sent, page_number).await {
+    match fetch(ctx, &spec, &name, &sent, page_number).await {
         Ok((text, elapsed_ms)) => respond(&spec, &name, &text, page_number, elapsed_ms),
         Err(r) => r,
     }

@@ -13,6 +13,7 @@ use crate::agent::contract::model::{
     ModelCapabilities, ModelError, ModelResolver, Prices, Pricing, ProviderAuth,
     ProviderCredentials, ResolvedModel, NOT_CONFIGURED_MESSAGE,
 };
+use crate::agent::mcp::address::same_server;
 use crate::agent::models::secrets;
 use crate::agent::models::store::{self, ModelRow};
 use crate::agent::providers::target::target_for;
@@ -21,6 +22,7 @@ use crate::agent::providers::{
 };
 use crate::agent::settings::schema::DEFAULT_REASONING_EFFORT;
 use crate::agent::settings::Snapshot;
+use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,15 +75,15 @@ fn label(row: &ModelRow) -> String {
         .unwrap_or_else(|| row.id.to_string())
 }
 
-/// Which stored key answers for a row (its own, else the provider's),
-/// without opening it.
+/// Which stored key answers for a row (`ModelRow::answering_key`), without
+/// opening it. A row that has to be given its key again is refused.
 fn key_source(app: &AppState, row: &ModelRow) -> Result<Option<String>, ModelError> {
     let conn = app.sqlite.conn().map_err(internal)?;
     let found = secrets::describe(&conn, &row.secret_names()).map_err(internal)?;
-    Ok(row
-        .secret_names()
-        .into_iter()
-        .find(|n| found.get(n).is_some_and(|s| s.has_value)))
+    if let Some(sentence) = row.key_request(&found) {
+        return Err(ModelError::MissingCredential(sentence));
+    }
+    Ok(row.answering_key(&found).map(|s| s.name.clone()))
 }
 
 /// A row as the model a request uses: the gate, the plan's readiness, the
@@ -137,6 +139,8 @@ pub fn resolve_row(app: &Arc<AppState>, row: &ModelRow) -> Result<ResolvedModel,
         Arc::new(StoredKey {
             app: Arc::downgrade(app),
             source,
+            model_id: row.id,
+            address: row.own_address().map(str::to_string),
             display_name: shown.clone(),
             marked: AtomicBool::new(false),
         })
@@ -219,14 +223,63 @@ struct StoredKey {
     /// The secret that answered when the run was resolved; none for a
     /// keyless provider.
     source: Option<String>,
+    model_id: i64,
+    /// The address this request goes to, when the trader entered it; none
+    /// for a provider whose address is fixed.
+    address: Option<String>,
     display_name: String,
     marked: AtomicBool,
+}
+
+/// What a stored key is for the request that asks for it.
+enum Opened {
+    Key(Secret),
+    /// The model has moved to another server since the request was prepared:
+    /// the key stored now may be that server's.
+    Moved,
+    Unreadable,
+}
+
+/// The stored key, for a request to `address`.
+fn open_for(
+    conn: &rusqlite::Connection,
+    app: &AppState,
+    name: &str,
+    model_id: i64,
+    address: Option<&str>,
+) -> Opened {
+    let Some(address) = address else {
+        return secrets::get(conn, &app.security, name).map_or(Opened::Unreadable, Opened::Key);
+    };
+    let Some(found) = secrets::get_with_address(conn, &app.security, name, model_id) else {
+        return Opened::Unreadable;
+    };
+    let own = name.starts_with(secrets::MODEL_PREFIX);
+    let given_for = if own {
+        Some(&found.address)
+    } else {
+        found.server.as_ref()
+    };
+    if !same_server(address, &found.address) {
+        Opened::Moved
+    } else if given_for.is_some_and(|server| same_server(server, address)) {
+        Opened::Key(found.key)
+    } else {
+        Opened::Unreadable
+    }
 }
 
 impl StoredKey {
     fn unreadable(&self) -> ModelError {
         ModelError::MissingCredential(format!(
             "The API key for {} could not be read. Re-enter it in agent settings.",
+            self.display_name
+        ))
+    }
+
+    fn moved(&self) -> ModelError {
+        ModelError::MissingCredential(format!(
+            "The address of {} was changed to another server while this was being answered, so its API key was not sent. Ask again to use the new address.",
             self.display_name
         ))
     }
@@ -243,24 +296,25 @@ impl ProviderCredentials for StoredKey {
         };
         let app = self.app.upgrade().ok_or_else(|| self.unreadable())?;
         let first = !self.marked.swap(true, Ordering::SeqCst);
+        let (model_id, address) = (self.model_id, self.address.clone());
         let opened = app
             .blocking(move |c| {
                 let conn = c.sqlite.conn()?;
-                let key = secrets::get(&conn, &c.security, &name);
-                if key.is_some() && first {
+                let opened = open_for(&conn, c, &name, model_id, address.as_deref());
+                if first && matches!(opened, Opened::Key(_)) {
                     secrets::mark_used(&conn, &name, c.now());
                 }
-                Ok(key)
+                Ok(opened)
             })
             .await
-            .ok()
-            .flatten();
+            .unwrap_or(Opened::Unreadable);
         match opened {
-            Some(key) => Ok(ProviderAuth {
+            Opened::Key(key) => Ok(ProviderAuth {
                 key: Some(key),
                 headers: Vec::new(),
             }),
-            None => Err(self.unreadable()),
+            Opened::Moved => Err(self.moved()),
+            Opened::Unreadable => Err(self.unreadable()),
         }
     }
 }

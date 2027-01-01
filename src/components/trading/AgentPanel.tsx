@@ -9,7 +9,7 @@
  * it. Everything else it inherits, which is the point: a fix to how a tool call
  * or a code artifact renders lands on both surfaces at once.
  *
- * Three behaviours are worth stating, because each has an obvious wrong version:
+ * Four behaviours are worth stating, because each has an obvious wrong version:
  *
  * - **The context is read fresh at send time**, never captured at mount.
  *   `getChartContext` is called by the hook inside `send`, so an operator who
@@ -30,6 +30,11 @@
  *   request pauses the run and the same approval card the chat page renders
  *   appears in this thread; nothing reaches a broker until it is approved.
  *
+ * - **Closing the panel does not end its chat.** The answer goes on, and an
+ *   order it asks for waits, so the panel opens again on the chat it had, for
+ *   as long as this window's page session lasts, and follows an answer still
+ *   being written.
+ *
  * A narrow column is the constraint the layout answers to. The header carries
  * no instrument, because the pane toolbar beside it already does; the chips
  * wrap and step aside while a turn runs; and the tool timeline each turn
@@ -38,18 +43,28 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
-import { useCallback, useRef, useState } from 'react'
-import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  agentErrorMessage,
+  agentQueryKeys,
+  getConversation,
+  getSettings,
+  type ReasoningEffort,
+} from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
+import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
-import { useModelChoice } from '@/lib/agent/useModelChoice'
+import { useChatModel } from '@/lib/agent/useChatModel'
+import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
@@ -88,6 +103,34 @@ const CHIPS: { label: string; fill: (context: ChartContext | null) => string }[]
   },
 ]
 
+const OPEN_FAILED =
+  'Could not open the last chat. Close the panel and open it again to retry, or ask below to start a new one.'
+
+function isNotFound(cause: unknown): boolean {
+  return (cause as { response?: { status?: number } } | null)?.response?.status === 404
+}
+
+/** The chat open in the panel, so closing and reopening the panel comes back to it. */
+const OPEN_CHAT_KEY = 'oa-trading-agent-chat'
+
+function readOpenChat(): number | null {
+  try {
+    const raw = window.sessionStorage.getItem(OPEN_CHAT_KEY)
+    return raw && /^\d+$/.test(raw) ? Number(raw) : null
+  } catch {
+    return null
+  }
+}
+
+function writeOpenChat(id: number | null): void {
+  try {
+    if (id === null) window.sessionStorage.removeItem(OPEN_CHAT_KEY)
+    else window.sessionStorage.setItem(OPEN_CHAT_KEY, String(id))
+  } catch {
+    // Not remembered: the panel opens on an empty chat.
+  }
+}
+
 export interface AgentPanelProps {
   /**
    * The chart as it currently is. Called at send time, so it must read the
@@ -112,9 +155,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
-  // The same model as /agent, remembered in this browser. Effort belongs to
-  // the question, so it is per turn and not remembered.
-  const [modelId, setModelId] = useModelChoice()
+  // Effort belongs to the question, so it is per turn and not remembered.
+  const model = useChatModel()
   const [effort, setEffort] = useState<ReasoningEffort>('off')
 
   // The trading switch lives on the config page; the panel only reads it, and
@@ -125,10 +167,23 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     staleTime: 30_000,
   })
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
+  const showUsage = settings.data?.data.show_usage ?? false
 
-  const { messages, running, error, send, stop, confirm, reset } = useAgentStream({
+  const {
+    messages,
+    running,
+    error,
+    conversationId,
+    send,
+    stop,
+    rejoin,
+    isIdleIn,
+    confirm,
+    reset,
+    setConversation,
+  } = useAgentStream({
     surface: 'chart',
-    modelId,
+    modelId: model.modelId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
     // operator's own trading setting, and every order tool pauses the run for
@@ -138,11 +193,65 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     onChartCommand,
   })
 
+  const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
+  const stamped = useStampedIds(messages)
   usePinNewestQuestion(threadRef, messages)
 
+  const [openError, setOpenError] = useState<string | null>(null)
+  const openStored = useStoredChat({ rejoin, isIdleIn, setConversation }, setOpenError)
+  /** True once a question was asked here, which a late read must not replace. */
+  const taken = useRef(false)
+  useEffect(() => {
+    if (conversationId !== null) writeOpenChat(conversationId)
+  }, [conversationId])
+
+  /** Open the chat the panel had, and follow the answer it is still writing. */
+  const restoreChat = useCallback(
+    async (id: number) => {
+      try {
+        const { conversation, messages: stored, openRequests } = await getConversation(id)
+        if (taken.current) return
+        if (conversation.surface !== 'chart') {
+          writeOpenChat(null)
+          return
+        }
+        openModel(conversation.model_id ?? null)
+        await openStored(id, hydrateMessages(stored, openRequests), conversation.running ?? false)
+      } catch (cause) {
+        if (taken.current) return
+        // Deleted since: an empty panel is the right answer. Any other failure
+        // keeps the chat, so opening the panel again finds it.
+        if (isNotFound(cause)) writeOpenChat(null)
+        else setOpenError(agentErrorMessage(cause, OPEN_FAILED))
+      }
+    },
+    [openModel, openStored]
+  )
+
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current) return
+    restored.current = true
+    const id = readOpenChat()
+    if (id !== null) void restoreChat(id)
+  }, [restoreChat])
+
+  const startChat = useCallback(() => {
+    taken.current = true
+    writeOpenChat(null)
+    setOpenError(null)
+    startNewModel()
+    reset()
+  }, [reset, startNewModel])
+
   const handleSend = useCallback(
-    (text: string, turn: ComposerTurn) => void send(text, turn),
-    [send]
+    (text: string, turn: ComposerTurn) => {
+      taken.current = true
+      setOpenError(null)
+      turnAsked()
+      void send(text, turn)
+    },
+    [send, turnAsked]
   )
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
@@ -174,7 +283,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           variant="ghost"
           size="icon-sm"
           className="shrink-0 text-text-2 hover:text-foreground"
-          onClick={reset}
+          onClick={startChat}
           disabled={running || messages.length === 0}
           aria-label="Start a new conversation"
           title="New conversation"
@@ -208,12 +317,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
             ) : (
               <div className="space-y-5 px-3 py-3">
                 {messages.map((message) => (
-                  <Message
-                    key={message.id}
-                    message={message}
-                    busy={running}
-                    onConfirm={handleConfirm}
-                  />
+                  <Fragment key={message.id}>
+                    {message.at !== null && stamped.has(message.id) && (
+                      <TimeStampLine at={message.at} />
+                    )}
+                    <Message
+                      message={message}
+                      busy={running}
+                      showUsage={showUsage}
+                      onConfirm={handleConfirm}
+                    />
+                  </Fragment>
                 ))}
                 {/* Lets the newest question reach the top even when the answer
                     under it is a line long. */}
@@ -223,10 +337,12 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           </div>
 
           <div className={cn('shrink-0 space-y-2 border-t px-3 py-2.5', RULE)}>
-            {error && (
+            {(error || openError || model.error) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="size-4" aria-hidden />
-                <AlertDescription className="text-xs">{error}</AlertDescription>
+                <AlertDescription className="text-xs">
+                  {error || openError || model.error}
+                </AlertDescription>
               </Alert>
             )}
             {/* Above the box, and withheld while a turn runs: a chip that
@@ -257,14 +373,15 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               placeholder="Ask about this chart"
               // The row the picker shows, so the attach control and the turn
               // agree about which model has to read a file or a screenshot.
-              modelId={modelId}
+              modelId={model.modelId}
               controls={
                 <ModelPicker
-                  value={modelId}
-                  onChange={setModelId}
+                  value={model.own}
+                  onChange={(next) => changeModel(conversationId, next)}
                   effort={effort}
                   onEffortChange={setEffort}
-                  disabled={running}
+                  follow={{ modelId: model.followed }}
+                  disabled={running || model.moving}
                 />
               }
               onCaptureChart={onCaptureChart}

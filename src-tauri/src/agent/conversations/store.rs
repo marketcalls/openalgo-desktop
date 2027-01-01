@@ -1,9 +1,12 @@
-//! The Agent's tables in `openalgo.db` (migration `097_agent_core`) and
-//! their reads and writes (the web's `database/agent_db.py` conversation
-//! and message parts, plus the run history agno kept in its own store).
+//! The Agent's tables in `openalgo.db` (migrations `097_agent_core` and
+//! `117_agent_chat_identity`) and their reads and writes (the web's
+//! `database/agent_db.py` conversation and message parts, plus the run
+//! history agno kept in its own store).
 //!
 //! - `ag_conversation` and `ag_message`: what the sidebar lists and the
-//!   page renders, column for column as the web.
+//!   page renders, column for column as the web;
+//!   `ag_conversation_id_floor` keeps a deleted chat's id from being given
+//!   again.
 //! - `ag_run`: each run's own messages as the model saw them (the user's
 //!   input, the answers, the tool calls and results), replayed into later
 //!   turns (agno's session store on the web).
@@ -18,7 +21,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
-const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
+pub(crate) const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
 
 pub(crate) fn stamp(now: DateTime<Utc>) -> String {
     now.format(STORED).to_string()
@@ -91,6 +94,47 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `117_agent_chat_identity`: the bot and the model a chat
+/// belongs to (none is the built-in bot, and its bot's model), and the
+/// highest id a chat was ever given.
+///
+/// SQLite numbers a new row one above the highest id still in the table, so
+/// deleting the newest chat gave its id to the next one, with whatever is
+/// still written under it: the answer of a turn that was stopped, a waiting
+/// approval, audit rows, the order counters (web openalgo#2749).
+pub fn migrate_identity(conn: &Connection) -> Result<()> {
+    use crate::db::sqlite::migrations::add_column;
+    add_column(conn, "ag_conversation", "bot_id", "INTEGER")?;
+    add_column(conn, "ag_conversation", "model_id", "INTEGER")?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS ix_ag_conversation_bot_id ON ag_conversation (bot_id);
+        CREATE TABLE IF NOT EXISTS ag_conversation_id_floor (
+            id INTEGER PRIMARY KEY,
+            highest INTEGER NOT NULL
+        );",
+    )?;
+    let named: i64 = conn.query_row(
+        "SELECT MAX(
+            (SELECT COALESCE(MAX(id), 0) FROM ag_conversation),
+            (SELECT COALESCE(MAX(conversation_id), 0) FROM ag_message),
+            (SELECT COALESCE(MAX(conversation_id), 0) FROM ag_run),
+            (SELECT COALESCE(MAX(conversation_id), 0) FROM ag_paused_run))",
+        [],
+        |r| r.get(0),
+    )?;
+    raise_id_floor(conn, named)
+}
+
+/// Give no chat an id up to `given` any more.
+pub fn raise_id_floor(conn: &Connection, given: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO ag_conversation_id_floor (id, highest) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET highest = MAX(highest, ?1)",
+        [given],
+    )?;
+    Ok(())
+}
+
 /// One conversation row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conversation {
@@ -99,6 +143,10 @@ pub struct Conversation {
     pub title: Option<String>,
     pub surface: String,
     pub session_id: Option<String>,
+    /// The bot it belongs to; none is the built-in one.
+    pub bot_id: Option<i64>,
+    /// The model it was moved to; none follows its bot's.
+    pub model_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -111,12 +159,15 @@ impl Conversation {
             title: r.get(2)?,
             surface: r.get(3)?,
             session_id: r.get(4)?,
-            created_at: r.get(5)?,
-            updated_at: r.get(6)?,
+            bot_id: r.get(5)?,
+            model_id: r.get(6)?,
+            created_at: r.get(7)?,
+            updated_at: r.get(8)?,
         })
     }
 
-    /// The web's `conversation_to_dict`.
+    /// The web's `conversation_to_dict`, without the fields of the parts
+    /// the desktop does not have.
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -124,6 +175,8 @@ impl Conversation {
             "title": self.title,
             "surface": self.surface,
             "agno_session_id": self.session_id,
+            "bot_id": self.bot_id,
+            "model_id": self.model_id,
             "created_at": iso(&self.created_at),
             "updated_at": iso(&self.updated_at),
         })
@@ -131,7 +184,7 @@ impl Conversation {
 }
 
 const CONVERSATION_COLUMNS: &str =
-    "id, user_id, title, surface, agno_session_id, created_at, updated_at";
+    "id, user_id, title, surface, agno_session_id, bot_id, model_id, created_at, updated_at";
 
 /// One message row.
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +232,7 @@ impl Message {
 
 const MESSAGE_COLUMNS: &str = "id, conversation_id, role, content, tools, notices, created_at";
 
+/// Open a conversation, numbered above every one there ever was.
 pub fn create_conversation(
     conn: &Connection,
     user: &str,
@@ -187,18 +241,26 @@ pub fn create_conversation(
     now: DateTime<Utc>,
 ) -> Result<Conversation> {
     let ts = stamp(now);
-    conn.execute(
-        "INSERT INTO ag_conversation (user_id, title, surface, agno_session_id, created_at, updated_at)
-         VALUES (?1, ?2, ?3, NULL, ?4, ?4)",
+    let tx = crate::db::sqlite::write_transaction(conn)?;
+    let id: i64 = tx.query_row(
+        "INSERT INTO ag_conversation (id, user_id, title, surface, agno_session_id, created_at, updated_at)
+         VALUES (1 + MAX((SELECT COALESCE(MAX(highest), 0) FROM ag_conversation_id_floor),
+                         (SELECT COALESCE(MAX(id), 0) FROM ag_conversation)),
+                 ?1, ?2, ?3, NULL, ?4, ?4)
+         RETURNING id",
         params![user, title.filter(|t| !t.is_empty()), surface, ts],
+        |r| r.get(0),
     )?;
-    let id = conn.last_insert_rowid();
+    raise_id_floor(&tx, id)?;
+    tx.commit()?;
     Ok(Conversation {
         id,
         user_id: user.into(),
         title: title.filter(|t| !t.is_empty()).map(str::to_string),
         surface: surface.into(),
         session_id: None,
+        bot_id: None,
+        model_id: None,
         created_at: ts.clone(),
         updated_at: ts,
     })
@@ -261,6 +323,33 @@ pub fn update_conversation(
     get_conversation(conn, id, user)
 }
 
+/// Move a conversation to a model of its own, or back to following with
+/// none. It keeps its place in the list.
+pub fn set_model(
+    conn: &Connection,
+    id: i64,
+    user: &str,
+    model_id: Option<i64>,
+) -> Result<Option<Conversation>> {
+    conn.execute(
+        "UPDATE ag_conversation SET model_id = ?3 WHERE id = ?1 AND user_id = ?2",
+        params![id, user, model_id],
+    )?;
+    get_conversation(conn, id, user)
+}
+
+/// Keep the model the first question of a conversation named as its own.
+/// Later questions, and one in a chat that has a model, change nothing.
+pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE ag_conversation SET model_id = ?2
+         WHERE id = ?1 AND model_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM ag_run WHERE conversation_id = ?1)",
+        params![id, model_id],
+    )?;
+    Ok(())
+}
+
 /// Delete a conversation with its messages, runs and paused runs; false
 /// when it is not the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
@@ -284,7 +373,7 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
 }
 
 /// Append one message and move its conversation to the top, in one
-/// transaction.
+/// transaction; `None` when the conversation was deleted meanwhile.
 pub fn add_message(
     conn: &Connection,
     conversation_id: i64,
@@ -293,10 +382,17 @@ pub fn add_message(
     tools: Option<&Value>,
     notices: Option<&Value>,
     now: DateTime<Utc>,
-) -> Result<Message> {
+) -> Result<Option<Message>> {
     let ts = stamp(now);
     let as_text = |v: Option<&Value>| v.map(Value::to_string);
     let tx = crate::db::sqlite::write_transaction(conn)?;
+    let there = tx.execute(
+        "UPDATE ag_conversation SET updated_at = ?2 WHERE id = ?1",
+        params![conversation_id, ts],
+    )?;
+    if there == 0 {
+        return Ok(None);
+    }
     tx.execute(
         "INSERT INTO ag_message (conversation_id, role, content, tools, notices, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -310,12 +406,8 @@ pub fn add_message(
         ],
     )?;
     let id = tx.last_insert_rowid();
-    tx.execute(
-        "UPDATE ag_conversation SET updated_at = ?2 WHERE id = ?1",
-        params![conversation_id, ts],
-    )?;
     tx.commit()?;
-    Ok(Message {
+    Ok(Some(Message {
         id,
         conversation_id,
         role: role.into(),
@@ -323,7 +415,7 @@ pub fn add_message(
         tools: tools.cloned().unwrap_or_else(|| json!([])),
         notices: notices.cloned().unwrap_or_else(|| json!([])),
         created_at: ts,
-    })
+    }))
 }
 
 /// A conversation's newest `limit` messages, oldest first.
@@ -339,6 +431,24 @@ pub fn list_messages(conn: &Connection, conversation_id: i64, limit: i64) -> Res
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.reverse();
     Ok(rows)
+}
+
+/// How many of a conversation's newest messages reach back to `message_id`,
+/// as a search result opens it: `usual` when it is among those, and never
+/// more than `most`.
+pub fn rows_back_to(
+    conn: &Connection,
+    conversation_id: i64,
+    message_id: i64,
+    usual: i64,
+    most: i64,
+) -> Result<i64> {
+    let since: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM ag_message WHERE conversation_id = ?1 AND id >= ?2",
+        params![conversation_id, message_id],
+        |r| r.get(0),
+    )?;
+    Ok(since.max(usual).min(most))
 }
 
 /// The newest message of a role (the resume's original question).
@@ -563,6 +673,33 @@ pub fn claim_paused(
     };
     tx.commit()?;
     Ok(claim)
+}
+
+/// The approvals of a conversation that still wait, oldest first: what the
+/// web's `open_items_in` says about them.
+pub fn open_approvals(
+    conn: &Connection,
+    conversation_id: i64,
+    now: DateTime<Utc>,
+) -> Result<Vec<Value>> {
+    let mut st = conn.prepare(
+        "SELECT run_id, paused_at, expires_at FROM ag_paused_run
+         WHERE conversation_id = ?1 AND state = 'paused' AND expires_at > ?2
+         ORDER BY paused_at, run_id",
+    )?;
+    let rows = st
+        .query_map(params![conversation_id, stamp(now)], |r| {
+            Ok(json!({
+                "conversation_id": conversation_id,
+                "kind": "approval",
+                "run_id": r.get::<_, String>(0)?,
+                "state": "open",
+                "created_at": iso(&r.get::<_, String>(1)?),
+                "expires_at": iso(&r.get::<_, String>(2)?),
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// The resume of a claimed run is over (it finished, failed or paused

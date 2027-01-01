@@ -96,6 +96,15 @@ pub fn insert(conn: &Connection, row: &NewRow) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+/// The highest conversation id a row names, 0 for none.
+pub fn highest_conversation(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(conversation_id), 0) FROM ag_audit",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// What a read narrows to (the web's `list_audit` filters).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filter {

@@ -179,11 +179,21 @@ impl std::io::Write for Writer {
 }
 
 pub(crate) fn capture_logs() -> LogCapture {
+    capture("trace")
+}
+
+/// [`capture_logs`], of what the app itself keeps: its own log filter, in
+/// development, where it keeps the most.
+pub(crate) fn capture_app_log() -> LogCapture {
+    capture(crate::startup::log_filter(true))
+}
+
+fn capture(filter: &str) -> LogCapture {
     let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let buf = Arc::new(Mutex::new(Vec::new()));
     let w = buf.clone();
     let sub = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
+        .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
         .with_ansi(false)
         .with_writer(move || Writer(w.clone()))
         .finish();

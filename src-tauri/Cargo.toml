@@ -107,6 +107,10 @@ prost = "0.14"
 flate2 = "1"
 # NATS nkey signatures for the Groww feed.
 ed25519-dalek = "3"
+# The signature on OpenAI's ID token (agent::chatgpt::identity). Already in the
+# build as rustls's provider; no JWT crate, which would add a second crypto
+# library for one check.
+ring = "0.17"
 # MQTT 3.1.1 market and order feeds (IIFL Capital). Pure Rust; built with
 # no bundled crypto provider and handed a ring-backed rustls config, so it
 # adds no C toolchain needs beyond what reqwest already has (Linux aarch64).

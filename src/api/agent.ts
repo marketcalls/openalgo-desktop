@@ -50,7 +50,14 @@ export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
 export type NoticeLevel = 'info' | 'warning' | 'error'
 
 /** Which layer failed, so the client can suggest the right fix. */
-export type ErrorKind = 'config' | 'input' | 'provider' | 'tool' | 'internal'
+export type ErrorKind =
+  | 'config'
+  | 'input'
+  | 'provider'
+  | 'tool'
+  | 'internal'
+  /** Desktop only: refused because too many answers, or this chat's own, are running. */
+  | 'busy'
 
 /** What a paused tool call is waiting for. */
 export type RequirementKind = 'confirmation' | 'user_input' | 'external_execution'
@@ -181,6 +188,11 @@ export interface AgentModel {
   api_key_fingerprint: string | null
   /** Which secret answers for this model: `provider:openai` or `model:7`. */
   api_key_source: string | null
+  /**
+   * Desktop: why this model needs its key again before its next request, or
+   * null. The web has no such field: it sends one shared key to every server.
+   */
+  api_key_request?: string | null
   created_at: string
   updated_at: string
   /** Never present. Declared so nothing can assign a key onto a model row. */
@@ -266,8 +278,12 @@ export interface AgentSettings {
   allow_bulk_destructive: boolean
   kill_switch: boolean
   kill_switch_file: string
-  /** External data (MCP) switch. On by default: the servers are read-only. */
+  /** The connectors (MCP) switch. On by default: the servers that ship are read-only. */
   mcp_enabled: boolean
+  /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
+  monthly_spend_limit_usd: string
+  /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
+  show_usage: boolean
 }
 
 /**
@@ -279,11 +295,18 @@ export interface AgentSettings {
  * a string; send an empty string to clear `system_prompt`.
  */
 export type AgentSettingsUpdate = Partial<
-  Omit<AgentSettings, 'max_order_value' | 'max_price_deviation_pct' | 'max_funds_utilization_pct'>
+  Omit<
+    AgentSettings,
+    | 'max_order_value'
+    | 'max_price_deviation_pct'
+    | 'max_funds_utilization_pct'
+    | 'monthly_spend_limit_usd'
+  >
 > & {
   max_order_value?: string | number
   max_price_deviation_pct?: string | number
   max_funds_utilization_pct?: string | number
+  monthly_spend_limit_usd?: string | number
 }
 
 export interface AgentSettingsResponse {
@@ -543,28 +566,47 @@ export interface VoiceTestResult {
 }
 
 // =============================================================================
-// The ChatGPT subscription
+// The ChatGPT plan: Sign in with ChatGPT
 //
-// LiteLLM exposes a ChatGPT Plus or Pro plan as its own provider, `chatgpt`,
-// separate from `openai`. The same ten models, a different billing path: an
-// `openai/` model bills API credits against a key you paste, a `chatgpt/` model
-// bills the plan and is authorised through an OAuth device flow instead.
+// Wire contract for the routes under `/agent/api/chatgpt`. The backend matches
+// these types. Every route is session authenticated and CSRF checked, answers
+// `{status: 'success', data}` on success and `{status: 'error', message}` on
+// failure, where `message` is a sentence written for the trader. The client
+// also accepts a flat payload, as the routes before this contract sent.
 //
-// There is therefore no key to type and none to show. What the operator is
-// given is what an API key row gives them, a fingerprint, and what they do is a
-// device-code sign-in: press Connect, read a short code, enter it at OpenAI's
-// own page, and this screen notices when it is approved.
+// | Call                     | Route                                   | Body                  | Answer                         |
+// | ------------------------ | --------------------------------------- | --------------------- | ------------------------------ |
+// | getChatGptStatus         | GET    /agent/api/chatgpt/status        |                       | `data`: ChatGptStatus          |
+// | startChatGptLogin        | POST   /agent/api/chatgpt/login         | `{}`                  | top level: ChatGptLoginStart   |
+// | cancelChatGptLogin       | POST   /agent/api/chatgpt/cancel        | `{}`                  | `data`: ChatGptLogin           |
+// | createChatGptImportCode  | POST   /agent/api/chatgpt/import-code   | `{}`                  | `data`: ChatGptImportCode      |
+// | disconnectChatGpt        | DELETE /agent/api/chatgpt/session       | `{forget_account}`    | top level: ChatGptDisconnect   |
+// | (download link)          | GET    /agent/api/chatgpt/sign-in-tool  |                       | the tool, as a file            |
 //
-// The credential is a refresh token. It is encrypted in `ag_secret`, it is
-// never returned by any route, and none of the types below has a field for it.
+// The login answer also carries `data`, the login snapshot without the
+// authorization URL, which is the shape a status poll repeats.
+//
+// `POST /chatgpt/login` answers 403 with a sentence when the request did not
+// come straight from the machine running OpenAlgo (a loopback peer with no
+// forwarding header). The panel then offers the transferred sign-in.
+//
+// Security invariants of this contract:
+//
+// - No field carries a token, an authorization code, a PKCE verifier or the
+//   transferred credential record.
+// - `authorization_url` carries the flow's state and nonce, so it travels only
+//   in the reply to the start, to the operator who started it. Status never
+//   repeats it.
+// - The import code travels only in the reply that creates it. The browser
+//   keeps it and the authorization URL in memory, never in storage, and never
+//   logs either.
+//
+// Desktop: `import-code` and `sign-in-tool` are the server build's routes
+// only; `sign_in_tool` in the status says whether this build has them. A start
+// that finds another one still opening answers `reused` with no page address.
 // =============================================================================
 
-/**
- * The states one sign-in moves through. `pending` is the only non-terminal one.
- *
- * Mirrors the `LOGIN_*` constants in `services/agent/chatgpt_oauth.py`. Poll
- * while the state is `pending` and stop on anything else.
- */
+/** One direct sign-in's states. `pending` is the only live one. */
 export type ChatGptLoginState =
   | 'idle'
   | 'pending'
@@ -573,60 +615,68 @@ export type ChatGptLoginState =
   | 'failed'
   | 'cancelled'
 
-/**
- * A snapshot of the one sign-in the server will run at a time.
- *
- * `user_code` is shown to the authenticated operator and is deliberately never
- * logged: a device code is a standing phishing target, so it belongs on the
- * screen of the person who asked for it and nowhere else.
- */
+/** The direct sign-in the server runs, at most one at a time. */
 export interface ChatGptLogin {
   state: ChatGptLoginState
-  /** The code to type at `verification_url`. Empty outside a pending sign-in. */
-  user_code: string
-  /** OpenAI's own device page. Opened in a new tab, never framed. */
-  verification_url: string
-  /** Unix seconds the device code was issued. */
-  started_at: number | null
-  /** Unix seconds the device code stops being accepted, about 15 minutes on. */
+  flow_id: string | null
+  /** Unix seconds the sign-in stops waiting for OpenAI's answer. */
   expires_at: number | null
-  /** Why a terminal state is what it is. Empty while pending. */
+  /** A trader-facing sentence for a terminal state; empty otherwise. */
   message: string
 }
 
-/**
- * Whether a plan is connected, and what is in flight.
- *
- * There is no token on this type because there is none in the response.
- * `api_key` is declared as `never` for the same reason it is on AgentModel: an
- * attempt to put a credential on this object fails to compile.
- */
+/** The reply to the start of a direct sign-in. */
+export interface ChatGptLoginStart {
+  /** OpenAI's authorize page, opened in a new tab. */
+  authorization_url: string
+  flow_id: string
+  /** Unix seconds the sign-in stops waiting. */
+  expires_at: number | null
+  /** The sign-in was already waiting, started before this request. */
+  reused: boolean
+}
+
+/** A single-use code that lets the local sign-in tool upload to this server. */
+export interface ChatGptImportCode {
+  code: string
+  /** Unix seconds the code stops being accepted, ten minutes after it was made. */
+  expires_at: number
+}
+
+/** What disconnecting did. */
+export interface ChatGptDisconnect {
+  /** True only when OpenAI confirmed it withdrew the access. */
+  revoked: boolean
+  /** The server's sentence about what happened. */
+  message: string
+}
+
+/** Whether a ChatGPT plan is signed in, and what a sign-in is doing. */
 export interface ChatGptStatus {
+  /** A sign-in with plan usage allowed is stored. */
   authorised: boolean
-  /**
-   * Display safe, never the value: `...abcd sha256:0123456789ab`, exactly the
-   * form an API key row shows. Taken over the refresh token, so it survives an
-   * access-token refresh and stays the identifier seen at sign-in.
-   */
+  /** The ChatGPT account's email, from the verified ID token. */
+  email: string | null
+  /** Display safe, never the value: `...abcd sha256:0123456789ab`. */
   fingerprint: string
-  /** The OpenAI account the plan belongs to, when the record names one. */
-  account_id: string | null
-  /** Unix seconds the access token expires. Null when the record has none. */
-  expiry: number | null
-  /** True once the credential is in `ag_secret` rather than only on disk. */
-  stored_in_database: boolean
-  /** Where LiteLLM's own auth file lives. Shown so a stale one is findable. */
-  token_dir: string | null
+  /** The granted scopes include `chatgpt.tokens.use.direct`. */
+  plan_usage_allowed: boolean
+  /** The sign-in was made with the local tool and uploaded, so OpenAI cannot yet revoke it. */
+  transferred: boolean
+  /**
+   * A ChatGPT account is saved, with or without a sign-in. Another account is
+   * refused until it is removed with `disconnectChatGpt({ forgetAccount: true })`.
+   */
+  account_saved: boolean
+  /** This request may start the direct sign-in: a loopback peer with no forwarding header. */
+  direct_sign_in: boolean
+  /** Desktop: this build takes a sign-in made on another computer, with the sign-in tool. */
+  sign_in_tool: boolean
+  /** An earlier sign-in from before Sign in with ChatGPT was removed and no new one is stored. */
+  old_sign_in_removed: boolean
   login: ChatGptLogin
   /** Never present. Declared so nothing can assign a token onto this object. */
   api_key?: never
-}
-
-/** What cancelling reports: the snapshot, and whether a poll was really stopped. */
-export interface ChatGptCancelResult {
-  data: ChatGptLogin
-  /** False when nothing was running, which is a success rather than an error. */
-  stopped: boolean
 }
 
 // =============================================================================
@@ -642,6 +692,22 @@ export interface Conversation {
   agno_session_id: string | null
   created_at: string
   updated_at: string
+  /** The bot the chat belongs to; null for the built-in one. */
+  bot_id?: number | null
+  /** The model this chat was given; null follows the default. */
+  model_id?: number | null
+  /** True while the server is writing an answer in this chat. */
+  running?: boolean
+}
+
+/** A request in a chat that still waits on the trader. */
+export interface OpenRequest {
+  conversation_id: number
+  kind: 'approval'
+  run_id: string
+  state: 'open'
+  created_at: string
+  expires_at: string | null
 }
 
 /**
@@ -791,6 +857,8 @@ export interface ChatMessage {
 export interface ConversationDetail {
   conversation: Conversation
   messages: ChatMessage[]
+  /** What waits on the trader in this chat: a stored card offers its answer only while open. */
+  openRequests: OpenRequest[]
 }
 
 /** A route that reports what it did rather than returning a row. */
@@ -870,9 +938,8 @@ export async function listModels(): Promise<AgentModel[]> {
  * test, or the operator sets it explicitly. Adding several models of one
  * provider means one create per model, sequentially, reusing the same key.
  *
- * A 500 carrying a `data` payload is the one partial outcome: the row was
- * created and its per-model key could not be stored. The row stands and the key
- * can be set with a PATCH.
+ * Desktop: the row and its key are saved together, so a key that cannot be
+ * stored registers no model (the web keeps the row and answers a 500 with it).
  */
 export async function createModel(payload: CreateModelPayload): Promise<AgentModel> {
   const response = await webClient.post<{ data: AgentModel }>(`${AGENT_API_BASE}/models`, payload)
@@ -931,6 +998,22 @@ export async function getSettings(): Promise<AgentSettingsResponse> {
   return { data: response.data.data, defaults: response.data.defaults }
 }
 
+/** This IST calendar month of the usage ledger, from `GET /agent/api/usage`. */
+export interface AgentUsageMonth {
+  /** `YYYY-MM`. */
+  month: string
+  /** What API models billed per token cost this month, in US dollars. */
+  spent_usd: number
+  /** Metered answers on a model with no published price, missing from `spent_usd`. */
+  unpriced: number
+}
+
+/** What the agent has spent this month, for the monthly limit's meter. */
+export async function getUsage(): Promise<AgentUsageMonth> {
+  const response = await webClient.get<{ data: AgentUsageMonth }>(`${AGENT_API_BASE}/usage`)
+  return response.data.data
+}
+
 /**
  * Persist a partial settings update and return the full settings after it.
  */
@@ -940,59 +1023,6 @@ export async function updateSettings(values: AgentSettingsUpdate): Promise<Agent
     values
   )
   return response.data.data
-}
-
-// -----------------------------------------------------------------------------
-// External data (MCP)
-//
-// The switch itself is `mcp_enabled` on AgentSettings and is written through
-// updateSettings. These two calls add the registered servers and a real
-// connection test, which the settings payload cannot carry.
-// -----------------------------------------------------------------------------
-
-/** One registered external data server, read from the server registry. */
-export interface McpServer {
-  key: string
-  title: string
-  description: string
-  url: string
-}
-
-export interface McpServersResponse {
-  enabled: boolean
-  servers: McpServer[]
-}
-
-/** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
-export interface McpServerCheck {
-  key: string
-  title: string
-  ok: boolean
-  latency_ms: number
-  tool_count: number
-  /** A sentence written for the operator. */
-  message: string
-  server_name: string
-}
-
-export async function getMcpServers(): Promise<McpServersResponse> {
-  const response = await webClient.get<McpServersResponse>(`${AGENT_API_BASE}/mcp`)
-  return response.data
-}
-
-/**
- * Test the connection to every registered server, or to one.
- *
- * Each test starts a fresh session and lists the server's tools. A server that
- * is down answers `ok: false` with the reason, so the operator can tell an
- * outage on the provider's side from a problem on this instance.
- */
-export async function testMcpServers(server?: string): Promise<McpServerCheck[]> {
-  const response = await webClient.post<{ results: McpServerCheck[] }>(
-    `${AGENT_API_BASE}/mcp/test`,
-    server ? { server } : {}
-  )
-  return response.data.results
 }
 
 /**
@@ -1182,83 +1212,128 @@ export async function testVoice(): Promise<VoiceTestResult> {
 }
 
 // -----------------------------------------------------------------------------
-// The ChatGPT subscription
+// The ChatGPT plan
 // -----------------------------------------------------------------------------
 
 const CHATGPT_BASE = `${AGENT_API_BASE}/chatgpt`
 
-/**
- * Read a payload that may travel flat or under `data`.
- *
- * The agent routes are not uniform about this: `status` and the model test are
- * flat, everything else sits under `data`. These four routes are being written
- * alongside this file, so rather than hardcode a guess that turns into a blank
- * panel if it is wrong, unwrap whichever arrived.
- *
- * @param body - The parsed response body.
- * @param probe - A field the payload itself is known to carry.
- * @returns The payload.
- */
-function chatGptPayload<T>(body: unknown, probe: keyof T & string): T {
-  const envelope = body as { data?: unknown } | null | undefined
-  const nested = envelope?.data
-  if (nested && typeof nested === 'object' && probe in (nested as object)) return nested as T
-  return body as T
+/** The local sign-in tool, served by the server build for a remote or Docker install. */
+export const CHATGPT_SIGN_IN_TOOL_URL = `${CHATGPT_BASE}/sign-in-tool`
+
+/** The file name the tool downloads as, and the name the shown command runs. */
+export const CHATGPT_SIGN_IN_TOOL_FILE = 'chatgpt_sign_in.py'
+
+function chatGptPayload(body: unknown): Record<string, unknown> {
+  const envelope = (body ?? {}) as { data?: unknown }
+  const nested = envelope.data
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>
+  }
+  return envelope as Record<string, unknown>
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function unixSeconds(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+const LOGIN_STATES: readonly ChatGptLoginState[] = [
+  'idle',
+  'pending',
+  'authorised',
+  'expired',
+  'failed',
+  'cancelled',
+]
+
+function readLogin(value: unknown): ChatGptLogin {
+  const raw = (value ?? {}) as Record<string, unknown>
+  const state = LOGIN_STATES.find((known) => known === raw.state) ?? 'idle'
+  return {
+    state,
+    flow_id: text(raw.flow_id) || null,
+    expires_at: unixSeconds(raw.expires_at),
+    message: text(raw.message),
+  }
 }
 
 /**
- * Whether a ChatGPT plan is connected, and what a sign-in is doing.
- *
- * Cheap enough to poll, and the panel does exactly that while a sign-in is
- * pending. It carries a fingerprint and never a token.
+ * The status, copied field by field, so a field the contract does not name
+ * never reaches the cache or the screen.
  */
 export async function getChatGptStatus(): Promise<ChatGptStatus> {
   const response = await webClient.get(`${CHATGPT_BASE}/status`)
-  const status = chatGptPayload<ChatGptStatus>(response.data, 'authorised')
-  // The service layer names this `access_token_expires_at`; the route reports
-  // `expiry`. Read whichever is present so the expiry line is not silently
-  // blank if the two names ever drift apart again.
-  const raw = status as ChatGptStatus & { access_token_expires_at?: number | null }
-  return { ...status, expiry: raw.expiry ?? raw.access_token_expires_at ?? null }
+  const raw = chatGptPayload(response.data)
+  const authorised = raw.authorised === true
+  return {
+    authorised,
+    email: text(raw.email) || null,
+    fingerprint: text(raw.fingerprint),
+    plan_usage_allowed:
+      typeof raw.plan_usage_allowed === 'boolean' ? raw.plan_usage_allowed : authorised,
+    transferred: raw.transferred === true,
+    account_saved: raw.account_saved === true,
+    direct_sign_in: raw.direct_sign_in === true,
+    sign_in_tool: raw.sign_in_tool === true,
+    old_sign_in_removed: raw.old_sign_in_removed === true,
+    login: readLogin(raw.login),
+  }
 }
 
 /**
- * Start a device-flow sign-in, and answer as soon as the code is issued.
- *
- * The poll that waits for the operator to approve it runs on a real OS thread
- * server side, so this returns in milliseconds with a code to display rather
- * than holding the request open for up to fifteen minutes.
- *
- * @param force - Start again even though a plan is already connected, which is
- *   how an operator moves this instance to a different ChatGPT account.
+ * The route answers the three fields at the top level, beside a `data` login
+ * snapshot that deliberately leaves the authorization URL out.
  */
-export async function startChatGptLogin(force = false): Promise<ChatGptLogin> {
-  const response = await webClient.post(`${CHATGPT_BASE}/login`, { force })
-  return chatGptPayload<ChatGptLogin>(response.data, 'state')
+export async function startChatGptLogin(): Promise<ChatGptLoginStart> {
+  const response = await webClient.post(`${CHATGPT_BASE}/login`, {})
+  const top = (response.data ?? {}) as Record<string, unknown>
+  const nested = chatGptPayload(response.data)
+  return {
+    authorization_url: text(top.authorization_url) || text(nested.authorization_url),
+    flow_id: text(top.flow_id) || text(nested.flow_id),
+    expires_at: unixSeconds(top.expires_at) ?? unixSeconds(nested.expires_at),
+    reused: (top.reused ?? nested.reused) === true,
+  }
 }
 
-/**
- * Stop a sign-in that is still waiting for its code to be approved.
- *
- * `stopped` is false when nothing was running, which is a success: the operator
- * asked for it to be stopped and it is stopped.
- */
-export async function cancelChatGptLogin(): Promise<ChatGptCancelResult> {
-  const response = await webClient.post<ChatGptCancelResult>(`${CHATGPT_BASE}/cancel`, {})
-  return response.data
+export async function cancelChatGptLogin(): Promise<ChatGptLogin> {
+  const response = await webClient.post(`${CHATGPT_BASE}/cancel`, {})
+  return readLogin(chatGptPayload(response.data))
 }
 
-/**
- * Disconnect the plan: forget the stored credential and the cached token file.
- *
- * Idempotent, and `removed` is false when there was nothing to remove. Any
- * `chatgpt/` model stays registered and stops working until a plan is connected
- * again, which is the honest outcome: the row is operator intent and this call
- * only revokes the credential behind it.
- */
-export async function removeChatGptSession(): Promise<boolean> {
-  const response = await webClient.delete<{ removed?: boolean }>(`${CHATGPT_BASE}/session`)
-  return response.data?.removed === true
+export async function createChatGptImportCode(): Promise<ChatGptImportCode> {
+  const response = await webClient.post(`${CHATGPT_BASE}/import-code`, {})
+  const raw = chatGptPayload(response.data)
+  const code = text(raw.code).trim()
+  const expiresAt = unixSeconds(raw.expires_at)
+  if (!code || expiresAt === null) {
+    throw new Error('OpenAlgo did not return an import code. Try again.')
+  }
+  return { code, expires_at: expiresAt }
+}
+
+export interface DisconnectChatGptOptions {
+  /** Also remove the saved account and its registration, so another account can sign in. */
+  forgetAccount?: boolean
+}
+
+/** Unconfirmed reads as not revoked, so the trader is told to remove the access themselves. */
+export async function disconnectChatGpt(
+  options: DisconnectChatGptOptions = {}
+): Promise<ChatGptDisconnect> {
+  const response = await webClient.delete(`${CHATGPT_BASE}/session`, {
+    data: { forget_account: options.forgetAccount === true },
+  })
+  const raw = chatGptPayload(response.data)
+  return { revoked: raw.revoked === true, message: text(raw.message).trim() }
+}
+
+/** The server refused to start the direct sign-in because this browser is not on its machine. */
+export function isDirectSignInRefused(error: unknown): boolean {
+  return (error as { response?: { status?: unknown } } | null)?.response?.status === 403
 }
 
 export interface ListConversationsParams {
@@ -1304,19 +1379,82 @@ export async function createConversation(
 }
 
 /**
- * One conversation and its messages, oldest first.
+ * One conversation and its newest messages, oldest first.
  *
  * A conversation belonging to somebody else answers 404, not 403, so a rejected
  * id says nothing about whether the row exists.
+ *
+ * @param through - An older message to reach back to, as a search result
+ *   opens the chat on it.
  */
-export async function getConversation(id: number): Promise<ConversationDetail> {
-  const response = await webClient.get<{ data: Conversation; messages: ChatMessage[] }>(
-    `${AGENT_API_BASE}/conversations/${id}`
+export async function getConversation(id: number, through?: number): Promise<ConversationDetail> {
+  const response = await webClient.get<{
+    data: Conversation
+    messages: ChatMessage[]
+    open_requests?: OpenRequest[]
+  }>(
+    `${AGENT_API_BASE}/conversations/${id}`,
+    through === undefined ? undefined : { params: { through } }
   )
   return {
     conversation: response.data.data,
     messages: response.data.messages ?? [],
+    openRequests: response.data.open_requests ?? [],
   }
+}
+
+/** Move a chat to another model, or back to the default with null. */
+export async function setConversationModel(
+  id: number,
+  modelId: number | null
+): Promise<Conversation> {
+  const response = await webClient.put<{ data: Conversation }>(
+    `${AGENT_API_BASE}/conversations/${id}/model`,
+    { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** A question or answer in a past chat that contains the text searched for. */
+export interface MessageHit {
+  conversation_id: number
+  message_id: number
+  role: 'user' | 'assistant'
+  created_at: string
+  /** A line of the message around the match. */
+  snippet: string
+  /** Where the match is in `snippet`; a length of 0 marks none. */
+  match_start: number
+  match_length: number
+  title: string | null
+  bot_id: number | null
+  surface: AgentSurface
+}
+
+/** The fewest characters a search looks for; the server finds nothing for fewer. */
+export const SEARCH_MIN_CHARS = 2
+
+export interface SearchMessagesParams {
+  q: string
+  surface?: AgentSurface | readonly AgentSurface[]
+  /** Clamped server side to between 1 and 100. Defaults to 40. */
+  limit?: number
+}
+
+/** Questions and answers in the signed-in user's chats that contain `q`, newest first. */
+export async function searchMessages(
+  params: SearchMessagesParams,
+  signal?: AbortSignal
+): Promise<MessageHit[]> {
+  const query = {
+    ...params,
+    ...(Array.isArray(params.surface) ? { surface: params.surface.join(',') } : {}),
+  }
+  const response = await webClient.get<{ data: MessageHit[] }>(
+    `${AGENT_API_BASE}/conversations/search`,
+    { params: query, signal }
+  )
+  return response.data.data ?? []
 }
 
 export interface TruncateResult {
@@ -1404,6 +1542,7 @@ export const agentQueryKeys = {
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
+  usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)
   // answers with the same refreshed object, so one cache entry stays correct
@@ -1424,6 +1563,7 @@ export const agentQueryKeys = {
   conversations: (params: ListConversationsParams = {}) =>
     [...agentQueryKeys.all, 'conversations', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
+  search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
 }
 
 /**

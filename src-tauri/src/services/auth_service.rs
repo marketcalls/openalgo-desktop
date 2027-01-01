@@ -505,6 +505,7 @@ impl AuthService {
         state.trading.facts.clear();
         state.trading.chart_sync.clear();
         crate::messaging::channels::settings::clear_cache(state);
+        state.agent.mcp().reload();
         // Device sign-in's caches and signing key; open device sockets are
         // told to check their standing again.
         state.device_auth.clear();
@@ -611,6 +612,9 @@ impl AuthService {
         confirm: &str,
     ) -> Result<()> {
         Self::check_new_password(new, confirm)?;
+        // First, so nothing begins behind the stops; `start_fresh` ends the
+        // sessions of a sign-in made meanwhile.
+        ctx.sessions.clear();
         ctx.agent.stop_all();
         ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
         if let Err(e) = crate::services::broker_auth_service::BrokerAuthService::revoke(
@@ -822,6 +826,8 @@ impl AuthService {
     /// cannot be written) and the bots, wipe and rotate (`reset_account`,
     /// which deletes the stored row), then sign every window out.
     pub async fn reset_account_everywhere(ctx: &std::sync::Arc<AppState>) -> Result<()> {
+        // First, as in `start_fresh_everywhere`.
+        ctx.sessions.clear();
         ctx.agent.stop_all();
         ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
         // Every schedule, alert and watch goes, with the workflows' feed

@@ -438,9 +438,9 @@ OpenAlgo password. Nothing is kept in your computer's keychain.
   - **Telegram**: save your bot's token again, choose **Start Bot**, and send
     the bot `/link` again with the new API key. **WhatsApp**: pair it again.
   - **Slack and Discord**: save each webhook again (**Automate**, **Alerts**).
-  - **The Agent**: enter its keys again (models, web search, voice), or connect
-    your ChatGPT plan again, in **System**, **Admin**, **Agent Config**. Then
-    test the model and make it the default again.
+  - **The Agent**: enter its keys again (models, connectors, web search, voice),
+    or connect your ChatGPT plan again, in **System**, **Admin**, **Agent
+    Config**. Then test the model and make it the default again.
   - **Phones and TVs** signed in with a code: approve each one again.
 
   What stays: the addresses of your strategy, Chartink and Flow webhooks, and

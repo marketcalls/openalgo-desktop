@@ -4,13 +4,12 @@
 use crate::agent::contract::policy::SectionSource;
 use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome};
 use crate::agent::mcp::prompt::{mcp_prompt_section, ExternalDataSection, MCP_SECTION_KEY};
-use crate::agent::mcp::registry::{registered, McpServerSpec};
+use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
 use crate::agent::mcp::testing::{
     assert_trader_safe, demo_servers, install, reply_raw, respond, spec, FakeClock, FakeServer,
 };
 use crate::agent::mcp::transport::Failure;
-use crate::agent::mcp::ExternalData;
 use crate::agent::tools::testing::ctx;
 use crate::state::testing::{build, TestCtx};
 use serde_json::{json, Map, Value};
@@ -378,6 +377,22 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         .contains("Do not call this server again this turn."));
 }
 
+/// The server may be running it: the model is told not to call it again.
+#[tokio::test]
+async fn a_call_without_an_answer_is_not_to_be_made_again() {
+    let s = setup();
+    s.server.on(
+        "tools/call",
+        respond(|_, _| Err(Failure::TimedOut("slow".into()))),
+    );
+    let args = json!({"server": "demo_eod", "tool": "get_market_mood"});
+    let p = payload(&s.call("call_mcp_tool", args, ASKED).await);
+    assert_eq!(p["error"], json!("no_answer"));
+    let next = p["next_step"].as_str().unwrap();
+    assert!(next.starts_with("Do not call this tool again"), "{}", next);
+    assert_eq!(s.server.count("tools/call"), 1);
+}
+
 #[tokio::test]
 async fn a_tool_error_keeps_the_server_words_inside_the_wrapper() {
     let s = setup();
@@ -416,31 +431,8 @@ async fn the_tool_descriptions_name_every_registered_server() {
 // --------------------------------------------- the registry and the switch
 
 #[test]
-fn production_registers_no_server_and_teaches_nothing() {
-    assert!(registered().is_empty());
-    let hub = ExternalData::default();
-    assert!(hub.servers().is_empty());
-    assert!(mcp_prompt_section(&hub.for_surface(Surface::Chat)).is_none());
-}
-
-#[tokio::test]
-async fn the_registered_servers_check_and_keys_match_case_insensitively() {
-    for s in demo_servers().iter().chain(registered().iter()) {
-        assert_eq!(s.check(), Ok(()));
-        assert!(!s.use_for.is_empty() && !s.description.is_empty());
-    }
-    let s = setup();
-    let hub = s.t.ctx.agent.mcp();
-    assert_eq!(
-        hub.server_by_key(" DEMO_EOD ").map(|x| x.key.clone()),
-        Some("demo_eod".into())
-    );
-    assert!(hub.server_by_key("nope").is_none());
-}
-
-#[test]
-fn a_malformed_spec_is_refused_where_the_registry_is_read() {
-    let mut bad: Vec<McpServerSpec> = Vec::new();
+fn a_malformed_spec_is_refused() {
+    assert_eq!(spec("demo_eod").check(), Ok(()));
     for change in 0..6 {
         let mut x = spec("demo_eod");
         match change {
@@ -452,16 +444,14 @@ fn a_malformed_spec_is_refused_where_the_registry_is_read() {
             _ => x.surfaces = crate::agent::contract::tool::Surfaces::of(false, false, false),
         }
         assert!(x.check().is_err(), "{}", change);
-        bad.push(x);
     }
-    assert!(ExternalData::new(bad).servers().is_empty());
 }
 
-/// The run's switch: the trader's setting, ANDed with a server registered
-/// for the surface, travels with the run's capabilities (the web's pinned
+/// The run's switch: the trader's setting, ANDed with a connector on for the
+/// surface, travels with the run's capabilities (the web's pinned
 /// defect: a factory that lost the flag never offered the tools).
 #[tokio::test]
-async fn the_switch_and_a_registered_server_decide_the_toolkit_and_the_section() {
+async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     use crate::agent::contract::policy::RunPolicy;
     use crate::agent::settings::{policy::SettingsPolicy, update};
     let s = setup();
@@ -494,7 +484,7 @@ async fn the_switch_and_a_registered_server_decide_the_toolkit_and_the_section()
     assert!(ExternalDataSection
         .sections(app, Surface::Chat, &caps)
         .is_empty());
-    // Switched on again but with no server registered: still withheld.
+    // Switched on again but with no connector on: still withheld.
     let on = json!({"mcp_enabled": true}).as_object().cloned().unwrap();
     update(app, &on).unwrap();
     let server = Arc::new(FakeServer::default());
@@ -529,37 +519,11 @@ async fn the_section_is_generated_from_the_registry() {
         x
     };
     let s = setup();
-    install(s.t.ctx.agent.mcp(), vec![chart_only], &s.server, &s.clock);
-    assert!(mcp_prompt_section(&s.t.ctx.agent.mcp().for_surface(Surface::Chat)).is_none());
-    assert!(mcp_prompt_section(&s.t.ctx.agent.mcp().for_surface(Surface::Chart)).is_some());
-}
-
-#[tokio::test]
-async fn the_connection_test_reports_each_server_and_never_fails() {
-    let s = setup();
-    s.server.on(
-        "initialize",
-        respond(
-            |server: &FakeServer, seen: &crate::agent::mcp::testing::Seen| {
-                if seen.url.contains("demo_live") {
-                    return Ok(reply_raw(504, &[], "x"));
-                }
-                server.default_reply(seen)
-            },
-        ),
-    );
-    let results = s.t.ctx.agent.mcp().check_servers(None).await;
-    assert_eq!(results.len(), 2);
-    assert!(results[0].ok && results[0].tool_count == 2 && results[0].server_name == "fake-server");
-    assert!(!results[1].ok);
-    assert_trader_safe(&results[1].message);
-    let one =
-        s.t.ctx
-            .agent
-            .mcp()
-            .check_servers(Some(vec!["demo_eod".into()]))
-            .await;
-    assert_eq!(one.len(), 1);
+    let app = &s.t.ctx;
+    install(app.agent.mcp(), vec![chart_only], &s.server, &s.clock);
+    let offered = |surface| mcp_prompt_section(&app.agent.mcp().for_surface(app, surface));
+    assert!(offered(Surface::Chat).is_none());
+    assert!(offered(Surface::Chart).is_some());
 }
 
 // ------------------------------------------------------ the taint boundary
@@ -795,23 +759,21 @@ async fn a_refused_argument_is_a_correction_and_nothing_is_sent() {
 }
 
 /// A real turn (the web's pinned defect: the tools never reached a run):
-/// with a server registered and the switch on, the model is sent both
-/// tools and the EXTERNAL DATA section beside SKILLS; with none
-/// registered, neither.
+/// with a connector on and the switch on, the model is sent both tools and
+/// the EXTERNAL DATA section beside SKILLS; with none, neither.
 #[tokio::test]
 async fn the_toolkit_and_its_section_reach_a_real_run() {
     use crate::agent::chat::tests::harness;
     use crate::agent::testing::Reply;
     for registered in [true, false] {
         let h = harness(vec![Reply::Text(vec!["ok"])]).await;
-        if registered {
-            install(
-                h.ctx().agent.mcp(),
-                demo_servers(),
-                &Arc::new(FakeServer::default()),
-                &Arc::new(FakeClock::default()),
-            );
-        }
+        let on = if registered { demo_servers() } else { vec![] };
+        install(
+            h.ctx().agent.mcp(),
+            on,
+            &Arc::new(FakeServer::default()),
+            &Arc::new(FakeClock::default()),
+        );
         let (_, _, raw) = h
             .chat(
                 "/agent/api/chat/stream",

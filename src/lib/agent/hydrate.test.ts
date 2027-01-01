@@ -244,6 +244,32 @@ describe('hydrateMessages', () => {
     })
   })
 
+  it('offers a confirmation again only while its approval is open, wherever it sits', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+    }
+    const open = {
+      conversation_id: 7,
+      kind: 'approval' as const,
+      run_id: 'run-1',
+      state: 'open' as const,
+      created_at: '2026-01-01T00:00:00+00:00',
+      expires_at: null,
+    }
+    const rows = [
+      storedMessage({ id: 1, notices: [confirm] }),
+      storedMessage({ id: 2, content: 'A report.' }),
+    ]
+
+    expect(hydrateMessages(rows, [open])[0].pending?.runId).toBe('run-1')
+    expect(hydrateMessages(rows, [{ ...open, run_id: 'run-2' }])[0].pending).toBeNull()
+    // Expired, or ended at a restart: it is the newest message, and over.
+    expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
+  })
+
   it('survives a row whose sidecar is missing fields', () => {
     const [message] = hydrateMessages([
       storedMessage({

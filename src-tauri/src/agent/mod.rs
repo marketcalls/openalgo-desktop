@@ -33,10 +33,11 @@
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
 //!   and its stored state; `stream/`: its frames as SSE; `reply`: a refusal
 //!   before anything streams.
+//! - `events`: what the pages update on instead of asking again and again.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
-//! - `mcp/`: the external data servers the Agent reads over MCP (none is
-//!   registered today) and the EXTERNAL DATA prompt section.
+//! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
+//!   trader's own) and the EXTERNAL DATA prompt section.
 //! - `skills/`: the authoring guidance the Agent reads on demand and the
 //!   SKILLS prompt section.
 //! - `settings/`, `providers/`, `catalog/`, `models/`, `resolver`, `plan`,
@@ -47,12 +48,15 @@
 //!   setup gate.
 //! - `safety`: the order guard, the kill switch, the session counters,
 //!   the audit trail and the approval hook.
+//! - `usage/`: what the answers used, by month and week, and the monthly
+//!   spend limit (migration `118_agent_usage`).
 //!
 //! Nothing a turn needs starts at boot: a run is built when the trader sends
 //! a message, so a platform whose Agent cannot work still starts. [`start`]
-//! closes runs a quit left open and sweeps expired approvals once a minute;
-//! [`AgentModule::stop_all`] ends every turn at sign-out, lock, reset and
-//! quit.
+//! closes runs a quit left open and sweeps expired approvals and ended
+//! tapes once a minute, and ends the turns of every browser session that
+//! ends, whatever ends it; [`AgentModule::stop_all`] ends every turn at
+//! sign-out, lock, reset and quit.
 
 pub mod attachments;
 pub mod catalog;
@@ -63,6 +67,7 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub mod events;
 pub mod indicators;
 pub mod mcp;
 pub mod models;
@@ -84,6 +89,7 @@ pub mod stream;
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
+pub mod usage;
 pub mod voice;
 pub mod websearch;
 pub mod words;
@@ -95,7 +101,7 @@ use contract::tool::ToolGroup;
 use parking_lot::{Mutex, RwLock};
 use plan::{NoPlanSignIn, PlanSignIn};
 use run::client::ModelClient;
-use run::registry::RunRegistry;
+use run::registry::LiveTurns;
 use std::sync::Arc;
 use std::time::Duration;
 use stream::StreamSlots;
@@ -108,8 +114,8 @@ pub struct AgentModule {
     sections: RwLock<Vec<Arc<dyn SectionSource>>>,
     /// The toolkits runs are built from (the registry; a test's own).
     toolkits: RwLock<&'static [ToolGroup]>,
-    /// The turns running now.
-    runs: Arc<RunRegistry>,
+    /// The answers being written now, and the ones that just ended.
+    runs: Arc<LiveTurns>,
     /// The answers streaming now.
     slots: StreamSlots,
     /// The provider connection, built on first use.
@@ -120,6 +126,8 @@ pub struct AgentModule {
     voice: voice::VoiceModule,
     /// The external data servers, their clients and answers being paged.
     mcp: mcp::ExternalData,
+    /// The month the spend limit's warning was last given in.
+    spend_warned: usage::spend_cap::Warned,
 }
 
 impl Default for AgentModule {
@@ -136,13 +144,14 @@ impl AgentModule {
             policy: RwLock::new(Arc::new(DefaultPolicy)),
             sections: RwLock::new(Vec::new()),
             toolkits: RwLock::new(tools::TOOLKITS),
-            runs: Arc::new(RunRegistry::default()),
+            runs: Arc::new(LiveTurns::default()),
             slots: StreamSlots::default(),
             client: Mutex::new(None),
             turn_limit: RwLock::new(run::MAX_TURN),
             plan: RwLock::new(Arc::new(NoPlanSignIn)),
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
+            spend_warned: usage::spend_cap::Warned::default(),
         }
     }
 
@@ -157,14 +166,19 @@ impl AgentModule {
         *self.toolkits.write() = groups;
     }
 
-    /// The turns running now.
-    pub fn runs(&self) -> Arc<RunRegistry> {
+    /// The answers being written now, and the ones that just ended.
+    pub fn runs(&self) -> Arc<LiveTurns> {
         self.runs.clone()
     }
 
     /// The stream slots.
     pub fn slots(&self) -> &StreamSlots {
         &self.slots
+    }
+
+    /// When the spend limit's warning was last given.
+    pub(crate) fn spend_warned(&self) -> &usage::spend_cap::Warned {
+        &self.spend_warned
     }
 
     /// The longest a turn may run.
@@ -191,14 +205,27 @@ impl AgentModule {
 
     /// End every turn now (sign-out, lock, account reset, fresh start,
     /// quit): each ends with `done` (cancelled) and is stored as cancelled.
+    /// End the sessions first: a question still being checked is refused by
+    /// its session's end, or by the quit (`session::is_signed_in`).
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
-        let n = self.runs.cancel_all();
+        let n = self.runs.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
         }
         n
+    }
+
+    /// Wait until the stopped turns have stored what they had, at most
+    /// until `deadline` (the quit, after [`AgentModule::stop_all`]).
+    pub async fn finish(&self, deadline: tokio::time::Instant) {
+        if tokio::time::timeout_at(deadline, self.runs.wait_idle())
+            .await
+            .is_err()
+        {
+            tracing::warn!("An Agent answer was not stored before the quit");
+        }
     }
 
     /// Who decides a run's model (the config lane's, once installed).
@@ -266,18 +293,35 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: close runs a quit left `running` (they never finished, so
-/// they are not history), then sweep expired approvals once a minute,
-/// telling the approval hook each one will never resume. The task is owned
-/// by the app and ends with it.
+/// At startup: end a browser session's answers with it from now on, tell the
+/// pages when an answer starts or ends, close
+/// runs a quit left `running` (they never finished, so they are not
+/// history), then sweep expired approvals once a minute, telling the
+/// approval hook each one will never resume. The task is owned by the app
+/// and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
+    let runs = app.agent.runs();
     let me = Arc::downgrade(app);
+    runs.on_change({
+        let me = me.clone();
+        move |conversation, running| {
+            if let Some(app) = me.upgrade() {
+                events::turn_changed(&app, conversation, running);
+            }
+        }
+    });
+    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
             if let Err(e) = app
                 .blocking(move |c| {
-                    conversations::store::close_interrupted_runs(&*c.sqlite.conn()?, now)
+                    let conn = c.sqlite.conn()?;
+                    // The audit trail is in the logs database and outlives
+                    // the chats it names: their ids are not given again.
+                    let audited = safety::audit::store::highest_conversation(&*c.logs.conn()?)?;
+                    conversations::store::raise_id_floor(&conn, audited)?;
+                    conversations::store::close_interrupted_runs(&conn, now)
                 })
                 .await
             {
@@ -301,6 +345,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
 
 async fn sweep(app: &Arc<crate::state::AppState>) {
     let now = app.now();
+    app.agent.runs.sweep();
     match app
         .blocking(move |c| conversations::store::expire_paused(&*c.sqlite.conn()?, now))
         .await

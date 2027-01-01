@@ -15,6 +15,7 @@
  * rest of the tab is using.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ComponentType, type ReactNode, useState } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
@@ -171,10 +172,13 @@ function Removable({ children }: { children: ReactNode }) {
 }
 
 function renderAt(path: string, routes: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>{routes}</Routes>
-    </MemoryRouter>
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>{routes}</Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
   )
 }
 

@@ -46,14 +46,16 @@ pub async fn catalog_providers(Caller(_): ApiCaller) -> Response {
 
 /// `GET /agent/api/catalog/models?provider=&chat_only=`.
 pub async fn catalog_models(
+    State(ctx): Ctx,
     Caller(_): ApiCaller,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let r = catalog::models_answer(
+    let r = catalog::provider_models(
+        &ctx,
         q.get("provider").map(String::as_str),
         q.get("chat_only").map(String::as_str),
     );
-    answer(r, StatusCode::OK)
+    answer(r.await, StatusCode::OK)
 }
 
 /// `GET /agent/api/models`.

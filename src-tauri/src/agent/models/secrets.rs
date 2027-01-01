@@ -1,7 +1,8 @@
 //! The Agent's keys in `ag_secret` (the web's `agent_db` secret functions):
 //! provider keys (`provider:{kind}`), per-model overrides (`model:{id}`),
 //! and the rows other parts store here (`websearch:{provider}`,
-//! `oauth:chatgpt`, `voice:openai`).
+//! `oauth:chatgpt_plan`, `voice:openai`, a connector's
+//! `mcp:{key}:header:{name}`).
 //!
 //! Each value is sealed with the app's data key (KEY-01,
 //! `messaging::sealed`), bound to its row by name, so a ciphertext copied
@@ -61,6 +62,9 @@ pub struct SecretInfo {
     pub has_value: bool,
     /// When it was last handed to a provider (stored UTC text).
     pub last_used_at: Option<String>,
+    /// The server a provider's shared key was entered for, for a kind whose
+    /// address the trader enters (`key_server`); none for any other secret.
+    pub server: Option<String>,
 }
 
 impl SecretInfo {
@@ -86,6 +90,7 @@ fn info_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SecretInfo> {
         fingerprint: r.get(2)?,
         has_value: !ciphertext.is_empty(),
         last_used_at: r.get(3)?,
+        server: r.get(4)?,
     })
 }
 
@@ -152,6 +157,11 @@ pub fn get(conn: &Connection, security: &SecurityManager, name: &str) -> Option<
             return None;
         }
     };
+    open_stored(security, name, stored)
+}
+
+/// A stored value opened; `None` when there is none or it does not open.
+fn open_stored(security: &SecurityManager, name: &str, stored: Option<String>) -> Option<Secret> {
     let stored = stored.filter(|s| !s.is_empty())?;
     match sealed::open(security, &aad(name), &stored) {
         Ok(secret) => Some(secret),
@@ -162,6 +172,54 @@ pub fn get(conn: &Connection, security: &SecurityManager, name: &str) -> Option<
     }
 }
 
+/// A key for a model whose address the trader entered.
+pub struct ModelKey {
+    pub key: Secret,
+    /// The address the model has now.
+    pub address: String,
+    /// The server a shared key was entered for; none for a model's own key,
+    /// which belongs to the model's address.
+    pub server: Option<String>,
+}
+
+/// The key a model sends to the server the trader entered, with the address
+/// the model has now. One statement reads both, and an edit writes both in
+/// one transaction, so the key belongs to that address. `None` when the
+/// model or its key is gone, or the key does not open.
+pub fn get_with_address(
+    conn: &Connection,
+    security: &SecurityManager,
+    name: &str,
+    model_id: i64,
+) -> Option<ModelKey> {
+    type Read = (String, Option<String>, Option<String>);
+    let read: rusqlite::Result<Option<Read>> = conn
+        .query_row(
+            "SELECT s.ciphertext, m.base_url, s.server FROM ag_secret s, ag_provider_model m
+              WHERE s.name = ?1 AND m.id = ?2",
+            params![name, model_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional();
+    let (stored, address, server) = match read {
+        Ok(found) => found?,
+        Err(e) => {
+            tracing::error!(
+                "Could not read Agent secret {}: {}",
+                name,
+                crate::agent::models::error_kind(&e)
+            );
+            return None;
+        }
+    };
+    let key = open_stored(security, name, Some(stored))?;
+    Some(ModelKey {
+        key,
+        address: address.unwrap_or_default(),
+        server,
+    })
+}
+
 /// The stored secrets among `names`, described, in one query.
 pub fn describe(conn: &Connection, names: &[String]) -> Result<HashMap<String, SecretInfo>> {
     if names.is_empty() {
@@ -169,7 +227,8 @@ pub fn describe(conn: &Connection, names: &[String]) -> Result<HashMap<String, S
     }
     let marks = vec!["?"; names.len()].join(", ");
     let mut stmt = conn.prepare(&format!(
-        "SELECT name, ciphertext, fingerprint, last_used_at FROM ag_secret WHERE name IN ({})",
+        "SELECT name, ciphertext, fingerprint, last_used_at, server FROM ag_secret
+          WHERE name IN ({})",
         marks
     ))?;
     let rows = stmt
@@ -181,7 +240,7 @@ pub fn describe(conn: &Connection, names: &[String]) -> Result<HashMap<String, S
 /// Every stored secret, described, by name (the web's `list_secrets`).
 pub fn list(conn: &Connection) -> Result<Vec<SecretInfo>> {
     let mut stmt = conn.prepare(
-        "SELECT name, ciphertext, fingerprint, last_used_at FROM ag_secret ORDER BY name",
+        "SELECT name, ciphertext, fingerprint, last_used_at, server FROM ag_secret ORDER BY name",
     )?;
     let rows = stmt
         .query_map([], info_of)?
@@ -232,7 +291,8 @@ pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
 /// sealed it. A model that ran on one of them (or on the ChatGPT sign-in)
 /// can no longer pass its test, so its test result and default status go
 /// too, and the setup gate asks for a key again rather than letting the
-/// first message fail. A keyless model (a local server) keeps both.
+/// first message fail. A keyless model (a local server) keeps both. The
+/// same goes for a connector that sends a key.
 pub fn wipe(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "UPDATE ag_provider_model
@@ -244,5 +304,6 @@ pub fn wipe(conn: &Connection) -> Result<()> {
                             OR s.name = 'provider:' || ag_provider_model.provider_kind);
          DELETE FROM ag_secret;",
     )?;
+    crate::agent::mcp::store::forget_values(conn)?;
     Ok(())
 }

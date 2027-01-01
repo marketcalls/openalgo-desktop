@@ -8,27 +8,42 @@
 //!
 //! **Failure handling.** The gateways this was first built against
 //! answered the same request in 0.3 s, with a 504 after 10 s, or not at all
-//! for 40 s, from one minute to the next. So every request carries the
-//! server's connect and read timeouts and one operation is bounded by
-//! `call_deadline` across its retry and any session re-initialisation; a
-//! timeout, a failed connection or a 5xx is retried at most `max_retries`
-//! times, and only while the deadline has room; a per-server circuit
-//! breaker pauses a server after `breaker_threshold` consecutive failed
-//! operations, answers "paused" at once for `breaker_cooldown`, then lets
-//! one call through to test it; the tool list is cached for
-//! `tools_cache_ttl` and a failed fetch remembered for
-//! `negative_cache_ttl`.
+//! for 40 s, from one minute to the next. So:
+//!
+//! - A listing or a session start carries the server's read timeout and is
+//!   bounded by `list_deadline`; a tool call waits for its answer, however
+//!   long the server is silent, until `call_deadline` runs out.
+//! - **A tool call reaches the server once** (web openalgo#2693). A timeout,
+//!   a failed connection or a 5xx is tried again at most `max_retries` times
+//!   for a listing, a session start or a reviewed read; any other tool call
+//!   may change something, so it is sent again only when it provably never
+//!   left this computer, and the model is told that the server may have run
+//!   it (`McpError::may_have_run`).
+//! - A per-server circuit breaker pauses a server after `breaker_threshold`
+//!   consecutive failed operations, or at once after one that timed out,
+//!   answers "paused" for `breaker_cooldown`, then lets one call through to
+//!   test it. A tool call the server took and did not answer is not counted:
+//!   a slow tool is not a server that is down.
+//! - A redirect is never followed, and counts as a refusal.
+//! - The tool list is cached for `tools_cache_ttl` and a failed fetch
+//!   remembered for `negative_cache_ttl`.
+//!
+//! **Header values.** The client holds none: each operation is handed the
+//! values it sends ([`Credentials`]), and every form of them is hidden in
+//! whatever the server answers before anything else reads it, an error's
+//! detail in the log included.
 //!
 //! All state sits under one lock held for bookkeeping only; no request is
 //! made while it is held. A trial call dropped mid-flight (the trader
 //! stopped the turn) frees its slot, so the breaker never sticks.
 
 use super::errors::{self, Kind, McpError};
-use super::registry::McpServerSpec;
-use super::transport::{Clock, Failure, Timeouts, Transport, MAX_RESPONSE_CHARS};
+use super::headers::Credentials;
+use super::registry::{McpServerSpec, ToolUse, MAX_TOOLS};
+use super::server_info;
+use super::transport::{Clock, Failure, Header, Timeouts, Transport, MAX_RESPONSE_CHARS};
 use super::wire::{content_text, parse_sse, pick_response, Reply};
 use parking_lot::Mutex;
-use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,6 +51,8 @@ use std::time::Duration;
 
 /// The protocol revision announced in `initialize`.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
+
+const TOOLS_CALL: &str = "tools/call";
 
 /// JSON-RPC error codes that mean a bad tool name or bad arguments, which
 /// the model can fix, rather than a broken server.
@@ -49,9 +66,34 @@ pub fn user_agent() -> String {
     )
 }
 
-/// A server's tools as it described them (`name`, `description`,
-/// `inputSchema`), after the spec's allowlist and denylist.
-pub type ToolList = Arc<Vec<Map<String, Value>>>;
+/// One tool as its server described it (`name`, `description`,
+/// `inputSchema`, `annotations`).
+pub type Tool = Map<String, Value>;
+
+/// The tools the Agent may call.
+pub type ToolList = Arc<Vec<Tool>>;
+
+/// A server's tools, by what each may be used for
+/// (`McpServerSpec::use_of`); a dropped one is in none of them.
+#[derive(Debug, Default, PartialEq)]
+pub struct Listed {
+    pub offered: ToolList,
+    /// Tools that may act, waiting for the trader's permissions.
+    pub waiting: Vec<Tool>,
+    /// Tools named for an order or for moving money, never offered.
+    pub withheld: Vec<Tool>,
+}
+
+impl Listed {
+    fn offers(&self, name: &str) -> bool {
+        self.offered.iter().any(|tool| tool_name(tool) == name)
+    }
+}
+
+/// A listed tool's name.
+pub fn tool_name(tool: &Tool) -> &str {
+    tool.get("name").and_then(Value::as_str).unwrap_or_default()
+}
 
 /// One successful `tools/call`.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,23 +103,35 @@ pub struct ToolResult {
     pub elapsed_ms: u64,
 }
 
-/// One connection test, as `POST /agent/api/mcp/test` lists it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// One connection test: what the server listed and said about itself
+/// (`server_info::clean`), or why it failed.
+#[derive(Debug)]
 pub struct ServerCheck {
-    pub key: String,
-    pub title: String,
-    pub ok: bool,
     pub latency_ms: u64,
-    pub tool_count: usize,
-    pub message: String,
-    pub server_name: String,
+    pub result: Result<Answered, McpError>,
+}
+
+#[derive(Debug, Default)]
+pub struct Answered {
+    pub tools: Arc<Listed>,
+    pub server_info: Map<String, Value>,
+}
+
+/// What the client last learnt about its server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Evidence {
+    /// Nothing has been sent yet.
+    Unknown,
+    Answering,
+    /// The sentence for the trader.
+    Failing(String),
 }
 
 #[derive(Default)]
 struct Session {
     id: Option<String>,
     initialized: bool,
-    server_name: String,
+    server_info: Map<String, Value>,
 }
 
 #[derive(Default)]
@@ -86,9 +140,18 @@ struct State {
     open_until: Duration,
     probing: bool,
     session: Session,
-    tools: Option<(ToolList, Duration)>,
+    tools: Option<(Arc<Listed>, Duration)>,
     tools_generation: u64,
     failure: Option<(McpError, Duration)>,
+    /// How the last operation that was answered or failed ended.
+    last: Option<Result<(), String>>,
+}
+
+/// What every request of one operation carries.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    credentials: &'a Credentials,
+    deadline: Duration,
 }
 
 /// A failure inside a session: the session expired, or anything else.
@@ -101,6 +164,16 @@ impl From<McpError> for InSession {
     fn from(e: McpError) -> Self {
         InSession::Failed(e)
     }
+}
+
+/// How an operation ended, for the circuit breaker.
+enum Outcome {
+    /// The server answered; a tool error is an answer too.
+    Answered,
+    /// It could not be reached, or refused at the door.
+    Failed,
+    /// It ran out its whole deadline, so the next turn must not wait again.
+    Silent,
 }
 
 /// One attempt's failure: worth one more attempt, or final.
@@ -148,9 +221,18 @@ impl McpClient {
         }
     }
 
+    /// The tools the Agent may call, from [`list`](Self::list).
+    pub async fn list_tools(&self, credentials: &Credentials) -> Result<ToolList, McpError> {
+        Ok(self.list(credentials, false).await?.offered.clone())
+    }
+
     /// The server's tools, cached; a failed fetch is remembered briefly and
     /// answered from memory. `refresh` bypasses both.
-    pub async fn list_tools(&self, refresh: bool) -> Result<ToolList, McpError> {
+    pub(super) async fn list(
+        &self,
+        credentials: &Credentials,
+        refresh: bool,
+    ) -> Result<Arc<Listed>, McpError> {
         let now = self.clock.now();
         let generation = {
             let state = self.state.lock();
@@ -169,13 +251,13 @@ impl McpClient {
             state.tools_generation
         };
         let listed = self
-            .operation("tools/list", json!({}), refresh)
+            .operation("tools/list", json!({}), credentials, refresh)
             .await
-            .and_then(|result| self.offered_tools(result));
+            .and_then(|result| self.sorted(result));
         let mut state = self.state.lock();
         match listed {
             Ok(tools) => {
-                let tools: ToolList = Arc::new(tools);
+                let tools = Arc::new(tools);
                 if state.tools_generation == generation {
                     state.tools =
                         Some((tools.clone(), self.clock.now() + self.spec.tools_cache_ttl));
@@ -191,8 +273,10 @@ impl McpClient {
         }
     }
 
-    /// The tools a `tools/list` result offers through the spec's lists.
-    fn offered_tools(&self, result: Value) -> Result<Vec<Map<String, Value>>, McpError> {
+    /// The tools a `tools/list` result names, by their use. The Agent's and
+    /// the waiting ones are at most [`MAX_TOOLS`] together, as the withheld
+    /// are.
+    fn sorted(&self, result: Value) -> Result<Listed, McpError> {
         let Some(Value::Array(items)) = result.get("tools").cloned() else {
             return Err(errors::protocol(
                 &self.spec,
@@ -201,28 +285,43 @@ impl McpClient {
                 0,
             ));
         };
-        Ok(items
-            .into_iter()
-            .filter_map(|t| match t {
-                Value::Object(o) => Some(o),
-                _ => None,
-            })
-            .filter(|t| {
-                t.get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|n| !n.is_empty() && self.spec.offers(n))
-            })
-            .collect())
+        let (mut offered, mut waiting, mut withheld) = (Vec::new(), Vec::new(), Vec::new());
+        for item in items {
+            let Value::Object(tool) = item else { continue };
+            let full = offered.len() + waiting.len() >= MAX_TOOLS;
+            match self.spec.use_of(&tool) {
+                ToolUse::Offered if !full => offered.push(tool),
+                ToolUse::Waiting if !full => waiting.push(tool),
+                ToolUse::Withheld if withheld.len() < MAX_TOOLS => withheld.push(tool),
+                _ => {}
+            }
+        }
+        Ok(Listed {
+            offered: Arc::new(offered),
+            waiting,
+            withheld,
+        })
+    }
+
+    /// Whether the Agent may call a tool. The name decides for a reviewed
+    /// connector; for one the trader added, what its server says of the tool
+    /// does too.
+    async fn may_call(&self, credentials: &Credentials, name: &str) -> Result<bool, McpError> {
+        if !self.spec.offers(name) {
+            return Ok(false);
+        }
+        Ok(!self.spec.added || self.list(credentials, false).await?.offers(name))
     }
 
     /// Call one tool, the arguments passed as given: the server is the
     /// authority on them.
     pub async fn call_tool(
         &self,
+        credentials: &Credentials,
         name: &str,
         arguments: &Map<String, Value>,
     ) -> Result<ToolResult, McpError> {
-        if !self.spec.offers(name) {
+        if !self.may_call(credentials, name).await? {
             return Err(errors::tool_error(
                 format!("The tool {} is not offered from {}.", name, self.spec.title),
                 String::new(),
@@ -231,8 +330,9 @@ impl McpClient {
         let started = self.clock.now();
         let result = self
             .operation(
-                "tools/call",
+                TOOLS_CALL,
                 json!({"name": name, "arguments": arguments}),
+                credentials,
                 false,
             )
             .await?;
@@ -262,35 +362,29 @@ impl McpClient {
     /// The connection test: a fresh session and the tool list, ignoring the
     /// breaker and the caches because the trader asked whether the server
     /// answers now. A pass closes the breaker and refreshes the list.
-    pub async fn check(&self) -> ServerCheck {
+    pub async fn check(&self, credentials: &Credentials) -> ServerCheck {
         let started = self.clock.now();
         self.state.lock().session = Session::default();
-        let listed = self.list_tools(true).await;
-        let latency_ms = self.clock.now().saturating_sub(started).as_millis() as u64;
-        let (ok, tool_count, message) = match &listed {
-            Ok(tools) => (
-                true,
-                tools.len(),
-                format!(
-                    "{} answered and offers {} tools.",
-                    self.spec.title,
-                    tools.len()
-                ),
-            ),
-            Err(e) => (false, 0, e.message.clone()),
-        };
+        let listed = self.list(credentials, true).await;
         ServerCheck {
-            key: self.spec.key.clone(),
-            title: self.spec.title.clone(),
-            ok,
-            latency_ms,
-            tool_count,
-            message,
-            server_name: if ok {
-                self.state.lock().session.server_name.clone()
-            } else {
-                String::new()
-            },
+            latency_ms: self.clock.now().saturating_sub(started).as_millis() as u64,
+            result: listed.map(|tools| Answered {
+                tools,
+                server_info: self.state.lock().session.server_info.clone(),
+            }),
+        }
+    }
+
+    /// Whether the server is answering, as the settings page shows it.
+    pub fn evidence(&self) -> Evidence {
+        let (_, open, retry_after) = self.breaker();
+        if open {
+            return Evidence::Failing(errors::paused(&self.spec, retry_after).message);
+        }
+        match &self.state.lock().last {
+            None => Evidence::Unknown,
+            Some(Ok(())) => Evidence::Answering,
+            Some(Err(message)) => Evidence::Failing(message.clone()),
         }
     }
 
@@ -331,18 +425,27 @@ impl McpClient {
     }
 
     /// Record an operation on the breaker: an answer resets it, an outage
-    /// counts, and enough of them open it for the cooldown.
-    fn settle(&self, answered: bool, trial: &mut Trial<'_>) {
+    /// counts, and enough of them, or one silence, open it for the cooldown.
+    fn settle(&self, outcome: Outcome, message: Option<&str>, trial: &mut Trial<'_>) {
         trial.armed = false;
         let now = self.clock.now();
         let mut state = self.state.lock();
         state.probing = false;
-        if answered {
-            state.failures = 0;
-            state.open_until = Duration::ZERO;
-            return;
+        state.last = Some(match (&outcome, message) {
+            (Outcome::Failed | Outcome::Silent, Some(message)) => Err(message.to_string()),
+            _ => Ok(()),
+        });
+        match outcome {
+            Outcome::Answered => {
+                state.failures = 0;
+                state.open_until = Duration::ZERO;
+                return;
+            }
+            Outcome::Failed => state.failures += 1,
+            Outcome::Silent => {
+                state.failures = (state.failures + 1).max(self.spec.breaker_threshold);
+            }
         }
-        state.failures += 1;
         if state.failures >= self.spec.breaker_threshold {
             state.open_until = now + self.spec.breaker_cooldown;
             drop(state);
@@ -355,20 +458,44 @@ impl McpClient {
         }
     }
 
+    /// Whether this request may reach the server only once: a tool call,
+    /// unless a review found that the tool only reads.
+    fn sent_once(&self, method: &str, params: &Value) -> bool {
+        method == TOOLS_CALL
+            && !params
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| self.spec.reviewed_read_tools.iter().any(|t| t == name))
+    }
+
     /// One request inside a session, under the breaker and the deadline.
-    async fn operation(&self, method: &str, params: Value, force: bool) -> Result<Value, McpError> {
+    async fn operation(
+        &self,
+        method: &str,
+        params: Value,
+        credentials: &Credentials,
+        force: bool,
+    ) -> Result<Value, McpError> {
         let is_trial = self.admit(force)?;
         let mut trial = Trial {
             client: self,
             armed: is_trial,
         };
         let started = self.clock.now();
-        let deadline = started + self.spec.call_deadline;
-        let result = self.in_session(method, &params, deadline).await;
+        let budget = if method == TOOLS_CALL {
+            self.spec.call_deadline
+        } else {
+            self.spec.list_deadline()
+        };
+        let call = Call {
+            credentials,
+            deadline: started + budget,
+        };
+        let result = self.in_session(method, &params, call).await;
         let elapsed = self.clock.now().saturating_sub(started).as_millis();
         match &result {
             Ok(_) => {
-                self.settle(true, &mut trial);
+                self.settle(Outcome::Answered, None, &mut trial);
                 tracing::info!(
                     "MCP {} {} answered in {} ms",
                     self.spec.key,
@@ -376,8 +503,24 @@ impl McpClient {
                     elapsed
                 );
             }
+            // Neither an answer nor an outage: the count is left alone, and a
+            // half-open trial's slot is freed as `trial` drops.
+            Err(e) if e.kind == Kind::NoAnswer => {
+                tracing::warn!(
+                    "MCP {} {} was sent and not answered after {} ms, so it was not sent again: {}",
+                    self.spec.key,
+                    method,
+                    elapsed,
+                    e.detail
+                );
+            }
             Err(e) => {
-                self.settle(!e.is_outage(), &mut trial);
+                let outcome = match (&e.kind, e.is_outage()) {
+                    (Kind::TimedOut, _) => Outcome::Silent,
+                    (_, true) => Outcome::Failed,
+                    (_, false) => Outcome::Answered,
+                };
+                self.settle(outcome, Some(&e.message), &mut trial);
                 if e.is_outage() {
                     tracing::warn!(
                         "MCP {} {} failed after {} ms: {}",
@@ -398,11 +541,11 @@ impl McpClient {
         &self,
         method: &str,
         params: &Value,
-        deadline: Duration,
+        call: Call<'_>,
     ) -> Result<Value, McpError> {
         for attempt in 0..2 {
-            let session = self.ensure_session(deadline).await?;
-            match self.rpc(method, params, session.as_deref(), deadline).await {
+            let session = self.ensure_session(call).await?;
+            match self.rpc(method, params, session.as_deref(), call).await {
                 Ok(v) => return Ok(v),
                 Err(InSession::Failed(e)) => return Err(e),
                 Err(InSession::Expired) => {
@@ -426,13 +569,19 @@ impl McpClient {
     }
 
     /// The live session id, running `initialize` when there is none.
-    async fn ensure_session(&self, deadline: Duration) -> Result<Option<String>, McpError> {
+    async fn ensure_session(&self, call: Call<'_>) -> Result<Option<String>, McpError> {
         {
             let state = self.state.lock();
             if state.session.initialized {
                 return Ok(state.session.id.clone());
             }
         }
+        let call = Call {
+            deadline: call
+                .deadline
+                .min(self.clock.now() + self.spec.list_deadline()),
+            ..call
+        };
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let ua = user_agent();
         let message = json!({
@@ -443,7 +592,7 @@ impl McpClient {
                 "clientInfo": {"name": "openalgo-agent", "version": ua},
             },
         });
-        let reply = self.send(&message, None, deadline).await?;
+        let reply = self.send(&message, None, call, false).await?;
         if reply.status == 404 {
             return Err(errors::protocol(
                 &self.spec,
@@ -452,26 +601,21 @@ impl McpClient {
                 404,
             ));
         }
-        let response = self.decode(&reply, id)?;
+        let response = self.decode(&reply, id, call.credentials)?;
         let result = self.result_of(response, "initialize")?;
         let session = reply
             .header("mcp-session-id")
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let server_name = result
-            .get("serverInfo")
-            .and_then(|i| i.get("name"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let server_info = server_info::clean(result.get("serverInfo"));
         // Required before any other request. A server that answers it with
         // an error has still given a session, so its status is not checked.
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-        self.send(&note, session.as_deref(), deadline).await?;
+        self.send(&note, session.as_deref(), call, false).await?;
         self.state.lock().session = Session {
             id: session.clone(),
             initialized: true,
-            server_name,
+            server_info,
         };
         Ok(session)
     }
@@ -482,11 +626,12 @@ impl McpClient {
         method: &str,
         params: &Value,
         session: Option<&str>,
-        deadline: Duration,
+        call: Call<'_>,
     ) -> Result<Value, InSession> {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let reply = self.send(&message, session, deadline).await?;
+        let once = self.sent_once(method, params);
+        let reply = self.send(&message, session, call, once).await?;
         let mentions_session = || {
             let head: String = reply.text.chars().take(500).collect();
             head.to_lowercase().contains("session")
@@ -495,31 +640,27 @@ impl McpClient {
         {
             return Err(InSession::Expired);
         }
-        let response = self.decode(&reply, id)?;
+        let response = self.decode(&reply, id, call.credentials)?;
         Ok(self.result_of(response, method)?)
     }
 
     /// POST one message, retrying a timeout, a failed connection or a 5xx
-    /// while the deadline has room for another attempt.
+    /// while the deadline has room for another attempt. A `once` message is
+    /// sent again only when it never left, and waits for its answer until
+    /// the deadline instead of the read timeout.
     async fn send(
         &self,
         message: &Value,
         session: Option<&str>,
-        deadline: Duration,
+        call: Call<'_>,
+        once: bool,
     ) -> Result<Reply, McpError> {
         let body = serde_json::to_vec(message).unwrap_or_default();
-        let mut headers: Vec<(&'static str, String)> = vec![
-            ("Content-Type", "application/json".into()),
-            ("Accept", "application/json, text/event-stream".into()),
-            ("User-Agent", user_agent()),
-            ("MCP-Protocol-Version", PROTOCOL_VERSION.into()),
-        ];
-        if let Some(id) = session {
-            headers.push(("Mcp-Session-Id", id.to_string()));
-        }
+        let agent = user_agent();
+        let headers = request_headers(&agent, session, call.credentials);
         let mut last: Option<McpError> = None;
         for attempt in 0..=self.spec.max_retries {
-            let remaining = deadline.saturating_sub(self.clock.now());
+            let remaining = call.deadline.saturating_sub(self.clock.now());
             // A retry that cannot even connect inside the deadline only adds
             // waiting to a failure that is already certain.
             if (attempt > 0 && remaining < self.spec.connect_timeout + Duration::from_secs(1))
@@ -529,10 +670,14 @@ impl McpClient {
             }
             let timeouts = Timeouts {
                 connect: self.spec.connect_timeout.min(remaining),
-                read: self.spec.read_timeout.min(remaining),
+                read: if once {
+                    remaining
+                } else {
+                    self.spec.read_timeout.min(remaining)
+                },
                 total: remaining,
             };
-            match self.attempt(body.clone(), &headers, timeouts).await {
+            match self.attempt(body.clone(), &headers, timeouts, once).await {
                 Ok(reply) => return Ok(reply),
                 Err(Attempt::Final(e)) => return Err(e),
                 Err(Attempt::Retry(e)) => {
@@ -553,12 +698,14 @@ impl McpClient {
         }))
     }
 
-    /// One HTTP attempt, every failure translated.
+    /// One HTTP attempt, every failure translated. A `once` message that
+    /// may have reached the server is never worth another attempt.
     async fn attempt(
         &self,
         body: Vec<u8>,
-        headers: &[(&'static str, String)],
+        headers: &[Header<'_>],
         timeouts: Timeouts,
+        once: bool,
     ) -> Result<Reply, Attempt> {
         let reply = match self
             .transport
@@ -566,6 +713,20 @@ impl McpClient {
             .await
         {
             Ok(reply) => reply,
+            Err(Failure::NotSent { timed_out, detail }) => {
+                let e = if timed_out {
+                    errors::timed_out(&self.spec, &detail)
+                } else {
+                    errors::unreachable(&self.spec, &detail)
+                };
+                return Err(Attempt::Retry(e));
+            }
+            Err(Failure::TimedOut(d)) if once => {
+                return Err(Attempt::Final(errors::unanswered(&self.spec, &d)))
+            }
+            Err(Failure::Unreachable(d)) if once => {
+                return Err(Attempt::Final(errors::lost(&self.spec, &d)))
+            }
             Err(Failure::TimedOut(d)) => {
                 return Err(Attempt::Retry(errors::timed_out(&self.spec, &d)))
             }
@@ -575,7 +736,14 @@ impl McpClient {
         };
         if reply.status >= 500 {
             let detail = format!("HTTP {}", reply.status);
-            return Err(Attempt::Retry(errors::unreachable(&self.spec, &detail)));
+            return Err(if once {
+                Attempt::Final(errors::lost(&self.spec, &detail))
+            } else {
+                Attempt::Retry(errors::unreachable(&self.spec, &detail))
+            });
+        }
+        if (300..400).contains(&reply.status) {
+            return Err(Attempt::Final(errors::redirected(&self.spec, reply.status)));
         }
         if reply.status == 429 {
             return Err(Attempt::Final(errors::slow_down(&self.spec)));
@@ -583,11 +751,25 @@ impl McpClient {
         Ok(reply)
     }
 
-    /// The JSON-RPC response to request `id` in a reply.
-    fn decode(&self, reply: &Reply, id: u64) -> Result<Map<String, Value>, McpError> {
+    /// The JSON-RPC response to request `id` in a reply, every header value
+    /// in it hidden.
+    fn decode(
+        &self,
+        reply: &Reply,
+        id: u64,
+        credentials: &Credentials,
+    ) -> Result<Map<String, Value>, McpError> {
         if reply.status >= 400 {
-            let head: String = reply.text.chars().take(200).collect();
+            let text = credentials.scrub_text(&reply.text);
+            let head: String = text.chars().take(200).collect();
             let detail = format!("HTTP {}: {:?}", reply.status, head);
+            if matches!(reply.status, 401 | 403) {
+                // What an authorization server's metadata is found by.
+                let sign_in = reply
+                    .header("www-authenticate")
+                    .is_some_and(|c| c.to_ascii_lowercase().contains("resource_metadata"));
+                return Err(errors::refused(&self.spec, sign_in, &detail));
+            }
             return Err(errors::protocol(
                 &self.spec,
                 "refused the request",
@@ -620,14 +802,15 @@ impl McpClient {
                 )
             })?]
         };
-        pick_response(messages, id).ok_or_else(|| {
+        let response = pick_response(messages, id).ok_or_else(|| {
             errors::protocol(
                 &self.spec,
                 "sent no answer to the request",
                 "no response",
                 0,
             )
-        })
+        })?;
+        Ok(credentials.scrub_map(response))
     }
 
     /// A response's `result`, or its `error` as a typed one.
@@ -645,7 +828,7 @@ impl McpClient {
         .chars()
         .take(1000)
         .collect();
-        if method == "tools/call" && code.is_some_and(|c| ARGUMENT_ERROR_CODES.contains(&c)) {
+        if method == TOOLS_CALL && code.is_some_and(|c| ARGUMENT_ERROR_CODES.contains(&c)) {
             return Err(errors::tool_error(
                 format!(
                     "{} refused that tool name or its arguments.",
@@ -663,6 +846,33 @@ impl McpClient {
             0,
         ))
     }
+}
+
+/// The headers of one request: the protocol's own, then the connector's.
+fn request_headers<'a>(
+    agent: &'a str,
+    session: Option<&'a str>,
+    credentials: &'a Credentials,
+) -> Vec<Header<'a>> {
+    let own = [
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json, text/event-stream"),
+        ("User-Agent", agent),
+        ("MCP-Protocol-Version", PROTOCOL_VERSION),
+    ];
+    own.into_iter()
+        .chain(session.map(|id| ("Mcp-Session-Id", id)))
+        .map(|(name, value)| Header {
+            name,
+            value,
+            secret: false,
+        })
+        .chain(credentials.headers().map(|(name, value)| Header {
+            name,
+            value: value.expose(),
+            secret: true,
+        }))
+        .collect()
 }
 
 /// Whether an error is the server's own refusal of the tool or its

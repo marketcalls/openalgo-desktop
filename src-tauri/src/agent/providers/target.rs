@@ -76,12 +76,12 @@ const HOSTED: &[(&str, AdapterKind, &str)] = &[
         AdapterKind::OpenAI,
         "https://api.cerebras.ai/v1/",
     ),
-    // A ChatGPT plan: the Codex Responses endpoint, signed in through the
-    // plan's own credential (the chatgpt part installs it).
+    // A ChatGPT plan: OpenAI's public Responses endpoint, signed in through
+    // the plan's own credential (`agent::chatgpt`).
     (
         "chatgpt",
         AdapterKind::OpenAIResp,
-        "https://chatgpt.com/backend-api/codex/",
+        "https://api.openai.com/v1/",
     ),
     // LiteLLM's own default for an `ollama/` id: the local server.
     ("ollama", AdapterKind::Ollama, "http://localhost:11434/"),

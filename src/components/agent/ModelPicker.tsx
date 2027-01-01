@@ -25,7 +25,8 @@
  *
  * The configured default is marked rather than assumed: leaving the picker
  * alone sends no `model_id` and the server resolves its own default, so the
- * label has to say which row that is.
+ * label has to say which row that is. Picking a model, the default's own row
+ * included, gives the chat that model; the first row takes it back.
  */
 
 import { useQuery } from '@tanstack/react-query'
@@ -64,8 +65,11 @@ function effortLabel(effort: ReasoningEffort): string {
   return EFFORTS.find((item) => item.value === effort)?.label ?? 'Default'
 }
 
+/** The radio value of the follow row; no model id is ever this. */
+const FOLLOW = 'follow'
+
 export interface ModelPickerProps {
-  /** The chosen model, or null to run on the configured default. */
+  /** The chat's own model, or null to run on the configured default (or on `follow`'s). */
   value: number | null
   onChange: (modelId: number | null) => void
   /**
@@ -74,6 +78,8 @@ export interface ModelPickerProps {
    */
   effort?: ReasoningEffort
   onEffortChange?: (effort: ReasoningEffort) => void
+  /** What a null value runs on: the model last picked while none is the default. */
+  follow?: { modelId: number | null }
   disabled?: boolean
   className?: string
 }
@@ -96,6 +102,7 @@ export function ModelPicker({
   onChange,
   effort = 'off',
   onEffortChange,
+  follow,
   disabled = false,
   className,
 }: ModelPickerProps) {
@@ -111,7 +118,8 @@ export function ModelPicker({
   const defaultModel = models.find((model) => model.is_default) ?? null
   // Null means "whatever the server calls default", so the trigger shows that
   // row rather than an empty box the operator has to interpret.
-  const selectedId = value ?? defaultModel?.id ?? null
+  const followId = follow?.modelId ?? defaultModel?.id ?? null
+  const selectedId = value ?? followId
   const selected = models.find((model) => model.id === selectedId) ?? defaultModel
 
   const filtered = useMemo(() => {
@@ -138,8 +146,24 @@ export function ModelPicker({
   const canReason = selected?.supports_reasoning ?? false
   const showEffort = Boolean(onEffortChange) && canReason
 
+  const followed = models.find((model) => model.id === followId)
+
   const modelList = (
     <>
+      <DropdownMenuRadioGroup
+        value={value === null ? FOLLOW : ''}
+        onValueChange={() => onChange(null)}
+      >
+        <DropdownMenuRadioItem value={FOLLOW} className="text-xs">
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="shrink-0">Use the default model</span>
+            <span className="ml-auto truncate text-[10px] text-muted-foreground">
+              {followed?.display_name || followed?.model_name}
+            </span>
+          </span>
+        </DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
       {showSearch && (
         <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -156,11 +180,8 @@ export function ModelPicker({
         </div>
       )}
       <DropdownMenuRadioGroup
-        value={selectedId === null ? '' : String(selectedId)}
-        onValueChange={(next) => {
-          const parsed = Number(next)
-          onChange(Number.isFinite(parsed) ? parsed : null)
-        }}
+        value={value === null ? '' : String(value)}
+        onValueChange={(next) => onChange(Number(next))}
       >
         {filtered.map((model) => (
           <DropdownMenuRadioItem key={model.id} value={String(model.id)} className="text-xs">
