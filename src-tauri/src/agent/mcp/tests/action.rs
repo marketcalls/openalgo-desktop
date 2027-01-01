@@ -355,7 +355,8 @@ async fn nothing_is_sent_once_what_was_approved_has_changed() {
             }
         }
         for tool in [Some(before), offered(&d)].into_iter().flatten() {
-            let told = tool.call_approved(&turn(&d), args.clone(), &asked.mark);
+            let now = turn(&d);
+            let told = tool.call_approved(&now, args.clone(), &asked.mark);
             let told = payload(&told.await);
             assert_eq!(
                 (&told["ok"], &told["error"]),
