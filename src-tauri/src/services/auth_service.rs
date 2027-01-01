@@ -507,6 +507,7 @@ impl AuthService {
         crate::messaging::channels::settings::clear_cache(state);
         state.agent.mcp().reload();
         state.agent.previous_closes().clear();
+        state.agent.chat_apps().forget();
         // Device sign-in's caches and signing key; open device sockets are
         // told to check their standing again.
         state.device_auth.clear();
@@ -732,8 +733,9 @@ impl AuthService {
     /// outside stops working in the same transaction: MCP tokens are
     /// revoked, strategy, Chartink and Flow webhooks get new secret addresses
     /// (nobody holds them yet; every Flow workflow is stopped), Telegram
-    /// and WhatsApp links are removed, and the Slack and Discord alert
-    /// webhooks are forgotten.
+    /// and WhatsApp links are removed, the accounts paired with the bots in
+    /// the chat apps are forgotten, and so are the Slack and Discord alert
+    /// webhooks.
     /// Strategy, Chartink and log history is kept.
     ///
     /// Only the desktop window calls this (the `reset_account` command,
@@ -762,6 +764,7 @@ impl AuthService {
                 crate::messaging::whatsapp::db::clear_session(&conn)?;
                 crate::db::sqlite::tunnel::forget_authtoken(&conn)?;
                 crate::agent::models::secrets::wipe(&conn)?;
+                crate::agent::chat_apps::store::wipe(&conn)?;
                 crate::messaging::channels::store::drop_secrets(&conn)?;
                 // Every device, request and signing key goes; device
                 // sign-in is off again.

@@ -4,6 +4,10 @@
 
 use super::telegram_kit::{message, Telegram, CODE, GROUP, STRANGER, TRADER};
 use crate::agent::chat_apps::codes::{LOCKED, WRONG};
+use crate::agent::chat_apps::store;
+use crate::messaging::channels::ChannelName;
+use crate::services::auth_service::AuthService;
+use crate::state::AppState;
 use axum::http::StatusCode;
 use chrono::Duration;
 use serde_json::{json, Value};
@@ -194,4 +198,34 @@ async fn the_page_unpairs_and_needs_a_bot_that_runs() {
             (StatusCode::NOT_FOUND, &json!("Unknown chat app"))
         );
     }
+}
+
+/// Whatever replaces the account or its password ends every pairing and every
+/// code with it: a phone paired before is a stranger after.
+async fn nobody_stays_paired_after(end: fn(&AppState)) {
+    let t = Telegram::new(vec![]).await;
+    t.pair().await;
+    change(&t, json!({"trading": true})).await;
+    let code = t.code().await;
+    let app = t.h.ctx();
+    let (session, user) = crate::session::of_the_app(app).unwrap();
+    end(app);
+    let left = store::of_user(&app.sqlite.conn().unwrap(), &user).unwrap();
+    assert!(left.is_empty(), "{:?}", left);
+    let (codes, now) = (app.agent.chat_apps().codes(), app.now());
+    let typed = codes.take(ChannelName::Telegram, "5550002", &code, Some(&session), now);
+    assert_eq!(typed, Err(WRONG), "the code went too");
+}
+
+#[tokio::test]
+async fn an_account_reset_ends_every_pairing() {
+    nobody_stays_paired_after(|app| AuthService::reset_account(app).unwrap()).await;
+}
+
+#[tokio::test]
+async fn a_fresh_start_ends_every_pairing() {
+    nobody_stays_paired_after(|app| {
+        AuthService::start_fresh(app, "Fresh@12345", "Fresh@12345").unwrap();
+    })
+    .await;
 }

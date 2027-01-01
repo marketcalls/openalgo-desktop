@@ -425,6 +425,10 @@ pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
 /// signing key, with every device signed out and every request not yet
 /// collected denied (`device_auth::store::drop_secrets`).
 ///
+/// The accounts paired with the bots in the chat apps go too
+/// (`agent::chat_apps::store::wipe`): nothing of theirs is encrypted, but
+/// each may have been let in with the password that is replaced.
+///
 /// A new encrypted column must be added here and to `witness` (and the
 /// test that fills every one of them).
 pub fn drop_encrypted_values(conn: &Connection) -> Result<()> {
@@ -449,6 +453,7 @@ pub fn drop_encrypted_values(conn: &Connection) -> Result<()> {
     crate::flow::store::drop_secrets(conn)?;
     crate::messaging::channels::store::drop_secrets(conn)?;
     crate::device_auth::store::drop_secrets(conn)?;
+    crate::agent::chat_apps::store::wipe(conn)?;
     Ok(())
 }
 
@@ -523,6 +528,8 @@ mod tests {
                  is_default, last_test_ok, created_at, updated_at)
              VALUES ('openai', 'gpt-4o', 'GPT-4o', 1, 1, 't', 't');
              INSERT INTO ag_setting (key, value) VALUES ('trading_enabled', 'true');
+             INSERT INTO ag_channel (user_id, kind, external_id, chat_id, trading, created_at)
+             VALUES ('trader', 'telegram', '7', '7', 1, 't');
              INSERT INTO flow_workflows (name, nodes, edges, webhook_token, webhook_secret,
                  webhook_secret_nonce, webhook_enabled, created_at, updated_at)
              VALUES ('Gap fade', '[]', '[]', 'tok', 'c', 'n', 1, 't', 't');
@@ -581,6 +588,11 @@ mod tests {
         assert_eq!(one("SELECT session_blob FROM whatsapp_config"), None);
         assert_eq!(one("SELECT ngrok_authtoken FROM settings"), None);
         assert_eq!(n("SELECT COUNT(*) FROM ag_secret"), 0);
+        assert_eq!(
+            n("SELECT COUNT(*) FROM ag_channel"),
+            0,
+            "no phone is paired"
+        );
         assert_eq!(
             one("SELECT webhook_secret || webhook_secret_nonce FROM flow_workflows"),
             None

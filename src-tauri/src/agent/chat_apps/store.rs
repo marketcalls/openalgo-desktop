@@ -262,5 +262,13 @@ pub fn bot_deleted(tx: &Connection, bot: i64, user: &str) -> Result<()> {
     Ok(())
 }
 
+/// A fresh start or an account reset: nobody is paired any more, so a phone
+/// paired before it is a stranger after it. Run inside the caller's
+/// transaction. (The web has neither; its pairings go with the database.)
+pub fn wipe(tx: &Connection) -> Result<()> {
+    tx.execute("DELETE FROM ag_channel", [])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

@@ -30,6 +30,12 @@ impl ChatApps {
     pub(crate) fn codes(&self) -> &codes::Codes {
         &self.codes
     }
+
+    /// Forget what waits in memory: a sign-out, a password change, a fresh
+    /// start or an account reset.
+    pub fn forget(&self) {
+        self.codes.forget();
+    }
 }
 
 #[cfg(test)]

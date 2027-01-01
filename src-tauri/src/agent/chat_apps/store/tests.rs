@@ -39,8 +39,8 @@ fn off_or_on(conn: &Connection, trading: Option<bool>, enabled: Option<bool>) ->
 
 /// The web's `test_a_pairing_starts_with_trading_off`, and its fields as the
 /// settings page reads them.
-#[test]
-fn a_pairing_starts_on_and_without_trading() {
+#[tokio::test]
+async fn a_pairing_starts_on_and_without_trading() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let made = pair(&conn, USER, &account("5550001"), now()).unwrap();
@@ -61,8 +61,8 @@ fn a_pairing_starts_on_and_without_trading() {
 
 /// Pairing again, from either side, replaces the earlier pairing: trading is
 /// off again, and what was sent under the earlier one is tied to nothing.
-#[test]
-fn pairing_again_replaces_either_sides_earlier_pairing() {
+#[tokio::test]
+async fn pairing_again_replaces_either_sides_earlier_pairing() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     pair(&conn, USER, &account("5550001"), now()).unwrap();
@@ -81,8 +81,8 @@ fn pairing_again_replaces_either_sides_earlier_pairing() {
 
 /// The web's `test_messages_count_only_from_the_chat_it_paired_in`: the same
 /// account in a group is nobody.
-#[test]
-fn an_account_counts_only_in_the_chat_it_was_paired_in() {
+#[tokio::test]
+async fn an_account_counts_only_in_the_chat_it_was_paired_in() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     pair(&conn, USER, &account("5550001"), now()).unwrap();
@@ -103,8 +103,8 @@ fn an_account_counts_only_in_the_chat_it_was_paired_in() {
 
 /// What is turned off ends what was sent before it; turning it on again does
 /// not bring that back, and turning on ends nothing.
-#[test]
-fn turning_off_ends_what_was_sent_under_it() {
+#[tokio::test]
+async fn turning_off_ends_what_was_sent_under_it() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let paired = pair(&conn, USER, &account("5550001"), now()).unwrap();
@@ -126,8 +126,8 @@ fn turning_off_ends_what_was_sent_under_it() {
 /// The web's `test_deleting_its_chat_or_its_bot_keeps_the_pairing`. The
 /// built-in bot that answers then does not inherit the trading the trader
 /// turned on for the deleted one.
-#[test]
-fn deleting_its_chat_or_its_bot_keeps_the_pairing() {
+#[tokio::test]
+async fn deleting_its_chat_or_its_bot_keeps_the_pairing() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let paired = pair(&conn, USER, &account("5550001"), now()).unwrap();
@@ -154,8 +154,8 @@ fn deleting_its_chat_or_its_bot_keeps_the_pairing() {
 
 /// A pairing that ended while a message was being sent on is not pointed
 /// anywhere, and a new one is not pointed in its place.
-#[test]
-fn a_pairing_that_ended_is_not_pointed() {
+#[tokio::test]
+async fn a_pairing_that_ended_is_not_pointed() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let first = pair(&conn, USER, &account("5550001"), now()).unwrap();

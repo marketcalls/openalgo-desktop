@@ -163,6 +163,11 @@ impl Codes {
         Err(state.missed(who, now))
     }
 
+    /// End every code, and forget who typed wrong ones.
+    pub fn forget(&self) {
+        *self.0.lock() = State::default();
+    }
+
     /// End the code `typed` is, sent where others can read it: whether there
     /// was one.
     pub fn burn(&self, typed: &str) -> bool {
