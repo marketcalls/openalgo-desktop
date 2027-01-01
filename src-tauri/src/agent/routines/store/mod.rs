@@ -382,6 +382,19 @@ fn readable(conn: &Connection, user: &str, sql: &str) -> Result<Vec<Routine>> {
     Ok(found)
 }
 
+/// The automations that are on and have runs left, each with its bot, in the
+/// order they were made.
+pub fn that_are_on(conn: &Connection) -> Result<Vec<(String, Option<i64>)>> {
+    let rows = conn
+        .prepare(
+            "SELECT name, bot_id FROM ag_routine
+             WHERE enabled = 1 AND (runs_left IS NULL OR runs_left > 0) ORDER BY id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 /// How many automations a bot has.
 pub fn count(conn: &Connection, owner: &Owner) -> Result<i64> {
     let sql = "SELECT COUNT(*) FROM ag_routine WHERE user_id = ?1 AND bot_id IS ?2";

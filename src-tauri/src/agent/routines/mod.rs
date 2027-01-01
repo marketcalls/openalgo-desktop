@@ -22,6 +22,7 @@
 //! whether the run has the order tools at all.
 
 pub mod ahead;
+pub mod at_close;
 pub mod by_bot;
 pub mod calls;
 pub mod changes;
