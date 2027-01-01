@@ -85,7 +85,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: AgentStreamRequest) => {
-    api.streams.push({ path: request.path, body: request.body })
+    api.streams.push({ path: request.path, body: request.body as Record<string, unknown> })
     for (const frame of api.replies) request.onFrame(frame)
     await api.streaming
   },

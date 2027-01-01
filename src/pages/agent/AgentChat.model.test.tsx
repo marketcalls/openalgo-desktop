@@ -65,13 +65,14 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: AgentStreamRequest) => {
-    api.sent.push(request.body)
+    const asked = request.body as Record<string, unknown>
+    api.sent.push(asked)
     const frames: AgentFrame[] = [
       {
         type: 'start',
         run_id: 'run-1',
         session_id: 'session-1',
-        conversation_id: Number(request.body.conversation_id ?? 50),
+        conversation_id: Number(asked.conversation_id ?? 50),
       },
       { type: 'token', delta: 'Done.' },
       { type: 'done', reason: 'stop' },
