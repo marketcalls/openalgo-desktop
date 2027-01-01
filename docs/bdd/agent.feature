@@ -3316,6 +3316,17 @@ Feature: The Agent and the chart Assistant
       | the web calls of this day are used up                  |
       | the trader switched web search off for this question   |
 
+  # Source: src-tauri/src/agent/websearch/prompt.rs
+  # Test: src-tauri/src/agent/websearch/tests/prompt.rs "the_traders_sources_come_first_and_the_exchanges_before_the_rest"
+  # Test: src-tauri/src/agent/websearch/tests/preferred.rs "three_sources_failing_one_after_another_end_on_the_open_web"
+  @FR-AI-295
+  Scenario: Where a company's figures are looked for
+    Given a trader who prefers two sites for company figures
+    When they ask for a company's market cap and its last results
+    Then the Agent is told to open those two first, then the exchanges' pages, then the company's own
+    And when none of the preferred sites can be read, the answer of the tool names the exchanges next
+    And where two sources differ it is told to say so and to use the exchange's figure
+
   # Source: src-tauri/src/agent/tools/websearch/research.rs
   # Test: src-tauri/src/agent/websearch/tests/research.rs "the_chosen_provider_answers_first_when_it_can_answer_a_question"
   # Test: src/lib/agent/webSearchRouting.test.ts "with %s chosen and keys for %j"

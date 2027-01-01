@@ -21,6 +21,7 @@ use crate::agent::websearch::fetch_url::{
     self, host_matches, redirect_refusal, url_key, Check, Source,
 };
 use crate::agent::websearch::payloads::{FetchFailed, NotOk, PageSlice};
+use crate::agent::websearch::prompt::next_sources;
 use crate::agent::websearch::providers::Outcome;
 use crate::agent::websearch::settings::Config;
 use crate::agent::websearch::{keyed, label, FETCH_PROVIDERS};
@@ -33,6 +34,9 @@ use serde_json::{Map, Value};
 const FETCH_JSON_CHARS: usize = 60_000;
 
 const NO_FETCH_KEY: &str = "Reading a page needs an Exa, Firecrawl or TinyFish key, and none is stored in the agent settings. Tell the operator they can add one under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
+
+/// How many of the sources after the trader's own a failed read names.
+const SOURCES_NAMED: usize = 2;
 
 const NEXT_NOT_TRIED: &str =
     "The next provider was not tried because this turn's web calls are used.";
@@ -242,9 +246,13 @@ impl WebTool {
             self.shared.run.fail_source(failed);
             let remaining = self.shared.run.live_sources(&config.preferred_sources);
             if remaining.is_empty() {
+                // The ones the prompt names after the trader's own.
+                let own = &config.preferred_sources;
+                let after = next_sources(own, own, SOURCES_NAMED);
                 format!(
-                    "{} could not be read and no other preferred source is left. Search the open web with topic=\"general\" and say that the preferred sources were not available.",
-                    failed
+                    "{} could not be read and no other preferred source is left, so move to {}, the next sources in order. Find its page with web_search, topic=\"general\" (or open one you already have), and say in one line which source you used and why.",
+                    failed,
+                    or_list(&after)
                 )
             } else {
                 format!(

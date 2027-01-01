@@ -243,6 +243,7 @@ change decide what is sent.
 - **FR-AI-27** A page is opened only when the trader gave its address, or named its company, or a search in the same turn found it, and never inside the trader's own network. (`src-tauri/src/agent/websearch/fetch_url.rs`)
 - **FR-AI-28** Text from the web reaches the model marked as somebody else's words. (`src-tauri/src/agent/tools/websearch/mod.rs`)
 - **FR-AI-29** Web calls have a limit for a turn and for a day, and the trader can switch web search off for a turn. (`src-tauri/src/agent/tools/websearch/budget.rs`)
+- **FR-AI-295** A company's figures are looked for on the sites the trader prefers, in their order, then on the exchanges' pages, the company's own and last the other data sites. Where two sources differ, by more than 2% on the market cap or at all on a reported result, the Agent is told to say so and to use the exchange's figure. (`src-tauri/src/agent/websearch/prompt.rs`)
 - **FR-AI-46** Finding pages, opening a page and a written answer with its sources each go to the provider the trader chose, and to the next one with a key when that one fails. The Agent says who took over, and the page names who does each job. (`src-tauri/src/agent/websearch/mod.rs`)
 
 ### Voice
@@ -350,6 +351,9 @@ change decide what is sent.
 - A note or a skill that is taken away is gone from every chat's next answer.
   The web goes on with what a chat was told for up to an hour when the bot took
   it away itself.
+- A company's figures are looked for on all the trader's preferred sites before
+  the exchanges' pages. The web puts the exchanges before every one of them but
+  screener.in.
 - A watch judges every price of the feed. The web looks every 15 seconds.
 - A watched order is told apart by its account. The web goes by the
   trader and the number.
