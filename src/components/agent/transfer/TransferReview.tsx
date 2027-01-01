@@ -59,7 +59,7 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
       notes: { ...(choices.notes ?? {}), [key]: taken ? [...ticked, line] : ticked },
     })
   }
-  const useConnector = (key: string, taken: boolean) =>
+  const lend = (key: string, taken: boolean) =>
     onChoices({ ...choices, connectors: { ...(choices.connectors ?? {}), [key]: taken } })
 
   return (
@@ -93,7 +93,7 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
       ))}
 
       <PackReview review={review} />
-      <ConnectorReview review={review} onUse={useConnector} />
+      <ConnectorReview review={review} onUse={lend} />
       <SettingsReview review={review} choices={choices} onChoices={onChoices} />
 
       {review.notes.length > 0 ? (
