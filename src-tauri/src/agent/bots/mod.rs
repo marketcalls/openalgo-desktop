@@ -96,7 +96,8 @@ pub struct Bot {
     pub sandbox: bool,
     /// Put away: it answers nothing until it is restored.
     pub archived: bool,
-    /// Kept for the page; the desktop has no automations.
+    /// Whether its automations may start
+    /// ([`switches`](crate::agent::routines::switches)).
     pub automations_on: bool,
     pub position: i64,
     /// As stored (`conversations::store::stamp`).

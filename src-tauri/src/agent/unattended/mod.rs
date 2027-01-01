@@ -246,7 +246,7 @@ pub async fn standing(app: &Arc<AppState>, run_id: &str) -> Result<Standing> {
 }
 
 /// Every kind of work OpenAlgo starts itself, one line each.
-pub static SOURCES: &[&dyn Source] = &[];
+pub static SOURCES: &[&dyn Source] = &[&crate::agent::routines::running::Scheduled];
 
 /// Tell every source that an answer has ended.
 pub async fn ended(app: &Arc<AppState>, end: &TurnEnd) {

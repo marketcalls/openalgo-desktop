@@ -1,0 +1,191 @@
+//! What a request sets on an automation (the web's `routines.checked`): each
+//! field it names is checked and put in, the others stay as they are. A
+//! refusal is a sentence for the trader.
+//!
+//! The desktop has no automation that runs code and none that places orders
+//! on its own, so a request for either is refused.
+
+use super::limits;
+use super::schedule::{parsed, Said, Schedule};
+use super::store::{Fields, Options, ReportPlace, ReportTo, Routine, Trigger};
+use chrono::{DateTime, Utc};
+use serde_json::{Map, Value};
+
+const NAME_CHARS: usize = 80;
+const TASK_CHARS: usize = 2000;
+
+pub const PASSED: &str = "Its time has passed. Edit it to pick a new time.";
+const NO_CODE: &str = "An automation here is a task for a bot: it cannot run code.";
+const NEVER_ALONE: &str =
+    "An automation cannot place orders on its own: each one waits for your approval.";
+
+/// A text a request has to give.
+fn text(raw: Option<&Value>, field: &str, limit: usize) -> Said<String> {
+    let text = raw.and_then(Value::as_str).unwrap_or_default().trim();
+    if text.is_empty() {
+        return Err(format!("An automation needs a {}.", field));
+    }
+    if text.chars().count() > limit {
+        return Err(format!(
+            "An automation's {} is at most {} characters.",
+            field, limit
+        ));
+    }
+    Ok(text.to_string())
+}
+
+fn switch(raw: &Value, field: &str) -> Said<bool> {
+    raw.as_bool()
+        .ok_or_else(|| format!("{} is true or false.", field))
+}
+
+/// A schedule from what was sent, in words or as its fields, with a time
+/// ahead.
+pub fn schedule_of(raw: Option<&Value>, now: DateTime<Utc>) -> Said<Schedule> {
+    let raw = raw.filter(|raw| !raw.is_null());
+    let schedule = parsed(raw.ok_or("An automation needs a schedule.")?, now)?;
+    if schedule.has_passed(now) {
+        return Err("That time has passed: choose one ahead.".into());
+    }
+    if !schedule.has_dates() {
+        return Err("That schedule never comes due: check its days and months.".into());
+    }
+    Ok(schedule)
+}
+
+fn report_to(raw: &Value) -> Said<ReportTo> {
+    match raw {
+        Value::String(place) if place == "main" => Ok(ReportTo::Named(ReportPlace::Main)),
+        Value::String(place) if place == "results" => Ok(ReportTo::Named(ReportPlace::Results)),
+        raw => match raw.as_i64() {
+            Some(chat) if chat > 0 => Ok(ReportTo::Chat(chat)),
+            _ => Err("report_to is main, results or a chat's id.".into()),
+        },
+    }
+}
+
+fn set_options(options: &mut Options, raw: &Value) -> Said<()> {
+    let Some(raw) = raw.as_object() else {
+        return Ok(());
+    };
+    if raw.get("may_trade").is_some_and(|alone| *alone == true) {
+        return Err(NEVER_ALONE.into());
+    }
+    if let Some(web) = raw.get("web_search") {
+        options.web_search = switch(web, "web_search")?;
+    }
+    if let Some(trading) = raw.get("trading_enabled") {
+        options.trading_enabled = switch(trading, "trading_enabled")?;
+    }
+    if let Some(chat) = raw.get("report_to") {
+        options.report_to = report_to(chat)?;
+    }
+    Ok(())
+}
+
+/// What starts an automation: a schedule where the request names nothing.
+fn trigger_of(values: &Map<String, Value>) -> Said<Trigger> {
+    match values.get("trigger") {
+        None | Some(Value::Null) => Ok(Trigger::Schedule),
+        Some(raw) => raw
+            .as_str()
+            .and_then(Trigger::named)
+            .ok_or_else(|| "An automation starts at a time: trigger is schedule.".into()),
+    }
+}
+
+fn refuse_code(values: &Map<String, Value>) -> Said<()> {
+    let set = |field: &str| values.get(field).is_some_and(|raw| !raw.is_null());
+    let kind = values.get("kind").and_then(Value::as_str).unwrap_or("ai");
+    if kind != "ai" || set("code") {
+        return Err(NO_CODE.into());
+    }
+    Ok(())
+}
+
+/// Put what `values` name into `fields`. `words` is what the trader typed
+/// where a task comes from a chat; none on the page, where the task is what
+/// they typed.
+fn put(
+    fields: &mut Fields,
+    values: &Map<String, Value>,
+    words: Option<&str>,
+    now: DateTime<Utc>,
+) -> Said<()> {
+    refuse_code(values)?;
+    if values.contains_key("name") {
+        let name = text(values.get("name"), "name", NAME_CHARS)?;
+        fields.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    if values.contains_key("task") {
+        let task = text(values.get("task"), "task", TASK_CHARS)?;
+        // SECURITY: a task a bot wrote, saved again as it was, is not what
+        // the trader typed.
+        if task != fields.task {
+            fields.search_words = words.unwrap_or(&task).to_string();
+            fields.task = task;
+        }
+    }
+    if values.contains_key("schedule") {
+        fields.schedule = Some(schedule_of(values.get("schedule"), now)?);
+    }
+    if let Some(on) = values.get("enabled") {
+        fields.enabled = switch(on, "enabled")?;
+    }
+    if let Some(options) = values.get("options") {
+        set_options(&mut fields.options, options)?;
+    }
+    if let Some(limit) = values.get("ai_runs_per_day") {
+        fields.ai_runs_per_day = limits::checked(limit)?;
+    }
+    Ok(())
+}
+
+/// A new automation as it is asked for. It may search the web and offers no
+/// orders unless the request says otherwise.
+pub fn made(
+    values: &Map<String, Value>,
+    words: Option<&str>,
+    now: DateTime<Utc>,
+) -> Said<(Trigger, Fields)> {
+    let trigger = trigger_of(values)?;
+    let mut fields = Fields {
+        name: String::new(),
+        task: String::new(),
+        search_words: String::new(),
+        schedule: None,
+        enabled: true,
+        options: Options {
+            web_search: true,
+            trading_enabled: false,
+            report_to: ReportTo::Named(ReportPlace::Main),
+        },
+        ai_runs_per_day: limits::USUAL,
+    };
+    put(&mut fields, values, words, now)?;
+    text(values.get("name"), "name", NAME_CHARS)?;
+    text(values.get("task"), "task", TASK_CHARS)?;
+    if trigger == Trigger::Schedule && fields.schedule.is_none() {
+        schedule_of(None, now)?;
+    }
+    Ok((trigger, fields))
+}
+
+/// An automation's fields with what a request changes of them.
+pub fn changed(
+    stored: &Routine,
+    values: &Map<String, Value>,
+    words: Option<&str>,
+    now: DateTime<Utc>,
+) -> Said<Fields> {
+    if values.contains_key("trigger") && trigger_of(values)? != stored.trigger {
+        return Err("What starts an automation is set when it is made: make a new one.".into());
+    }
+    let mut fields = stored.fields.clone();
+    put(&mut fields, values, words, now)?;
+    let turned_on = fields.enabled && !stored.fields.enabled;
+    if turned_on && fields.schedule.as_ref().is_some_and(|s| s.has_passed(now)) {
+        return Err(PASSED.into());
+    }
+    Ok(fields)
+}

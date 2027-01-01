@@ -29,6 +29,7 @@ mod model;
 mod own_bot;
 mod questions;
 pub(crate) mod quick_model;
+mod routines;
 mod sent_key;
 mod session_end;
 mod steps;

@@ -22,6 +22,7 @@
 
 use crate::agent::bots::store::Owner;
 use crate::agent::inbox::{self, WrotePast};
+use crate::agent::routines;
 use crate::agent::unattended::TurnOrigin;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -357,7 +358,8 @@ pub enum OfBot {
 }
 
 /// A user's conversations, most recently updated first, on any of
-/// `surfaces` (all when empty) and of one bot or every one.
+/// `surfaces` (all when empty) and of one bot or every one. The chat an
+/// automation's run answers in is left out ([`crate::agent::routines`]).
 pub fn list_conversations(
     conn: &Connection,
     user: &str,
@@ -368,7 +370,7 @@ pub fn list_conversations(
     let surface_list = serde_json::to_string(surfaces)?;
     let sql = format!(
         "SELECT {} FROM ag_conversation
-         WHERE user_id = ?1
+         WHERE user_id = ?1 AND COALESCE(kind, '') <> 'run'
            AND (?2 = '[]' OR surface IN (SELECT value FROM json_each(?2)))
            AND (?4 OR bot_id IS ?5)
          ORDER BY updated_at DESC, id DESC LIMIT ?3",
@@ -438,9 +440,8 @@ pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()>
     Ok(())
 }
 
-/// Delete a conversation with its messages, waiting ones included, its runs,
-/// paused runs and what waits on the trader in it; false when it is not the
-/// user's.
+/// Delete a conversation with all that is kept of it; false when it is not
+/// the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let owned: Option<i64> = tx
@@ -453,6 +454,15 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
     if owned.is_none() {
         return Ok(false);
     }
+    delete_in(&tx, id)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Delete a conversation with its messages, waiting ones included, its runs,
+/// paused runs and what waits on the trader in it, in the caller's
+/// transaction.
+pub fn delete_in(tx: &Connection, id: i64) -> Result<()> {
     tx.execute("DELETE FROM ag_message WHERE conversation_id = ?1", [id])?;
     tx.execute("DELETE FROM ag_run WHERE conversation_id = ?1", [id])?;
     tx.execute("DELETE FROM ag_paused_run WHERE conversation_id = ?1", [id])?;
@@ -460,10 +470,10 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         "DELETE FROM ag_queued_message WHERE conversation_id = ?1",
         [id],
     )?;
-    inbox::store::forget_chat(&tx, id)?;
+    inbox::store::forget_chat(tx, id)?;
+    routines::store::chats::forget(tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
-    tx.commit()?;
-    Ok(true)
+    Ok(())
 }
 
 /// A message to be stored.

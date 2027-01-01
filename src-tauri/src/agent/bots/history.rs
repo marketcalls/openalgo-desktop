@@ -34,6 +34,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
     ("may_trade", "Trading", "off"),
     ("paper", "Trade in the sandbox", "off"),
     ("archived", "Archived", "off"),
+    ("automations_on", "Automations", "off"),
 ];
 
 /// One changed field, as `ag_bot_change` keeps it.

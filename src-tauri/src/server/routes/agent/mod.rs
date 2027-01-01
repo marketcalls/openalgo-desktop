@@ -35,6 +35,7 @@ pub mod inbox;
 pub mod levels;
 pub mod long_chats;
 pub mod orders;
+pub mod routines;
 pub mod skills;
 pub mod usage;
 pub mod views;
@@ -80,6 +81,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(usage::table());
     routes.extend(follow_ups::table());
     routes.extend(inbox::table());
+    routes.extend(routines::table());
     routes.extend(long_chats::table());
     routes
 }

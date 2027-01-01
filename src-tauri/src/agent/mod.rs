@@ -44,7 +44,8 @@
 //! - `unattended/`: the answers OpenAlgo starts itself, their waiting line
 //!   and clock (migration `150_agent_unattended`); `inbox/`: what waits on
 //!   the trader (migration `151_agent_inbox`); `leaving`: text on its way
-//!   out of OpenAlgo.
+//!   out of OpenAlgo; `routines/`: the bots' automations (migration
+//!   `160_agent_routines`).
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -98,6 +99,7 @@ pub mod redact;
 pub mod reordering;
 pub mod reply;
 pub mod resolver;
+pub mod routines;
 pub mod run;
 pub mod safety;
 pub mod settings;

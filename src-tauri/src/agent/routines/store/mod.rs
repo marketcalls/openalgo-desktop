@@ -1,0 +1,526 @@
+//! The automations' tables in `openalgo.db` (migration `160_agent_routines`),
+//! named and laid out as the web's (`AgRoutine` and `AgRoutineRun` of
+//! `database/agent_db.py`).
+//!
+//! - `ag_routine`: one row per automation. An id is never given twice, so
+//!   nothing kept under a deleted one's id can reach a later one.
+//! - `ag_routine_run` ([`runs`]): one row per run, or per time that did not
+//!   run and why.
+//! - `ag_conversation` gains what a chat is to an automation ([`chats`]).
+//!
+//! A time is claimed by the row of its run: a scheduled time has one row at
+//! most, whoever finds it due first.
+
+pub mod chats;
+pub mod runs;
+
+use super::schedule::Schedule;
+use crate::agent::bots::store::Owner;
+use crate::agent::conversations::store::{iso, stamp, STORED};
+use crate::db::sqlite::migrations::add_column;
+use crate::error::Result;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use rusqlite::types::Type;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// Automations one bot may have.
+pub const PER_BOT: i64 = 20;
+
+pub const NOT_FOUND: &str = "Automation not found";
+
+/// Migration `160_agent_routines`.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ag_routine (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            bot_id INTEGER,
+            name TEXT NOT NULL,
+            task TEXT NOT NULL,
+            search_words TEXT NOT NULL DEFAULT '',
+            trigger TEXT NOT NULL DEFAULT 'schedule',
+            schedule TEXT,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            options TEXT NOT NULL,
+            ai_runs_per_day INTEGER NOT NULL,
+            capped_on TEXT,
+            runs_left INTEGER,
+            failures INTEGER NOT NULL DEFAULT 0,
+            failed_at TEXT,
+            due_from TEXT,
+            undo TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_ag_routine_owner ON ag_routine (user_id, bot_id);
+        CREATE TABLE IF NOT EXISTS ag_routine_run (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            routine_id INTEGER NOT NULL REFERENCES ag_routine (id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            scheduled_for TEXT NOT NULL,
+            source TEXT NOT NULL,
+            status TEXT NOT NULL,
+            outcome TEXT,
+            times INTEGER NOT NULL DEFAULT 1,
+            first_for TEXT,
+            conversation_id INTEGER,
+            run_id TEXT,
+            started_at TEXT,
+            finished_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_ag_routine_run_time
+            ON ag_routine_run (routine_id, scheduled_for) WHERE source = 'schedule';
+        CREATE INDEX IF NOT EXISTS ix_ag_routine_run_routine
+            ON ag_routine_run (routine_id, id);
+        CREATE INDEX IF NOT EXISTS ix_ag_routine_run_open
+            ON ag_routine_run (routine_id) WHERE finished_at IS NULL;
+        CREATE INDEX IF NOT EXISTS ix_ag_routine_run_chat
+            ON ag_routine_run (conversation_id);",
+    )?;
+    add_column(conn, "ag_conversation", "kind", "TEXT")?;
+    add_column(conn, "ag_conversation", "routine_id", "INTEGER")
+}
+
+/// A stored time.
+pub(super) fn moment(r: &Row<'_>, column: usize) -> rusqlite::Result<DateTime<Utc>> {
+    let text: String = r.get(column)?;
+    NaiveDateTime::parse_from_str(&text, STORED)
+        .map(|at| at.and_utc())
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
+}
+
+pub(super) fn maybe_moment(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<DateTime<Utc>>> {
+    match r.get_ref(column)? {
+        rusqlite::types::ValueRef::Null => Ok(None),
+        _ => moment(r, column).map(Some),
+    }
+}
+
+/// A time as the page reads it; null when there is none.
+pub(super) fn shown(at: Option<DateTime<Utc>>) -> Value {
+    at.map_or(Value::Null, |at| iso(&stamp(at)))
+}
+
+/// A stored JSON value, none for a column that holds none.
+fn read_json<T: DeserializeOwned>(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<T>> {
+    let Some(text) = r.get::<_, Option<String>>(column)? else {
+        return Ok(None);
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
+}
+
+fn as_json<T: Serialize>(value: &T) -> String {
+    json!(value).to_string()
+}
+
+/// What starts an automation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trigger {
+    Schedule,
+}
+
+impl Trigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Trigger::Schedule => "schedule",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Trigger> {
+        [Trigger::Schedule].into_iter().find(|t| t.as_str() == name)
+    }
+}
+
+/// The chat an automation reports into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ReportTo {
+    Named(ReportPlace),
+    /// A chat of the bot's the trader chose.
+    Chat(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportPlace {
+    /// The bot's own chat for them.
+    Main,
+    /// One the automation has to itself.
+    Results,
+}
+
+/// What a run is offered, and where it reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Options {
+    pub web_search: bool,
+    /// The run is offered the order tools. Off, they are not there at all.
+    /// On, every order of it still waits for the trader.
+    pub trading_enabled: bool,
+    pub report_to: ReportTo,
+}
+
+/// What the trader sets of an automation, or a bot asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fields {
+    pub name: String,
+    pub task: String,
+    /// SECURITY: what the trader typed when they set the task, and nothing a
+    /// model wrote: the words a run's web searches may be built from.
+    pub search_words: String,
+    /// None for one that waits for something other than a time.
+    pub schedule: Option<Schedule>,
+    pub enabled: bool,
+    pub options: Options,
+    /// The most runs its trigger may start in a day.
+    pub ai_runs_per_day: i64,
+}
+
+/// What the page's last change replaced, to put back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Undo {
+    pub before: Fields,
+    /// The names of the fields that change was of, for the page.
+    pub changed: Vec<String>,
+    /// Whether it left the automation on.
+    pub on: bool,
+    /// The runs that were left before it.
+    pub left: Option<i64>,
+}
+
+/// One automation, whole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Routine {
+    pub id: i64,
+    pub owner: Owner,
+    pub trigger: Trigger,
+    pub fields: Fields,
+    /// The runs left of a schedule that stops after so many; none for no end.
+    pub runs_left: Option<i64>,
+    /// Runs in a row that could not start, and when the last did not.
+    pub failures: i64,
+    pub failed_at: Option<DateTime<Utc>>,
+    /// No time before this is due: when it was last turned on, given another
+    /// schedule, or let run again with its bot.
+    pub due_from: Option<DateTime<Utc>>,
+    pub undo: Option<Undo>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl Routine {
+    /// The web's `routine_to_dict`. What only an automation of the web's has,
+    /// code of its own, is null.
+    pub fn to_json(&self) -> Value {
+        let fields = &self.fields;
+        json!({
+            "id": self.id,
+            "bot_id": self.owner.bot,
+            "name": fields.name,
+            "task": fields.task,
+            "trigger": self.trigger.as_str(),
+            "schedule": fields.schedule.as_ref().map(Schedule::to_json),
+            "event": null,
+            "has_address": false,
+            "enabled": fields.enabled,
+            "options": fields.options,
+            "kind": "ai",
+            "code": null,
+            "check": null,
+            "check_read_at": null,
+            "time_limit": null,
+            "code_approved": false,
+            "ai_runs_per_day": fields.ai_runs_per_day,
+            "runs_left": self.runs_left,
+            "failures": self.failures,
+            "delivery_error": null,
+            "delivery_failed_at": null,
+            "undo": self.undo.as_ref().map(|undo| &undo.changed),
+            "created_at": shown(Some(self.created_at)),
+            "updated_at": shown(Some(self.updated_at)),
+        })
+    }
+
+    fn from_row(r: &Row<'_>) -> rusqlite::Result<Routine> {
+        let trigger: String = r.get(3)?;
+        Ok(Routine {
+            id: r.get(0)?,
+            owner: Owner {
+                user: r.get(1)?,
+                bot: r.get(2)?,
+            },
+            trigger: Trigger::named(&trigger)
+                .ok_or_else(|| rusqlite::Error::InvalidColumnName(trigger))?,
+            fields: Fields {
+                name: r.get(4)?,
+                task: r.get(5)?,
+                search_words: r.get(6)?,
+                schedule: read_json(r, 7)?,
+                enabled: r.get(8)?,
+                options: read_json(r, 9)?.ok_or(rusqlite::Error::InvalidQuery)?,
+                ai_runs_per_day: r.get(10)?,
+            },
+            runs_left: r.get(11)?,
+            failures: r.get(12)?,
+            failed_at: maybe_moment(r, 13)?,
+            due_from: maybe_moment(r, 14)?,
+            undo: read_json(r, 15)?,
+            created_at: moment(r, 16)?,
+            updated_at: moment(r, 17)?,
+        })
+    }
+}
+
+/// The one reading of automations.
+macro_rules! routines {
+    ($which:literal) => {
+        concat!(
+            "SELECT id, user_id, bot_id, trigger, name, task, search_words, schedule, enabled, \
+             options, ai_runs_per_day, runs_left, failures, failed_at, due_from, undo, \
+             created_at, updated_at FROM ag_routine WHERE ",
+            $which
+        )
+    };
+}
+
+/// One of `user`'s automations, whichever bot's.
+pub fn get(conn: &Connection, id: i64, user: &str) -> Result<Option<Routine>> {
+    let sql = routines!("id = ?1 AND user_id = ?2");
+    Ok(conn
+        .query_row(sql, params![id, user], Routine::from_row)
+        .optional()?)
+}
+
+/// A bot's automations, the oldest first.
+pub fn of_bot(conn: &Connection, owner: &Owner) -> Result<Vec<Routine>> {
+    let sql = routines!("user_id = ?1 AND bot_id IS ?2 ORDER BY id");
+    let rows = conn
+        .prepare(sql)?
+        .query_map(params![owner.user, owner.bot], Routine::from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Every automation of `user`'s, whichever bot's, the oldest first.
+pub fn of_user(conn: &Connection, user: &str) -> Result<Vec<Routine>> {
+    let rows = conn
+        .prepare(routines!("user_id = ?1 ORDER BY id"))?
+        .query_map([user], Routine::from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// The automations of `user`'s the clock looks at: on, with a schedule, and
+/// with runs left. Each is read on its own, so one that cannot be read holds
+/// up no other.
+pub fn scheduled(conn: &Connection, user: &str) -> Result<Vec<Routine>> {
+    let sql = routines!(
+        "user_id = ?1 AND enabled = 1 AND trigger = 'schedule'
+         AND (runs_left IS NULL OR runs_left > 0) ORDER BY id"
+    );
+    let mut statement = conn.prepare(sql)?;
+    let rows = statement.query_map([user], |r| {
+        let id: i64 = r.get(0)?;
+        Ok((id, Routine::from_row(r)))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        match row? {
+            (_, Ok(routine)) => found.push(routine),
+            (id, Err(e)) => tracing::warn!("Automation {} cannot be read: {}", id, e),
+        }
+    }
+    Ok(found)
+}
+
+/// How many automations a bot has.
+pub fn count(conn: &Connection, owner: &Owner) -> Result<i64> {
+    let sql = "SELECT COUNT(*) FROM ag_routine WHERE user_id = ?1 AND bot_id IS ?2";
+    Ok(conn.query_row(sql, params![owner.user, owner.bot], |r| r.get(0))?)
+}
+
+/// Add an automation; the same with its id.
+pub fn insert(
+    tx: &Connection,
+    owner: &Owner,
+    trigger: Trigger,
+    fields: Fields,
+    now: DateTime<Utc>,
+) -> Result<Routine> {
+    let runs_left = repeats(&fields);
+    tx.execute(
+        "INSERT INTO ag_routine (user_id, bot_id, trigger, name, task, search_words, schedule,
+             enabled, options, ai_runs_per_day, runs_left, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+        params![
+            owner.user,
+            owner.bot,
+            trigger.as_str(),
+            fields.name,
+            fields.task,
+            fields.search_words,
+            fields.schedule.as_ref().map(as_json),
+            fields.enabled,
+            as_json(&fields.options),
+            fields.ai_runs_per_day,
+            runs_left,
+            stamp(now),
+        ],
+    )?;
+    Ok(Routine {
+        id: tx.last_insert_rowid(),
+        owner: owner.clone(),
+        trigger,
+        fields,
+        runs_left,
+        failures: 0,
+        failed_at: None,
+        due_from: None,
+        undo: None,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+/// The runs a schedule starts with, where it stops after so many.
+pub fn repeats(fields: &Fields) -> Option<i64> {
+    let repeat = fields.schedule.as_ref().map_or(0, |s| s.repeat);
+    Some(repeat).filter(|runs| *runs > 0)
+}
+
+/// Write an automation as it is now, in the transaction that read it.
+pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
+    let fields = &routine.fields;
+    tx.execute(
+        "UPDATE ag_routine SET name = ?2, task = ?3, search_words = ?4, schedule = ?5,
+             enabled = ?6, options = ?7, ai_runs_per_day = ?8, runs_left = ?9, failures = ?10,
+             failed_at = ?11, due_from = ?12, undo = ?13, updated_at = ?14
+         WHERE id = ?1",
+        params![
+            routine.id,
+            fields.name,
+            fields.task,
+            fields.search_words,
+            fields.schedule.as_ref().map(as_json),
+            fields.enabled,
+            as_json(&fields.options),
+            fields.ai_runs_per_day,
+            routine.runs_left,
+            routine.failures,
+            routine.failed_at.map(stamp),
+            routine.due_from.map(stamp),
+            routine.undo.as_ref().map(as_json),
+            stamp(routine.updated_at),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Delete an automation with its runs; false when there is no such one. What
+/// its runs said stays in their chats, which its reports lead to.
+pub fn delete(tx: &Connection, id: i64, user: &str) -> Result<bool> {
+    tx.execute(
+        "DELETE FROM ag_routine_run WHERE routine_id IN
+             (SELECT id FROM ag_routine WHERE id = ?1 AND user_id = ?2)",
+        params![id, user],
+    )?;
+    let gone = tx.execute(
+        "DELETE FROM ag_routine WHERE id = ?1 AND user_id = ?2",
+        params![id, user],
+    )?;
+    Ok(gone == 1)
+}
+
+/// Delete a bot's automations with it; their ids.
+pub fn delete_of_bot(tx: &Connection, owner: &Owner) -> Result<Vec<i64>> {
+    let gone: Vec<i64> = of_bot_ids(tx, owner)?;
+    for id in &gone {
+        delete(tx, *id, &owner.user)?;
+    }
+    Ok(gone)
+}
+
+fn of_bot_ids(conn: &Connection, owner: &Owner) -> Result<Vec<i64>> {
+    let ids = conn
+        .prepare("SELECT id FROM ag_routine WHERE user_id = ?1 AND bot_id IS ?2")?
+        .query_map(params![owner.user, owner.bot], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// Turn off a one-time automation whose time was taken, while `ran` is still
+/// its schedule: a new time set meanwhile is kept.
+pub fn finish_once(tx: &Connection, id: i64, ran: &Schedule) -> Result<()> {
+    if !ran.is_once() {
+        return Ok(());
+    }
+    let sql = "SELECT schedule FROM ag_routine WHERE id = ?1";
+    let now: Option<Option<Schedule>> = tx.query_row(sql, [id], |r| read_json(r, 0)).optional()?;
+    if now.flatten().as_ref() == Some(ran) {
+        tx.execute("UPDATE ag_routine SET enabled = 0 WHERE id = ?1", [id])?;
+    }
+    Ok(())
+}
+
+/// Count down the runs left after a scheduled one started; the last turns it
+/// off.
+pub fn spend_run(tx: &Connection, id: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE ag_routine SET runs_left = runs_left - 1,
+             enabled = CASE WHEN runs_left = 1 THEN 0 ELSE enabled END
+         WHERE id = ?1 AND runs_left > 0",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// A run could not start: how many in a row now.
+pub fn failed(tx: &Connection, id: i64, now: DateTime<Utc>) -> Result<i64> {
+    let count = "UPDATE ag_routine SET failures = failures + 1, failed_at = ?2
+                 WHERE id = ?1 RETURNING failures";
+    let row = tx.query_row(count, params![id, stamp(now)], |r| r.get(0));
+    Ok(row.optional()?.unwrap_or(0))
+}
+
+/// A run started: the failures before it are over.
+pub fn recovered(tx: &Connection, id: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE ag_routine SET failures = 0, failed_at = NULL WHERE id = ?1 AND failures > 0",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Note that the daily limit was reached on `day`; true for the first note
+/// that day.
+pub fn mark_capped(tx: &Connection, id: i64, day: &str) -> Result<bool> {
+    let noted = tx.execute(
+        "UPDATE ag_routine SET capped_on = ?2 WHERE id = ?1 AND capped_on IS NOT ?2",
+        params![id, day],
+    )?;
+    Ok(noted == 1)
+}
+
+/// No time before `now` is due any more: of one bot's automations, or of
+/// every one for none.
+pub fn due_from_now(tx: &Connection, of: Option<&Owner>, now: DateTime<Utc>) -> Result<()> {
+    let at = stamp(now);
+    match of {
+        None => tx.execute(
+            "UPDATE ag_routine SET due_from = ?1 WHERE enabled = 1",
+            [at],
+        )?,
+        Some(owner) => tx.execute(
+            "UPDATE ag_routine SET due_from = ?1
+             WHERE enabled = 1 AND user_id = ?2 AND bot_id IS ?3",
+            params![at, owner.user, owner.bot],
+        )?,
+    };
+    Ok(())
+}
