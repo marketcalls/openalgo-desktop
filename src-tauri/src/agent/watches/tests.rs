@@ -207,8 +207,8 @@ fn a_brokers_words_are_cleaned() {
 }
 
 /// Web `test_a_chat_has_at_most_ten`.
-#[test]
-fn a_chat_has_room_for_ten() {
+#[tokio::test]
+async fn a_chat_has_room_for_ten() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let deleted = try_add(&conn, 999, &above(24_450.0), false);
@@ -236,8 +236,8 @@ fn a_chat_has_room_for_ten() {
 
 /// Web `test_a_met_watch_fires_once_into_a_check_back_due_now`, also when
 /// several things notice it at one moment.
-#[test]
-fn a_watch_fires_once_into_a_check_back_due_now() {
+#[tokio::test]
+async fn a_watch_fires_once_into_a_check_back_due_now() {
     let t = app();
     let (here, id) = {
         let conn = t.ctx.sqlite.conn().unwrap();
@@ -270,8 +270,8 @@ fn a_watch_fires_once_into_a_check_back_due_now() {
 
 /// One that ended, was paused or ran out does not fire, whatever price had
 /// met it: also after a long sleep, before anything has ended it.
-#[test]
-fn only_one_that_is_on_and_in_time_fires() {
+#[tokio::test]
+async fn only_one_that_is_on_and_in_time_fires() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn);
@@ -297,8 +297,8 @@ fn only_one_that_is_on_and_in_time_fires() {
 
 /// A note made after outside text, and a broker's own words, mark the chat
 /// for good: in the same transaction as the row that holds them.
-#[test]
-fn a_chat_is_marked_by_an_outside_note_and_by_a_brokers_words() {
+#[tokio::test]
+async fn a_chat_is_marked_by_an_outside_note_and_by_a_brokers_words() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let marked = |chat| has_read_outside(&conn, chat).unwrap();
@@ -322,8 +322,8 @@ fn a_chat_is_marked_by_an_outside_note_and_by_a_brokers_words() {
     assert!(!marked(full));
 }
 
-#[test]
-fn what_is_watched_is_read_by_kind_and_goes_with_its_chat() {
+#[tokio::test]
+async fn what_is_watched_is_read_by_kind_and_goes_with_its_chat() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn);
@@ -360,8 +360,8 @@ fn what_is_watched_is_read_by_kind_and_goes_with_its_chat() {
 }
 
 /// The web's `watches.section`, and the sentence at quit.
-#[test]
-fn the_bot_is_told_what_it_watches() {
+#[tokio::test]
+async fn the_bot_is_told_what_it_watches() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn);
@@ -390,8 +390,8 @@ fn the_bot_is_told_what_it_watches() {
 }
 
 /// The web's `watch_to_dict`, key for key.
-#[test]
-fn a_row_reads_as_on_the_web() {
+#[tokio::test]
+async fn a_row_reads_as_on_the_web() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn);

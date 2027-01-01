@@ -598,6 +598,8 @@ async fn an_order_number_of_another_book_ends_nothing() {
     d.update(|_| {});
     d.asked(2).await;
     assert_eq!(on(d.rows(chat).await), [sandbox]);
+    // Two starts are so far apart.
+    d.h.t.clock.advance(Duration::seconds(3));
     d.update(|u| u.mode = "analyze".into());
     d.asked(3).await;
     assert!(d.rows(chat).await.is_empty());

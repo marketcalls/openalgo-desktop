@@ -6,7 +6,7 @@
 use super::live::{chat_of, idle, order};
 use super::questions::{asks, TOOLS as ASKS};
 use super::session_end::{times_sent, ORDERS};
-use super::unattended::{a_chat, approve, opening, run, sign_in_again};
+use super::unattended::{a_chat, approve, opening, run, sign_in_again, Trades};
 use super::*;
 use crate::agent::chat::approval::ALREADY_ANSWERED;
 use crate::agent::contract::model::NoModelConfigured;
@@ -63,6 +63,7 @@ async fn with_an_order(after: Vec<Reply>) -> (Harness, i64, Value) {
     script.extend(after);
     let h = harness(script).await;
     h.ctx().agent.set_toolkits(ORDERS);
+    h.ctx().agent.set_policy(Arc::new(Trades));
     let (confirm, conv) = paused(&h).await;
     idle(&h).await;
     (h, conv, confirm["run_id"].clone())
@@ -360,6 +361,7 @@ async fn an_answer_to_a_question_is_the_traders_next_message() {
     for (asked_with, answered_with) in [(true, true), (true, false), (false, true)] {
         let h = harness(vec![asks("How many lots?", vec![]), order()]).await;
         h.ctx().agent.set_toolkits(ASKS);
+        h.ctx().agent.set_policy(Arc::new(Trades));
         let ask = json!({"message": "sell my straddle", "trading_enabled": asked_with});
         let (_, f, _) = h.chat("/agent/api/chat/stream", ask).await;
         idle(&h).await;

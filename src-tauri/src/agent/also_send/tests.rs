@@ -28,8 +28,8 @@ fn chosen(t: &TestCtx, raw: Value, stored: &[&str]) -> Chosen {
     chosen.map(|to| to.names())
 }
 
-#[test]
-fn a_channel_is_chosen_by_name_once_it_is_set_up() {
+#[tokio::test]
+async fn a_channel_is_chosen_by_name_once_it_is_set_up() {
     let (t, _) = with_provider();
     let choose = |raw: Value| chosen(&t, raw, &[]);
     assert_eq!(choose(json!([])), Ok(vec![]));

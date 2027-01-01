@@ -136,8 +136,8 @@ fn a_note_is_one_line_without_keys() {
 }
 
 /// Web `test_the_opening_names_the_time_and_how_late`.
-#[test]
-fn its_message_says_what_it_is_and_how_late() {
+#[tokio::test]
+async fn its_message_says_what_it_is_and_how_late() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let id = add(&conn, chat(&conn, None));
@@ -160,8 +160,8 @@ fn its_message_says_what_it_is_and_how_late() {
 }
 
 /// Web `test_a_chat_and_a_bot_hold_so_many`.
-#[test]
-fn a_chat_and_a_bot_wait_for_so_many() {
+#[tokio::test]
+async fn a_chat_and_a_bot_wait_for_so_many() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     conn.execute_batch(
@@ -204,8 +204,8 @@ fn a_chat_and_a_bot_wait_for_so_many() {
 }
 
 /// One of many that reach for a row gets it, and only while it may start.
-#[test]
-fn one_claim_has_it() {
+#[tokio::test]
+async fn one_claim_has_it() {
     let t = app();
     let id = {
         let conn = t.ctx.sqlite.conn().unwrap();
@@ -247,8 +247,8 @@ fn one_claim_has_it() {
 }
 
 /// Web `test_a_paused_check_back_starts_once_it_is_resumed`.
-#[test]
-fn a_resumed_one_counts_its_lateness_from_then() {
+#[tokio::test]
+async fn a_resumed_one_counts_its_lateness_from_then() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let id = add(&conn, chat(&conn, None));
@@ -271,8 +271,8 @@ fn a_resumed_one_counts_its_lateness_from_then() {
 
 /// A state is left once: what has started is not cancelled, and what was
 /// cancelled does not start.
-#[test]
-fn a_row_goes_one_way() {
+#[tokio::test]
+async fn a_row_goes_one_way() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn, None);
@@ -301,8 +301,8 @@ fn a_row_goes_one_way() {
     assert!(store::claim(&conn, dropped).unwrap().is_none());
 }
 
-#[test]
-fn ended_ones_are_kept_for_a_while_and_go_with_their_chat_and_bot() {
+#[tokio::test]
+async fn ended_ones_are_kept_for_a_while_and_go_with_their_chat_and_bot() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn, None);
@@ -321,8 +321,8 @@ fn ended_ones_are_kept_for_a_while_and_go_with_their_chat_and_bot() {
 }
 
 /// Web `test_the_prompt_lists_what_is_to_come`.
-#[test]
-fn the_bot_is_told_what_it_set() {
+#[tokio::test]
+async fn the_bot_is_told_what_it_set() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn, None);
@@ -357,8 +357,8 @@ fn the_bot_is_told_what_it_set() {
 }
 
 /// The web's `check_back_to_dict`, key for key.
-#[test]
-fn a_row_reads_as_on_the_web() {
+#[tokio::test]
+async fn a_row_reads_as_on_the_web() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let here = chat(&conn, None);

@@ -103,7 +103,7 @@ fn an_instruments_token_stays_and_any_other_does_not() {
         "token: 26000, NIFTY",
         "token: `26000` is NIFTY",
         r#"{"symbol":"SBIN","token":"3045","lotsize":1}"#,
-        "| Token | Symbol |\n|---|---|\n| 3045 | SBIN |",
+        "| Symbol | Token | Lot |\n|---|---|---|\n| SBIN | 3045 | 1 |",
         "Tokens: 1,200 of 4,000 used",
     ] {
         assert_eq!(without_secrets(said, ""), said);
