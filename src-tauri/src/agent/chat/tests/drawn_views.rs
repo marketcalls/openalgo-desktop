@@ -220,12 +220,8 @@ async fn read(h: &Harness, chat: i64, name: &str, args: Value) -> (u16, Value) {
 async fn works(h: &Harness, chat: i64, view: &str, interval: &str) {
     let sbin = json!({"symbol": "SBIN", "exchange": "NSE"});
     let (status, v) = read(h, chat, "quotes", sbin).await;
-    assert_eq!(
-        (status, &v["data"]["quote"]["ltp"]),
-        (200, &json!(800.0)),
-        "{}",
-        v
-    );
+    let price = v["data"]["quote"]["ltp"].as_f64();
+    assert_eq!((status, price), (200, Some(800.0)), "{}", v);
     let picked = json!({"$tf": interval});
     let path = format!("/agent/api/views/{}/{}/state", chat, view);
     let (status, v) = h.json("PUT", &path, Some(json!({"state": picked}))).await;
