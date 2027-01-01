@@ -222,6 +222,59 @@ async fn messages_sent_during_a_tool_round_are_taken_in_after_it() {
     assert_eq!(senders(&h), 0);
 }
 
+/// A message that is gone by the time it would be taken in cuts nothing out
+/// of the answer: what was written before it stays in front of the rest.
+#[tokio::test]
+async fn an_answer_stays_whole_when_a_message_cannot_be_taken_in() {
+    let quote = Reply::Calls(vec![("c1", "get_quote", r#"{"symbol":"SBIN"}"#.into())]);
+    let (reply, go_on) = held("Looking.", quote);
+    let h = harness(vec![reply, Reply::Text(vec!["Here."])]).await;
+    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    let (conv, body) = asked_until_words(&h, json!({"message": "my funds?"})).await;
+    steer(&h, conv, "Also my positions").await;
+    let conn = h.ctx().sqlite.conn().unwrap();
+    conn.execute("DELETE FROM ag_queued_message", []).unwrap();
+    go_on.notify_one();
+    let f = within("the answer", rest(body)).await;
+    assert!(words_of(&f, "steered").is_empty());
+    answered(&h, conv, 1).await;
+    let answers: Vec<String> = stored(&h, conv)
+        .into_iter()
+        .filter(|(role, _)| role == "assistant")
+        .map(|(_, content)| content)
+        .collect();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert!(
+        answers[0].starts_with("Looking.") && answers[0].ends_with("Here."),
+        "{answers:?}"
+    );
+}
+
+/// The same read asked again for a new message is not the model running in a
+/// circle: the count of equal steps begins again with it.
+#[tokio::test]
+async fn a_message_taken_in_begins_the_count_of_equal_steps_again() {
+    let quote = || Reply::Calls(vec![("c1", "get_quote", r#"{"symbol":"SBIN"}"#.into())]);
+    let (reply, go_on) = held("Looking.", quote());
+    let script = vec![
+        quote(),
+        quote(),
+        quote(),
+        reply,
+        quote(),
+        Reply::Text(vec!["Done."]),
+    ];
+    let h = harness(script).await;
+    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    let (conv, body) = asked_until_words(&h, json!({"message": "watch SBIN"})).await;
+    steer(&h, conv, "And once more").await;
+    go_on.notify_one();
+    let f = within("the answer", rest(body)).await;
+    assert_eq!(words_of(&f, "steered"), ["And once more"]);
+    assert_eq!(h.fake.sent().len(), 6);
+    assert!(f.iter().all(|x| x["type"] != "notice"), "{f:?}");
+}
+
 /// The web's `test_messages_sent_while_the_answer_is_written_carry_the_turn_on`
 /// and `test_the_turns_usage_counts_every_run_it_took`.
 #[tokio::test]
