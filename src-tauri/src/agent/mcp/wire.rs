@@ -82,6 +82,21 @@ pub fn pick_response(messages: Vec<Value>, id: u64) -> Option<Map<String, Value>
     flat.into_iter().rev().find(answers)
 }
 
+/// The result of a tool call when it says something: an error of the tool's
+/// own, a list of content or data. The web takes any other for an empty
+/// answer, and a view of it is an empty card.
+pub fn with_something_to_read(answer: Value) -> Option<Map<String, Value>> {
+    let Value::Object(result) = answer else {
+        return None;
+    };
+    let is_error = result.get("isError") == Some(&Value::Bool(true));
+    let has_list = result.get("content").is_some_and(Value::is_array);
+    let has_data = result
+        .get("structuredContent")
+        .is_some_and(|data| !data.is_null());
+    (is_error || has_list || has_data).then_some(result)
+}
+
 /// A `tools/call` result's content items as text: text items joined with
 /// newlines, a resource's text in place, anything else named.
 pub fn content_text(content: Option<&Value>) -> String {

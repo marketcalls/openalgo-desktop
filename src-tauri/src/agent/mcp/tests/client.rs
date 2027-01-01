@@ -209,6 +209,7 @@ async fn an_answer_that_cannot_be_read_is_not_an_empty_one() {
     }
     for (read, structured) in [
         (json!({"content": []}), None),
+        (json!({"content": [], "structuredContent": null}), None),
         (
             json!({"structuredContent": {"a": 1}}),
             Some(json!({"a": 1})),

@@ -48,7 +48,7 @@ use super::permissions::Permission;
 use super::registry::McpServerSpec;
 use super::server_info;
 use super::transport::{Clock, Failure, Header, Timeouts, Transport, MAX_RESPONSE_CHARS};
-use super::wire::{content_text, parse_sse, pick_response, Reply};
+use super::wire::{content_text, parse_sse, pick_response, with_something_to_read, Reply};
 use crate::agent::media::found::{self, Found};
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
@@ -310,7 +310,9 @@ impl McpClient {
         )
     }
 
-    /// One `tools/call`, its answer read.
+    /// One `tools/call`, its answer read. An answer with nothing to read is a
+    /// failure, and for a request the trader approved an unclear one: the
+    /// server took it, so it may have done it.
     async fn called(
         &self,
         credentials: &Credentials,
@@ -319,7 +321,7 @@ impl McpClient {
         approved: Option<&CancellationToken>,
     ) -> Result<ToolResult, McpError> {
         let started = self.clock.now();
-        let result = self
+        let answer = self
             .operation(
                 TOOLS_CALL,
                 json!({"name": name, "arguments": arguments}),
@@ -328,8 +330,12 @@ impl McpClient {
                 approved,
             )
             .await?;
-        let Value::Object(result) = result else {
-            return Err(self.unreadable_call());
+        let Some(result) = with_something_to_read(answer) else {
+            let unread = self.unreadable_call();
+            return Err(match approved {
+                Some(_) => errors::no_clear_answer(&self.spec, unread),
+                None => unread,
+            });
         };
         let text = content_text(result.get("content"));
         let elapsed_ms = self.clock.now().saturating_sub(started).as_millis() as u64;
@@ -340,16 +346,11 @@ impl McpClient {
             ));
         }
         let (content, structured) = (result.get("content"), result.get("structuredContent"));
-        // Neither part is there to read. The web takes it for an empty answer,
-        // and a view of it is an empty card.
-        if !content.is_some_and(Value::is_array) && structured.is_none_or(Value::is_null) {
-            return Err(self.unreadable_call());
-        }
         Ok(ToolResult {
             text,
             media: found::in_answer(content, arguments),
             links: found::links_in_answer(content, structured, arguments),
-            structured: structured.cloned(),
+            structured: structured.filter(|data| !data.is_null()).cloned(),
             elapsed_ms,
         })
     }
@@ -643,8 +644,9 @@ impl McpClient {
         Ok(session)
     }
 
-    /// One request inside an established session. What came back for one the
-    /// trader approved must say whether it was done.
+    /// One request inside an established session. An error that came back for
+    /// one the trader approved must say whether it was done; an answer is read
+    /// in [`McpClient::called`].
     async fn rpc(
         &self,
         method: &str,
@@ -652,16 +654,8 @@ impl McpClient {
         session: Option<&str>,
         call: Call<'_>,
     ) -> Result<Value, InSession> {
-        let answered = self.exchange(method, params, session, call).await;
-        if call.approved.is_none() {
-            return answered;
-        }
-        match answered {
-            Ok(result) if !result.is_object() => {
-                let unreadable = self.unreadable_call();
-                Err(errors::no_clear_answer(&self.spec, unreadable).into())
-            }
-            Err(InSession::Failed(e)) if e.leaves_open() => {
+        match self.exchange(method, params, session, call).await {
+            Err(InSession::Failed(e)) if call.approved.is_some() && e.leaves_open() => {
                 Err(errors::no_clear_answer(&self.spec, e).into())
             }
             other => other,

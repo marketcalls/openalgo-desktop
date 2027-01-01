@@ -493,10 +493,31 @@ async fn an_answer_that_says_nothing_is_unclear_and_never_sent_again() {
     }
 }
 
+/// The same empty answer: the service may have done what the trader
+/// approved, and a tool that only reads gave nothing.
+#[tokio::test]
+async fn an_answer_with_nothing_in_it_is_unclear_for_an_approved_request() {
+    let d = desk();
+    *d.server.call_result.lock() = json!({});
+    d.with_acme().await;
+    let asked = asked(&d, &note()).await.unwrap();
+    let out = approve(&d, &note(), &asked).await;
+    assert!(is_unclear(&out), "{}", out.text());
+    assert_eq!(payload(&out)["status"], "unknown");
+    assert_eq!(sent(&d.server).len(), 1);
+
+    let search = json!({"server": "acme", "tool": "search_notes", "arguments": {"query": "SBIN"}});
+    let call = agent_tool(&d, "call_mcp_tool");
+    let read = call.call(&turn(&d), object(search)).await;
+    assert!(!read.is_ok() && !is_unclear(&read), "{}", read.text());
+    assert_eq!(payload(&read)["error"], "protocol_error");
+    assert_eq!(sent(&d.server).len(), 2);
+}
+
 /// A refusal is one: the trader can ask again.
 #[tokio::test]
 async fn a_clear_refusal_is_a_failure() {
-    let refusals: [(&str, Handler); 4] = [
+    let refusals: [(&str, Handler); 5] = [
         ("403", replies(|_, _| Ok(reply_raw(403, &[], "no")))),
         ("422", replies(|_, _| Ok(reply_raw(422, &[], "no")))),
         (
@@ -514,6 +535,10 @@ async fn a_clear_refusal_is_a_failure() {
                 let said = json!([{"type": "text", "text": "The notebook is full."}]);
                 answers(seen, json!({"result": {"isError": true, "content": said}}))
             }),
+        ),
+        (
+            "its tool, in no words",
+            replies(|_, seen| answers(seen, json!({"result": {"isError": true}}))),
         ),
     ];
     for (what, handler) in refusals {
