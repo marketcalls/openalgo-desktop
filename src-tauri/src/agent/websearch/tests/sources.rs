@@ -6,9 +6,9 @@ use super::ctx;
 use crate::agent::websearch::settings::{self, prepare, Config, WriteError};
 use crate::agent::websearch::sources::{from_row, normalise};
 use crate::agent::websearch::{
-    fetch_spec, provider_spec, FETCH_PROVIDERS, KEY_DAILY_CAP, KEY_FETCH_PROVIDER,
-    KEY_MAX_CALLS_PER_TURN, KEY_PERPLEXITY_MODEL, KEY_PREFERRED_SOURCES, KEY_PROVIDER, KEY_USAGE,
-    PROVIDERS, RESEARCH_PROVIDERS,
+    fetch_spec, provider_spec, FETCH_PROVIDERS, KEY_DAILY_CAP, KEY_FETCH_DIRECT,
+    KEY_FETCH_PROVIDER, KEY_MAX_CALLS_PER_TURN, KEY_PERPLEXITY_MODEL, KEY_PREFERRED_SOURCES,
+    KEY_PROVIDER, KEY_USAGE, PROVIDERS, RESEARCH_PROVIDERS,
 };
 use serde_json::{json, Map, Value};
 
@@ -38,7 +38,13 @@ fn the_keys_and_defaults_are_the_webs() {
             KEY_USAGE
         ])
     );
-    assert_eq!(fixture["websearch_defaults"], settings::defaults());
+    // The switch for reading a page from this computer came to the web after
+    // the capture (openalgo#2617).
+    let mut ours = settings::defaults();
+    let direct = ours.as_object_mut().unwrap().remove("fetch_direct");
+    assert_eq!(direct, Some(json!(true)));
+    assert_eq!(KEY_FETCH_DIRECT, "webfetch_direct");
+    assert_eq!(fixture["websearch_defaults"], ours);
 }
 
 /// Web `test_the_page_reading_providers_are_keyed_link_providers`.
@@ -79,11 +85,45 @@ fn the_providers_are_listed_by_name() {
     assert_eq!(labels, by_name);
 }
 
+/// Reading a page from this computer is on unless the trader switched it off,
+/// and then no page can be read without a key. Only a plain yes or no changes
+/// it, and a stored value nobody can read leaves it on, as on the web.
+#[tokio::test]
+async fn a_page_is_read_from_this_computer_unless_that_is_switched_off() {
+    let t = ctx();
+    let shown = || {
+        let c = settings::config(&t.ctx).unwrap();
+        (c["fetch_direct"].clone(), c["fetch_ready"].clone())
+    };
+    assert_eq!(shown(), (json!(true), json!(true)));
+    settings::update(&t.ctx, &body(json!({"fetch_direct": false}))).unwrap();
+    assert_eq!(shown(), (json!(false), json!(false)));
+    for bad in [json!("false"), json!(0), json!(null)] {
+        let refused = prepare(&body(json!({ "fetch_direct": bad }))).unwrap_err();
+        assert_eq!(refused, "fetch_direct must be true or false");
+    }
+    let stored = |value: &str| {
+        let rows = [(KEY_FETCH_DIRECT.to_string(), value.to_string())];
+        Config::from_rows(&rows.into()).fetch_direct
+    };
+    for (value, on) in [
+        ("false", false),
+        (" OFF ", false),
+        ("true", true),
+        ("?", true),
+    ] {
+        assert_eq!(stored(value), on, "{}", value);
+    }
+    settings::update(&t.ctx, &body(json!({"fetch_direct": true}))).unwrap();
+    assert_eq!(shown(), (json!(true), json!(true)));
+}
+
 /// Web `test_config_reports_the_fetch_provider_and_whether_fetch_can_run`
 /// and `test_fetch_is_not_ready_when_only_a_non_fetching_provider_has_a_key`.
 #[tokio::test]
 async fn the_config_reports_the_fetch_provider_and_whether_fetch_can_run() {
     let t = ctx();
+    settings::update(&t.ctx, &body(json!({"fetch_direct": false}))).unwrap();
     settings::set_key(&t.ctx, "tavily", Some(&json!("tvly-test-0123456789"))).unwrap();
     let c = settings::config(&t.ctx).unwrap();
     assert_eq!(c["fetch_provider"], "firecrawl");

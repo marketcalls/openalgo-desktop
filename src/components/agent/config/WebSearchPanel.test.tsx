@@ -126,6 +126,7 @@ function config(overrides: Partial<WebSearchConfig> = {}): WebSearchConfig {
   return {
     provider: 'duckduckgo',
     fetch_provider: 'firecrawl',
+    fetch_direct: false,
     fetch_ready: false,
     preferred_sources: SOURCES,
     perplexity_model: 'openai/gpt-5.6-luna',
@@ -150,6 +151,7 @@ function respond(c: WebSearchConfig) {
     defaults: {
       provider: 'duckduckgo',
       fetch_provider: 'firecrawl',
+      fetch_direct: true,
       preferred_sources: SOURCES,
       perplexity_model: 'openai/gpt-5.6-luna',
       max_calls_per_turn: 10,
@@ -221,14 +223,21 @@ describe('WebSearchPanel routing', () => {
 })
 
 describe('WebSearchPanel page fetch', () => {
-  it('says plainly that pages cannot be read without a key', async () => {
+  it('says plainly that pages cannot be read, until this computer reads them', async () => {
+    update.mockResolvedValue(config({ fetch_direct: true, fetch_ready: true }))
     wrap(<WebSearchPanel />)
     expect(
       await screen.findByText(
-        'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key. Until one is ' +
-          'stored it can search but only read the short extracts.'
+        'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key and reading ' +
+          'from this computer is off. Until one is set it can search but only read the short ' +
+          'extracts.'
       )
     ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('switch', { name: 'Read pages from this computer' }))
+
+    expect(update).toHaveBeenCalledWith({ fetch_direct: true })
+    expect(await screen.findByText(/^Pages are read from this computer\./)).toBeInTheDocument()
   })
 
   it('names the provider that opens pages, and the other one when the chosen has no key', async () => {

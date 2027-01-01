@@ -244,6 +244,7 @@ change decide what is sent.
 - **FR-AI-28** Text from the web reaches the model marked as somebody else's words. (`src-tauri/src/agent/tools/websearch/mod.rs`)
 - **FR-AI-29** Web calls have a limit for a turn and for a day, and the trader can switch web search off for a turn. (`src-tauri/src/agent/tools/websearch/budget.rs`)
 - **FR-AI-295** A company's figures are looked for on the sites the trader prefers, in their order, then on the exchanges' pages, the company's own and last the other data sites. Where two sources differ, by more than 2% on the market cap or at all on a reported result, the Agent is told to say so and to use the exchange's figure. (`src-tauri/src/agent/websearch/prompt.rs`)
+- **FR-AI-296** A page that no provider with a key reads is read from the trader's own computer, unless the trader switched that off under Web search. The request goes to the public internet only, and so does every redirect: never to this computer, the trader's network or a cloud's own addresses, under no name and in no spelling. It carries no cookie, key or login, runs nothing of the page, and is bounded in size, time and redirects. What comes back is the page's words without its links, marked as somebody else's. (`src-tauri/src/agent/websearch/page_reader.rs`)
 - **FR-AI-46** Finding pages, opening a page and a written answer with its sources each go to the provider the trader chose, and to the next one with a key when that one fails. The Agent says who took over, and the page names who does each job. (`src-tauri/src/agent/websearch/mod.rs`)
 
 ### Voice

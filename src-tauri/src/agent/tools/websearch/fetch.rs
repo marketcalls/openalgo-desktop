@@ -1,9 +1,11 @@
 //! `web_fetch` (the web's `web_fetch`, `_fetch_candidates` and
 //! `_fetch_payload`): the readable text of one page, as markdown, through
 //! Exa, Firecrawl or TinyFish, the configured one first and the others that
-//! hold a key when it fails. Only an address the fetch boundary accepts is sent
-//! (`websearch::fetch_url`). A long page comes back in slices; the page is
-//! kept for the run, so reading on costs no second call.
+//! hold a key when it fails, and then from this computer
+//! (`websearch::page_reader`) unless the trader switched that off. Only an
+//! address the fetch boundary accepts is sent (`websearch::fetch_url`). A long
+//! page comes back in slices; the page is kept for the run, so reading on
+//! costs no second call.
 //!
 //! Desktop: a page a provider ended up on after a redirect into a private
 //! or local address is not returned, as that address itself would have
@@ -24,7 +26,7 @@ use crate::agent::websearch::payloads::{FetchFailed, NotOk, PageSlice};
 use crate::agent::websearch::prompt::next_sources;
 use crate::agent::websearch::providers::Outcome;
 use crate::agent::websearch::settings::Config;
-use crate::agent::websearch::{keyed, label, FETCH_PROVIDERS};
+use crate::agent::websearch::{keyed, label, page_reader, DIRECT, FETCH_PROVIDERS};
 use crate::security::Secret;
 use serde_json::{Map, Value};
 
@@ -33,13 +35,16 @@ use serde_json::{Map, Value};
 /// escaping adds to it.
 const FETCH_JSON_CHARS: usize = 60_000;
 
-const NO_FETCH_KEY: &str = "Reading a page needs an Exa, Firecrawl or TinyFish key, and none is stored in the agent settings. Tell the operator they can add one under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
+const NO_FETCH_KEY: &str = "Reading a page needs an Exa, Firecrawl or TinyFish key, or reading pages from this computer switched on, and neither is set. Tell the operator both are under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
 
 /// How many of the sources after the trader's own a failed read names.
 const SOURCES_NAMED: usize = 2;
 
 const NEXT_NOT_TRIED: &str =
     "The next provider was not tried because this turn's web calls are used.";
+
+/// Who reads a page, with its key; this computer has none.
+type Reader = (&'static str, Option<Secret>);
 
 fn not_configured() -> ToolOutcome {
     ToolOutcome::json_ordered(&NotOk::new("not_configured", NO_FETCH_KEY))
@@ -128,7 +133,12 @@ impl WebTool {
         if let Some(page) = self.shared.run.page(&url) {
             return slice(&page, &url, source, (size, start), &notices, true);
         }
-        let candidates = keyed_in_order(&ctx.app, FETCH_PROVIDERS, config.fetch_provider).await;
+        let keyed = keyed_in_order(&ctx.app, FETCH_PROVIDERS, config.fetch_provider).await;
+        let mut candidates: Vec<Reader> = keyed
+            .into_iter()
+            .map(|(name, key)| (name, Some(key)))
+            .collect();
+        candidates.extend(config.fetch_direct.then_some((DIRECT, None)));
         if candidates.is_empty() {
             tracing::info!("Web fetch refused before dispatch: no fetch provider has a key");
             return not_configured();
@@ -174,7 +184,7 @@ impl WebTool {
     async fn read_page(
         &self,
         ctx: &ToolCtx,
-        candidates: &[(&'static str, Secret)],
+        candidates: &[Reader],
         url: &str,
         notices: &mut Vec<String>,
     ) -> Result<Option<Outcome>, ToolOutcome> {
@@ -184,7 +194,10 @@ impl WebTool {
                 notices.push(NEXT_NOT_TRIED.into());
                 break;
             }
-            let o = keyed::fetch_with(&self.shared.net, name, url, key).await;
+            let o = match key {
+                Some(key) => keyed::fetch_with(&self.shared.net, name, url, key).await,
+                None => page_reader::fetch(&self.shared.net, url).await,
+            };
             mark_used(&ctx.app, &o).await;
             if o.busy {
                 // A provider that failed before this one is in the notices.

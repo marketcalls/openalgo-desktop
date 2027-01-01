@@ -24,7 +24,7 @@ pub enum Typed {
 }
 
 const TRUE_TOKENS: &[&str] = &["1", "true", "t", "yes", "y", "on", "enabled"];
-const FALSE_TOKENS: &[&str] = &["0", "false", "f", "no", "n", "off", "disabled"];
+pub const FALSE_TOKENS: &[&str] = &["0", "false", "f", "no", "n", "off", "disabled"];
 
 /// The shipped default of a field. `data_dir` places the kill switch file.
 pub fn default_of(field: &Field, data_dir: &Path) -> Typed {

@@ -3327,6 +3327,54 @@ Feature: The Agent and the chart Assistant
     And when none of the preferred sites can be read, the answer of the tool names the exchanges next
     And where two sources differ it is told to say so and to use the exchange's figure
 
+  # Source: src-tauri/src/agent/websearch/page_reader.rs
+  # Test: src-tauri/src/agent/websearch/tests/fetch.rs "with_no_key_the_page_is_read_from_this_computer"
+  # Test: src-tauri/src/agent/websearch/tests/fetch.rs "a_provider_with_a_key_is_tried_before_this_computer"
+  # Test: src-tauri/src/agent/websearch/tests/fetch.rs "fetch_without_any_key_says_how_to_fix_it_and_spends_nothing"
+  # Test: src/lib/agent/webSearchRouting.test.ts "names the provider with a key first and this computer after it"
+  @FR-AI-296
+  Scenario Outline: Who reads a page
+    Given <keys>, and reading pages from this computer is <switch>
+    When the Agent opens a page a search found
+    Then <result>, and the Web search page says the same
+
+    Examples:
+      | keys                                  | switch | result                                                |
+      | no key                                | on     | this computer reads it                                |
+      | a key for Firecrawl, which answers    | on     | Firecrawl reads it                                    |
+      | a key for Firecrawl, which is down    | on     | this computer reads it, and the Agent says Firecrawl failed |
+      | no key                                | off    | no page is read, and the Agent says what would read it |
+
+  # Source: src-tauri/src/agent/websearch/page_reader.rs
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "this_computer_and_its_network_are_never_read"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_redirect_out_of_the_internet_reaches_nothing"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_name_is_looked_up_once_for_each_request"
+  @FR-AI-296
+  Scenario Outline: A page that leads to the trader's own computer or network
+    Given a page a search found, which <trick>
+    When this computer reads it for the Agent
+    Then nothing is asked of that address, and the Agent says why the page was not read
+
+    Examples:
+      | trick                                                                      |
+      | has a name that leads to 127.0.0.1, 192.168.1.10 or 169.254.169.254        |
+      | has a name with one public address and one of the trader's network         |
+      | redirects to http://127.0.0.1:5000, also written as 2130706433 or ::1      |
+      | has a name that leads somewhere else when it is looked up a second time     |
+
+  # Source: src-tauri/src/agent/websearch/page_reader.rs
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_page_reads_as_text_with_its_structure_and_none_of_its_links"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_redirect_is_followed_and_carries_nothing"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_page_past_the_size_limit_is_cut_and_says_so"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_page_that_takes_too_long_is_given_up"
+  @FR-AI-296
+  Scenario: What a page read from this computer gives and gets
+    Given a page with a script, a table and links, behind a redirect that sets a cookie
+    When this computer reads it for the Agent
+    Then the Agent gets its words and its table, and no address of a link
+    And no request carries a cookie, a key or the address of the page before
+    And a page that is too large is cut and says so, and one that takes too long is given up
+
   # Source: src-tauri/src/agent/tools/websearch/research.rs
   # Test: src-tauri/src/agent/websearch/tests/research.rs "the_chosen_provider_answers_first_when_it_can_answer_a_question"
   # Test: src/lib/agent/webSearchRouting.test.ts "with %s chosen and keys for %j"

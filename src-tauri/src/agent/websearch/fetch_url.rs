@@ -15,8 +15,10 @@
 //! spellings, a few bits a call. A fetched page returns no links, so a
 //! page cannot add to what is accepted.
 //!
-//! The provider fetches the page from its own network; the desktop
-//! connects only to the provider. Refused even when the trader typed it: a
+//! A provider fetches the page from its own network, and the desktop
+//! connects only to the provider; a page none of them reads is read from this
+//! computer, where the connection has a guard of its own (`page_reader`).
+//! Refused even when the trader typed it: a
 //! scheme other than http and https, an address carrying a login, a port
 //! other than 80 and 443 (the app's own ports among them), and a host that
 //! can only mean a private service (a name with no dot, `localhost`,

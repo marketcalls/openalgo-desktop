@@ -105,6 +105,7 @@ async fn the_web_search_configuration_reads_and_writes_as_the_web() {
         json!({
             "provider": "duckduckgo",
             "fetch_provider": "firecrawl",
+            "fetch_direct": true,
             "preferred_sources": ["screener.in", "scanx.trade", "tickertape.in"],
             "perplexity_model": "openai/gpt-5.6-luna",
             "max_calls_per_turn": 10,

@@ -17,7 +17,7 @@ use super::file::Part;
 use super::found::{is_what_it_says, media_type, Kind, MediaType};
 use super::{NotKept, Why};
 use crate::agent::outbound::error_kind;
-use crate::agent::outbound::place::{pinned, place, resolve, Place};
+use crate::agent::outbound::place::{dialled, NotDialled, Place};
 use crate::agent::providers::egress::Lookup;
 use reqwest_agent::header::{self, HeaderMap};
 use reqwest_agent::Response;
@@ -70,20 +70,19 @@ impl Reach {
 
     async fn ask(&self, url: &Url, kind: Kind) -> Result<Response, NotKept> {
         self.checked(url)?;
-        let addresses = resolve(&*self.lookup, url).await;
-        let addresses = addresses.ok_or(NotKept::unreachable("a host with no address"))?;
-        if !addresses.iter().all(|a| place(a.ip()) == self.place) {
-            return Err(NotKept::unreachable("a host that is not on the internet"));
-        }
-        let client = pinned(url, &addresses)
+        let rules = dialled(&*self.lookup, url, self.place).await;
+        let client = rules
             .and_then(|rules| {
                 let rules = rules.connect_timeout(CONNECT_TIME).read_timeout(READ_TIME);
-                // The model client's crate turns gzip on for every client here. It
-                // would be decoded, and its header gone before `declared` reads it.
-                let rules = rules.no_gzip().no_deflate().no_brotli().no_zstd();
-                rules.build().map_err(|e| e.to_string())
+                rules.build().map_err(|_| NotDialled::NoClient)
             })
-            .map_err(|_| NotKept::unreachable("no client"))?;
+            .map_err(|refused| {
+                NotKept::unreachable(match refused {
+                    NotDialled::Unknown => "a host with no address",
+                    NotDialled::Elsewhere => "a host that is not on the internet",
+                    NotDialled::NoClient => "no client",
+                })
+            })?;
         client
             .get(url.clone())
             .header(header::USER_AGENT, USER_AGENT)
