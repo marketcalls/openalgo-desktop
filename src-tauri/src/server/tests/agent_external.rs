@@ -37,6 +37,8 @@ fn answered() -> (H, Arc<FakeServer>) {
 #[tokio::test]
 async fn every_connector_route_needs_the_signed_in_trader() {
     let (h, server) = answered();
+    let (c, _) = h.session(true);
+    let (nobody, their_token) = h.session(false);
     let routes = [
         (Method::GET, "/agent/api/mcp".to_string()),
         (Method::POST, "/agent/api/mcp/test".to_string()),
@@ -59,19 +61,30 @@ async fn every_connector_route_needs_the_signed_in_trader() {
             method,
             path
         );
-        let request = Request::builder()
-            .method(method.clone())
-            .uri(&path)
-            .header(header::ACCEPT, "application/json")
-            .body(Body::empty())
-            .unwrap();
-        let (status, _) = h.json(request).await;
-        assert!(
-            matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
-            "{} {}: {}",
-            method,
-            path,
-            status
+        // Nobody signed in, with a valid token of that session: only the
+        // sign-in check is left to refuse it.
+        let answer = h
+            .json(call(method.clone(), &path, None, &nobody, &their_token))
+            .await;
+        let refusal = json!({"status": "error", "message": "Not authenticated"});
+        assert_eq!(
+            answer,
+            (StatusCode::UNAUTHORIZED, refusal),
+            "{method} {path}"
+        );
+        if method == Method::GET {
+            continue;
+        }
+        // The signed-in trader's session, used by a page that has no token.
+        let answer = h.json(call(method.clone(), &path, None, &c, "")).await;
+        let refusal = json!({
+            "status": "error",
+            "message": "Your session has expired. Refresh the page and try again."
+        });
+        assert_eq!(
+            answer,
+            (StatusCode::BAD_REQUEST, refusal),
+            "{method} {path}"
         );
     }
     assert!(server.seen.lock().is_empty());
