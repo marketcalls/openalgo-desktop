@@ -127,6 +127,12 @@ impl BrokerRuntime {
         *self.order_source.lock()
     }
 
+    /// Test hook: order updates come from `source`, with no feed started.
+    #[cfg(test)]
+    pub(crate) fn pretend_order_source(&self, source: OrderSource) {
+        *self.order_source.lock() = source;
+    }
+
     /// The broker whose session is running, if any.
     pub fn active_broker(&self) -> Option<String> {
         self.active.lock().as_ref().map(|b| b.id().to_string())

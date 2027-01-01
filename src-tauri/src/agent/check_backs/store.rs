@@ -90,7 +90,7 @@ pub struct CheckBack {
 
 /// A time as it is stored; the oldest there is where it cannot be read, so
 /// that the row is found late and not never.
-fn time(stored: &str) -> DateTime<Utc> {
+pub fn time(stored: &str) -> DateTime<Utc> {
     NaiveDateTime::parse_from_str(stored, STORED)
         .map(|at| at.and_utc())
         .unwrap_or(DateTime::UNIX_EPOCH)
@@ -260,6 +260,36 @@ pub fn add(
     Ok(Ok(id))
 }
 
+/// A watch was met: one that is due now, with what the watch saw, in the
+/// transaction that ends the watch. Nothing holds it back: the watch counted
+/// against limits of its own.
+pub fn add_of_watch(
+    tx: &Connection,
+    new: &NewCheckBack<'_>,
+    watch: i64,
+    saw: &str,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO ag_check_back
+            (user_id, bot_id, conversation_id, note, due_at, options, watch_id, seen, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            new.user,
+            new.bot,
+            new.conversation,
+            new.note,
+            stamp(new.due_at),
+            new.set_with.stored()?,
+            watch,
+            saw,
+            stamp(now),
+        ],
+    )?;
+    note_outside(tx, new.conversation, new.outside)?;
+    prune(tx, new.conversation)
+}
+
 /// Forget a chat's oldest ended ones.
 fn prune(tx: &Connection, chat: i64) -> Result<()> {
     tx.execute(
@@ -390,16 +420,22 @@ pub fn set_paused(
     get(conn, id, user)
 }
 
-/// Whether the bot of a row may start anything by itself.
+/// Whether the bot of a row of `$table` may start anything by itself.
 macro_rules! automations_on {
-    () => {
-        "CASE WHEN bot_id IS NULL
-            THEN NOT EXISTS (SELECT 1 FROM ag_builtin_bot b WHERE b.automations_on = 0)
-            ELSE EXISTS (SELECT 1 FROM ag_bot b
-                         WHERE b.id = ag_check_back.bot_id AND b.automations_on <> 0)
-         END"
+    ($table:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $table,
+            ".bot_id IS NULL
+                THEN NOT EXISTS (SELECT 1 FROM ag_builtin_bot b WHERE b.automations_on = 0)
+                ELSE EXISTS (SELECT 1 FROM ag_bot b WHERE b.id = ",
+            $table,
+            ".bot_id AND b.automations_on <> 0)
+             END"
+        )
     };
 }
+pub(in crate::agent) use automations_on;
 
 /// What has come due by `now`, or is to be tried again by then, the earliest
 /// first.
@@ -411,7 +447,7 @@ pub fn due(
 ) -> Result<Vec<CheckBack>> {
     let mut found = conn.prepare(check_backs!(
         "user_id = ?1 AND status = 'pending' AND COALESCE(retry_at, due_at) <= ?2 AND ",
-        automations_on!(),
+        automations_on!("ag_check_back"),
         " ORDER BY due_at, id LIMIT ?3"
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
@@ -427,7 +463,7 @@ pub fn claim(conn: &Connection, id: i64) -> Result<Option<CheckBack>> {
     let claimed = tx.execute(
         concat!(
             "UPDATE ag_check_back SET status = 'starting' WHERE id = ?1 AND status = 'pending' AND ",
-            automations_on!()
+            automations_on!("ag_check_back")
         ),
         [id],
     )?;

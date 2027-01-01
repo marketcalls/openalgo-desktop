@@ -81,6 +81,17 @@ fn waiting(ctx: &AppState) -> Vec<String> {
             unread = true;
         }
     }
+    match ctx
+        .sqlite
+        .conn()
+        .and_then(|c| crate::agent::watches::at_quit(&c))
+    {
+        Ok(said) => items.extend(said),
+        Err(e) => {
+            tracing::warn!("Quit: could not read the Agent's watches: {}", e);
+            unread = true;
+        }
+    }
     let starts = scheduled_starts(ctx, &mut unread);
     if !starts.is_empty() {
         items.push(format!(

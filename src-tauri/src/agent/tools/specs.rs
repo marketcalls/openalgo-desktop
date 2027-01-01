@@ -54,12 +54,20 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
 /// description once), ours. The web cites a page with `WebSources`, a
-/// component its `render_ui` has and the desktop's has not.
-const DESKTOP_WORDS: [(&str, &str, &str); 1] = [(
-    "show_data",
-    "go to render_ui, cited with WebSources.",
-    "go to render_ui, with the page cited in your answer.",
-)];
+/// component its `render_ui` has and the desktop's has not; its watches read
+/// a price every 15 seconds, and the desktop's read each one.
+const DESKTOP_WORDS: [(&str, &str, &str); 2] = [
+    (
+        "show_data",
+        "go to render_ui, cited with WebSources.",
+        "go to render_ui, with the page cited in your answer.",
+    ),
+    (
+        "watch_price",
+        "code checks it every 15 seconds with no model running",
+        "code reads each price as it comes, with no model running",
+    ),
+];
 
 /// The web's description of tool `name` in the desktop's words.
 pub(super) fn desktop_words(name: &str, web: &str) -> String {

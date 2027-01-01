@@ -30,7 +30,7 @@ const TOOLS: &[ToolGroup] = &[
     },
 ];
 
-fn says(words: &'static str) -> Reply {
+pub(super) fn says(words: &'static str) -> Reply {
     Reply::Text(vec![words])
 }
 
@@ -76,7 +76,7 @@ async fn one(h: &Harness, conv: i64) -> Value {
 }
 
 /// What the last call of a tool was told, in the model's request `n`.
-fn told(h: &Harness, n: usize) -> String {
+pub(super) fn told(h: &Harness, n: usize) -> String {
     let sent = h.fake.sent();
     let last = sent[n]["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(last["role"], "tool", "{}", last);
@@ -85,13 +85,13 @@ fn told(h: &Harness, n: usize) -> String {
 }
 
 /// So much later, the clock looks, and what it started ends.
-async fn later(h: &Harness, by: Duration) {
+pub(super) async fn later(h: &Harness, by: Duration) {
     h.t.clock.advance(by);
     look(h.ctx()).await;
     idle(h).await;
 }
 
-async fn inbox(h: &Harness) -> Vec<Value> {
+pub(super) async fn inbox(h: &Harness) -> Vec<Value> {
     let (_, v) = h.json("GET", "/agent/api/inbox", None).await;
     v["data"]["rows"].as_array().unwrap().clone()
 }

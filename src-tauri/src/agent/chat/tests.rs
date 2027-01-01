@@ -37,6 +37,7 @@ mod stream_ends;
 mod switches;
 mod unattended;
 mod views;
+mod watches;
 mod web;
 
 const USER: &str = "trader";

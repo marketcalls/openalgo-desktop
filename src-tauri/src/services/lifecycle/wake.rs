@@ -97,6 +97,7 @@ pub async fn woke(ctx: &AppState, slept: Duration) {
     }
     ctx.reconciler.request_pass();
     ctx.agent.unattended().woke();
+    ctx.agent.watches().orders.read_again();
     // A device socket's expiry timer runs on the monotonic clock, which a
     // sleep held back: each one checks its token against the wall clock.
     ctx.device_auth.announce();

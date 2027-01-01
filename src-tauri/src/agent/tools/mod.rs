@@ -56,6 +56,7 @@ pub(crate) mod testkit;
 pub mod trading_sessions;
 pub mod values;
 pub mod viz;
+pub mod watch;
 pub mod websearch;
 
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolGroup};
@@ -93,6 +94,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     memory::GROUP,
     // Order 76, chat and chart.
     check_back::GROUP,
+    // Order 78, chat and chart.
+    watch::GROUP,
     // Order 80, every surface, requires WebSearch.
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.

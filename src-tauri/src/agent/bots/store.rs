@@ -16,6 +16,7 @@ use super::{learned_skills, memory, Bot};
 use crate::agent::check_backs;
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::follow_ups::store::{bot_deleted, Left};
+use crate::agent::watches;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
@@ -330,6 +331,7 @@ pub fn delete(
     memory::store::delete(&tx, &owner)?;
     learned_skills::store::delete(&tx, &owner)?;
     check_backs::store::forget_bot(&tx, id, user)?;
+    watches::store::forget_bot(&tx, id, user)?;
     tx.commit()?;
     Ok(Some(waiting))
 }

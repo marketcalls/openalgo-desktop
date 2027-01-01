@@ -40,6 +40,7 @@ pub mod skills;
 pub mod usage;
 pub mod views;
 pub mod voice;
+pub mod watches;
 pub mod websearch;
 
 use super::{Access, RouteSpec};
@@ -82,6 +83,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(follow_ups::table());
     routes.extend(inbox::table());
     routes.extend(check_backs::table());
+    routes.extend(watches::table());
     routes.extend(long_chats::table());
     routes
 }

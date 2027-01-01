@@ -42,9 +42,12 @@
 //!   frames as SSE; `reply`: a refusal before anything streams.
 //! - `events`: what the pages update on instead of asking again and again.
 //! - `unattended/`: the answers OpenAlgo starts itself, their waiting line
-//!   and clock (migration `150_agent_unattended`); `inbox/`: what waits on
-//!   the trader (migration `151_agent_inbox`); `leaving`: text on its way
-//!   out of OpenAlgo.
+//!   and clock (migration `150_agent_unattended`); `check_backs/` and
+//!   `watches/`: the times, prices and orders a bot comes back to its chat
+//!   for (migrations `152_agent_check_backs`, `153_agent_watches`);
+//!   `inbox/`: what waits on the trader (migration `151_agent_inbox`);
+//!   `also_send/`: an answer on its way to the alert channels; `leaving`:
+//!   text on its way out of OpenAlgo.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -115,6 +118,7 @@ pub mod unattended;
 pub mod usage;
 pub mod views;
 pub mod voice;
+pub mod watches;
 pub mod websearch;
 pub mod words;
 
@@ -164,6 +168,8 @@ pub struct AgentModule {
     unattended: unattended::clock::Clock,
     /// The answers on their way to the alert channels.
     also_send: also_send::deliver::Lanes,
+    /// The prices and orders the bots watch.
+    watches: Arc<watches::Watching>,
 }
 
 impl Default for AgentModule {
@@ -193,6 +199,7 @@ impl AgentModule {
             previous_closes: Default::default(),
             unattended: unattended::clock::Clock::default(),
             also_send: Default::default(),
+            watches: Default::default(),
         }
     }
 
@@ -209,6 +216,11 @@ impl AgentModule {
     /// The queues of what goes out to the alert channels.
     pub fn also_send(&self) -> &also_send::deliver::Lanes {
         &self.also_send
+    }
+
+    /// The prices and orders the bots watch.
+    pub fn watches(&self) -> &Arc<watches::Watching> {
+        &self.watches
     }
 
     /// The toolkits a run is built from.
@@ -380,8 +392,8 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// waits in a chat when it is free; close runs a quit left `running` (they
 /// never finished, so they are not history) and put what they were handed
 /// back to wait; start the clock, which starts what the app starts itself
-/// and ends the approvals that hold no longer; then sweep the ended tapes
-/// once a minute. The task is owned by the app and ends with it.
+/// and ends the approvals that hold no longer, and what watches prices and
+/// orders for the bots; then sweep the ended tapes once a minute. The task is owned by the app and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -416,6 +428,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
     });
     let (tidied, ready) = tokio::sync::oneshot::channel();
     unattended::clock::start(app, ready);
+    watches::start(app);
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();

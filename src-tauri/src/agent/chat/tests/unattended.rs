@@ -552,7 +552,7 @@ async fn its_card_ends_with_the_last_session() {
     }
 }
 
-fn connect(app: &AppState, broker: &str, user: &str) {
+pub(super) fn connect(app: &AppState, broker: &str, user: &str) {
     app.set_broker_session(Some(BrokerSession {
         broker_id: broker.into(),
         auth_token: Secret::new("token"),

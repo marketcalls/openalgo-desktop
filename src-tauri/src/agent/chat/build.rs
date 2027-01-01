@@ -37,6 +37,7 @@ use crate::agent::unattended::store::Opened;
 use crate::agent::unattended::ties::{self, AskedUnder};
 use crate::agent::unattended::{self, Opening, StartedFor};
 use crate::agent::usage::spend_cap;
+use crate::agent::watches;
 use crate::agent::websearch::prompt::section as web_sources_section;
 use crate::agent::websearch::settings::Config as WebSearchConfig;
 use crate::db::sqlite::write_transaction;
@@ -426,8 +427,8 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     .map_err(|e| internal("Agent run reads", e))?
 }
 
-/// What the chat's bot set to come back to, and whether this answer is also
-/// sent out of the app.
+/// What the chat's bot set to come back to, and what it watches for, and
+/// whether this answer is also sent out of the app.
 fn coming_back(
     conn: &Connection,
     key: &Turnkey,
@@ -439,6 +440,9 @@ fn coming_back(
     let (chat, user) = (key.conversation.id, &key.caller.user);
     if scope.may_use(check_backs::TOOLKIT) && key.surface != Surface::Voice {
         found.extend(check_backs::section(conn, chat, user)?);
+    }
+    if scope.may_use(watches::TOOLKIT) && key.surface != Surface::Voice {
+        found.extend(watches::section(conn, chat, user)?);
     }
     Ok(found)
 }

@@ -94,19 +94,28 @@ pub struct Wanted {
     pub send_to: Option<Value>,
 }
 
-/// Do one piece of work on a chat's check-backs and tell its page; a failure
-/// is `failed`, and why goes to the log.
+/// Do one piece of work of a call on the database; a failure is `failed`, and
+/// why goes to the log.
+pub(super) async fn stored(
+    app: &Arc<AppState>,
+    failed: &str,
+    work: impl FnOnce(&AppState, &Connection) -> Result<Told> + Send + 'static,
+) -> Told {
+    let done = app.blocking(move |ctx| work(ctx, &*ctx.sqlite.conn()?));
+    done.await.unwrap_or_else(|e: AppError| {
+        tracing::error!("{}: {}", failed, e);
+        Err(format!("{}. Try again.", failed))
+    })
+}
+
+/// [`stored`] work on a chat's check-backs, which its page is told of.
 async fn change(
     app: &Arc<AppState>,
     chat: i64,
     failed: &str,
     work: impl FnOnce(&AppState, &Connection) -> Result<Told> + Send + 'static,
 ) -> Told {
-    let done = app.blocking(move |ctx| work(ctx, &*ctx.sqlite.conn()?));
-    let told = done.await.unwrap_or_else(|e: AppError| {
-        tracing::error!("{}: {}", failed, e);
-        Err(format!("{}. Try again.", failed))
-    });
+    let told = stored(app, failed, work).await;
     if told.is_ok() {
         events::check_backs_changed(app, chat);
     }

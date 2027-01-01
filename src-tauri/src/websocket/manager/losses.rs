@@ -19,6 +19,9 @@ pub enum Reader {
     Strategy,
     /// The scalping risk monitor.
     Scalping,
+    /// The prices the Agent's bots watch for (it asks the broker for what the
+    /// feed is quiet on).
+    Agent,
     /// The sandbox's tick forwarder (it polls quotes after a skip).
     Sandbox,
     /// The relay to the market data feed for apps (port 8765).
@@ -29,9 +32,10 @@ pub enum Reader {
 }
 
 impl Reader {
-    pub const ALL: [Reader; 5] = [
+    pub const ALL: [Reader; 6] = [
         Reader::Strategy,
         Reader::Scalping,
+        Reader::Agent,
         Reader::Sandbox,
         Reader::FeedClients,
         Reader::OrderRelay,
@@ -41,6 +45,7 @@ impl Reader {
         match self {
             Reader::Strategy => "strategy",
             Reader::Scalping => "scalping",
+            Reader::Agent => "agent",
             Reader::Sandbox => "sandbox",
             Reader::FeedClients => "feed_clients",
             Reader::OrderRelay => "order_relay",
@@ -69,8 +74,8 @@ impl SinceConnect {
 /// feed's epoch, plus one (0: never).
 #[derive(Debug, Default)]
 pub(super) struct Losses {
-    skipped: [AtomicU64; 5],
-    skipped_at_connect: [AtomicU64; 5],
+    skipped: [AtomicU64; Reader::ALL.len()],
+    skipped_at_connect: [AtomicU64; Reader::ALL.len()],
     received_at_connect: AtomicU64,
     connected_at: AtomicU64,
 }

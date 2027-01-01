@@ -13,8 +13,9 @@
 //! is on, one fixed word ([`Step`]), so it holds no data either. `agent_bots`
 //! `{}`: a bot was made, changed or deleted. `agent_inbox` `{}`: what waits
 //! on the trader changed. `agent_check_backs` `{"conversation_id": int}`: when
-//! a bot comes back to that chat changed. The web's other events come with
-//! the parts they speak of.
+//! a bot comes back to that chat changed. `agent_watches`
+//! `{"conversation_id": int}`: what a bot watches for there changed. The
+//! web's other events come with the parts they speak of.
 
 use crate::agent::contract::frames::Step;
 use crate::state::AppState;
@@ -46,6 +47,15 @@ pub const CHECK_BACKS: &str = "agent_check_backs";
 pub fn check_backs_changed(app: &AppState, conversation: i64) {
     let what = json!({"conversation_id": conversation});
     app.ui.emit_signed_in(None, CHECK_BACKS, &what);
+}
+
+/// The web's `events.WATCHES`.
+pub const WATCHES: &str = "agent_watches";
+
+/// A watch of a chat was set, changed, met or ended, or its price moved.
+pub fn watches_changed(app: &AppState, conversation: i64) {
+    let what = json!({"conversation_id": conversation});
+    app.ui.emit_signed_in(None, WATCHES, &what);
 }
 
 /// An answer started (`running`) or ended in a conversation.

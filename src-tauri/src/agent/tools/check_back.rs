@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 const TOOL: &str = "check_back";
 
-const NO_CHAT: &str = "This turn has no chat to come back to.";
+pub(super) const NO_CHAT: &str = "This turn has no chat to come back to.";
 const A_ROUTINE: &str =
     "A routine's run sets no check-backs: the routine runs again on its schedule.";
 

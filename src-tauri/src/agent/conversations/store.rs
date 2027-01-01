@@ -24,6 +24,7 @@ use crate::agent::bots::store::Owner;
 use crate::agent::check_backs;
 use crate::agent::inbox::{self, WrotePast};
 use crate::agent::unattended::TurnOrigin;
+use crate::agent::watches;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -463,6 +464,7 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
     )?;
     inbox::store::forget_chat(&tx, id)?;
     check_backs::store::forget_chat(&tx, id)?;
+    watches::store::forget_chat(&tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(true)

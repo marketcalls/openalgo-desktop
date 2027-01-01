@@ -28,6 +28,7 @@ fn db() -> Connection {
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
     crate::agent::check_backs::store::migrate(&c).unwrap();
+    crate::agent::watches::store::migrate(&c).unwrap();
     c
 }
 
