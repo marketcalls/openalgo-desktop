@@ -660,6 +660,79 @@ async fn what_an_ended_session_left_waits_for_the_trader() {
     answered(&h, conv, 2).await;
 }
 
+/// The trader signed in in a second browser.
+fn another_browser(h: &Harness) -> Caller {
+    let other = h.ctx().sessions.create(h.ctx().now());
+    h.ctx()
+        .sessions
+        .update(&other.id, |x| x.user = Some(USER.into()));
+    Caller {
+        user: USER.into(),
+        session: other.id,
+    }
+}
+
+/// A message whose browser was signed out while it was on its way is kept,
+/// but it has no sender: neither this answer nor the next is asked it.
+#[tokio::test]
+async fn a_message_that_arrives_after_its_session_ended_only_waits() {
+    let h = harness(vec![Reply::Hang, Reply::Text(vec!["Two."])]).await;
+    let (run, conv, body) = hanging(&h).await;
+    let caller = another_browser(&h);
+    h.ctx().sessions.remove(&caller.session);
+    for choice in ["queue", "steer", "restart"] {
+        let message = json!({"message": choice, "follow_up": choice});
+        let message = message.as_object().unwrap();
+        let refused = follow_ups::add(h.ctx(), &caller, conv, message)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, 401, "{}", choice);
+        assert_eq!(senders(&h), 0, "{}", choice);
+    }
+    stop(&h, &run);
+    within("the stopped answer", rest(body)).await;
+    settled(&h).await;
+    assert_eq!(h.fake.sent().len(), 1, "no question was asked");
+    assert_eq!(asked(&h, conv), ["first"]);
+    let left = waiting(&h, conv).await;
+    assert_eq!(left.len(), 3);
+    assert!(left.iter().all(|m| m["waits_for_you"] == true), "{left:?}");
+}
+
+/// The browser is signed out after its message was taken for its own and
+/// before the answer another browser started has it: it does not go in.
+#[tokio::test]
+async fn a_message_whose_session_ends_on_the_way_into_an_answer_does_not_go_in() {
+    let (reply, go_on) = held("One", Reply::Text(vec!["."]));
+    let h = harness(vec![reply, Reply::Text(vec!["Two."])]).await;
+    let (conv, body) = asked_until_words(&h, json!({"message": "first"})).await;
+    let caller = another_browser(&h);
+    let message = json!({"message": "second", "follow_up": "steer"});
+    let message = message.as_object().unwrap();
+    let mut adding = Box::pin(follow_ups::add(h.ctx(), &caller, conv, message));
+    within("the message to have its sender", async {
+        while senders(&h) == 0 {
+            let step = futures_util::poll!(adding.as_mut());
+            assert!(step.is_pending(), "sent before its session ended");
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    h.ctx().sessions.remove(&caller.session);
+    let v = adding.await.unwrap();
+    assert_eq!(
+        (&v["action"], &v["started"]),
+        (&json!("queue"), &json!(false))
+    );
+    go_on.notify_one();
+    let f = within("the answer", rest(body)).await;
+    assert!(words_of(&f, "steered").is_empty());
+    settled(&h).await;
+    assert_eq!(h.fake.sent().len(), 1, "no question was asked");
+    let left = waiting(&h, conv).await;
+    assert_eq!(left[0]["waits_for_you"], true, "{}", left[0]);
+}
+
 /// D-015: a browser that neither started nor follows an answer does not
 /// stop it; its message goes first after it, under its own session.
 #[tokio::test]
@@ -667,14 +740,7 @@ async fn another_browsers_stop_and_send_waits_for_the_answer() {
     let (reply, go_on) = held("One", Reply::Text(vec!["."]));
     let h = harness(vec![reply, Reply::Text(vec!["Two."])]).await;
     let (conv, body) = asked_until_words(&h, json!({"message": "first"})).await;
-    let other = h.ctx().sessions.create(h.ctx().now());
-    h.ctx()
-        .sessions
-        .update(&other.id, |x| x.user = Some(USER.into()));
-    let caller = Caller {
-        user: USER.into(),
-        session: other.id,
-    };
+    let caller = another_browser(&h);
     let message = json!({"message": "second", "follow_up": "restart"});
     let v = follow_ups::add(h.ctx(), &caller, conv, message.as_object().unwrap())
         .await
