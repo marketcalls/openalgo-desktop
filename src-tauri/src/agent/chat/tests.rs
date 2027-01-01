@@ -505,6 +505,30 @@ async fn an_approval_expires_after_ten_minutes() {
     assert_eq!(h.fake.sent().len(), 1, "nothing ran");
 }
 
+/// An answer that asked for nothing, and one of another chat: neither is an
+/// approval that ran out.
+#[tokio::test]
+async fn an_approval_of_what_does_not_wait_here_is_told_so() {
+    let order = Reply::Calls(vec![("c9", "place_order", r#"{"symbol":"SBIN"}"#.into())]);
+    let h = harness(vec![order.clone(), order]).await;
+    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    let (first, _) = paused(&h).await;
+    let (_, conv) = paused(&h).await;
+    for run in [json!("no-such-run"), first["run_id"].clone()] {
+        let body = json!({"run_id": run, "conversation_id": conv, "decisions": {"c9": true}});
+        let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(body)).await;
+        assert_eq!(
+            (s, v["message"].as_str(), v["kind"].as_str()),
+            (
+                StatusCode::CONFLICT,
+                Some(crate::agent::chat::build::NOTHING_WAITING),
+                Some("input")
+            )
+        );
+    }
+    assert_eq!(h.fake.sent().len(), 2, "nothing ran");
+}
+
 #[tokio::test]
 async fn a_decision_matching_nothing_is_an_input_error_and_the_pause_stays() {
     let h = harness(vec![

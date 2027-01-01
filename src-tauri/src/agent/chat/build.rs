@@ -288,8 +288,10 @@ fn bot_of(
         let paused = store::paused_of(conn, &key.run_id, &key.caller.user)
             .map_err(unreadable)?
             .and_then(|(pending, _)| paused_state(&pending))
-            .filter(|p| p.bot_id == bot.id)
-            .ok_or_else(approval_expired)?;
+            .ok_or_else(nothing_waiting)?;
+        if paused.bot_id != bot.id {
+            return Err(approval_expired());
+        }
         bound = paused.sandbox_only;
     }
     let scope = bot.scope(groups, bound);
@@ -586,6 +588,10 @@ fn approval_expired() -> Refusal {
     Refusal::new(409, EXPIRED, Some(json!({"kind": "expired"})))
 }
 
+fn nothing_waiting() -> Refusal {
+    Refusal::new(409, NOTHING_WAITING, Some(json!({"kind": "input"})))
+}
+
 /// Claim the paused run for this resume (one approval resumes it once)
 /// and load its messages.
 pub async fn claim(
@@ -614,19 +620,21 @@ pub async fn claim(
         })
         .await
         .map_err(|e| internal("Agent approval claim", e))?;
-    let refuse = |m: &str, kind: &str| Refusal::new(409, m, Some(json!({"kind": kind})));
     match claim {
         Claim::Claimed(row) => {
-            let state =
-                paused_state(&row.pending).ok_or_else(|| refuse(NOTHING_WAITING, "input"))?;
+            let state = paused_state(&row.pending).ok_or_else(nothing_waiting)?;
             let messages = messages
                 .and_then(|m| serde_json::from_str::<Vec<ChatMessage>>(&m).ok())
                 .unwrap_or_default();
             Ok((state, messages))
         }
-        Claim::NotFound => Err(refuse(NOTHING_WAITING, "input")),
+        Claim::NotFound => Err(nothing_waiting()),
         Claim::Expired => Err(approval_expired()),
-        Claim::AlreadyAnswered => Err(refuse(ALREADY_ANSWERED, "input")),
+        Claim::AlreadyAnswered => Err(Refusal::new(
+            409,
+            ALREADY_ANSWERED,
+            Some(json!({"kind": "input"})),
+        )),
     }
 }
 
