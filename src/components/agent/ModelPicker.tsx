@@ -64,6 +64,7 @@ import {
   SUGGESTED,
 } from '@/lib/agent/modelMenu'
 import { RAIL_SECTIONS } from '@/lib/agent/modelProviders'
+import { type FollowBot, triggerLabel, triggerTitle } from '@/lib/agent/modelTrigger'
 import { REASONING_CHOICES, reasoningLabel } from '@/lib/agent/reasoning'
 import { isSubscriptionModel } from '@/lib/agent/subscription'
 import { cn } from '@/lib/utils'
@@ -94,17 +95,6 @@ function aiMark(ai: Pick<MenuAi, 'key' | 'section'> | null | undefined): LucideI
 
 function modelLabel(model: AgentModel | null | undefined): string {
   return model?.display_name || model?.model_name || ''
-}
-
-/** Whose model a chat follows while the picker's value is null. */
-export interface FollowBot {
-  /** The bot; absent for the configured default. */
-  botName?: string
-  /**
-   * The model the chat follows: the bot's own, else, while no model is the
-   * default, the one last picked; null for the configured default.
-   */
-  modelId: number | null
 }
 
 /** The radio value of the follow row; no model key is ever this. */
@@ -150,14 +140,14 @@ const TRIGGER: Record<'pill' | 'row', string> = {
   row: 'h-7 px-1.5 hover:bg-foreground/[0.06] aria-expanded:bg-foreground/[0.08]',
 }
 
-const DEFAULT_MODEL_TITLE = 'Follows the default model set in Agent settings'
-
 interface TriggerProps {
   label: string
   followsDefault: boolean
   onPlan: boolean
-  effort: ReasoningEffort
-  showEffort: boolean
+  /** Null where this menu does not set it. */
+  effort: ReasoningEffort | null
+  /** The chosen model takes a thinking level. */
+  canReason: boolean
   mark: LucideIcon
   title: string | undefined
   disabled: boolean
@@ -170,7 +160,7 @@ function PickerTrigger({
   followsDefault,
   onPlan,
   effort,
-  showEffort,
+  canReason,
   mark: Mark,
   title,
   disabled,
@@ -185,11 +175,7 @@ function PickerTrigger({
         TRIGGER[variant],
         className
       )}
-      aria-label={
-        onPlan
-          ? `Model ${label}, on your ChatGPT plan, thinking ${reasoningLabel(effort)}. Change either.`
-          : `Model ${label}, thinking ${reasoningLabel(effort)}. Change either.`
-      }
+      aria-label={triggerLabel(label, onPlan, effort)}
       title={title}
     >
       <span className="me-1.5 flex shrink-0" aria-hidden>
@@ -198,7 +184,7 @@ function PickerTrigger({
       <span className="max-w-[160px] min-w-0 truncate">{label}</span>
       {followsDefault ? <span className="ms-1 shrink-0 opacity-80">(default)</span> : null}
       {onPlan ? <span className="ms-1 shrink-0 opacity-80">on plan</span> : null}
-      {showEffort ? (
+      {effort !== null && canReason ? (
         <span className="ms-1.5 shrink-0 opacity-80">{reasoningLabel(effort)}</span>
       ) : null}
       <ChevronDown
@@ -209,22 +195,6 @@ function PickerTrigger({
       />
     </DropdownMenuTrigger>
   )
-}
-
-function triggerTitle(
-  onPlan: boolean,
-  follow: FollowBot | undefined,
-  followsDefault: boolean,
-  value: number | null
-): string | undefined {
-  if (onPlan)
-    return 'The next turn runs on your ChatGPT Plus or Pro plan rather than on API credits.'
-  if (follow?.botName)
-    return value === null ? `Uses ${follow.botName}'s model` : "This chat's own model"
-  if (followsDefault) {
-    return value === null ? DEFAULT_MODEL_TITLE : "This bot's own model, whatever the default is"
-  }
-  return undefined
 }
 
 /** A row that opens a page: its label, its value and an arrow. */
@@ -947,7 +917,6 @@ export function ModelPicker({
   const { selected } = selection
   const label = modelLabel(selected) || 'Select a model'
   const onPlan = isSubscriptionModel(selected?.model_name)
-  const canReason = selected?.supports_reasoning ?? false
 
   return (
     <DropdownMenu
@@ -958,8 +927,8 @@ export function ModelPicker({
         label={label}
         followsDefault={selection.followsDefault && value === null && selected !== null}
         onPlan={onPlan}
-        effort={effort}
-        showEffort={Boolean(onEffortChange) && canReason}
+        effort={onEffortChange ? effort : null}
+        canReason={selected?.supports_reasoning ?? false}
         mark={aiMark(selection.ai)}
         title={triggerTitle(onPlan, follow, selection.followsDefault, value)}
         disabled={disabled}

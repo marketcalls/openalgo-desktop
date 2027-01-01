@@ -17,7 +17,7 @@ import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
 import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { builtinBot } from '@/test/botFixtures'
-import { modelInMenu } from '@/test/modelMenu'
+import { modelInMenu, modelOfThisAi } from '@/test/modelMenu'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
@@ -786,6 +786,22 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     expect(streams[0].body).not.toHaveProperty('bot_id')
   })
 
+  it('works in its colour under the answer it is writing', async () => {
+    builtin = { name: 'Desk', color: '#12ab34' }
+    let end = () => {}
+    open = new Promise((resolve) => {
+      end = resolve
+    })
+    wrap(panel())
+    await screen.findByRole('button', { name: 'Desk' })
+
+    await userEvent.type(box(), 'read this chart{Enter}')
+
+    const dots = await screen.findByTestId('working-dots')
+    expect(dots.firstElementChild).toHaveStyle({ backgroundColor: '#12ab34' })
+    await act(async () => end())
+  })
+
   it('opens its panel over the column, and a change there is saved to it', async () => {
     const user = userEvent.setup()
     wrap(panel())
@@ -811,7 +827,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
 
     await user.click(picker)
     expect(await screen.findByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
-    await user.click(screen.getByRole('menuitemradio', { name: /gpt-4\.1/ }))
+    await user.click(await modelOfThisAi(/gpt-4\.1/))
     await user.type(box(), 'and now{Enter}')
     await waitFor(() => expect(streams).toHaveLength(2))
     expect(streams[1].body.model_id).toBe(1)

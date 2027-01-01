@@ -170,6 +170,7 @@ otherwise:
 | The key of the `litellm` kind, used by a model at an address of its own | Offers every model of the provider that model names | Offers the trader's own models only, as the web does for OpenAI and Anthropic | That key may be the other server's; a picked model would send it to the provider |
 | A provider this app cannot reach (Bedrock) | Its models are offered | Only the trader's own row, if any | A picked one could only be refused |
 | The provider's name | Made from the prefix ("Together ai") | The name the settings page shows ("Together AI") | One name for one provider |
+| The button's name for a screen reader in a bot's panel | "Model X, thinking Auto. Change either." | "Model X. Change it." | Thinking is a row of its own there, and may be set |
 | Two picks of one model at once | The second one is refused by the store and then finds the first one's row | Both read and add in one transaction | The same result |
 | Where it stands | In the chat's header, below 768 pixels in the message box | In the message box | The header belongs to the bots' part of this port |
 
