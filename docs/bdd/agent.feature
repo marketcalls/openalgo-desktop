@@ -1743,3 +1743,23 @@ Feature: The Agent and the chart Assistant
     When the trader opens that chat
     Then the words of that part are shown as text
     And a sentence says that it is shown as text
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "opens on its chart and offers the stored rows in the library Table"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "goes back to its chart from the table"
+  @FR-AI-146
+  Scenario: The trader looks at the rows behind a chart
+    Given a ranking of five holdings shown as bars
+    When the trader chooses the table
+    Then the same five rows are shown with the same figures
+    And nothing is read from the broker again
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.fallback.test.tsx "when the library throws while drawing, and says so in the console"
+  # Test: src/components/agent/viz/DataViewCard.fallback.test.tsx "when the chart chunk fails to load"
+  @FR-AI-146
+  Scenario: The chart of a view cannot be drawn
+    Given a view whose chart cannot be drawn
+    When the Agent shows it
+    Then the rows are shown in its place
+    And a sentence says that the chart could not be drawn

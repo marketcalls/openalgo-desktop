@@ -1,13 +1,12 @@
 /**
- * A `data_view` frame: the view `show_data` chose for a stored tool result.
+ * A `data_view` frame: the view `show_data` chose for a stored tool result,
+ * drawn by the dashboard library in its own Card, titled and subtitled.
  *
- * The web draws it with the dashboard library and offers the stored rows
- * beside the chart. The desktop does not have that library yet, so this card
- * shows the rows for every view, and says so where a chart was chosen. The
- * notes and the source line under it are the web's.
+ * Every view offers its table, the stored rows themselves in the library's
+ * sortable Table, beside the chart. Under the card a line names the source.
  */
 
-import type { ReactNode } from 'react'
+import { lazy, type ReactNode, Suspense, useState } from 'react'
 import {
   type Cell,
   type ChosenView,
@@ -15,11 +14,19 @@ import {
   type DataColumn,
   type DataTable,
   readDataView,
+  timeText,
 } from '@/lib/agent/dataView'
-import { formatDateTimeIst } from '@/lib/trading/format'
+import { cardHead, chartMarkup, invalidMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { cn } from '@/lib/utils'
+import { CardSkeleton, RowsBoundary, Toggle } from './chartFrame'
 import { Unreadable } from './live'
 import { orMissing, Td, Th } from './snapshot/parts'
+
+const DashboardChart = lazy(async () => ({
+  default: (await import('./DashboardChart')).DashboardChart,
+}))
+
+type Side = 'chart' | 'table'
 
 export interface DataViewCardProps {
   spec: unknown
@@ -31,22 +38,87 @@ export interface DataViewCardProps {
 export function DataViewCard({ spec, title, source, className }: DataViewCardProps) {
   const view = readDataView(spec)
   if (!view) return <Unreadable label={title || 'Data view'} what="data view" />
+  return <DataViewFrame view={view} title={title} source={source} className={className} />
+}
+
+function DataViewFrame({
+  view,
+  title,
+  source,
+  className,
+}: {
+  view: ChosenView
+  title?: string
+  source?: string
+  className?: string
+}) {
+  const [side, setSide] = useState<Side>(view.chart ? 'chart' : 'table')
+  const [segmented, setSegmented] = useState(false)
+  const [failed, setFailed] = useState<Partial<Record<Side, true>>>({})
   const heading = title || 'Data'
+  const head = cardHead(view, heading)
+  const charted = view.chart !== null && side === 'chart'
+  const markup =
+    charted && view.chart
+      ? failed.chart
+        ? invalidMarkup(head)
+        : chartMarkup(view.chart, segmented, head)
+      : tableMarkup(view.table, head)
+  const rows = <PlainRows table={view.table} />
+  const drawn =
+    !charted && failed.table ? (
+      rows
+    ) : (
+      <RowsBoundary key={markup} rows={rows}>
+        <Suspense fallback={<CardSkeleton />}>
+          <DashboardChart
+            markup={markup}
+            onError={() => setFailed((was) => ({ ...was, [side]: true }))}
+          />
+        </Suspense>
+      </RowsBoundary>
+    )
   return (
     <figure className={cn('my-3 min-w-0', className)} aria-label={heading}>
-      <StoredTables table={view.table} heading={heading} />
-      <ViewNotes view={view} />
+      {view.chart !== null && (
+        <fieldset className="m-0 mb-2 flex flex-wrap gap-1 border-0 p-0">
+          <legend className="sr-only">Show as</legend>
+          <Toggle pressed={side === 'chart'} onClick={() => setSide('chart')}>
+            Chart
+          </Toggle>
+          <Toggle pressed={side === 'table'} onClick={() => setSide('table')}>
+            Table
+          </Toggle>
+          {view.chart.view === 'donut' && side === 'chart' && (
+            <Toggle pressed={segmented} onClick={() => setSegmented(!segmented)}>
+              One bar
+            </Toggle>
+          )}
+        </fieldset>
+      )}
+      {charted && view.chart?.view === 'dumbbell' ? (
+        // @openuidev/dashboard-library 1.1.1 lays a dumbbell row out with fixed label
+        // and value columns, so on a phone its track shrinks to nothing.
+        <div className="overflow-x-auto" data-dumbbell-scroll>
+          <div className="min-w-md">{drawn}</div>
+        </div>
+      ) : (
+        drawn
+      )}
+      <ViewNotes view={view} onChart={charted} />
       <Under>{source ? `Snapshot. Source: ${source}` : 'Snapshot'}</Under>
     </figure>
   )
 }
 
-/** The stored rows, a table per result when results have columns of their own. */
-function StoredTables({ table, heading }: { table: DataTable; heading: string }) {
+/** The stored rows as a plain table, a table per result, for when the library cannot draw them. */
+function PlainRows({ table }: { table: DataTable }) {
   const tables = table.parts.length > 0 ? table.parts : [table]
   return (
-    <div className="rounded-2xl border border-border bg-card py-3">
-      <p className="px-3 pb-2 text-sm font-medium text-foreground">{heading}</p>
+    <div className="rounded-2xl border border-border bg-card py-3" data-plain-rows="">
+      <p className="px-3 pb-2 text-[12px] text-muted-foreground">
+        The view could not be drawn, so the stored rows are shown.
+      </p>
       {tables.map((part) => (
         <StoredRows
           key={part.name ?? part.columns.map((column) => column.key).join(',')}
@@ -88,7 +160,10 @@ function StoredRows({ table }: { table: DataTable }) {
                 const column = table.columns[index]
                 return (
                   <Td key={column.key} numeric={column.kind === 'number'}>
-                    {orMissing(cellText(cell, column, formats[index]), 'Not in what the tool read')}
+                    {orMissing(
+                      shownCell(cell, column, formats[index]),
+                      'Not in what the tool read'
+                    )}
                   </Td>
                 )
               })}
@@ -100,33 +175,29 @@ function StoredRows({ table }: { table: DataTable }) {
   )
 }
 
-/** Above it an epoch is in milliseconds, as the server reads it. */
-const MOST_SECONDS = 1e12
-
-/** A cell as it is shown; undefined when the read has no value there. */
-function cellText(
+/** Desktop: a cell as it is shown; undefined when the read has no value there. */
+function shownCell(
   cell: Cell,
   column: DataColumn,
   format: ((value: number) => string) | null
 ): string | undefined {
+  if (column.kind === 'time') return timeText(cell) ?? undefined
   if (cell === null || cell === '') return undefined
-  if (typeof cell !== 'number') return String(cell)
-  if (column.kind === 'time') {
-    return formatDateTimeIst(cell > MOST_SECONDS ? cell : cell * 1000)
-  }
-  return format ? format(cell) : String(cell)
+  return typeof cell === 'number' && format ? format(cell) : String(cell)
 }
 
-/** A line under the card. */
+/** A line under the library's Card. */
 function Under({ children }: { children: ReactNode }) {
   return <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{children}</p>
 }
 
-/** The lines under a view: that its chart is not drawn, why it is a table, what it left out. */
-function ViewNotes({ view }: { view: ChosenView }) {
+/** The lines under a view: what its lines are indexed to, why it is a table, what it left out. */
+function ViewNotes({ view, onChart }: { view: ChosenView; onChart: boolean }) {
+  const indexedAt = onChart && view.chart?.view === 'lines' ? view.chart.indexedAt : null
   return (
     <>
-      {view.chart && <Under>This version shows the rows, not the chart.</Under>}
+      {indexedAt && <Under>Indexed to 100 at {indexedAt}</Under>}
+      {onChart && view.notes.map((note) => <Under key={note}>{note}</Under>)}
       {view.reason && <Under>Shown as a table: {view.reason}</Under>}
       {leftOut(view.table, view.reason).map((note) => (
         <Under key={note}>{note}</Under>

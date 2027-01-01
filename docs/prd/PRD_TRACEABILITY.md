@@ -157,6 +157,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-143 | `src-tauri/src/agent/views/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-144 | `src-tauri/src/services/options_service/chain_answer.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-145 | `src/components/agent/viz/StoredCardViz.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-146 | `src/components/agent/viz/DataViewCard.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

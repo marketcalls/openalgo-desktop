@@ -97,10 +97,8 @@ Otherwise different:
 - A read a tool marked failed gets no label, so it cannot be drawn.
 
 Not carried yet: the hint and the shape a connector's `connector.json` may
-give, the text tables of the chat apps, and the chart side of the card. The
-web draws the chart with `@openuidev/dashboard-library`; until that library is
-decided on, the card shows the rows of every view and says that the chart is
-not drawn.
+give, and the text tables of the chat apps. The chart side of the card is the
+web's (`DataViewCard.tsx`), drawn with `@openuidev/dashboard-library`.
 
 ## The libraries that draw a view
 
