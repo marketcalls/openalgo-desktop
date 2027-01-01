@@ -43,7 +43,7 @@
 //! falls back to the file's exchange.
 
 use super::market::number_text;
-use super::{zip, PocketfulBroker};
+use super::PocketfulBroker;
 use crate::brokers::common::http::DOWNLOAD_TIMEOUT;
 use crate::brokers::common::master_contract::{
     format_expiry, format_strike, future_symbol, option_symbol, part_missing, rename,
@@ -53,9 +53,14 @@ use crate::brokers::common::master_contract::{
 use crate::brokers::common::redact;
 use crate::brokers::common::symbols::SymToken;
 use crate::error::{AppError, Result};
+use crate::zip;
 use chrono::{Datelike, NaiveDate};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Refuse an archive that says it holds more than this (each file is a few
+/// megabytes).
+const MAX_UNPACKED: u64 = 768 * 1024 * 1024;
 
 /// The exchanges of the archive, one file each (web `CONTRACT_EXCHANGES`).
 const EXCHANGES: [&str; 5] = ["NSE", "BSE", "NFO", "BFO", "MCX"];
@@ -583,7 +588,8 @@ pub async fn download(b: &PocketfulBroker) -> Result<Vec<SymToken>> {
         return Err(failed(&format!("HTTP {}", status.as_u16())));
     }
     let bytes = resp.bytes().await.map_err(unreachable)?;
-    let files = zip::entries(&bytes).map_err(|_| failed("the archive could not be read"))?;
+    let files =
+        zip::read_all(&bytes, MAX_UNPACKED).map_err(|_| failed("the archive could not be read"))?;
     drop(bytes);
     parse_archive(&files)
 }
