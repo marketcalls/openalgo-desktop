@@ -4,7 +4,7 @@
 //! A bot can quote anything it read, and Telegram, WhatsApp, Slack and
 //! Discord are outside OpenAlgo. So whatever it says passes here on its way
 //! out: every key shape is masked ([`redact_secrets`]), and so are what a
-//! text calls a password or a token ([`without_named`]) and the account of
+//! text calls a password or a token ([`named`]) and the account of
 //! the broker that is connected. The chat keeps what was said.
 //!
 //! SECURITY: a text is looked at twice, as it is written and as it is read
@@ -13,69 +13,18 @@
 //! reads the message each of them is (the web looks once). Where the second
 //! look finds one, the plain words go out, masked, without the marks.
 
+mod named;
+
 use crate::agent::also_send::markdown::plain;
 use crate::agent::redact::{redact_secrets, REDACTED};
 use crate::agent::reordering;
 use crate::state::AppState;
-use regex::{Captures, Regex, RegexBuilder};
-use std::sync::LazyLock;
+use named::without_named;
+use regex::RegexBuilder;
 
 /// The shortest account id that is looked for: a shorter one is part of too
 /// many words and numbers.
 const ACCOUNT_CHARS: usize = 4;
-
-/// A value, up to where the text around it goes on; one that is masked by now
-/// is taken whole.
-const VALUE: &str = r#"(?:\[redacted\]|[^\s'",;}\]]+)"#;
-
-/// What is called a secret where it stands: a name or the words before it,
-/// then the value (the web's `utils/logging.py` `SENSITIVE_PATTERNS`, with
-/// the names of a trader's own secrets added). Marks of bold or code may
-/// stand between the two.
-static NAMED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    let named = concat!(
-        "api[ _-]?key[ _-]?pepper|api[ _-]?key|app[ _-]?key|password|passwd|pwd|passphrase",
-        "|mpin|totp|access[ _-]?token|enctoken|token[ _-]?id|token|api[ _-]?session",
-        "|auth[ _-]?code|authorization|cookie|secret|pepper"
-    );
-    let told = concat!(
-        r"received\s+(?:authorization\s+code|token[ _-]?id)",
-        r"|the\s+(?:request\s+token|code)\s+is|oauth\s+callback\s+with\s+code"
-    );
-    let marks = r#"[\s*_~`'"\\]*"#;
-    [
-        format!(r"(\bBearer\s+)({VALUE}(?:[ :][\w.\-]{{12,}})*)"),
-        format!(r"((?:{told})\s*:?{marks})({VALUE})"),
-        format!(r"((?:{named}){marks}[:=]{marks})({VALUE})"),
-    ]
-    .iter()
-    .filter_map(|p| RegexBuilder::new(p).case_insensitive(true).build().ok())
-    .collect()
-});
-
-/// The sign-in an address carries: `https://name:password@host`.
-static IN_ADDRESS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"://[^/\s@]*:[^/\s]+@").ok());
-
-/// `text` without what it calls a secret itself.
-fn without_named(text: &str) -> String {
-    let mut text = match IN_ADDRESS.as_ref() {
-        Some(sign_in) => sign_in
-            .replace_all(text, format!("://{REDACTED}@"))
-            .into_owned(),
-        None => text.to_string(),
-    };
-    for pattern in NAMED.iter() {
-        let masked = pattern.replace_all(&text, |found: &Captures<'_>| {
-            // The marks around a value stay, so the rest is drawn as before.
-            let value = &found[2];
-            let marks = &value[value.trim_end_matches(['*', '_', '~', '`']).len()..];
-            format!("{}{}{}", &found[1], REDACTED, marks)
-        });
-        text = masked.into_owned();
-    }
-    text
-}
 
 /// `text` as it may leave OpenAlgo.
 pub fn masked(app: &AppState, text: &str) -> String {
@@ -160,54 +109,6 @@ mod tests {
         assert_eq!(without_account("XAB-AB-AB.", "AB-AB"), "XAB-[redacted].");
         assert_eq!(without_account("1 lot of 12", "12"), "1 lot of 12");
         assert_eq!(without_account("nothing known", ""), "nothing known");
-    }
-
-    /// Web test/test_agent_report_delivery.py
-    /// `test_a_key_value_pair_is_masked`: a password has no shape of its own, so
-    /// its name tells.
-    #[test]
-    fn what_a_text_calls_a_secret_does_not_leave() {
-        for (said, left) in [
-            (
-                "api_key=abc123 and password: hunter22",
-                "api_key=[redacted] and password: [redacted]",
-            ),
-            (
-                "**Password:** hunter22, then",
-                "**Password:** [redacted], then",
-            ),
-            (
-                "The **API key**: `hunter22` works",
-                "The **API key**: `[redacted]` works",
-            ),
-            (
-                r#"{"enctoken":"abc123","mode":"x"}"#,
-                r#"{"enctoken":"[redacted]","mode":"x"}"#,
-            ),
-            ("pass**word**: hunter22", "password: [redacted]"),
-            ("password\u{200b}: hunter22", "password: [redacted]"),
-            ("Your TOTP = 123456", "Your TOTP = [redacted]"),
-            ("the code is 481920", "the code is [redacted]"),
-            (
-                "Bearer AB1234 abcdefghijkl is sent",
-                "Bearer [redacted] is sent",
-            ),
-            (
-                "https://me:hunter22@example.com/x and https://example.com/@me",
-                "https://[redacted]@example.com/x and https://example.com/@me",
-            ),
-        ] {
-            assert_eq!(without_secrets(said, ""), left, "{:?}", said);
-            assert_eq!(without_secrets(left, ""), left, "once is enough");
-        }
-        for said in [
-            "NIFTY closed at 24,452.30.",
-            "Tokens: 1,200 of 4,000 used",
-            "Keep your password to yourself.",
-            "https://example.com:8080/a@b",
-        ] {
-            assert_eq!(without_secrets(said, ""), said);
-        }
     }
 
     /// An ordinary text keeps its marks; one that reads as the id or as a
