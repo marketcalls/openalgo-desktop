@@ -4,6 +4,7 @@
 //! instrument and its own order, whatever else happens at that moment, and
 //! that what it brings back places nothing by itself.
 
+use super::bots::change;
 use super::check_backs::{inbox, later, says, told};
 use super::live::{chat_of, idle, order};
 use super::session_end::{times_sent, ORDERS};
@@ -788,4 +789,35 @@ async fn what_was_met_waits_while_the_chat_has_a_card() {
     later(&d.h, Duration::seconds(20)).await;
     d.asked(5).await;
     assert_eq!(d.opening(chat).await.0, "watch");
+}
+
+/// A bot whose account tools are off watches no order, which would be read
+/// to it.
+#[tokio::test]
+async fn an_order_is_not_watched_without_the_account_tools() {
+    let script = vec![page::calls("watch_order", order_watch()), says("Ok.")];
+    let d = desk(script).await;
+    d.book("open");
+    change(&d.h, "builtin", json!({"toolkits": ["page"]})).await;
+    let chat = d.ask(None, "watch it").await;
+    assert_eq!(
+        told(&d.h, 1),
+        format!("Not set. {}", crate::agent::tools::service::ACCOUNT_OFF)
+    );
+    assert!(d.rows(chat).await.is_empty());
+}
+
+/// They were switched off after it was set: the bot comes back as it said it
+/// would, and is not told how the order ended.
+#[tokio::test]
+async fn an_order_watched_before_the_account_tools_went_tells_no_outcome() {
+    let (d, chat) = with_order_watch(vec![says("It has ended.")]).await;
+    change(&d.h, "builtin", json!({"toolkits": ["page"]})).await;
+    d.update(|_| {});
+    d.asked(3).await;
+    assert_eq!(
+        d.opening(chat).await.1,
+        "[Watch] Order 2504 has ended, and this bot's account tools are off, so how it ended is not told here. You watched it for: Place the stop"
+    );
+    assert!(d.rows(chat).await.is_empty());
 }

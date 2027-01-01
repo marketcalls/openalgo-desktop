@@ -243,7 +243,7 @@ pub(super) async fn place_smart_order(
         if shown != held {
             return Err(Unplanned::Unverified {
                 stage: "position",
-                message: smart::position_changed(symbol, shown, held),
+                message: smart::position_changed(&ctx.scope, symbol, [shown, held]),
             });
         }
     }
@@ -473,12 +473,15 @@ async fn send_checked(ctx: &ToolCtx, c: &CheckedOrder) -> Sent {
     let started = Instant::now();
     let (symbol, exchange, product) = (&c.names.0, &c.names.1, &c.names.2);
     let now = reads::open_position_quantity(ctx, symbol, exchange, product).await;
-    let names = (symbol.as_str(), exchange.as_str(), product.as_str());
-    match smart::at_dispatch(names, c.held, now, c.sizes, &c.action) {
-        AtDispatch::Refuse(message) => Sent::NotPlaced {
-            stage: "position",
-            message,
-        },
+    let refused = |message| Sent::NotPlaced {
+        stage: "position",
+        message,
+    };
+    match smart::at_dispatch(c.held, now, c.sizes, &c.action) {
+        AtDispatch::Unreadable => refused(smart::position_unreadable(symbol, exchange, product)),
+        AtDispatch::Moved(now) => {
+            refused(smart::position_changed(&ctx.scope, symbol, [c.held, now]))
+        }
         AtDispatch::Nothing(message) => Sent::NothingPlaced(message.to_string()),
         AtDispatch::Send { .. } => Sent::of(
             ctx.api_post(

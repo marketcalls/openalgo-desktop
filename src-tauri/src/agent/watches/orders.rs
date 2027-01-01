@@ -14,10 +14,16 @@
 //! **An order belongs to the account it was placed in.** The sandbox's and a
 //! broker's may carry one number, and so may two brokers', so a watch is
 //! settled only by its own book ([`WatchedOrder`]).
+//!
+//! How it ended is the account's to tell: a bot whose account tools were
+//! switched off since comes back, as it said it would, and hears only that
+//! the order has ended ([`saw`]).
 
 use super::order_state::OrderState;
 use super::store::{self, Saw, Target, WatchedOrder};
 use super::{fired, Watching};
+use crate::agent::bots;
+use crate::agent::tools::account::account_allowed;
 use crate::agent::unattended::ties::account_now;
 use crate::error::{AppError, Result};
 use crate::events::bus::{Lane, Subscriber};
@@ -29,6 +35,7 @@ use crate::state::AppState;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use parking_lot::Mutex;
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -309,11 +316,42 @@ fn is_the_sandboxs(answer: &Value) -> bool {
     answer["mode"] == "analyze"
 }
 
+/// Whether the bot `id` has its account tools on now; one that cannot be read
+/// has not.
+fn reads_account(app: &AppState, conn: &Connection, id: Option<i64>, user: &str) -> bool {
+    bots::service::of_turn(conn, id, user)
+        .is_ok_and(|bot| account_allowed(&bot.scope(app.agent.toolkits(), false)))
+}
+
+/// What the watch on `order` tells its bot of how it ended.
+fn saw(order: &WatchedOrder, state: &OrderState, reads_account: bool) -> Saw {
+    if !reads_account {
+        return Saw {
+            price: None,
+            words: format!("Order {} has ended, and this bot's account tools are off, so how it ended is not told here. You watched it for", order.orderid),
+            outside: false,
+        };
+    }
+    Saw {
+        price: state.price(),
+        words: state.ended_words(&order.orderid),
+        outside: state.quotes_the_broker(),
+    }
+}
+
 /// Fire the watches on the orders that are known to have ended; false when
 /// one could not be stored.
 async fn settle(app: &Arc<AppState>, user: &str) -> bool {
     let user = user.to_string();
-    let read = app.blocking(move |ctx| store::orders(&*ctx.sqlite.conn()?, &user, ctx.now()));
+    let read = app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        let rows = store::orders(&conn, &user, ctx.now())?.into_iter();
+        let told = rows.map(|row| {
+            let allowed = reads_account(ctx, &conn, row.bot, &user);
+            (row, allowed)
+        });
+        Ok(told.collect::<Vec<_>>())
+    });
     let rows = match read.await {
         Ok(rows) => rows,
         Err(e) => {
@@ -322,18 +360,13 @@ async fn settle(app: &Arc<AppState>, user: &str) -> bool {
         }
     };
     let orders = &app.agent.watches().orders;
-    let met = rows.iter().filter_map(|row| {
+    let met = rows.iter().filter_map(|(row, reads_account)| {
         let Target::Order(order) = &row.target else {
             return None;
         };
         let ended = orders.ending(order)?;
         let state = ended.of(&row.symbol, &row.exchange);
-        let saw = Saw {
-            price: state.price(),
-            words: state.ended_words(&order.orderid),
-            outside: state.quotes_the_broker(),
-        };
-        Some((row.id, saw))
+        Some((row.id, saw(order, &state, *reads_account)))
     });
     fired(app, met.collect()).await.is_empty()
 }

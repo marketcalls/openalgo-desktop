@@ -6,7 +6,7 @@ use super::account::STRATEGY_LABEL;
 use super::check_back::{answer, row_in, send_to, text, NO_CHAT};
 use super::market::{data_of, master, normalise::normalise_pair};
 use super::numbers::as_number;
-use super::service::{ServiceReply, SERVICE_TIMEOUT};
+use super::service::{ServiceReply, ACCOUNT_OFF, SERVICE_TIMEOUT};
 use super::specs;
 use crate::agent::chat::build::whole_number;
 use crate::agent::check_backs::{Setter, Told};
@@ -146,6 +146,7 @@ async fn read_order(ctx: &ToolCtx, id: String) -> Result<Found, String> {
         ServiceReply::Answered { status: 404, .. } => {
             return Err(format!("No order {} is in today's order book.", id));
         }
+        ServiceReply::AccountOff => return Err(ACCOUNT_OFF.into()),
         ServiceReply::Answered { .. } | ServiceReply::NoAnswer(_) => return Err(unread()),
     };
     if !body["data"].is_object() {

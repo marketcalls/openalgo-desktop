@@ -116,7 +116,7 @@ fn placed(h: &H) -> usize {
         .count()
 }
 
-async fn trail(h: &H) -> Vec<Value> {
+pub(crate) async fn trail(h: &H) -> Vec<Value> {
     let f = Filter {
         limit: 500,
         ..Filter::default()

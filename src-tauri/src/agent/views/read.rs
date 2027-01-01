@@ -85,7 +85,7 @@ pub async fn read(
         });
     }
     let checked = view.checked_args(args)?;
-    if view.reaches_account(&checked) && !scope.may_use(account::GROUP.key) {
+    if view.reaches_account(&checked) && !account::account_allowed(&scope) {
         return Err(ViewRefused {
             status: 403,
             message: format!(

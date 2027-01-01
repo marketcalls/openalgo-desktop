@@ -12,8 +12,16 @@
 //! the call, the reason, the arguments that look wrong, and whether a retry
 //! is worth it. Write tools (the orders lane) read [`ServiceReply`]
 //! themselves: a placement whose answer was lost may have been placed.
+//!
+//! SECURITY: a bot whose account tools are off reads the account through no
+//! other tool either. Every call names its endpoint, and one that is not
+//! known to say nothing of the account ([`SAYS_NOTHING_OF_THE_ACCOUNT`]) is
+//! refused here, before it is sent. What an order is checked against is read
+//! all the same ([`ToolCtx::order_check`]): the trader let that bot order,
+//! and an order that is not checked is the worse failure.
 
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
+use crate::agent::tools::account::account_allowed;
 use crate::mcp::dispatch::{self, Raw, Transport};
 use crate::services::options_service::GapsAsNull;
 use crate::services::order_service::ClosesPosition;
@@ -46,6 +54,36 @@ pub fn busy_message(label: &str) -> String {
     )
 }
 
+/// The endpoints any tool may ask, whatever its bot may read: prices and
+/// contracts, and the order writes, which have their own switch and approval.
+/// Any other answers with what the trader holds or did, as far as this file
+/// knows, and is the account's.
+const SAYS_NOTHING_OF_THE_ACCOUNT: [&str; 19] = [
+    "ping",
+    "quotes",
+    "multiquotes",
+    "depth",
+    "history",
+    "intervals",
+    "symbol",
+    "search",
+    "expiry",
+    "optionsymbol",
+    "optionchain",
+    "optiongreeks",
+    "syntheticfuture",
+    "placeorder",
+    "placesmartorder",
+    "modifyorder",
+    "cancelorder",
+    "cancelallorder",
+    "closeposition",
+];
+
+/// What a tool is told instead of the account; its first sentence is also
+/// what a card says of the part it could not fill.
+pub const ACCOUNT_OFF: &str = "This bot has its account tools off, so the account is not read. Do not retry: only the trader turns them on, in this bot's settings, Tools.";
+
 /// What `/api/v1` answered, or why nothing came back.
 #[derive(Debug, Clone)]
 pub enum ServiceReply {
@@ -55,6 +93,8 @@ pub enum ServiceReply {
         outcome_unknown: bool,
     },
     NoAnswer(Transport),
+    /// It was not asked: the run's bot does not read the account.
+    AccountOff,
 }
 
 impl ServiceReply {
@@ -71,8 +111,38 @@ impl ServiceReply {
 }
 
 impl ToolCtx {
+    /// Whether the run's bot may be told what `endpoint` answers.
+    fn may_ask(&self, endpoint: &str) -> bool {
+        account_allowed(&self.scope) || SAYS_NOTHING_OF_THE_ACCOUNT.contains(&endpoint)
+    }
+
     /// POST `/api/v1/<endpoint>` with `payload` and the run's key.
     pub async fn api_post(
+        &self,
+        endpoint: &str,
+        payload: Map<String, Value>,
+        timeout: Duration,
+    ) -> ServiceReply {
+        if !self.may_ask(endpoint) {
+            return ServiceReply::AccountOff;
+        }
+        self.post(endpoint, payload, timeout).await
+    }
+
+    /// [`Self::api_post`] for what an order is checked against before it is
+    /// sent, also for a bot that does not read the account: its funds, the
+    /// position it changes and the order it modifies. For the order tools
+    /// alone, each call of which the trader approves.
+    pub(in crate::agent::tools) async fn order_check(
+        &self,
+        endpoint: &str,
+        payload: Map<String, Value>,
+        timeout: Duration,
+    ) -> ServiceReply {
+        self.post(endpoint, payload, timeout).await
+    }
+
+    async fn post(
         &self,
         endpoint: &str,
         payload: Map<String, Value>,
@@ -138,6 +208,9 @@ impl ToolCtx {
         query: &[(&str, &str)],
         timeout: Duration,
     ) -> ServiceReply {
+        if !self.may_ask(endpoint) {
+            return ServiceReply::AccountOff;
+        }
         let req = dispatch::get_request(self.api_key.expose(), endpoint, query);
         self.send(req, timeout).await
     }
@@ -177,6 +250,7 @@ impl ToolCtx {
 pub fn unwrap(label: &str, reply: ServiceReply) -> Result<Value, ToolOutcome> {
     match reply {
         ServiceReply::NoAnswer(_) => Err(ToolOutcome::Retry(busy_message(label))),
+        ServiceReply::AccountOff => Err(ToolOutcome::Retry(ACCOUNT_OFF.into())),
         ServiceReply::Answered { status, body, .. } => {
             let failed = !(200..300).contains(&status)
                 || body
@@ -473,6 +547,57 @@ mod tests {
             "{:?}",
             reply
         );
+    }
+
+    /// A bot whose account tools are off is refused every endpoint but those
+    /// known to say nothing of the account, one added later included, and
+    /// nothing is sent; what an order is checked against is read.
+    #[tokio::test]
+    async fn the_account_is_read_only_by_a_bot_that_has_its_tools() {
+        use crate::agent::tools::testkit::Kit;
+        let kit = Kit::new();
+        let ctx = kit.ctx_without_account();
+        for endpoint in [
+            "funds",
+            "positionbook",
+            "holdings",
+            "orderbook",
+            "tradebook",
+            "orderstatus",
+            "openposition",
+            "gttorderbook",
+            "pnl/symbols",
+            "strategy/list",
+            "margin",
+            "added_later",
+        ] {
+            let posted = ctx.api_post(endpoint, Map::new(), SERVICE_TIMEOUT).await;
+            let got = ctx.api_get(endpoint, &[], SERVICE_TIMEOUT).await;
+            for reply in [posted, got] {
+                assert!(
+                    matches!(reply, ServiceReply::AccountOff),
+                    "{}: {:?}",
+                    endpoint,
+                    reply
+                );
+            }
+        }
+        let refused = ctx
+            .service_read("funds_service.get_funds", "funds", Map::new())
+            .await;
+        assert_eq!(refused, Err(ToolOutcome::Retry(ACCOUNT_OFF.into())));
+        assert!(kit.account_calls().is_empty());
+        for endpoint in SAYS_NOTHING_OF_THE_ACCOUNT {
+            assert!(ctx.may_ask(endpoint), "{}", endpoint);
+        }
+        let checked = ctx.order_check("funds", Map::new(), SERVICE_TIMEOUT).await;
+        assert!(unwrap("funds", checked).is_ok());
+        assert_eq!(kit.account_calls().len(), 1);
+        let its_own = kit.ctx(crate::agent::contract::tool::Surface::Chat);
+        let read = its_own
+            .service_read("funds_service.get_funds", "funds", Map::new())
+            .await;
+        assert!(read.is_ok(), "{:?}", read);
     }
 
     /// The last guard of an approved order: a stopped answer (here, one

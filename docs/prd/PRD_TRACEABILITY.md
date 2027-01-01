@@ -260,6 +260,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-231 | `src-tauri/src/agent/transfer/settings_policy.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-232 | `src-tauri/src/agent/transfer/plan/bot.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-233 | `src-tauri/src/agent/bots/lasting.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-290 | `src-tauri/src/agent/tools/service.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

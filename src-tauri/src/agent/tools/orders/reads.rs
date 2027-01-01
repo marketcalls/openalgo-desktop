@@ -10,6 +10,9 @@
 //! failure, and the broker runs its own checks. The analyzer read answers
 //! `None` when it cannot be read, which the guard refuses when the trader
 //! requires analyzer mode.
+//!
+//! They are made for a bot whose account tools are off too
+//! ([`ToolCtx::order_check`]).
 
 use super::AGENT_STRATEGY;
 use crate::agent::contract::tool::ToolCtx;
@@ -46,7 +49,7 @@ async fn read(ctx: &ToolCtx, label: &str, endpoint: &str, payload: Value) -> Opt
     let payload: Map<String, Value> = payload.as_object().cloned().unwrap_or_default();
     match unwrap(
         label,
-        ctx.api_post(endpoint, payload, SERVICE_TIMEOUT).await,
+        ctx.order_check(endpoint, payload, SERVICE_TIMEOUT).await,
     ) {
         Ok(body) if body.is_object() => Some(body),
         Ok(_) | Err(_) => None,

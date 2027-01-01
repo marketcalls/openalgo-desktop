@@ -72,6 +72,7 @@ change decide what is sent.
 - **FR-AI-107** Every chat belongs to one bot and is listed under it. `/agent?bot=<number>` opens a new chat with a bot; a spoken question in a bot's chat is answered by that bot. (`src/components/agent/ConversationSidebar.tsx`)
 - **FR-AI-108** A bot's settings open beside the chat. A change shows at once, and is taken back with the reason when it could not be saved; every open window learns of it. (`src/components/agent/bot-panel/BotSidePanel.tsx`)
 - **FR-AI-109** The Assistant beside the chart is the built-in bot, with its name, look, model and switches, and answers in no other bot's chat. (`src/components/trading/AgentPanel.tsx`)
+- **FR-AI-290** A bot whose account tools are off is told nothing of the account by its other tools either: not by a payoff diagram, an instrument card, an order watch, or the answer to an order. Its orders are still checked against the position and the funds, and the answer then leaves those figures out. (`src-tauri/src/agent/tools/service.rs`)
 
 ### What a bot keeps and may save
 
@@ -345,6 +346,9 @@ change decide what is sent.
 - A watch judges every price of the feed. The web looks every 15 seconds.
 - A watched order is told apart by its account. The web goes by the
   trader and the number.
+- With a bot's account tools off, its instrument card leaves the position out, it
+  watches no order, and the answer to its order names neither position nor funds.
+  The web keeps them from that bot in the payoff diagram only.
 - An update keeps the OpenScript and Flow guides on for the built-in bot; on
   the web every skill starts off.
 - A chat opened by a spoken line belongs to the bot on screen; the web gives it

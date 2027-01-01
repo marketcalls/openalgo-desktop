@@ -203,6 +203,36 @@ Feature: The Agent and the chart Assistant
     And the answer runs on the bot's model
     And no other tool is offered
 
+  # Source: src-tauri/src/agent/tools/service.rs
+  # Test: src-tauri/src/agent/tools/service.rs "the_account_is_read_only_by_a_bot_that_has_its_tools"
+  # Test: src-tauri/src/agent/tools/option_viz/tests.rs "the_position_book_is_read_only_when_asked_for_and_allowed"
+  # Test: src-tauri/src/agent/tools/instrument/tests.rs "a_bot_without_the_account_tools_draws_no_position"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_is_not_watched_without_the_account_tools"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_watched_before_the_account_tools_went_tells_no_outcome"
+  @FR-AI-290
+  Scenario Outline: A bot without the account tools uses a tool that could read the account
+    Given a bot whose account tools are off
+    When it <does>
+    Then <result>
+
+    Examples:
+      | does                                          | result                                              |
+      | asks for the payoff of the open positions     | it is refused, and no position is read              |
+      | shows the card of an instrument that is held  | the card has no position, and says why              |
+      | asks to watch an order                        | no watch is set                                     |
+      | watched an order before they were off         | it is told that the order has ended, and not how    |
+
+  # Source: src-tauri/src/agent/tools/orders/pipeline.rs
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "an_order_of_a_bot_without_the_account_tools_tells_it_nothing_of_the_account"
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "a_moved_position_is_told_without_its_quantities"
+  @FR-AI-290
+  Scenario: An order of a bot without the account tools
+    Given a bot that may trade and whose account tools are off
+    When the trader approves an order of it that the funds do not cover
+    Then the order is refused before it is sent
+    And the bot is told what the order needs, and not what the funds are
+    And the trader finds both in the order's record
+
   # Source: src-tauri/src/agent/bots/service.rs
   # Test: src-tauri/src/agent/bots/tests/routes.rs "fifty_bots_are_the_most_with_the_archived_among_them"
   # Test: src/pages/agent/AgentChat.bots.test.tsx "says inside the dialog why a bot could not be made, keeping what was picked"

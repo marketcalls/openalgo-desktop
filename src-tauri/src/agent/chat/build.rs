@@ -32,6 +32,7 @@ use crate::agent::run::history;
 use crate::agent::run::steering::Switches;
 use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
+use crate::agent::tools::account::account_allowed;
 use crate::agent::tools::build_tools;
 use crate::agent::unattended::store::Opened;
 use crate::agent::unattended::ties::{self, AskedUnder};
@@ -465,7 +466,7 @@ fn switches_of(settings: &RunSettings, bot: &Bot, scope: &BotScope) -> Vec<Switc
     off.extend(
         [
             (Switch::BotTrading, !bot.may_trade),
-            (Switch::BotAccount, !scope.may_use("account")),
+            (Switch::BotAccount, !account_allowed(scope)),
             (
                 Switch::BotConnectors,
                 settings.has_connectors && !scope.may_use("mcp"),
