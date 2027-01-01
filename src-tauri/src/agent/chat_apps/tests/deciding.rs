@@ -3,7 +3,7 @@
 //! press of the account its request was sent to, and by nothing else.
 
 use super::telegram_kit::{button, press, Telegram, ANOTHER_BOT, GROUP, ONE, STRANGER, TRADER};
-use crate::agent::chat::approval::{Only, SENT_BEFORE};
+use crate::agent::chat::approval::{Only, ONLY_THERE, SENT_BEFORE};
 use crate::agent::chat::tests::live::order;
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
 use crate::agent::chat::tests::Harness;
@@ -342,6 +342,38 @@ async fn the_claim_reads_the_pairing_again() {
     assert_eq!(waiting(&a.t.h).await.len(), 1, "it waits in OpenAlgo");
 }
 
+/// The claim takes a phone's approval for one exact order only, whatever the
+/// request was shown as: a call of a tool nobody knows today is denied there,
+/// and approved in OpenAlgo.
+#[tokio::test]
+async fn the_claim_takes_an_approval_of_one_order_only() {
+    let a = asked(vec![Reply::Text(vec!["Left alone."])]).await;
+    let conn = a.t.h.ctx().sqlite.conn().unwrap();
+    let named = "UPDATE ag_paused_run
+                 SET pending = replace(pending, '\"place_order\"', '\"a_tool_of_tomorrow\"')";
+    assert_eq!(conn.execute(named, []).unwrap(), 1);
+    drop(conn);
+    let pairing = a.pairing();
+    let caller = a.caller(Some(pairing.account.clone()));
+    let id = a.item["id"].as_i64().unwrap();
+    let sent_to = || (pairing.account.clone(), pairing.tie());
+    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to()).await;
+    assert_eq!(refused.err().unwrap().message(), ONLY_THERE);
+    assert_eq!(waiting(&a.t.h).await.len(), 1, "it waits in OpenAlgo");
+
+    // The same through the button the phone was sent before.
+    a.presses("Approve").await;
+    a.t.settled().await;
+    assert_eq!(waiting(&a.t.h).await.len(), 1);
+
+    let denied = answering::press(a.t.h.ctx(), &caller, id, false, sent_to()).await;
+    assert!(denied.is_ok());
+    drop(denied);
+    a.t.settled().await;
+    assert!(waiting(&a.t.h).await.is_empty());
+    assert_eq!(a.orders_sent(), 0);
+}
+
 /// A run that asks again keeps its name. Buttons of its first request do not
 /// answer its second, not even in the claim.
 #[tokio::test]
@@ -388,7 +420,7 @@ async fn a_request_that_is_not_shown_whole_is_denied_there_only() {
     let forged = deny.replace("agent:no:", "agent:ok:");
     a.t.presses(7, &forged).await;
     let told = a.t.fake.told(3).await;
-    assert_eq!(told[2], "This request can only be approved in OpenAlgo.");
+    assert_eq!(told[2], ONLY_THERE);
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 0);
     assert_eq!(a.says_after("Deny").await, "Denied. Your bot is told.");

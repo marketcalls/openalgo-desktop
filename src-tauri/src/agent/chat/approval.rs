@@ -6,8 +6,8 @@
 
 use super::build::internal;
 use super::{paused_state, Caller, Refusal};
-use crate::agent::chat_apps::pairing;
 use crate::agent::chat_apps::store::{Account, Tie};
+use crate::agent::chat_apps::{card, pairing};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::conversations::store::{self, Claim};
@@ -135,14 +135,14 @@ fn take(ctx: &AppState, key: &ApprovalOf, decisions: &Decisions) -> crate::error
             }));
         }
     };
-    if let Some(only) = &key.only {
-        if let Some(why) = only.refused(ctx, &tx, &key.run_id)? {
-            return Ok(Found::Refused(why));
-        }
-    }
     let Some(state) = paused_state(&row.pending) else {
         return Ok(Found::Refused(nothing_waiting()));
     };
+    if let Some(only) = &key.only {
+        if let Some(why) = only.refused(ctx, &tx, &key.run_id, (&state, decisions))? {
+            return Ok(Found::Refused(why));
+        }
+    }
     let missing = missing_of_approved(&state, decisions);
     if !missing.is_empty() {
         let why = inbox::answering::lacks_words(&missing);
@@ -211,22 +211,30 @@ pub struct Only {
 /// What a press is told whose pairing has changed since the request was sent.
 pub const SENT_BEFORE: &str = "This request was sent before the chat app was changed in OpenAlgo, so it is not answered here. Answer it in OpenAlgo.";
 
+/// What a press is told that would approve anything but one order.
+pub const ONLY_THERE: &str = "This request can only be approved in OpenAlgo.";
+
 impl Only {
     /// Why it cannot be given, in the transaction that claims its run.
     ///
     /// SECURITY: read with the claim, so a press either comes before the
     /// trader unpairs the app, pauses it, turns its trading off or connects
-    /// another bot or phone, or does nothing.
+    /// another bot or phone, or does nothing. And it approves one exact order,
+    /// whatever else a run can wait for.
     fn refused(
         &self,
         ctx: &AppState,
         tx: &Connection,
         run_id: &str,
+        (state, decisions): (&PausedState, &Decisions),
     ) -> crate::error::Result<Option<Refusal>> {
         if let Some((account, tie)) = &self.pressed {
             let pairing = pairing::here(ctx, tx, account)?;
             if pairing.map(|p| p.tie()) != Some(*tie) {
                 return Ok(Some(expired(SENT_BEFORE)));
+            }
+            if decisions.values().any(|yes| *yes) && !card::is_one_order(state) {
+                return Ok(Some(expired(ONLY_THERE)));
             }
         }
         Ok(inbox::store::ended(tx, self.item, run_id)?.map(answered_before))

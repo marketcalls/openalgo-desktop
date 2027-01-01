@@ -1,19 +1,20 @@
 //! A request for the trader's approval as an app shows it (the web's
 //! `offer_of` in `services/agent/chat_bridge.py`).
 //!
-//! SECURITY: it may be approved there only when all of it is shown, as it
-//! will run. What is not, or cannot be read for what it is, can only be denied
-//! there: a call with an argument that is missing, masked, hidden or too long,
-//! every save, whose text has to be read whole, and more than one call at
-//! once.
+//! SECURITY: only one exact order is approved there ([`is_one_order`]), and
+//! only when all of it is shown, as it will run. Anything else can only be
+//! denied there: an order with an argument that is missing, masked, hidden or
+//! too long, and every call that is no order, whatever it is: a save or a
+//! request to a connector has to be read whole, which a message does not show.
 //! Desktop: each argument of an order is shown, where the web shows one
 //! sentence, and whether it is a live one; the web approves several calls with
 //! one press.
 
-use crate::agent::inbox::words::{call_kind, call_summary, lacks};
+use crate::agent::inbox::words::{call_summary, lacks};
 use crate::agent::reordering::can_hide;
 use crate::agent::run::calls::PendingCall;
 use crate::agent::run::PausedState;
+use crate::agent::tools::orders::MUTATING_TOOLS;
 use serde_json::Value;
 
 /// The longest request that is shown whole, in the units Telegram and Discord
@@ -21,8 +22,11 @@ use serde_json::Value;
 /// apps.
 const MOST: usize = 1500;
 
-const SAVES: &str = "Open OpenAlgo to read all of it and approve it there. You can deny it here.";
+const READ_THERE: &str =
+    "Open OpenAlgo to read all of it and approve it there. You can deny it here.";
 const SEVERAL: &str = "It asks for more than one thing at once, so it cannot be approved here. \
+     Deny it, or answer it in OpenAlgo.";
+const FOR_ALL: &str = "It is not for one order or position alone, so it cannot be approved here. \
      Deny it, or answer it in OpenAlgo.";
 const TOO_LONG: &str = "It is too long to show here in full, so it cannot be approved here. \
      Deny it, or answer it in OpenAlgo.";
@@ -65,15 +69,34 @@ fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn saves(call: &PendingCall) -> bool {
-    call_kind(&call.requirement.tool_name) == "confirmation"
+/// Whether a call is an order, by the tool that runs; what is not known for one
+/// is none.
+fn orders(call: &PendingCall) -> bool {
+    MUTATING_TOOLS.contains(&call.call.fn_name.as_str())
+        && call.requirement.tool_name == call.call.fn_name
+}
+
+/// Whether an order names the one contract or the one order it is for.
+fn names_one(call: &PendingCall) -> bool {
+    let named = |arg: &str| match call.args.get(arg) {
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Number(_)) => true,
+        _ => false,
+    };
+    orders(call) && (named("symbol") || named("order_id"))
+}
+
+/// Whether `paused` waits for one exact order and nothing else, the only thing
+/// a chat app may approve. Read again when its run is claimed.
+pub(crate) fn is_one_order(paused: &PausedState) -> bool {
+    matches!(paused.calls.as_slice(), [call] if names_one(call))
 }
 
 /// What one call does, and each of its arguments.
 fn lines(call: &PendingCall) -> String {
     let asked = &call.requirement;
     let mut lines = vec![on_one_line(&call_summary(&asked.tool_name, &asked.args))];
-    if !saves(call) {
+    if orders(call) {
         let args = asked.args.iter();
         lines.extend(args.map(|(name, v)| format!("{}: {}", label(name), value(v))));
     }
@@ -95,11 +118,14 @@ fn cut(what: &str) -> String {
 /// be.
 fn not_here(paused: &PausedState, what: &str) -> Option<String> {
     let calls = &paused.calls;
-    if calls.is_empty() || calls.iter().any(saves) {
-        return Some(SAVES.into());
+    if calls.is_empty() || !calls.iter().all(orders) {
+        return Some(READ_THERE.into());
     }
     if calls.len() > 1 {
         return Some(SEVERAL.into());
+    }
+    if !is_one_order(paused) {
+        return Some(FOR_ALL.into());
     }
     let missing = lacks(paused);
     if !missing.is_empty() {
@@ -127,7 +153,6 @@ pub(super) fn of(
 ) -> Shown {
     let calls = paused.calls.iter();
     let mut what = calls.map(lines).collect::<Vec<_>>().join("\n\n");
-    let orders = |c: &PendingCall| call_kind(&c.requirement.tool_name) == "order";
     if paused.calls.iter().any(orders) {
         what.push_str(if paused.goes_to_the_sandbox() {
             "\nIt is for the sandbox."

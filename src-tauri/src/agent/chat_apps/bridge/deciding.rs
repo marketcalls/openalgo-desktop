@@ -8,7 +8,8 @@
 //!   never where others read along.
 //! - It is offered only while the trader has trading on for the app; with it
 //!   off the app is told that a request waits, and nothing of it.
-//! - It is approved there only when all of it was shown (`card`).
+//! - It is approved there only when it is one exact order and all of it was
+//!   shown (`card`).
 //! - A press is taken only from the account it was sent to, in the pairing and
 //!   the session it was sent in (`held`), which the claim reads again
 //!   ([`Only`](crate::agent::chat::approval::Only)).
@@ -17,7 +18,7 @@
 //!   or with another account.
 
 use super::{paused_here, reached, signed_out, Reached, Turn};
-use crate::agent::chat::approval::SENT_BEFORE;
+use crate::agent::chat::approval::{ONLY_THERE, SENT_BEFORE};
 use crate::agent::chat_apps::card;
 use crate::agent::chat_apps::held::Card;
 use crate::agent::chat_apps::messenger::{self, Out};
@@ -34,7 +35,6 @@ const APPROVED: &str = "Approved. Your bot goes on.";
 const DENIED: &str = "Denied. Your bot is told.";
 pub(in crate::agent::chat_apps) const ENDED: &str =
     "That request has ended, or was answered already.";
-const ONLY_THERE: &str = "This request can only be approved in OpenAlgo.";
 const NOT_DECIDED: &str = "OpenAlgo could not take that answer. Answer it in OpenAlgo.";
 
 /// What a press of a request's button came to.

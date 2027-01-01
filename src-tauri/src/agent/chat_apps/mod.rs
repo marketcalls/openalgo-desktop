@@ -29,7 +29,7 @@
 
 pub(crate) mod bots;
 pub(crate) mod bridge;
-mod card;
+pub(crate) mod card;
 pub mod codes;
 pub(crate) mod commands;
 pub(crate) mod connect;

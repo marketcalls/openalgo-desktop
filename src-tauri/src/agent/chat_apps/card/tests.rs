@@ -132,24 +132,67 @@ fn one_press_approves_one_call() {
     assert_eq!(asked.text.matches("Symbol: SBIN").count(), 2);
 }
 
+/// Only one exact order is approved from a phone: everything else a run can
+/// wait for, known today or not, is read and approved in OpenAlgo.
 #[test]
-fn a_save_is_read_and_approved_in_openalgo() {
-    let save = json!({"name": "ema", "source": "the whole script"});
-    let asked = shown(&one("save_openscript", save));
-    assert!(!asked.can_approve);
-    assert!(asked.text.contains(SAVES), "{}", asked.text);
-    assert!(!asked.text.contains("the whole script"), "{}", asked.text);
+fn what_is_no_order_is_approved_in_openalgo() {
+    let save = json!({"name": "ema", "source": "the whole text"});
+    let request = json!({
+        "server": "notes", "tool": "add", "arguments": {"text": "the whole text"},
+    });
+    let order = an_order();
+    for (tool, args) in [
+        ("save_openscript", save),
+        ("request_mcp_action", request),
+        ("a_tool_of_tomorrow", order.clone()),
+        ("place_order ", order.clone()),
+        ("", order),
+    ] {
+        let asked = one(tool, args);
+        assert!(!is_one_order(&asked), "{}", tool);
+        let asked = shown(&asked);
+        assert!(!asked.can_approve, "{}", tool);
+        assert!(asked.text.contains(READ_THERE), "{}", asked.text);
+        for inside in ["the whole text", "Symbol: SBIN", "account"] {
+            assert!(!asked.text.contains(inside), "{}", asked.text);
+        }
+    }
+    assert!(!is_one_order(&paused(&[], false)));
 }
 
-/// A connector's own action is not the broker's: no account is named.
+/// What runs is what is asked about: a card that names another tool is none.
 #[test]
-fn a_connectors_action_is_shown_with_what_it_sends() {
-    let args = json!({
-        "server": "notes", "tool": "add", "arguments": {"text": "Buy\nSell", "pinned": true},
-    });
-    let asked = shown(&one("request_mcp_action", args));
-    assert!(asked.can_approve, "{}", asked.text);
-    let sends = r#"Arguments: {"pinned":true,"text":"Buy\nSell"}"#;
-    assert!(asked.text.contains(sends), "{}", asked.text);
-    assert!(!asked.text.contains("account"), "{}", asked.text);
+fn a_card_with_another_name_is_no_order() {
+    let mut asked = one("a_tool_of_tomorrow", an_order());
+    asked.calls[0].requirement.tool_name = "place_order".into();
+    assert!(!is_one_order(&asked));
+    assert!(!shown(&asked).can_approve);
+}
+
+/// Cancelling or closing all of them is for whatever there is when it runs,
+/// which no message can show.
+#[test]
+fn an_order_names_what_it_is_for() {
+    let close = json!({"symbol": "SBIN", "exchange": "NSE", "product": "MIS"});
+    for (tool, args, one_order) in [
+        ("place_order", an_order(), true),
+        ("place_smart_order", an_order(), true),
+        (
+            "modify_order",
+            json!({"order_id": "26010200001", "quantity": 5}),
+            true,
+        ),
+        ("cancel_order", json!({"order_id": "26010200001"}), true),
+        ("cancel_order", json!({"order_id": " "}), false),
+        ("close_position", close, true),
+        ("close_position", json!({}), false),
+        ("cancel_all_orders", json!({}), false),
+        ("close_all_positions", json!({}), false),
+    ] {
+        let asked = one(tool, args);
+        assert_eq!(is_one_order(&asked), one_order, "{}", tool);
+        let asked = shown(&asked);
+        assert_eq!(asked.can_approve, one_order, "{}: {}", tool, asked.text);
+        assert_eq!(asked.text.contains(FOR_ALL), !one_order, "{}", asked.text);
+    }
 }

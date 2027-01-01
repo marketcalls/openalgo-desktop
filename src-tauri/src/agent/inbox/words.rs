@@ -43,7 +43,7 @@ pub fn subject_of(opening: &str) -> String {
 }
 
 /// What a call does: `order`, `connector` or `confirmation` (a save).
-pub(crate) fn call_kind(tool: &str) -> &'static str {
+fn call_kind(tool: &str) -> &'static str {
     if MUTATING_TOOLS.contains(&tool) {
         "order"
     } else if tool == CONNECTOR_TOOL {
