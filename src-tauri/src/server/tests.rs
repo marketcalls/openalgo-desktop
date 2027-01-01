@@ -898,7 +898,7 @@ fn take_sign_in_upload(routes: &mut Vec<String>) {
         "POST {}",
         crate::server::routes::agent::chatgpt::IMPORT_PATH
     );
-    let listed = routes.iter().any(|r| *r == upload);
+    let listed = routes.contains(&upload);
     assert_eq!(listed, crate::edition::SERVER, "{}", upload);
     routes.retain(|r| *r != upload);
 }
