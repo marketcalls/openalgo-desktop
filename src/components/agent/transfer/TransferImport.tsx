@@ -19,6 +19,7 @@ import {
 } from '@/api/agentTransfer'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { isTooManyTicked, TOO_MANY_TICKED } from '@/lib/agent/transfer'
 import { TransferResultView, TransferReviewView } from './TransferReview'
 
 export interface TransferImportProps {
@@ -38,6 +39,7 @@ export function TransferImport({
   onClose,
 }: TransferImportProps) {
   const [choices, setChoices] = useState<TransferChoices>({})
+  const [refusedTick, setRefusedTick] = useState(false)
   const queryClient = useQueryClient()
   const reviewKey = [...transferQueryKeys.all, 'review', uploadKey, choices]
   const review = useQuery({
@@ -84,11 +86,14 @@ export function TransferImport({
           choices={choices}
           onChoices={(next) => {
             save.reset()
-            setChoices(next)
+            const tooMany = isTooManyTicked(next)
+            setRefusedTick(tooMany)
+            if (!tooMany) setChoices(next)
           }}
         />
       ) : null}
       {review.isPending ? <Skeleton className="h-48 w-full" /> : null}
+      {refusedTick ? <AlertLine message={TOO_MANY_TICKED} /> : null}
       {blocked ? <AlertLine message={blocked} /> : null}
       {error ? (
         <AlertLine

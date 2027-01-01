@@ -189,8 +189,8 @@ them.
 ## Moving the Agent
 
 `/agent/api/transfer/*` (web: blueprints/agent_transfer.py at 59a10bb48), for a
-signed-in session. Used by the section "Move" of the Agent's settings and the
-dialogs that export and import one bot. Refusals are `{status, message}`.
+signed-in session. Used by the section "Move your agent" of the Agent's settings
+and the dialogs that export and import one bot. Refusals are `{status, message}`.
 
 - `summary` GET, `?bot=`: what an export would hold, counted.
 - `export` GET, `?bot=&memory=0&chats=1`: the file, `application/zip`. Without

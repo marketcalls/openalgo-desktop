@@ -115,7 +115,7 @@ fn kept_host(host: &str, masker: &Masker) -> (String, bool) {
     let hidden = |part: &&str| tunnel || reads_as_token(part, masker);
     let kept: Vec<&str> = made
         .iter()
-        .map(|part| if hidden(&part) { HIDDEN } else { *part })
+        .map(|part| if hidden(part) { HIDDEN } else { *part })
         .collect();
     (format!("{}.{}", kept.join("."), domain), kept != made)
 }

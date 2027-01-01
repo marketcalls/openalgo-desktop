@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   imported: [] as Array<[TransferUpload, TransferChoices, string]>,
   /** What the import answers when the agent changed after the review. */
   changed: null as TransferReview | null,
+  /** The notes of a file whose bot goes into one that is here. */
+  offers: [] as string[],
 }))
 
 vi.mock('@/api/agentTransfer', async (importOriginal) => ({
@@ -30,6 +32,8 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
           counts,
           switches: { may_trade: true, skills: ['swing-scan'] },
           renamed: [{ what: 'learned skill', from: 'trade-plan', to: 'trade-plan-2' }],
+          note_offers: state.offers,
+          note_takes: choices.notes?.['bot-1'] ?? [],
         }),
       ],
     })
@@ -55,6 +59,7 @@ beforeEach(() => {
   state.checked = []
   state.imported = []
   state.changed = null
+  state.offers = []
 })
 
 const FILE = new File(['PK'], 'night-watch.zip', { type: 'application/zip' })
@@ -120,6 +125,24 @@ describe('ImportBotDialog', () => {
     expect(screen.getByText('3 facts added, 1 already here')).toBeInTheDocument()
     expect(screen.getByRole('combobox')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
+  })
+
+  it('takes no more notes than one import can, and keeps the ones that are ticked', async () => {
+    const user = userEvent.setup()
+    state.offers = ['Trades NIFTY only', 'न'.repeat(7_000)]
+    renderDialog()
+    const [short, long] = await screen.findAllByRole('checkbox')
+
+    await user.click(short)
+    await waitFor(() => expect(screen.getAllByRole('checkbox')[0]).toBeChecked())
+    await user.click(long)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Tick fewer notes/)
+    expect(screen.getAllByRole('checkbox')[1]).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => expect(state.imported).toHaveLength(1))
+    expect(state.imported[0][1]).toEqual({ notes: { 'bot-1': ['Trades NIFTY only'] } })
   })
 
   it('says why a file is refused, and imports nothing', async () => {

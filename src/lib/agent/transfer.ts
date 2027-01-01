@@ -6,6 +6,7 @@
 
 import type {
   TransferBotReview,
+  TransferChoices,
   TransferCount,
   TransferCountKind,
   TransferTakeField,
@@ -58,6 +59,23 @@ export function targetValue(target: TransferTarget): string {
 export function targetFrom(value: string): TransferTarget {
   if (value.startsWith('bot:')) return Number(value.slice(4))
   return value === 'builtin' ? 'builtin' : 'new'
+}
+
+/**
+ * The choices travel in the address of a request: the server takes 30,000
+ * characters of them, and an address holds 64 KB, in which a letter that is not
+ * Latin takes nine.
+ */
+const MOST_CHOSEN = 30_000
+const MOST_IN_ADDRESS = 60_000
+
+export const TOO_MANY_TICKED =
+  "That is more ticked at once than an import takes. Tick fewer notes: the others go to the bot's memory archive, where it can look them up."
+
+/** Whether an import takes no more than these choices at once. */
+export function isTooManyTicked(choices: TransferChoices): boolean {
+  const text = JSON.stringify(choices)
+  return text.length > MOST_CHOSEN || encodeURIComponent(text).length > MOST_IN_ADDRESS
 }
 
 export const TAKE_NAMES: Record<TransferTakeField, string> = {
