@@ -10,9 +10,10 @@
 //!   the session store itself), and all of them by a sign-out, a lock, an
 //!   account reset or a quit ([`LiveTurns::stop_all`]).
 //! - A request whose session ended while it was being checked is refused:
-//!   [`LiveTurns::begin`] asks whether it is signed in under the lock its
-//!   end needs to stop the answers, so either the request is refused or its
-//!   answer is stopped.
+//!   [`LiveTurns::begin`] and [`LiveTurns::follow`] ask whether it is
+//!   signed in under the lock its end needs to stop the answers, so either
+//!   the request is refused, or its answer is stopped and its page reads
+//!   nothing more.
 //! - An entry lives as long as its [`Answering`] guard, which the run's task
 //!   holds and drops on every exit path. After its end the tape stays for
 //!   [`KEPT_FOR`], so a page that asks just then misses nothing.
@@ -68,6 +69,11 @@ pub enum NotBegun {
     /// The session that asked ended while the request was being checked.
     SignedOut,
 }
+
+/// The session that wants to follow an answer ended while the request was
+/// being checked.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SignedOut;
 
 #[derive(Default)]
 struct Inner {
@@ -225,16 +231,29 @@ impl LiveTurns {
     }
 
     /// Follow a chat's answer from frame `after` on: the running one, or
-    /// the one that ended less than [`KEPT_FOR`] ago.
-    pub fn follow(&self, conversation: i64, after: usize, session: &str) -> Option<Follower> {
-        let now = Instant::now();
+    /// the one that ended less than [`KEPT_FOR`] ago. `signed_in` is asked
+    /// as [`Ask::signed_in`] is.
+    pub fn follow(
+        &self,
+        conversation: i64,
+        after: usize,
+        session: &str,
+        signed_in: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Option<Follower>, SignedOut> {
         let inner = self.inner.lock();
+        if !signed_in() {
+            return Err(SignedOut);
+        }
+        let now = Instant::now();
         let turn = inner
             .turns
             .iter()
             .rev()
-            .find(|t| t.conversation == conversation && t.is_readable(now, KEPT_FOR))?;
-        Some(turn.follow(after, session))
+            .find(|t| t.conversation == conversation && t.is_readable(now, KEPT_FOR));
+        Ok(turn.map(|t| {
+            t.let_read(session);
+            t.follow(after, session)
+        }))
     }
 
     /// Whether [`LiveTurns::follow`] finds an answer in a chat.

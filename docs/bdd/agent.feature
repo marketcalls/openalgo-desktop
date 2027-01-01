@@ -311,6 +311,15 @@ Feature: The Agent and the chart Assistant
       | the account is reset                             |
       | the day ends at 03:00 IST                        |
 
+  # Source: src-tauri/src/agent/run/registry.rs
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "a_browser_signed_out_meanwhile_does_not_follow_an_answer"
+  @FR-AI-62
+  Scenario: Another browser is signed out as it opens a running answer
+    Given a browser asked the Agent a question and its answer is being written
+    When a second browser opens that conversation and is signed out at that moment
+    Then the second browser reads nothing of the answer
+    And the answer goes on for the browser that asked
+
   # Source: src-tauri/src/agent/chat/mod.rs
   # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_a_second_question_and_an_edit"
   # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"
