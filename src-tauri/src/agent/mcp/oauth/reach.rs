@@ -17,47 +17,22 @@
 //! itself), an answer is read up to [`MAX_BODY`], and nothing here logs an
 //! address, a field or a body.
 
-use crate::agent::mcp::address::{is_this_computer, never_dialled};
-use crate::agent::providers::egress::{unwrap_v4, GuardedResolver, Lookup};
-use crate::flow::nodes::http::guard;
+use crate::agent::mcp::address::is_this_computer;
+use crate::agent::outbound::place::{self, place, Place};
+use crate::agent::providers::egress::Lookup;
 use crate::security::Secret;
 use reqwest_agent::{header, Method, RequestBuilder};
 use serde_json::{Map, Value};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use url::{Host, Url};
+use url::Url;
 
 /// The most of an answer that is read.
 pub const MAX_BODY: usize = 65_536;
 const MAX_ADDRESS_CHARS: usize = 2048;
 const DOCUMENT_TIME: Duration = Duration::from_secs(5);
 const REQUEST_TIME: Duration = Duration::from_secs(10);
-
-/// Where an address is, seen from here.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Place {
-    ThisComputer,
-    Network,
-    Internet,
-    Never,
-}
-
-fn place(ip: IpAddr) -> Place {
-    let ip = unwrap_v4(ip);
-    if never_dialled(ip) {
-        Place::Never
-    } else if ip.is_loopback()
-        || ip.is_unspecified()
-        || crate::server::addr::own_addresses_cached().contains(&ip)
-    {
-        Place::ThisComputer
-    } else if guard::is_refused(ip) {
-        Place::Network
-    } else {
-        Place::Internet
-    }
-}
 
 /// Whether a server at `target`, named from outside, may be reached for a
 /// connector whose own server is at `connector`.
@@ -153,16 +128,8 @@ impl Reach {
     }
 
     async fn resolve(&self, url: &Url) -> Result<Vec<SocketAddr>, Failed> {
-        let name = match url.host().ok_or(Failed::NotSent)? {
-            Host::Ipv4(ip) => return Ok(vec![SocketAddr::new(ip.into(), 0)]),
-            Host::Ipv6(ip) => return Ok(vec![SocketAddr::new(ip.into(), 0)]),
-            Host::Domain(name) => name.to_string(),
-        };
-        let looking = self.lookup.lookup(name);
-        match tokio::time::timeout(DOCUMENT_TIME, looking).await {
-            Ok(Ok(found)) if !found.is_empty() => Ok(found),
-            _ => Err(Failed::NotSent),
-        }
+        let found = place::resolve(&*self.lookup, url).await;
+        found.ok_or(Failed::NotSent)
     }
 
     /// The addresses a request to `url` connects to, every one checked.
@@ -190,13 +157,7 @@ impl Reach {
 
     async fn client(&self, url: &Url) -> Result<reqwest_agent::Client, Failed> {
         let addresses = self.dialled(url).await?;
-        let built = crate::agent::run::client::client_rules(GuardedResolver::system())
-            .map(|rules| {
-                rules
-                    .no_proxy()
-                    .pool_max_idle_per_host(0)
-                    .resolve_to_addrs(url.host_str().unwrap_or_default(), &addresses)
-            })
+        let built = place::pinned(url, &addresses)
             .and_then(|rules| rules.build().map_err(|e| e.to_string()));
         built.map_err(|_| {
             tracing::error!("The client for a connector's sign-in could not be built");
@@ -356,28 +317,6 @@ mod tests {
         assert!(!may_reach(&[Never], &[ThisComputer], true));
         assert!(!may_reach(&[], &on_the_net, false));
         assert!(!may_reach(&[Internet], &[], false));
-    }
-
-    #[test]
-    fn each_address_has_its_place() {
-        for (address, expected) in [
-            ("8.8.8.8", Place::Internet),
-            ("127.0.0.1", Place::ThisComputer),
-            ("127.9.9.9", Place::ThisComputer),
-            ("0.0.0.0", Place::ThisComputer),
-            ("::1", Place::ThisComputer),
-            ("::ffff:127.0.0.1", Place::ThisComputer),
-            ("10.1.2.3", Place::Network),
-            ("100.64.0.9", Place::Network),
-            ("fd12::1", Place::Network),
-            ("169.254.169.254", Place::Never),
-            ("::ffff:169.254.169.254", Place::Never),
-            ("fd00:ec2::254", Place::Never),
-            ("224.0.0.1", Place::Never),
-            ("255.255.255.255", Place::Never),
-        ] {
-            assert_eq!(place(address.parse().unwrap()), expected, "{}", address);
-        }
     }
 
     struct Fixed(Vec<&'static str>);

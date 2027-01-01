@@ -2150,6 +2150,109 @@ Feature: The Agent and the chart Assistant
     When the trader signs in to the connector again, perhaps with another account
     Then the approval given before sends nothing
 
+  # Source: src-tauri/src/agent/tools/mcp/media.rs, src-tauri/src/agent/media/found.rs
+  # Test: src-tauri/src/agent/mcp/tests/media.rs "what_an_answer_marks_as_media_is_in_the_chat"
+  # Test: src/components/agent/Message.media.test.tsx "shows an image and a video from this server under the answer"
+  @FR-AI-91
+  Scenario: A connector makes an image
+    Given a connector that makes images
+    When the trader asks for one and the connector answers with it
+    Then the chat shows it under the answer, and in the step of that call
+    And it is there again when the chat is opened later
+
+  # Source: src-tauri/src/agent/tools/mcp/media.rs, src-tauri/src/agent/media/links.rs
+  # Test: src-tauri/src/agent/mcp/tests/media.rs "an_address_the_answer_names_is_shown_only_when_it_is_chosen"
+  # Test: src-tauri/src/agent/media/tests.rs "only_the_exact_address_of_its_own_chat_is_found"
+  @FR-AI-91
+  Scenario: An answer that only names an address
+    When a connector's answer names the address of a video in its text
+    Then nothing is fetched and the Agent is told that it is not shown
+    And the Agent can show exactly that address, in this chat only
+
+  # Source: src-tauri/src/agent/media/fetch.rs, src-tauri/src/agent/outbound/place.rs
+  # Test: src-tauri/src/agent/media/tests.rs "only_the_public_internet_is_reached"
+  # Test: src-tauri/src/agent/media/tests.rs "a_redirect_is_followed_when_each_step_is_allowed"
+  # Test: src-tauri/src/agent/media/tests.rs "what_openalgo_does_not_show_is_not_found"
+  # Test: src-tauri/src/agent/media/tests.rs "what_is_not_what_it_says_is_not_kept"
+  # Test: src-tauri/src/agent/media/tests.rs "a_body_over_the_limit_is_not_read_to_its_end"
+  # Test: src-tauri/src/agent/mcp/tests/media.rs "show_media_says_what_became_of_the_item"
+  @FR-AI-91
+  Scenario Outline: Media that is not kept
+    When a connector answers with <item>
+    Then nothing of it is kept
+    And the Agent is told why, and the answer goes on
+
+    Examples:
+      | item                                                    |
+      | an address on this computer or its network              |
+      | an address that sends OpenAlgo on to such a one         |
+      | a page that calls itself an image                       |
+      | an SVG drawing                                          |
+      | an image or sound over 20 MB, or a video over 100 MB    |
+
+  # Source: src-tauri/src/server/routes/agent/media.rs, src-tauri/src/agent/media/serving.rs
+  # Test: src-tauri/src/server/tests/agent_media.rs "the_owner_gets_the_file_and_it_can_only_be_media"
+  # Test: src-tauri/src/server/tests/agent_media.rs "nobody_else_gets_it"
+  # Test: src-tauri/src/server/tests/agent_media.rs "a_part_of_the_file_is_sent_when_it_is_asked_for"
+  @FR-AI-92
+  Scenario: The chat loads its media from OpenAlgo
+    Given an image in a chat of the signed-in trader
+    When the chat shows or downloads it
+    Then it comes from OpenAlgo and can be nothing but an image
+    And without the trader's sign-in, or through another chat, there is no answer with it
+
+  # Source: src-tauri/src/agent/media/store.rs
+  # Test: src-tauri/src/agent/media/tests.rs "a_deleted_chat_takes_its_media_with_it_and_no_other"
+  # Test: src-tauri/src/agent/media/tests.rs "an_account_reset_removes_every_chats_media"
+  # Test: src-tauri/src/agent/media/tests.rs "a_start_removes_what_no_chat_names"
+  # Test: src-tauri/src/server/tests/agent_media.rs "a_deleted_chat_leaves_nothing_to_load"
+  @FR-AI-92
+  Scenario Outline: When kept media goes
+    Given chats with images, videos and sound
+    When <event>
+    Then <gone> is removed from this computer
+
+    Examples:
+      | event                              | gone                                  |
+      | the trader deletes a chat          | what that chat kept, and no other     |
+      | the account is reset               | what every chat kept                  |
+      | OpenAlgo starts after a power cut  | a file that belongs to no chat        |
+
+  # Source: src-tauri/src/agent/media/store.rs
+  # Test: src-tauri/src/agent/media/tests.rs "a_chat_and_the_computer_keep_only_so_much"
+  @FR-AI-92
+  Scenario: The room for media is used up
+    Given a chat with 200 items, or 2 GB of media in every chat together
+    When a connector answers with another item
+    Then it is not kept, and the Agent is told that there is no room
+
+  # Source: src-tauri/src/agent/tools/mcp/query.rs, src-tauri/src/agent/tools/mcp/answer.rs
+  # Test: src-tauri/src/agent/mcp/tests/queries.rs "a_list_of_records_is_queried_without_another_call"
+  # Test: src-tauri/src/agent/mcp/tests/queries.rs "a_list_of_records_goes_as_a_table_in_fewer_pages"
+  @FR-AI-93
+  Scenario: A question over a long answer
+    Given a connector answered with a list of 500 companies
+    When the Agent needs the ten that rose the most
+    Then it picks them out of the whole list in one step
+    And the connector is not asked again
+
+  # Source: src-tauri/src/agent/tools/mcp/query.rs
+  # Test: src-tauri/src/agent/tools/mcp/query/tests.rs "a_query_reads_the_table_and_nothing_else"
+  # Test: src-tauri/src/agent/tools/mcp/query/tests.rs "a_runaway_query_is_stopped_in_time"
+  @FR-AI-93
+  Scenario: What such a question can reach
+    When the Agent's question names a file, another table, a setting or a change
+    Then it is refused and nothing is read or changed
+    And a question that takes too long or too much memory is ended
+
+  # Source: src-tauri/src/agent/tools/mcp/call.rs
+  # Test: src-tauri/src/agent/mcp/tests/action.rs "a_query_reads_what_was_approved_and_sends_nothing"
+  @FR-AI-93
+  Scenario: A question over the answer of an approved request
+    Given the trader approved a request and its answer is a long list
+    When the Agent asks a question over that answer
+    Then it reads the answer that is there and sends nothing
+
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "openalgos_own_mcp_server_is_refused"

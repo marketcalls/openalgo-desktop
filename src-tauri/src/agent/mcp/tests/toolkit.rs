@@ -18,13 +18,13 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-struct Setup {
+pub(super) struct Setup {
     t: TestCtx,
-    server: Arc<FakeServer>,
-    clock: Arc<FakeClock>,
+    pub(super) server: Arc<FakeServer>,
+    pub(super) clock: Arc<FakeClock>,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let t = build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
     let server = Arc::new(FakeServer::default());
     let clock = Arc::new(FakeClock::default());
@@ -47,7 +47,7 @@ impl Setup {
         (crate::agent::tools::mcp::GROUP.build)(c)
     }
 
-    async fn call(&self, tool: &str, args: Value, message: &str) -> ToolOutcome {
+    pub(super) async fn call(&self, tool: &str, args: Value, message: &str) -> ToolOutcome {
         let c = self.ctx(Surface::Chat, message);
         let tools = self.tools(&c);
         let t = tools.iter().find(|t| t.spec().name == tool).unwrap();
@@ -62,7 +62,7 @@ pub(super) fn payload(out: &ToolOutcome) -> Value {
     serde_json::from_str(&lines[1..lines.len() - 1].join("\n")).unwrap()
 }
 
-const ASKED: &str = "SBIN daily history for 3 months please";
+pub(super) const ASKED: &str = "SBIN daily history for 3 months please";
 
 #[tokio::test]
 async fn building_it_does_no_network_work() {
@@ -73,7 +73,7 @@ async fn building_it_does_no_network_work() {
     );
     let tools = s.tools(&s.ctx(Surface::Chat, ""));
     let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
-    assert_eq!(names, ["list_mcp_tools", "call_mcp_tool"]);
+    assert_eq!(names, ["list_mcp_tools", "call_mcp_tool", "show_media"]);
     assert!(s.server.seen.lock().is_empty());
     assert!(tools.iter().all(|t| !t.spec().needs_approval));
 }
@@ -362,7 +362,16 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
         assert!(page.get("truncated").is_none());
         assert_eq!(page["content"]["symbol"], "SBIN");
         assert_eq!(page["content"]["next_end_date"], "2026-01-01");
-        joined.extend(page["content"]["data"].as_array().unwrap().clone());
+        let table = &page["content"]["data"];
+        for row in table["rows"].as_array().unwrap() {
+            let names = table["columns"].as_array().unwrap().iter();
+            let names = names.map(|name| name.as_str().unwrap().to_string());
+            let values = row.as_array().unwrap().iter().cloned();
+            joined.push(Value::Object(names.zip(values).collect()));
+        }
+        let note = page["note"].as_str().unwrap();
+        assert!(note.starts_with("data is given as columns and rows"));
+        assert!(note.contains("all 168 rows at once"), "{}", note);
     }
     assert_eq!(Value::Array(joined), answer["data"]);
 }

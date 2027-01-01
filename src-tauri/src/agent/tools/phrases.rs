@@ -387,6 +387,7 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Step::Connector,
         Plain("Asking to act in a connector"),
     ),
+    ("show_media", Step::Connector, Plain("Showing a picture")),
 ];
 
 /// The names of every tool with a row.

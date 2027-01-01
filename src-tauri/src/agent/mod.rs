@@ -48,6 +48,8 @@
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
 //!   trader's own) and the EXTERNAL DATA prompt section.
+//! - `media/`: the images, videos and sound a connector made, kept with their
+//!   chat (migration `136_agent_media`).
 //! - `skills/`: the authoring guidance the Agent reads on demand and the
 //!   SKILLS prompt section.
 //! - `settings/`, `providers/`, `catalog/`, `models/`, `resolver`, `plan`,
@@ -85,6 +87,7 @@ pub mod follow_ups;
 pub mod indicators;
 pub mod long_chats;
 pub mod mcp;
+pub mod media;
 pub mod models;
 pub mod openui;
 pub mod outbound;
@@ -151,6 +154,8 @@ pub struct AgentModule {
     voice: voice::VoiceModule,
     /// The external data servers, their clients and answers being paged.
     mcp: mcp::ExternalData,
+    /// The images, videos and sound of the chats.
+    media: media::Media,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
@@ -180,6 +185,7 @@ impl AgentModule {
             plan: RwLock::new(Arc::new(NoPlanSignIn)),
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
+            media: media::Media::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
         }
@@ -258,6 +264,7 @@ impl AgentModule {
         self.plan().stop();
         // And one to a connector.
         self.mcp.sign_ins().stop();
+        self.media.links().clear();
         self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
@@ -325,6 +332,11 @@ impl AgentModule {
         &self.mcp
     }
 
+    /// The images, videos and sound of the chats.
+    pub fn media(&self) -> &media::Media {
+        &self.media
+    }
+
     /// The ChatGPT plan's sign-in (none until the ChatGPT part installs it).
     pub fn plan(&self) -> Arc<dyn PlanSignIn> {
         self.plan.read().clone()
@@ -377,6 +389,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
         folds.sessions_ended(ids);
         runs.sessions_ended(ids);
     });
+    let started = std::time::SystemTime::now();
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
@@ -399,6 +412,10 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
             if let Err(e) = app.blocking(safety::audit::own_earlier_rows).await {
                 tracing::warn!("Earlier Agent calls keep no bot of theirs: {}", e);
+            }
+            let sweep = move |c: &crate::state::AppState| media::store::sweep(c, started);
+            if let Err(e) = app.blocking(sweep).await {
+                tracing::warn!("The media of the chats could not be tidied: {}", e);
             }
             if let Err(e) = app.blocking(skills::service::settle_names).await {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);

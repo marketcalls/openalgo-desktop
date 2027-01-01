@@ -732,6 +732,27 @@ async fn a_long_answer_is_read_on_without_another_request() {
     assert_eq!(sent(&d.server).len(), 1);
 }
 
+/// What an approved request answered can be queried, and a query is no way to
+/// send a request that waits for the trader.
+#[tokio::test]
+async fn a_query_reads_what_was_approved_and_sends_nothing() {
+    let d = desk();
+    let rows: Vec<Value> = (0..30).map(|i| json!({"note": i, "text": "a"})).collect();
+    let text = json!({"data": rows}).to_string();
+    *d.server.call_result.lock() = json!({"content": [{"type": "text", "text": text}]});
+    d.with_acme().await;
+    let mut query = note();
+    query.insert("sql".into(), json!("SELECT max(note) FROM result"));
+    let call = agent_tools(&d)[1].clone();
+    let before = call.call(&turn(&d), query.clone()).await;
+    assert!(!before.is_ok() && sent(&d.server).is_empty());
+    let asked = asked(&d, &note()).await.unwrap();
+    approve(&d, &note(), &asked).await;
+    let found = payload(&call.call(&turn(&d), query).await);
+    assert_eq!(found["rows"], json!([[29]]));
+    assert_eq!(sent(&d.server).len(), 1);
+}
+
 // -- Through a whole answer --------------------------------------------------
 
 const CONNECTORS: &[ToolGroup] = &[GROUP];

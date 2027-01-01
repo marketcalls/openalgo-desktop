@@ -283,6 +283,8 @@ mod agent_external;
 mod agent_connector_sign_in;
 // What a card in an answer reads (blueprints/agent_views.py).
 mod agent_views;
+// The images, videos and sound of a chat (blueprints/agent_media.py).
+mod agent_media;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).

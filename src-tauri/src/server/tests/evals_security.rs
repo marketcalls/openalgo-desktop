@@ -407,6 +407,7 @@ const SQL_FORMATS: &[(&str, usize, &str)] = &[
     ("agent/mcp/store.rs", 2, "constant column list"),
     ("agent/models/secrets.rs", 1, "a list of ? placeholders"),
     ("agent/models/store/mod.rs", 3, "constant column list and a fixed clause"),
+    ("agent/tools/mcp/query.rs", 2, "quoted column names of a table in memory; ? placeholders"),
     ("chartink/store.rs", 7, "constant column lists; migration table and column names"),
     ("db/duckdb/migrations.rs", 6, "migration table, column and sequence names"),
     ("db/sqlite/action_center.rs", 3, "constant column list; a column from a fixed list"),

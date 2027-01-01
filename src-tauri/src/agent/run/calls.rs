@@ -286,7 +286,7 @@ impl Calls<'_> {
         });
         if outcome.is_ok() {
             for frame in self.ctx.viz.drain() {
-                out.send(frame);
+                out.send(frame.of_call(call_id));
             }
         }
         if loaded {

@@ -38,7 +38,7 @@ semver = "1"
 # cache and `fallible_uint` the u64/usize conversions 0.32 always had (0.38
 # made both optional); without the other default (`ffi-sqlite-wasm-rs`), which
 # only a wasm32 build uses.
-rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache", "fallible_uint"] }
+rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache", "fallible_uint", "hooks", "limits"] }
 duckdb = { version = "1.0", features = ["bundled", "parquet"] }
 # Connections come from db::sqlite::manager (r2d2_sqlite has no release for
 # rusqlite 0.41).

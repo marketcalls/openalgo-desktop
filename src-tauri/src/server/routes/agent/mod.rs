@@ -37,6 +37,7 @@ pub mod external;
 pub mod follow_ups;
 pub mod levels;
 pub mod long_chats;
+pub mod media;
 pub mod orders;
 pub mod skills;
 pub mod usage;
@@ -138,6 +139,9 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/views/{id}/{view}/state", Method::PUT, || {
             put(views::save_state).layer(DefaultBodyLimit::max(views::MAX_BODY_BYTES))
         }),
+        spec("/agent/api/media/{chat}/{id}", Method::GET, || {
+            get(media::get_one)
+        }),
         spec("/agent/api/audit", Method::GET, || get(audit::list)),
         spec("/agent/api/orders/preview", Method::GET, || {
             get(orders::preview)
@@ -179,9 +183,11 @@ pub const TEST: u8 = 2;
 pub const VIEWS: u8 = 3;
 /// What the trader picks in a view.
 pub const VIEW_STATE: u8 = 4;
+/// The images, videos and sound of a chat.
+pub const MEDIA: u8 = 5;
 
 /// The signed-in caller of a route, counted against one of the Agent's
-/// rate limits first (`LIMIT`: one of the five above).
+/// rate limits first (`LIMIT`: one of the six above).
 /// Match it as
 /// `Caller(c): ApiCaller`.
 pub struct Caller<const LIMIT: u8>(pub crate::agent::chat::Caller);
@@ -196,6 +202,8 @@ pub type TestCaller = Caller<TEST>;
 pub type ViewCaller = Caller<VIEWS>;
 /// The caller that keeps a view's picked values (60 a minute).
 pub type ViewStateCaller = Caller<VIEW_STATE>;
+/// The caller that loads a chat's media (600 a minute).
+pub type MediaCaller = Caller<MEDIA>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -212,6 +220,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
             TEST => Bucket::AgentTest,
             VIEWS => Bucket::AgentViews,
             VIEW_STATE => Bucket::AgentViewState,
+            MEDIA => Bucket::AgentMedia,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();

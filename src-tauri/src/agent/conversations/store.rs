@@ -445,6 +445,7 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         "DELETE FROM ag_queued_message WHERE conversation_id = ?1",
         [id],
     )?;
+    crate::agent::media::store::forget_chat(&tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(true)

@@ -49,6 +49,7 @@ use super::registry::McpServerSpec;
 use super::server_info;
 use super::transport::{Clock, Failure, Header, Timeouts, Transport, MAX_RESPONSE_CHARS};
 use super::wire::{content_text, parse_sse, pick_response, Reply};
+use crate::agent::media::found::{self, Found};
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,6 +79,10 @@ pub fn user_agent() -> String {
 pub struct ToolResult {
     pub text: String,
     pub structured: Option<Value>,
+    /// What it marks as media.
+    pub media: Vec<Found>,
+    /// The media addresses its text names.
+    pub links: Vec<Found>,
     pub elapsed_ms: u64,
 }
 
@@ -334,9 +339,12 @@ impl McpClient {
                 text,
             ));
         }
+        let (content, structured) = (result.get("content"), result.get("structuredContent"));
         Ok(ToolResult {
             text,
-            structured: result.get("structuredContent").cloned(),
+            media: found::in_answer(content, arguments),
+            links: found::links_in_answer(content, structured, arguments),
+            structured: structured.cloned(),
             elapsed_ms,
         })
     }

@@ -197,3 +197,69 @@ Different from the web, each on purpose:
   (`client_id_metadata_document`), which needs a public document route. A service
   that takes only those asks the trader for a client ID instead. Nor the web's
   `BroadcastChannel` between its two pages, which the desktop does not have.
+
+## Images, video and sound from connectors (#2709, #2733)
+
+An answer's image, sound or embedded file block, and a resource link that names a
+media type, is shown in the chat by itself. An address that an answer only names is
+offered to the Agent with what it shows, and is drawn when the Agent calls
+`show_media` with exactly that address in the same chat. OpenAlgo fetches the item,
+keeps it with the chat (`<data folder>/agent_media/<chat>/`, `ag_media`) and serves
+it from `GET /agent/api/media/{chat}/{id}`.
+
+What differs from the web:
+
+- **The address is checked where it is dialled**, at each of three redirects at most:
+  https on port 443, a name whose every address is on the public internet, looked up
+  once, and the request goes to those addresses. No proxy, no cookie, no referrer, and
+  a compressed answer is refused, so that the limit counts what is kept.
+- **Limits are fixed**: 20 MB an image or sound, 100 MB a video, as the web's
+  defaults. The web also reads them from `.env`.
+- **A limit for every chat together**: 2 GB. The web has one per chat only (200 items,
+  the same here).
+- **Nothing is kept for an answer nobody sees.** A run without a saved chat, and one
+  without a page (voice), shows no media and says so to the Agent.
+- **The served file is not kept by the browser** (`no-store`; the web allows a day),
+  so that it is gone with the chat and the sign-in. A video asks for parts, as on the
+  web.
+- **An account reset removes the files**, as it removes the chats. A fresh start
+  keeps both.
+- **The addresses an answer named are forgotten** with the chat, at a sign-out and
+  after a day. They are kept for 64 chats; the web keeps 512.
+- **The tool order is the web's**: `show_media` comes before `request_mcp_action`.
+- **Not carried over:** sending the item on to Telegram or WhatsApp, which the
+  desktop's Agent does not write in.
+
+## Questions over a long answer (#2579)
+
+`call_mcp_tool` takes `sql`, one SELECT over the table `result`, and a list of
+records is paged as `columns` and `rows`, as on the web.
+
+- **SQLite in memory and not DuckDB.** What the model writes runs inside OpenAlgo, so
+  it needs a limit on its time and on its memory, no file and no network. By DuckDB's
+  own documentation some of its operations can take more memory than its limit allows
+  ("Out of memory errors", 1.3); nobody has measured here how far that goes for the
+  web's queries. In SQLite each text has a limit of its own, each table, function and statement
+  is allowed by name before the query runs (`sqlite3_set_authorizer`), and the time
+  and memory are looked at every few steps. What the model may notice: true and false
+  are 1 and 0, a list or an object inside a record is JSON text, and functions only
+  DuckDB has are refused by name. Its tool description says that the query runs in
+  SQLite.
+- **Two queries at a time**, whatever the number of chats.
+- **A row longer than the whole answer is refused** with the advice to name fewer
+  columns. The web sends one such row whole.
+- As on the web, a tool that asks first is never asked again for a query: the query
+  reads the answer while it is kept (five minutes), and after that it is refused. A new
+  request needs a new approval, and `request_mcp_action` takes no `sql`.
+
+## The chat's own small parts
+
+- **Used in this session** (#2816) lists the connectors, skills and web pages a chat
+  used. `web_research` counts as the web; the web's list lacks it. The connectors' own
+  views, which the web adds in the same pull request, are not carried.
+- **Try in chat** (#2698) on a connector's page opens the Agent with a first question
+  about it written in the box. It sends nothing. It is not offered for a connector
+  that could not answer, and says why.
+- **Sign in to ChatGPT again** (#2567): the Agent's page says so when the earlier kind
+  of sign-in was removed, and a plan's own refusals are told in the chat in plain
+  words.

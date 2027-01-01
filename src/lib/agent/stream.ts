@@ -41,7 +41,7 @@ import type {
 } from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+export const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 /** Every route in `blueprints/agent.py` lives under this prefix. */
 export const AGENT_API_BASE = '/agent/api'
@@ -176,6 +176,18 @@ export interface VizFrame {
   title: string
   /** The service the data came from, so provenance is never a guess. */
   source: string
+}
+
+/**
+ * The images, videos or audio a connector's answer carried, kept on this
+ * server. Sent right after the `tool_end` of the call named by `tool_id`.
+ * `items` is read through `readMedia` before anything draws: only a path on
+ * this server's media route is ever loaded.
+ */
+export interface MediaFrame {
+  type: 'media'
+  tool_id: string
+  items: unknown[]
 }
 
 /** Commands for the `/charts` terminal to apply. */
@@ -318,6 +330,7 @@ export type AgentFrame =
   | ReasoningFrame
   | UiFrame
   | VizFrame
+  | MediaFrame
   | ChartCommandFrame
   | ConfirmFrame
   | NoticeFrame

@@ -171,7 +171,7 @@ fn number_of(url: &Url) -> Option<IpAddr> {
 }
 
 /// Link-local, multicast or reserved (240.0.0.0/4).
-pub(super) fn never_dialled(ip: IpAddr) -> bool {
+pub fn never_dialled(ip: IpAddr) -> bool {
     is_refused(ip)
         || match unwrap_v4(ip) {
             IpAddr::V4(ip) => ip.is_multicast() || ip.octets()[0] >= 240,

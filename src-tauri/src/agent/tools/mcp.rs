@@ -1,13 +1,16 @@
 //! External data over MCP: one toolkit for every connector switched on (the
 //! web's `services/agent/tools/mcp.py`, toolkit `mcp`).
 //!
-//! Three tools, whatever the number of servers: `list_mcp_tools` returns a
+//! Four tools, whatever the number of servers: `list_mcp_tools` returns a
 //! catalogue (or one tool in full), and `call_mcp_tool` checks the server
 //! and the tool against the registry and the live list, builds the
 //! arguments through the taint boundary (`agent::mcp::taint`, a desktop
 //! fix of the web's D-021) and calls it. The arguments are not checked
 //! against the server's schema: the server is the authority, and its
 //! refusal comes back as a tool error the model can act on.
+//!
+//! An image, video or sound an answer carries is shown in the chat
+//! ([`media`]), and `show_media` shows one it only names.
 //!
 //! What needs the trader goes through `request_mcp_action` ([`action`]): the
 //! exact request on a card, sent once they approved it. It is offered while
@@ -22,13 +25,17 @@
 //! the trader changed, switched off or deleted while the turn runs is sent
 //! nothing more.
 //!
-//! A long answer is paged ([`paging`]); the full text is kept five minutes
-//! so page two needs no second call, and page one always calls, so a live
-//! snapshot is never served from memory.
+//! A long answer is paged ([`paging`]), and a list of records in it can be
+//! queried ([`query`]); the full text is kept five minutes so neither needs a
+//! second call, and page one always calls, so a live snapshot is never served
+//! from memory.
 
 mod action;
+mod answer;
 mod call;
+mod media;
 mod paging;
+mod query;
 mod sign_in;
 
 use super::specs::web_or_log;
@@ -55,6 +62,8 @@ use std::sync::Arc;
 
 /// The tool that sends one request after the trader approved it.
 pub const ACTION: &str = "request_mcp_action";
+/// The tool that shows an image, video or sound a connector named.
+const SHOW: &str = "show_media";
 
 /// Ceiling on the arguments the model may send on its own, serialised as the
 /// web measures them.
@@ -83,20 +92,25 @@ fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
         .mcp()
         .offered(&ctx.app, ctx.surface, &ctx.scope);
     let asks = servers.iter().any(|s| s.may_ask());
+    let links_since = ctx.app.agent.media().links().generation();
     [
         ("list_mcp_tools", Which::List),
         ("call_mcp_tool", Which::Call),
+        (SHOW, Which::Show),
         (ACTION, Which::Act),
     ]
     .into_iter()
     .filter(|(name, _)| asks || *name != ACTION)
     .filter_map(|(name, kind)| {
         let mut spec = web_or_log(GROUP.key, name)?;
-        spec.description = Cow::Owned(described(&spec.description, &servers));
+        if kind != Which::Show {
+            spec.description = Cow::Owned(described(&spec.description, &servers));
+        }
         Some(Arc::new(McpTool {
             spec,
             kind,
             servers: servers.clone(),
+            links_since,
         }) as Arc<dyn AgentTool>)
     })
     .collect()
@@ -132,12 +146,16 @@ enum Which {
     List,
     Call,
     Act,
+    Show,
 }
 
 struct McpTool {
     spec: ToolSpec,
     kind: Which,
     servers: Vec<Arc<McpServerSpec>>,
+    /// `Links::generation` as the run began: what its connectors name after
+    /// the trader signed out is not kept.
+    links_since: u64,
 }
 
 #[derive(Serialize)]
@@ -176,22 +194,6 @@ struct Described<'a> {
     server: &'a str,
     title: &'a str,
     tool: OneTool,
-}
-
-#[derive(Serialize)]
-struct Answer<'a> {
-    ok: bool,
-    server: &'a str,
-    tool: &'a str,
-    page: usize,
-    pages: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rows: Option<String>,
-    content: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    truncated: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -441,6 +443,7 @@ impl AgentTool for McpTool {
             Which::List => self.list(ctx, &args).await,
             Which::Call => call::call(self, ctx, &args).await,
             Which::Act => action::not_asked(self, ctx, &args).await,
+            Which::Show => media::show(ctx, &args).await,
         }
     }
 
@@ -451,7 +454,7 @@ impl AgentTool for McpTool {
     async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
         match self.kind {
             Which::Act => action::asks(self, ctx, args).await,
-            Which::List | Which::Call => None,
+            Which::List | Which::Call | Which::Show => None,
         }
     }
 
@@ -463,7 +466,7 @@ impl AgentTool for McpTool {
     ) -> ToolOutcome {
         match self.kind {
             Which::Act => action::approved(self, ctx, &args, mark).await,
-            Which::List | Which::Call => self.call(ctx, args).await,
+            Which::List | Which::Call | Which::Show => self.call(ctx, args).await,
         }
     }
 

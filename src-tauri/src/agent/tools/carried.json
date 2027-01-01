@@ -42,13 +42,6 @@
       "why": "A tool that needs the trader's approval is listed and marked (openalgo#2567).",
       "from": "calling this costs little.",
       "to": "calling this costs little. A tool marked ``approval_required`` runs\nonly through request_mcp_action."
-    },
-    {
-      "tool": "call_mcp_tool",
-      "web_commit": "1bd41268d",
-      "why": "The Agent no longer only reads: what acts goes through request_mcp_action (openalgo#2567).",
-      "from": "Read-only: nothing here changes the account. Use list_mcp_tools first if\nyou are unsure of the tool's name or arguments.",
-      "to": "Runs only a tool that needs no approval. A tool list_mcp_tools marks\n``approval_required`` is refused here; ask for it with\nrequest_mcp_action instead. Use list_mcp_tools first if you are unsure\nof the tool's name or arguments."
     }
   ]
 }

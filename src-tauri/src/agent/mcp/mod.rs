@@ -74,6 +74,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use store::Keys;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use transport::{Clock, HttpTransport, SystemClock, Transport};
 
 /// How long a full answer is kept for paging (the web's
@@ -148,12 +149,17 @@ impl Answers {
     }
 }
 
+/// The queries over kept answers that run at the same time.
+const AT_ONCE: usize = 2;
+
 /// The connectors' clients and the answers being paged.
 pub struct ExternalData {
     /// The connectors as last read: one entry, `None` never kept.
     saved: TtlCache<(), Option<Arc<Vec<Connector>>>>,
     clients: Mutex<HashMap<String, Arc<McpClient>>>,
     answers: Mutex<Answers>,
+    /// The queries over kept answers that run ([`AT_ONCE`]).
+    queries: Arc<Semaphore>,
     /// The sign-ins in the browser that wait, and the renewals that run.
     sign_ins: Flows,
     renewals: Renewals,
@@ -182,6 +188,7 @@ impl Default for ExternalData {
             saved: TtlCache::new(1, SAVED_TTL),
             clients: Mutex::new(HashMap::new()),
             answers: Mutex::new(Answers::default()),
+            queries: Arc::new(Semaphore::new(AT_ONCE)),
             sign_ins: Flows::default(),
             renewals: Renewals::default(),
             dialer: RwLock::new(Arc::new(http) as Dialer),
@@ -374,6 +381,12 @@ impl ExternalData {
     pub fn answer(&self, key: &str) -> Option<Arc<String>> {
         let now = self.clock.read().now();
         self.answers.lock().get(key, now)
+    }
+
+    /// A place among the queries over kept answers, free again once dropped.
+    pub async fn querying(&self) -> Option<OwnedSemaphorePermit> {
+        // The places are never closed, so this only waits.
+        self.queries.clone().acquire_owned().await.ok()
     }
 
     /// Keep a full answer for paging.

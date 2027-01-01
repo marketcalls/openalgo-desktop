@@ -55,11 +55,18 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 /// not have, and what it reads instead: the tool, the web's words (in its
 /// description once), ours. On the web a view may also read a connector's
 /// tool that the trader set to Allow.
-const DESKTOP_WORDS: [(&str, &str, &str); 1] = [(
-    "render_ui",
-    "Bind what OpenAlgo or a connector set to Allow can read with Query;",
-    "Bind what OpenAlgo can read with Query;",
-)];
+const DESKTOP_WORDS: [(&str, &str, &str); 2] = [
+    (
+        "render_ui",
+        "Bind what OpenAlgo or a connector set to Allow can read with Query;",
+        "Bind what OpenAlgo can read with Query;",
+    ),
+    (
+        "call_mcp_tool",
+        "instead of reading\npage after page.",
+        "instead of reading\npage after page. It runs in SQLite: true and false are 1 and 0.",
+    ),
+];
 
 /// The web's description of tool `name` in the desktop's words.
 pub(super) fn desktop_words(name: &str, web: &str) -> String {
@@ -249,8 +256,7 @@ mod tests {
             [
                 ("list_chart_indicators", "501198289"),
                 ("save_openscript", "08a402652"),
-                ("list_mcp_tools", "1bd41268d"),
-                ("call_mcp_tool", "1bd41268d")
+                ("list_mcp_tools", "1bd41268d")
             ]
         );
     }

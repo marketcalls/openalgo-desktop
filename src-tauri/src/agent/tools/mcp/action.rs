@@ -29,7 +29,7 @@
 //!
 //! [`McpClient::act`]: crate::agent::mcp::client::McpClient::act
 
-use super::{call, python_dumps_len, McpTool, ACTION};
+use super::{answer, call, python_dumps_len, McpTool, ACTION};
 use crate::agent::bots::lasting;
 use crate::agent::contract::tool::{Asked, Card, ToolCtx, ToolOutcome};
 use crate::agent::mcp::client::ToolResult;
@@ -241,7 +241,13 @@ pub(super) async fn approved(
     let answered = rx
         .await
         .unwrap_or_else(|_| Err(errors::lost(&spec, "the app ended the request")));
-    call::finished(ACTION, ctx, &spec, &name, &arguments, answered)
+    let sent = answer::Sent {
+        by: ACTION,
+        spec: &spec,
+        name: &name,
+        arguments: &arguments,
+    };
+    answer::finished(t, ctx, &sent, &answer::Wants::Page(1), answered).await
 }
 
 #[derive(Serialize)]

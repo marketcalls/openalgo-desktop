@@ -3,7 +3,8 @@
 //!
 //! The prose is the token deltas, with a paragraph between what was written
 //! before a tool call and after it; each tool call is one timeline entry that
-//! knows how much of the prose came before it (`at`); everything else beside
+//! knows how much of the prose came before it (`at`) and carries the media it
+//! showed (`media`, up to [`MAX_STORED_MEDIA`] in an answer); everything else beside
 //! the prose (notices, errors, a confirmation, the questions asked, up to four
 //! charts, four `show_data` views, eight data tool cards and eight views of
 //! `render_ui`, the last usage) goes in `notices`, in the order it happened,
@@ -19,6 +20,10 @@ pub const MAX_STORED_SNAPSHOTS: usize = 8;
 
 /// How many views of `render_ui` one stored turn keeps (the web's).
 pub const MAX_STORED_VIEWS: usize = 8;
+
+/// How many images, videos and sounds of connectors one stored turn keeps,
+/// over all its calls (the web's).
+pub const MAX_STORED_MEDIA: usize = 24;
 
 /// What to add before the first prose after a tool call (the web's
 /// `prose_after_step`): a paragraph break where neither side has a space, so
@@ -48,6 +53,7 @@ pub struct TurnRecorder {
     views: usize,
     snapshots: usize,
     drawn: usize,
+    media: usize,
     usage: Option<Usage>,
     pub run_id: String,
     pub session_id: String,
@@ -135,6 +141,7 @@ impl TurnRecorder {
                 }
             }
             Frame::Viz { kind, .. } => self.keep_card(Counted::of(kind), frame),
+            Frame::Media { tool_id, items } => self.keep_media(tool_id, items),
             Frame::Usage(usage) => self.usage = Some(usage.clone()),
             Frame::Notice { .. }
             | Frame::Error { .. }
@@ -150,6 +157,27 @@ impl TurnRecorder {
             | Frame::Steered { .. }
             | Frame::Status { .. }
             | Frame::Done { .. } => {}
+        }
+    }
+
+    /// Put what a call showed on its entry; for a call the turn did not make,
+    /// nothing.
+    fn keep_media(&mut self, tool_id: &str, items: &[Value]) {
+        let id = json!(tool_id);
+        let Some(entry) = self.tools.iter_mut().rfind(|e| e.get("id") == Some(&id)) else {
+            return;
+        };
+        let room = MAX_STORED_MEDIA - self.media;
+        let new: Vec<Value> = items.iter().take(room).cloned().collect();
+        if new.is_empty() {
+            return;
+        }
+        self.media += new.len();
+        match entry.get_mut("media").and_then(Value::as_array_mut) {
+            Some(kept) => kept.extend(new),
+            None => {
+                entry.insert("media".into(), Value::Array(new));
+            }
         }
     }
 
@@ -386,6 +414,58 @@ mod tests {
             view: view.into(),
             pages: pages.iter().map(|page| page.to_string()).collect(),
         }
+    }
+
+    fn call(id: &str) -> Frame {
+        Frame::ToolStart {
+            id: id.into(),
+            name: "call_mcp_tool".into(),
+            args: Map::new(),
+            writes: false,
+        }
+    }
+
+    fn media(id: &str, names: std::ops::Range<usize>) -> Frame {
+        let items = names.map(|n| json!({"id": n, "state": "ready"})).collect();
+        let tool_id = String::new();
+        Frame::Media { tool_id, items }.of_call(id)
+    }
+
+    #[test]
+    fn media_is_kept_on_its_call_up_to_what_an_answer_may_hold() {
+        let mut r = TurnRecorder::default();
+        for frame in [
+            call("c1"),
+            call("c2"),
+            media("c1", 0..2),
+            media("c2", 2..3),
+            media("c1", 3..4),
+            media("gone", 4..9),
+            media("c2", 9..90),
+            media("c1", 90..91),
+        ] {
+            r.observe(&frame);
+        }
+        let tools = r.tools().unwrap();
+        let ids = |at: usize| -> Vec<u64> {
+            let items = tools[at]["media"].as_array().unwrap().iter();
+            items.map(|item| item["id"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(ids(0), [0, 1, 3]);
+        assert_eq!(ids(1), std::iter::once(2).chain(9..29).collect::<Vec<_>>());
+        assert_eq!(ids(0).len() + ids(1).len(), MAX_STORED_MEDIA);
+        assert_eq!(tools.as_array().unwrap().len(), 2);
+    }
+
+    /// Web `test_a_media_frame_is_addressed_to_its_call`.
+    #[test]
+    fn a_frame_is_addressed_to_its_call_once() {
+        let named = Frame::Media {
+            tool_id: "c1".into(),
+            items: vec![],
+        };
+        assert_eq!(named.clone().of_call("c2"), named);
+        assert_eq!(drawn("a", "", &[]).of_call("c2"), drawn("a", "", &[]));
     }
 
     /// An answer that draws without end does not grow the stored chat.

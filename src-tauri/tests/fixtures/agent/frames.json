@@ -1,5 +1,5 @@
 {
-  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file. tool_start, tool_end, status and quick_model were brought to 59a10bb48 by hand with that commit's frames.py: writes and failed are worked out there when not given, and tool_end is without misnamed and declined, which only an engine sets, and the desktop leaves out loaded while it is false.",
+  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file. tool_start, tool_end, media, status and quick_model were brought to 59a10bb48 by hand with that commit's frames.py: writes and failed are worked out there when not given, and tool_end is without misnamed and declined, which only an engine sets, and the desktop leaves out loaded while it is false.",
   "frame_types": [
     "start",
     "token",
@@ -8,6 +8,7 @@
     "reasoning",
     "ui",
     "viz",
+    "media",
     "chart_command",
     "confirm",
     "notice",
@@ -151,6 +152,16 @@
       {
         "name": "source",
         "default": ""
+      }
+    ],
+    "media": [
+      {
+        "name": "tool_id",
+        "default": ""
+      },
+      {
+        "name": "items",
+        "default": []
       }
     ],
     "chart_command": [
@@ -564,6 +575,32 @@
         "source": "history_service"
       },
       "sse": "data: {\"type\":\"viz\",\"kind\":\"candles\",\"spec\":{\"symbol\":\"INFY\",\"candles\":[[1,2.0,3,1.5,2.5,100]],\"a\":true},\"title\":\"INFY daily\",\"source\":\"history_service\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "media",
+        "tool_id": "",
+        "items": []
+      },
+      "sse": "data: {\"type\":\"media\",\"tool_id\":\"\",\"items\":[]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "media",
+        "tool_id": "call_1",
+        "items": [
+          {
+            "id": "0123456789abcdef0123456789abcdef",
+            "kind": "image",
+            "mime": "image/png",
+            "alt": "A chart",
+            "state": "ready",
+            "url": "/agent/api/media/7/0123456789abcdef0123456789abcdef",
+            "bytes": 70
+          }
+        ]
+      },
+      "sse": "data: {\"type\":\"media\",\"tool_id\":\"call_1\",\"items\":[{\"id\":\"0123456789abcdef0123456789abcdef\",\"kind\":\"image\",\"mime\":\"image/png\",\"alt\":\"A chart\",\"state\":\"ready\",\"url\":\"/agent/api/media/7/0123456789abcdef0123456789abcdef\",\"bytes\":70}]}\n\n"
     },
     {
       "dict": {

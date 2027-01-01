@@ -13,7 +13,8 @@
 //! what stays of the settings when a connector is written again ([`kept`]);
 //! [`desk`] is what these share. Signing in to one in the browser
 //! ([`sign_in`]) and the access in use ([`renewal`]) go through a service on
-//! this computer ([`service`]). Nothing here touches the network.
+//! this computer ([`service`]). What an answer shows in the chat is in
+//! [`media`]. Nothing here touches the network.
 
 mod action;
 mod client;
@@ -21,8 +22,10 @@ mod connectors;
 mod desk;
 mod http;
 mod kept;
+mod media;
 mod once;
 mod permissions;
+mod queries;
 mod renewal;
 mod rules;
 mod service;

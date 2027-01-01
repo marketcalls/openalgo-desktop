@@ -137,6 +137,9 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-88 | `src-tauri/src/agent/mcp/client.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-89 | `src-tauri/src/agent/mcp/oauth/flow.rs` | [agent](../bdd/agent.feature) | 8 of 8 |
 | FR-AI-90 | `src-tauri/src/agent/mcp/oauth/tokens.rs` | [agent](../bdd/agent.feature) | 6 of 6 |
+| FR-AI-91 | `src-tauri/src/agent/media/` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-92 | `src-tauri/src/agent/media/store.rs`, `src-tauri/src/server/routes/agent/media.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-93 | `src-tauri/src/agent/tools/mcp/query.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-100 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-101 | `src-tauri/src/agent/bots/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-102 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
