@@ -63,6 +63,7 @@ export function useMcpSignIn(title: string, onConnected: (connector: McpConnecto
     retry: false,
   })
 
+  // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- it ends a sign-in the server holds in memory: no connector changes, and the one query of that sign-in stops with `setFlow(null)`
   const cancelled = useMutation({ mutationFn: cancelMcpSignIn })
   const cancel = () => {
     if (flow) cancelled.mutate(flow.flow_id)
