@@ -221,6 +221,29 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-217 | `src-tauri/src/agent/watches/orders.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-218 | `src-tauri/src/agent/watches/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-219 | `src-tauri/src/services/lifecycle/quit.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-240 | `src-tauri/src/agent/routines/running.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-241 | `src-tauri/src/agent/routines/running.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-242 | `src-tauri/src/agent/routines/running.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-243 | `src-tauri/src/agent/routines/limits.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-244 | `src-tauri/src/agent/routines/running.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-245 | `src-tauri/src/agent/routines/reports/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-246 | `src-tauri/src/agent/routines/reports/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-247 | `src-tauri/src/agent/routines/reports/places.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-248 | `src-tauri/src/agent/routines/service.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-249 | `src-tauri/src/agent/routines/changes.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-250 | `src-tauri/src/agent/routines/by_bot/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-251 | `src-tauri/src/agent/routines/by_bot/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-252 | `src-tauri/src/agent/routines/by_bot/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-253 | `src-tauri/src/agent/routines/happenings/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-254 | `src-tauri/src/agent/routines/happenings/origin.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-255 | `src-tauri/src/agent/routines/webhooks/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-256 | `src-tauri/src/server/routes/agent/webhook.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-257 | `src-tauri/src/agent/routines/webhooks/payload.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-258 | `src-tauri/src/agent/routines/pages/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-259 | `src-tauri/src/agent/tools/websearch/watched.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-260 | `src-tauri/src/agent/routines/by_bot/shown.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-261 | `src-tauri/src/agent/routines/calls/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-262 | `src-tauri/src/agent/routines/at_close.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

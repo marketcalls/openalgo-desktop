@@ -69,6 +69,7 @@ router runs:
 | `POST /strategy/webhook/{token}` | The secret address | An IP allowlist with entries refuses tunnel callers |
 | `POST /chartink/webhook/{webhook_id}` | The secret address | |
 | `POST /flow/webhook/{token}`, `POST /flow/webhook/{token}/{symbol}` | The token address plus the workflow's secret (in the body, or `?secret=` for URL auth) | 100 a minute per workflow; ten wrong secrets in 10 minutes lock that workflow's webhook for 15 minutes; `/flow/api/*` and the Flow pages are not reachable |
+| `POST /agent/webhook/{token}` | The secret address | Starts an automation of the Agent, whose every order waits for the trader. Ten a minute and thirty runs an hour for each automation, whoever calls; a paused or replaced address answers as an unknown one |
 | `/mcp`, `/mcp/healthz` | MCP bearer token | Not there at all unless Remote MCP is on |
 | `GET /chart-sync/api/state`, `GET /chart-sync/api/modules/{sha256}`, `GET /chart-sync/api/instrument`, `GET /watchlist/api/device/lists` | A device's access token with Charts (`read:charts`) | GET only: chart sync's save (a `PUT` on the same path) and its summary stay on this computer. A session cookie alone is refused through any tunnel (401 `invalid_request`), so only a device reads there; its window is its grant's. Residual: a stranger with the address can send invented tokens; each is refused without a database read and counted on the tunnel's failure budget, which a valid token never meets |
 | `/{broker}/callback` (catalogue brokers) | none here | Answered with a 307 to the same path and query on `http://127.0.0.1:<port>`, where the browser session that started the sign-in is; nothing is processed through the tunnel |
@@ -128,8 +129,8 @@ share one identity. A low limit on that identity would let any stranger
 who finds the tunnel address use it up and block the trader's own tunnel
 callers, TradingView alerts included. So every surface that takes a random
 credential (API keys, MCP tokens, feed keys, strategy webhook tokens,
-Chartink webhook ids, Flow webhook tokens, device sign-in's access and
-refresh tokens) works in this order:
+Chartink webhook ids, Flow webhook tokens, the webhook tokens of automations,
+device sign-in's access and refresh tokens) works in this order:
 
 1. A resource guard on every request, this computer's included, 1000
    a second per caller (`Bucket::Guard`), far above legitimate use. Over
@@ -155,7 +156,7 @@ refresh tokens) works in this order:
 
 | Concern | What bounds it |
 | --- | --- |
-| Guessing | The credentials are random: API keys, MCP tokens and strategy webhook tokens 256 bits, Chartink ids random UUIDs (122 bits). Guessing one is not feasible at any request rate; the failure budget bounds noise, not the odds |
+| Guessing | The credentials are random: API keys, MCP tokens, strategy webhook tokens and the webhook tokens of automations 256 bits, Chartink ids random UUIDs (122 bits). Guessing one is not feasible at any request rate; the failure budget bounds noise, not the odds |
 | Load from invented credentials | Each costs one cheap lookup, and every request first passes the resource guard |
 | Memory | The limiter table holds 8192 entries. Invented credentials get no entry (their failures count per caller); only valid credentials get a window of their own. A foreign IPv6 device is counted under its /64 (it can take any address in it), so rotating addresses takes one entry; devices in this machine's own prefix are counted one by one. When the table is full, request windows go first (oldest first; they hold no failures), and a failure count inside its window is never dropped. Only when every entry is live do new callers share one bounded overflow entry per kind of limit, which is never evicted: it refuses invalid attempts, while a caller with a valid credential (or a signed-in session, for pages) is still served. This computer and the tunnel identity never use it |
 | Passwords and authenticator codes | Guessable, so never handled this way: sign-in uses only per-source budgets (this computer, the tunnel, each network address with IPv6 grouped by /64; `ratelimit::LoginBackoff`), the per-address request limit, and the account's remote budget (see [The account's sign-in budget](#the-accounts-sign-in-budget)) |
