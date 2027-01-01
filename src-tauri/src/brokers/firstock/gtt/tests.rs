@@ -6,6 +6,7 @@ use crate::brokers::common::mapping::Product;
 use crate::brokers::firstock::testkit::{auth, row, Fake, Reply};
 use crate::brokers::types::QuoteKey;
 use crate::brokers::{Broker, BrokerRegistry};
+use crate::services::apikey_service::ApiKeyService;
 use crate::services::gtt_service;
 use std::sync::Arc;
 
@@ -221,15 +222,20 @@ async fn an_order_that_never_left_is_refused() {
 }
 
 /// web test_the_book_says_it_is_unavailable_rather_than_empty, as
-/// `/api/v1/gttorderbook` answers it, and the 502 of an unclear placement.
+/// `/api/v1/gttorderbook` answers it. A placement, change or cancel that gets
+/// no clear answer is the web's 502 on the same path: sent once, and told as
+/// one that may have been done.
 #[tokio::test]
 async fn the_service_answers_501_for_the_book_and_502_for_an_unclear_order() {
-    let (_f, b) = firstock(Reply::Text(504, "gateway")).await;
+    let (f, b) = firstock(Reply::Text(504, "gateway")).await;
     let symbols = b.symbols.clone();
     let t = crate::state::testing::build(
         BrokerRegistry::with_symbols(symbols, vec![Arc::new(b) as Arc<dyn Broker>]),
         chrono::Utc::now(),
     );
+    // The order mode, Auto here, is stored with the API key: without one,
+    // nothing is sent to any broker.
+    ApiKeyService::regenerate(&t.ctx, "trader").unwrap();
     t.ctx.set_broker_session(Some(crate::state::BrokerSession {
         broker_id: "firstock".into(),
         auth_token: crate::security::Secret::new("AB1234:::jkey-abc"),
@@ -243,11 +249,24 @@ async fn the_service_answers_501_for_the_book_and_502_for_an_unclear_order() {
     assert_eq!(book.body, json!({"status": "error", "message": NO_BOOK}));
 
     let request = json!({
-        "trigger_type": "OCO", "symbol": "VIKASECO", "exchange": "NSE", "action": "SELL",
-        "product": "CNC", "quantity": 1, "pricetype": "LIMIT", "price": 0.0,
+        "trigger_id": "26", "trigger_type": "OCO", "symbol": "VIKASECO", "exchange": "NSE",
+        "action": "SELL", "product": "CNC", "quantity": 1, "pricetype": "LIMIT", "price": 0.0,
         "triggerprice_sl": 0.95, "stoploss": 0.94, "triggerprice_tg": 1.1, "target": 1.11,
         "strategy": "s",
     });
     let placed = gtt_service::place_gtt(&t.ctx, &request).await;
-    assert_eq!((placed.status, placed.is_uncertain()), (502, true));
+    assert!(placed.is_uncertain());
+    let changed = gtt_service::modify_gtt(&t.ctx, &request).await;
+    let cancelled = gtt_service::cancel_gtt(&t.ctx, &request).await;
+    for (path, done, reply) in [
+        ("placeOcoOrder", "placed", placed),
+        ("modifyOcoOrder", "changed", changed),
+        ("cancelOcoOrder", "cancelled", cancelled),
+    ] {
+        let said = reply.message();
+        assert_eq!(reply.status, 502, "{path}: {said}");
+        let maybe = format!("may or may not have been {done}");
+        assert!(said.contains(&maybe), "{path}: {said}");
+        assert_eq!(f.sent(path).len(), 1, "{path}");
+    }
 }
