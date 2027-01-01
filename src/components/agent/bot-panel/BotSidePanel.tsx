@@ -10,6 +10,7 @@ import {
   isOwnBot,
 } from '@/api/agent'
 import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { PAGE_TITLES, type PanelPage, type PanelView } from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
 import { cn } from '@/lib/utils'
@@ -30,6 +31,7 @@ export interface BotSidePanelProps {
   view: PanelView
   onViewChange: (view: PanelView) => void
   onClose: () => void
+  onOpenMemory: (bot: MemoryBot) => void
   onSelectChat: (id: number) => void
   onNewChat: (botId: number | null) => void
   onDeleted: (id: number) => void
@@ -48,6 +50,7 @@ export function BotSidePanel({
   view,
   onViewChange,
   onClose,
+  onOpenMemory,
   onSelectChat,
   onNewChat,
   onDeleted,
@@ -158,6 +161,7 @@ export function BotSidePanel({
               locked={running}
               onPatch={save}
               onOpen={open}
+              onOpenMemory={() => onOpenMemory(bot)}
               onSelectChat={(id) => {
                 onSelectChat(id)
                 leaveForChat()

@@ -1575,6 +1575,80 @@ export async function getBotChanges(botId: BotRef): Promise<BotChange[]> {
   return response.data.data
 }
 
+/** A bot's id, or `builtin` for the built-in bot, in a memory route. */
+export type MemoryOwner = BotRef
+
+/** A bot's memory: the notes every chat turn of that bot reads, as stored. */
+export interface BotMemory {
+  notes: string
+  /** Named in a write, so a write made from an older copy is refused with 409. */
+  revision: number
+  lines: number
+  bytes: number
+  /** Entries moved out of the notes to make room. Only a search of its memory reads them. */
+  archived: number
+  /** What the trader asked the bot to forget. A search of past chats leaves these out. */
+  forgotten: string[]
+  max_lines: number
+  max_bytes: number
+}
+
+/** One write to a bot's memory. Only the latest can be undone. */
+export interface BotMemoryChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  summary: string
+  /** The memory's revision once this write was stored. */
+  revision: number
+}
+
+export async function getBotMemory(owner: MemoryOwner): Promise<BotMemory> {
+  const response = await webClient.get<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`
+  )
+  return response.data.data
+}
+
+/**
+ * Store a bot's notes as the trader wrote them; 409 when they changed since
+ * `revision`. `forgotten`, when given, is the forgotten list with some phrases
+ * dropped; the server refuses any it does not hold.
+ */
+export async function saveBotMemory(
+  owner: MemoryOwner,
+  notes: string,
+  revision: number,
+  forgotten?: string[]
+): Promise<BotMemory> {
+  const response = await webClient.put<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`,
+    forgotten === undefined ? { notes, revision } : { notes, revision, forgotten }
+  )
+  return response.data.data
+}
+
+export async function getBotMemoryChanges(owner: MemoryOwner): Promise<BotMemoryChange[]> {
+  const response = await webClient.get<{ data: BotMemoryChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes`
+  )
+  return response.data.data
+}
+
+/** Put the memory back as it was before its latest change. */
+export async function undoBotMemoryChange(
+  owner: MemoryOwner,
+  changeId: number,
+  revision: number
+): Promise<BotMemory> {
+  const response = await webClient.post<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes/${changeId}/undo`,
+    { revision }
+  )
+  return response.data.data
+}
+
 /** A question or answer in a past chat that contains the text searched for. */
 export interface MessageHit {
   conversation_id: number
@@ -1725,7 +1799,10 @@ export const agentQueryKeys = {
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
+  botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
   botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+  botMemoryChanges: (owner: MemoryOwner) =>
+    [...agentQueryKeys.botMemory(owner), 'changes'] as const,
 }
 
 /**

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  Brain,
   ChevronDown,
   FileText,
   FlaskConical,
@@ -51,6 +52,7 @@ interface DetailsTabProps {
   locked: boolean
   onPatch: (values: BotValues) => void
   onOpen: (page: PanelPage) => void
+  onOpenMemory: () => void
   onSelectChat: (id: number) => void
   onNewChat: () => void
 }
@@ -62,6 +64,7 @@ export function DetailsTab({
   locked,
   onPatch,
   onOpen,
+  onOpenMemory,
   onSelectChat,
   onNewChat,
 }: DetailsTabProps) {
@@ -69,7 +72,14 @@ export function DetailsTab({
     <div data-panel-tab="details">
       <ModelSection bot={bot} locked={locked} onPatch={onPatch} />
 
-      <SectionLabel>What it is told</SectionLabel>
+      <SectionLabel>What it keeps</SectionLabel>
+      <NavRow
+        flat
+        icon={Brain}
+        title="Memory"
+        hint="Notes every chat with it reads"
+        onClick={onOpenMemory}
+      />
       <NavRow
         flat
         icon={FileText}

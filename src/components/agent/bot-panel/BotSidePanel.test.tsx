@@ -119,7 +119,10 @@ beforeEach(() => {
   server.listed = []
 })
 
-type Handlers = Pick<BotSidePanelProps, 'onClose' | 'onSelectChat' | 'onNewChat' | 'onDeleted'>
+type Handlers = Pick<
+  BotSidePanelProps,
+  'onClose' | 'onOpenMemory' | 'onSelectChat' | 'onNewChat' | 'onDeleted'
+>
 
 /** The panel as the chat page mounts it: the bot comes from the shared listing. */
 function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: number | null }) {
@@ -129,6 +132,7 @@ function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: numb
   if (!listing.data || bot === null) return null
   const handlers: Handlers = {
     onClose: vi.fn(),
+    onOpenMemory: vi.fn(),
     onSelectChat: vi.fn(),
     onNewChat: vi.fn(),
     onDeleted: vi.fn(),
@@ -154,6 +158,7 @@ function renderPanel(props: Partial<BotSidePanelProps> & { botId?: number | null
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const handlers: Handlers = {
     onClose: vi.fn(),
+    onOpenMemory: vi.fn(),
     onSelectChat: vi.fn(),
     onNewChat: vi.fn(),
     onDeleted: vi.fn(),
@@ -185,6 +190,17 @@ afterEach(() => {
 })
 
 describe('BotSidePanel', () => {
+  it('opens what the bot remembers, the built-in one under its own name', async () => {
+    const user = userEvent.setup()
+    const { handlers } = renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: /^Memory/ }))
+
+    expect(handlers.onOpenMemory).toHaveBeenCalledWith(
+      expect.objectContaining({ id: null, name: 'OpenAlgo' })
+    )
+  })
+
   it.each([
     [true, 1],
     [false, 0],
@@ -462,7 +478,7 @@ describe('BotSidePanel', () => {
     renderPanel({ botId: null })
 
     await screen.findByRole('switch', { name: 'May place orders' })
-    for (const gone of ['Memory', 'Skills', 'Automations', 'Commands', 'Approval level']) {
+    for (const gone of ['Skills', 'Automations', 'Commands', 'Approval level']) {
       expect(screen.queryByText(gone)).toBeNull()
     }
     expect(screen.queryByRole('tablist')).toBeNull()

@@ -17,6 +17,7 @@ import {
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
@@ -54,6 +55,8 @@ function fullStamp(iso: string | null | undefined): string {
 export interface BotActions {
   /** Open a bot's settings, the built-in bot's too. */
   onEditBot?: (bot: AnyBot) => void
+  /** Open what a bot remembers, the built-in bot's too. */
+  onOpenMemory?: (bot: MemoryBot) => void
   /** Ask to archive a bot. */
   onArchiveBot?: (bot: Bot) => void
   /** Ask to delete a bot. */
@@ -170,9 +173,9 @@ function BotRow({
   onNewChat,
 }: BotRowProps) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const { onEditBot, onArchiveBot, onDeleteBot } = actions
+  const { onEditBot, onOpenMemory, onArchiveBot, onDeleteBot } = actions
   const own = isOwnBot(bot) ? bot : null
-  const hasMenu = Boolean(onEditBot || (own && (onArchiveBot || onDeleteBot)))
+  const hasMenu = Boolean(onEditBot || onOpenMemory || (own && (onArchiveBot || onDeleteBot)))
   return (
     <div
       className="group flex items-center gap-0.5 rounded-md pr-1 transition-colors duration-120 hover:bg-raised motion-reduce:transition-none"
@@ -225,6 +228,7 @@ function BotRow({
         className={ON_HOVER}
         busy={busy}
         onEditProfile={onEditBot && (() => onEditBot(bot))}
+        onOpenMemory={onOpenMemory && (() => onOpenMemory(bot))}
         onArchive={own && onArchiveBot ? () => onArchiveBot(own) : undefined}
         onDelete={own && onDeleteBot ? () => onDeleteBot(own) : undefined}
       />

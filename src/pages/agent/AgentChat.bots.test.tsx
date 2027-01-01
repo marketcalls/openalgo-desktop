@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   AgentModel,
   Bot,
+  BotRef,
   BotValues,
   ChatMessage,
   Conversation,
@@ -144,6 +145,17 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     api.bots = api.bots.filter((bot) => bot.id !== id)
     return { status: 'success' }
   },
+  getBotMemory: async (owner: BotRef) => ({
+    notes: `kept by ${owner}`,
+    revision: 1,
+    lines: 1,
+    bytes: 9,
+    archived: 0,
+    forgotten: [],
+    max_lines: 200,
+    max_bytes: 24000,
+  }),
+  getBotMemoryChanges: async () => [],
   listConversations: async (params?: ListConversationsParams) =>
     params?.bot_id === DESK.id ? [deskChat] : [builtinChat],
   getConversation: async (id: number) => {
@@ -519,6 +531,22 @@ describe('AgentChat with bots', () => {
 
     await user.click(about)
     expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+  })
+
+  it("opens what a bot remembers from its panel and from its row's menu", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    await user.click(screen.getByRole('button', { name: /^Memory/ }))
+    const sheet = await screen.findByRole('dialog', { name: "Options desk's memory" })
+    expect(await within(sheet).findByLabelText('Notes')).toHaveValue('kept by 7')
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }))
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Memory' }))
+    const builtin = await screen.findByRole('dialog', { name: "OpenAlgo's memory" })
+    expect(await within(builtin).findByLabelText('Notes')).toHaveValue('kept by builtin')
   })
 
   it('says so when a linked chat cannot be opened, and leaves the address on what is shown', async () => {
