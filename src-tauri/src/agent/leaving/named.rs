@@ -48,10 +48,10 @@ static NAMED: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// A value a sentence tells: a word with a digit in it, or one in quotes.
 static TELLS: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r#"^[\s*_~]*(?:["'`\\]|\S*[0-9])"#));
-/// An instrument's token: digits and nothing else.
+/// An instrument's token: digits, and the value ends with them.
 static INSTRUMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(&format!(
-        r#"^{MARKS}[0-9]{{1,10}}(?:[\s*_~`'"\\,;|)\]}}]|\.(?:\s|$)|$)"#
+        r#"^{MARKS}[0-9]{{1,10}}[*_~`'"\\]*(?:\s|[,;][\s"']|\.?$)"#
     ))
 });
 /// The fence of a code block with its language word.
@@ -61,7 +61,7 @@ static FENCE: LazyLock<Option<Regex>> =
 static CLOSES: LazyLock<Option<Regex>> = LazyLock::new(|| pattern(r"^(?:[*_~]+(?:\s+|$)|\s+)"));
 
 static BEARER: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    pattern(r#"(\bBearer\s+)((?:\[redacted\]|[^\s'",;}\]]+)(?:[ :][\w.\-]{12,})*)"#)
+    pattern(r#"(\bBearer[ \t]+)((?:\[redacted\]|[^\s'",;}\]]+)(?:[ :][\w.\-]{12,})*)"#)
 });
 /// The sign-in an address carries: `https://name:password@host`.
 static IN_ADDRESS: LazyLock<Option<Regex>> = LazyLock::new(|| pattern(r"://[^/\s@]*:[^/\s]+@"));
@@ -77,9 +77,15 @@ pub(super) fn without_named(text: &str) -> String {
         let host = format!("://{REDACTED}@");
         text = sign_in.replace_all(&text, host).into_owned();
     }
-    if let Some(bearer) = BEARER.as_ref() {
-        text = bearer.replace_all(&text, bearer_masked).into_owned();
+    text = without_what_names_tell(&text);
+    // After the names: of "Bearer token: abc" it takes the word "token:".
+    match BEARER.as_ref() {
+        Some(bearer) => bearer.replace_all(&text, bearer_masked).into_owned(),
+        None => text,
     }
+}
+
+fn without_what_names_tell(text: &str) -> String {
     let mut next_too = false;
     let lines = text.split('\n').map(|line| {
         if next_too {
@@ -89,17 +95,28 @@ pub(super) fn without_named(text: &str) -> String {
             if !says_something(line) {
                 return line.to_string();
             }
-            next_too = false;
+            next_too = ends_named(line);
             return REDACTED.to_string();
         }
         let Some(at) = secret_from(line) else {
             return line.to_string();
         };
         let (named, rest) = line.split_at(at);
-        next_too = fence_of(rest).is_some() || !says_something(rest);
+        next_too = ends_named(line);
         format!("{}{}", named, rest_masked(rest))
     });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Whether `line` ends with a name and its sign, so the value is below it.
+fn ends_named(line: &str) -> bool {
+    let Some(named) = NAMED.as_ref() else {
+        return false;
+    };
+    named.find_iter(line).any(|named| {
+        let rest = &line[named.end()..];
+        fence_of(rest).is_some() || !says_something(rest)
+    })
 }
 
 /// Where in `line` a secret starts: after its name and its sign.

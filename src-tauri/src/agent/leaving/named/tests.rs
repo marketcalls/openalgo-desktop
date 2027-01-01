@@ -58,6 +58,14 @@ fn a_secret_below_its_name_does_not_leave_either() {
         ),
         ("Cookie:\nsid=abc\nAfter.", "Cookie:\n[redacted]\nAfter."),
         (
+            "Password:\nMPIN:\n1234\nAfter.",
+            "Password:\n[redacted]\n[redacted]\nAfter.",
+        ),
+        (
+            "Password: abc, MPIN:\n1234\nAfter.",
+            "Password: [redacted]\n[redacted]\nAfter.",
+        ),
+        (
             "Your password is\n**hunter22**\nAfter.",
             "Your password is\n[redacted]\nAfter.",
         ),
@@ -92,7 +100,8 @@ fn an_instruments_token_stays_and_any_other_does_not() {
     for said in [
         "The token is 26000.",
         "**Token:** 26000",
-        "token: 26000. NIFTY",
+        "token: 26000, NIFTY",
+        "token: `26000` is NIFTY",
         r#"{"symbol":"SBIN","token":"3045","lotsize":1}"#,
         "| Token | Symbol |\n|---|---|\n| 3045 | SBIN |",
         "Tokens: 1,200 of 4,000 used",
@@ -102,6 +111,8 @@ fn an_instruments_token_stays_and_any_other_does_not() {
     leave(&[
         ("token: 12345678901", "token: [redacted]"),
         ("token: 1234-abcd", "token: [redacted]"),
+        ("token: 1234,abcd", "token: [redacted]"),
+        ("token: 1234_abcd", "token: [redacted]"),
         ("access_token: 26000", "access_token: [redacted]"),
         (
             "token: 26000, password: hunter22",
@@ -130,6 +141,8 @@ fn a_bearer_token_and_the_sign_in_of_an_address_do_not_leave() {
             "Bearer AB1234 abcdefghijkl is sent",
             "Bearer [redacted] is sent",
         ),
+        ("Bearer token: abc123", "Bearer [redacted] [redacted]"),
+        ("The bearer\nof this", "The bearer\nof this"),
         (
             "https://me:hunter22@example.com/x and https://example.com/@me",
             "https://[redacted]@example.com/x and https://example.com/@me",
