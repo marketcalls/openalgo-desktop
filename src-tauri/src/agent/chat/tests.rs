@@ -16,11 +16,24 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-mod live;
+mod attachments;
+mod bots;
+mod cards;
+mod directory;
+mod follow_ups;
+mod kept;
+pub(crate) mod live;
+mod long_chats;
 mod model;
+mod own_bot;
+mod questions;
+pub(crate) mod quick_model;
 mod sent_key;
 mod session_end;
+mod steps;
 mod stream_ends;
+mod switches;
+mod views;
 mod web;
 
 const USER: &str = "trader";
@@ -45,8 +58,13 @@ pub(crate) async fn harness(script: Vec<Reply>) -> Harness {
         crate::brokers::BrokerRegistry::new(),
         crate::agent::tools::testkit::friday_morning(),
     );
-    t.ctx.limiter.freeze(Some(std::time::Instant::now()));
     AuthService::setup(&t.ctx, USER, "t@example.com", "Str0ng!Passw0rd").unwrap();
+    signed_in(t, script).await
+}
+
+/// [`harness`] over an app whose account is set up already.
+pub(crate) async fn signed_in(t: TestCtx, script: Vec<Reply>) -> Harness {
+    t.ctx.limiter.freeze(Some(std::time::Instant::now()));
     let fake = FakeProvider::start(script).await;
     let model = fake_model(&fake.endpoint(), genai::adapter::AdapterKind::OpenAI);
     t.ctx.agent.set_resolver(Arc::new(FakeResolver(model)));
@@ -61,8 +79,16 @@ pub(crate) async fn harness(script: Vec<Reply>) -> Harness {
     }
 }
 
-/// One frame read off a stream body, or a heartbeat.
+/// The frames of a stream body, less the line under the answer: when that
+/// changes depends on how fast the model is. Its own tests read
+/// [`every_frame`].
 pub(crate) fn frames(body: &str) -> Vec<Value> {
+    let mut all = every_frame(body);
+    all.retain(|f| f["type"] != "status");
+    all
+}
+
+pub(crate) fn every_frame(body: &str) -> Vec<Value> {
     body.split("\n\n")
         .filter_map(|e| e.strip_prefix("data: "))
         .map(|j| serde_json::from_str(j).unwrap())
@@ -359,7 +385,11 @@ async fn tools_run_in_turn_and_their_renderings_follow_them() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
-    assert_eq!(tools, ["get_quote", "draw", "place_order"]);
+    // "draw" has a line in the directory, and ran by its own name all the same.
+    assert_eq!(
+        tools,
+        ["get_quote", "place_order", "describe_tools", "call_tool"]
+    );
     let answers: Vec<&Value> = sent[1]["messages"]
         .as_array()
         .unwrap()
@@ -497,6 +527,30 @@ async fn an_approval_expires_after_ten_minutes() {
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(v["message"], crate::agent::chat::build::EXPIRED);
     assert_eq!(h.fake.sent().len(), 1, "nothing ran");
+}
+
+/// An answer that asked for nothing, and one of another chat: neither is an
+/// approval that ran out.
+#[tokio::test]
+async fn an_approval_of_what_does_not_wait_here_is_told_so() {
+    let order = Reply::Calls(vec![("c9", "place_order", r#"{"symbol":"SBIN"}"#.into())]);
+    let h = harness(vec![order.clone(), order]).await;
+    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    let (first, _) = paused(&h).await;
+    let (_, conv) = paused(&h).await;
+    for run in [json!("no-such-run"), first["run_id"].clone()] {
+        let body = json!({"run_id": run, "conversation_id": conv, "decisions": {"c9": true}});
+        let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(body)).await;
+        assert_eq!(
+            (s, v["message"].as_str(), v["kind"].as_str()),
+            (
+                StatusCode::CONFLICT,
+                Some(crate::agent::chat::build::NOTHING_WAITING),
+                Some("input")
+            )
+        );
+    }
+    assert_eq!(h.fake.sent().len(), 2, "nothing ran");
 }
 
 #[tokio::test]
@@ -788,7 +842,7 @@ async fn bodies_are_bounded_and_images_need_a_model_that_sees() {
 
 /// Each step of a long test must finish in time, or the test says where
 /// it stopped instead of hanging.
-async fn within<T>(step: &str, fut: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn within<T>(step: &str, fut: impl std::future::Future<Output = T>) -> T {
     match tokio::time::timeout(std::time::Duration::from_secs(20), fut).await {
         Ok(v) => v,
         Err(_) => panic!("{} did not finish", step),
@@ -873,19 +927,29 @@ async fn a_hundred_turns_leave_nothing_behind() {
         h.fake.wait_all_closed(),
     )
     .await;
-    // A spawn reaps the finished tasks; the no-op itself is the +1.
-    h.ctx().spawn(async {});
     assert_eq!(h.ctx().agent.slots().open(), 0, "stream slots left open");
     let tapes = h.ctx().agent.runs().tapes();
     assert!((1..=12).contains(&tapes), "{} tapes kept", tapes);
     h.ctx().agent.stop_all();
     assert_eq!(h.ctx().agent.runs().tapes(), 0, "tapes after a sign-out");
-    assert!(
-        h.ctx().task_count() <= tasks_before + 1,
-        "tasks left behind: {} (from {})",
-        h.ctx().task_count(),
-        tasks_before
-    );
+    // The last turn's task still looks for what there is to notice: it is
+    // over once the Agent is finished, and has asked no model, since noticing
+    // is off.
+    let most = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    h.ctx().agent.finish(most).await;
+    assert!(h.ctx().agent.folds().is_idle(), "a pass left behind");
+    // Each answer's end looks for what waits in its chat too, in a task of
+    // its own. A spawn reaps the finished ones; the no-op itself is the +1.
+    within("the tasks to end", async {
+        loop {
+            h.ctx().spawn(async {});
+            if h.ctx().task_count() <= tasks_before + 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     assert_eq!(h.fake.sent().len(), 100, "one model request a turn");
 }
 

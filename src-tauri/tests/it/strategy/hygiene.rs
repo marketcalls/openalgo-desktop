@@ -439,7 +439,15 @@ async fn a_new_broker_session_takes_a_scalping_stops_price_again() {
     );
     scalping.store.upsert_sl(&atm_stop()).unwrap();
     assert!(scalping.monitor.sync().await);
-    assert_eq!(carried(&a), [ATM_CE]);
+    // The running monitor's own round may be asking for the price already;
+    // the sync then leaves it to that one.
+    assert!(
+        crate::feed_support::eventually(std::time::Duration::from_secs(10), || carried(&a)
+            == [ATM_CE])
+        .await,
+        "{:?}",
+        carried(&a)
+    );
 
     new_broker_session(&a).await;
     assert!(

@@ -1,21 +1,11 @@
-//! Minimal ZIP reader for the Noren `*_symbols.txt.zip` masters: one
-//! stored or deflated entry, located through the central directory (so
-//! entries written with a trailing data descriptor read correctly).
-//! ZIP64 is not needed (each file is a few MB) and is refused.
+//! The Noren `*_symbols.txt.zip` masters: a ZIP of one file, read by
+//! [`crate::zip`].
 
 use crate::error::{AppError, Result};
-use std::io::Read;
+use crate::zip;
 
 /// Refuse anything that would inflate past this (zip-bomb guard).
 pub const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
-
-fn u16le(b: &[u8], o: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?))
-}
-
-fn u32le(b: &[u8], o: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
-}
 
 fn bad() -> AppError {
     AppError::Broker(
@@ -24,60 +14,15 @@ fn bad() -> AppError {
     )
 }
 
-/// The first file entry of a ZIP archive, decompressed.
+/// The first file of a ZIP archive, decompressed.
 pub fn first_entry(data: &[u8]) -> Result<Vec<u8>> {
-    // End of central directory: signature 0x06054b50 within the last 64 KiB.
-    let min = data.len().saturating_sub(22 + 65535);
-    let eocd = (min..data.len().saturating_sub(21))
-        .rev()
-        .find(|&o| u32le(data, o) == Some(0x0605_4b50))
-        .ok_or_else(bad)?;
-    let entries = u16le(data, eocd + 10).ok_or_else(bad)?;
-    let mut cd = u32le(data, eocd + 16).ok_or_else(bad)? as usize;
-    for _ in 0..entries {
-        if u32le(data, cd) != Some(0x0201_4b50) {
-            return Err(bad());
-        }
-        let method = u16le(data, cd + 10).ok_or_else(bad)?;
-        let csize = u32le(data, cd + 20).ok_or_else(bad)? as usize;
-        let usize_ = u32le(data, cd + 24).ok_or_else(bad)? as u64;
-        let nlen = u16le(data, cd + 28).ok_or_else(bad)? as usize;
-        let elen = u16le(data, cd + 30).ok_or_else(bad)? as usize;
-        let clen = u16le(data, cd + 32).ok_or_else(bad)? as usize;
-        let local = u32le(data, cd + 42).ok_or_else(bad)? as usize;
-        let name = data.get(cd + 46..cd + 46 + nlen).ok_or_else(bad)?;
-        cd += 46 + nlen + elen + clen;
-        if name.ends_with(b"/") {
-            continue;
-        }
-        if csize == u32::MAX as usize || usize_ == u64::from(u32::MAX) || usize_ > MAX_UNCOMPRESSED
-        {
-            return Err(bad());
-        }
-        if u32le(data, local) != Some(0x0403_4b50) {
-            return Err(bad());
-        }
-        let lnlen = u16le(data, local + 26).ok_or_else(bad)? as usize;
-        let lelen = u16le(data, local + 28).ok_or_else(bad)? as usize;
-        let start = local + 30 + lnlen + lelen;
-        let body = data.get(start..start + csize).ok_or_else(bad)?;
-        return match method {
-            0 => Ok(body.to_vec()),
-            8 => {
-                let mut out = Vec::with_capacity(usize_ as usize);
-                flate2::read::DeflateDecoder::new(body)
-                    .take(MAX_UNCOMPRESSED + 1)
-                    .read_to_end(&mut out)
-                    .map_err(|_| bad())?;
-                if out.len() as u64 > MAX_UNCOMPRESSED {
-                    return Err(bad());
-                }
-                Ok(out)
-            }
-            _ => Err(bad()),
-        };
-    }
-    Err(bad())
+    let files = zip::entries(data).map_err(|_| bad())?;
+    files
+        .iter()
+        .find(|file| !file.is_folder())
+        .filter(|file| file.size <= MAX_UNCOMPRESSED)
+        .and_then(|file| file.read().ok())
+        .ok_or_else(bad)
 }
 
 /// Build a one-entry archive (tests and fixtures).

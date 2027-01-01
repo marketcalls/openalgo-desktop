@@ -1,13 +1,15 @@
 //! An answer ends with the browser session that asked for it, whatever ends
 //! that session: no question or approval of an ended session is answered,
-//! and no order it approved is sent.
+//! no order it approved is sent, and an answer that another browser asked
+//! for is not shown to it.
 //!
 //! The web lets an answer run on after a sign-out. The desktop does not: an
 //! answer can hold an approved order, and the session that approved it is
 //! signed out.
 
-use super::live::{idle, meanwhile, messages_stored, order};
+use super::live::{asked_until_words, held, idle, meanwhile, messages_stored, order};
 use super::*;
+use crate::agent::contract::frames::Frame;
 use crate::agent::contract::model::ProviderCredentials;
 use crate::agent::conversations::store;
 use crate::agent::plan::{NoPlanSignIn, PlanSignIn};
@@ -19,10 +21,10 @@ use std::sync::{Barrier, Weak};
 
 const NEW: &str = "Fresh@12345";
 
-type End = fn(&AppState, &str);
+pub(super) type End = fn(&AppState, &str);
 
 /// Every way a signed-in session ends, as the app does each.
-const ENDS: [(&str, End); 9] = [
+pub(super) const ENDS: [(&str, End); 9] = [
     ("a password change", |app, _| {
         AuthService::change_password(app, USER, "Str0ng!Passw0rd", NEW, NEW).unwrap();
     }),
@@ -273,15 +275,77 @@ async fn the_sessions_end_before_the_answers_are_stopped() {
     }
 }
 
-/// A question that begins at the very moment its session ends is refused or
-/// stopped, never missed.
-#[test]
-fn a_question_and_the_end_of_its_session_never_miss_each_other() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (sessions, turns) = (
-        Arc::new(WebSessionStore::new()),
-        Arc::new(LiveTurns::default()),
-    );
+/// A request of a second browser to follow `conv`. Its session ends by `end`
+/// once it has been let in, while its body is still on the way.
+fn follows_as_its_session_ends(h: &Harness, conv: i64, end: End) -> Request<Body> {
+    let app = h.ctx().clone();
+    let second = app.sessions.create(app.now());
+    app.sessions
+        .update(&second.id, |x| x.user = Some(USER.into()));
+    let path = format!("/agent/api/conversations/{}/live", conv);
+    let body = Body::from_stream(futures_util::stream::once({
+        let id = second.id.clone();
+        async move {
+            end(&app, &id);
+            Ok::<_, std::io::Error>(r#"{"after":0}"#)
+        }
+    }));
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::COOKIE, format!("session={}", second.id))
+        .header("x-csrftoken", second.csrf_token)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .unwrap()
+}
+
+/// It would read on, signed out, what another browser asked for.
+#[tokio::test]
+async fn a_browser_signed_out_meanwhile_does_not_follow_an_answer() {
+    let mut goes_on = 0;
+    for (how, end) in ENDS {
+        let (reply, go_on) = held("Hel", Reply::Text(vec!["lo"]));
+        let h = harness(vec![reply]).await;
+        let (conv, body) = asked_until_words(&h, json!({"message": "hi"})).await;
+        let resp = crate::server::app(h.ctx().clone())
+            .oneshot(follows_as_its_session_ends(&h, conv, end))
+            .await
+            .unwrap();
+        let status = resp.status();
+        assert_ne!(status, StatusCode::OK, "{}: it reads on", how);
+        if !crate::session::is_signed_in(h.ctx(), h.browser_session()) {
+            continue;
+        }
+        // Only the second browser is signed out: the answer goes on for the
+        // one that asked.
+        goes_on += 1;
+        let said = resp.into_body().collect().await.unwrap().to_bytes();
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        assert_eq!(
+            (status, said["message"].as_str()),
+            (StatusCode::UNAUTHORIZED, Some("Not authenticated")),
+            "{}",
+            how
+        );
+        go_on.notify_one();
+        assert_eq!(rest(body).await.last().unwrap()["reason"], "stop");
+        idle(&h).await;
+        assert_eq!(h.ctx().agent.slots().open(), 0, "{}", how);
+    }
+    assert_eq!(goes_on, 3, "the ends that take one browser only");
+}
+
+type SignedIn<'a> = &'a (dyn Fn() -> bool + Send + Sync);
+
+/// A session that does something at the very moment it ends, 500 times:
+/// `does` it, and then `check` what came of it.
+fn at_its_end<T>(
+    turns: &Arc<LiveTurns>,
+    does: impl Fn(i64, &str, SignedIn<'_>) -> T,
+    check: impl Fn(i64, T),
+) {
+    let sessions = Arc::new(WebSessionStore::new());
     let told = turns.clone();
     sessions.on_ended(move |ids| told.sessions_ended(ids));
     let now = chrono::Utc::now();
@@ -297,16 +361,59 @@ fn a_question_and_the_end_of_its_session_never_miss_each_other() {
             }
         });
         start.wait();
-        let begun = runtime.block_on(turns.begin(Ask {
-            conversation: i,
-            run_id: "r",
-            session: &s.id,
-            signed_in: &|| sessions.is_signed_in(&s.id, now),
-            goes_on: true,
-        }));
+        let done = does(i, &s.id, &|| sessions.is_signed_in(&s.id, now));
         ends.join().unwrap();
-        if let Ok(a) = &begun {
-            assert!(a.turn().cancel_token().is_cancelled(), "round {}", i);
-        }
+        check(i, done);
     }
+}
+
+fn ask<'a>(conversation: i64, session: &'a str, signed_in: SignedIn<'a>) -> Ask<'a> {
+    Ask {
+        conversation,
+        run_id: "r",
+        session,
+        signed_in,
+        goes_on: true,
+    }
+}
+
+/// A question that begins at the very moment its session ends is refused or
+/// stopped, never missed.
+#[test]
+fn a_question_and_the_end_of_its_session_never_miss_each_other() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let turns = Arc::new(LiveTurns::default());
+    at_its_end(
+        &turns,
+        |i, id, signed_in| runtime.block_on(turns.begin(ask(i, id, signed_in))),
+        |i, begun| {
+            if let Ok(a) = &begun {
+                assert!(a.turn().cancel_token().is_cancelled(), "round {}", i);
+            }
+        },
+    );
+}
+
+/// A page that follows at the very moment its session ends is refused, or
+/// reads only that the answer was cancelled.
+#[test]
+fn a_page_and_the_end_of_its_session_never_miss_each_other() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let turns = Arc::new(LiveTurns::default());
+    let asked = runtime.block_on(turns.begin(ask(1, "asked", &|| true)));
+    let answering = asked.unwrap();
+    answering.turn().push(&Frame::Token {
+        delta: "one".into(),
+    });
+    at_its_end(
+        &turns,
+        |_, id, signed_in| turns.follow(1, 0, id, signed_in),
+        |i, followed| {
+            if let Ok(page) = followed {
+                let read = runtime.block_on(page.unwrap().next()).unwrap();
+                assert!(read.ends_with(b"\"cancelled\"}\n\n"), "round {}", i);
+            }
+        },
+    );
+    assert!(!answering.turn().cancel_token().is_cancelled());
 }

@@ -219,6 +219,9 @@ fn catalogue_opinion(catalog: &Catalog, id: &str, probe: Probe) -> Option<bool> 
 pub enum Probe {
     Reasoning,
     Vision,
+    /// PDF files. No box asks the trader, so a model the catalogue does not
+    /// know reads none.
+    Pdf,
 }
 
 impl Probe {
@@ -226,6 +229,7 @@ impl Probe {
         match self {
             Probe::Reasoning => entry.supports_reasoning,
             Probe::Vision => entry.supports_vision,
+            Probe::Pdf => entry.supports_pdf_input,
         }
     }
 
@@ -233,6 +237,7 @@ impl Probe {
         match self {
             Probe::Reasoning => "reasoning",
             Probe::Vision => "vision",
+            Probe::Pdf => "PDF files",
         }
     }
 }

@@ -171,9 +171,38 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "124_agent_key_servers",
         crate::agent::models::key_server::migrate,
     ),
+    ("127_agent_bots", crate::agent::bots::store::migrate),
+    (
+        "128_agent_bot_memory",
+        crate::agent::bots::memory::store::migrate,
+    ),
+    (
+        "129_agent_bot_skills",
+        crate::agent::bots::learned_skills::store::migrate,
+    ),
+    (
+        "130_agent_uploaded_skills",
+        crate::agent::skills::store::migrate,
+    ),
+    (
+        "131_agent_noticed_through",
+        crate::agent::bots::notice::store::migrate,
+    ),
+    (
+        "132_agent_approval_level",
+        crate::agent::bots::levels::store::migrate,
+    ),
+    (
+        "133_agent_chat_read_outside",
+        crate::agent::bots::lasting::migrate,
+    ),
     (
         "135_agent_mcp_permissions",
         crate::agent::mcp::store::migrate_permissions,
+    ),
+    (
+        "144_agent_follow_ups",
+        crate::agent::follow_ups::store::migrate,
     ),
 ];
 

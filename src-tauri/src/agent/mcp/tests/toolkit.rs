@@ -2,7 +2,9 @@
 //! boundary, against the web's two stand-in servers.
 
 use crate::agent::contract::policy::SectionSource;
-use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{
+    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolOutcome,
+};
 use crate::agent::mcp::prompt::{mcp_prompt_section, ExternalDataSection, MCP_SECTION_KEY};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
@@ -74,6 +76,23 @@ async fn building_it_does_no_network_work() {
     assert_eq!(names, ["list_mcp_tools", "call_mcp_tool"]);
     assert!(s.server.seen.lock().is_empty());
     assert!(tools.iter().all(|t| !t.spec().needs_approval));
+}
+
+/// The web's `test_a_connector_call_names_the_connector`.
+#[tokio::test]
+async fn a_call_says_which_connector_it_works_in() {
+    let s = setup();
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    let doing = |n: usize, server: &str| {
+        let args = json!({"server": server, "tool": "get_market_mood"});
+        tools[n].at_work(args.as_object().unwrap()).phrase
+    };
+    assert_eq!(
+        doing(0, "demo_eod"),
+        "Looking at what Demo end-of-day data can do"
+    );
+    assert_eq!(doing(1, " DEMO_EOD"), "Working in Demo end-of-day data");
+    assert_eq!(doing(1, "gone"), "Working in a connector");
 }
 
 #[tokio::test]
@@ -363,7 +382,7 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         )
         .await;
     assert!(out.text().starts_with(
-        "<tool_result tool=\"call_mcp_tool\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
+        "<tool_result tool=\"call_mcp_tool\" outcome=\"failed\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
     ));
     let p = payload(&out);
     assert_eq!(
@@ -454,8 +473,17 @@ fn a_malformed_spec_is_refused() {
 async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     use crate::agent::contract::policy::RunPolicy;
     use crate::agent::settings::{policy::SettingsPolicy, update};
+    use crate::agent::switches::Switch;
     let s = setup();
     let app = &s.t.ctx;
+    // The run names the switch only while it keeps a connector off.
+    let named = || {
+        SettingsPolicy
+            .settings(app, Surface::Chat)
+            .switches_off
+            .contains(&Switch::Connectors)
+    };
+    assert!(!named());
     let caps_on = |surface| Capabilities {
         mcp_enabled: SettingsPolicy.settings(app, surface).mcp_enabled,
         ..Default::default()
@@ -468,7 +496,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
             &ctx(app.clone(), surface, caps),
         );
         assert!(groups.iter().any(|g| g.key == "mcp"));
-        let sections = ExternalDataSection.sections(app, surface, &caps);
+        let sections = ExternalDataSection.sections(app, surface, &caps, &BotScope::default());
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].key, MCP_SECTION_KEY);
     }
@@ -476,13 +504,14 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     update(app, &off).unwrap();
     let caps = caps_on(Surface::Chat);
     assert!(!caps.mcp_enabled);
+    assert!(named());
     let groups = crate::agent::tools::select(
         crate::agent::tools::TOOLKITS,
         &ctx(app.clone(), Surface::Chat, caps),
     );
     assert!(!groups.iter().any(|g| g.key == "mcp"));
     assert!(ExternalDataSection
-        .sections(app, Surface::Chat, &caps)
+        .sections(app, Surface::Chat, &caps, &BotScope::default())
         .is_empty());
     // Switched on again but with no connector on: still withheld.
     let on = json!({"mcp_enabled": true}).as_object().cloned().unwrap();
@@ -490,6 +519,8 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     let server = Arc::new(FakeServer::default());
     install(app.agent.mcp(), vec![], &server, &s.clock);
     assert!(!SettingsPolicy.settings(app, Surface::Chat).mcp_enabled);
+    update(app, &off).unwrap();
+    assert!(!named(), "there is no connector to turn on");
 }
 
 // --------------------------------------------------------- the prompt
@@ -774,6 +805,9 @@ async fn the_toolkit_and_its_section_reach_a_real_run() {
             &Arc::new(FakeServer::default()),
             &Arc::new(FakeClock::default()),
         );
+        let skills = json!({"skills": ["openscript"]});
+        h.json("PATCH", "/agent/api/bots/builtin", Some(skills))
+            .await;
         let (_, _, raw) = h
             .chat(
                 "/agent/api/chat/stream",
@@ -804,5 +838,69 @@ async fn the_toolkit_and_its_section_reach_a_real_run() {
         assert!(
             system.contains("\nSKILLS\n") && tools.contains(&"get_skill_instructions".to_string())
         );
+    }
+}
+
+fn reaching(connectors: &[&str]) -> BotScope {
+    BotScope {
+        connectors: Some(connectors.iter().map(|c| c.to_string()).collect()),
+        ..BotScope::default()
+    }
+}
+
+/// A connector the turn's bot was not given is not named to the model, and
+/// a call that names it all the same sends nothing.
+#[tokio::test]
+async fn a_bot_reaches_only_the_connectors_it_was_given() {
+    let s = setup();
+    let mut c = s.ctx(Surface::Chat, ASKED);
+    c.scope = reaching(&["demo_eod"]);
+    let tools = s.tools(&c);
+    for t in &tools {
+        let told = &t.spec().description;
+        assert!(told.contains("demo_eod") && !told.contains("demo_live"));
+    }
+    let section = ExternalDataSection.sections(&c.app, c.surface, &c.caps, &c.scope);
+    assert!(section[0].body.contains("demo_eod") && !section[0].body.contains("demo_live"));
+    for (tool, args) in [
+        ("list_mcp_tools", json!({"server": "demo_live"})),
+        (
+            "call_mcp_tool",
+            json!({"server": "demo_live", "tool": "history", "arguments": {}}),
+        ),
+    ] {
+        let t = tools.iter().find(|t| t.spec().name == tool).unwrap();
+        t.call(&c, args.as_object().cloned().unwrap()).await;
+    }
+    assert_eq!(s.server.count("initialize"), 0);
+    let given = tools.iter().find(|t| t.spec().name == "list_mcp_tools");
+    let args = json!({"server": "demo_eod"});
+    let args = args.as_object().cloned().unwrap();
+    given.unwrap().call(&c, args).await;
+    assert_eq!(s.server.count("initialize"), 1);
+}
+
+/// A bot given no connector has no external data at all.
+#[tokio::test]
+async fn a_bot_given_no_connector_has_no_external_data_tools() {
+    use crate::agent::chat::tests::harness;
+    use crate::agent::testing::Reply;
+    let h = harness(vec![Reply::Text(vec!["ok"]), Reply::Text(vec!["ok"])]).await;
+    install(
+        h.ctx().agent.mcp(),
+        demo_servers(),
+        &Arc::new(FakeServer::default()),
+        &Arc::new(FakeClock::default()),
+    );
+    for (n, connectors) in [json!(["demo_eod"]), json!([])].into_iter().enumerate() {
+        let bot = json!({"name": "Desk", "connectors": connectors});
+        let (_, v) = h.json("POST", "/agent/api/bots", Some(bot)).await;
+        let ask = json!({"message": "market breadth today", "bot_id": v["data"]["id"]});
+        let (_, _, raw) = h.chat("/agent/api/chat/stream", ask).await;
+        let sent = h.fake.sent()[n].to_string();
+        let given = connectors != json!([]);
+        assert_eq!(sent.contains("\"call_mcp_tool\""), given, "{}", raw);
+        assert_eq!(sent.contains("EXTERNAL DATA (MCP)"), given);
+        assert!(!sent.contains("demo_live"));
     }
 }

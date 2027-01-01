@@ -17,10 +17,12 @@ use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
+use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::redact::redact;
 use crate::agent::tools::answer::{json_result, label};
 use crate::agent::tools::market::{data_of, VALID_EXCHANGES};
 use crate::agent::tools::service::{busy_message, failure_message, ServiceReply, SERVICE_TIMEOUT};
+use crate::agent::tools::snapshot_cards::{self, Asked};
 use crate::agent::tools::specs;
 use crate::agent::tools::values::{py_str, quote, type_name};
 use async_trait::async_trait;
@@ -40,28 +42,54 @@ pub const STRATEGY_LABEL: &str = "OpenAlgo Assistant";
 /// The product codes, in the web's order.
 pub const PRODUCTS: [&str; 3] = ["CNC", "NRML", "MIS"];
 
+const LIVE: &str = "live";
+const ANALYZE: &str = "analyze";
+
 const ANALYZE_NOTE: &str = "Analyzer mode is on, so these are sandbox figures and not the live broker account. Say so when you report them.";
+
+/// The same for a bot that trades in the sandbox (the web's `_PAPER_NOTE`,
+/// in the desktop's words).
+const SANDBOX_BOT_NOTE: &str = "This bot trades in the sandbox, so these are sandbox figures and not the live broker account. Say so when you report them.";
 
 const UNEXPECTED_SHAPE_NOTE: &str = "The broker returned this book in a shape OpenAlgo does not recognise as a row list, so it is passed through unchanged. Read it as it is rather than assuming the book is empty.";
 
-/// Which account a figure just read came from: `analyze` when analyzer mode
-/// is on, else `live`, read now from the switch the services consult; the
-/// run's belief is used only when the setting cannot be read.
+/// Which account a figure just read came from: `analyze` for the sandbox,
+/// else `live`, by what the services route on ([`ToolCtx::sandbox_now`]);
+/// the run's belief is used only when the setting cannot be read.
 pub fn current_mode(ctx: &ToolCtx) -> &'static str {
-    match ctx.app.sqlite.get_analyze_mode() {
-        Ok(true) => "analyze",
-        Ok(false) => "live",
+    match ctx.sandbox_now() {
+        Ok(true) => ANALYZE,
+        Ok(false) => LIVE,
         Err(e) => {
             tracing::error!(
                 "Could not read the analyzer mode for an agent tool result: {}",
                 e
             );
             if ctx.analyzer_mode {
-                "analyze"
+                ANALYZE
             } else {
-                "live"
+                LIVE
             }
         }
+    }
+}
+
+/// What a figure just read says about itself when it is the sandbox's, and
+/// none for a live one ([`current_mode`]).
+fn sandbox_note(ctx: &ToolCtx) -> Option<&'static str> {
+    (current_mode(ctx) == ANALYZE).then_some(if ctx.scope.sandbox_only {
+        SANDBOX_BOT_NOTE
+    } else {
+        ANALYZE_NOTE
+    })
+}
+
+/// The `mode` of a figure with that note.
+fn mode_of(note: Option<&str>) -> &'static str {
+    if note.is_some() {
+        ANALYZE
+    } else {
+        LIVE
     }
 }
 
@@ -141,6 +169,8 @@ struct Book {
     rows_in: Option<&'static str>,
     rows_key: &'static str,
     empty_note: &'static str,
+    /// The read its card is refreshed with; the trade book has no card.
+    view: Option<&'static str>,
 }
 
 const POSITIONS: Book = Book {
@@ -150,6 +180,7 @@ const POSITIONS: Book = Book {
     rows_in: None,
     rows_key: "positions",
     empty_note: "There are no open positions. The position book is empty, so the operator is flat.",
+    view: Some("positions"),
 };
 const HOLDINGS: Book = Book {
     tool: "get_holdings",
@@ -158,6 +189,7 @@ const HOLDINGS: Book = Book {
     rows_in: Some("holdings"),
     rows_key: "holdings",
     empty_note: "There are no holdings. The delivery portfolio is empty.",
+    view: Some("holdings"),
 };
 const ORDERS: Book = Book {
     tool: "get_orderbook",
@@ -166,6 +198,7 @@ const ORDERS: Book = Book {
     rows_in: Some("orders"),
     rows_key: "orders",
     empty_note: "No orders were placed today. The order book is empty.",
+    view: Some("order_book"),
 };
 const TRADES: Book = Book {
     tool: "get_tradebook",
@@ -174,6 +207,7 @@ const TRADES: Book = Book {
     rows_in: None,
     rows_key: "trades",
     empty_note: "No trades were executed today. The trade book is empty.",
+    view: None,
 };
 
 #[async_trait]
@@ -184,11 +218,11 @@ impl AgentTool for AccountTool {
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {
         let done = match self.kind {
-            Kind::Funds => get_funds(ctx).await,
-            Kind::Positions => get_book(ctx, &POSITIONS).await,
-            Kind::Holdings => get_book(ctx, &HOLDINGS).await,
-            Kind::OrderBook => get_book(ctx, &ORDERS).await,
-            Kind::TradeBook => get_book(ctx, &TRADES).await,
+            Kind::Funds => get_funds(ctx, &args).await,
+            Kind::Positions => get_book(ctx, &POSITIONS, &args).await,
+            Kind::Holdings => get_book(ctx, &HOLDINGS, &args).await,
+            Kind::OrderBook => get_book(ctx, &ORDERS, &args).await,
+            Kind::TradeBook => get_book(ctx, &TRADES, &args).await,
             Kind::OpenPosition => get_open_position(ctx, &args).await,
             Kind::OrderStatus => get_order_status(ctx, &args).await,
         };
@@ -199,23 +233,41 @@ impl AgentTool for AccountTool {
 /// `{ok, mode, currency, ...fields}` (no currency on a result that carries
 /// no money), and the analyzer sentence in analyzer mode.
 fn envelope(ctx: &ToolCtx, currency: bool, fields: Vec<(&str, Value)>) -> Map<String, Value> {
-    let mode = current_mode(ctx);
+    let note = sandbox_note(ctx);
     let mut p = Map::new();
     p.insert("ok".into(), json!(true));
-    p.insert("mode".into(), json!(mode));
+    p.insert("mode".into(), json!(mode_of(note)));
     if currency {
         p.insert("currency".into(), json!(CURRENCY));
     }
     for (k, v) in fields {
         p.insert(k.into(), v);
     }
-    if mode == "analyze" {
-        p.insert("mode_note".into(), json!(ANALYZE_NOTE));
+    if let Some(note) = note {
+        p.insert("mode_note".into(), json!(note));
     }
     p
 }
 
-async fn get_funds(ctx: &ToolCtx) -> Result<ToolOutcome, ToolOutcome> {
+/// `answer` after drawing the card of an account read, which takes no
+/// arguments of its own.
+fn with_card(
+    ctx: &ToolCtx,
+    tool: &'static str,
+    view: &'static str,
+    answer: ToolOutcome,
+    args: &Map<String, Value>,
+) -> ToolOutcome {
+    let asked = Asked {
+        tool,
+        view,
+        args: Map::new(),
+        resolved: Vec::new(),
+    };
+    snapshot_cards::show(ctx, asked, answer, args)
+}
+
+async fn get_funds(ctx: &ToolCtx, args: &Map<String, Value>) -> Result<ToolOutcome, ToolOutcome> {
     let response = ctx
         .service_read("funds_service.get_funds", "funds", Map::new())
         .await?;
@@ -231,7 +283,8 @@ async fn get_funds(ctx: &ToolCtx) -> Result<ToolOutcome, ToolOutcome> {
             json!("The broker returned no fund figures. That is an empty answer rather than an error; say the balance could not be read rather than reporting zero."),
         );
     }
-    Ok(json_result("get_funds", &Value::Object(result), &[]))
+    let answer = json_result("get_funds", &Value::Object(result), &[]);
+    Ok(with_card(ctx, "get_funds", "funds", answer, args))
 }
 
 /// A book's rows, the fields beside them (`statistics`), and whether the
@@ -266,16 +319,21 @@ pub fn split_book(
     }
 }
 
-async fn get_book(ctx: &ToolCtx, book: &Book) -> Result<ToolOutcome, ToolOutcome> {
+async fn get_book(
+    ctx: &ToolCtx,
+    book: &Book,
+    args: &Map<String, Value>,
+) -> Result<ToolOutcome, ToolOutcome> {
     let payload = ctx
         .service_read(book.label, book.endpoint, Map::new())
         .await?;
     let (rows, extras, recognised) = split_book(&payload, book.rows_in);
-    let mode = current_mode(ctx);
-    let text = book_result(mode, book, &rows, &extras, recognised);
-    Ok(ToolOutcome::Ok(
-        crate::agent::prompts::untrusted::wrap_tool_result(book.tool, &text, &[]),
-    ))
+    let text = book_result(sandbox_note(ctx), book, &rows, &extras, recognised);
+    let answer = ToolOutcome::Ok(wrap_tool_result(book.tool, &text, &[]));
+    Ok(match book.view {
+        Some(view) => with_card(ctx, book.tool, view, answer, args),
+        None => answer,
+    })
 }
 
 /// Whether a payload, redacted, fits one result whole.
@@ -291,9 +349,10 @@ fn serialised(payload: &Value) -> String {
 
 /// A book, dropping whole rows rather than characters when it would not
 /// fit: the largest prefix of rows that fits, found by measuring, with the
-/// count of everything dropped stated (the web's `_book_result`).
+/// count of everything dropped stated (the web's `_book_result`). `note` is
+/// the sandbox's ([`sandbox_note`]).
 fn book_result(
-    mode: &str,
+    note: Option<&str>,
     book: &Book,
     rows: &[Value],
     extras: &Map<String, Value>,
@@ -305,12 +364,12 @@ fn book_result(
     let build = |shown: &[Value], dropped: usize| -> Value {
         let mut p = Map::new();
         p.insert("ok".into(), json!(true));
-        p.insert("mode".into(), json!(mode));
+        p.insert("mode".into(), json!(mode_of(note)));
         p.insert("currency".into(), json!(CURRENCY));
         p.insert("count".into(), json!(total));
         p.insert(book.rows_key.into(), Value::Array(shown.to_vec()));
-        if mode == "analyze" {
-            p.insert("mode_note".into(), json!(ANALYZE_NOTE));
+        if let Some(note) = note {
+            p.insert("mode_note".into(), json!(note));
         }
         for (k, v) in extras {
             if !p.contains_key(k) {

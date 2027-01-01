@@ -8,6 +8,9 @@ import { KillSwitchRow, OrderLimitsRow } from './TradingSafetyRows'
 const settings: AgentSettings = {
   trading_enabled: false,
   require_analyzer_mode: false,
+  follow_up_default: 'steer',
+  show_tool_calls: false,
+  quick_model: false,
   system_prompt: null,
   default_reasoning_effort: 'off',
   max_orders_per_session: 20,
@@ -24,6 +27,9 @@ const settings: AgentSettings = {
   kill_switch: false,
   kill_switch_file: '/data/agent_kill_switch',
   mcp_enabled: true,
+  monthly_spend_limit_usd: '0',
+  memory_notice: false,
+  show_usage: false,
 }
 
 const api = vi.hoisted(() => ({

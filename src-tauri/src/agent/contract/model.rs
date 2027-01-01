@@ -31,8 +31,8 @@ pub enum ModelError {
     MissingCredential(String),
     /// The saved row does not describe a usable model (409).
     InvalidConfig(String),
-    /// The turn carries an image and the model cannot read one (400).
-    VisionUnsupported(String),
+    /// The turn carries an image or a PDF and the model cannot read one (400).
+    FileUnsupported(String),
     /// The resolver itself failed (a database read); 500, kind internal.
     Internal(String),
 }
@@ -46,7 +46,7 @@ impl ModelError {
             | ModelError::Disabled(m)
             | ModelError::MissingCredential(m)
             | ModelError::InvalidConfig(m)
-            | ModelError::VisionUnsupported(m)
+            | ModelError::FileUnsupported(m)
             | ModelError::Internal(m) => m,
         }
     }
@@ -55,7 +55,7 @@ impl ModelError {
     pub fn status(&self) -> u16 {
         match self {
             ModelError::NotFound(_) => 404,
-            ModelError::VisionUnsupported(_) => 400,
+            ModelError::FileUnsupported(_) => 400,
             ModelError::Internal(_) => 500,
             _ => 409,
         }
@@ -64,7 +64,7 @@ impl ModelError {
     /// The `kind` the route's error body carries.
     pub fn kind(&self) -> ErrorKind {
         match self {
-            ModelError::VisionUnsupported(_) => ErrorKind::Input,
+            ModelError::FileUnsupported(_) => ErrorKind::Input,
             ModelError::Internal(_) => ErrorKind::Internal,
             _ => ErrorKind::Config,
         }
@@ -84,6 +84,8 @@ pub struct ModelCapabilities {
     pub default_reasoning_effort: String,
     /// Images may be attached to a turn.
     pub vision: bool,
+    /// PDF files may be attached to a turn.
+    pub pdf: bool,
     /// The trader flagged the model's tool calling as unreliable; the run
     /// warns in the log (the agent is tool driven).
     pub tools_unreliable: bool,
@@ -308,7 +310,7 @@ mod tests {
     fn errors_answer_with_the_web_status_and_kind() {
         assert_eq!(ModelError::NotFound("x".into()).status(), 404);
         assert_eq!(ModelError::Disabled("x".into()).status(), 409);
-        let v = ModelError::VisionUnsupported("x".into());
+        let v = ModelError::FileUnsupported("x".into());
         assert_eq!((v.status(), v.kind()), (400, ErrorKind::Input));
         assert_eq!(
             ModelError::NotConfigured("x".into()).kind(),

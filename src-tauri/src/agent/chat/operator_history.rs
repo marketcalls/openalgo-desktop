@@ -7,10 +7,14 @@
 //! the page for it was refused. Only the trader's own rows qualify: a turn
 //! stores the typed text, never the composed input, so an attached file is
 //! not in them, and an assistant reply, which can quote a web page, is not
-//! either. Bounded on purpose (the last eight, at most 4,000 characters):
-//! it bounds what an old message can contribute, not what the model reads.
+//! either; nor is the model's question in the answer to a card. Bounded on
+//! purpose (the last eight, at most 4,000 characters): it bounds what an old
+//! message can contribute, not what the model reads.
 //!
-//! Each message is redacted whole before anything is cut. Redaction knows
+//! The model's questions go first, while a message still has the lines they
+//! are known by; what a question tells about its answer is used then
+//! ([`crate::agent::words::said_by_trader`]). What is left of a message is
+//! redacted whole before anything is cut. Redaction knows
 //! a credential by its prefix, its length and the words around it, so a cut
 //! made first can leave the tail of a key that no pattern knows, and that
 //! tail would then be a word the trader "typed". The text is only ever
@@ -21,7 +25,7 @@
 
 use crate::agent::conversations::store::{self, Message};
 use crate::agent::websearch::taint::redact;
-use crate::agent::words::is_space;
+use crate::agent::words::{is_space, said_by_trader};
 use rusqlite::Connection;
 
 /// How many earlier messages may give words (`MAX_OPERATOR_HISTORY_MESSAGES`).
@@ -62,7 +66,7 @@ pub fn from_rows(rows: &[Message]) -> String {
     let newest = &typed[typed.len().saturating_sub(MAX_MESSAGES)..];
     let mut kept: Vec<String> = newest
         .iter()
-        .map(|t| redact(t).trim().to_string())
+        .map(|t| redact(&said_by_trader(t)).trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
     while kept.len() > 1 && chars(&kept.join("\n")) > MAX_CHARS {

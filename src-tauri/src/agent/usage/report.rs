@@ -7,6 +7,8 @@
 //! counted apart.
 
 use super::ledger::{self, Month, Source, TURN};
+use crate::agent::bots::store::bot_names;
+use crate::agent::bots::BUILTIN_REF;
 use crate::agent::contract::frames::Billing;
 use crate::agent::conversations::store::{stamp, STORED};
 use crate::clock::ist_offset;
@@ -25,9 +27,8 @@ pub const UNREADABLE: &str = "OpenAlgo could not read the agent's usage. Try aga
 const UNKNOWN: &str = "unknown";
 const UNKNOWN_LABEL: &str = "Not recorded";
 
-/// The chats that belong to no other bot.
-const BUILTIN_KEY: &str = "builtin";
-const BUILTIN_NAME: &str = "OpenAlgo";
+/// A row of a bot that is not there. Deleting one moves its rows to the
+/// built-in bot.
 const GONE_BOT: &str = "A deleted bot";
 
 pub fn weeks_refused() -> String {
@@ -202,7 +203,7 @@ pub fn week(conn: &Connection, weeks_ago: u32, now: DateTime<Utc>) -> Result<Wee
         label: label(start, after(6)),
         days: (0..7).map(|n| day(after(n), &rows)).collect(),
         sources: sources(&rows),
-        bots: bots(&rows),
+        bots: bots(&rows, &bot_names(conn)?),
         total: figures(&rows),
         month: ledger::month(conn, now)?,
     })
@@ -256,9 +257,8 @@ fn sources(rows: &[Row]) -> Vec<SourceLine> {
     lines
 }
 
-/// The desktop has one bot, the built-in one; a row of another is a deleted
-/// bot's until bots have names here.
-fn bots(rows: &[Row]) -> Vec<BotLine> {
+/// Each bot's share, under the name it has now.
+fn bots(rows: &[Row], names: &HashMap<Option<i64>, String>) -> Vec<BotLine> {
     let mut by_bot: HashMap<Option<i64>, Vec<&Row>> = HashMap::new();
     for row in rows {
         by_bot.entry(row.bot_id).or_default().push(row);
@@ -266,13 +266,8 @@ fn bots(rows: &[Row]) -> Vec<BotLine> {
     let mut lines: Vec<BotLine> = by_bot
         .into_iter()
         .map(|(bot, rows)| BotLine {
-            key: bot.map_or_else(|| BUILTIN_KEY.to_string(), |id| format!("bot:{}", id)),
-            name: if bot.is_none() {
-                BUILTIN_NAME
-            } else {
-                GONE_BOT
-            }
-            .to_string(),
+            key: bot.map_or_else(|| BUILTIN_REF.to_string(), |id| format!("bot:{}", id)),
+            name: names.get(&bot).map_or(GONE_BOT, String::as_str).to_string(),
             figures: figures(rows),
         })
         .collect();

@@ -13,10 +13,15 @@
 //!   `/api/v1` path the tools reach OpenAlgo through.
 //! - `indicators/`: the 128 `openalgo.ta` indicators the indicator tools
 //!   compute, on `oa_core`, with the web's registry and refusals.
+//! - `data/`: what a turn's tools read, kept by name, and the views
+//!   `show_data` draws of it.
 //! - `prompts/`: the system prompt, its sections and the untrusted-text
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
+//! - `bots/`: the trader's bots and the built-in one: what each answers with
+//!   and may use, and its history (migration `127_agent_bots`); what it
+//!   keeps of the chats: memory, learned skills, noticing and its journal.
 //! - `attachments`: files on a turn, the vision check's input.
 //! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
@@ -26,13 +31,15 @@
 //! - `tool_guard`: a call's arguments read, checked and coerced before the
 //!   tool runs, and the correction the model reads when they do not fit.
 //! - `redact`: secrets out of anything shown, stored or logged.
-//! - `reordering`: the invisible characters that make text read differently
-//!   from what is saved.
+//! - `reordering`: the characters that cannot be seen, refused in what is
+//!   saved and taken out of a question's card and of the trader's words.
 //! - `words`: what a word of a message is to the two taint boundaries
-//!   (web search and external data).
+//!   (web search and external data), and which words are the trader's.
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
-//!   and its stored state; `stream/`: its frames as SSE; `reply`: a refusal
-//!   before anything streams.
+//!   and its stored state; `follow_ups/`: what the trader sends while a chat
+//!   answers (migration `144_agent_follow_ups`); `long_chats/`: the summary
+//!   a long chat goes on from, and the fresh start; `stream/`: a turn's
+//!   frames as SSE; `reply`: a refusal before anything streams.
 //! - `events`: what the pages update on instead of asking again and again.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
@@ -59,6 +66,7 @@
 //! sign-out, lock, reset and quit.
 
 pub mod attachments;
+pub mod bots;
 pub mod catalog;
 pub mod chart_catalogue;
 pub mod chart_contract;
@@ -67,14 +75,19 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub(crate) mod data;
+pub mod documents;
 pub mod events;
+pub mod follow_ups;
 pub mod indicators;
+pub mod long_chats;
 pub mod mcp;
 pub mod models;
 pub mod outbound;
 pub mod plan;
 pub mod prompts;
 pub mod providers;
+pub mod quick_model;
 pub mod redact;
 pub mod reordering;
 pub mod reply;
@@ -85,11 +98,13 @@ pub mod settings;
 pub mod setup_gate;
 pub mod skills;
 pub mod stream;
+pub mod switches;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
 pub mod usage;
+pub mod views;
 pub mod voice;
 pub mod websearch;
 pub mod words;
@@ -98,6 +113,8 @@ use contract::approval::ApprovalHook;
 use contract::model::{ModelResolver, NoModelConfigured};
 use contract::policy::{DefaultPolicy, RunPolicy, SectionSource};
 use contract::tool::ToolGroup;
+use follow_ups::owners::Owners;
+use long_chats::folds::Folds;
 use parking_lot::{Mutex, RwLock};
 use plan::{NoPlanSignIn, PlanSignIn};
 use run::client::ModelClient;
@@ -116,6 +133,10 @@ pub struct AgentModule {
     toolkits: RwLock<&'static [ToolGroup]>,
     /// The answers being written now, and the ones that just ended.
     runs: Arc<LiveTurns>,
+    /// Who sent the messages that wait in the chats.
+    follow_ups: Arc<Owners>,
+    /// The model calls made for the chats outside their answers.
+    folds: Arc<Folds>,
     /// The answers streaming now.
     slots: StreamSlots,
     /// The provider connection, built on first use.
@@ -128,6 +149,8 @@ pub struct AgentModule {
     mcp: mcp::ExternalData,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
+    /// The previous closes the charts are coloured against.
+    previous_closes: tools::price_reference::PreviousCloses,
 }
 
 impl Default for AgentModule {
@@ -145,6 +168,8 @@ impl AgentModule {
             sections: RwLock::new(Vec::new()),
             toolkits: RwLock::new(tools::TOOLKITS),
             runs: Arc::new(LiveTurns::default()),
+            follow_ups: Arc::new(Owners::default()),
+            folds: Arc::new(Folds::default()),
             slots: StreamSlots::default(),
             client: Mutex::new(None),
             turn_limit: RwLock::new(run::MAX_TURN),
@@ -152,7 +177,13 @@ impl AgentModule {
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
             spend_warned: usage::spend_cap::Warned::default(),
+            previous_closes: Default::default(),
         }
+    }
+
+    /// The previous closes the charts are coloured against.
+    pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
+        &self.previous_closes
     }
 
     /// The toolkits a run is built from.
@@ -169,6 +200,17 @@ impl AgentModule {
     /// The answers being written now, and the ones that just ended.
     pub fn runs(&self) -> Arc<LiveTurns> {
         self.runs.clone()
+    }
+
+    /// Who sent the messages that wait in the chats.
+    pub fn follow_ups(&self) -> Arc<Owners> {
+        self.follow_ups.clone()
+    }
+
+    /// The model calls made for the chats outside their answers: summaries
+    /// and noticing passes.
+    pub fn folds(&self) -> Arc<Folds> {
+        self.folds.clone()
     }
 
     /// The stream slots.
@@ -210,6 +252,7 @@ impl AgentModule {
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
+        self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
@@ -217,14 +260,16 @@ impl AgentModule {
         n
     }
 
-    /// Wait until the stopped turns have stored what they had, at most
-    /// until `deadline` (the quit, after [`AgentModule::stop_all`]).
+    /// Wait until the stopped turns have stored what they had and the
+    /// summaries and noticing after them are over, at most until `deadline`
+    /// (the quit, after [`AgentModule::stop_all`]).
     pub async fn finish(&self, deadline: tokio::time::Instant) {
-        if tokio::time::timeout_at(deadline, self.runs.wait_idle())
-            .await
-            .is_err()
-        {
-            tracing::warn!("An Agent answer was not stored before the quit");
+        let over = async {
+            self.runs.wait_idle().await;
+            self.folds.wait_idle().await;
+        };
+        if tokio::time::timeout_at(deadline, over).await.is_err() {
+            tracing::warn!("The Agent was still storing something at the quit");
         }
     }
 
@@ -293,12 +338,14 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: end a browser session's answers with it from now on, tell the
-/// pages when an answer starts or ends, close
-/// runs a quit left `running` (they never finished, so they are not
-/// history), then sweep expired approvals once a minute, telling the
-/// approval hook each one will never resume. The task is owned by the app
-/// and ends with it.
+/// At startup: from now on a browser session's answers, the summaries and
+/// noticing passes made for it and its right to have waiting messages asked
+/// end with it; tell the pages when an answer starts or ends, and ask what
+/// waits in a chat when it is free; close runs a quit left `running` (they
+/// never finished, so they are not history) and put what they were handed
+/// back to wait; then sweep expired approvals once a minute, telling the
+/// approval hook each one will never resume. The task is owned by the app and
+/// ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -310,7 +357,20 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
         }
     });
-    app.sessions.on_ended(move |ids| runs.sessions_ended(ids));
+    runs.on_free({
+        let me = me.clone();
+        move |conversation| {
+            if let Some(app) = me.upgrade() {
+                follow_ups::chat_is_free(&app, conversation);
+            }
+        }
+    });
+    let (senders, folds) = (app.agent.follow_ups(), app.agent.folds());
+    app.sessions.on_ended(move |ids| {
+        senders.sessions_ended(ids);
+        folds.sessions_ended(ids);
+        runs.sessions_ended(ids);
+    });
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
@@ -321,6 +381,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                     // the chats it names: their ids are not given again.
                     let audited = safety::audit::store::highest_conversation(&*c.logs.conn()?)?;
                     conversations::store::raise_id_floor(&conn, audited)?;
+                    follow_ups::store::unmark_all_steering(&conn)?;
                     conversations::store::close_interrupted_runs(&conn, now)
                 })
                 .await
@@ -329,6 +390,12 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                     "Agent runs left open by the last quit could not be closed: {}",
                     e
                 );
+            }
+            if let Err(e) = app.blocking(safety::audit::own_earlier_rows).await {
+                tracing::warn!("Earlier Agent calls keep no bot of theirs: {}", e);
+            }
+            if let Err(e) = app.blocking(skills::service::settle_names).await {
+                tracing::warn!("The uploaded skills could not be renamed: {}", e);
             }
         }
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -366,7 +433,7 @@ mod tests {
     use super::contract::approval::{Decision, DecisionScope};
     use super::contract::model::ModelError;
     use super::contract::policy::RunSettings;
-    use super::contract::tool::{Capabilities, Surface};
+    use super::contract::tool::{BotScope, Capabilities, Surface};
     use super::prompts::PromptSection;
     use super::*;
     use crate::state::AppState;
@@ -384,7 +451,13 @@ mod tests {
 
     struct Skills;
     impl SectionSource for Skills {
-        fn sections(&self, _: &AppState, _: Surface, _: &Capabilities) -> Vec<PromptSection> {
+        fn sections(
+            &self,
+            _: &AppState,
+            _: Surface,
+            _: &Capabilities,
+            _: &BotScope,
+        ) -> Vec<PromptSection> {
             vec![PromptSection::new("skills", "SKILLS", "x", 52)]
         }
     }
@@ -416,5 +489,69 @@ mod tests {
         m.set_resolver(Arc::new(NoModelConfigured));
         assert!(m.policy().settings(&t.ctx, Surface::Chat).trading_enabled);
         assert_eq!(m.section_sources().len(), 1);
+    }
+
+    /// The order audit outlives the chats it names, in a database of its own.
+    /// A chat begun after a start takes no number a row there carries, or it
+    /// would show the orders of a deleted chat as its own.
+    #[tokio::test]
+    async fn a_start_numbers_chats_past_the_ones_the_audit_names() {
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let conn = t.ctx.sqlite.conn().unwrap();
+        // Before this test's first await, so the start has read nothing yet.
+        let sql = "INSERT INTO ag_audit (ts, phase, tool, conversation_id) VALUES ('t', 'attempt', 'place_order', 40)";
+        t.ctx.logs.conn().unwrap().execute(sql, []).unwrap();
+        start(&t.ctx);
+        let floor = || {
+            let sql = "SELECT highest FROM ag_conversation_id_floor";
+            conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap()
+        };
+        let raised = async {
+            while floor() < 40 {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), raised)
+            .await
+            .expect("the start passes the audit's chats");
+        let new =
+            conversations::store::create_conversation(&conn, "trader", None, "chat", t.ctx.now())
+                .unwrap();
+        assert_eq!(new.id, 41);
+    }
+
+    /// The app quit while a message was being handed to an answer: after the
+    /// next start it is in the list again, for the trader to send.
+    #[tokio::test]
+    async fn a_start_lets_what_the_last_answer_was_handed_wait_again() {
+        use follow_ups::store::{keep, list, mark_steering, NewWaiting};
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let conn = t.ctx.sqlite.conn().unwrap();
+        let now = t.ctx.now();
+        let chat = conversations::store::create_conversation(&conn, "trader", None, "chat", now)
+            .unwrap()
+            .id;
+        let message = NewWaiting {
+            conversation_id: chat,
+            user_id: "trader",
+            content: "And INFY?",
+            options: &serde_json::Map::new(),
+            files: &[],
+            attachments: None,
+        };
+        keep(&conn, &message, now).unwrap();
+        let id = list(&conn, chat).unwrap()[0].id;
+        assert!(mark_steering(&conn, chat, &[id]).unwrap());
+        start(&t.ctx);
+        let waits = async {
+            while list(&conn, chat).unwrap()[0].steering {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), waits)
+            .await
+            .expect("the start puts it back");
     }
 }

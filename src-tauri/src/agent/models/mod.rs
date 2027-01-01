@@ -7,11 +7,13 @@
 //! - `service`: what the model routes do: register, edit, remove, make
 //!   default, list, each answering with the web's body and status.
 //! - `probe`: a model's credential test, one capped streamed request.
+//! - `menu`: the chat's model menu, every model of every connected AI.
 //!
 //! The answers are the web's envelope: `{"status": "success", ...}`, or a
 //! [`Refusal`](crate::agent::reply::Refusal) with its status and sentence.
 
 pub mod key_server;
+pub mod menu;
 pub mod migration;
 pub mod probe;
 pub mod secrets;

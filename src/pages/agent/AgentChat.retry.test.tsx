@@ -33,6 +33,7 @@ function row(id: string, role: 'user' | 'assistant', content: string): AgentMess
     tools: [],
     attachments: [],
     notices: [],
+    questions: [],
   } as unknown as AgentMessage
 }
 
@@ -43,6 +44,7 @@ const messages: AgentMessage[] = [
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => [],
   truncateConversation: (...args: unknown[]) => truncate(...(args as [])),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   listModels: async () => [],
@@ -68,6 +70,7 @@ vi.mock('@/components/agent/ConversationSidebar', () => ({
   ConversationSidebar: () => <aside />,
 }))
 vi.mock('@/components/agent/ModelPicker', () => ({ ModelPicker: () => <div /> }))
+vi.mock('@/components/agent/ChatCommandLevel', () => ({ ChatCommandLevel: () => null }))
 
 function wrap(node: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

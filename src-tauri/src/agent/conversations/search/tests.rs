@@ -16,6 +16,7 @@ fn db() -> Connection {
     let c = Connection::open_in_memory().unwrap();
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
+    crate::agent::follow_ups::store::migrate(&c).unwrap();
     c
 }
 

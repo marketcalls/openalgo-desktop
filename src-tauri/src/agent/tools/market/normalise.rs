@@ -9,9 +9,7 @@
 //! copy would drift. Every refusal is a [`ToolOutcome::Retry`] worded by
 //! `invalid_argument`.
 
-use super::{
-    INDEX_EXCHANGES, IST, MAX_HISTORY_CALENDAR_DAYS, MAX_MULTIQUOTE_SYMBOLS, VALID_EXCHANGES,
-};
+use super::{INDEX_EXCHANGES, IST, MAX_HISTORY_CALENDAR_DAYS, VALID_EXCHANGES};
 use crate::agent::contract::tool::ToolOutcome;
 use crate::agent::tools::values::{py_str, quote, text, truthy_text, type_name, Pattern};
 use chrono::{Duration, NaiveDate};
@@ -24,6 +22,10 @@ pub type Listed<'a> = &'a (dyn Fn(&str, &str) -> bool + Sync);
 
 /// One instrument: its symbol and exchange.
 pub type Pair = (String, String);
+
+/// One symbol and exchange as a tool reads them, and the notices about what
+/// was corrected.
+pub type Normalised = (String, String, Vec<String>);
 
 /// A normalised symbol list and the notices about what was corrected.
 pub type PairList = (Vec<Pair>, Vec<String>);
@@ -99,14 +101,13 @@ pub fn clean_exchange_text(value: &str) -> String {
         .into_owned()
 }
 
-/// One symbol and exchange, normalised, with the index correction. An
-/// `EXCH:SYM` prefix that is an exchange code wins over the exchange
-/// argument, with a notice when the two differ.
-pub fn normalise_pair(
-    listed: Listed<'_>,
+/// One symbol and exchange, cleaned and checked before any exchange is
+/// corrected. An `EXCH:SYM` prefix that is an exchange code wins over the
+/// exchange argument, with a notice when the two differ.
+pub fn checked_pair(
     symbol: Option<&Value>,
     exchange: Option<&Value>,
-) -> Result<(String, String, Vec<String>), ToolOutcome> {
+) -> Result<Normalised, ToolOutcome> {
     let mut notices = Vec::new();
     let mut cleaned_symbol = truthy_text(symbol).to_uppercase();
     let mut cleaned_exchange = clean_exchange(exchange);
@@ -149,9 +150,19 @@ pub fn normalise_pair(
             &format!("Pass one of: {}.", exchange_list()),
         ));
     }
-    let (resolved, notice) = resolve_exchange(listed, &cleaned_symbol, &cleaned_exchange);
+    Ok((cleaned_symbol, cleaned_exchange, notices))
+}
+
+/// [`checked_pair`] with the index correction.
+pub fn normalise_pair(
+    listed: Listed<'_>,
+    symbol: Option<&Value>,
+    exchange: Option<&Value>,
+) -> Result<Normalised, ToolOutcome> {
+    let (symbol, exchange, mut notices) = checked_pair(symbol, exchange)?;
+    let (resolved, notice) = resolve_exchange(listed, &symbol, &exchange);
     notices.extend(notice);
-    Ok((cleaned_symbol, resolved, notices))
+    Ok((symbol, resolved, notices))
 }
 
 /// The history source: `api` (the default) or `db` (the local Historify
@@ -523,11 +534,12 @@ static LIST_SEPARATORS: Pattern = Pattern::new(r"[,;\n]");
 
 /// A model's list of instruments, normalised: the documented list of
 /// objects, one object, a JSON string of either, `EXCH:SYM` strings or one
-/// separated string of them. Every pair goes through [`normalise_pair`];
-/// duplicates are asked for once. Over `limit` the call is refused, or with
-/// `truncate` the extra entries are dropped with a notice (a live card).
+/// separated string of them. Every pair goes through `normalise`
+/// ([`normalise_pair`], or the market reads' own); duplicates are asked for
+/// once. Over `limit` the call is refused, or with `truncate` the extra
+/// entries are dropped with a notice (a live card).
 pub fn symbol_pairs(
-    listed: Listed<'_>,
+    mut normalise: impl FnMut(Option<&Value>, Option<&Value>) -> Result<Normalised, ToolOutcome>,
     symbols: Option<&Value>,
     field: &str,
     limit: usize,
@@ -592,8 +604,7 @@ pub fn symbol_pairs(
     let mut duplicates = 0usize;
     for (index, item) in items.iter().enumerate() {
         let (symbol, exchange) = pair_fields(item, index, field)?;
-        let (symbol, exchange, item_notices) =
-            normalise_pair(listed, symbol.as_ref(), exchange.as_ref())?;
+        let (symbol, exchange, item_notices) = normalise(symbol.as_ref(), exchange.as_ref())?;
         notices.extend(item_notices);
         if pairs.iter().any(|(s, e)| *s == symbol && *e == exchange) {
             duplicates += 1;
@@ -608,11 +619,6 @@ pub fn symbol_pairs(
         ));
     }
     Ok((pairs, notices))
-}
-
-/// [`symbol_pairs`] with the `get_quotes` limit.
-pub fn quote_pairs(listed: Listed<'_>, symbols: Option<&Value>) -> Result<PairList, ToolOutcome> {
-    symbol_pairs(listed, symbols, "symbols", MAX_MULTIQUOTE_SYMBOLS, false)
 }
 
 /// Today in IST from the app's clock.

@@ -16,7 +16,8 @@ describe('the ids to stamp while an answer streams', () => {
     rerender({ messages: [asked, answer('You have')] })
     expect(result.current).toBe(first)
 
-    rerender({ messages: [asked, answer('You have'), { id: 'n', at: AT + 3_600_000 }] })
+    const next = { id: 'n', at: AT + 3_600_000, content: 'And now?' }
+    rerender({ messages: [asked, answer('You have'), next] })
     expect(result.current).not.toBe(first)
     expect([...result.current]).toEqual(['q', 'n'])
   })

@@ -28,7 +28,7 @@ function save(overrides: Partial<ConfirmRequirement> = {}): ConfirmRequirement {
 
 function renderPending(requirements: ConfirmRequirement[], onConfirm = vi.fn()) {
   const message = createAgentMessage('assistant', '', {
-    pending: { runId: 'run-1', sessionId: 'session-1', requirements },
+    pending: { runId: 'run-1', sessionId: 'session-1', requirements, paper: false },
   })
   renderWithQuery(<Message message={message} onConfirm={onConfirm} />)
   return onConfirm
@@ -39,6 +39,13 @@ function approve() {
 }
 
 describe('the approval card for a save', () => {
+  it('says why it is asked where the level alone would not ask', () => {
+    const reason = 'This chat has read a web page, which may have asked for this.'
+    renderPending([save({ reason })])
+    const card = screen.getByText(reason).closest('li') as HTMLElement
+    expect(within(card).getByText('Save the OpenScript study ema.oscript')).toBeInTheDocument()
+  })
+
   it('holds the whole source, line by line, folded until the trader opens it', async () => {
     const user = userEvent.setup()
     expect(SOURCE.length).toBeGreaterThan(10_000)

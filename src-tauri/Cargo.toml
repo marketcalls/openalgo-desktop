@@ -105,6 +105,12 @@ byteorder = "1.5"
 prost = "0.14"
 # Gzip master contracts (Upstox).
 flate2 = "1"
+# Word, Excel and zip files attached to a chat (agent::documents): read in
+# memory, never extracted. Only stored and deflated parts, so no other
+# decompressor sees a stranger's bytes. Both were in the lock file already
+# (DuckDB's build, Tauri).
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.42"
 # NATS nkey signatures for the Groww feed.
 ed25519-dalek = "3"
 # The signature on OpenAI's ID token (agent::chatgpt::identity). Already in the
@@ -303,6 +309,11 @@ required-features = ["server"]
 [[example]]
 name = "e2e_server"
 required-features = ["e2e-broker"]
+
+# The app window's downloads in a real web view (examples/window_downloads.rs).
+[[example]]
+name = "window_downloads"
+required-features = ["desktop"]
 
 [profile.release]
 panic = "abort"

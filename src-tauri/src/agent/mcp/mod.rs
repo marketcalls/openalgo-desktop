@@ -56,7 +56,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
-use crate::agent::contract::tool::Surface;
+use crate::agent::contract::tool::{BotScope, Surface};
 use crate::cache::TtlCache;
 use crate::state::AppState;
 use client::McpClient;
@@ -228,6 +228,19 @@ impl ExternalData {
             .filter(|c| c.enabled && c.spec.surfaces.contains(surface))
             .map(|c| c.spec)
             .collect()
+    }
+
+    /// The connectors a run on `surface` may reach: those of
+    /// [`ExternalData::for_surface`] its bot is given.
+    pub fn offered(
+        &self,
+        app: &AppState,
+        surface: Surface,
+        scope: &BotScope,
+    ) -> Vec<Arc<McpServerSpec>> {
+        let mut servers = self.for_surface(app, surface);
+        servers.retain(|s| scope.may_reach(&s.key));
+        servers
     }
 
     /// The client and header values for one operation of a turn. Refused

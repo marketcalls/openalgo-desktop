@@ -173,6 +173,7 @@ mod sandbox_support;
 mod webui_support;
 
 mod agent_orders;
+mod agent_sandbox_bot;
 mod analyzer_mode;
 mod api_v1_chart;
 mod api_v1_contract;

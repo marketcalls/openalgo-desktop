@@ -209,7 +209,8 @@ async fn offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice() {
             }
         }
     }
-    // Between save_openscript and web_search, as the web's chat list has it.
+    // Between save_openscript and the bot's memory, as the web's chat list has
+    // it (openscript 65, flow_gen 70, memory 75, websearch 80).
     let all = ctx(
         t.ctx.clone(),
         Surface::Chat,
@@ -226,7 +227,7 @@ async fn offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice() {
             "save_openscript",
             "validate_flow",
             "save_flow",
-            "web_search"
+            "memory_update"
         ]
     );
 }

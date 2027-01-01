@@ -49,6 +49,8 @@ async fn every_config_route_is_the_webs_and_needs_the_trader() {
         "GET /agent/api/catalog/models",
         "GET /agent/api/models",
         "POST /agent/api/models",
+        "GET /agent/api/model-catalog",
+        "POST /agent/api/model-catalog/pick",
         "PATCH /agent/api/models/{id}",
         "DELETE /agent/api/models/{id}",
         "POST /agent/api/models/{id}/test",
@@ -64,6 +66,7 @@ async fn every_config_route_is_the_webs_and_needs_the_trader() {
     for path in [
         "/agent/api/status",
         "/agent/api/models",
+        "/agent/api/model-catalog",
         "/agent/api/settings",
     ] {
         let (s, v) = h.json(get(path)).await;
@@ -145,6 +148,86 @@ async fn the_setup_gate_and_the_catalogue_answer_as_the_web() {
         v,
         json!({"status": "error", "message": "A provider is required"})
     );
+}
+
+/// Web `test_agent_model_catalog.py::TestRoutes`.
+#[tokio::test]
+async fn the_model_menu_lists_each_ai_and_a_pick_answers_with_its_model() {
+    let (h, c, t) = harness();
+    let pick = |body: Value| {
+        call(
+            Method::POST,
+            "/agent/api/model-catalog/pick",
+            Some(body),
+            &c,
+            &t,
+        )
+    };
+    let asked = json!({"ai": "api:openai", "model": "gpt-4.1-mini"});
+    let (s, v) = h.json(pick(asked.clone())).await;
+    assert_eq!(
+        (s, v["message"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("That AI is not connected. Connect it in Agent settings, then pick again.")
+        )
+    );
+    let made =
+        json!({"provider_kind": "openai", "model_name": "gpt-4o", "api_key": "sk-test-key-123456"});
+    let (_, made) = h
+        .json(call(Method::POST, "/agent/api/models", Some(made), &c, &t))
+        .await;
+    let (s, v) = h
+        .json(call(Method::GET, "/agent/api/model-catalog", None, &c, &t))
+        .await;
+    assert_eq!((s, v["status"].clone()), (StatusCode::OK, json!("success")));
+    let mut openai = v["data"][0].clone();
+    let models = openai["models"].take();
+    assert_eq!(
+        openai,
+        json!({
+            "key": "api:openai", "title": "OpenAI", "section": "api", "addable": true,
+            "default": null, "models": null, "typed": null,
+        })
+    );
+    let row_of = |name: &str| {
+        models
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == name)
+            .cloned()
+    };
+    assert_eq!(
+        row_of("gpt-4o"),
+        Some(json!({
+            "name": "gpt-4o", "label": "gpt-4o", "reasoning": false,
+            "row_id": made["data"]["id"],
+        }))
+    );
+    assert_eq!(row_of("gpt-4.1-mini").unwrap()["row_id"], Value::Null);
+
+    for wrong in [
+        json!({}),
+        json!({"ai": "api:openai"}),
+        json!({"ai": "api:openai", "model": 3}),
+        json!({"ai": "x", "model": "y", "z": 1}),
+    ] {
+        let (s, v) = h.json(pick(wrong)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(v["message"], "Name the AI and the model to pick.");
+    }
+
+    let (s, first) = h.json(pick(asked.clone())).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(first["data"]["model_name"], "gpt-4.1-mini");
+    assert_eq!(first["data"]["enabled"], true);
+    let (_, again) = h.json(pick(asked)).await;
+    assert_eq!(again["data"]["id"], first["data"]["id"]);
+    let (_, listed) = h
+        .json(call(Method::GET, "/agent/api/models", None, &c, &t))
+        .await;
+    assert_eq!(listed["data"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

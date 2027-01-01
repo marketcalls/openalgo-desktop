@@ -44,7 +44,7 @@ export type AgentSurface = 'chat' | 'chart' | 'voice'
 export type ApiKeyScope = 'provider' | 'model'
 
 /** A message role as `ag_message.role` records it. */
-export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
+export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction'
 
 /** Severity of a notice frame shown beside the conversation. */
 export type NoticeLevel = 'info' | 'warning' | 'error'
@@ -176,6 +176,8 @@ export interface AgentModel {
   supports_reasoning: boolean
   default_reasoning_effort: ReasoningEffort
   supports_vision: boolean
+  /** Whether the model reads a PDF, as the model catalogue says. */
+  supports_pdf?: boolean
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -193,6 +195,8 @@ export interface AgentModel {
    * null. The web has no such field: it sends one shared key to every server.
    */
   api_key_request?: string | null
+  /** Tokens of a chat the model reads, or null when the catalogue does not know it. */
+  context_window?: number | null
   created_at: string
   updated_at: string
   /** Never present. Declared so nothing can assign a key onto a model row. */
@@ -280,10 +284,22 @@ export interface AgentSettings {
   kill_switch_file: string
   /** The connectors (MCP) switch. On by default: the servers that ship are read-only. */
   mcp_enabled: boolean
+  /** Whether a short question with nothing to act on goes to the provider's quick model. */
+  quick_model: boolean
   /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
   monthly_spend_limit_usd: string
+  /** Whether a model reads chats for lasting facts to keep in the bot's memory. Off by default. */
+  memory_notice: boolean
   /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
   show_usage: boolean
+  /**
+   * What Enter does with a message sent while a bot works: `steer` it into the
+   * running turn (the default) or `queue` it for after. Ctrl or Cmd with Enter
+   * does the other one.
+   */
+  follow_up_default: 'steer' | 'queue'
+  /** Whether a chat shows each tool step and the bot's reasoning, and not only what it does in plain words. */
+  show_tool_calls: boolean
 }
 
 /**
@@ -698,6 +714,8 @@ export interface Conversation {
   model_id?: number | null
   /** True while the server is writing an answer in this chat. */
   running?: boolean
+  /** How many messages wait in this chat for its answer to end. */
+  queued?: number
 }
 
 /** A request in a chat that still waits on the trader. */
@@ -708,6 +726,103 @@ export interface OpenRequest {
   state: 'open'
   created_at: string
   expires_at: string | null
+}
+
+/**
+ * A bot: its own instructions, model and tool scope.
+ *
+ * A bot only narrows what a chat would get. Null `toolkits` or `connectors`
+ * means every one; `may_trade` is ANDed with the chat's trading switch and the
+ * operator's, and is the only control of the order tools.
+ */
+export interface Bot {
+  id: number
+  name: string
+  description: string | null
+  instructions: string | null
+  color: string | null
+  /** The ink of the mascot's face; null cuts the face out of the body. */
+  face_color: 'white' | 'black' | null
+  /** The mascot's body, one of the server's `BODY_SHAPES`; null is the candle. */
+  shape: string | null
+  /** Null runs on the default model set in Agent settings. */
+  model_id: number | null
+  /** Null uses the model row's own. */
+  reasoning_effort: ReasoningEffort | null
+  toolkits: string[] | null
+  connectors: string[] | null
+  /** The skills turned on for it. Stored, and read by no screen of the desktop yet. */
+  skills: string[] | null
+  may_trade: boolean
+  /**
+   * Its orders and account reads go to the sandbox whatever the platform's
+   * mode. Off by default.
+   */
+  paper: boolean
+  /** Out of the sidebar and unable to answer until restored; its chats are kept. */
+  archived: boolean
+  position: number
+  /** Its routines start runs. Stored, and read by no screen of the desktop yet. */
+  automations_on: boolean
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * The built-in bot every chat without a bot of its own belongs to, and the one
+ * the panel on the Charts page runs: every field of a bot under id null. It is never
+ * archived or deleted.
+ */
+export type BuiltinBot = Omit<Bot, 'id'> & { id: null }
+
+/** One of the trader's bots, or the built-in bot. */
+export type AnyBot = Bot | BuiltinBot
+
+/** How a route names a bot: its id, or `builtin` for the built-in bot. */
+export type BotRef = number | 'builtin'
+
+export const BUILTIN_REF = 'builtin'
+
+export function botRef(bot: Pick<AnyBot, 'id'>): BotRef {
+  return bot.id ?? BUILTIN_REF
+}
+
+/** Whether a bot is one the trader made, which can be archived and deleted. */
+export function isOwnBot(bot: AnyBot): bot is Bot {
+  return bot.id !== null
+}
+
+/** The fields a bot is created or changed with. */
+export type BotValues = Partial<
+  Pick<
+    Bot,
+    | 'name'
+    | 'description'
+    | 'instructions'
+    | 'color'
+    | 'face_color'
+    | 'shape'
+    | 'model_id'
+    | 'reasoning_effort'
+    | 'toolkits'
+    | 'connectors'
+    | 'may_trade'
+    | 'paper'
+    | 'archived'
+    | 'position'
+  >
+>
+
+/** A toolkit a bot can be given. */
+export interface BotToolkit {
+  key: string
+  description: string
+}
+
+export interface BotListing {
+  bots: Bot[]
+  builtin: BuiltinBot
+  toolkits: BotToolkit[]
 }
 
 /**
@@ -726,8 +841,32 @@ export interface ToolCall {
   ok?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
+  /**
+   * The call was made before the model had the tool's schema, so nothing ran
+   * and the result is that schema. `ok` is false, but it is not a failure.
+   */
+  loaded?: boolean
+  /**
+   * The call changes something the trader owns (an order, a save), as the
+   * server classes it: one that did not go through always shows.
+   */
+  writes?: boolean
+  /**
+   * The call did not do what it was asked, as the server read it: it raised, or
+   * the platform, the broker or a connector refused it.
+   */
+  failed?: boolean
+  /** Why a failed call did not go through, in its result's own words, when it gives them. */
+  reason?: string
+  /** Desktop: the call was sent and no clear answer came back, so it may have been done. */
+  unclear?: boolean
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
+  /**
+   * How much of the answer's text came before the call, in UTF-16 code units:
+   * where the answer splits into the messages either side of the step.
+   */
+  at?: number
 }
 
 /**
@@ -777,7 +916,22 @@ export interface Usage {
    * this field existed has none, and an older row must still render.
    */
   billing?: UsageBilling
+  /**
+   * Tokens the turn's last model call read and wrote: how much of the model's
+   * context the conversation fills. Absent on a row stored before it existed,
+   * and null when no call reported any.
+   */
+  context_tokens?: number | null
+  /** The model's input window, or null when the catalog does not know it. */
+  context_window?: number | null
 }
+
+/**
+ * Why the model reads no further up: a summary OpenAlgo wrote after a turn
+ * (`auto`) or on Compact context (`manual`). `fresh` is a fresh start: no
+ * summary, and the model reads nothing above it.
+ */
+export type CompactionBy = 'auto' | 'manual' | 'fresh'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -794,6 +948,8 @@ export interface ConfirmRequirement {
    */
   missing?: string[]
   kind: RequirementKind
+  /** Desktop: why the trader is asked, where the call would run without a card elsewhere. */
+  reason?: string
 }
 
 /** Approve or reject one pending call, in the list form `/chat/confirm` takes. */
@@ -839,10 +995,27 @@ export type MessageNotice =
   | { type: 'notice'; level: NoticeLevel; message: string }
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
-  | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
+  | {
+      type: 'confirm'
+      run_id: string
+      session_id: string
+      requirements: ConfirmRequirement[]
+      paper?: boolean
+      level?: string
+    }
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
+  | { type: 'question'; id: string; questions: unknown[] }
+  | { type: 'quick_model'; model: string }
   | ({ type: 'usage' } & Usage)
+  | {
+      type: 'compaction'
+      by: CompactionBy
+      /** The first message the summary kept word for word; absent on a fresh start. */
+      first_kept_message_id?: number
+      /** How many messages the summary stands for. */
+      folded_messages?: number
+    }
 
 export interface ChatMessage {
   id: number
@@ -852,6 +1025,54 @@ export interface ChatMessage {
   tools: ToolCall[]
   notices: MessageNotice[]
   created_at: string
+  /** A question the running answer took in while it worked. */
+  sent_mid_turn?: boolean
+}
+
+/**
+ * A message sent while its chat was answering. The server sends the oldest
+ * ones as the chat's next turn when the answer ends, whether or not a page is
+ * open, on the model the chat has then.
+ */
+export interface QueuedMessage {
+  id: number
+  conversation_id: number
+  content: string
+  created_at: string
+  /** Steered into the running turn, and not taken in yet. */
+  steering?: boolean
+  /** Why it waits though it was sent to steer; see `FollowUpHeld`. */
+  held?: FollowUpHeld | null
+  /** The files it carries, by name. */
+  files?: { name: string; kind: string }[]
+  /** Desktop: why its turn could not start. It is not tried again by itself. */
+  reason?: string | null
+  /**
+   * Desktop: nothing but the trader sends it. A message starts by itself only
+   * for the sign-in it was sent in, never after a sign-out or a restart.
+   */
+  waits_for_you?: boolean
+}
+
+/**
+ * Why a message sent to steer waits instead: `files` (the turn cannot take
+ * its files), `person` (the chat waits on the trader's own answer), `restart`
+ * (the trader stopped the turn to send it) or, on the desktop, `switches` (it
+ * was sent with Trading or Web search set otherwise than the turn's).
+ */
+export type FollowUpHeld = 'files' | 'person' | 'restart' | 'switches'
+
+/** What a waiting question carries: its text and the turn's switches. */
+export interface QueueMessagePayload {
+  message: string
+  /** Only false is sent; absent means on. */
+  web_search?: false
+  trading_enabled?: boolean
+  reasoning_effort?: ReasoningEffort | null
+  /** Where it is answered: the trading panel's chats say `chart`; absent means the Agent chat. */
+  surface?: 'chat' | 'chart'
+  /** The chart the trading panel's message was sent beside, which the bot reads with it. */
+  chart_context?: Record<string, unknown>
 }
 
 export interface ConversationDetail {
@@ -929,6 +1150,47 @@ export async function listCatalogModels(
 export async function listModels(): Promise<AgentModel[]> {
   const response = await webClient.get<{ data: AgentModel[] }>(`${AGENT_API_BASE}/models`)
   return response.data.data ?? []
+}
+
+/** One model an AI offers, with the row that already stores it, if any. */
+export interface CatalogAiModel {
+  /** The stored model name a pick of it keeps. */
+  name: string
+  label: string
+  /** Whether it takes a reasoning effort. */
+  reasoning: boolean
+  row_id: number | null
+}
+
+/** Where an AI sits in the menu: a sign-in, an API key, or this computer. */
+export type CatalogSection = 'cloud' | 'api' | 'local'
+
+/** One connected provider, and every model it offers. */
+export interface CatalogAi {
+  /** `plan`, `api:<kind>`, `litellm:<prefix>` or `local:<kind>`. */
+  key: string
+  title: string
+  section: CatalogSection
+  /** Whether a pick of a model with no row adds one; false lists only its rows. */
+  addable: boolean
+  /** The model the AI runs when none is chosen, by name. */
+  default: string | null
+  models: CatalogAiModel[]
+}
+
+/** Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer. */
+export async function listModelCatalog(): Promise<CatalogAi[]> {
+  const response = await webClient.get<{ data: CatalogAi[] }>(`${AGENT_API_BASE}/model-catalog`)
+  return response.data.data ?? []
+}
+
+/** The model row for a model an AI lists, added on the server when it has none yet. */
+export async function pickCatalogModel(ai: string, model: string): Promise<AgentModel> {
+  const response = await webClient.post<{ data: AgentModel }>(
+    `${AGENT_API_BASE}/model-catalog/pick`,
+    { ai, model }
+  )
+  return response.data.data
 }
 
 /**
@@ -1339,6 +1601,8 @@ export function isDirectSignInRefused(error: unknown): boolean {
 export interface ListConversationsParams {
   /** One surface, or several for a page that serves more than one. */
   surface?: AgentSurface | readonly AgentSurface[]
+  /** Only this bot's chats; left out, every bot's. */
+  bot_id?: BotRef
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
 }
@@ -1415,6 +1679,203 @@ export async function setConversationModel(
   return response.data.data
 }
 
+/** The user's bots, the built-in bot, and the toolkits a bot can be given. */
+export async function listBots(): Promise<BotListing> {
+  const response = await webClient.get<{
+    data: Bot[]
+    builtin: BotListing['builtin']
+    toolkits: BotToolkit[]
+  }>(`${AGENT_API_BASE}/bots`)
+  return {
+    bots: response.data.data ?? [],
+    builtin: response.data.builtin,
+    toolkits: response.data.toolkits ?? [],
+  }
+}
+
+export async function createBot(values: BotValues): Promise<Bot> {
+  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots`, values)
+  return response.data.data
+}
+
+/** Change the fields `values` names; the rest stay. */
+export function updateBot(ref: number, values: BotValues): Promise<Bot>
+export function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot>
+export async function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot> {
+  const response = await webClient.patch<{ data: AnyBot }>(`${AGENT_API_BASE}/bots/${ref}`, values)
+  return response.data.data
+}
+
+/** Delete a bot. Its chats stay, under the built-in bot. */
+export async function deleteBot(id: number): Promise<AgentAck> {
+  const response = await webClient.delete<AgentAck>(`${AGENT_API_BASE}/bots/${id}`)
+  return response.data
+}
+
+/** One field of a bot as the trader changed it. Values have secrets masked. */
+export interface BotChange {
+  id: number
+  at: string
+  actor: 'person' | 'bot'
+  field: string
+  summary: string
+  /** The whole earlier instructions; one line for any other field. */
+  before: string
+  after: string
+  /** Whether `before` is the exact earlier instructions, so the editor can put them back. */
+  restorable: boolean
+}
+
+/** The bot's latest 50 changes, newest edit first. */
+export async function getBotChanges(botId: BotRef): Promise<BotChange[]> {
+  const response = await webClient.get<{ data: BotChange[] }>(
+    `${AGENT_API_BASE}/bots/${botId}/changes`
+  )
+  return response.data.data
+}
+
+/** A bot's id, or `builtin` for the built-in bot, in a memory route. */
+export type MemoryOwner = BotRef
+
+/** A bot's memory: the notes every chat turn of that bot reads, as stored. */
+export interface BotMemory {
+  notes: string
+  /** Named in a write, so a write made from an older copy is refused with 409. */
+  revision: number
+  lines: number
+  bytes: number
+  /** Entries moved out of the notes to make room. Only a search of its memory reads them. */
+  archived: number
+  /** What the trader asked the bot to forget. A search of past chats leaves these out. */
+  forgotten: string[]
+  max_lines: number
+  max_bytes: number
+}
+
+/** One write to a bot's memory. Only the latest can be undone. */
+export interface BotMemoryChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  summary: string
+  /** The memory's revision once this write was stored. */
+  revision: number
+}
+
+export async function getBotMemory(owner: MemoryOwner): Promise<BotMemory> {
+  const response = await webClient.get<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`
+  )
+  return response.data.data
+}
+
+/**
+ * Store a bot's notes as the trader wrote them; 409 when they changed since
+ * `revision`. `forgotten`, when given, is the forgotten list with some phrases
+ * dropped; the server refuses any it does not hold.
+ */
+export async function saveBotMemory(
+  owner: MemoryOwner,
+  notes: string,
+  revision: number,
+  forgotten?: string[]
+): Promise<BotMemory> {
+  const response = await webClient.put<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`,
+    forgotten === undefined ? { notes, revision } : { notes, revision, forgotten }
+  )
+  return response.data.data
+}
+
+export async function getBotMemoryChanges(owner: MemoryOwner): Promise<BotMemoryChange[]> {
+  const response = await webClient.get<{ data: BotMemoryChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes`
+  )
+  return response.data.data
+}
+
+/**
+ * Desktop: remove the list of changes. It holds the text of every note that was
+ * ever changed, forgotten ones included. The memory itself stays.
+ */
+export async function clearBotMemoryChanges(owner: MemoryOwner): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/bots/${owner}/memory/changes`)
+}
+
+/** Put the memory back as it was before its latest change. */
+export async function undoBotMemoryChange(
+  owner: MemoryOwner,
+  changeId: number,
+  revision: number
+): Promise<BotMemory> {
+  const response = await webClient.post<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes/${changeId}/undo`,
+    { revision }
+  )
+  return response.data.data
+}
+
+/** A skill a bot learned: the trader's rules for one kind of task. */
+export interface LearnedSkill {
+  name: string
+  description: string
+  body: string
+  /** Its write count, named when the trader deletes it. */
+  revision: number
+  /** Off keeps it out of the bot's prompt; it can still be changed or deleted. */
+  enabled: boolean
+}
+
+/** One write to a bot's skills. Only the latest can be undone. */
+export interface BotSkillChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  name: string
+  summary: string
+}
+
+export async function getBotSkills(owner: MemoryOwner): Promise<LearnedSkill[]> {
+  const response = await webClient.get<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills`
+  )
+  return response.data.data
+}
+
+/** Delete a skill at the revision the trader saw. Returns the skills left. */
+export async function deleteBotSkill(
+  owner: MemoryOwner,
+  name: string,
+  revision: number
+): Promise<LearnedSkill[]> {
+  const response = await webClient.delete<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/${encodeURIComponent(name)}`,
+    { data: { revision } }
+  )
+  return response.data.data
+}
+
+export async function getBotSkillChanges(owner: MemoryOwner): Promise<BotSkillChange[]> {
+  const response = await webClient.get<{ data: BotSkillChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/changes`
+  )
+  return response.data.data
+}
+
+/** Take back the bot's latest skill write. Returns the skills as they now are. */
+export async function undoBotSkillChange(
+  owner: MemoryOwner,
+  changeId: number
+): Promise<LearnedSkill[]> {
+  const response = await webClient.post<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/changes/${changeId}/undo`,
+    {}
+  )
+  return response.data.data
+}
+
 /** A question or answer in a past chat that contains the text searched for. */
 export interface MessageHit {
   conversation_id: number
@@ -1486,6 +1947,41 @@ export async function truncateConversation(
 }
 
 /**
+ * Condense the conversation's earlier turns into a summary now.
+ *
+ * The chat's model writes it, so this waits for one model call. The latest
+ * exchange stays word for word, and the whole transcript stays on screen.
+ *
+ * @returns The stored `compaction` row.
+ */
+export async function compactConversation(
+  conversationId: number,
+  modelId: number | null
+): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/compact`,
+    modelId === null ? {} : { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** From here on the chat's model reads nothing above this line; answers the line's row. */
+export async function startFresh(conversationId: number): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/fresh-start`,
+    {}
+  )
+  return response.data.data
+}
+
+/** Remove the chat's fresh start `messageId`, while no message follows it. */
+export async function undoFreshStart(conversationId: number, messageId: number): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/conversations/${conversationId}/fresh-start/undo`, {
+    message_id: messageId,
+  })
+}
+
+/**
  * Delete a conversation and its messages. Its audit rows stay: they are a trade
  * record and they outlive the conversation the trade was typed into.
  */
@@ -1541,6 +2037,8 @@ export const agentQueryKeys = {
     [...agentQueryKeys.catalog(), 'models', provider, chatOnly] as const,
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
+  // Under the models' own key, so whatever reads those again reads this again.
+  modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
@@ -1564,6 +2062,33 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
+  queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
+  bots: () => [...agentQueryKeys.all, 'bots'] as const,
+  botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
+  botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+  botMemoryChanges: (owner: MemoryOwner) =>
+    [...agentQueryKeys.botMemory(owner), 'changes'] as const,
+  botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,
+  botSkillChanges: (owner: MemoryOwner) => [...agentQueryKeys.botSkills(owner), 'changes'] as const,
+}
+
+/** The questions waiting in a chat, oldest first. */
+export async function listQueued(conversationId: number): Promise<QueuedMessage[]> {
+  const response = await webClient.get<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`
+  )
+  return response.data.data ?? []
+}
+
+/** Remove a waiting question. 404 when it was sent in the meantime. */
+export async function deleteQueued(
+  conversationId: number,
+  queuedId: number
+): Promise<QueuedMessage[]> {
+  const response = await webClient.delete<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}`
+  )
+  return response.data.data ?? []
 }
 
 /**
@@ -1577,16 +2102,18 @@ export const agentQueryKeys = {
  * @param role - `trader` for the microphone, `agent` for what was spoken back.
  * @param text - The transcribed line.
  * @param conversationId - The conversation it belongs to, when there is one.
+ * @param botId - The bot of the chat the first line opens; null for the built-in one.
  */
 export async function recordVoiceTranscript(
   role: 'trader' | 'agent',
   text: string,
-  conversationId: number | null
+  conversationId: number | null,
+  botId: number | null
 ): Promise<number | null> {
   try {
     const response = await webClient.post<{ data?: { conversation_id?: number | null } }>(
       `${VOICE_BASE}/transcript`,
-      { role, text, conversation_id: conversationId }
+      { role, text, conversation_id: conversationId, bot_id: botId }
     )
     // The first line of a spoken session opens a thread, and the id comes back
     // so the rest of the session lands in it rather than opening one per line.

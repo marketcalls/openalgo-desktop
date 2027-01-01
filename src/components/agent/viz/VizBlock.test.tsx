@@ -13,7 +13,9 @@
  * contract, and a copy drifts.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
@@ -23,6 +25,9 @@ import { VizBlock } from './VizBlock'
 // opens a WebSocket and fetches a CSRF token. Neither exists in jsdom, and
 // neither is what this file is about.
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
+
+const client = vi.hoisted(() => ({ post: vi.fn() }))
+vi.mock('@/api/client', () => ({ webClient: client }))
 
 // The instrument card mounts the live-quote layer, which reaches the shared
 // WebSocket manager and the market calendar. Neither exists in jsdom, and
@@ -66,7 +71,7 @@ describe('VizBlock', () => {
   }, 30000)
 
   it('renders nothing, and says nothing, for a kind it does not know', () => {
-    for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote']) {
+    for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote', 'SNAPSHOT']) {
       const { container } = render(<VizBlock item={item(kind, { anything: true })} />)
       expect(container).toBeEmptyDOMElement()
     }
@@ -85,6 +90,42 @@ describe('VizBlock', () => {
     // and is fetched only once a turn actually composes markup, so the block
     // arrives on the chunk rather than with the page.
     expect(await screen.findByText('Funds available')).toBeInTheDocument()
+  })
+
+  it('draws a snapshot, whose trend line reads in the chat the block is in', async () => {
+    client.post.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          candles: [
+            { timestamp: '2026-10-09T09:15:00+05:30', close: 1510 },
+            { timestamp: '2026-10-09T09:20:00+05:30', close: 1512 },
+          ],
+          reference_close: 1499.5,
+        },
+      },
+    })
+    const spec = {
+      read: 'multi_quotes',
+      data: {
+        results: [{ symbol: 'INFY', exchange: 'NSE', data: { ltp: 1512, prev_close: 1499.5 } }],
+      },
+      as_of: 1791520200,
+      mode: 'live',
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VizBlock item={item('snapshot', spec)} conversationId={42} />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByRole('img', { name: 'INFY today: 2 five minute closes' })
+    ).toBeInTheDocument()
+    expect(client.post).toHaveBeenCalledWith(
+      '/agent/api/view-data',
+      expect.objectContaining({ conversation_id: 42, tool: 'history' })
+    )
   })
 
   it('hands a candles frame to the candle renderer', () => {
@@ -174,6 +215,17 @@ describe('VizBlock', () => {
       />
     )
     expect(container).not.toBeEmptyDOMElement()
+  })
+
+  it('hands a switch that is off to its card', () => {
+    const spec = {
+      ability: 'The Flow skill',
+      name: 'Flow',
+      where: "Desk's Skills settings",
+      path: '/agent?bot=7&settings=skills',
+    }
+    render(<VizBlock item={item('setting_off', spec)} />, { wrapper: MemoryRouter })
+    expect(screen.getByTestId('setting-off-card')).toBeInTheDocument()
   })
 
   it('hands a payoff frame to the payoff card (desktop: the web has no test here)', () => {

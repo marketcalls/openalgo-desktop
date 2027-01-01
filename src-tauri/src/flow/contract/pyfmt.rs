@@ -118,7 +118,7 @@ pub fn quote(s: &str) -> String {
 /// separator (other than the space), format, private-use and
 /// non-characters. Unassigned code points, which Python also escapes, pass
 /// through (Rust's standard library carries no category table).
-fn is_printable(c: char) -> bool {
+pub fn is_printable(c: char) -> bool {
     let code = c as u32;
     let format = matches!(code, 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2
         | 0x180e | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f

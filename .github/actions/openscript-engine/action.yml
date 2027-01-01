@@ -1,0 +1,40 @@
+name: OpenScript engine of the server build
+description: >
+  The engine the server runs live strategies on (docs/server-build.md, W4):
+  the runner bundle the binary embeds, and, for its tests, the compiler and
+  the openscript conformance cases at the tag of the engine version the
+  lockfile pins. The checkout of this repository comes first.
+
+inputs:
+  node-version:
+    description: the Node version that builds the bundles
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        check-latest: true
+        cache: npm
+        cache-dependency-path: package-lock.json
+    - name: Node packages
+      shell: bash
+      run: npm ci
+    - name: OpenScript runner bundle
+      shell: bash
+      run: npm run build:runner-embedded
+    - name: Pinned OpenScript engine version
+      id: openscript
+      shell: bash
+      run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/openalgo-script'].version")" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: marketcalls/openscript
+        ref: v${{ steps.openscript.outputs.version }}
+        path: build/openscript-checkout
+        persist-credentials: false
+    - name: OpenScript test bundles
+      shell: bash
+      run: node scripts/openscript-embedded/build-test-bundles.mjs build/openscript-checkout

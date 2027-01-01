@@ -16,6 +16,11 @@
  * | `{type: 'viz', kind, spec, title, source}` | one entry of `viz` |
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
+ * | `{type: 'question', id, questions}` | one entry of `questions` |
+ * | `{type: 'quick_model', model}` | `quickModel` |
+ *
+ * A row of role `compaction` is not a turn: it is the divider of a summary or
+ * a fresh start, and its one entry, `{type: 'compaction', by}`, says which.
  *
  * **Usage lives in that sidecar and nowhere else**, which is the whole reason
  * this file exists: read the row without unpacking it and a reloaded turn shows
@@ -45,6 +50,7 @@
 
 import type {
   ChatMessage,
+  CompactionBy,
   MessageNotice,
   NoticeLevel,
   OpenRequest,
@@ -52,13 +58,15 @@ import type {
   UsageBilling,
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
+import { failureOf } from './failedActions'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { writtenAt } from './timeStamps'
 import {
   type AgentMessage,
   type AgentNotice,
   type AgentPendingConfirm,
-  type AgentRole,
   type AgentUsage,
+  compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
@@ -139,6 +147,31 @@ function toUsage(entry: Extract<MessageNotice, { type: 'usage' }>): AgentUsage {
     // Omitted rather than set to undefined when the row has none, so an older
     // message hydrates to exactly the object shape it did before this existed.
     ...(billing ? { billing } : {}),
+    ...contextOf(entry),
+  }
+}
+
+/** The context reading of a usage entry, or nothing for a row stored without one. */
+function contextOf(
+  entry: Pick<AgentUsage, 'context_tokens' | 'context_window'>
+): Pick<AgentUsage, 'context_tokens' | 'context_window'> {
+  const tokens = toMeasure(entry.context_tokens)
+  if (tokens === null) return {}
+  return { context_tokens: tokens, context_window: toMeasure(entry.context_window) }
+}
+
+const COMPACTED_BY: readonly CompactionBy[] = ['auto', 'manual', 'fresh']
+
+function toCompactedBy(value: unknown): CompactionBy {
+  return COMPACTED_BY.find((by) => by === value) ?? 'auto'
+}
+
+/** A stored `compaction` row: a summary of the turns before it, or a fresh start. */
+export function hydrateCompaction(row: ChatMessage): AgentMessage {
+  const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
+  return {
+    ...compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content)),
+    at: writtenAt(row.created_at),
   }
 }
 
@@ -163,6 +196,9 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(entry.writes === true ? { writes: true } : {}),
+      ...failureOf(entry),
+      ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }
   return tools
@@ -177,10 +213,11 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
  * @returns The message, in the same shape the live stream produces.
  */
 function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): AgentMessage {
+  if (row.role === 'compaction') return hydrateCompaction(row)
   // 'system' and 'tool' are in the column's vocabulary but nothing writes them
   // today. Rendering an unexpected role as an assistant turn shows its content;
   // dropping it would lose the row without saying so.
-  const role: AgentRole = row.role === 'user' ? 'user' : 'assistant'
+  const role = row.role === 'user' ? 'user' : 'assistant'
 
   const content = toText(row.content)
   const notices: AgentNotice[] = []
@@ -189,6 +226,8 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
   let markup = ''
   let usage: AgentUsage | null = null
   let pending: AgentPendingConfirm | null = null
+  const questions: AgentQuestionSet[] = []
+  let quickModel: string | null = null
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -203,7 +242,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
           if (!item) continue
           attachments.push({
             name: toText(item.name),
-            kind: item.kind === 'image' ? 'image' : 'text',
+            kind: item.kind === 'image' || item.kind === 'pdf' ? item.kind : 'text',
             mime: toText(item.mime),
             size: toCount(item.size),
           })
@@ -243,8 +282,18 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
               runId: toText(entry.run_id),
               sessionId: toText(entry.session_id),
               requirements: Array.isArray(entry.requirements) ? entry.requirements : [],
+              paper: entry.paper === true,
+              level: toText(entry.level) || undefined,
             }
           : null
+        break
+      case 'question': {
+        const asked = readQuestionSet(entry)
+        if (asked) questions.push(asked)
+        break
+      }
+      case 'quick_model':
+        quickModel = toText(entry.model) || null
         break
     }
   }
@@ -271,6 +320,9 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     viz,
     usage,
     pending,
+    questions,
+    quickModel,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

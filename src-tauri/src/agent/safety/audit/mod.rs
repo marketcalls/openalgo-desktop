@@ -21,7 +21,11 @@
 
 pub mod store;
 
+use crate::agent::bots::store::Owner;
+use crate::agent::contract::tool::ToolCtx;
+use crate::agent::conversations::store::{owner_of, stamp};
 use crate::agent::redact::{redact, REDACTED};
+use crate::error::Result;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -187,6 +191,9 @@ pub struct Entry {
     pub ok: Option<bool>,
     pub response: Option<Value>,
     pub order_ids: Option<Vec<String>>,
+    /// For a call that reaches an account, whether its bot trades in the
+    /// sandbox whatever analyzer mode says; none for any other row.
+    pub sandbox_only: Option<bool>,
 }
 
 impl Entry {
@@ -202,6 +209,16 @@ impl Entry {
             ok: None,
             response: None,
             order_ids: None,
+            sandbox_only: None,
+        }
+    }
+
+    /// A row of a call the run of `ctx` makes.
+    pub fn of_run(phase: Phase, tool: &str, ctx: &ToolCtx) -> Entry {
+        Entry {
+            conversation_id: ctx.conversation_id,
+            run_id: Some(ctx.run_id.clone()),
+            ..Entry::new(phase, tool)
         }
     }
 
@@ -229,15 +246,54 @@ impl Entry {
             ok: self.ok,
             response: self.response.as_ref().map(redact),
             order_ids: (!order_ids.is_empty()).then_some(order_ids),
+            owner: None,
+            paper: None,
         }
     }
+}
+
+/// Whose chat the row is written in, and its bot.
+fn owner(app: &AppState, conversation: Option<i64>) -> Option<Owner> {
+    let chat = conversation?;
+    let found = app.sqlite.conn().and_then(|conn| owner_of(&conn, chat));
+    found.unwrap_or_else(|e| {
+        tracing::error!("Agent audit: whose chat a row is from is not known: {}", e);
+        None
+    })
+}
+
+/// Whether the call ran in the sandbox; none when it reaches no account, and
+/// when analyzer mode was switched while it was under way, so which of the
+/// two it met is not known.
+fn paper(app: &AppState, entry: &Entry) -> Option<bool> {
+    let mode = entry.response.as_ref().and_then(|r| r.get("mode"));
+    if entry.sandbox_only? || mode.and_then(Value::as_str) == Some("analyze") {
+        return Some(true);
+    }
+    let read = || {
+        let now = app.sqlite.get_analyze_mode()?;
+        let before = match entry.attempt_id {
+            Some(attempt) => store::paper(&*app.logs.conn()?, attempt)?,
+            None => None,
+        };
+        Ok::<_, crate::error::AppError>(before.is_none_or(|b| b == now).then_some(now))
+    };
+    read().unwrap_or_else(|e| {
+        tracing::error!("Agent audit: where a call ran is not known: {}", e);
+        None
+    })
 }
 
 /// Write one row; its id, or `None` when it could not be written (logged,
 /// never raised: the trail is evidence, not a control).
 pub fn write(app: &AppState, entry: Entry) -> Option<i64> {
     let (phase, tool) = (entry.phase.as_str(), entry.tool.clone());
-    let row = entry.into_row(crate::agent::conversations::store::stamp(app.now()));
+    let (owner, paper) = (owner(app, entry.conversation_id), paper(app, &entry));
+    let row = store::NewRow {
+        owner,
+        paper,
+        ..entry.into_row(stamp(app.now()))
+    };
     match app.logs.conn().and_then(|c| store::insert(&c, &row)) {
         Ok(id) => Some(id),
         Err(e) => {
@@ -261,6 +317,24 @@ pub async fn append(app: &Arc<AppState>, entry: Entry) -> Option<i64> {
             None
         }
     }
+}
+
+/// At start: each row written before the trail kept whose it is gets the
+/// owner and the bot of its chat, where the chat is still there (the web's
+/// `migrate_agent.own_earlier_rows`).
+pub fn own_earlier_rows(app: &AppState) -> Result<()> {
+    let chats = store::chats_without_owner(&*app.logs.conn()?)?;
+    if chats.is_empty() {
+        return Ok(());
+    }
+    let mut owned = Vec::new();
+    {
+        let conn = app.sqlite.conn()?;
+        for chat in chats {
+            owned.extend(owner_of(&conn, chat)?.map(|owner| (chat, owner)));
+        }
+    }
+    store::own(&*app.logs.conn()?, &owned)
 }
 
 /// One finalised spoken line (the web's `record_transcript`): tool
@@ -293,23 +367,12 @@ pub enum Listing {
 /// that names another user's conversation is refused (404 in the route);
 /// one that names a deleted conversation still reads its rows, which
 /// outlive it. Rows are redacted again on the way out.
-pub async fn list(
-    app: &Arc<AppState>,
-    user: &str,
-    filter: Filter,
-) -> crate::error::Result<Listing> {
+pub async fn list(app: &Arc<AppState>, user: &str, filter: Filter) -> Result<Listing> {
     let user = user.to_string();
     app.blocking(move |ctx| {
         if let Some(id) = filter.conversation_id {
-            let conn = ctx.sqlite.conn()?;
-            let owner: Option<String> = conn
-                .query_row(
-                    "SELECT user_id FROM ag_conversation WHERE id = ?1",
-                    [id],
-                    |r| r.get(0),
-                )
-                .ok();
-            if owner.is_some_and(|o| o != user) {
+            let owner = owner_of(&*ctx.sqlite.conn()?, id)?;
+            if owner.is_some_and(|o| o.user != user) {
                 return Ok(Listing::NotYours);
             }
         }

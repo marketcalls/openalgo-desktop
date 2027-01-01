@@ -403,17 +403,31 @@ pub fn cut_off_message(cause: &str, provider_kind: &str, sent: &SentKey) -> Stri
 }
 
 fn log_failure(shown: &str, said: &str, sent: &SentKey) {
-    let logged = sent.logged(said.trim());
     tracing::warn!(
         "Agent run failed ({:?}); shown to the trader as: {} | provider said: {}",
         ErrorKind::Provider,
         shown,
-        if logged.is_empty() {
-            "The run failed without reporting a reason."
-        } else {
-            logged.as_str()
-        }
+        for_the_log(said, sent)
     );
+}
+
+/// Log why a model call outside an answer failed ([`super::once`]): no page
+/// shows it. `said` is the provider's own text, or what became of the call.
+pub fn log_call_failed(said: &str, sent: &SentKey) {
+    tracing::warn!(
+        "An Agent model call outside an answer failed ({:?}) | provider said: {}",
+        ErrorKind::Provider,
+        for_the_log(said, sent)
+    );
+}
+
+fn for_the_log(said: &str, sent: &SentKey) -> String {
+    let logged = sent.logged(said.trim());
+    if logged.is_empty() {
+        "The run failed without reporting a reason.".into()
+    } else {
+        logged
+    }
 }
 
 #[cfg(test)]

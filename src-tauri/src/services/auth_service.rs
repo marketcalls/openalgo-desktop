@@ -506,6 +506,7 @@ impl AuthService {
         state.trading.chart_sync.clear();
         crate::messaging::channels::settings::clear_cache(state);
         state.agent.mcp().reload();
+        state.agent.previous_closes().clear();
         // Device sign-in's caches and signing key; open device sockets are
         // told to check their standing again.
         state.device_auth.clear();

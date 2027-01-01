@@ -1,10 +1,10 @@
 //! The monthly limit on what API models may cost (the web's `spend_cap.py`,
 //! openalgo#2616), checked before a question starts.
 //!
-//! Only answers paid per token count: a ChatGPT plan's model still answers
-//! at the limit. An answer already running is never stopped, and a run that
-//! goes on after an approval is not checked: it finishes work the trader has
-//! already started.
+//! Only what is paid per token counts: a ChatGPT plan's model still answers
+//! at the limit. A chat's summary is held to it too ([`allows`]). An answer
+//! already running is never stopped, and a run that goes on after an approval
+//! is not checked: it finishes work the trader has already started.
 
 use super::ledger;
 use crate::agent::contract::model::ResolvedModel;
@@ -43,6 +43,42 @@ pub async fn check(
     app: &Arc<AppState>,
     model: &ResolvedModel,
 ) -> std::result::Result<Option<String>, Refusal> {
+    let Some(spending) = judged(app, model).await? else {
+        return Ok(None);
+    };
+    // 80% of the limit.
+    let close = spending.spent.saturating_mul(10) >= spending.limit.saturating_mul(8);
+    if !close || !app.agent.spend_warned().first(&spending.month) {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "This month's API model spend is {} of your {} monthly limit. New messages to API models stop at the limit.",
+        dollars(spending.spent),
+        dollars(spending.limit)
+    )))
+}
+
+/// What the limit says about a call no answer is shown for, such as a chat's
+/// summary: the month's warning stays for the next question, which shows it.
+pub async fn allows(
+    app: &Arc<AppState>,
+    model: &ResolvedModel,
+) -> std::result::Result<(), Refusal> {
+    judged(app, model).await.map(|_| ())
+}
+
+/// The month's spending under its limit, in millionths of a dollar.
+struct Spending {
+    month: String,
+    spent: i64,
+    limit: i64,
+}
+
+/// Refused at the limit; none for a model or a month without one.
+async fn judged(
+    app: &Arc<AppState>,
+    model: &ResolvedModel,
+) -> std::result::Result<Option<Spending>, Refusal> {
     if model.pricing.is_subscription() {
         return Ok(None);
     }
@@ -59,7 +95,7 @@ pub async fn check(
         .map_err(|message| Refusal::new(409, message, Some(json!({"kind": "config"}))))
 }
 
-type Verdict = std::result::Result<Option<String>, String>;
+type Verdict = std::result::Result<Option<Spending>, String>;
 
 fn verdict(app: &AppState, now: DateTime<Utc>) -> Result<Verdict> {
     // Unreadable settings read as no limit, as on the web.
@@ -80,17 +116,11 @@ fn verdict(app: &AppState, now: DateTime<Utc>) -> Result<Verdict> {
             next_month(now)
         )));
     }
-    // 80% of the limit.
-    if spent.saturating_mul(10) >= limit.saturating_mul(8)
-        && app.agent.spend_warned().first(&month.month)
-    {
-        return Ok(Ok(Some(format!(
-            "This month's API model spend is {} of your {} monthly limit. New messages to API models stop at the limit.",
-            dollars(spent),
-            dollars(limit)
-        ))));
-    }
-    Ok(Ok(None))
+    Ok(Ok(Some(Spending {
+        month: month.month,
+        spent,
+        limit,
+    })))
 }
 
 /// Dollars as whole millionths, so a sum of small costs compares exactly

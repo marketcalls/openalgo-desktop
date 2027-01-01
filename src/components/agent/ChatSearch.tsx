@@ -32,9 +32,6 @@ const SEARCH_DEBOUNCE_MS = 250
 /** How many hits one search shows; a full page says more may match. */
 const SEARCH_SHOWN = 40
 
-/** Who wrote an answer. Every chat belongs to the built-in bot until there are others. */
-const BUILTIN_BOT = 'OpenAlgo'
-
 interface ChatSearchBoxProps {
   query: string
   onQuery: (query: string) => void
@@ -102,27 +99,32 @@ interface ChatSearchProps {
   query: string
   surface: AgentSurface | readonly AgentSurface[]
   busy: boolean
+  /** The name of the bot an answer is from; null is the built-in bot. */
+  botName: (botId: number | null) => string
   /** Open a chat on one of its messages. */
   onOpen: (conversationId: number, messageId: number) => void
   /** What the list shows while the box holds no search. */
   children: ReactNode
 }
 
-export function ChatSearch({ query, surface, busy, onOpen, children }: ChatSearchProps) {
+export function ChatSearch({ children, ...search }: ChatSearchProps) {
+  const { query } = search
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-      {isSearching(query) ? (
-        <MessageSearchResults query={query} surface={surface} busy={busy} onOpen={onOpen} />
-      ) : (
-        children
-      )}
+      {isSearching(query) ? <MessageSearchResults {...search} /> : children}
     </div>
   )
 }
 
 type MessageSearchResultsProps = Omit<ChatSearchProps, 'children'>
 
-export function MessageSearchResults({ query, surface, busy, onOpen }: MessageSearchResultsProps) {
+export function MessageSearchResults({
+  query,
+  surface,
+  busy,
+  botName,
+  onOpen,
+}: MessageSearchResultsProps) {
   const settled = useSettledQuery(query.trim())
   const params = { q: settled, surface, limit: SEARCH_SHOWN }
   const results = useQuery({
@@ -163,7 +165,12 @@ export function MessageSearchResults({ query, surface, busy, onOpen }: MessageSe
       <ul className="space-y-0.5">
         {hits.map((hit) => (
           <li key={hit.message_id}>
-            <HitRow hit={hit} busy={busy} onOpen={onOpen} />
+            <HitRow
+              hit={hit}
+              author={hit.role === 'user' ? 'You' : botName(hit.bot_id)}
+              busy={busy}
+              onOpen={onOpen}
+            />
           </li>
         ))}
       </ul>
@@ -173,9 +180,10 @@ export function MessageSearchResults({ query, surface, busy, onOpen }: MessageSe
 
 function HitRow({
   hit,
+  author,
   busy,
   onOpen,
-}: { hit: MessageHit } & Pick<ChatSearchProps, 'busy' | 'onOpen'>) {
+}: { hit: MessageHit; author: string } & Pick<ChatSearchProps, 'busy' | 'onOpen'>) {
   const title = hit.title?.trim() || 'Untitled conversation'
   const end = hit.match_start + hit.match_length
   const match = hit.snippet.slice(hit.match_start, end)
@@ -196,7 +204,7 @@ function HitRow({
           hit.role === 'user' ? 'text-foreground' : 'text-foreground/80'
         )}
       >
-        <span className="font-medium">{hit.role === 'user' ? 'You' : BUILTIN_BOT}: </span>
+        <span className="font-medium">{author}: </span>
         {hit.snippet.slice(0, hit.match_start)}
         {match && <mark className="rounded-sm bg-primary/15 px-0.5 text-foreground">{match}</mark>}
         {hit.snippet.slice(end)}

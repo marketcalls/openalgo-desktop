@@ -11,6 +11,7 @@
 //! dropped and followers are told to wait for the stored answer; the answer
 //! itself goes on.
 
+use super::steering::Steering;
 use crate::agent::contract::frames::{sse, DoneReason, ErrorKind, Frame};
 use axum::body::Bytes;
 use parking_lot::Mutex;
@@ -72,6 +73,8 @@ pub struct LiveTurn {
     cancel: CancellationToken,
     /// Whether the pages were last told that it is being written.
     told_running: AtomicBool,
+    /// What the trader sends into it.
+    steering: Steering,
     tape: Mutex<Tape>,
     /// Moves on every change of the tape.
     news: watch::Sender<()>,
@@ -97,6 +100,7 @@ impl LiveTurn {
             goes_on,
             cancel: CancellationToken::new(),
             told_running: AtomicBool::new(false),
+            steering: Steering::default(),
             tape: Mutex::new(Tape {
                 frames: Vec::new(),
                 bytes: 0,
@@ -113,6 +117,11 @@ impl LiveTurn {
 
     pub fn run_id(&self) -> &str {
         &self.run_id
+    }
+
+    /// The messages sent into it.
+    pub fn steering(&self) -> &Steering {
+        &self.steering
     }
 
     pub fn goes_on(&self) -> bool {
@@ -141,6 +150,7 @@ impl LiveTurn {
     /// Their pages read nothing more of it, and it is forgotten once nobody
     /// signed in has read it. Whether it stopped.
     pub(super) fn sessions_ended(&self, ended: &[String]) -> bool {
+        self.steering.sessions_ended(ended);
         let stops = ended.contains(&self.started_by);
         if stops {
             self.cancel.cancel();
@@ -225,8 +235,10 @@ impl LiveTurn {
         self.news.send_replace(());
     }
 
-    /// The run is done and only stores its answer from here.
+    /// The run is done and only stores its answer from here: it takes no
+    /// message any more.
     pub fn ending(&self) {
+        self.steering.close();
         self.move_to(Phase::Ending);
     }
 
@@ -251,12 +263,17 @@ impl LiveTurn {
         self.news.send_replace(());
     }
 
-    /// Follow it from frame `after` on, on behalf of a browser session.
+    /// Let a browser session that did not start it read it, and so stop it.
+    /// The registry asks first, under its lock, whether it is signed in.
+    pub(super) fn let_read(&self, session: &str) {
+        self.tape.lock().sessions.insert(session.to_string());
+    }
+
+    /// Follow it from frame `after` on, on behalf of a browser session. This
+    /// lets nobody read: a session that may not, or that ended just before,
+    /// reads only that the answer was cancelled.
     pub fn follow(self: &Arc<Self>, after: usize, session: &str) -> Follower {
-        let mut t = self.tape.lock();
-        t.followers += 1;
-        t.sessions.insert(session.to_string());
-        drop(t);
+        self.tape.lock().followers += 1;
         Follower {
             news: self.news.subscribe(),
             turn: self.clone(),
@@ -441,7 +458,27 @@ mod tests {
         assert!(t.may_be_stopped_by("a"));
         assert!(!t.may_be_stopped_by("b"));
         let _f = t.follow(0, "b");
+        assert!(!t.may_be_stopped_by("b"), "nobody let b read");
+        t.let_read("b");
         assert!(t.may_be_stopped_by("b"));
+    }
+
+    /// Its session ended while the answer was being prepared: the run still
+    /// opens its tape, and the page reads none of it.
+    #[tokio::test]
+    async fn following_gives_back_nothing_that_a_sign_out_took() {
+        let t = turn(true);
+        assert!(t.sessions_ended(&["a".to_string()]));
+        let page = t.follow(0, "a");
+        t.push(&token("one"));
+        t.over();
+        assert!(t.starter_signed_out() && !t.may_be_stopped_by("a"));
+        assert_eq!(
+            read_all(page).await,
+            sse(&Frame::Done {
+                reason: DoneReason::Cancelled
+            })
+        );
     }
 
     /// D-015 with sign-outs: the answer of a session that ended stops though
@@ -451,6 +488,7 @@ mod tests {
         let ended = |s: &str| [s.to_string()];
         let t = turn(true);
         t.push(&token("one"));
+        t.let_read("b");
         let (mut starter, mut other) = (t.follow(0, "a"), t.follow(0, "b"));
         assert!(starter.next().await.is_some() && other.next().await.is_some());
         // Session b signs out while its page waits for the next frame.
@@ -462,6 +500,7 @@ mod tests {
         assert!(!t.may_be_stopped_by("b") && !t.starter_signed_out());
         assert!(!t.cancel_token().is_cancelled());
         // Session c follows when a, which asked, signs out.
+        t.let_read("c");
         let mut third = t.follow(0, "c");
         assert!(t.sessions_ended(&ended("a")));
         assert!(t.cancel_token().is_cancelled() && t.starter_signed_out());

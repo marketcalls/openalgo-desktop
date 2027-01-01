@@ -32,12 +32,33 @@ pub fn fixture() -> &'static Value {
     &WEB
 }
 
+/// Every toolkit of the capture, then those only a later web commit has
+/// (`specs_ahead.json`).
+fn toolkits() -> impl Iterator<Item = &'static Value> {
+    [&fixture()["toolkits"], &specs::ahead()["toolkits"]]
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+}
+
 /// The web's entry for toolkit `key` (`market`, `orders`).
 pub fn toolkit(key: &str) -> &'static Value {
-    fixture()["toolkits"]
-        .as_array()
-        .and_then(|all| all.iter().find(|t| t["key"] == key))
+    toolkits()
+        .find(|t| t["key"] == key)
         .unwrap_or_else(|| panic!("the web has no toolkit {:?}", key))
+}
+
+/// The tools the web offers on `surface`, in the order the model sees them.
+fn tools_on(surface: Surface) -> Vec<&'static str> {
+    let strings = |v: &'static Value| v.as_array().into_iter().flatten().filter_map(Value::as_str);
+    let mut offered: Vec<&Value> = toolkits()
+        .filter(|t| strings(&t["surfaces"]).any(|s| s == surface.as_str()))
+        .collect();
+    offered.sort_by_key(|t| (t["order"].as_u64(), t["key"].as_str()));
+    offered
+        .into_iter()
+        .flat_map(|t| strings(&t["tools"]))
+        .collect()
 }
 
 /// The web's entry for tool `name`.
@@ -51,12 +72,44 @@ pub fn tool(name: &str) -> &'static Value {
 /// Toolkit descriptions the web changed after the capture, as
 /// `carried.json` lists them for tools: the toolkit, the web commit, and the
 /// words it changed. An entry goes with the next capture that has it.
-const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 1] = [(
-    "openscript_gen",
-    "08a402652",
-    "for the /trading editor",
-    "for the /charts editor",
-)];
+const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 2] = [
+    (
+        "openscript_gen",
+        "08a402652",
+        "for the /trading editor",
+        "for the /charts editor",
+    ),
+    (
+        "skills",
+        "d73365655",
+        "Read a skill's authoring instructions and reference pages, live from disk.",
+        "Read the instructions and reference pages of the skills turned on.",
+    ),
+];
+
+/// What the web asks of a run as a capability and the toolkit answers here
+/// while it builds its tools, from the bot's own skills: that one is on, or
+/// that one is off.
+const ASKED_WHILE_BUILDING: [&str; 2] = ["skills", "skills_off"];
+
+/// The web's tools this version leaves out of a toolkit it has, with the
+/// words of the toolkit's description that speak of them and what stands
+/// there instead.
+struct LeftOut {
+    toolkit: &'static str,
+    tools: &'static [&'static str],
+    from: &'static str,
+    to: &'static str,
+}
+
+/// `profile_update`: a bot's name and job are the trader's to change, in its
+/// settings (`tools/memory.rs`).
+const LEFT_OUT: [LeftOut; 1] = [LeftOut {
+    toolkit: "memory",
+    tools: &["profile_update"],
+    from: "across chats, forget it on request, and change its own name when asked.",
+    to: "across chats, and forget it on request.",
+}];
 
 /// The web's description of toolkit `key`, with what is carried onto it.
 fn toolkit_description(key: &str) -> String {
@@ -68,6 +121,10 @@ fn toolkit_description(key: &str) -> String {
         assert_ne!(fixture()["web_commit"], *commit, "{key} is in the capture");
         assert_eq!(text.matches(from).count(), 1, "{key}: {from:?}");
         text = text.replacen(from, to, 1);
+    }
+    for left in LEFT_OUT.iter().filter(|l| l.toolkit == key) {
+        assert_eq!(text.matches(left.from).count(), 1, "{key}: {:?}", left.from);
+        text = text.replacen(left.from, left.to, 1);
     }
     text
 }
@@ -85,11 +142,20 @@ const SURFACES: [Surface; 3] = [Surface::Chat, Surface::Chart, Surface::Voice];
 /// One tool's spec equals the web's: name, description (with what
 /// `carried.json` carries onto the capture, `specs::carry`), the arguments
 /// as the model reads them (property order included) and the approval flag.
+/// A tool recorded from a later web commit equals that recording.
 pub fn assert_tool(spec: &ToolSpec) {
-    let web = tool(spec.name);
+    let newer = specs::ahead()["tools"].get(spec.name);
+    let web = newer.unwrap_or_else(|| tool(spec.name));
+    let description = web["description"].as_str().unwrap_or_default();
     assert_eq!(
         spec.description.as_ref(),
-        specs::carry(spec.name, web["description"].as_str().unwrap_or_default()),
+        specs::desktop_words(
+            spec.name,
+            &match newer {
+                Some(_) => description.to_string(),
+                None => specs::carry(spec.name, description),
+            }
+        ),
         "description of {}",
         spec.name
     );
@@ -125,8 +191,11 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
     requires.sort_unstable();
     let web_requires: Vec<&str> = web["requires"]
         .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|asked| !ASKED_WHILE_BUILDING.contains(asked))
+        .collect();
     assert_eq!(requires, web_requires, "capabilities of {}", group.key);
     assert_eq!(
         Some(u64::from(group.order)),
@@ -142,10 +211,22 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
     );
     let tools: Vec<Arc<dyn AgentTool>> = (group.build)(ctx);
     let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
+    let left_out: Vec<&str> = LEFT_OUT
+        .iter()
+        .filter(|l| l.toolkit == group.key)
+        .flat_map(|l| l.tools.iter().copied())
+        .collect();
     let web_names: Vec<&str> = web["tools"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    for tool in &left_out {
+        assert!(web_names.contains(tool), "{} is not the web's", tool);
+    }
+    let web_names: Vec<&str> = web_names
+        .into_iter()
+        .filter(|name| !left_out.contains(name))
+        .collect();
     assert_eq!(names, web_names, "tools of {}", group.key);
     for t in &tools {
         assert_tool(t.spec());
@@ -165,6 +246,8 @@ pub fn all_capabilities() -> Capabilities {
 mod tests {
     use super::*;
     use crate::agent::mcp::testing as mcp;
+    use crate::agent::skills::{run::RunSkills, shipped};
+    use crate::agent::switches::Switch;
     use crate::agent::tools::{build_tools, testing};
 
     #[test]
@@ -192,24 +275,28 @@ mod tests {
             &Arc::default(),
             &Arc::default(),
         );
+        // One skill on and one off, so both toolkits of skills are there.
+        let ctx_on = |surface| {
+            let mut ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            // The card that names a switch is offered while one is off.
+            ctx.switches_off = vec![Switch::Connectors];
+            ctx.scope.skills = RunSkills::of(shipped(), &["openscript".into()], surface);
+            ctx
+        };
         for group in TOOLKITS {
             let surface = SURFACES
                 .into_iter()
                 .find(|s| group.surfaces.contains(*s))
                 .unwrap_or(Surface::Chat);
-            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
-            assert_toolkit(group, &ctx);
+            assert_toolkit(group, &ctx_on(surface));
         }
         for surface in SURFACES {
-            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            let ctx = ctx_on(surface);
             let ours: Vec<&str> = build_tools(TOOLKITS, &ctx)
                 .iter()
                 .map(|t| t.spec().name)
                 .collect();
-            let web: Vec<&str> = fixture()["surfaces"][surface.as_str()]
-                .as_array()
-                .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-                .unwrap_or_default()
+            let web: Vec<&str> = tools_on(surface)
                 .into_iter()
                 .filter(|n| ours.contains(n))
                 .collect();
@@ -219,9 +306,9 @@ mod tests {
 
     #[test]
     fn a_drifted_spec_is_caught() {
-        let web = tool("get_funds");
+        let web = tool("get_open_position");
         let mut spec = ToolSpec {
-            name: "get_funds",
+            name: "get_open_position",
             description: web["description"]
                 .as_str()
                 .unwrap_or_default()
@@ -231,7 +318,7 @@ mod tests {
             needs_approval: false,
         };
         assert_tool(&spec);
-        spec.description = "Fetch the funds.".into();
+        spec.description = "Fetch one position.".into();
         assert!(std::panic::catch_unwind(|| assert_tool(&spec)).is_err());
     }
 }

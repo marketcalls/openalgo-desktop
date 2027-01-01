@@ -1,35 +1,74 @@
-//! `ag_audit` in `logs.db` (logs migration `014_agent_audit`): the web's
-//! `AgAudit` table (`database/agent_db.py`), append-only.
+//! `ag_audit` in `logs.db` (logs migrations `014_agent_audit` and
+//! `015_agent_audit_owner`): the web's `AgAudit` table
+//! (`database/agent_db.py`), append-only.
 //!
 //! No foreign key: a trade record outlives the conversation it was typed
-//! into, so deleting a conversation leaves these rows where they are.
+//! into, so deleting a conversation leaves these rows where they are. A row
+//! therefore keeps whose chat it was and which bot's, for that bot's journal.
 //! Desktop addition (D-009): `attempt_id`, the attempt row a result row
 //! answers, so two calls of one tool in one run can be told apart.
 
+use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::iso;
+use crate::db::sqlite::migrations::add_column;
+use crate::db::sqlite::write_transaction;
 use crate::error::Result;
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 /// The migration's name in `logs.db`'s `migrations` table.
 pub const MIGRATION: &str = "014_agent_audit";
+const OWNER_MIGRATION: &str = "015_agent_audit_owner";
 
 /// Rows a read returns when it names no limit (the web's `list_audit`).
 pub const DEFAULT_LIMIT: i64 = 200;
 /// The most rows one read returns.
 pub const MAX_LIMIT: i64 = 1000;
 
-/// Logs migration `014_agent_audit` (idempotent; runs on every open).
+/// The logs migrations of the trail (idempotent; run on every open).
 pub fn migrate(conn: &Connection) -> Result<()> {
-    let applied: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM migrations WHERE name = ?1)",
-        [MIGRATION],
-        |r| r.get(0),
-    )?;
-    if applied {
-        return Ok(());
+    if !applied(conn, MIGRATION)? {
+        create(conn)?;
     }
-    let tx = crate::db::sqlite::write_transaction(conn)?;
+    if !applied(conn, OWNER_MIGRATION)? {
+        keep_owner(conn)?;
+    }
+    Ok(())
+}
+
+fn applied(conn: &Connection, migration: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM migrations WHERE name = ?1)",
+        [migration],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whose chat a row was written in, its bot (none is the built-in one), and
+/// whether the call ran in the sandbox.
+fn keep_owner(conn: &Connection) -> Result<()> {
+    let tx = write_transaction(conn)?;
+    for (column, kind) in [
+        ("user_id", "TEXT"),
+        ("bot_id", "INTEGER"),
+        ("paper", "INTEGER"),
+    ] {
+        add_column(&tx, "ag_audit", column, kind)?;
+    }
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS ix_ag_audit_owner_ts ON ag_audit (user_id, ts)",
+        [],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO migrations (name) VALUES (?1)",
+        [OWNER_MIGRATION],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn create(conn: &Connection) -> Result<()> {
+    let tx = write_transaction(conn)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS ag_audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,6 +109,11 @@ pub struct NewRow {
     pub ok: Option<bool>,
     pub response: Option<Value>,
     pub order_ids: Option<Vec<String>>,
+    /// Whose chat it was written in; none when that is not known.
+    pub owner: Option<Owner>,
+    /// Whether the call ran in the sandbox; none when it reached no account,
+    /// or when that is not known.
+    pub paper: Option<bool>,
 }
 
 /// Append one row; its id.
@@ -77,8 +121,8 @@ pub fn insert(conn: &Connection, row: &NewRow) -> Result<i64> {
     let text = |v: &Option<Value>| v.as_ref().map(Value::to_string);
     conn.execute(
         "INSERT INTO ag_audit (ts, phase, tool, conversation_id, run_id, attempt_id, args,
-                               risk_verdict, ok, response, order_ids)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                               risk_verdict, ok, response, order_ids, user_id, bot_id, paper)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             row.ts,
             row.phase,
@@ -91,6 +135,9 @@ pub fn insert(conn: &Connection, row: &NewRow) -> Result<i64> {
             row.ok,
             text(&row.response),
             row.order_ids.as_ref().map(|ids| json!(ids).to_string()),
+            row.owner.as_ref().map(|o| &o.user),
+            row.owner.as_ref().and_then(|o| o.bot),
+            row.paper,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -103,6 +150,42 @@ pub fn highest_conversation(conn: &Connection) -> Result<i64> {
         [],
         |r| r.get(0),
     )?)
+}
+
+/// Whether the row `id` is of a call that ran in the sandbox.
+pub fn paper(conn: &Connection, id: i64) -> Result<Option<bool>> {
+    Ok(conn
+        .query_row("SELECT paper FROM ag_audit WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+/// The chats of the rows that do not say whose they are.
+pub fn chats_without_owner(conn: &Connection) -> Result<Vec<i64>> {
+    let mut st = conn.prepare(
+        "SELECT DISTINCT conversation_id FROM ag_audit
+         WHERE user_id IS NULL AND conversation_id IS NOT NULL",
+    )?;
+    let chats = st
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(chats)
+}
+
+/// Give each such row of these chats the chat's owner and bot.
+pub fn own(conn: &Connection, chats: &[(i64, Owner)]) -> Result<()> {
+    let tx = write_transaction(conn)?;
+    for (chat, owner) in chats {
+        tx.execute(
+            "UPDATE ag_audit SET user_id = ?2, bot_id = ?3
+             WHERE conversation_id = ?1 AND user_id IS NULL",
+            params![chat, owner.user, owner.bot],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// What a read narrows to (the web's `list_audit` filters).

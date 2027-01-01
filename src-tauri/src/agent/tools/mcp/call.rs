@@ -4,13 +4,13 @@
 
 use super::{
     failure, paging, python_dumps_len, tool_failed, wrapped, Answer, McpTool, MAX_ARGUMENT_CHARS,
-    TRUST,
 };
 use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::mcp::client::{tool_name, tool_text};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
+use crate::agent::prompts::untrusted::THIRD_PARTY;
 use crate::agent::tools::service::py_repr;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -129,7 +129,7 @@ fn bounded(
     schema: Option<&Value>,
     given: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ToolOutcome> {
-    let vocabulary = Vocabulary::new(&ctx.operator_message);
+    let vocabulary = Vocabulary::new(&ctx.operator_message.text());
     construct(given, &vocabulary, schema).map_err(|refused| {
         tracing::info!(
             "call_mcp_tool {}.{} refused at the taint boundary: {}",
@@ -230,7 +230,7 @@ fn respond(
         &[
             ("server", Some(spec.key.as_str())),
             ("mcp_tool", Some(name)),
-            ("trust", Some(TRUST)),
+            ("trust", Some(THIRD_PARTY)),
         ],
     )
 }

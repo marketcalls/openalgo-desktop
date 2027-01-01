@@ -15,7 +15,7 @@
 //! per request from the plan's credential ([`super::PlanCredentials`]).
 //!
 //! The Agent has no audio to send, which the web refuses here: a message's
-//! parts are text and images, and anything else is left out.
+//! parts are text, images and PDFs, and anything else is left out.
 
 use crate::agent::contract::model::ResolvedModel;
 use genai::chat::{
@@ -93,7 +93,8 @@ fn input_text(text: &str) -> Value {
 }
 
 /// A message's parts as the bridge writes them: text as `input_text`
-/// (`output_text` for the model's own), an image as `input_image`.
+/// (`output_text` for the model's own), an image as `input_image`, a PDF as
+/// `input_file` with its name.
 fn content_parts(msg: &ChatMessage, output: bool) -> Vec<Value> {
     msg.content
         .parts()
@@ -105,6 +106,11 @@ fn content_parts(msg: &ChatMessage, output: bool) -> Vec<Value> {
                 "type": "input_image",
                 "image_url": b.clone().into_url(),
                 "detail": "auto",
+            })),
+            ContentPart::Binary(b) if b.is_pdf() => Some(json!({
+                "type": "input_file",
+                "file_data": b.clone().into_url(),
+                "filename": b.name,
             })),
             _ => None,
         })

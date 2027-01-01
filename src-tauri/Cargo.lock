@@ -4279,6 +4279,7 @@ dependencies = [
  "proptest",
  "prost",
  "qrcode",
+ "quick-xml",
  "r2d2",
  "rand 0.8.8",
  "regex",
@@ -4325,6 +4326,7 @@ dependencies = [
  "webpki-roots 1.0.12",
  "whatsapp-rust",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

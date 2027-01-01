@@ -8,7 +8,9 @@ use crate::agent::contract::model::Pricing;
 use crate::agent::run::client::{ModelClient, StreamOpenError};
 use crate::agent::testing::fake_model;
 use futures_util::StreamExt;
-use genai::chat::{ChatMessage, ChatRequest, MessageContent, Tool, ToolCall, ToolResponse};
+use genai::chat::{
+    Binary, ChatMessage, ChatRequest, ContentPart, MessageContent, Tool, ToolCall, ToolResponse,
+};
 
 const RESPONSES: &str = "/v1/responses";
 
@@ -233,6 +235,30 @@ async fn a_later_system_message_goes_as_the_developers() {
     let input = body["input"].as_array().unwrap();
     let roles: Vec<&str> = input.iter().map(|i| i["role"].as_str().unwrap()).collect();
     assert_eq!(roles, ["user", "developer"]);
+}
+
+/// The form LiteLLM's bridge gives a PDF; it was left out of the message
+/// before, and the model answered without having seen it.
+#[tokio::test]
+async fn a_pdf_goes_to_the_plan_with_its_name() {
+    let t = ctx();
+    let (issuer, m) = plan_model(&t, "gpt-5.4").await;
+    let pdf = Binary::from_base64("application/pdf", "JVBERi0=", Some("q3.pdf".into()));
+    let message = ChatMessage::user(MessageContent::from_parts(vec![
+        ContentPart::Text("Summarise it".into()),
+        ContentPart::Binary(pdf),
+    ]));
+    let client = ModelClient::new().unwrap();
+    send(&client, &m, ChatRequest::new(vec![message]), None).await;
+    let body = issuer.fake.seen_at(RESPONSES)[0].json();
+    assert_eq!(
+        body["input"][0]["content"][1],
+        json!({
+            "type": "input_file",
+            "file_data": "data:application/pdf;base64,JVBERi0=",
+            "filename": "q3.pdf",
+        })
+    );
 }
 
 #[test]

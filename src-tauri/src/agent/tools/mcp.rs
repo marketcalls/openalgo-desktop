@@ -26,15 +26,16 @@ mod call;
 mod paging;
 
 use super::specs::web_or_log;
-use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
-    AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::mcp::catalogue;
 use crate::agent::mcp::client::{tool_name, ToolList};
 use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::registry::McpServerSpec;
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::prompts::untrusted::THIRD_PARTY;
+use crate::agent::tools::answer::wrapped;
+use crate::agent::tools::phrases::{self, Working};
 use crate::agent::tools::service::py_repr;
 use async_trait::async_trait;
 use serde::Serialize;
@@ -46,8 +47,6 @@ use std::sync::Arc;
 /// Ceiling on the arguments the model may send, serialised as the web
 /// measures them.
 pub const MAX_ARGUMENT_CHARS: usize = 4000;
-
-const TRUST: &str = "third-party";
 
 /// What the model is told to do after a server failed.
 const UNAVAILABLE: &str = "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.";
@@ -66,7 +65,11 @@ pub const GROUP: ToolGroup = ToolGroup {
 };
 
 fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    let servers = ctx.app.agent.mcp().for_surface(&ctx.app, ctx.surface);
+    let servers = ctx
+        .app
+        .agent
+        .mcp()
+        .offered(&ctx.app, ctx.surface, &ctx.scope);
     [
         ("list_mcp_tools", Which::List),
         ("call_mcp_tool", Which::Call),
@@ -193,15 +196,6 @@ struct ToolFailed<'a> {
     next_step: &'static str,
 }
 
-/// A payload labelled as data, within the shared cap.
-fn wrapped<T: Serialize>(tool: &str, payload: &T, labels: &[(&str, Option<&str>)]) -> ToolOutcome {
-    ToolOutcome::Ok(wrap_tool_result(
-        tool,
-        &dumps_capped_ordered(payload, MAX_RESULT_CHARS),
-        labels,
-    ))
-}
-
 /// A server that could not be reached or understood: the client's trader
 /// sentence, never a status code. Our own words, so no trust label.
 fn failure(tool: &str, spec: &McpServerSpec, e: &McpError, mcp_tool: Option<&str>) -> ToolOutcome {
@@ -245,7 +239,7 @@ fn tool_failed(spec: &McpServerSpec, name: &str, e: &McpError, text: &str) -> To
         &[
             ("server", Some(spec.key.as_str())),
             ("mcp_tool", Some(name)),
-            ("trust", Some(TRUST)),
+            ("trust", Some(THIRD_PARTY)),
         ],
     )
 }
@@ -330,7 +324,10 @@ impl McpTool {
             Ok(t) => t,
             Err(r) => return r,
         };
-        let labels = [("server", Some(spec.key.as_str())), ("trust", Some(TRUST))];
+        let labels = [
+            ("server", Some(spec.key.as_str())),
+            ("trust", Some(THIRD_PARTY)),
+        ];
         if wanted.is_empty() {
             let rows: Vec<Row> = tools
                 .iter()
@@ -391,5 +388,12 @@ impl AgentTool for McpTool {
             Which::List => self.list(ctx, &args).await,
             Which::Call => call::call(self, ctx, &args).await,
         }
+    }
+
+    /// The connector by the name the trader knows it by.
+    fn at_work(&self, args: &Map<String, Value>) -> Working {
+        let server = self.server(args.get("server")).ok();
+        let title = server.as_ref().map_or("", |s| s.title.as_str());
+        phrases::in_connector(self.spec.name, title)
     }
 }

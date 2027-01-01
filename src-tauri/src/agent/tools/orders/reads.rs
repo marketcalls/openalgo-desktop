@@ -107,10 +107,10 @@ pub(super) async fn available_funds(ctx: &ToolCtx) -> Option<Value> {
     found
 }
 
-/// The platform's analyzer toggle now (the trader may have moved it since
-/// the run started), or `None` when it cannot be read.
+/// Whether the order goes to the sandbox ([`ToolCtx::sandbox_now`]), or
+/// `None` when it cannot be read.
 pub(super) fn analyzer_mode(ctx: &ToolCtx) -> Option<bool> {
-    match ctx.app.sqlite.get_analyze_mode() {
+    match ctx.sandbox_now() {
         Ok(on) => Some(on),
         Err(e) => {
             tracing::error!(

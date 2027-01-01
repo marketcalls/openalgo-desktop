@@ -231,7 +231,7 @@ A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) an
 Decided by the maintainer on 2027-01-01: there is no 1.0.17. What was built for it ships in 2.0.0, together with every web pull request merged up to `59a10bb48` (2026-12-31) that the desktop does not have yet.
 
 - **Built for 1.0.17:** orders for Sensex futures at Shoonya and Zebu (#3001), and NSE's freeze limits of January 2027.
-- **Outside the Agent, three web pull requests are left** of the 288 merged since 1 December 2026:
+- **Outside the Agent, three web pull requests were missing** of the 288 merged since 1 December 2026. They are written ([web-sync/sync-2027-01-01.md](web-sync/sync-2027-01-01.md)):
   - The sandbox's margin, reversals and triggered stop-limit orders (#2891), and its contract sizes, crypto prices and quantities, and settlement (#2908).
   - Firstock: seconds charts, OCO orders, live order updates, and fixes to its history and feed (#3009).
 - **The AI Agent**, below.

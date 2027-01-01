@@ -18,11 +18,12 @@ pub mod operator_history;
 pub mod request;
 
 use crate::agent::attachments;
-use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
+use crate::agent::bots;
+use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
-use crate::agent::conversations::store;
+use crate::agent::long_chats;
 use crate::agent::run::output::FrameOut;
-use crate::agent::run::registry::{Answering, Ask, NotBegun};
+use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
 use crate::agent::run::tape::Follower;
 use crate::agent::run::{self, PausedState, Resume, RunSpec, Start};
 use crate::agent::stream::{Slot, STREAMS_BUSY_MESSAGE};
@@ -48,18 +49,28 @@ pub struct Streaming {
     pub slot: Option<Slot>,
 }
 
-/// What a chat that is still answering tells the next question or approval
-/// (409, kind `busy`). The web queues the question; the desktop has no
-/// queue yet.
+/// What a chat that is still answering tells an approval, an edit and a
+/// spoken question (409, kind `busy`). Any other message goes into the
+/// answer or waits for its end ([`crate::agent::follow_ups`]).
 pub const STILL_ANSWERING: &str = "A reply is still running in this conversation. Wait for it to finish, or stop it, then send this again.";
+
+/// Whether a question was refused only because its chat answers, or waits
+/// for an approval.
+pub(crate) fn is_still_answering(r: &Refusal) -> bool {
+    r.status == 409 && r.body["kind"] == "busy"
+}
+
+pub(crate) fn still_answering() -> Refusal {
+    Refusal::new(409, STILL_ANSWERING, Some(json!({"kind": "busy"})))
+}
 
 /// A request whose session ended while it was being checked, answered as
 /// every route answers a signed-out browser.
-fn signed_out() -> Refusal {
+pub(crate) fn signed_out() -> Refusal {
     Refusal::new(401, "Not authenticated", None)
 }
 
-fn no_slot() -> Refusal {
+pub(crate) fn no_slot() -> Refusal {
     Refusal::new(429, STREAMS_BUSY_MESSAGE, Some(json!({"kind": "busy"})))
 }
 
@@ -79,14 +90,15 @@ pub(crate) async fn hold(
         goes_on: surface != Surface::Voice,
     };
     app.agent.runs().begin(ask).await.map_err(|e| match e {
-        NotBegun::Busy => Refusal::new(409, STILL_ANSWERING, Some(json!({"kind": "busy"}))),
+        NotBegun::Busy => still_answering(),
         NotBegun::SignedOut => signed_out(),
     })
 }
 
-/// Hold the run's conversation, then build the run. Refused when the
-/// session ended while it was built, so its approval is not taken up: the
-/// card stays, for whoever signs in next.
+/// Hold the run's conversation, then build the run; a new question first
+/// waits for a summary of its chat being written. Refused when the session
+/// ended meanwhile, so its approval is not taken up: the card stays, for
+/// whoever signs in next.
 async fn hold_and_build(
     app: &Arc<AppState>,
     key: Turnkey,
@@ -99,31 +111,37 @@ async fn hold_and_build(
         key.surface,
     )
     .await?;
-    let parts = build::run_parts(app, key, answering.turn().cancel_token()).await;
+    let cancel = answering.turn().cancel_token();
+    if !key.resuming {
+        long_chats::wait(app, key.conversation.id, &cancel).await;
+    }
+    let parts = build::run_parts(app, key, cancel).await;
     if answering.turn().starter_signed_out() {
         return Err(signed_out());
     }
     Ok((answering, parts?))
 }
 
-/// `POST /agent/api/chat/stream`: one turn of a conversation.
+/// One turn of a conversation: a question typed now, or the messages
+/// `waiting` of its list as one (`POST /agent/api/chat/stream` and
+/// [`crate::agent::follow_ups`]).
 pub async fn start(
     app: &Arc<AppState>,
     caller: &Caller,
-    body: Map<String, Value>,
+    body: &Map<String, Value>,
+    waiting: &[i64],
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
-    let message = request::message_of(&body)?;
-    let surface = request::surface_of(&body)?;
-    let effort = request::effort_of(&body)?;
-    let files = attachments::parse_attachments(body.get("attachments"))
-        .map_err(|e| Refusal::new(400, e.0, Some(json!({"kind": "input"}))))?;
-    let web_search = request::web_search_of(&body);
-    let model_id = build::model_id_of(&body)?;
+    let message = request::message_of(body)?;
+    let surface = request::surface_of(body)?;
+    let effort = request::effort_of(body)?;
+    let files = request::files_of(app, body).await?;
+    let web_search = request::web_search_of(body);
+    let model_id = build::model_id_of(body)?;
     let (conversation, opened_here) =
-        build::conversation_for(app, caller, &body, &message, surface).await?;
+        build::conversation_for(app, caller, body, &message, surface).await?;
     let lines = request::runtime_lines(body.get("chart_context"));
     let key = Turnkey {
         caller: caller.clone(),
@@ -132,16 +150,16 @@ pub async fn start(
         surface,
         api_key,
         operator_message: message.clone(),
-        trading_asked: request::trading_asked(&body),
+        trading_asked: request::trading_asked(body),
         web_search,
         chart_context: body
             .get("chart_context")
             .and_then(Value::as_object)
             .cloned(),
         runtime_lines: lines.clone(),
-        model_id: build::model_of_turn(&conversation, model_id),
+        model_id,
         effort: effort.clone(),
-        require_vision: attachments::has_image(&files),
+        files: attachments::Carried::by(&files),
         resuming: false,
         asked_at,
     };
@@ -160,8 +178,11 @@ pub async fn start(
         web_search,
         attachments::stored_metadata(&files),
     );
-    build::keep_first_model(app, conversation.id, model_id).await;
-    let user_row = build::store_user_message(app, conversation.id, &message, notices).await?;
+    build::keep_first_model(app, conversation.id, model_id, parts.bot_model).await;
+    let user_row = match waiting {
+        [] => build::store_user_message(app, conversation.id, &message, notices).await?,
+        ids => Some(build::ask_waiting(app, conversation.id, ids, &message, notices).await?),
+    };
     let input = model_input(&message, &files);
     Ok(launch(
         app,
@@ -176,8 +197,9 @@ pub async fn start(
     ))
 }
 
-/// What the model reads for the turn: the message, the text files wrapped
-/// as attachments after it, and the images beside it.
+/// What the model reads for the turn: the message, the text files and
+/// documents wrapped as attachments after it, and the images and PDFs
+/// beside it.
 fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage {
     let block = attachments::prompt_block(files);
     let text = if block.is_empty() {
@@ -186,7 +208,7 @@ fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage 
         format!("{}\n\n{}", message, block)
     };
     let mut parts = vec![ContentPart::Text(text)];
-    for f in files.iter().filter(|f| f.kind == attachments::Kind::Image) {
+    for f in files.iter().filter(|f| f.kind.is_media()) {
         use base64::Engine;
         let b64 = base64::engine::general_purpose::STANDARD.encode(&f.data);
         parts.push(ContentPart::Binary(Binary::from_base64(
@@ -218,19 +240,26 @@ fn launch(
     let RunParts {
         ctx,
         model,
+        quick,
         effort,
         system_prompt,
         tools,
         history,
         client,
-        notice,
+        bot_model: _,
+        told_first,
+        model_id,
+        switches,
     } = parts;
+    let noticed = bots::notice::Chat::of(&ctx, model_id);
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
+    let bot = ctx.scope.bot_id;
     let spec = RunSpec {
         ctx,
         model,
+        quick,
         effort,
         system_prompt,
         tools,
@@ -238,16 +267,26 @@ fn launch(
         user_message_id,
         start,
     };
-    held.answering.started();
-    if let Some(message) = notice {
-        turn.push(&Frame::Notice {
-            level: NoticeLevel::Warning,
-            message,
-        });
+    if let Some(switches) = switches {
+        turn.steering().open(switches, bot);
     }
+    held.answering.started();
+    let conversation = turn.conversation;
+    let mut out = FrameOut::new(app.clone(), turn);
+    for frame in told_first {
+        out.send(frame);
+    }
+    let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
-        run::drive(spec, client, FrameOut::new(turn)).await;
+        run::drive(spec, client, out).await;
+        // Before the chat is free: what waits in it reads the summary.
+        long_chats::after_turn(&me, &caller, conversation, model_id).await;
+        let pass = noticed.and_then(|chat| bots::notice::begin(&me, &caller, chat));
         drop(held);
+        // The chat is free: noticing holds up no question.
+        if let Some(pass) = pass {
+            pass.run().await;
+        }
     });
     Streaming { frames, slot: None }
 }
@@ -278,12 +317,14 @@ pub async fn follow(
         return Ok(None);
     }
     let slot = app.agent.slots().admit_follower().ok_or_else(no_slot)?;
-    Ok(runs
-        .follow(conversation_id, after, &caller.session)
-        .map(|frames| Streaming {
-            frames,
-            slot: Some(slot),
-        }))
+    let signed_in = || crate::session::is_signed_in(app, &caller.session);
+    let frames = runs
+        .follow(conversation_id, after, &caller.session, &signed_in)
+        .map_err(|SignedOut| signed_out())?;
+    Ok(frames.map(|frames| Streaming {
+        frames,
+        slot: Some(slot),
+    }))
 }
 
 /// `POST /agent/api/chat/confirm`: resume a paused run with the trader's
@@ -323,12 +364,12 @@ pub async fn resume(
     .filter(|n| !n.is_empty());
     let surface = request::surface_of(&body)?;
     let effort = request::effort_of(&body)?;
-    let last_user = build::last_user_row(app, conversation.id).await;
-    let (stored_effort, stored_lines, stored_web) = request::run_options_of(&last_user.notices);
+    let asked = build::words_of_run(app, conversation.id, &run_id).await;
+    let (stored_effort, stored_lines, stored_web) = request::run_options_of(&asked.options);
     let lines = Some(request::runtime_lines(body.get("chart_context")))
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
-    let model_id = build::model_of_turn(&conversation, build::model_id_of(&body)?);
+    let model_id = build::model_id_of(&body)?;
     let mut conversation = conversation;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
@@ -337,7 +378,7 @@ pub async fn resume(
         conversation,
         surface,
         api_key,
-        operator_message: last_user.content.clone(),
+        operator_message: asked.words,
         trading_asked: request::trading_asked(&body),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
@@ -348,7 +389,7 @@ pub async fn resume(
         runtime_lines: lines,
         model_id,
         effort: effort.or(stored_effort),
-        require_vision: false,
+        files: attachments::Carried::default(),
         resuming: true,
         asked_at,
     };
@@ -402,8 +443,8 @@ pub fn cancel(app: &AppState, caller: &Caller, run_id: &str) -> Result<Value, Re
 }
 
 /// The paused state a resume claimed, ready for the run.
-pub(crate) fn paused_state(row: &store::PausedRow) -> Option<PausedState> {
-    serde_json::from_str(&row.pending).ok()
+pub(crate) fn paused_state(pending: &str) -> Option<PausedState> {
+    serde_json::from_str(pending).ok()
 }
 
 #[cfg(test)]

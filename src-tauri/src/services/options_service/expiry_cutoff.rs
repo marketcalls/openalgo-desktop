@@ -10,8 +10,9 @@
 
 use super::{expiry_datetime, parse_compact_expiry};
 use crate::brokers::catalog::crypto_expiry_time;
+use crate::db::sqlite::market_calendar::ist_midnight_ms;
 use crate::services::contract_session::INDEX_DERIVATIVE_UNDERLYINGS;
-use crate::services::market_calendar_service::session_close;
+use crate::services::market_calendar_service::{contract_window, session_close};
 use crate::services::tools_service::CRYPTO;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
@@ -103,6 +104,25 @@ pub fn contract_cutoff(
 pub fn expiry_session_is_over(ctx: &AppState, exchange: &str, cutoff: DateTime<Utc>) -> bool {
     let date = cutoff.with_timezone(&Kolkata).date_naive();
     session_close(ctx, date, &exchange.to_ascii_uppercase()).is_none_or(|close| ctx.now() > close)
+}
+
+/// When a contract that expires on `date` stops trading: the end of its own
+/// session, or the clock time its exchange stops it at before that, which a
+/// currency contract has (12:30, while the segment trades on to 17:00; the
+/// web keeps it until the segment closes). `None` when the calendar has no
+/// session for it or cannot be read, so it is never taken for a close.
+pub(crate) fn last_trade(
+    ctx: &AppState,
+    symbol: &str,
+    exchange: &str,
+    date: NaiveDate,
+) -> Option<DateTime<Utc>> {
+    let session_end = contract_window(ctx, symbol, exchange, date)?.end_ms;
+    let stopped = EXCHANGE_EXPIRY_TIMES
+        .iter()
+        .find(|(e, _)| *e == exchange)
+        .map(|(_, (h, m))| ist_midnight_ms(date) + i64::from(h * 60 + m) * 60_000);
+    DateTime::from_timestamp_millis(stopped.map_or(session_end, |at| at.min(session_end)))
 }
 
 /// Web `option_instrument`: the kind of underlying an option is written on.

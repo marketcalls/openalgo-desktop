@@ -1,5 +1,10 @@
 /**
- * The conversation thread list beside the agent chat.
+ * The bots and their conversations beside the agent chat.
+ *
+ * Each bot is a row that opens to its chats, newest first; the built-in bot,
+ * which every chat without a bot belongs to, comes first. A bot's chats are
+ * fetched when it is opened, so a long history under one bot costs nothing
+ * while it is closed.
  *
  * Five decisions here are load bearing, and the obvious implementation of each
  * one is wrong:
@@ -34,26 +39,17 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertCircle,
-  Loader2,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-  Trash2,
-} from 'lucide-react'
+import { AlertCircle, PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AgentSurface,
   agentErrorMessage,
   agentQueryKeys,
+  type BotListing,
   type Conversation,
   deleteConversation,
   getConversation,
-  type ListConversationsParams,
-  listConversations,
+  listBots,
 } from '@/api/agent'
 import {
   AlertDialog,
@@ -65,15 +61,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { botOf, builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
-import { formatRelative } from '@/lib/agent/relativeTime'
 import { SEARCH_ARIA_KEYS, SEARCH_KEYS, useSearchShortcut } from '@/lib/agent/searchShortcut'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
+import { ArchivedBots } from './ArchivedBots'
+import { type BotActions, BotSection, titleOf } from './BotSection'
 import { ChatSearch, ChatSearchBox, SEARCH_LABEL } from './ChatSearch'
-import { WorkingDots } from './WorkingDots'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -111,35 +108,27 @@ function readCollapsed(): boolean {
   }
 }
 
-/**
- * What to call a conversation in the list.
- *
- * The stream route titles a new conversation from its first message, so a row
- * with no title is one whose first turn never finished writing.
- */
-function titleOf(conversation: Conversation): string {
-  const title = conversation.title?.trim()
-  return title || 'Untitled conversation'
+/** What the list shows when the bots cannot be read: the built-in bot alone. */
+const NO_BOTS: BotListing = { bots: [], builtin: builtinOf(undefined), toolkits: [] }
+
+/** A bot's place in the list of opened ones. */
+function sectionKey(botId: number | null): string {
+  return botId === null ? 'builtin' : String(botId)
 }
 
-/** The full timestamp, for the hover the short label cannot carry. */
-function fullStamp(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const stamp = new Date(iso)
-  return Number.isFinite(stamp.getTime()) ? stamp.toLocaleString() : ''
-}
-
-export interface ConversationSidebarProps {
+export interface ConversationSidebarProps extends BotActions {
   /** The conversation on screen, or null for a thread not yet written to. */
   activeId: number | null
+  /** The bot of the chat on screen, or of the new chat about to open; null is the built-in bot. */
+  activeBotId?: number | null
   /** Which surfaces to list. Chat by default; a page may pass several. */
   surface?: AgentSurface | readonly AgentSurface[]
   /** True while leaving the chat would lose something. Every action that leaves it is disabled. */
   busy?: boolean
   /** True while the chat on screen is answering; the list refreshes as that starts and ends. */
   answering?: boolean
-  /** Clear the thread and start fresh. Must not create a conversation row. */
-  onNewChat: () => void
+  /** Clear the thread and start fresh with a bot. Must not create a conversation row. */
+  onNewChat: (botId: number | null) => void
   /**
    * Load a stored conversation, with its messages already hydrated. `focus` is
    * the stored message a search result opened it on.
@@ -152,13 +141,15 @@ export interface ConversationSidebarProps {
   ) => void
   /** Bring a message of the chat on screen into view; false when it is not there. */
   onFocusMessage?: (messageId: number) => boolean
+  /** Start a new bot. Absent, bots are not made here. */
+  onCreateBot?: () => void
   className?: string
 }
 
 /**
- * Read the chat list again whenever `edge` changes. A turn starting marks its
+ * Read the chat lists again whenever `edge` changes. A turn starting marks its
  * chat answering, a new chat's first answer gives it a row, and a finished
- * turn renames a new chat and bumps updated_at, so the list follows those
+ * turn renames a new chat and bumps updated_at, so the lists follow those
  * edges rather than a timer.
  */
 function useRefreshOn(edge: string): void {
@@ -172,18 +163,25 @@ function useRefreshOn(edge: string): void {
 }
 
 /**
- * The list of past conversations, newest first.
+ * The bots and their conversations, newest first under each bot.
  *
  * @param props - See {@link ConversationSidebarProps}.
  */
 export function ConversationSidebar({
   activeId,
+  activeBotId = null,
   surface = 'chat',
   busy = false,
   answering = false,
   onNewChat,
   onSelect,
   onFocusMessage,
+  onCreateBot,
+  onEditBot,
+  onOpenMemory,
+  onOpenJournal,
+  onArchiveBot,
+  onDeleteBot,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -193,6 +191,15 @@ export function ConversationSidebar({
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
   const [query, setQuery] = useState('')
+  const activeKey = sectionKey(activeBotId)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeKey]))
+  // The bot of the chat on screen is always open, so its row is never hidden.
+  // Adjusted while rendering, as React advises for state that follows a prop.
+  const [shownKey, setShownKey] = useState(activeKey)
+  if (shownKey !== activeKey) {
+    setShownKey(activeKey)
+    if (!opened.has(activeKey)) setOpened(new Set([...opened, activeKey]))
+  }
 
   useEffect(() => {
     try {
@@ -202,26 +209,21 @@ export function ConversationSidebar({
     }
   }, [collapsed])
 
-  const params = useMemo<ListConversationsParams>(() => ({ surface }), [surface])
-  const listKey = useMemo(() => agentQueryKeys.conversations(params), [params])
-
-  const {
-    data,
-    isPending: isLoadingList,
-    isFetching,
-    isError: listFailed,
-    error: listError,
-    refetch,
-  } = useQuery({
-    queryKey: listKey,
-    queryFn: () => listConversations(params),
-    // The server orders by updated_at descending, so the list arrives newest
-    // first and re-sorting here would only be a second opinion about the same
-    // column.
-    staleTime: 15_000,
+  const listing = useQuery({
+    queryKey: agentQueryKeys.bots(),
+    queryFn: listBots,
+    staleTime: 30_000,
   })
-
-  const conversations = data ?? []
+  const { bots, builtin } = listing.data ?? NO_BOTS
+  const shown = useMemo(() => [builtin, ...bots.filter((bot) => !bot.archived)], [bots, builtin])
+  const botName = useCallback(
+    (botId: number | null) => (botOf(listing.data, botId) ?? builtin).name,
+    [builtin, listing.data]
+  )
+  const actions = useMemo<BotActions>(
+    () => ({ onEditBot, onOpenMemory, onOpenJournal, onArchiveBot, onDeleteBot }),
+    [onArchiveBot, onDeleteBot, onEditBot, onOpenJournal, onOpenMemory]
+  )
 
   useRefreshOn(`${answering}:${activeId}:${busy}`)
 
@@ -261,25 +263,29 @@ export function ConversationSidebar({
 
   // Every route back to an empty thread goes through here, so New chat and a
   // delete of the open conversation cannot differ in what they forget.
-  const startFresh = useCallback(() => {
-    abandonOpen()
-    setOpenError(null)
-    onNewChat()
-  }, [abandonOpen, onNewChat])
+  const startFresh = useCallback(
+    (botId: number | null) => {
+      abandonOpen()
+      setOpenError(null)
+      onNewChat(botId)
+    },
+    [abandonOpen, onNewChat]
+  )
+  const newChat = () => startFresh(activeBotId)
 
   const remove = useMutation({
     mutationFn: (id: number) => deleteConversation(id),
     onSuccess: (_ack, id) => {
       setPendingDelete(null)
       setDeleteError(null)
-      void queryClient.invalidateQueries({ queryKey: listKey })
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY })
       // A row deleted while it was opening must not still land: that fetch is
       // carrying the messages of a conversation that no longer exists.
       if (openingId === id) abandonOpen()
       // The thread on screen is the one that just stopped existing, so it goes
       // back to the empty state rather than to a conversation id that 404s on
       // the next message.
-      if (id === activeId) startFresh()
+      if (id === activeId) startFresh(activeBotId)
     },
     onError: (cause) => {
       setDeleteError(agentErrorMessage(cause, 'Could not delete that conversation'))
@@ -321,6 +327,16 @@ export function ConversationSidebar({
     [activeId, handleOpen, onFocusMessage]
   )
 
+  const toggle = useCallback((botId: number | null) => {
+    const key = sectionKey(botId)
+    setOpened((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
+
   if (collapsed) {
     return (
       <div
@@ -354,7 +370,7 @@ export function ConversationSidebar({
           type="button"
           variant="ghost"
           size="icon-sm"
-          onClick={startFresh}
+          onClick={newChat}
           disabled={busy}
           aria-label="New chat"
           title="New chat"
@@ -376,7 +392,7 @@ export function ConversationSidebar({
           variant="outline"
           size="sm"
           className="min-w-0 flex-1 justify-start"
-          onClick={startFresh}
+          onClick={newChat}
           disabled={busy}
         >
           <Plus className="h-4 w-4" aria-hidden />
@@ -404,127 +420,62 @@ export function ConversationSidebar({
         inputRef={searchRef}
       />
 
-      <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5">
-        <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-          Conversations
-        </span>
-        {isFetching && !isLoadingList && (
-          <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" aria-hidden />
-        )}
-      </div>
-
-      <ChatSearch query={query} surface={surface} busy={busy} onOpen={openFound}>
-        {isLoadingList ? (
+      <ChatSearch query={query} surface={surface} busy={busy} botName={botName} onOpen={openFound}>
+        {listing.isPending ? (
           <div className="space-y-1.5 px-0.5 pt-1">
             {Array.from({ length: SKELETON_ROWS }, (_, index) => (
               <Skeleton key={`row-${index}`} className="h-9 w-full" />
             ))}
           </div>
-        ) : listFailed ? (
-          // Inline, and only here: the chat below works without this list, so a
-          // failed history load must not take the page down with it.
-          <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2.5">
-            <p className="flex items-start gap-1.5 text-xs leading-relaxed text-destructive">
-              <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>{agentErrorMessage(listError, 'Could not load your conversations')}</span>
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 w-full text-xs"
-              onClick={() => void refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        ) : conversations.length === 0 ? (
-          <div className="flex flex-col items-center gap-1.5 px-3 py-8 text-center">
-            <MessageSquare className="h-6 w-6 text-muted-foreground/50" aria-hidden />
-            <p className="text-xs font-medium">No conversations yet</p>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Ask the agent something and the thread is saved here.
-            </p>
-          </div>
         ) : (
-          <ul className="space-y-0.5">
-            {conversations.map((conversation) => {
-              const isActive = conversation.id === activeId
-              const isOpening = openingId === conversation.id
-              const label = titleOf(conversation)
-              return (
-                <li
-                  key={conversation.id}
-                  className={cn(
-                    'group relative flex items-center rounded-lg transition-colors',
-                    isActive ? 'bg-muted' : 'hover:bg-muted/60'
-                  )}
-                >
-                  {isActive && (
-                    <span
-                      className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary"
-                      aria-hidden
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleOpen(conversation.id)}
-                    disabled={busy}
-                    aria-current={isActive ? 'true' : undefined}
-                    title={`${label}\n${fullStamp(conversation.updated_at)}`}
-                    className="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-lg py-1.5 pr-9 pl-2.5 text-left disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span
-                      className={cn(
-                        'w-full truncate text-sm leading-tight',
-                        isActive ? 'font-medium text-foreground' : 'text-foreground/90'
-                      )}
-                    >
-                      {label}
-                    </span>
-                    {conversation.running ? (
-                      <span className="flex items-center gap-1.5 text-[11px] leading-none text-foreground/80">
-                        <WorkingDots />
-                        Answering
-                      </span>
-                    ) : (
-                      <span className="text-[11px] leading-none text-muted-foreground">
-                        {formatRelative(conversation.updated_at)}
-                      </span>
-                    )}
-                  </button>
-                  <div className="absolute right-1 flex items-center">
-                    {isOpening ? (
-                      <Loader2
-                        className="h-3.5 w-3.5 animate-spin text-muted-foreground"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        // Hidden until the row is hovered, but never unreachable
-                        // from the keyboard: focus brings it back.
-                        className="size-7 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100"
-                        onClick={() => {
-                          setDeleteError(null)
-                          setPendingDelete(conversation)
-                        }}
-                        disabled={busy}
-                        aria-label={`Delete ${label}`}
-                        title="Delete this conversation"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+          <>
+            {shown.map((bot) => (
+              <BotSection
+                key={sectionKey(bot.id)}
+                bot={bot}
+                open={opened.has(sectionKey(bot.id))}
+                onToggle={toggle}
+                surface={surface}
+                activeId={activeId}
+                openingId={openingId}
+                busy={busy}
+                actions={actions}
+                onOpen={handleOpen}
+                onNewChat={startFresh}
+                onDelete={(conversation) => {
+                  setDeleteError(null)
+                  setPendingDelete(conversation)
+                }}
+              />
+            ))}
+            {listing.isError && (
+              // Inline, and only here: the chat beside works without this list,
+              // so a failed load must not take the page down with it.
+              <p className="flex items-start gap-1.5 px-2 py-1 text-xs leading-relaxed text-loss">
+                <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>{agentErrorMessage(listing.error, 'Could not load your bots')}</span>
+              </p>
+            )}
+          </>
         )}
       </ChatSearch>
+
+      <div className="flex shrink-0 items-center justify-between gap-1 border-t border-border px-2 py-1.5">
+        {onCreateBot && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="justify-start"
+            onClick={onCreateBot}
+            disabled={busy}
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+            New bot
+          </Button>
+        )}
+        <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
+      </div>
 
       {(openError || deleteError) && (
         <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] leading-relaxed text-destructive">
@@ -560,6 +511,7 @@ export function ConversationSidebar({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
               onClick={(event) => {
                 // The dialog closes itself on action; the row is only gone once
                 // the server says so, so the close is driven by the mutation.

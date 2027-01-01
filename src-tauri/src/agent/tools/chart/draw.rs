@@ -80,7 +80,7 @@ fn caption_of(ctx: &ToolCtx, note: Option<&Value>) -> String {
     if cleaned.is_empty() {
         return String::new();
     }
-    let kept = constrain(&cleaned, &ctx.operator_message);
+    let kept = constrain(&cleaned, &ctx.operator_message.text());
     match kept.decision {
         Decision::Verbatim | Decision::Constrained => {
             kept.text.chars().take(MAX_NOTE_CHARS).collect()

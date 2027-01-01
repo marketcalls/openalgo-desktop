@@ -34,6 +34,7 @@
 //! lead decision 17), and `NaN` or `Infinity`, which Python's decoder takes,
 //! is refused as not JSON (lead decision 15).
 
+use super::answer::wrapped;
 use super::save_card::SaveCard;
 use super::specs::web_or_log;
 use super::values::type_name;
@@ -177,11 +178,7 @@ struct Failed {
 /// A payload as the model reads it: ordered JSON within the shared cap,
 /// labelled as data (the web's `_result`).
 fn result<T: Serialize>(tool: &str, payload: &T) -> ToolOutcome {
-    ToolOutcome::Ok(wrap_tool_result(
-        tool,
-        &dumps_capped_ordered(payload, MAX_RESULT_CHARS),
-        &[],
-    ))
+    wrapped(tool, payload, &[])
 }
 
 /// The parsed workflow (an object) and the migration notes (the web's
@@ -506,10 +503,7 @@ fn require_name(raw: Option<&Value>) -> Result<String, ToolOutcome> {
 }
 
 fn audit_entry(ctx: &ToolCtx, phase: Phase) -> Entry {
-    let mut e = Entry::new(phase, "save_flow");
-    e.conversation_id = ctx.conversation_id;
-    e.run_id = Some(ctx.run_id.clone());
-    e
+    Entry::of_run(phase, "save_flow", ctx)
 }
 
 /// The attempt row, before the store is touched (the web's `audited`):
@@ -730,6 +724,12 @@ fn take_out_of(sent: &mut Value) {
 impl AgentTool for FlowTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    /// A save adds a workflow, inactive and with its webhook off, and writes
+    /// to none there is ([`create_workflow`]).
+    fn only_saves(&self, _: &Map<String, Value>) -> bool {
+        matches!(self.kind, Kind::Save)
     }
 
     fn card(&self, args: &Map<String, Value>) -> Card {
