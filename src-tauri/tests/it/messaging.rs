@@ -1599,9 +1599,6 @@ async fn telegram_hundred_start_stop_cycles_leave_no_tasks_or_descriptors() {
     let (_fake, base, _j) = spawn_fake().await;
     h.start_telegram(&base).await;
     h.ctx.messaging.telegram.stop(&h.ctx).await;
-    // The Agent's clock and its watches read the database as well: every
-    // connection the pool may open is open before the count.
-    drop((0..8).map(|_| h.ctx.sqlite.conn()).collect::<Vec<_>>());
     let tasks_before = h.ctx.task_count();
     let fds_before = open_fds();
     for _ in 0..100 {
