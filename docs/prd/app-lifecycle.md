@@ -23,7 +23,7 @@ is healthy.
 
 - **FR-APP-01** The Windows (x64 and ARM64), Apple Silicon and `.deb` (x64 and ARM64) installers are installed, started and signed in to on their own system before a release; the AppImages are started, and the Intel Mac app is built and checked against the oldest macOS it claims. (`.github/workflows/install-smoke.yml`)
 - **FR-APP-36** The Mac app asks for macOS 13.3 or later, so an older macOS refuses it with its own message; up to 1.0.14 it opened there with a blank window. (`src-tauri/tauri.conf.json`)
-- **FR-APP-40** A file the trader saves from a page of the app window, an export or a chart, is in their Downloads folder. On a Mac it replaces no file there, a file that could not be saved is told to them, and no other page in that window can save one. (`src-tauri/src/commands/downloads.rs`)
+- **FR-APP-40** A file the trader saves from a page of the app window, an export or a chart, is in their Downloads folder and replaces no file there. On a Mac a file that could not be saved is told to them, and no other page in that window can save one. (`src-tauri/src/commands/downloads.rs`)
 
 ### Addresses and ports
 
