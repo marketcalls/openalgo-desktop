@@ -40,6 +40,9 @@ function modelRow(id: number, name: string, isDefault = false): AgentModel {
     last_test_error: null,
     has_api_key: true,
     api_key_fingerprint: null,
+    api_key_source: 'provider:openai',
+    created_at: '2026-12-01T00:00:00+00:00',
+    updated_at: '2026-12-01T00:00:00+00:00',
   }
 }
 

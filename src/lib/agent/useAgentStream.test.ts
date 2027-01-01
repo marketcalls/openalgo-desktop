@@ -237,7 +237,7 @@ describe('useAgentStream stop', () => {
 })
 
 describe('useAgentStream approval', () => {
-  const pending = { runId: 'run-9', sessionId: 'session-9', requirements: [] }
+  const pending = { runId: 'run-9', sessionId: 'session-9', requirements: [], paper: false }
   const waiting = () => createAgentMessage('assistant', '', { id: 'stored-32', pending })
 
   it.each([

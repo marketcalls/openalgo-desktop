@@ -28,7 +28,7 @@ function save(overrides: Partial<ConfirmRequirement> = {}): ConfirmRequirement {
 
 function renderPending(requirements: ConfirmRequirement[], onConfirm = vi.fn()) {
   const message = createAgentMessage('assistant', '', {
-    pending: { runId: 'run-1', sessionId: 'session-1', requirements },
+    pending: { runId: 'run-1', sessionId: 'session-1', requirements, paper: false },
   })
   renderWithQuery(<Message message={message} onConfirm={onConfirm} />)
   return onConfirm
