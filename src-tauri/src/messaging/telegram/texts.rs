@@ -519,6 +519,10 @@ pub const HELP_TEXT: &str = "
 *Chat with your bots:*
 /pair `<code>` - Pair with your agent (make the code in OpenAlgo: Agent, Settings, Chat apps)
 /unpair - End the pairing
+/bots - Choose which bot to talk to
+/new - Start a new chat with the bot
+/stop - Stop the bot's answer
+Once paired, any other message goes to your bot.
 
 *Trading Information:*
 /orderbook - View open orders

@@ -1,0 +1,126 @@
+//! What an answer says to somebody who reads text only (the web's
+//! `TestReading` in `test/test_agent_chat_apps.py`).
+
+use super::*;
+use serde_json::{json, Value};
+
+fn chunk(frame: Value) -> Bytes {
+    Bytes::from(format!("data: {}\n\n", frame))
+}
+
+fn read(frames: Vec<Value>) -> (Vec<Said>, Option<String>) {
+    let mut reading = Reading::default();
+    let said = frames.into_iter().flat_map(|f| reading.take(&chunk(f)));
+    let said = said.collect();
+    (said, reading.rest())
+}
+
+fn token(text: &str) -> Value {
+    json!({"type": "token", "delta": text})
+}
+
+fn tool() -> Value {
+    json!({"type": "tool_start", "id": "1", "name": "get_quote"})
+}
+
+fn asks() -> Value {
+    json!({"type": "confirm", "run_id": "r", "session_id": "s"})
+}
+
+#[test]
+fn words_around_a_tool_call_are_two_paragraphs() {
+    let (said, rest) = read(vec![
+        token("Looking."),
+        tool(),
+        token("It is"),
+        token(" 24,500."),
+    ]);
+    assert!(said.is_empty());
+    assert_eq!(rest.as_deref(), Some("Looking.\n\nIt is 24,500."));
+}
+
+#[test]
+fn a_heartbeat_and_what_cannot_be_read_say_nothing() {
+    let mut reading = Reading::default();
+    for bytes in [": heartbeat\n\n", "data: {\n\n", "data: [1]\n\n"] {
+        assert!(reading.take(&Bytes::from(bytes)).is_empty());
+    }
+    assert_eq!(reading.rest().as_deref(), Some(NO_ANSWER));
+}
+
+/// The words before a request go out first, and a request alone is an answer.
+#[test]
+fn the_words_before_a_request_are_sent_first() {
+    let (said, rest) = read(vec![token("I will buy one."), asks()]);
+    assert_eq!(said, [Said::Words("I will buy one.".into()), Said::Asks]);
+    assert_eq!(rest, None);
+    let (said, rest) = read(vec![asks()]);
+    assert_eq!((said, rest), (vec![Said::Asks], None));
+}
+
+#[test]
+fn a_question_comes_with_its_options_numbered() {
+    let asked = json!({"type": "question", "id": "q", "questions": [
+        {"question": "Which index?", "options": [{"label": "NIFTY"}, {"label": "BANKNIFTY"}]},
+        {"question": " How many lots? "},
+    ]});
+    let (_, rest) = read(vec![token("One thing first."), asked]);
+    assert_eq!(
+        rest.as_deref(),
+        Some("One thing first.\n\nWhich index?\n1. NIFTY\n2. BANKNIFTY\nHow many lots?")
+    );
+}
+
+/// A card for a switch says where it is, once; what only the page can draw is
+/// named, and a connector's sign-in card is not.
+#[test]
+fn what_is_drawn_is_named() {
+    let card = json!({"type": "viz", "kind": "setting_off", "spec": {
+        "ability": "Web search", "name": "Web search", "where": "Agent settings, Web search",
+    }});
+    let sign_in = json!({"type": "viz", "kind": "connector_sign_in"});
+    let (_, rest) = read(vec![token("It is off."), card.clone(), card, sign_in]);
+    assert_eq!(
+        rest.as_deref(),
+        Some(
+            "It is off.\n\nWeb search is off. Turn on \"Web search\" in OpenAlgo: \
+             Agent settings, Web search."
+        )
+    );
+    for drawn in [
+        json!({"type": "viz", "kind": "candles"}),
+        json!({"type": "ui", "delta": "x"}),
+    ] {
+        let (_, rest) = read(vec![drawn]);
+        assert_eq!(rest.as_deref(), Some(DRAWN));
+    }
+}
+
+#[test]
+fn an_answer_that_fails_says_why_and_a_stopped_one_says_what_it_had() {
+    let done = |reason: &str| json!({"type": "done", "reason": reason});
+    let (_, rest) = read(vec![
+        token("Half"),
+        json!({"type": "error", "message": "The model did not answer.", "kind": "provider"}),
+        done("stop"),
+    ]);
+    assert_eq!(rest.as_deref(), Some("Half\n\nThe model did not answer."));
+    let (_, rest) = read(vec![token("Half"), done("cancelled")]);
+    assert_eq!(rest.as_deref(), Some("Half"));
+    assert_eq!(read(vec![done("cancelled")]).1, None);
+    assert_eq!(read(vec![done("stop")]).1.as_deref(), Some(NO_ANSWER));
+}
+
+/// A message sent from the page into the answer: what was said before it is
+/// an answer of its own.
+#[test]
+fn what_was_said_before_a_message_from_the_page_goes_first() {
+    let steered = json!({"type": "steered", "content": "and BANKNIFTY?"});
+    let (said, rest) = read(vec![
+        token("NIFTY is up."),
+        steered,
+        token("So is BANKNIFTY."),
+    ]);
+    assert_eq!(said, [Said::Words("NIFTY is up.".into())]);
+    assert_eq!(rest.as_deref(), Some("So is BANKNIFTY."));
+}

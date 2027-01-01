@@ -210,11 +210,11 @@ pub async fn drive(
     let app = spec.ctx.app.clone();
     let turn_limit = app.agent.turn_limit();
     let origin = match &spec.start {
-        Start::Fresh(_) => Origin::Asked(
-            spec.ctx
-                .unattended
-                .map_or(Source::You, |s| s.origin.used_by()),
-        ),
+        Start::Fresh(_) => Origin::Asked(match spec.ctx.unattended {
+            Some(started) => started.origin.used_by(),
+            None if spec.ctx.chat_app => Source::ChatApp,
+            None => Source::You,
+        }),
         Start::Resume(_) => Origin::Follows,
     };
     if matches!(spec.start, Start::Fresh(_)) {

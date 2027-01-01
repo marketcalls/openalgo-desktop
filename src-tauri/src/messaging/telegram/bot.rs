@@ -275,6 +275,7 @@ impl Bot {
             return;
         };
         let Some(rest) = text.strip_prefix('/') else {
+            Self::on_words(ctx, msg, text, chat, &from).await;
             return;
         };
         let mut parts = rest.split_whitespace();
@@ -287,7 +288,8 @@ impl Bot {
             .to_lowercase();
         let args: Vec<String> = parts.map(String::from).collect();
         if let Some(command) = agent_chat::command(&cmd, &args) {
-            self.on_agent_command(ctx, &cmd, command, chat, &from).await;
+            self.on_agent_command(ctx, &cmd, command, msg, chat, &from)
+                .await;
             return;
         }
         let linked = Self::user(ctx, from.id).is_some();
@@ -822,6 +824,10 @@ impl Bot {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        if let Some(command) = agent_chat::pressed(&data) {
+            self.on_agent_button(ctx, command, mid, chat, &from).await;
+            return;
+        }
         let linked = Self::user(ctx, from.id).is_some();
         let who = format!("tg:{}", from.id);
         let replies = &ctx.messaging.telegram_replies;

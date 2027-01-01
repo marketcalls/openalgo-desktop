@@ -1,6 +1,6 @@
 //! The chat apps the trader talks to their bots from (the web's
 //! `services/agent/channels.py`, `chat_bridge.py` and the apps' own modules,
-//! openalgo#2694 and after). In all that arrives here, only one sender is the
+//! openalgo#2678 and after). In all that arrives here, only one sender is the
 //! trader: the account they paired, writing in the private chat it was paired
 //! in. Nobody else is answered, and nothing they send changes anything.
 //!
@@ -9,20 +9,37 @@
 //! - `codes`: the one-time codes that pair them.
 //! - `pairing`: what the settings page asks and what pairs an account.
 //! - `commands`: what an account tells OpenAlgo with a command, and the reply.
+//! - `bots`: which bot an app talks to.
+//! - `bridge`: a message on its way to a bot, and the answer on its way back.
+//! - `messenger`: how an app is written to; `telegram`: that one.
 //!
 //! Nothing is answered while nobody is signed in to OpenAlgo: a code is taken,
 //! and a bot answers, in the app's own session
-//! ([`crate::session::of_the_app`]), which ends with the last browser's.
+//! ([`crate::session::of_the_app`]), which ends with the last browser's. What
+//! goes out is masked as the reader will see it ([`crate::agent::leaving`]).
 
+pub(crate) mod bots;
+pub(crate) mod bridge;
 pub mod codes;
 pub(crate) mod commands;
+pub(crate) mod messenger;
 pub mod pairing;
 pub mod store;
+mod telegram;
+
+use crate::agent::also_send::deliver::Lanes;
+use crate::agent::prompts::PromptSection;
+use crate::messaging::ReplyLimiter;
 
 /// The chat apps' state, owned by the Agent.
 #[derive(Default)]
 pub struct ChatApps {
     codes: codes::Codes,
+    /// What the paired accounts sent and no bot has read yet, by app.
+    arrived: Lanes,
+    /// How often the paired accounts are answered: apart from the strangers,
+    /// who could spend a limit they shared.
+    replies: ReplyLimiter,
 }
 
 impl ChatApps {
@@ -31,11 +48,34 @@ impl ChatApps {
         &self.codes
     }
 
+    /// The line each app's messages wait in.
+    pub(crate) fn arrived(&self) -> &Lanes {
+        &self.arrived
+    }
+
+    pub(crate) fn replies(&self) -> &ReplyLimiter {
+        &self.replies
+    }
+
     /// Forget what waits in memory: a sign-out, a password change, a fresh
     /// start or an account reset.
     pub fn forget(&self) {
         self.codes.forget();
     }
+}
+
+/// What a bot is told of an answer that is read in a chat app (the web's
+/// `CHAT_APP_SECTION`).
+pub(crate) fn told() -> PromptSection {
+    PromptSection::new(
+        "chat_app",
+        "THIS TURN: A CHAT APP",
+        "The trader sent this from a chat app (Telegram, WhatsApp, Slack or Discord) and
+reads your answer there, as text. No chart or view reaches
+them: write figures as a short markdown table or list, and never say a
+chart is shown.",
+        71,
+    )
 }
 
 #[cfg(test)]

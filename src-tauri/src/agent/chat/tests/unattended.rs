@@ -58,7 +58,7 @@ const TOOLS: &[ToolGroup] = &[
 ];
 
 /// The trader's order tools are on.
-pub(super) struct Trades;
+pub(crate) struct Trades;
 
 impl RunPolicy for Trades {
     fn settings(&self, _: &AppState, _: Surface) -> RunSettings {

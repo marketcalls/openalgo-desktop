@@ -17,7 +17,7 @@
 //! (`send_places` says so in the web's words: `webhook`).
 
 pub mod deliver;
-mod inline;
+pub(super) mod inline;
 mod layout;
 pub(super) mod markdown;
 

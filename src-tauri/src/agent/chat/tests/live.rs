@@ -10,12 +10,12 @@ use crate::agent::conversations::{self, store};
 use futures_util::FutureExt;
 use tokio::sync::Notify;
 
-pub(super) fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
+pub(crate) fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
     let go_on = Arc::new(Notify::new());
     (Reply::Held(first, go_on.clone(), Box::new(rest)), go_on)
 }
 
-pub(super) fn order() -> Reply {
+pub(crate) fn order() -> Reply {
     Reply::Calls(vec![(
         "c9",
         "place_order",
@@ -224,6 +224,7 @@ async fn an_approval_given_while_the_chat_answers_can_be_given_again() {
     let caller = Caller {
         user: USER.into(),
         session: h.browser_session().to_string(),
+        app: None,
     };
     let answers = hold(h.ctx(), &caller, conv, "", Surface::Chat).await;
     let approve =

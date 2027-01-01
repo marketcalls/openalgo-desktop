@@ -183,6 +183,7 @@ pub(crate) mod testing {
             results: TurnResults::tagged("kqd".into()),
             outside: Default::default(),
             unattended: None,
+            chat_app: false,
             cancel: CancellationToken::new(),
         }
     }

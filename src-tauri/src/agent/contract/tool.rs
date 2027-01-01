@@ -466,6 +466,9 @@ pub struct ToolCtx {
     /// message is then `operator_message` no more than it is the one that
     /// started it: that holds the last words they typed in the chat.
     pub unattended: Option<StartedFor>,
+    /// A paired chat app asked, and the answer is read there as text: it shows
+    /// no card.
+    pub chat_app: bool,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
@@ -495,6 +498,7 @@ impl ToolCtx {
             results: TurnResults::none(),
             outside: OutsideText::default(),
             unattended: None,
+            chat_app: false,
             cancel: CancellationToken::new(),
         }
     }

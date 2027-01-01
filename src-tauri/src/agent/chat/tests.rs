@@ -31,11 +31,11 @@ mod own_bot;
 mod questions;
 pub(crate) mod quick_model;
 mod sent_key;
-mod session_end;
+pub(crate) mod session_end;
 mod steps;
 mod stream_ends;
 mod switches;
-mod unattended;
+pub(crate) mod unattended;
 mod views;
 mod watches;
 mod web;
@@ -716,6 +716,7 @@ async fn another_session_cannot_stop_a_turn() {
     let other = crate::agent::chat::Caller {
         user: USER.into(),
         session: "another".into(),
+        app: None,
     };
     crate::agent::chat::cancel(h.ctx(), &other, run).unwrap();
     // Read the run's own stop signal: its entry stays until the task ends,
@@ -724,6 +725,7 @@ async fn another_session_cannot_stop_a_turn() {
     let mine = crate::agent::chat::Caller {
         user: USER.into(),
         session: h.browser_session().into(),
+        app: None,
     };
     crate::agent::chat::cancel(h.ctx(), &mine, run).unwrap();
     assert_eq!(rest(body).await.last().unwrap()["reason"], "cancelled");

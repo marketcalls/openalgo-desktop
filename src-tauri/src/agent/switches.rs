@@ -6,8 +6,8 @@
 //! ([`crate::agent::tools::settings_card`]) opens that page. Nothing here
 //! turns a switch on: one changes only on its own page, by the trader's hand.
 //!
-//! Desktop: the web also has the chat apps' and the commands' switches. Each
-//! joins [`Switch`] with the part it belongs to.
+//! Desktop: the web also has the commands' switches. They join [`Switch`] with
+//! the part they belong to.
 
 use crate::agent::tools::{account, mcp};
 use serde_json::{json, Map, Value};
@@ -25,6 +25,8 @@ pub enum Switch {
     Trading,
     /// The bot's own "May place orders".
     BotTrading,
+    /// "Trade from Telegram" and the like, of the app the message came from.
+    ChatAppTrading,
     VoiceTrading,
     /// The account tools on the bot's Tools page.
     BotAccount,
@@ -55,6 +57,7 @@ impl Switch {
         match self {
             Switch::Trading => "trading",
             Switch::BotTrading => "bot_trading",
+            Switch::ChatAppTrading => "chat_app_trading",
             Switch::VoiceTrading => "voice_trading",
             Switch::BotAccount => "bot_account",
             Switch::Connectors => "connectors",
@@ -65,7 +68,10 @@ impl Switch {
     /// Whether it is enough on its own to keep every order off.
     fn keeps_orders_off(self) -> bool {
         match self {
-            Switch::Trading | Switch::BotTrading | Switch::VoiceTrading => true,
+            Switch::Trading
+            | Switch::BotTrading
+            | Switch::ChatAppTrading
+            | Switch::VoiceTrading => true,
             Switch::BotAccount | Switch::Connectors | Switch::BotConnectors => false,
         }
     }
@@ -74,7 +80,10 @@ impl Switch {
     fn is_the_bots(self) -> bool {
         match self {
             Switch::BotTrading | Switch::BotAccount | Switch::BotConnectors => true,
-            Switch::Trading | Switch::VoiceTrading | Switch::Connectors => false,
+            Switch::Trading
+            | Switch::ChatAppTrading
+            | Switch::VoiceTrading
+            | Switch::Connectors => false,
         }
     }
 
@@ -103,6 +112,13 @@ impl Switch {
                 name: "May place orders",
                 page: "this bot's settings",
                 path: "details",
+                said: None,
+            },
+            Switch::ChatAppTrading => Place {
+                ability: "Placing orders from this chat app",
+                name: "Trade from Telegram, Trade from WhatsApp, Trade from Slack, or Trade from Discord",
+                page: "Agent settings, Chat apps",
+                path: "/agent/config/chat-apps",
                 said: None,
             },
             Switch::VoiceTrading => Place {
@@ -147,6 +163,18 @@ impl Switch {
             ("path".into(), json!(self.path(bot))),
         ])
     }
+}
+
+/// A settings card as the one line a chat app shows of it (the web's
+/// `chat_app_line`, a skill's card included); none for a spec that is no such
+/// card. Desktop: without the page's address, which is this computer's own and
+/// opens nothing on a phone.
+pub fn chat_app_line(spec: &Map<String, Value>) -> Option<String> {
+    let said = |field: &str| spec.get(field)?.as_str().filter(|s| !s.trim().is_empty());
+    let (ability, name, page) = (said("ability")?, said("name")?, said("where")?);
+    Some(format!(
+        "{ability} is off. Turn on \"{name}\" in OpenAlgo: {page}."
+    ))
 }
 
 /// Whether one of `off` keeps orders off.

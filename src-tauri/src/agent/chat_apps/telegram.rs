@@ -1,0 +1,80 @@
+//! Writing to a trader's private chat with OpenAlgo's Telegram bot (the web's
+//! `services/agent/telegram_chat.py`): plain text laid out for a phone,
+//! without link previews, through the bot that already runs. What is sent
+//! stops when that is stopped.
+
+use super::messenger::Messenger;
+use super::store::Account;
+use crate::messaging::telegram::api::BotApi;
+use crate::messaging::telegram::TelegramService;
+use crate::state::AppState;
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The web's `MESSAGE_CHARS`, under Telegram's own 4096.
+pub(super) const MESSAGE_CHARS: usize = 4000;
+/// How long a message waits when Telegram asks for a pause.
+const LONGEST_PAUSE_SECS: u64 = 30;
+const WORKING_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(super) struct Telegram {
+    api: BotApi,
+    chat: i64,
+}
+
+impl Telegram {
+    /// The way to `account`'s chat, while the bot is on.
+    pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Telegram> {
+        let chat = account.chat.parse().ok()?;
+        let token = app.blocking(|ctx| Ok(TelegramService::token_while_on(ctx)));
+        let token = token.await.ok().flatten()?;
+        let api = app.messaging.telegram.api(app, token);
+        Some(Telegram { api, chat })
+    }
+
+    /// Send a message; where Telegram asks for a short pause, once more after
+    /// it.
+    async fn send_message(&self, message: Value) -> bool {
+        let first = self.api.call("sendMessage", message.clone()).await;
+        let Err(refused) = first else {
+            return true;
+        };
+        let pause = refused.retry_after().filter(|s| *s <= LONGEST_PAUSE_SECS);
+        let Some(pause) = pause else {
+            tracing::warn!("An agent's answer was not sent to Telegram: {}", refused);
+            return false;
+        };
+        tokio::time::sleep(Duration::from_secs(pause)).await;
+        let again = self.api.call("sendMessage", message).await;
+        if let Err(e) = &again {
+            tracing::warn!("An agent's answer was not sent to Telegram: {}", e);
+        }
+        again.is_ok()
+    }
+
+    fn message(&self, text: &str) -> Value {
+        json!({
+            "chat_id": self.chat,
+            "text": text,
+            "link_preview_options": {"is_disabled": true},
+        })
+    }
+}
+
+#[async_trait]
+impl Messenger for Telegram {
+    async fn send(&self, message: &str) -> bool {
+        self.send_message(self.message(message)).await
+    }
+
+    async fn working(&self) {
+        let typing = json!({"chat_id": self.chat, "action": "typing"});
+        let api = &self.api;
+        let sent = api.call_with_timeout("sendChatAction", typing, WORKING_TIMEOUT);
+        if let Err(e) = sent.await {
+            tracing::debug!("Telegram was not told that an agent is at work: {}", e);
+        }
+    }
+}

@@ -20,12 +20,12 @@ pub const MAX_STORED_SNAPSHOTS: usize = 8;
 
 /// The card of a connector that wants a sign-in (the web's
 /// `CONNECTOR_CARD`).
-const SIGN_IN_CARD: &str = "connector_sign_in";
+pub(crate) const SIGN_IN_CARD: &str = "connector_sign_in";
 
 /// What to add before the first prose after a tool call (the web's
 /// `prose_after_step`): a paragraph break where neither side has a space, so
 /// an answer never reads "guesses.I've drawn". The page joins it the same way.
-fn break_after_step(before: &str, delta: &str) -> &'static str {
+pub(crate) fn break_after_step(before: &str, delta: &str) -> &'static str {
     let apart = before.is_empty()
         || before.ends_with(char::is_whitespace)
         || delta.starts_with(char::is_whitespace);

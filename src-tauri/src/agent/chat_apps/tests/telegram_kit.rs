@@ -2,8 +2,9 @@
 //! computer: what they send reaches the bot's own handler, and what it sends
 //! is kept.
 
-use crate::agent::chat::tests::{harness, Harness};
+use crate::agent::chat::tests::{harness, within, Harness};
 use crate::agent::testing::Reply;
+use crate::messaging::channels::ChannelName;
 use crate::messaging::telegram::bot::Bot;
 use crate::messaging::telegram::{db, page};
 use crate::security::Secret;
@@ -14,6 +15,7 @@ use axum::{Json, Router};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -55,6 +57,14 @@ impl Fake {
         of.map(|(_, body)| body.clone()).collect()
     }
 
+    /// The words of the first `n` messages sent, once they are.
+    pub async fn told(&self, n: usize) -> Vec<String> {
+        let mut arrived = self.arrived.subscribe();
+        let sent = arrived.wait_for(|_| self.of("sendMessage").len() >= n);
+        within(&format!("message {}", n), sent).await.unwrap();
+        self.texts()
+    }
+
     /// The words of every message sent.
     pub fn texts(&self) -> Vec<String> {
         let sent = self.of("sendMessage");
@@ -72,6 +82,16 @@ pub(crate) fn message(from: i64, chat: i64, text: &str) -> Value {
         "text": text,
         "chat": {"id": chat, "type": kind},
         "from": {"id": from, "first_name": "Asha", "username": "trader"},
+    }})
+}
+
+/// A pressed button, as Telegram hands it to the bot.
+pub(crate) fn press(from: i64, chat: i64, id: i64, data: &str) -> Value {
+    json!({"callback_query": {
+        "id": "q1",
+        "data": data,
+        "from": {"id": from, "first_name": "Asha", "username": "trader"},
+        "message": {"message_id": id, "chat": {"id": chat}},
     }})
 }
 
@@ -136,6 +156,11 @@ impl Telegram {
         self.gets(message(TRADER, TRADER, text)).await;
     }
 
+    /// The trader presses a button of the message `id`.
+    pub async fn presses(&self, id: i64, data: &str) {
+        self.gets(press(TRADER, TRADER, id, data)).await;
+    }
+
     /// What the bot answers the trader with, in one message.
     pub async fn told(&self, text: &str) -> String {
         let before = self.fake.texts().len();
@@ -159,6 +184,33 @@ impl Telegram {
         v["data"]["channels"].as_array().unwrap().clone()
     }
 
+    /// The trader switches the pairing on the settings page.
+    pub async fn switch(&self, to: Value) {
+        let (s, v) = self.h.json("PATCH", ONE, Some(to)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+    }
+
+    /// Nothing waits to be read and no answer is being written or followed.
+    pub async fn settled(&self) {
+        let app = self.h.ctx();
+        let lane = app
+            .agent
+            .chat_apps()
+            .arrived()
+            .of(app, ChannelName::Telegram);
+        let quiet = async {
+            loop {
+                app.agent.runs().wait_idle().await;
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                if lane.pending() == 0 && app.agent.runs().running_ids().is_empty() {
+                    return;
+                }
+            }
+        };
+        within("the chats to be quiet", quiet).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+
     /// The trader pairs their account.
     pub async fn pair(&self) {
         let code = self.code().await;
@@ -171,4 +223,5 @@ impl Telegram {
     }
 }
 
+pub(crate) const ONE: &str = "/agent/api/channels/telegram";
 pub(crate) const CODE: &str = "/agent/api/channels/telegram/code";

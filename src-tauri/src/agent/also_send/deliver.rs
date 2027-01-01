@@ -57,7 +57,7 @@ pub struct Outgoing {
 pub struct Lanes(Mutex<HashMap<ChannelName, Arc<Lane>>>);
 
 impl Lanes {
-    pub(super) fn of(&self, app: &Arc<AppState>, channel: ChannelName) -> Arc<Lane> {
+    pub(crate) fn of(&self, app: &Arc<AppState>, channel: ChannelName) -> Arc<Lane> {
         let mut lanes = self.0.lock();
         lanes
             .entry(channel)

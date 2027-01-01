@@ -59,6 +59,27 @@ pub struct Account {
     pub label: String,
 }
 
+impl Account {
+    /// As a message that waits in a chat keeps it, with the web's names.
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "kind": self.app.name(),
+            "external_id": self.id,
+            "chat_id": self.chat,
+        })
+    }
+
+    pub(crate) fn from_json(kept: &Value) -> Option<Account> {
+        let field = |name: &str| kept.get(name)?.as_str();
+        Some(Account {
+            app: ChannelName::parse(field("kind")?)?,
+            id: field("external_id")?.into(),
+            chat: field("chat_id")?.into(),
+            label: String::new(),
+        })
+    }
+}
+
 /// One pairing in one state ([`Pairing::tie`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tie {

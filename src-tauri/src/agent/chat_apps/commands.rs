@@ -5,11 +5,19 @@
 //! Every app takes the same commands. Telegram's begin with a slash, and its
 //! replies name them so ([`Said::text`]).
 
+use super::bots::{self, Choice};
+use super::bridge::{self, Reached};
 use super::pairing;
 use super::store::Account;
+use crate::agent::bots::of_ref;
+use crate::error::AppError;
 use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
 use std::sync::Arc;
+
+/// Bots offered as buttons; the rest are picked by their number (the web's
+/// `MAX_BOT_BUTTONS`).
+pub(crate) const MOST_BUTTONS: usize = 20;
 
 /// A command as an app read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,11 +25,23 @@ pub(crate) enum Command {
     /// The code as it was typed; empty asks how.
     Pair(String),
     Unpair,
+    /// The next message opens a new chat.
+    New,
+    /// Stop the answer being written.
+    Stop,
+    /// List the bots.
+    Bots,
+    /// Talk to the bot with this number in the list.
+    Bot(usize),
+    /// Talk to the bot a button names ([`Choice::reference`]).
+    TalkTo(String),
 }
 
 /// What a command came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Said {
+    /// Nothing is said, and nothing was done.
+    Nothing,
     Paired(String),
     /// Why a code paired nobody.
     Refused(&'static str),
@@ -33,6 +53,16 @@ pub(crate) enum Said {
     Unpaired,
     NotPaired,
     NotUnpaired,
+    /// Why no bot answers: nobody is signed in, or the app is paused.
+    NotNow(String),
+    NewChat(String),
+    Stopped,
+    NothingRuns,
+    PickOne(Vec<Choice>),
+    TalksTo(String),
+    NoBot(usize),
+    BotGone,
+    NotRead,
 }
 
 /// Do what `account` asks, in a chat of its own with the bot (`private`) or
@@ -67,7 +97,56 @@ pub(crate) async fn run(
                 Said::NotUnpaired
             }
         },
+        of_the_bots => match with_the_bots(app, account, of_the_bots).await {
+            Ok(said) => said,
+            Err(e) => {
+                let name = account.app.label();
+                tracing::error!("A command from {} was not answered: {}", name, e);
+                Said::NotRead
+            }
+        },
     }
+}
+
+/// The commands that need a paired account whose bots answer.
+async fn with_the_bots(
+    app: &Arc<AppState>,
+    account: &Account,
+    command: Command,
+) -> Result<Said, AppError> {
+    let pairing = match bridge::reached(app, account).await? {
+        Reached::Nobody => return Ok(Said::Nothing),
+        Reached::SignedOut => {
+            let line = bridge::signed_out(app, account);
+            return Ok(line.map_or(Said::Nothing, |line| Said::NotNow(line.into())));
+        }
+        Reached::Paused(pairing) => {
+            return Ok(Said::NotNow(bridge::paused_here(app, &pairing).await));
+        }
+        Reached::Bots(pairing, _) => pairing,
+    };
+    let chosen = match command {
+        Command::Stop if bridge::stop(app, &pairing) => return Ok(Said::Stopped),
+        Command::Stop => return Ok(Said::NothingRuns),
+        Command::New => {
+            let bot = bots::talk_to(app, &pairing, pairing.bot).await?;
+            return Ok(bot.map_or(Said::BotGone, Said::NewChat));
+        }
+        Command::Bot(number) => {
+            let choices = bots::choices(app, &pairing.user).await?;
+            match number.checked_sub(1).and_then(|i| choices.get(i)) {
+                Some(choice) => choice.bot,
+                None => return Ok(Said::NoBot(number)),
+            }
+        }
+        Command::TalkTo(named) => match of_ref(&named) {
+            Ok(bot) => bot,
+            Err(_) => return Ok(Said::BotGone),
+        },
+        _ => return Ok(Said::PickOne(bots::choices(app, &pairing.user).await?)),
+    };
+    let bot = bots::talk_to(app, &pairing, chosen).await?;
+    Ok(bot.map_or(Said::BotGone, Said::TalksTo))
 }
 
 impl Said {
@@ -75,6 +154,7 @@ impl Said {
     pub(crate) fn text(&self, app: ChannelName) -> String {
         let telegram = app == ChannelName::Telegram;
         match self {
+            Said::Nothing => String::new(),
             Said::Paired(user) => {
                 let end = if telegram {
                     "/unpair ends the pairing."
@@ -107,6 +187,45 @@ impl Said {
             Said::NotUnpaired => {
                 "OpenAlgo could not unpair this account. Try again in a moment.".into()
             }
+            Said::NotNow(why) => why.clone(),
+            Said::NewChat(bot) => format!("Your next message starts a new chat with {bot}."),
+            Said::Stopped => "Stopped.".into(),
+            Said::NothingRuns => "Nothing is running.".into(),
+            Said::PickOne(choices) => pick_one(choices, telegram),
+            Said::TalksTo(bot) => {
+                format!("Now talking to {bot}. Your next message starts a new chat with it.")
+            }
+            Said::NoBot(number) => {
+                let list = if telegram { "/bots" } else { "bots" };
+                format!("There is no bot {number}. Send {list} for the list.")
+            }
+            Said::BotGone => {
+                let list = if telegram { "/bots" } else { "bots" };
+                format!("That bot is not there any more. Send {list} to pick again.")
+            }
+            Said::NotRead => "OpenAlgo could not read this pairing. Try again in a moment.".into(),
         }
     }
+}
+
+/// The bots to pick from. Telegram shows them as buttons, and lists them only
+/// when there are more than it shows; the other apps list them always.
+fn pick_one(choices: &[Choice], telegram: bool) -> String {
+    let ask = "Which bot do you want to talk to? Your next message starts a new chat with it.";
+    let more = choices.len() > MOST_BUTTONS;
+    if telegram && !more {
+        return ask.into();
+    }
+    let named = choices.iter().enumerate();
+    let list: Vec<String> = named
+        .map(|(i, choice)| format!("{}. {}", i + 1, choice.name))
+        .collect();
+    let mut text = format!("{}\n\n{}", ask, list.join("\n"));
+    if more {
+        let bot = if telegram { "/bot" } else { "bot" };
+        text += &format!(
+            "\n\nSend {bot} and a number to pick one not shown as a button, such as {bot} 2."
+        );
+    }
+    text
 }

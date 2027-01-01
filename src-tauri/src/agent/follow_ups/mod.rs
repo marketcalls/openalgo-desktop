@@ -31,6 +31,7 @@ pub mod store;
 
 use crate::agent::bots::store as bots;
 use crate::agent::chat::{self, build, request, Caller, Refusal, Streaming, NOT_FOUND};
+use crate::agent::chat_apps::{bridge, store::Account};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store as conversations;
 use crate::agent::events;
@@ -50,6 +51,9 @@ pub const QUEUE_FULL: &str = "At most 10 messages can wait in a chat. Send or re
 
 /// A message that was sent, removed or handed over meanwhile.
 pub const NO_LONGER_WAITING: &str = "That message is no longer waiting";
+
+/// The option that keeps the chat app a message came from.
+const CHAT_APP: &str = "channel";
 
 const NOT_SAVED: &str = "Could not save the message";
 const NOT_READ: &str = "The waiting messages could not be read. Try again in a moment.";
@@ -286,7 +290,7 @@ async fn keep(
     body: &Map<String, Value>,
 ) -> Result<Waiting, Refusal> {
     let message = request::message_of(body)?;
-    let options = options_of(body)?;
+    let options = options_of(caller, body)?;
     let files: Vec<Value> = request::files_of(app, body)
         .await?
         .iter()
@@ -319,9 +323,10 @@ async fn keep(
     }
 }
 
-/// The switches a message is sent with, kept as the chat request names them.
-/// The model is not one: the chat's own answers when the message is asked.
-fn options_of(body: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
+/// The switches a message is sent with, kept as the chat request names them,
+/// and the chat app its `caller` wrote from, which no request names. The model
+/// is not one: the chat's own answers when the message is asked.
+fn options_of(caller: &Caller, body: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
     let surface = match request::surface_of(body) {
         Ok(Surface::Chart) => Surface::Chart,
         _ => Surface::Chat,
@@ -339,6 +344,9 @@ fn options_of(body: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> 
     let chart = body.get(admission::CHART).filter(|c| c.is_object());
     if let Some(chart) = chart.filter(|_| surface == Surface::Chart) {
         options.insert(admission::CHART.into(), chart.clone());
+    }
+    if let Some(account) = &caller.app {
+        options.insert(CHAT_APP.into(), account.to_json());
     }
     Ok(options)
 }
@@ -542,9 +550,14 @@ async fn start_next(app: &Arc<AppState>, conversation: i64) -> bool {
 async fn start_waiting(app: &Arc<AppState>, conversation: i64) -> bool {
     let senders = app.agent.follow_ups();
     let _turn = senders.one_start(conversation).await;
-    while let Some(next) = next(app, conversation).await {
-        match chat::start(app, &next.caller, &next.body, &next.ids).await {
-            Ok(_) => {
+    while let Some(mut next) = next(app, conversation).await {
+        let started = match bridge::may_start(app, &next.caller, &mut next.body).await {
+            Ok(()) => chat::start(app, &next.caller, &next.body, &next.ids).await,
+            Err(refused) => Err(refused),
+        };
+        match started {
+            Ok(Streaming { frames, .. }) => {
+                bridge::waiting_started(app, &next.caller, conversation, frames).await;
                 events::queue_changed(app, conversation);
                 return true;
             }
@@ -620,6 +633,7 @@ fn question(conn: &Connection, conversation: i64, senders: &HashMap<i64, String>
     };
     group.retain(|m| senders.get(&m.id) == Some(&session));
     let mut body = first.options;
+    let app = body.remove(CHAT_APP).and_then(|v| Account::from_json(&v));
     if let Some(chart) = admission::newest_chart(&group) {
         body.insert(admission::CHART.into(), chart.clone());
     }
@@ -634,6 +648,7 @@ fn question(conn: &Connection, conversation: i64, senders: &HashMap<i64, String>
         caller: Caller {
             user: first.user_id,
             session,
+            app,
         },
         ids: group.iter().map(|m| m.id).collect(),
         body,

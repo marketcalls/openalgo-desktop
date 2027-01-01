@@ -62,9 +62,9 @@ fn read_key(view: &str, args: &Map<String, Value>) -> String {
 }
 
 /// Whether the model asked for a card (`display`, on unless it says not to)
-/// on a surface that shows one.
+/// on a surface that shows one; a chat app does not.
 fn wanted(ctx: &ToolCtx, args: &Map<String, Value>) -> bool {
-    ctx.viz.is_present() && args.get("display").is_none_or(truthy)
+    ctx.viz.is_present() && !ctx.chat_app && args.get("display").is_none_or(truthy)
 }
 
 fn with_line(answer: &ToolOutcome, line: &str) -> ToolOutcome {

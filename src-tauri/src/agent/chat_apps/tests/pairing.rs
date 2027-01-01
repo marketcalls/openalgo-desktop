@@ -2,7 +2,7 @@
 //! `TestTheTradingSwitch` and `TestRoutes` in
 //! `test/test_agent_chat_apps.py`).
 
-use super::telegram_kit::{message, Telegram, CODE, GROUP, STRANGER, TRADER};
+use super::telegram_kit::{message, Telegram, CODE, GROUP, ONE, STRANGER, TRADER};
 use crate::agent::chat_apps::codes::{LOCKED, WRONG};
 use crate::agent::chat_apps::store;
 use crate::messaging::channels::ChannelName;
@@ -11,8 +11,6 @@ use crate::state::AppState;
 use axum::http::StatusCode;
 use chrono::Duration;
 use serde_json::{json, Value};
-
-const ONE: &str = "/agent/api/channels/telegram";
 
 async fn change(t: &Telegram, body: Value) -> (StatusCode, Value) {
     t.h.json("PATCH", ONE, Some(body)).await
@@ -56,7 +54,10 @@ async fn a_code_from_the_page_pairs_the_account_that_sends_it() {
         "Unpaired. This account no longer reaches your bots."
     );
     assert!(t.listed().await.is_empty());
-    assert_eq!(t.told("/unpair").await, "This account is not paired.");
+    // A stranger again, who is told nothing (the web says so).
+    let told = t.fake.texts().len();
+    t.says("/unpair").await;
+    assert_eq!(t.fake.texts().len(), told);
 }
 
 /// The web's `test_no_code_says_how` and `test_a_wrong_code_says_so`; after
@@ -110,9 +111,7 @@ async fn nobody_else_ends_the_pairing() {
     t.pair().await;
     t.gets(message(TRADER, GROUP, "/unpair")).await;
     t.gets(message(STRANGER, STRANGER, "/unpair")).await;
-    // Said once an hour to a stranger.
-    t.gets(message(STRANGER, STRANGER, "/unpair")).await;
-    assert_eq!(t.fake.texts().len(), 2, "{:?}", t.fake.texts());
+    assert_eq!(t.fake.texts().len(), 1, "{:?}", t.fake.texts());
     assert_eq!(t.listed().await.len(), 1);
 }
 

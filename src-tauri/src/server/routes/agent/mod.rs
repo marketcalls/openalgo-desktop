@@ -220,6 +220,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
         Ok(Caller(crate::agent::chat::Caller {
             user: user.username,
             session: user.session_id,
+            app: None,
         }))
     }
 }

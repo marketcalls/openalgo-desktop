@@ -129,6 +129,7 @@ fn caller(h: &Harness) -> Caller {
     Caller {
         user: USER.into(),
         session: h.browser_session().into(),
+        app: None,
     }
 }
 

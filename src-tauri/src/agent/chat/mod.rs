@@ -20,6 +20,7 @@ pub mod request;
 
 use crate::agent::attachments;
 use crate::agent::bots;
+use crate::agent::chat_apps::store::Account;
 use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
 use crate::agent::long_chats;
@@ -37,11 +38,15 @@ use serde_json::{json, Map, Value};
 pub use crate::agent::reply::{Refusal, NOT_FOUND};
 use std::sync::Arc;
 
-/// Who is asking: the signed-in user and the browser session.
+/// Who is asking: the signed-in user and the browser session, or the app's own
+/// session ([`crate::session::of_the_app`]).
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub user: String,
     pub session: String,
+    /// The paired account they wrote from, where it was a chat app and no page.
+    /// Only [`crate::agent::chat_apps`] sets it; no request names one.
+    pub app: Option<Account>,
 }
 
 /// An answer the route streams: its frames, and the slot of a page that
@@ -214,6 +219,7 @@ async fn ask(
             Asks::Itself(opening) => Some(opening.started_for),
         },
         trading_asked: request::trading_asked(body),
+        chat_app: caller.app.is_some(),
         web_search,
         chart_context: request::chart_context_of(body),
         runtime_lines: lines.clone(),
@@ -466,6 +472,7 @@ pub async fn resume(
         // What its run was started for is kept with it.
         started_for: None,
         trading_asked: request::trading_asked(&body),
+        chat_app: caller.app.is_some(),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
         chart_context: request::chart_context_of(&body),

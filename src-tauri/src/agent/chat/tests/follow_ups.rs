@@ -746,6 +746,7 @@ fn another_browser(h: &Harness) -> Caller {
     Caller {
         user: USER.into(),
         session: other.id,
+        app: None,
     }
 }
 
@@ -817,6 +818,7 @@ async fn a_button_pressed_beside_a_start_waits_for_it() {
     let caller = Caller {
         user: USER.into(),
         session: h.browser_session().to_string(),
+        app: None,
     };
     let (app, pressed) = (h.ctx().clone(), Map::new());
     let pressed =

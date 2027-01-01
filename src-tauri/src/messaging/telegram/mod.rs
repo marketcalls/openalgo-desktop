@@ -528,6 +528,13 @@ impl TelegramService {
         Self::config(ctx).map(|c| c.is_active).unwrap_or(false)
     }
 
+    /// The bot's token while the trader has the bot on and the keys are
+    /// unlocked.
+    pub(crate) fn token_while_on(ctx: &AppState) -> Option<Secret> {
+        let config = Self::config(ctx).ok().filter(|c| c.is_active)?;
+        config.token
+    }
+
     /// Web `send_alert_sync`: Markdown, retried as plain text when Telegram
     /// cannot parse it; queued in `notification_queue` when it fails. Sent
     /// in its turn under the Rate Limit setting (`pacing`).

@@ -92,7 +92,7 @@ fn order_tools(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     }))]
 }
 
-pub(super) const ORDERS: &[ToolGroup] = &[ToolGroup {
+pub(crate) const ORDERS: &[ToolGroup] = &[ToolGroup {
     key: "test",
     surfaces: Surfaces::ALL,
     requires: &[],
@@ -105,7 +105,7 @@ pub(super) fn sent(run_id: &Value) -> bool {
     times_sent(run_id) > 0
 }
 
-pub(super) fn times_sent(run_id: &Value) -> usize {
+pub(crate) fn times_sent(run_id: &Value) -> usize {
     SENT.lock().iter().filter(|r| *r == run_id).count()
 }
 

@@ -143,7 +143,11 @@ impl Opening {
 /// refused gives the slot back. The answer is a task of the app's, as every
 /// answer is.
 pub async fn start(app: &Arc<AppState>, opening: &Opening, slot: Slot) -> TurnStart {
-    let caller = crate::session::of_the_app(app).map(|(session, user)| Caller { user, session });
+    let caller = crate::session::of_the_app(app).map(|(session, user)| Caller {
+        user,
+        session,
+        app: None,
+    });
     let Some(caller) = caller.filter(|c| c.user == opening.user) else {
         return TurnStart::Busy;
     };
