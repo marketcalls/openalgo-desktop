@@ -35,5 +35,6 @@ export const DASHBOARD_THEME: DashboardTheme = {
   grid: mix(token('border'), 50),
   ink: INK,
   inkSecondary: mix(INK, 64),
-  inkMuted: mix(INK, 52),
+  // Desktop: the web's 52 is 3.8 to 1 on a white card; small text needs 4.5.
+  inkMuted: mix(INK, 60),
 }

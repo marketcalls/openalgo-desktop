@@ -7,6 +7,7 @@
  */
 
 import { lazy, type ReactNode, Suspense, useState } from 'react'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import {
   type Cell,
   type ChosenView,
@@ -99,9 +100,9 @@ function DataViewFrame({
       {charted && view.chart?.view === 'dumbbell' ? (
         // @openuidev/dashboard-library 1.1.1 lays a dumbbell row out with fixed label
         // and value columns, so on a phone its track shrinks to nothing.
-        <div className="overflow-x-auto" data-dumbbell-scroll>
+        <ScrollBox className="overflow-x-auto" data-dumbbell-scroll>
           <div className="min-w-md">{drawn}</div>
-        </div>
+        </ScrollBox>
       ) : (
         drawn
       )}

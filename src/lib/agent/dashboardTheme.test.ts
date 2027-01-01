@@ -29,7 +29,7 @@ describe('the dashboard theme', () => {
     expect(DASHBOARD_THEME.inkSecondary).toBe(
       'color-mix(in srgb, var(--foreground) 64%, transparent)'
     )
-    expect(DASHBOARD_THEME.inkMuted).toBe('color-mix(in srgb, var(--foreground) 52%, transparent)')
+    expect(DASHBOARD_THEME.inkMuted).toBe('color-mix(in srgb, var(--foreground) 60%, transparent)')
     expect(DASHBOARD_THEME.grid).not.toBe(DASHBOARD_THEME.border)
     expect(DASHBOARD_THEME.grid).toContain('var(--border)')
   })

@@ -5,18 +5,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { SourceBook, ViewVisibility } from './viewData'
 
-/** The chat views are drawn in. */
-export interface ViewHost {
-  /** Null until the chat is saved. */
-  conversationId: number | null
-}
-
-export const ViewHostContext = createContext<ViewHost>({ conversationId: null })
-
-/** The chat views are drawn in. */
-export function useViewHost(): ViewHost {
-  return useContext(ViewHostContext)
-}
+export { useViewHost, type ViewHost, ViewHostContext } from './viewHost'
 
 /** One view: its chat, where its Sources line is collected, and whether it is on screen. */
 export interface ViewScope {

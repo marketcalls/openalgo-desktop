@@ -138,15 +138,19 @@ describe('a dashboard over a column with a gap', () => {
     await import('./dashboardView')
   }, 120_000)
 
-  async function board(card: string) {
+  const inCard = (part: string) => [
+    'root = Dashboard([Section("Open interest", [Row([card])])])',
+    `card = Card("Put open interest", [${part}], "full")`,
+  ]
+
+  async function board(part: string, place: (part: string) => string[] = inCard) {
     client.post.mockResolvedValue({
       data: { status: 'success', data: { rows: CHAIN }, source: 'Chain', as_of: 1, cached: false },
     })
     const markup = [
-      'root = Dashboard([Section("Open interest", [Row([card])])])',
+      ...place(part),
       'q = Query("oi_by_strike", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "07JAN27"}, {rows: []})',
       'names = @Each(q.rows, "row", "S" + row.strike)',
-      `card = Card("Put open interest", [${card}], "full")`,
     ].join('\n')
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const { container } = render(
@@ -196,4 +200,14 @@ describe('a dashboard over a column with a gap', () => {
     },
     20_000
   )
+
+  it('names the part of a headline that has no value', async () => {
+    const container = await board(
+      'Kpi("Put open interest", 390, "number", null, null, null, Split(names, q.rows.put))',
+      (part) => ['root = Dashboard([Section("", [Kpis([tile])])])', `tile = ${part}`]
+    )
+    expect(container.textContent).toContain(
+      '1 part has no value, so the shares and the total leave it out: S26050'
+    )
+  }, 20_000)
 })

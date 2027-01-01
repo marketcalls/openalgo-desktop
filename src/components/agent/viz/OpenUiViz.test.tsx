@@ -197,6 +197,11 @@ describe('OpenUiViz', () => {
     expect(screen.getByText('Three open positions.')).toBeInTheDocument()
   })
 
+  it('gives a list without a label a name to be called by', () => {
+    render(<OpenUiViz markup={'root = Col([Select($p, ["a", "b"])])\n$p = "a"'} />)
+    expect(screen.getByRole('combobox', { name: 'Choose' })).toBeInTheDocument()
+  })
+
   it('keeps its theme variables out of the rest of the app', () => {
     const { container } = render(<OpenUiViz markup={FINISHED} />)
     const scoped = [

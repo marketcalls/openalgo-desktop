@@ -283,6 +283,27 @@ const textFunctions = [`,
     changes: [['inline(String(value ?? ""', `inline(String(value ?? "${MARK}"`]],
   },
   {
+    // A list without a label or a prompt would have no name to be called by.
+    module: new RegExp(`${PARTS}Select[\\\\/]index\\.mjs$`),
+    changes: [
+      [
+        '"aria-label": props.label ? void 0 : props.placeholder,',
+        '"aria-label": props.label ? void 0 : props.placeholder ?? "Choose",',
+      ],
+    ],
+  },
+  {
+    // zod tries once, as it loads, whether it may write code of its own. The
+    // app's policy says no, and would report the attempt on every page with a view.
+    module: /[\\/]zod[\\/]v4[\\/]core[\\/]core\.js$/,
+    changes: [
+      [
+        '(_a.__zod_globalConfig = {});',
+        '(_a.__zod_globalConfig = { jitless: true });',
+      ],
+    ],
+  },
+  {
     module: new RegExp(`${BOARD}tables[\\\\/]Table[\\\\/]Table\\.mjs$`),
     changes: [
       [
@@ -317,7 +338,16 @@ const textFunctions = [`,
         'partsNote(dropped)',
         'partsNote(dropped, parts.map((part) => part.label), parts.map((part) => part.value))',
       ],
+      [
+        'props.split.filter((part) => part && typeof part.value === "number")',
+        'props.split.filter(Boolean)',
+      ],
     ],
+  },
+  {
+    module:
+      /[\\/]@openuidev[\\/]dashboard-library[\\/]dist[\\/]lib[\\/]metrics[\\/]Kpi[\\/]index\.mjs$/,
+    changes: [['value: values[i] ?? 0', 'value: values[i] ?? null']],
   },
   ...['Donut', 'SegmentedBar', 'Treemap'].map((name) => ({
     module: new RegExp(`${BOARD}composition[\\\\/]${name}[\\\\/]${name}\\.mjs$`),
@@ -337,6 +367,24 @@ const textFunctions = [`,
     ],
   },
   {
+    module: new RegExp(`${BOARD}flow[\\\\/]Flow[\\\\/]Flow\\.mjs$`),
+    changes: [
+      [
+        '"1 link not drawn, zero or below or unnamed: "',
+        '"1 link not drawn, without a value, zero or below, or unnamed: "',
+      ],
+      [
+        'links not drawn, zero or below or unnamed: `',
+        'links not drawn, without a value, zero or below, or unnamed: `',
+      ],
+    ],
+  },
+  {
+    // A bubble for a loss would have no size a browser can draw.
+    module: new RegExp(`${BOARD}maps[\\\\/]PointMap[\\\\/]PointMap\\.mjs$`),
+    changes: [['Math.sqrt(value / max)', 'Math.sqrt(Math.max(0, value) / max)']],
+  },
+  {
     module: new RegExp(`${BOARD}flow[\\\\/]Funnel[\\\\/]Funnel\\.mjs$`),
     changes: [
       [STATES_IMPORT, `${STATES_IMPORT}\n${STEPS_NOTE_IMPORT}`],
@@ -349,7 +397,7 @@ const textFunctions = [`,
 ]
 
 /**
- * Desktop only: two changes to the language a view runs in.
+ * Desktop only: changes to the language a view runs in.
  *
  * **A missing figure stays missing.** @openuidev/lang-core 1.3.0 takes a value
  * that is no number for 0 in every sum, average, comparison and calculation a
@@ -367,6 +415,9 @@ const textFunctions = [`,
  * was read and picked. A pass that goes past its work, or past five seconds,
  * draws nothing and says so, and no text it joins grows past the longest
  * program.
+ *
+ * With them go a name for a list without one, and zod told not to try `new
+ * Function`, which the app's policy refuses.
  *
  * A module whose code no longer reads as expected fails the build instead.
  *

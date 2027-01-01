@@ -37,7 +37,7 @@
 
 import { lazy, type ReactNode, Suspense, useMemo } from 'react'
 import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
-import { ViewHostContext } from '@/lib/agent/viewScope'
+import { ViewHostContext } from '@/lib/agent/viewHost'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'

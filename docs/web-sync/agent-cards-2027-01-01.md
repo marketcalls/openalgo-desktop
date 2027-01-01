@@ -161,6 +161,11 @@ Different on purpose:
   0. The web does not see it, because its chain has zeros where the desktop has
   a gap. The dashboard library does the same in a table's totals, a waterfall
   and a funnel; those and the charts of shares say what is missing.
+- **Small text on a dashboard is darker** (`dashboardTheme.ts`): the web's muted
+  ink is 3.8 to 1 on a white card, where small text needs 4.5. A list without
+  a label has a name for a screen reader.
+- **zod does not try `new Function`** as it loads. The app's policy refuses it,
+  and the attempt was reported on every page with a view.
 - **A view of a bot** reads with that bot's account and tools. The web asks
   the same of its own registry.
 - **An unpaired surrogate** (`\ud800` alone) in a program is read as the

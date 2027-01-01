@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { useViewHost } from '@/lib/agent/viewScope'
+import { useViewHost } from '@/lib/agent/viewHost'
 import { TrendLine, Unreadable, useOnScreen } from '../live'
 import { nearMonthLine } from '../nearMonth'
 import { useIntradaySeries } from './intraday'

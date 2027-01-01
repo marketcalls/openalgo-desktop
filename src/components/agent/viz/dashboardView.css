@@ -50,3 +50,13 @@
     display: none;
   }
 }
+
+/* Desktop: four choices beside their name do not fit a phone's card; the name goes above them. */
+@container (max-width: 30rem) {
+  [data-dashboard-frame] .openui-dashboard-view-switch {
+    flex-wrap: wrap;
+  }
+  [data-dashboard-frame] .openui-dashboard-view-switch button {
+    white-space: nowrap;
+  }
+}
