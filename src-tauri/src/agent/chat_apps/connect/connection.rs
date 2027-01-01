@@ -125,6 +125,15 @@ struct Shared {
 #[derive(Default)]
 pub(super) struct Connection(Arc<Shared>);
 
+/// The task holds what is shared as well, so it is told to stop here.
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let mut now = self.0.now.lock();
+        now.anew(None);
+        now.over.clear();
+    }
+}
+
 impl Connection {
     /// What the connection that runs was started with; none while it is off.
     pub(super) fn live(&self) -> Option<Arc<Live>> {
