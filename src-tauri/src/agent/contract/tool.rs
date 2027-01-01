@@ -14,6 +14,7 @@
 
 use super::viz::VizSink;
 pub use crate::agent::data::results::TurnResults;
+pub use crate::agent::openui::web_pages::WebPages;
 use crate::agent::switches::Switch;
 use crate::security::Secret;
 use crate::state::AppState;
@@ -73,7 +74,6 @@ pub struct Surfaces {
 impl Surfaces {
     pub const ALL: Surfaces = Surfaces::of(true, true, true);
     pub const CHAT_ONLY: Surfaces = Surfaces::of(true, false, false);
-    pub const CHAT_AND_VOICE: Surfaces = Surfaces::of(true, false, true);
     pub const CHART_ONLY: Surfaces = Surfaces::of(false, true, false);
     pub const CHAT_AND_CHART: Surfaces = Surfaces::of(true, true, false);
 
@@ -342,6 +342,9 @@ pub struct ToolCtx {
     pub viz: VizSink,
     /// What this turn's tools read, for `show_data`.
     pub results: TurnResults,
+    /// The web pages this turn's web steps returned or opened, the only
+    /// ones a view may cite.
+    pub pages: WebPages,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
@@ -369,6 +372,7 @@ impl ToolCtx {
             chart_context: None,
             viz: VizSink::none(),
             results: TurnResults::none(),
+            pages: WebPages::default(),
             cancel: CancellationToken::new(),
         }
     }
@@ -396,8 +400,8 @@ mod tests {
         assert_eq!(Surface::parse(" Chart "), Some(Surface::Chart));
         assert_eq!(Surface::parse("VOICE"), Some(Surface::Voice));
         assert_eq!(Surface::parse("panel"), None);
-        assert!(Surfaces::CHAT_AND_VOICE.contains(Surface::Voice));
-        assert!(!Surfaces::CHAT_AND_VOICE.contains(Surface::Chart));
+        assert!(Surfaces::CHAT_AND_CHART.contains(Surface::Chart));
+        assert!(!Surfaces::CHAT_AND_CHART.contains(Surface::Voice));
     }
 
     #[test]

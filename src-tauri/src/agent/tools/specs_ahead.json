@@ -415,6 +415,22 @@
       },
       "needs_approval": false
     },
+    "render_ui": {
+      "description": "Render a view: cards, tables, charts and live market components.\nBind what OpenAlgo or a connector set to Allow can read with Query;\nmarket components fetch their own prices. Never type a price, a\ncandle or anything worked out from them, volume, open interest, a\nGreek, P&L or an account figure. Literal numbers, such as a\nshareholding from the web, come from a page this turn's web steps\nreturned, cited in WebSources, or from the operator or your own\nworking, labelled as typed. Read its guide first.\n\nSeveral calls draw several views, in order. Ordinary answers stay markdown.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "markup": {
+            "type": "string",
+            "description": "The whole OpenUI Lang program, starting with\n``root = Dashboard([...])`` or ``root = Col([...])``. Query\ndefaults hold no figures. Send it alone, unfenced."
+          }
+        },
+        "required": [
+          "markup"
+        ]
+      },
+      "needs_approval": false
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {
@@ -428,6 +444,26 @@
         "required": [
           "switch"
         ]
+      },
+      "needs_approval": false
+    },
+    "read_ui_guide": {
+      "description": "Read a guide to drawing in this chat before your first call of the tools it covers in a conversation, and again once its text has left it. Topics: openui, the OpenUI Lang that render_ui takes for a root = Col( view and the reads a view can make; dashboard, the charts, KPIs and tables render_ui takes for a root = Dashboard( view.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": [
+              "openui",
+              "dashboard"
+            ]
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false
       },
       "needs_approval": false
     }
@@ -450,6 +486,22 @@
       ]
     },
     {
+      "key": "openui",
+      "class": "OpenUiToolkit",
+      "module": "services.agent.tools.openui",
+      "order": 46,
+      "surfaces": [
+        "chat",
+        "chart",
+        "voice"
+      ],
+      "requires": [],
+      "description": "Render a card of general data: bar, line, area and pie charts, tables, metric callouts. The model composes the markup, so never prices.",
+      "tools": [
+        "render_ui"
+      ]
+    },
+    {
       "key": "settings_card",
       "class": "SettingsCardToolkit",
       "module": "services.agent.tools.settings_card",
@@ -462,6 +514,22 @@
       "description": "Name a switch that keeps an ability off, with a button to its page. Changes no setting.",
       "tools": [
         "show_setting"
+      ]
+    },
+    {
+      "key": "ui_guide",
+      "class": "guide_toolkit",
+      "module": "services.agent.engines.bridge_tools",
+      "order": 1000,
+      "surfaces": [
+        "chat",
+        "chart",
+        "voice"
+      ],
+      "requires": [],
+      "description": "",
+      "tools": [
+        "read_ui_guide"
       ]
     }
   ]

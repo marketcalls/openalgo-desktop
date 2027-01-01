@@ -32,13 +32,14 @@ pub fn fixture() -> &'static Value {
     &WEB
 }
 
-/// Every toolkit of the capture, then those only a later web commit has
-/// (`specs_ahead.json`).
+/// Every toolkit of the capture, each as a later web commit recorded it
+/// where one did, then those only a later commit has (`specs_ahead.json`).
 fn toolkits() -> impl Iterator<Item = &'static Value> {
-    [&fixture()["toolkits"], &specs::ahead()["toolkits"]]
-        .into_iter()
-        .filter_map(Value::as_array)
-        .flatten()
+    let listed = |of: &'static Value| of["toolkits"].as_array().into_iter().flatten();
+    let is_newer = move |old: &&Value| listed(specs::ahead()).any(|t| t["key"] == old["key"]);
+    listed(fixture())
+        .filter(move |old| !is_newer(old))
+        .chain(listed(specs::ahead()))
 }
 
 /// The web's entry for toolkit `key` (`market`, `orders`).

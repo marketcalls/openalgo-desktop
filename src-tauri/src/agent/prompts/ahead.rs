@@ -4,7 +4,8 @@
 //! `sections_ahead.json` is generated from the web at its own commit
 //! (`capture_web_prompts.py --ahead`), as `tools/specs_ahead.json` is for
 //! tools: when to draw something, what a data tool's card means for the
-//! answer, and drawing a read with `show_data`.
+//! answer, drawing a read with `show_data`, and the words around the guides
+//! to a view (`openui`).
 
 use super::PromptSection;
 use serde::Deserialize;
@@ -13,22 +14,37 @@ use std::sync::LazyLock;
 #[derive(Debug, Deserialize)]
 struct Ahead {
     base: Vec<PromptSection>,
+    view: PromptSection,
+    guides: Vec<PromptSection>,
 }
 
-static AHEAD: LazyLock<Vec<PromptSection>> = LazyLock::new(|| {
-    serde_json::from_str::<Ahead>(include_str!("sections_ahead.json"))
-        .map(|ahead| ahead.base)
-        .unwrap_or_else(|e| {
+static AHEAD: LazyLock<Option<Ahead>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("sections_ahead.json"))
+        .inspect_err(|e| {
             tracing::error!("The Agent's newer prompt sections could not be read: {}", e);
-            Vec::new()
         })
+        .ok()
 });
+
+fn sections() -> &'static [PromptSection] {
+    AHEAD.as_ref().map_or(&[], |ahead| &ahead.base)
+}
+
+/// The section on views, `{core}` where the generated core goes.
+pub(super) fn view() -> Option<&'static PromptSection> {
+    AHEAD.as_ref().map(|ahead| &ahead.view)
+}
+
+/// The guides in the web's order, `{guide}` where the generated one goes.
+pub(super) fn guides() -> &'static [PromptSection] {
+    AHEAD.as_ref().map_or(&[], |ahead| &ahead.guides)
+}
 
 /// `base` with the newer sections: one it has is replaced in its place, a
 /// new one follows the newer section before it, as the web lists them.
 pub(super) fn carry(base: &mut Vec<PromptSection>) {
     let mut next = base.len();
-    for section in AHEAD.iter() {
+    for section in sections() {
         let at = match base.iter().position(|known| known.key == section.key) {
             Some(at) => {
                 base[at] = section.clone();
@@ -46,13 +62,29 @@ pub(super) fn carry(base: &mut Vec<PromptSection>) {
 /// A prompt the web rendered at the older commit, as it reads with the newer
 /// sections (test only). One that left the section out stays as it is.
 #[cfg(test)]
-pub(super) fn carried_prompt(older: &str, recorded: &[PromptSection]) -> String {
-    let newer: Vec<String> = AHEAD.iter().map(PromptSection::render).collect();
-    let first = AHEAD.first().map_or("", |section| section.key.as_str());
-    let replaced = recorded.iter().find(|section| section.key == first);
-    let replaced = replaced.map(PromptSection::render).unwrap_or_default();
+pub(super) fn carried_prompt(older: &str, recorded: &super::Recorded) -> String {
+    let rendered = |sections: &[PromptSection], key: &str| {
+        let found = sections.iter().find(|section| section.key == key);
+        found.map(PromptSection::render).unwrap_or_default()
+    };
+    let newer: Vec<String> = sections().iter().map(PromptSection::render).collect();
+    let first = sections()
+        .first()
+        .map_or("", |section| section.key.as_str());
+    let replaced = rendered(&recorded.base, first);
     assert!(!replaced.is_empty(), "the capture has no section {first}");
-    older.replace(&replaced, &newer.join("\n\n"))
+    let prompt = older.replace(&replaced, &newer.join("\n\n"));
+
+    let view = super::openui::section().map(|section| section.render());
+    let view = view.unwrap_or_default();
+    let guide = rendered(&recorded.chat, super::openui::KEY);
+    assert!(!view.is_empty() && !guide.is_empty());
+    if prompt.contains(&guide) {
+        return prompt.replace(&guide, &view);
+    }
+    // The chart panel had no section on views: it comes after the live cards.
+    let live = rendered(&recorded.base, "live");
+    prompt.replace(&live, &format!("{live}\n\n{view}"))
 }
 
 #[cfg(test)]

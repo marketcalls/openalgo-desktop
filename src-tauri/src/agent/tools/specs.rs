@@ -53,12 +53,12 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
-/// description once), ours. The web cites a page with `WebSources`, a
-/// component its `render_ui` has and the desktop's has not.
+/// description once), ours. On the web a view may also read a connector's
+/// tool that the trader set to Allow.
 const DESKTOP_WORDS: [(&str, &str, &str); 1] = [(
-    "show_data",
-    "go to render_ui, cited with WebSources.",
-    "go to render_ui, with the page cited in your answer.",
+    "render_ui",
+    "Bind what OpenAlgo or a connector set to Allow can read with Query;",
+    "Bind what OpenAlgo can read with Query;",
 )];
 
 /// The web's description of tool `name` in the desktop's words.
@@ -264,7 +264,7 @@ mod tests {
     }
 
     /// The desktop's words stand where the web's were, once, and no tool is
-    /// told of a component only the web has.
+    /// told that a view reads a connector, which only the web's does.
     #[test]
     fn the_desktops_words_replace_the_webs_once() {
         for (name, from, to) in DESKTOP_WORDS {
@@ -279,7 +279,7 @@ mod tests {
         }
         for (name, entry) in SPECS["tools"].as_object().into_iter().flatten() {
             let text = entry["description"].as_str().unwrap_or_default();
-            assert!(!text.contains("WebSources"), "{name}");
+            assert!(!text.contains("connector set to Allow"), "{name}");
         }
     }
 

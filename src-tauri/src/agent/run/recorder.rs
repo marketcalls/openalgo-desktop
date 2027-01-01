@@ -3,9 +3,9 @@
 //!
 //! The prose is the token deltas; each tool call is one timeline entry;
 //! everything else beside the prose (notices, errors, a confirmation, up to
-//! four charts, four `show_data` views and eight data tool cards, the OpenUI
-//! markup, the last usage) goes in `notices`, in the order it happened, with the run id last so an
-//! edit can forget the run.
+//! four charts, four `show_data` views, eight data tool cards and eight views
+//! of `render_ui`, the last usage) goes in `notices`, in the order it
+//! happened, with the run id last so an edit can forget the run.
 
 use crate::agent::contract::frames::{Frame, Usage};
 use crate::agent::contract::viz::{Counted, MAX_TURN_CHARTS, MAX_TURN_VIEWS};
@@ -14,6 +14,9 @@ use serde_json::{json, Map, Value};
 /// How many data tool cards one stored turn keeps (the web's
 /// `MAX_STORED_SNAPSHOTS`), beside its [`MAX_TURN_CHARTS`] charts.
 pub const MAX_STORED_SNAPSHOTS: usize = 8;
+
+/// How many views of `render_ui` one stored turn keeps (the web's).
+pub const MAX_STORED_VIEWS: usize = 8;
 
 #[derive(Debug, Default)]
 pub struct TurnRecorder {
@@ -24,7 +27,7 @@ pub struct TurnRecorder {
     charts: usize,
     views: usize,
     snapshots: usize,
-    ui: String,
+    drawn: usize,
     usage: Option<Usage>,
     pub run_id: String,
     pub session_id: String,
@@ -35,7 +38,12 @@ impl TurnRecorder {
     pub fn observe(&mut self, frame: &Frame) {
         match frame {
             Frame::Token { delta } => self.text.push_str(delta),
-            Frame::Ui { delta } => self.ui.push_str(delta),
+            Frame::Ui { delta, view, pages } => {
+                if self.drawn < MAX_STORED_VIEWS {
+                    self.drawn += 1;
+                    self.viz.push(stored_view(delta, view, pages));
+                }
+            }
             Frame::Start {
                 run_id, session_id, ..
             } => {
@@ -114,9 +122,6 @@ impl TurnRecorder {
     pub fn sidecar(&self) -> Option<Value> {
         let mut entries = self.notices.clone();
         entries.extend(self.viz.iter().cloned());
-        if !self.ui.is_empty() {
-            entries.push(json!({"type": "ui", "content": self.ui}));
-        }
         if let Some(u) = &self.usage {
             entries.push(Frame::Usage(u.clone()).to_value());
         }
@@ -132,9 +137,21 @@ impl TurnRecorder {
             || !self.tools.is_empty()
             || !self.notices.is_empty()
             || !self.viz.is_empty()
-            || !self.ui.is_empty()
             || self.usage.is_some()
     }
+}
+
+/// One view as the answer keeps it. `views::state` adds what the trader
+/// picks in it under `state`.
+fn stored_view(markup: &str, view: &str, pages: &[String]) -> Value {
+    let mut entry = json!({"type": "ui", "content": markup});
+    if !view.is_empty() {
+        entry["view"] = json!(view);
+    }
+    if !pages.is_empty() {
+        entry["pages"] = json!(pages);
+    }
+    entry
 }
 
 #[cfg(test)]
@@ -199,8 +216,8 @@ mod tests {
                 level: NoticeLevel::Info,
                 message: "n".into(),
             },
-            Frame::Ui { delta: "a".into() },
-            Frame::Ui { delta: "b".into() },
+            drawn("a", "0123456789ab", &["https://www.nseindia.com/a"]),
+            drawn("b", "ba9876543210", &[]),
             Frame::Usage(Usage {
                 input_tokens: 1,
                 ..Default::default()
@@ -236,10 +253,47 @@ mod tests {
             .collect();
         assert_eq!(
             types,
-            ["notice", "viz", "viz", "viz", "viz", "ui", "usage", "run"]
+            ["notice", "viz", "viz", "viz", "viz", "ui", "ui", "usage", "run"]
         );
-        assert_eq!(side[5]["content"], "ab");
-        assert_eq!(side[6]["input_tokens"], 2);
-        assert_eq!(side[7]["run_id"], "r1");
+        assert_eq!(
+            side[5],
+            json!({
+                "type": "ui",
+                "content": "a",
+                "view": "0123456789ab",
+                "pages": ["https://www.nseindia.com/a"],
+            })
+        );
+        assert_eq!(
+            side[6],
+            json!({"type": "ui", "content": "b", "view": "ba9876543210"})
+        );
+        assert_eq!(side[7]["input_tokens"], 2);
+        assert_eq!(side[8]["run_id"], "r1");
+    }
+
+    fn drawn(markup: &str, view: &str, pages: &[&str]) -> Frame {
+        Frame::Ui {
+            delta: markup.into(),
+            view: view.into(),
+            pages: pages.iter().map(|page| page.to_string()).collect(),
+        }
+    }
+
+    /// An answer that draws without end does not grow the stored chat.
+    #[test]
+    fn the_first_eight_views_of_an_answer_are_kept() {
+        let mut r = TurnRecorder::default();
+        for at in 0..MAX_STORED_VIEWS + 3 {
+            r.observe(&drawn(&format!("v{at}"), "0123456789ab", &[]));
+        }
+        let kept = r.sidecar().unwrap();
+        let contents: Vec<&str> = kept
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["content"].as_str())
+            .collect();
+        assert_eq!(contents, ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]);
     }
 }

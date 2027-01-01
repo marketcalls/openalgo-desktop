@@ -477,6 +477,7 @@ pub async fn run_parts(
         chart_context: key.chart_context,
         viz: VizSink::new(),
         results: TurnResults::new(),
+        pages: Default::default(),
         cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);

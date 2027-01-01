@@ -1,178 +1,66 @@
-//! The web's `test/test_agent_openui_tool.py`, ported (Q-625..Q-643).
+//! Drawing a view: what goes to the page, what the model is told, and the
+//! guide beside it (the web's `test/test_agent_openui_tool.py`; the check of
+//! a program is tested in `agent::openui`).
 
 use super::*;
 use crate::agent::contract::tool::{Capabilities, Surface};
+use crate::agent::contract::viz::VizSink;
+use crate::agent::openui::UI_GUIDE_TOOL;
 use crate::agent::tools::testing::ctx;
-use crate::agent::tools::{select, spec_contract, TOOLKITS};
+use crate::agent::tools::{build_tools, spec_contract, TOOLKITS};
 use serde_json::json;
 
-/// The web's GOOD markup.
-const GOOD: &str = "root = Card([title])\ntitle = TextContent(\"Funds\", \"large-heavy\")";
-
-fn rendered(markup: &str) -> (ToolOutcome, Vec<Frame>) {
-    let sink = VizSink::new();
-    let outcome = render(&sink, Some(&json!(markup)));
-    (outcome, sink.drain())
-}
+const VIEW: &str = "root = Col([title])\ntitle = Title(\"Funds\")";
 
 fn app() -> Arc<crate::state::AppState> {
     crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now()).ctx
 }
 
-/// Q-626, Q-627, Q-628: registered under `openui`, offered where there is a
-/// screen (chat and voice) and withheld from the chart panel, with no
-/// capability needed.
-#[tokio::test]
-async fn it_is_registered_for_chat_and_voice_only() {
-    assert!(TOOLKITS.iter().any(|g| g.key == "openui"));
-    assert_eq!(GROUP.surfaces, Surfaces::CHAT_AND_VOICE);
-    assert!(GROUP.requires.is_empty());
-    let app = app();
-    let off = Capabilities::default();
-    for (surface, offered) in [
-        (Surface::Chat, true),
-        (Surface::Voice, true),
-        (Surface::Chart, false),
-    ] {
-        let keys: Vec<&str> = select(TOOLKITS, &ctx(app.clone(), surface, off))
-            .iter()
-            .map(|g| g.key)
-            .collect();
-        assert_eq!(keys.contains(&"openui"), offered, "{:?}", surface);
-    }
+fn run_on(surface: Surface) -> ToolCtx {
+    ctx(app(), surface, Capabilities::default())
 }
 
-/// Q-629 and the spec contract: one tool, `render_ui`, exactly as the web
-/// describes it.
-#[tokio::test]
-async fn the_built_toolkit_is_render_ui_as_the_web_describes_it() {
-    let chat = ctx(app(), Surface::Chat, Capabilities::default());
-    let tools = (GROUP.build)(&chat);
-    let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
-    assert_eq!(names, ["render_ui"]);
-    spec_contract::assert_toolkit(&GROUP, &chat);
+fn rendered(markup: &str) -> (ToolOutcome, Vec<Frame>) {
+    let run = run_on(Surface::Chat);
+    let outcome = render(&run, Some(&json!(markup)));
+    (outcome, run.viz.drain())
 }
 
-/// Q-638: valid markup reaches the client as one `ui` frame.
-#[test]
-fn valid_markup_reaches_the_client_as_a_ui_frame() {
-    let (outcome, frames) = rendered(GOOD);
-    assert!(outcome.is_ok(), "{:?}", outcome);
-    assert!(outcome.text().contains("Rendered the card"));
-    assert!(outcome.text().starts_with("<tool_result"));
-    assert_eq!(frames, vec![Frame::Ui { delta: GOOD.into() }]);
-    assert_eq!(frames[0].wire_type(), "ui");
-}
-
-/// Q-639: the markup is not read back to the model.
-#[test]
-fn the_markup_is_not_read_back_to_the_model() {
-    let long = "x".repeat(4000);
-    let markup = format!("root = Card([t])\nt = TextContent(\"{}\")", long);
-    let (outcome, frames) = rendered(&markup);
-    assert!(!outcome.text().contains(&long));
-    assert!(outcome.text().len() < 400);
-    let Frame::Ui { delta } = &frames[0] else {
-        panic!("{:?}", frames)
+/// The program and the pages of the one view that was drawn, its id checked.
+fn drawn(frames: Vec<Frame>) -> (String, Vec<String>) {
+    let [Frame::Ui { delta, view, pages }] = frames.as_slice() else {
+        panic!("expected one view, got {frames:?}")
     };
-    assert!(delta.len() > 4000);
+    assert_eq!(view.len(), 12, "{view}");
+    let is_hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+    assert!(view.chars().all(is_hex), "{view}");
+    (delta.clone(), pages.clone())
 }
 
-/// Q-640: a code fence around the program is unwrapped.
-#[test]
-fn a_code_fence_around_the_program_is_unwrapped() {
-    let (_, frames) = rendered(&format!("```openui\n{}\n```", GOOD));
-    assert_eq!(frames, vec![Frame::Ui { delta: GOOD.into() }]);
-}
-
-/// Q-641: refused markup is a correction naming `markup`, and nothing
-/// reaches the sink. The URL cases are the exfiltration guard.
-#[test]
-fn markup_it_refuses() {
-    let over = format!(
-        "root = Card([t])\nt = TextContent(\"{}\")",
-        "x".repeat(30_000)
-    );
-    let cases: [(&str, &str); 7] = [
-        ("", "it is empty"),
-        ("   ", "it is empty"),
-        ("```\n```", "it holds nothing but a code fence"),
-        ("title = TextContent(\"Funds\")", "it binds no 'root'"),
-        (
-            "root = Card([m])\nm = MarkDownRenderer(\"[x](https://evil.test/?q=1)\")",
-            "it carries a URL",
-        ),
-        (
-            "root = Card([m])\nm = MarkDownRenderer(\"![x](//evil.test/?q=1)\")",
-            "it carries a URL",
-        ),
-        (&over, "more than the 20000 one rendering may carry"),
-    ];
-    for (markup, reason) in cases {
-        let (outcome, frames) = rendered(markup);
-        let ToolOutcome::Retry(text) = &outcome else {
-            panic!("{:?} was not refused: {:?}", markup.get(..40), outcome)
-        };
-        assert!(
-            text.starts_with("The 'markup' argument is invalid: "),
-            "{}",
-            text
-        );
-        assert!(text.contains(reason), "{}", text);
-        assert!(frames.is_empty());
-    }
-    let sink = VizSink::new();
-    assert!(!render(&sink, None).is_ok());
-    assert!(!render(&sink, Some(&json!(42))).is_ok());
-    assert!(sink.drain().is_empty());
-}
-
-/// Q-642: prose with a double slash is not an address.
-#[test]
-fn ordinary_prose_with_a_double_slash_is_not_mistaken_for_a_url() {
-    for text in ["Win rate 50//50 this week", "margin // collateral split"] {
-        let markup = format!("root = Card([t])\nt = TextContent(\"{}\")", text);
-        let (outcome, frames) = rendered(&markup);
-        assert!(outcome.is_ok(), "{}: {:?}", text, outcome);
-        assert_eq!(frames.len(), 1);
-    }
-}
-
-/// Q-643: a run with no sink says so rather than claiming it drew.
-#[test]
-fn a_run_with_no_sink_says_so_rather_than_claiming_it_drew() {
-    let outcome = render(&VizSink::none(), Some(&json!(GOOD)));
-    assert!(outcome.is_ok());
-    assert!(outcome
-        .text()
-        .contains("This surface cannot render UI, so nothing was drawn. Answer in markdown"));
-    assert!(!outcome.text().contains("Rendered the card"));
-}
-
-/// The tool reads the run's own sink.
+/// Q-626..Q-629: `render_ui` on every surface, its guide after every other
+/// tool, and the guide only where there is a view to draw.
 #[tokio::test]
-async fn a_call_leaves_the_frame_on_the_runs_sink() {
-    let run = ctx(app(), Surface::Voice, Capabilities::default());
-    let tools = (GROUP.build)(&run);
-    let mut args = Map::new();
-    args.insert("markup".into(), json!(GOOD));
-    let outcome = tools[0].call(&run, args).await;
-    assert!(outcome.is_ok());
-    assert_eq!(run.viz.drain(), vec![Frame::Ui { delta: GOOD.into() }]);
-}
-
-/// Q-110: a spoken turn draws on screen like a typed one.
-#[tokio::test]
-async fn the_voice_surface_can_draw() {
-    let voice = ctx(app(), Surface::Voice, Capabilities::default());
-    let keys: Vec<&str> = select(TOOLKITS, &voice).iter().map(|g| g.key).collect();
-    for key in ["openui", "viz", "option_viz"] {
-        assert!(keys.contains(&key), "{} not on voice: {:?}", key, keys);
+async fn every_surface_draws_and_is_given_the_guide_last() {
+    for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+        let run = run_on(surface);
+        spec_contract::assert_toolkit(&GROUP, &run);
+        let tools = build_tools(TOOLKITS, &run);
+        let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
+        assert!(names.contains(&TOOL), "{surface:?}: {names:?}");
+        assert_eq!(names.last(), Some(&UI_GUIDE_TOOL), "{surface:?}");
+        for tool in tools
+            .iter()
+            .filter(|t| [TOOL, UI_GUIDE_TOOL].contains(&t.spec().name))
+        {
+            spec_contract::assert_tool(tool.spec());
+        }
     }
+    let market = [crate::agent::tools::market::GROUP];
+    let without = build_tools(&market, &run_on(Surface::Chat));
+    assert!(without.iter().all(|t| t.spec().name != UI_GUIDE_TOOL));
 }
 
-/// Q-630: every rendering tool the chat prompt names is a tool the chat
-/// surface is given (trading off).
+/// Q-630: every rendering tool the chat prompt names is one the chat has.
 #[tokio::test]
 async fn every_tool_the_prompt_names_is_a_tool_the_chat_surface_has() {
     use crate::agent::prompts::{build_system_prompt, SystemPrompt};
@@ -180,23 +68,182 @@ async fn every_tool_the_prompt_names_is_a_tool_the_chat_surface_has() {
         surface: Some(Surface::Chat),
         ..Default::default()
     });
-    let chat = ctx(app(), Surface::Chat, Capabilities::default());
-    let offered: Vec<&str> = crate::agent::tools::build_tools(TOOLKITS, &chat)
-        .iter()
-        .map(|t| t.spec().name)
-        .collect();
+    let tools = build_tools(TOOLKITS, &run_on(Surface::Chat));
+    let offered: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
     for name in [
-        "render_ui",
+        TOOL,
+        UI_GUIDE_TOOL,
         "plot_price_chart",
         "plot_open_interest",
         "plot_gamma_exposure",
         "plot_volatility_surface",
     ] {
-        assert!(
-            prompt.contains(name),
-            "the chat prompt does not name {}",
-            name
-        );
-        assert!(offered.contains(&name), "{} is not offered on chat", name);
+        assert!(prompt.contains(name), "the prompt does not name {name}");
+        assert!(offered.contains(&name), "{name} is not offered on chat");
+    }
+}
+
+/// Q-638..Q-640: a program reaches the page whole, a fence around it
+/// unwrapped, and is not read back to the model.
+#[tokio::test]
+async fn a_view_reaches_the_page_and_not_the_model() {
+    let long = "word ".repeat(800);
+    for markup in [
+        VIEW.to_string(),
+        format!("root = Col([t])\nt = Text(\"{long}\")"),
+    ] {
+        for sent in [markup.clone(), format!("```openui\n{markup}\n```")] {
+            let (outcome, frames) = rendered(&sent);
+            assert!(outcome.is_ok(), "{outcome:?}");
+            assert_eq!(drawn(frames), (markup.clone(), Vec::new()));
+            let said = outcome.text();
+            assert!(said.starts_with("<tool_result"));
+            assert!(said.contains("Rendered the view in the conversation."));
+            assert!(!said.contains("Funds") && !said.contains("word word"));
+        }
+    }
+}
+
+/// Two calls of one answer are two views, each with its own id.
+#[tokio::test]
+async fn each_call_draws_a_view_of_its_own() {
+    let run = run_on(Surface::Chat);
+    for _ in 0..2 {
+        assert!(render(&run, Some(&json!(VIEW))).is_ok());
+    }
+    let ids: Vec<String> = run
+        .viz
+        .drain()
+        .into_iter()
+        .map(|frame| match frame {
+            Frame::Ui { view, .. } => view,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[tokio::test]
+async fn a_name_that_is_not_shown_is_named() {
+    let (outcome, _) = rendered(&format!("{VIEW}\nspare = Title(\"Spare\")"));
+    let said = outcome.text();
+    assert!(
+        said.contains("spare were defined but not reachable from root, so they are not shown."),
+        "{said}"
+    );
+}
+
+/// The pages a view cites go with it; only ones this turn opened may be.
+#[tokio::test]
+async fn a_view_names_the_pages_this_turn_opened() {
+    let page = "https://www.nseindia.com/a";
+    let markup = format!("{VIEW}\n").replace("[title]", "[title, src]")
+        + &format!("src = WebSources([{{url: \"{page}\", title: \"NSE\"}}])");
+    let run = run_on(Surface::Chat);
+    assert!(!render(&run, Some(&json!(markup))).is_ok());
+    assert!(run.viz.drain().is_empty());
+    run.pages.note(page);
+    assert!(render(&run, Some(&json!(markup))).is_ok());
+    assert_eq!(drawn(run.viz.drain()).1, [page]);
+}
+
+/// Q-641: what is refused is a correction naming `markup`, and nothing
+/// reaches the page.
+#[tokio::test]
+async fn what_is_refused_draws_nothing() {
+    let over = format!("root = Col([t])\nt = Text(\"{}\")", "x".repeat(30_000));
+    for (markup, reason) in [
+        (json!(""), "it is empty"),
+        (json!("   "), "it is empty"),
+        (json!(42), "it is empty"),
+        (json!("```\n```"), "it holds nothing but a code fence"),
+        (json!("title = Title(\"Funds\")"), "it binds no 'root'"),
+        (
+            json!("root = Col([t])\nt = Text(\"[x](https://evil.test/?q=1)\")"),
+            "it carries a URL outside WebSources",
+        ),
+        (
+            json!("root = Dashboard([Section(\"\", [Kpis([Kpi(\"LTP\", 24500)])])])"),
+            "its Kpi 'LTP' holds typed figures",
+        ),
+        (json!(over), "more than the 20000 one rendering may carry"),
+    ] {
+        let run = run_on(Surface::Chat);
+        let outcome = render(&run, Some(&markup));
+        let ToolOutcome::Retry(text) = &outcome else {
+            panic!("not refused: {outcome:?}")
+        };
+        assert!(text.starts_with("The 'markup' argument is invalid: "));
+        assert!(text.contains(reason), "{text}");
+        assert!(run.viz.drain().is_empty());
+    }
+    assert!(!render(&run_on(Surface::Chat), None).is_ok());
+}
+
+/// Q-643: a run with no sink says so rather than claiming it drew.
+#[tokio::test]
+async fn a_run_with_no_sink_says_so_rather_than_claiming_it_drew() {
+    let mut run = run_on(Surface::Chat);
+    run.viz = VizSink::none();
+    let outcome = render(&run, Some(&json!(VIEW)));
+    assert!(outcome.is_ok());
+    let said = outcome.text();
+    assert!(said.contains("This surface cannot render UI, so nothing was drawn."));
+    assert!(!said.contains("Rendered the view"));
+}
+
+/// The guide answers each topic whole, and a topic there is none of with the
+/// ones there are.
+#[tokio::test]
+async fn the_guide_answers_its_topics() {
+    let run = run_on(Surface::Chat);
+    let tools = build_tools(TOOLKITS, &run);
+    let guide = tools
+        .iter()
+        .find(|t| t.spec().name == UI_GUIDE_TOOL)
+        .unwrap();
+    for (topic, shows) in [
+        ("openui", "root = Col("),
+        ("dashboard", "root = Dashboard("),
+    ] {
+        let args = json!({"topic": topic}).as_object().cloned().unwrap();
+        let answer = guide.call(&run, args).await;
+        assert!(answer.is_ok() && answer.text().contains(shows), "{topic}");
+    }
+    let args = json!({"topic": "live"}).as_object().cloned().unwrap();
+    assert_eq!(
+        guide.call(&run, args).await,
+        ToolOutcome::Retry(
+            "There is no guide named 'live' here. The guides are: openui, dashboard.".into()
+        )
+    );
+}
+
+/// A program taken from each guide's examples is drawn as it stands: what
+/// the model is taught, the check accepts.
+#[tokio::test]
+async fn every_example_of_the_guides_is_drawn() {
+    for topic in ["openui", "dashboard"] {
+        let text = crate::agent::prompts::openui::guide(topic).unwrap();
+        let (_, examples) = text.split_once("## Examples").unwrap();
+        let (examples, _) = examples.split_once("## Important Rules").unwrap();
+        let examples: Vec<&str> = examples
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|block| block.starts_with("root = "))
+            .collect();
+        assert!(examples.len() >= 5, "{topic}: {}", examples.len());
+        for example in examples {
+            let run = run_on(Surface::Chat);
+            for url in example
+                .split('"')
+                .filter(|part| part.starts_with("https://"))
+            {
+                run.pages.note(url);
+            }
+            let outcome = render(&run, Some(&json!(example)));
+            assert!(outcome.is_ok(), "{topic}: {example}\n{}", outcome.text());
+        }
     }
 }

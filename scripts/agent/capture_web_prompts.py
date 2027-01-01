@@ -23,8 +23,11 @@ next full capture, is recorded on its own from that web commit:
     ... capture_web_prompts.py /path/to/openalgo --ahead 59a10bb48 visualization show_data
 
 It writes only `src-tauri/src/agent/prompts/sections_ahead.json`, with exactly
-the base sections named. A full capture has them all: delete that file's
-sections after one.
+the base sections named, and what a prompt says about drawing a view: the
+section every surface carries and the guides `read_ui_guide` answers. The
+documents generated from the component libraries stand in those as `{core}` and
+`{guide}`, because the desktop generates its own. A full capture has the
+sections: delete that file's sections after one.
 """
 
 from __future__ import annotations
@@ -57,9 +60,34 @@ def _prompts(web_root: str):
     return prompts
 
 
+def _around(section, document: str, name: str) -> dict:
+    """`section` with the generated `document` in it written as `{name}`."""
+    taken = _section(section)
+    if taken["body"].count(document) != 1:
+        raise SystemExit(f"the {taken['key']} section does not hold its document once")
+    taken["body"] = taken["body"].replace(document, "{" + name + "}").strip()
+    return taken
+
+
+def _views(prompts) -> dict:
+    """What a prompt says about drawing a view, around the generated documents."""
+    guides = {
+        "openui": (prompts.OPENUI_LANG_SECTION, prompts.OPENUI_LANG_DOC),
+        "dashboard": (prompts.OPENUI_DASHBOARD_SECTION, prompts.OPENUI_DASHBOARD_DOC),
+    }
+    if tuple(guides) != prompts.API_GUIDE_TOPICS:
+        raise SystemExit("the web offers other guides than these")
+    read = prompts._read_prompt_doc
+    return {
+        "view": _around(prompts.OPENUI_POINTER_SECTION, prompts.OPENUI_CORE, "core"),
+        "guides": [_around(s, read(doc), "guide") for s, doc in guides.values()],
+    }
+
+
 def ahead(web_root: str, commit: str, keys: list[str]) -> None:
-    """Record the base sections `keys` of a later web commit."""
-    known = {s.key: s for s in _prompts(web_root).BASE_SECTIONS}
+    """Record the base sections `keys` of a later web commit, and its words on views."""
+    prompts = _prompts(web_root)
+    known = {s.key: s for s in prompts.BASE_SECTIONS}
     out = ROOT / "src-tauri/src/agent/prompts/sections_ahead.json"
     record = {
         "_comment": (
@@ -69,6 +97,7 @@ def ahead(web_root: str, commit: str, keys: list[str]) -> None:
         ),
         "web_commit": commit,
         "base": [_section(known[key]) for key in keys],
+        **_views(prompts),
     }
     out.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote sections_ahead.json: {', '.join(keys)}")

@@ -229,6 +229,7 @@ impl Kit {
             chart_context: None,
             viz: VizSink::new(),
             results: TurnResults::tagged("kqd".into()),
+            pages: Default::default(),
             cancel: CancellationToken::new(),
         }
     }

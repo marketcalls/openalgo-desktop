@@ -176,8 +176,19 @@ pub enum Frame {
     },
     /// New characters of the model's reasoning trace.
     Reasoning { delta: String },
-    /// New characters of OpenUI Lang markup from `render_ui`.
-    Ui { delta: String },
+    /// One view `render_ui` drew: a whole OpenUI Lang program.
+    Ui {
+        delta: String,
+        /// The view's own id in its answer. The page keeps what the trader
+        /// picks in the view under it.
+        #[serde(default)]
+        view: String,
+        /// The web pages its `WebSources` cite, as written, each checked
+        /// against this turn's web steps. The page lists and opens only
+        /// these, whatever else the program builds as it runs.
+        #[serde(default)]
+        pages: Vec<String>,
+    },
     /// A chart a tool built from a service call (`kind` picks the renderer).
     Viz {
         #[serde(default)]
@@ -396,7 +407,11 @@ mod tests {
                 duration: None,
             },
             Frame::Reasoning { delta: "a".into() },
-            Frame::Ui { delta: "a".into() },
+            Frame::Ui {
+                delta: "a".into(),
+                view: String::new(),
+                pages: Vec::new(),
+            },
             Frame::Viz {
                 kind: String::new(),
                 spec: Map::new(),
