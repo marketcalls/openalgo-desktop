@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::agent::contract::model::{ModelError, ModelResolver, ResolvedModel};
-use crate::agent::conversations::store;
+use crate::agent::conversations::{self, store};
+use futures_util::FutureExt;
 use tokio::sync::Notify;
 
 pub(super) fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
@@ -429,6 +430,38 @@ async fn a_chat_deleted_before_its_question_is_stored_asks_nothing() {
     assert!(h.fake.sent().is_empty());
     assert_eq!(messages_stored(&h), 0);
     assert_eq!(h.ctx().agent.slots().open(), 0);
+}
+
+/// A chat read while its answer ends: the first look at the messages has only
+/// the question, and the answer is stored before that look is told. It is
+/// read again, or the page would be told that nothing is being written and
+/// show no answer.
+#[tokio::test]
+async fn a_chat_read_while_its_answer_ends_has_the_whole_answer_once() {
+    let (reply, go_on) = held("Hel", Reply::Text(vec!["lo"]));
+    let h = harness(vec![reply]).await;
+    let (conv, _page) = asked_until_words(&h, json!({"message": "hi"})).await;
+    let read = || Box::pin(conversations::get(h.ctx(), USER, conv, None));
+    let mut reading = read();
+    // Looked at once, it has seen the answer running and its read is under
+    // way. One that is over by then has met no end, and is begun again.
+    while reading.as_mut().now_or_never().is_some() {
+        reading = read();
+    }
+    // The read is done, and nobody has looked at what it found.
+    h.ctx().drain_blocking_work().await;
+    go_on.notify_one();
+    idle(&h).await;
+    assert_eq!(answers_stored(&h), ["Hello"]);
+    let v = within("the read", reading).await.unwrap();
+    assert_eq!(v["data"]["running"], false);
+    let said: Vec<&Value> = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["content"])
+        .collect();
+    assert_eq!(said, ["hi", "Hello"]);
 }
 
 /// An answer goes on without its page, so the end of the day must end it.
