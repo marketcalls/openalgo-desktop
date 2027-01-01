@@ -275,6 +275,30 @@ async fn a_message_taken_in_begins_the_count_of_equal_steps_again() {
     assert!(f.iter().all(|x| x["type"] != "notice"), "{f:?}");
 }
 
+/// An answer may use a set number of tools. A message that carries it on is a
+/// question of its own, so it may use as many again.
+#[tokio::test]
+async fn a_message_that_carries_an_answer_on_has_its_own_number_of_tools() {
+    let quote = |id: &'static str| (id, "get_quote", r#"{"symbol":"SBIN"}"#.to_string());
+    let all = Reply::Calls(vec![quote("c1"); crate::agent::run::TOOL_CALL_LIMIT]);
+    let (reply, go_on) = held("One", Reply::Text(vec!["."]));
+    let script = vec![
+        all,
+        reply,
+        Reply::Calls(vec![quote("c2")]),
+        Reply::Text(vec!["Two."]),
+    ];
+    let h = harness(script).await;
+    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    let (conv, body) = asked_until_words(&h, json!({"message": "first"})).await;
+    steer(&h, conv, "second").await;
+    go_on.notify_one();
+    let f = within("the answer", rest(body)).await;
+    assert_eq!(words_of(&f, "steered"), ["second"]);
+    let ran = f.iter().filter(|x| x["type"] == "tool_end").count();
+    assert_eq!(ran, 1, "the new question's own read: {f:?}");
+}
+
 /// The web's `test_messages_sent_while_the_answer_is_written_carry_the_turn_on`
 /// and `test_the_turns_usage_counts_every_run_it_took`.
 #[tokio::test]
