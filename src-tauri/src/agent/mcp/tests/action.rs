@@ -6,7 +6,7 @@
 
 use super::desk::{acme, acme_tools, desk, object, Desk, OTHER_URL};
 use super::once::{failing, silence};
-use super::permissions::{agent_tools, listed, reads, turn};
+use super::permissions::{agent_tool, agent_tools, listed, reads, turn};
 use super::toolkit::payload;
 use crate::agent::bots::levels::tests::{choose, of_bot};
 use crate::agent::bots::tests::page::{answer, answered, calls, cards, said, say};
@@ -95,7 +95,12 @@ async fn a_request_is_offered_where_a_connector_may_ask() {
         .filter(|t| t.spec().needs_approval)
         .map(|t| t.spec().name)
         .collect();
-    assert_eq!((tools.len(), asks), (3, vec![ACTION]));
+    assert_eq!(asks, [ACTION]);
+    let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
+    assert_eq!(
+        names,
+        ["list_mcp_tools", "call_mcp_tool", "show_media", ACTION]
+    );
     let tool = offered(&d).unwrap();
     let args = note();
     assert!(tool.draws_its_card() && tool.changes(&args) && !tool.only_saves(&args));
@@ -121,7 +126,7 @@ fn a_connector_may_ask_when_one_of_its_tools_may() {
 async fn the_list_marks_what_asks_first() {
     let d = desk();
     d.with_acme().await;
-    let list = agent_tools(&d)[0].clone();
+    let list = agent_tool(&d, "list_mcp_tools");
     let all = payload(
         &list
             .call(&turn(&d), object(json!({"server": "acme"})))
@@ -167,7 +172,8 @@ async fn the_prompt_says_how_a_tool_that_asks_is_run() {
 async fn a_tool_that_asks_is_not_called_on_the_agents_own() {
     let d = desk();
     d.with_acme().await;
-    let refused = agent_tools(&d)[1].call(&turn(&d), note()).await;
+    let call = agent_tool(&d, "call_mcp_tool");
+    let refused = call.call(&turn(&d), note()).await;
     assert!(!refused.is_ok());
     for says in ["runs only with the operator's approval", ACTION] {
         assert!(refused.text().contains(says), "{}", refused.text());
@@ -430,7 +436,7 @@ fn answers(seen: &Seen, member: Value) -> Result<Answered, Failure> {
 /// out once.
 #[tokio::test]
 async fn an_answer_that_says_nothing_is_unclear_and_never_sent_again() {
-    let unclear: [(&str, Handler); 9] = [
+    let unclear: [(&str, Handler); 10] = [
         ("silence", replies(|_, _| silence())),
         (
             "reset",
@@ -456,6 +462,10 @@ async fn an_answer_that_says_nothing_is_unclear_and_never_sent_again() {
         (
             "no result",
             replies(|_, seen| answers(seen, json!({"result": "fine"}))),
+        ),
+        (
+            "no content",
+            replies(|_, seen| answers(seen, json!({"result": {"content": "fine"}}))),
         ),
         (
             "session gone",
@@ -723,7 +733,7 @@ async fn a_long_answer_is_read_on_without_another_request() {
         args.insert("page".into(), json!(n));
         args
     };
-    let call = agent_tools(&d)[1].clone();
+    let call = agent_tool(&d, "call_mcp_tool");
     let second = call.call(&turn(&d), page(2)).await;
     assert!(second.text().contains("a saved line"), "{}", second.text());
     for n in [0, 1] {
@@ -743,7 +753,7 @@ async fn a_query_reads_what_was_approved_and_sends_nothing() {
     d.with_acme().await;
     let mut query = note();
     query.insert("sql".into(), json!("SELECT max(note) FROM result"));
-    let call = agent_tools(&d)[1].clone();
+    let call = agent_tool(&d, "call_mcp_tool");
     let before = call.call(&turn(&d), query.clone()).await;
     assert!(!before.is_ok() && sent(&d.server).is_empty());
     let asked = asked(&d, &note()).await.unwrap();

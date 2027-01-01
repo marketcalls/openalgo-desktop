@@ -445,6 +445,12 @@ pub(super) fn agent_tools(d: &Desk) -> Vec<Arc<dyn AgentTool>> {
     (crate::agent::tools::mcp::GROUP.build)(&turn(d))
 }
 
+/// The one named `name`.
+pub(super) fn agent_tool(d: &Desk, name: &str) -> Arc<dyn AgentTool> {
+    let mut tools = agent_tools(d).into_iter();
+    tools.find(|t| t.spec().name == name).unwrap()
+}
+
 pub(super) fn turn(d: &Desk) -> crate::agent::contract::tool::ToolCtx {
     let caps = Capabilities {
         mcp_enabled: true,
@@ -468,22 +474,23 @@ async fn a_blocked_tool_answers_nothing_that_was_kept() {
                           "arguments": {"query": "SBIN"}, "page": n});
         args.as_object().cloned().unwrap()
     };
-    let first = agent_tools(&d)[1].call(&turn(&d), page(1)).await;
+    let call = || agent_tool(&d, "call_mcp_tool");
+    let first = call().call(&turn(&d), page(1)).await;
     assert!(first.text().contains("a note about SBIN"));
-    let second = agent_tools(&d)[1].call(&turn(&d), page(2)).await;
+    let second = call().call(&turn(&d), page(2)).await;
     assert!(second.text().contains("a note about SBIN"));
 
     d.patch("acme", json!({"permissions": {"search_notes": "block"}}))
         .unwrap();
     let sent = d.server.count("tools/call");
-    let tools = agent_tools(&d);
     for n in [1, 2] {
-        let refused = tools[1].call(&turn(&d), page(n)).await;
+        let refused = call().call(&turn(&d), page(n)).await;
         assert!(refused.text().contains("offers no tool named"), "{}", n);
         assert!(!refused.text().contains("a note about SBIN"));
     }
     let listed = json!({"server": "acme"}).as_object().cloned().unwrap();
-    let listed = tools[0].call(&turn(&d), listed).await;
+    let list = agent_tool(&d, "list_mcp_tools");
+    let listed = list.call(&turn(&d), listed).await;
     assert!(!listed.text().contains("search_notes"));
     assert_eq!(d.server.count("tools/call"), sent);
 }

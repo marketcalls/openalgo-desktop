@@ -90,8 +90,9 @@ pub struct Allowed {
 pub enum NotRead {
     /// This chat's views do not read it, or its connector did not say.
     Tool(ViewRefused),
-    /// What would be sent may not leave.
-    Arguments { title: String, why: String },
+    /// What would be sent may not leave: `why` for the model, `told` for the
+    /// card.
+    Arguments { why: String, told: String },
 }
 
 impl NotRead {
@@ -115,10 +116,7 @@ impl From<NotRead> for ViewRefused {
     fn from(not: NotRead) -> ViewRefused {
         match not {
             NotRead::Tool(refused) => refused,
-            NotRead::Arguments { title, .. } => refused(
-                422,
-                &format!("This view would send {title} something you did not write in this chat, so nothing was sent."),
-            ),
+            NotRead::Arguments { told, .. } => refused(422, &told),
         }
     }
 }
@@ -150,8 +148,11 @@ pub async fn allowed(
     };
     if !fits(args) {
         return Err(NotRead::Arguments {
-            title: spec.title.clone(),
             why: format!("its arguments exceed {MAX_ARGUMENT_CHARS} characters"),
+            told: format!(
+                "This view would send {} more than {MAX_ARGUMENT_CHARS} characters, so nothing was sent.",
+                spec.title
+            ),
         });
     }
     let schema = tool.get("inputSchema").cloned();
@@ -165,8 +166,11 @@ pub async fn allowed(
                 not.at
             );
             Err(NotRead::Arguments {
-                title: spec.title.clone(),
                 why: not.reason(),
+                told: format!(
+                    "This view would send {} something you did not write in this chat, so nothing was sent.",
+                    spec.title
+                ),
             })
         }
     }

@@ -5,7 +5,7 @@
 
 use super::action::{approve, asked, note, sent};
 use super::desk::{acme, object, OTHER_URL};
-use super::permissions::{agent_tools, turn};
+use super::permissions::{agent_tool, turn};
 use super::service::{gives, signing, token, Signing};
 use super::toolkit::payload;
 use crate::agent::chatgpt::custody::Began;
@@ -430,7 +430,7 @@ async fn the_chat_shows_where_to_sign_in() {
     tokens::sign_out(&s.d.t.ctx, &spec).await.unwrap();
     s.d.server.seen.lock().clear();
     let turn = turn(&s.d);
-    let list = agent_tools(&s.d)[0].clone();
+    let list = agent_tool(&s.d, "list_mcp_tools");
     let ask = object(json!({"server": "acme"}));
     let told = payload(&list.call(&turn, ask.clone()).await);
     assert_eq!(told["error"], "sign_in_needed");

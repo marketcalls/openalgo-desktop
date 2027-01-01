@@ -246,6 +246,10 @@ records is paged as `columns` and `rows`, as on the web.
   DuckDB has are refused by name. Its tool description says that the query runs in
   SQLite.
 - **Two queries at a time**, whatever the number of chats.
+- **A column's name is used as it came only when it is plain**: letters, digits, spaces
+  and a few signs, 64 characters at most. It is the only text of a connector that is a
+  part of an SQL statement, and SQL takes no parameter there. Any other column is called
+  `column_3`, after its place. The web puts every name between quotes.
 - **A row longer than the whole answer is refused** with the advice to name fewer
   columns. The web sends one such row whole.
 - As on the web, a tool that asks first is never asked again for a query: the query
@@ -279,6 +283,9 @@ What differs from the web:
 - **A failure is kept too**, for 30 seconds, and that an answer was too large for a
   minute, so a view that reads again every five seconds does not ask a server that is
   down twelve times a minute.
+- **An answer that cannot be read is a failure**, in a view and for the Agent: one whose
+  `content` is no list and that has no data beside it. The web reads it as an empty text,
+  and a view of it is an empty card. After an approved request it is told as unclear.
 
 An answer is drawn as text: markup, a link and an object shaped like a part of a view
 stay letters. No image, video or sound it names is fetched.

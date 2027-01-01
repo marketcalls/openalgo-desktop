@@ -340,6 +340,11 @@ impl McpClient {
             ));
         }
         let (content, structured) = (result.get("content"), result.get("structuredContent"));
+        // Neither part is there to read. The web takes it for an empty answer,
+        // and a view of it is an empty card.
+        if !content.is_some_and(Value::is_array) && structured.is_none_or(Value::is_null) {
+            return Err(self.unreadable_call());
+        }
         Ok(ToolResult {
             text,
             media: found::in_answer(content, arguments),

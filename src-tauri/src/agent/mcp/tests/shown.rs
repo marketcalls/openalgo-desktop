@@ -4,7 +4,7 @@
 
 use super::desk::{acme_tools, desk, object, Desk};
 use super::permissions::{
-    agent_tools, allowed, listed, permission, reads, runs, runs_fresh, tool, turn,
+    agent_tool, allowed, listed, permission, reads, runs, runs_fresh, tool, turn,
 };
 use crate::agent::mcp::catalogue::{MAX_PROPERTY_DESCRIPTION_CHARS, MAX_TOOL_DESCRIPTION_CHARS};
 use crate::agent::mcp::saved_tools::{MAX_CONNECTOR_BYTES, MAX_TOOL_CHARS};
@@ -21,7 +21,8 @@ fn search(words: &str, asks: &str) -> Value {
 
 /// What the Agent is answered by `list_mcp_tools`.
 async fn answered(d: &Desk, args: Value) -> Value {
-    let answer = agent_tools(d)[0].call(&turn(d), object(args)).await;
+    let list = agent_tool(d, "list_mcp_tools");
+    let answer = list.call(&turn(d), object(args)).await;
     let lines: Vec<&str> = answer.text().trim().lines().collect();
     serde_json::from_str(&lines[1..lines.len() - 1].join("\n")).unwrap()
 }
@@ -261,7 +262,7 @@ async fn characters_that_cannot_be_seen_are_written_out() {
 }
 
 /// Arguments `count` of them, each described in 300 characters.
-fn wide(name: &str, count: usize) -> Value {
+pub(super) fn wide(name: &str, count: usize) -> Value {
     let mut tool = listed(name, reads());
     for n in 0..count {
         tool["inputSchema"]["properties"][format!("argument_{:02}", n)] =

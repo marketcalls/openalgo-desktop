@@ -6,8 +6,9 @@
 use super::action::sent;
 use super::desk::{acme_tools, desk, object, Desk};
 use super::once::failing;
-use super::permissions::{listed, reads, turn};
+use super::permissions::turn;
 use super::service::signing;
+use super::shown::wide;
 use crate::agent::bots::{lasting::has_read_outside, service as bots};
 use crate::agent::contract::frames::Frame;
 use crate::agent::contract::tool::ToolOutcome;
@@ -156,9 +157,7 @@ async fn a_view_gets_the_answer_the_model_read() {
 async fn only_a_tool_the_agent_calls_by_itself_is_read() {
     let d = desk();
     let mut tools = acme_tools();
-    let mut long = listed("long_words", reads());
-    long["description"] = json!("x".repeat(MAX_TOOL_CHARS + 1));
-    tools.push(long);
+    tools.push(wide("long_words", MAX_TOOL_CHARS / 300 + 1));
     *d.server.tools.lock() = tools;
     d.with_acme().await;
     let chat = chat(&d);
@@ -228,7 +227,7 @@ async fn a_view_reads_only_a_connector_its_chats_bot_has() {
     is_refused(&d, of_bot[0], NOTES, (403, "off")).await;
     update(app, &object(json!({"mcp_enabled": true}))).unwrap();
     d.switch("acme", false).unwrap();
-    is_refused(&d, of_bot[0], NOTES, (403, "off")).await;
+    is_refused(&d, of_bot[0], NOTES, (404, "off")).await;
     assert_eq!(d.server.count("tools/call"), asked);
 
     // A run that was given no connector draws none of their reads.
@@ -314,7 +313,10 @@ async fn a_view_sends_only_so_much() {
     let refused = view(&d, chat, NOTES, json!({"query": long})).await;
     let refused = refused.unwrap_err();
     assert_eq!(outcome(&refused), (422, "refused"));
-    assert!(refused.message.contains("exceed 4000 characters"));
+    assert_eq!(
+        refused.message,
+        "This view would send Acme more than 4000 characters, so nothing was sent."
+    );
     assert!(sent(&d.server).is_empty());
 }
 
@@ -344,6 +346,7 @@ async fn a_failure_is_kept_as_long_as_the_client_keeps_its_own() {
     for broken in [
         json!({"isError": true, "content": [{"type": "text", "text": "boom 7"}]}),
         json!({"content": "boom 7"}),
+        json!("boom 7"),
     ] {
         let d = desk();
         d.with_acme().await;

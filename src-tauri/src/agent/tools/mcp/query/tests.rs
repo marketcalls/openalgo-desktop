@@ -121,9 +121,38 @@ fn names_that_differ_only_in_case_stay_distinct() {
         json!(ask(&two, "SELECT high_2 FROM result").unwrap().rows),
         json!([[2]])
     );
-    let odd = records(&["a \"b\"; DROP"], json!([[7]]));
-    let sql = format!("SELECT {} FROM result", quoted("a \"b\"; DROP"));
-    assert_eq!(json!(ask(&odd, &sql).unwrap().rows), json!([[7]]));
+    let listed = records(&["P/E (x)", "52 W high, \u{20b9}"], json!([[7, 8]]));
+    let sql = "SELECT \"P/E (x)\", \"52 W high, \u{20b9}\" FROM result";
+    assert_eq!(json!(ask(&listed, sql).unwrap().rows), json!([[7, 8]]));
+}
+
+/// A connector names its columns, and a name that could end itself is not
+/// used: the column has one made here, and every value is still there.
+#[test]
+fn a_name_that_could_be_more_than_a_name_is_replaced() {
+    let long = "x".repeat(MAX_NAME + 1);
+    for hostile in [
+        "a\"); DROP TABLE result; --",
+        "a\" TEXT DEFAULT 'x', \"b",
+        "a;b",
+        "a'b",
+        "a\nb",
+        "a\0b",
+        "a`b",
+        "[a]",
+        long.as_str(),
+    ] {
+        let odd = records(&["symbol", hostile], json!([["SBIN", 7]]));
+        let named = columns(&odd);
+        assert_eq!(named[1], ("column_2".to_string(), "INTEGER"), "{hostile:?}");
+        let found = ask(&odd, "SELECT * FROM result").unwrap();
+        assert_eq!(found.columns, ["symbol", "column_2"]);
+        assert_eq!(json!(found.rows), json!([["SBIN", 7]]));
+    }
+    // A name of ours that the answer has as well.
+    let both = records(&["column_2", "a\"b"], json!([[1, 2]]));
+    let found = ask(&both, "SELECT column_2_2 FROM result").unwrap();
+    assert_eq!(json!(found.rows), json!([[2]]));
 }
 
 #[test]

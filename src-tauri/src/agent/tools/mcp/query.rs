@@ -177,14 +177,28 @@ fn sql_type<'a>(values: impl Iterator<Item = &'a Value>) -> &'static str {
     found.unwrap_or("TEXT")
 }
 
-/// The table's columns as a query sees them: names that differ without
-/// regard to case, which SQLite does not look at, and their types.
+/// The longest name of a column that is used as it came.
+const MAX_NAME: usize = 64;
+
+/// Whether the answer's own name for a column may stand in the table's
+/// definition: letters, digits, spaces and a few signs. None of them ends a
+/// quoted name or a statement.
+fn is_plain_name(name: &str) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || " _-./%()&+:#$₹,".contains(c);
+    !name.is_empty() && name.chars().count() <= MAX_NAME && name.chars().all(is_part)
+}
+
+/// The table's columns as a query sees them, and their types: names that
+/// differ without regard to case, which SQLite does not look at. SECURITY:
+/// they are the only text of a connector that becomes a part of an SQL
+/// statement, so one that is not plain ([`is_plain_name`]) gets a name made
+/// here (`column_3`).
 pub fn columns(records: &Records) -> Vec<(String, &'static str)> {
     let mut taken = HashSet::new();
     let named = records.columns.iter().enumerate().map(|(index, column)| {
         let base = match column.trim() {
-            "" => format!("column_{}", index + 1),
-            name => name.to_string(),
+            name if is_plain_name(name) => name.to_string(),
+            _ => format!("column_{}", index + 1),
         };
         let (mut name, mut next) = (base.clone(), 2);
         while !taken.insert(name.to_lowercase()) {
@@ -235,7 +249,11 @@ fn load(
     });
     let declared: Vec<String> = declared.collect();
     let marks = vec!["?"; columns.len()].join(", ");
-    conn.execute_batch(&format!("CREATE TABLE {} ({})", TABLE, declared.join(", ")))?;
+    // One statement and no more: `execute` refuses a second.
+    conn.execute(
+        &format!("CREATE TABLE {} ({})", TABLE, declared.join(", ")),
+        [],
+    )?;
     let mut insert = conn.prepare(&format!("INSERT INTO {} VALUES ({})", TABLE, marks))?;
     for row in &records.rows {
         let cells = row

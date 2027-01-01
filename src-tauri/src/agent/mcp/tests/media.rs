@@ -6,7 +6,7 @@
 
 use super::action::note as save_note;
 use super::desk::{desk, object, Desk};
-use super::permissions::{agent_tools, turn};
+use super::permissions::{agent_tool, agent_tools, turn};
 use crate::agent::contract::frames::Frame;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::contract::viz::VizSink;
@@ -268,11 +268,11 @@ async fn an_answer_from_before_a_sign_out_names_nothing() {
     let c = chat().await;
     let turn = c.turn();
     c.answers(json!([said(OUT)]));
-    let tools = agent_tools(&c.d);
+    let call = agent_tool(&c.d, "call_mcp_tool");
     c.d.t.ctx.agent.stop_all();
     let args = object(json!({"server": "acme", "tool": "search_notes",
                              "arguments": {"query": "SBIN"}}));
-    tools[1].call(&turn, args).await;
+    call.call(&turn, args).await;
     let told = c.show(&turn, OUT).await;
     assert!(told.contains("This address is not one"), "{}", told);
 }
