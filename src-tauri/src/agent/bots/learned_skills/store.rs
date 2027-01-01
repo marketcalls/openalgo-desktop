@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Changes kept for one bot, the newest (the web's `SKILL_CHANGES_KEPT`).
 pub const CHANGES_KEPT: i64 = 200;
@@ -208,6 +208,58 @@ pub fn write_in(
     })
 }
 
+/// One line of a skill's history from a file.
+pub struct Earlier<'a> {
+    pub at: DateTime<Utc>,
+    pub actor: &'a str,
+    pub summary: &'a str,
+    /// The rules before it and after it, as JSON.
+    pub before: Option<&'a str>,
+    pub after: Option<&'a str>,
+}
+
+/// Add a skill from a file under a name the bot has none of, **off**, with
+/// its history and then `change`. Only the newest of that history that fit
+/// beside the bot's own come: [`CHANGES_KEPT`] drops none of its own for
+/// them.
+pub fn import_in(
+    tx: &Transaction<'_>,
+    owner: &Owner,
+    name: &str,
+    rules: &Rules,
+    history: &[Earlier<'_>],
+    change: &Change,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let kept: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM ag_skill_change WHERE user_id = ?1 AND bot_id = ?2",
+        params![owner.user, owner.key()],
+        |r| r.get(0),
+    )?;
+    let room = usize::try_from(CHANGES_KEPT - 1 - kept).unwrap_or(0);
+    for earlier in history.iter().skip(history.len().saturating_sub(room)) {
+        tx.execute(
+            "INSERT INTO ag_skill_change (user_id, bot_id, at, actor, name, summary, before, after)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                owner.user,
+                owner.key(),
+                stamp(earlier.at),
+                earlier.actor,
+                name,
+                first_chars(earlier.summary, SUMMARY_CHARS),
+                earlier.before,
+                earlier.after,
+            ],
+        )?;
+    }
+    let off = Kept {
+        rules: rules.clone(),
+        enabled: false,
+    };
+    put(tx, owner, name, None, Some(off), change, now)
+}
+
 /// One write with its row in the history. A skill that is there keeps its
 /// switch.
 fn put(
@@ -273,6 +325,7 @@ fn put(
 /// One row of the history.
 struct Past {
     id: i64,
+    at: String,
     name: String,
     actor: String,
     summary: String,
@@ -291,7 +344,7 @@ impl Past {
 /// A bot's history, newest first.
 fn history(conn: &Connection, owner: &Owner) -> Result<Vec<Past>> {
     let mut rows = conn.prepare(
-        "SELECT id, name, actor, summary, before, after FROM ag_skill_change
+        "SELECT id, name, actor, summary, before, after, at FROM ag_skill_change
          WHERE user_id = ?1 AND bot_id = ?2 ORDER BY id DESC",
     )?;
     let found = rows
@@ -303,17 +356,19 @@ fn history(conn: &Connection, owner: &Owner) -> Result<Vec<Past>> {
                 r.get::<_, String>(3)?,
                 r.get::<_, Option<String>>(4)?,
                 r.get::<_, Option<String>>(5)?,
+                r.get::<_, String>(6)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     found
         .into_iter()
-        .map(|(id, name, actor, summary, before, after)| {
+        .map(|(id, name, actor, summary, before, after, at)| {
             let kept = |text: Option<String>| -> Result<Option<Kept>> {
                 Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
             };
             Ok(Past {
                 id,
+                at,
                 name,
                 actor,
                 summary,
@@ -322,6 +377,31 @@ fn history(conn: &Connection, owner: &Owner) -> Result<Vec<Past>> {
             })
         })
         .collect()
+}
+
+/// One change as an agent file tells it.
+pub struct Told {
+    /// As stored.
+    pub at: String,
+    pub actor: String,
+    pub summary: String,
+    pub before: Option<Rules>,
+    pub after: Option<Rules>,
+}
+
+/// A bot's history by the name of the skill, the oldest change first.
+pub fn told(conn: &Connection, owner: &Owner) -> Result<HashMap<String, Vec<Told>>> {
+    let mut found: HashMap<String, Vec<Told>> = HashMap::new();
+    for past in history(conn, owner)?.into_iter().rev() {
+        found.entry(past.name).or_default().push(Told {
+            at: past.at,
+            actor: past.actor,
+            summary: past.summary,
+            before: past.before.map(|kept| kept.rules),
+            after: past.after.map(|kept| kept.rules),
+        });
+    }
+    Ok(found)
 }
 
 /// Whether `made` is a skill the bot deleted while the trader had it off,

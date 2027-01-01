@@ -45,7 +45,11 @@ describe('the noticing switch', () => {
     await waitFor(() => expect(control).toBeEnabled())
     expect(control).not.toBeChecked()
     expect(screen.getByText(/billed like an answer/)).toBeInTheDocument()
-    expect(screen.getByText(/nor while the bot uses a skill you uploaded/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /nor while the bot uses a skill you uploaded or holds something from a file you imported/
+      )
+    ).toBeInTheDocument()
     await user.click(control)
 
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({ memory_notice: true })

@@ -291,7 +291,7 @@ pub fn uploaded_skill(
 
 /// A path as Python's `PurePosixPath` splits it: whether it is absolute,
 /// and its parts with empty and `.` parts dropped.
-pub(super) fn posix_parts(path: &str) -> (bool, Vec<&str>) {
+pub(in crate::agent) fn posix_parts(path: &str) -> (bool, Vec<&str>) {
     let parts = path
         .split('/')
         .filter(|p| !p.is_empty() && *p != ".")

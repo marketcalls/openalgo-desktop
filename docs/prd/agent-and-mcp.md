@@ -80,6 +80,23 @@ change decide what is sent.
 - **FR-AI-122** No approval level loosens an order: every order of the Agent still waits for the trader, behind the trading switches, the kill switch and the limits. Only the signed-in trader sets a level; no tool, file or other setting of a bot carries one, and a level that cannot be read asks. (`src-tauri/src/agent/run/calls.rs`)
 - **FR-AI-123** A bot can search its own earlier chats with the trader and names the chat and the day a passage is from. It finds nothing of another bot's chats and nothing that was to be forgotten. (`src-tauri/src/agent/bots/memory/search.rs`)
 
+### Moving the Agent
+
+- **FR-AI-220** The trader saves the whole Agent as one zip: every bot with its memory, learned skills and journal, the uploaded skills, the connectors without their keys, and the Agent's settings. The page counts what the file will hold first. The chats are in it only when the trader ticks them, and the page says that whoever has the file can read them. A file too large to be imported again is not handed out. (`src-tauri/src/agent/transfer/exporter/mod.rs`)
+- **FR-AI-221** The file is OpenAlgo web's (`openalgo.agent`, version 1): a file the web wrote is read here, and one written here is read there. Automations of a file are checked and left out, which the review says, and a file from here has none. (`src-tauri/src/agent/transfer/exporter/documents.rs`)
+- **FR-AI-222** No key leaves in a file and none comes in. Every text, name and number is masked as it is written and as it is read: what looks like a key, and every key the app has saved that has at least 8 characters, whatever it looks like. A connector goes without its key, its sign-in and the values of its headers, and its address without what may be a token. A file with a field called like a credential is refused whole. While the saved values cannot be read, nothing is exported or imported. (`src-tauri/src/agent/transfer/mask.rs`)
+- **FR-AI-223** What a bot was asked to forget is not in its notes, archive, chats, tool steps and journal as a file holds them, nor in the history of its skills. A call in the journal that names it keeps its time, tool, outcome and order numbers and says that its text was left out. A skill the bot has now goes whole, and the page counts the learned ones that still name it. (`src-tauri/src/agent/transfer/exporter/bot.rs`)
+- **FR-AI-224** One bot can be saved as a file from its menu, with its memory and its chats only when ticked, and brought in from the dialog that makes a bot. (`src-tauri/src/agent/transfer/service.rs`)
+- **FR-AI-225** The trader can also bring in an earlier bot file, a zip or a folder of Agent Skills, one SKILL.md, and the reply of another assistant to a prompt the page gives them to copy, as a file or pasted. (`src-tauri/src/agent/transfer/assistant.rs`, `src-tauri/src/agent/transfer/intake.rs`)
+- **FR-AI-226** A file is untrusted. Its size, its number of parts, what it unpacks to and the number of its values are counted before anything is made of them, and one that goes over, names a path outside itself, links, nests or lies about its size is refused whole with the reason. An import runs nothing and starts no answer. (`src-tauri/src/agent/transfer/archive.rs`)
+- **FR-AI-227** Before anything is stored the trader reads what the file adds, what is here already, what gets another name and what is left out and why, and chooses for each bot of the file whether it becomes a new one or goes into one that is here. (`src-tauri/src/agent/transfer/plan/mod.rs`)
+- **FR-AI-228** What is imported is what the trader read. It is worked out again from the same file in the transaction that stores it, and when the Agent changed meanwhile nothing is stored and the trader gets the review as it is now. An import is stored whole or not at all. (`src-tauri/src/agent/transfer/importer.rs`)
+- **FR-AI-229** Everything arrives switched off: an imported bot may not trade, asks for every approval, has no skill on and no model chosen, and uploaded skills are off for every bot. It counts against the same limits as what is made by hand. (`src-tauri/src/agent/transfer/plan/bot.rs`)
+- **FR-AI-230** A connector of a file arrives off and without a key. One that is here already is the trader's own: an imported bot reaches it only when the trader ticked that one, and is never given one the file does not name. (`src-tauri/src/agent/transfer/plan/connectors.rs`)
+- **FR-AI-231** Of the settings in a file only those that keep the Agent safer than it is, or change how it looks or sounds, can be taken over, and only when the trader ticks that. Each is held to what its own settings page accepts. What lets the Agent trade, spend, listen or reach further is shown and never applied. (`src-tauri/src/agent/transfer/settings_policy.rs`)
+- **FR-AI-232** A bot that is here keeps its name, look, model, tools and switches when a file's bot goes into it, and nothing it keeps is dropped to make room. Its instructions and job change, and notes reach its answers, only where the trader ticked them; other notes go to its archive, where it can look them up. (`src-tauri/src/agent/transfer/plan/bot.rs`)
+- **FR-AI-233** Text from a file is text from outside OpenAlgo. Imported notes stand in the prompt apart from the bot's own, as what a file says. A bot that got notes, skills, instructions or a job from a file asks the trader before it keeps or saves anything, in every chat and for good, and notices nothing. Imported chats count as having read text from outside, and imported journal entries are marked. (`src-tauri/src/agent/bots/lasting.rs`)
+
 ### A turn
 
 - **FR-AI-06** An answer goes on when its page is left and is stored in its conversation; a page that comes back shows it from the start and goes on with it. It ends when the trader stops it, deletes the conversation or signs out, at the end of the day, when the app quits, and after 15 minutes at the latest. A spoken answer also ends when its page is left. (`src-tauri/src/agent/run/registry.rs`)
@@ -233,6 +250,10 @@ change decide what is sent.
 | Skills a bot learns | 30, 8,000 characters each |
 | An uploaded skill | 50 files, 200 KB a file, 1 MB in all |
 | Noticing | off; after 6 messages, at most 3 sentences of up to 300 characters |
+| A file to import | 32 MB, 96 MB unpacked, 2,000 parts; a folder 48 MB |
+| Chats in a file | the newest 2,000, with at most 100,000 messages |
+| Journal entries in a file | the newest 20,000 of a bot |
+| Files read | 20 a minute |
 | Agent orders only in analyzer mode | off; can be switched on |
 | Web calls | 10 a turn (at most 50), 200 a day (at most 10,000) |
 | Time for a spoken yes | 30 seconds (5 to 300) |
@@ -260,6 +281,15 @@ change decide what is sent.
 - Full access replaces no script of the trader's without a card. The web does.
 - A bot notices the trader's own sentence. The web keeps the model's wording of
   it and checks only its quote.
+- A file leaves out of a bot's journal and of its skills' history what the bot
+  was asked to forget. The web leaves it out of the notes and chats only.
+- An import is for the review the trader read, and is refused with the new one
+  when the Agent changed meanwhile. The web imports what it then comes to.
+- A bot that holds text from a file asks before it keeps or saves anything. The
+  web treats that text as the bot's own.
+- A file cannot change the voice's provider, model or a longer time limit, nor
+  raise how hard the model thinks, and a name or a voice it brings is held to the
+  voice page's rules. The web applies them when ticked.
 - There are two approval levels. The web's third, Approve for me, leaves
   commands to an engine's own reviewer, and the desktop runs neither.
 - An update keeps the OpenScript and Flow guides on for the built-in bot; on

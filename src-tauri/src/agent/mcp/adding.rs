@@ -27,9 +27,9 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use url::Url;
 
-const MAX_TITLE_CHARS: usize = 80;
-const MAX_DESCRIPTION_CHARS: usize = 500;
-const MAX_USE_FOR_CHARS: usize = 300;
+pub(super) const MAX_TITLE_CHARS: usize = 80;
+pub(super) const MAX_DESCRIPTION_CHARS: usize = 500;
+pub(super) const MAX_USE_FOR_CHARS: usize = 300;
 const MAX_KEY_CHARS: usize = 32;
 
 /// Names a connector may not take: the Agent uses them for something else.
@@ -139,7 +139,7 @@ fn chosen_key(app: &AppState, given: Option<&Value>, title: &str) -> Refused<Str
 }
 
 /// A name nobody holds, made from a title or a host.
-fn free_key(title: &str, taken: &[String]) -> String {
+pub(super) fn free_key(title: &str, taken: &[String]) -> String {
     let words: String = title
         .to_lowercase()
         .chars()

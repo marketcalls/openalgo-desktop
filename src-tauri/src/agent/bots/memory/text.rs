@@ -68,6 +68,76 @@ pub fn first_chars(text: &str, n: usize) -> &str {
         .map_or(text, |(at, _)| &text[..at])
 }
 
+/// How a result's `<tool_result>` block writes what would end an attribute
+/// (`prompts::untrusted::escape_attribute`).
+const ENTITIES: [(&str, char); 5] = [
+    ("&amp;", '&'),
+    ("&lt;", '<'),
+    ("&gt;", '>'),
+    ("&quot;", '"'),
+    ("&#39;", '\''),
+];
+
+/// `text` with every escape of a JSON text, and of a block's attributes,
+/// read once; none when it has none. No JSON is parsed, so it does not matter
+/// what stands around it or where it was cut: an escape that is not whole
+/// stays as it is.
+pub fn unescaped(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut changed) = (text, false);
+    while let Some(at) = rest.find(['\\', '&']) {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let found = escape(from);
+        changed |= found.is_some();
+        match found {
+            Some((c, length)) => {
+                out.push(c);
+                rest = &from[length..];
+            }
+            None => {
+                // Either mark is one byte.
+                out.push_str(&from[..1]);
+                rest = &from[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    changed.then_some(out)
+}
+
+/// The character the escape at the start of `text` stands for, and the
+/// bytes it takes.
+fn escape(text: &str) -> Option<(char, usize)> {
+    let Some(name) = text.strip_prefix('\\') else {
+        let (entity, c) = ENTITIES.iter().find(|(e, _)| text.starts_with(e))?;
+        return Some((*c, entity.len()));
+    };
+    let c = match name.chars().next()? {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        c @ ('/' | '"' | '\\') => c,
+        'u' => return code_units(text),
+        _ => return None,
+    };
+    Some((c, 2))
+}
+
+/// The character of a `\uXXXX`, or of two that are one (a surrogate pair).
+fn code_units(text: &str) -> Option<(char, usize)> {
+    let unit = |at: usize| {
+        let digits = text.get(at..at + 6)?.strip_prefix("\\u")?;
+        let hex = digits.chars().all(|c| c.is_ascii_hexdigit());
+        u16::from_str_radix(digits, 16).ok().filter(|_| hex)
+    };
+    let units = std::iter::once(unit(0)?).chain(unit(6));
+    let c = char::decode_utf16(units).next()?.ok()?;
+    Some((c, 6 * c.len_utf16()))
+}
+
 /// A phrase as whole words, ignoring case and how wide the gaps between them
 /// are.
 pub struct Phrase(Regex);

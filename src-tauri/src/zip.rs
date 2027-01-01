@@ -96,6 +96,11 @@ fn listed(data: &[u8], at: usize) -> Result<(Entry<'_>, usize), Damaged> {
 }
 
 impl Entry<'_> {
+    /// The bytes it takes in the archive.
+    pub fn packed_size(&self) -> u64 {
+        self.packed.len() as u64
+    }
+
     pub fn is_folder(&self) -> bool {
         self.name.ends_with('/')
     }

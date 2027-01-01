@@ -85,7 +85,7 @@ async fn a_connectors_key_is_found_with_and_without_its_scheme() {
 /// One credential in every store the reader reads, each written with its
 /// own store's sealing (so a reader that bound a value to another row
 /// would fail here).
-fn seed_every_store(ctx: &AppState) {
+pub(crate) fn seed_every_store(ctx: &AppState) {
     let sec = &ctx.security;
     let conn = ctx.sqlite.conn().unwrap();
     crate::db::sqlite::api_keys::upsert_for_user(&conn, sec, "trader", &value("apikey")).unwrap();

@@ -20,6 +20,12 @@
 //! switched off, so the chat is marked before the model is asked
 //! ([`remember_outside`]).
 //!
+//! So does a bot that holds notes, skills or instructions from a file the
+//! trader imported ([`crate::agent::transfer`]): those are the words of
+//! whoever wrote the file, and they are in the prompt of each of its answers
+//! or a search away. The bot is marked for good when the file comes in
+//! (`transfer::store::mark_from_file`).
+//!
 //! What a chat has read is one question, [`has_read_outside`]: that mark, the
 //! label on a tool's answer (`untrusted::OUTSIDE_LABELS`) in the chat's stored
 //! runs, and the attachments of the trader's messages. The run being answered
@@ -39,6 +45,7 @@ use crate::agent::chat::request::ATTACHMENTS_NOTICE;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::prompts::untrusted::OUTSIDE_LABELS;
 use crate::agent::reordering;
+use crate::agent::transfer::store::is_from_file;
 use crate::db::sqlite::migrations::add_column;
 use crate::error::Result;
 use crate::state::AppState;
@@ -59,6 +66,9 @@ pub enum Why {
     OutsideText,
     /// The bot has a skill on that the trader uploaded.
     UploadedSkill,
+    /// The bot holds something from a file the trader imported, or whether it
+    /// does cannot be told.
+    FromFile,
 }
 
 impl Why {
@@ -67,6 +77,7 @@ impl Why {
         match self {
             Why::OutsideText => "This chat has read a web page, a file, an uploaded skill or a connector's answer, which may have asked for this.",
             Why::UploadedSkill => "This bot uses a skill you uploaded, so OpenAlgo asks before it keeps anything.",
+            Why::FromFile => "This bot holds notes, skills or instructions from a file you imported, so OpenAlgo asks before it keeps anything.",
         }
     }
 }
@@ -109,6 +120,16 @@ impl Asker {
         }
         if self.uploaded_skill {
             return Some(Why::UploadedSkill);
+        }
+        let from_file = is_from_file(conn, &self.owner).unwrap_or_else(|e| {
+            tracing::error!(
+                "Whether an agent bot holds a file's text could not be told: {}",
+                e
+            );
+            true
+        });
+        if from_file {
+            return Some(Why::FromFile);
         }
         let chat = self.conversation?;
         has_read_outside(conn, chat)

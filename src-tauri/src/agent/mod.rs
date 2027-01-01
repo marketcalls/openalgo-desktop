@@ -58,6 +58,8 @@
 //!   setup gate.
 //! - `safety`: the order guard, the kill switch, the session counters,
 //!   the audit trail and the approval hook.
+//! - `transfer/`: every bot and what each learned as one file, and such a
+//!   file imported (migration `157_agent_transfer`).
 //! - `usage/`: what the answers used, by month and week, and the monthly
 //!   spend limit (migration `118_agent_usage`).
 //!
@@ -107,6 +109,7 @@ pub mod switches;
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
+pub mod transfer;
 pub mod usage;
 pub mod views;
 pub mod voice;
@@ -151,6 +154,8 @@ pub struct AgentModule {
     voice: voice::VoiceModule,
     /// The external data servers, their clients and answers being paged.
     mcp: mcp::ExternalData,
+    /// Whose turn it is to export or import.
+    transfers: transfer::service::Turns,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
@@ -180,6 +185,7 @@ impl AgentModule {
             plan: RwLock::new(Arc::new(NoPlanSignIn)),
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
+            transfers: transfer::service::Turns::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
         }
@@ -188,6 +194,10 @@ impl AgentModule {
     /// The previous closes the charts are coloured against.
     pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
         &self.previous_closes
+    }
+
+    pub(crate) fn transfers(&self) -> &transfer::service::Turns {
+        &self.transfers
     }
 
     /// The toolkits a run is built from.

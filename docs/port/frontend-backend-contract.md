@@ -13,9 +13,9 @@ The raw market data WebSocket is separate: the market data manager,
 `websocket_url` from `/api/websocket/config` and speak the protocol recorded in
 `tests/fixtures/web/websocket/`.
 
-The Python Strategy Host and the Agent are not part of this version
-(maintainer, 2026-10-12), so their pages and routes (`/python/*`,
-`/agent/api/*`) are not listed.
+The Python Strategy Host is not part of this version (maintainer, 2026-10-12),
+so its page and routes (`/python/*`) are not listed. Of the Agent's routes
+(`/agent/api/*`) only those that move the Agent are listed, at the end.
 
 ## Shared shell
 
@@ -185,3 +185,24 @@ Calls with no web route behind them: `authApi.getSession`, `getBrokers`,
 `initiateBrokerAuth` (`/auth/session`, `/auth/brokers`, `/auth/broker/<b>`) and
 `getSimpleHealth` (GET `/health`) exist in the frontend code but nothing calls
 them.
+
+## Moving the Agent
+
+`/agent/api/transfer/*` (web: blueprints/agent_transfer.py at 59a10bb48), for a
+signed-in session. Used by the section "Move your agent" of the Agent's settings
+and the dialogs that export and import one bot. Refusals are `{status, message}`.
+
+- `summary` GET, `?bot=`: what an export would hold, counted.
+- `export` GET, `?bot=&memory=0&chats=1`: the file, `application/zip`. Without
+  `bot` it is the whole Agent; the memory is in it unless `memory=0`, the chats
+  only with `chats=1`.
+- `prompt` GET: the text to paste into another assistant.
+- `check` POST, `?file=&folder=&choices=`, the file as the body: the review.
+  Nothing is stored. `file` is its name, `folder=1` a folder packed by the page,
+  `choices` the trader's choices as JSON.
+- `import` POST, the same and `&review=`: 201 with what was imported. Desktop
+  only: `review` is the `review` of the check's answer. Without it the import is
+  refused (400). When it is no longer that review, the answer is 409 with the new
+  one in `data`, and nothing is stored.
+
+`check` and `import` share 20 requests a minute.
