@@ -176,6 +176,30 @@ async fn one_is_made_with_nothing_the_trader_did_not_give() {
     assert!(b.all().pop().unwrap().fields.options.web_search);
 }
 
+/// Its own orders never start one, so a bot may make one that an order
+/// starts.
+#[tokio::test]
+async fn one_that_waits_for_an_event_is_made_and_said_in_words() {
+    let b = bench();
+    let wanted = json!({
+        "name": "Rejections", "task": "Tell me why it was rejected.",
+        "event": {"on": "order_rejected"},
+    });
+    let request = request(Action::Create, 0, wanted);
+    assert!(b.asks(&request).await.is_none());
+    let told = b
+        .call(&request, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let made = b.all().pop().unwrap();
+    let reply = format!(
+        "Made #{} Rejections (on): When an order of yours is rejected. The trader can",
+        made.id
+    );
+    assert!(told.reply.starts_with(&reply), "{}", told.reply);
+    assert!(!made.fields.options.trading_enabled);
+}
+
 /// What the tool has no argument for is not taken from it either.
 #[tokio::test]
 async fn a_call_names_no_switch_of_it() {

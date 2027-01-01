@@ -11,17 +11,19 @@
 //! A time is claimed by the row of its run: a scheduled time has one row at
 //! most, whoever finds it due first.
 
+pub mod calls;
 pub mod chats;
 pub mod reports;
 pub mod runs;
 
 use super::schedule::Schedule;
+use super::triggers::WaitsFor;
 use crate::agent::also_send::SendTo;
 use crate::agent::bots::store::Owner;
-use crate::agent::conversations::store::{iso, stamp, STORED};
+use crate::agent::conversations::store::{iso, maybe_moment, moment, stamp};
 use crate::db::sqlite::migrations::add_column;
 use crate::error::Result;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::de::DeserializeOwned;
@@ -87,21 +89,6 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     add_column(conn, "ag_conversation", "routine_id", "INTEGER")
 }
 
-/// A stored time.
-pub(super) fn moment(r: &Row<'_>, column: usize) -> rusqlite::Result<DateTime<Utc>> {
-    let text: String = r.get(column)?;
-    NaiveDateTime::parse_from_str(&text, STORED)
-        .map(|at| at.and_utc())
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
-}
-
-pub(super) fn maybe_moment(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<DateTime<Utc>>> {
-    match r.get_ref(column)? {
-        rusqlite::types::ValueRef::Null => Ok(None),
-        _ => moment(r, column).map(Some),
-    }
-}
-
 /// A time as the page reads it; null when there is none.
 pub(super) fn shown(at: Option<DateTime<Utc>>) -> Value {
     at.map_or(Value::Null, |at| iso(&stamp(at)))
@@ -126,17 +113,22 @@ fn as_json<T: Serialize>(value: &T) -> String {
 #[serde(rename_all = "lowercase")]
 pub enum Trigger {
     Schedule,
+    /// Something that happens to an order or a position.
+    Event,
 }
 
 impl Trigger {
     pub fn as_str(self) -> &'static str {
         match self {
             Trigger::Schedule => "schedule",
+            Trigger::Event => "event",
         }
     }
 
     pub fn named(name: &str) -> Option<Trigger> {
-        [Trigger::Schedule].into_iter().find(|t| t.as_str() == name)
+        [Trigger::Schedule, Trigger::Event]
+            .into_iter()
+            .find(|t| t.as_str() == name)
     }
 }
 
@@ -181,6 +173,8 @@ pub struct Fields {
     pub search_words: String,
     /// None for one that waits for something other than a time.
     pub schedule: Option<Schedule>,
+    /// What one waits for that an event starts.
+    pub event: Option<WaitsFor>,
     pub enabled: bool,
     pub options: Options,
     /// The most runs its trigger may start in a day.
@@ -235,7 +229,7 @@ impl Routine {
             "task": fields.task,
             "trigger": self.trigger.as_str(),
             "schedule": fields.schedule.as_ref().map(Schedule::to_json),
-            "event": null,
+            "event": fields.event,
             "has_address": false,
             "enabled": fields.enabled,
             "options": fields.options,
@@ -271,6 +265,7 @@ impl Routine {
                 task: r.get(5)?,
                 search_words: r.get(6)?,
                 schedule: read_json(r, 7)?,
+                event: read_json(r, 20)?,
                 enabled: r.get(8)?,
                 options: read_json(r, 9)?.ok_or(rusqlite::Error::InvalidQuery)?,
                 ai_runs_per_day: r.get(10)?,
@@ -294,7 +289,8 @@ macro_rules! routines {
         concat!(
             "SELECT id, user_id, bot_id, trigger, name, task, search_words, schedule, enabled, \
              options, ai_runs_per_day, runs_left, failures, failed_at, due_from, undo, \
-             created_at, updated_at, delivery_error, delivery_failed_at FROM ag_routine WHERE ",
+             created_at, updated_at, delivery_error, delivery_failed_at, event \
+             FROM ag_routine WHERE ",
             $which
         )
     };
@@ -337,10 +333,27 @@ pub fn of_user(conn: &Connection, user: &str) -> Result<Vec<Routine>> {
 /// with runs left. Each is read on its own, so one that cannot be read holds
 /// up no other.
 pub fn scheduled(conn: &Connection, user: &str) -> Result<Vec<Routine>> {
-    let sql = routines!(
-        "user_id = ?1 AND enabled = 1 AND trigger = 'schedule'
-         AND (runs_left IS NULL OR runs_left > 0) ORDER BY id"
-    );
+    readable(
+        conn,
+        user,
+        routines!(
+            "user_id = ?1 AND enabled = 1 AND trigger = 'schedule'
+             AND (runs_left IS NULL OR runs_left > 0) ORDER BY id"
+        ),
+    )
+}
+
+/// The automations of `user`'s that are on and wait for an event, each read
+/// on its own as those of [`scheduled`].
+pub fn of_events(conn: &Connection, user: &str) -> Result<Vec<Routine>> {
+    readable(
+        conn,
+        user,
+        routines!("user_id = ?1 AND enabled = 1 AND trigger = 'event' ORDER BY id"),
+    )
+}
+
+fn readable(conn: &Connection, user: &str, sql: &str) -> Result<Vec<Routine>> {
     let mut statement = conn.prepare(sql)?;
     let rows = statement.query_map([user], |r| {
         let id: i64 = r.get(0)?;
@@ -373,8 +386,8 @@ pub fn insert(
     let runs_left = repeats(&fields);
     tx.execute(
         "INSERT INTO ag_routine (user_id, bot_id, trigger, name, task, search_words, schedule,
-             enabled, options, ai_runs_per_day, runs_left, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+             enabled, options, ai_runs_per_day, runs_left, created_at, updated_at, event)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
         params![
             owner.user,
             owner.bot,
@@ -388,6 +401,7 @@ pub fn insert(
             fields.ai_runs_per_day,
             runs_left,
             stamp(now),
+            fields.event.as_ref().map(as_json),
         ],
     )?;
     Ok(Routine {
@@ -419,7 +433,7 @@ pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
     tx.execute(
         "UPDATE ag_routine SET name = ?2, task = ?3, search_words = ?4, schedule = ?5,
              enabled = ?6, options = ?7, ai_runs_per_day = ?8, runs_left = ?9, failures = ?10,
-             failed_at = ?11, due_from = ?12, undo = ?13, updated_at = ?14
+             failed_at = ?11, due_from = ?12, undo = ?13, updated_at = ?14, event = ?15
          WHERE id = ?1",
         params![
             routine.id,
@@ -436,6 +450,7 @@ pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
             routine.due_from.map(stamp),
             routine.undo.as_ref().map(as_json),
             stamp(routine.updated_at),
+            fields.event.as_ref().map(as_json),
         ],
     )?;
     Ok(())

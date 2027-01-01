@@ -204,6 +204,67 @@ async fn what_it_cannot_be_is_refused_and_says_why() {
     assert_eq!(v["message"], "A bot has at most 20 automations.");
 }
 
+/// The cases of the web's `TestChecks`.
+#[tokio::test]
+async fn one_that_an_event_starts_has_no_schedule_and_its_trigger_stays() {
+    let h = monday().await;
+    let whole = json!({
+        "name": "Fills", "task": "Look.", "trigger": "event",
+        "event": {"on": "order_filled", "symbol": "sbin"},
+    });
+    let with = |field: &str, value: Value| {
+        let mut body = whole.clone();
+        body[field] = value;
+        body
+    };
+    for (body, says) in [
+        (with("event", Value::Null), "needs the event"),
+        (
+            with("schedule", weekdays()),
+            "started by time has a schedule",
+        ),
+        (
+            with("trigger", json!("schedule")),
+            "started by an event waits",
+        ),
+    ] {
+        let (s, v) = post(&h, "/bots/builtin/routines", body.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{}", body);
+        let message = v["message"].as_str().unwrap();
+        assert!(message.contains(says), "{}: {}", body, message);
+    }
+
+    let id = made_for(&h, "builtin", whole.clone()).await;
+    let card = cards(&h).await.remove(0);
+    assert_eq!(card["trigger"], "event");
+    assert_eq!(
+        card["event"],
+        json!({"on": "order_filled", "symbol": "SBIN"})
+    );
+    assert_eq!(card["described"], "When an order of yours fills, SBIN only");
+    assert_eq!(card["schedule"], Value::Null);
+    assert_eq!(
+        (&card["next_at"], &card["next_runs"]),
+        (&Value::Null, &json!([]))
+    );
+    for (body, says) in [
+        (json!({"trigger": "schedule"}), "set when it is made"),
+        (json!({"schedule": weekdays()}), "started by time"),
+        (json!({"event": {"on": "tides"}}), "The event is one of"),
+    ] {
+        let (s, v) = patch(&h, id, body.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{}", body);
+        assert!(v["message"].as_str().unwrap().contains(says), "{}", v);
+    }
+    let other = json!({"event": {"on": "order_rejected"}});
+    let (s, v) = patch(&h, id, other).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["data"]["described"], "When an order of yours is rejected");
+    let (s, v) = undo(&h, id).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["data"]["event"]["symbol"], "SBIN");
+}
+
 /// What its searches may be built from: what the trader typed on the page,
 /// and never a task a bot wrote, however often the page saves it.
 #[tokio::test]

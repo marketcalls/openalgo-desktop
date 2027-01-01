@@ -17,10 +17,13 @@
 //! **A run whose answer died is found.** Each look asks of every open run
 //! whether it answers or waits, and closes one that does neither
 //! ([`close_broken`]).
+//!
+//! What an event or a call started comes here with its row
+//! ([`super::calls`]), and goes the same way from there.
 
 use super::schedule::TradingDay;
 use super::store::runs::{self, NewRun, OpenRun, Source as By, Status};
-use super::store::{self, chats, Routine};
+use super::store::{self, calls, chats, Routine, Trigger};
 use super::{limits, openings, reports, switches, told};
 use crate::agent::also_send::deliver::{deliver, Outgoing};
 use crate::agent::conversations::store::delete_in;
@@ -390,11 +393,15 @@ impl Job for DueTime {
 
 /// A run with its row and its chat, about to start.
 pub struct Claimed {
-    run: i64,
-    routine: Routine,
-    chat: i64,
-    source: By,
-    message: String,
+    pub(super) run: i64,
+    pub(super) routine: Routine,
+    pub(super) chat: i64,
+    pub(super) source: By,
+    pub(super) message: String,
+    /// Whether it is offered the order tools.
+    pub(super) trading: bool,
+    /// Its message quotes somebody outside OpenAlgo.
+    pub(super) carries_outside: bool,
 }
 
 /// Claim a run of an automation in the caller's transaction, with a chat of
@@ -431,18 +438,26 @@ pub fn claim(
     };
     let chat = chats::open_for_run(tx, &routine, at, now)?;
     runs::answers_in(tx, run, chat)?;
+    // Run now of one that waits for something else is a test: what it waits
+    // for has not happened, so it has no order to offer.
+    let trial = source == By::Manual && routine.trigger != Trigger::Schedule;
     Ok(Some(Claimed {
         run,
         chat,
         source,
-        message: openings::of_a_time(&routine, at, now),
+        message: match trial {
+            true => openings::of_a_trial(&routine),
+            false => openings::of_a_time(&routine, at, now),
+        },
+        trading: routine.fields.options.trading_enabled && !trial,
+        carries_outside: false,
         routine,
     }))
 }
 
 /// Whether a time that was found due still is: no change since has put it
 /// behind the automation.
-fn still_due(routine: &Routine, at: DateTime<Utc>) -> bool {
+pub(super) fn still_due(routine: &Routine, at: DateTime<Utc>) -> bool {
     routine.due_from.is_none_or(|from| at > from)
 }
 
@@ -468,10 +483,10 @@ pub async fn start(app: &Arc<AppState>, run: Claimed, slot: Slot) -> Begun {
             row: run.run,
         },
         message: run.message.clone(),
-        trading: options.trading_enabled,
+        trading: run.trading,
         web_search: options.web_search,
         search_words: Some(run.routine.fields.search_words.clone()),
-        carries_outside: false,
+        carries_outside: run.carries_outside,
     };
     let (row, at) = (run.run, app.now());
     let asked = unattended::start(app, &opening, slot).await;
@@ -505,10 +520,14 @@ fn settle(
                 store::spend_run(&tx, id, ran)?;
                 store::finish_once(&tx, id, ran)?;
             }
+            calls::forget_said(&tx, run.run)?;
             told::runs_again(&tx, id, now)?
         }
         TurnStart::Busy => {
-            runs::give_back(&tx, run.run)?;
+            match run.source {
+                By::Schedule | By::Manual => runs::give_back(&tx, run.run)?,
+                By::Event => calls::wait_again(&tx, run.run)?,
+            }
             delete_in(&tx, run.chat)?;
             After::default()
         }
@@ -541,6 +560,7 @@ fn fail(
     if !runs::failed(tx, run, why, now)? {
         return Ok(After::default());
     }
+    calls::forget_said(tx, run)?;
     if source == By::Schedule {
         finish(tx, routine)?;
     }
@@ -634,12 +654,12 @@ fn close_all(
         // It was read before this transaction, and may have begun since.
         let source = match runs::get(&tx, run.id)? {
             Some(row) if row.status != Status::Starting.as_str() => continue,
-            Some(row) if row.source == By::Schedule.as_str() => By::Schedule,
-            _ => By::Manual,
+            row => row.and_then(|row| By::named(&row.source)),
         };
         if let Some(chat) = run.chat {
             chats::drop_empty(&tx, chat)?;
         }
+        let source = source.unwrap_or(By::Manual);
         told = told.and(fail(&tx, run.id, &routine, source, INTERRUPTED, now)?);
     }
     tx.commit()?;

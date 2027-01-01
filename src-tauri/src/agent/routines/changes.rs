@@ -26,6 +26,7 @@ fn differing(a: &Fields, b: &Fields) -> Vec<String> {
     let differ = [
         ("ai_runs_per_day", a.ai_runs_per_day != b.ai_runs_per_day),
         ("enabled", a.enabled != b.enabled),
+        ("event", a.event != b.event),
         ("name", a.name != b.name),
         ("options", a.options != b.options),
         ("schedule", a.schedule != b.schedule),

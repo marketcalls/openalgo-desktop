@@ -5,7 +5,8 @@ use super::reports::places;
 use super::running::{key, trading_day};
 use super::store::runs::{self, Run};
 use super::store::{shown, Routine};
-use super::{ahead, limits};
+use super::triggers::described;
+use super::{ahead, calls, limits};
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
@@ -46,7 +47,7 @@ impl Seen {
         let next = ahead::next_runs(routine, self.used_today, NEXT_SHOWN, now, &open);
         let first = next.first().filter(|_| fields.enabled).copied();
         let mut card = routine.to_json();
-        card["described"] = json!(schedule.map(|s| s.describe()));
+        card["described"] = json!(described(routine));
         card["next_at"] = shown(first);
         card["next_runs"] = next.into_iter().map(|at| shown(Some(at))).collect();
         card["done"] = json!(passed && !fields.enabled);
@@ -65,7 +66,10 @@ impl Seen {
             return json!({"ahead": null, "line": APPROVAL});
         }
         let line = app.agent.unattended().line();
-        match line.ahead_of(key(self.routine.id)) {
+        // A called run waits by itself; a time, as its automation.
+        let called = self.newest.as_ref().filter(|run| run.is_waiting());
+        let place = called.map_or(key(self.routine.id), |run| calls::key(run.id));
+        match line.ahead_of(place) {
             Some(ahead) => json!({
                 "ahead": ahead,
                 "line": format!("Waiting for a free slot ({} ahead)", ahead),

@@ -23,6 +23,8 @@ const OUTCOME_CHARS: usize = 300;
 /// What became of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    /// It was called, and waits for its turn ([`super::calls`]).
+    Waiting,
     /// It has its row, and its answer is being started.
     Starting,
     /// It answered, or does.
@@ -38,6 +40,7 @@ pub enum Status {
 impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
+            Status::Waiting => "waiting",
             Status::Starting => "starting",
             Status::Started => "started",
             Status::Failed => "failed",
@@ -53,6 +56,8 @@ pub enum Source {
     Schedule,
     /// The trader, with Run now.
     Manual,
+    /// Something that happened to an order or a position.
+    Event,
 }
 
 impl Source {
@@ -60,7 +65,15 @@ impl Source {
         match self {
             Source::Schedule => "schedule",
             Source::Manual => "manual",
+            Source::Event => "event",
         }
+    }
+
+    /// The source a row names.
+    pub fn named(name: &str) -> Option<Source> {
+        [Source::Schedule, Source::Manual, Source::Event]
+            .into_iter()
+            .find(|source| source.as_str() == name)
     }
 }
 
@@ -101,6 +114,11 @@ pub struct Run {
 }
 
 impl Run {
+    /// It was called, and waits for its turn.
+    pub fn is_waiting(&self) -> bool {
+        self.status == Status::Waiting.as_str()
+    }
+
     /// The web's `routine_run_to_dict`, without what only its code runs have.
     pub fn to_json(&self) -> Value {
         json!({
@@ -213,7 +231,7 @@ pub fn claim(tx: &Connection, run: &NewRun<'_>, now: DateTime<Utc>) -> Result<Op
 /// Drop the oldest runs past [`KEPT`], each with its chat unless the trader
 /// wrote in it: none that is open, none that counts for the day, and never
 /// the newest scheduled time, which says what has run.
-fn trim(tx: &Connection, routine: i64, now: DateTime<Utc>) -> Result<()> {
+pub(super) fn trim(tx: &Connection, routine: i64, now: DateTime<Utc>) -> Result<()> {
     let old: Vec<(i64, Option<i64>)> = tx
         .prepare(
             "SELECT id, conversation_id FROM ag_routine_run
@@ -238,8 +256,8 @@ fn trim(tx: &Connection, routine: i64, now: DateTime<Utc>) -> Result<()> {
     Ok(())
 }
 
-/// Record a scheduled time that did not run, and why. It joins the newest row
-/// when that is a time skipped for the same reason: an automation every
+/// Record a time or a call that did not run, and why. It joins the newest row
+/// when that is one skipped for the same reason: an automation every
 /// minute behind a long run adds one row, not hundreds.
 pub fn skip(tx: &Connection, time: &NewRun<'_>, now: DateTime<Utc>) -> Result<bool> {
     let why = cut(time.outcome.unwrap_or_default());
@@ -248,11 +266,17 @@ pub fn skip(tx: &Connection, time: &NewRun<'_>, now: DateTime<Utc>) -> Result<bo
          SET first_for = COALESCE(first_for, scheduled_for), scheduled_for = ?2,
              times = times + 1, finished_at = ?4
          WHERE id = (SELECT MAX(id) FROM ag_routine_run WHERE routine_id = ?1)
-           AND status = 'skipped' AND source = 'schedule' AND outcome = ?3
+           AND status = 'skipped' AND source = ?5 AND outcome = ?3
            AND scheduled_for < ?2
            AND NOT EXISTS (SELECT 1 FROM ag_routine_run
                            WHERE routine_id = ?1 AND source = 'schedule' AND scheduled_for = ?2)",
-        params![time.routine, stamp(time.scheduled_for), why, stamp(now)],
+        params![
+            time.routine,
+            stamp(time.scheduled_for),
+            why,
+            stamp(now),
+            time.source.as_str(),
+        ],
     )?;
     if joined == 1 {
         return Ok(true);
@@ -352,14 +376,15 @@ pub struct OpenRun {
     pub unanswered: bool,
 }
 
-/// The runs of `user`'s automations that have not ended.
+/// The runs of `user`'s automations that have begun and not ended.
 pub fn open(conn: &Connection, user: &str) -> Result<Vec<OpenRun>> {
     let rows = conn
         .prepare(
             "SELECT r.id, r.routine_id, r.conversation_id, r.run_id, r.created_at,
                  COALESCE(p.state, '')
              FROM ag_routine_run r LEFT JOIN ag_paused_run p ON p.run_id = r.run_id
-             WHERE r.finished_at IS NULL AND r.user_id = ?1 ORDER BY r.id",
+             WHERE r.finished_at IS NULL AND r.user_id = ?1 AND r.status <> 'waiting'
+             ORDER BY r.id",
         )?
         .query_map([user], |r| {
             let state: String = r.get(5)?;
@@ -377,14 +402,19 @@ pub fn open(conn: &Connection, user: &str) -> Result<Vec<OpenRun>> {
     Ok(rows)
 }
 
-/// Whether a run of the automation is being started or answers now. One that
-/// waits for the trader holds up no other.
+/// Whether a run of the automation waits for its turn, is being started or
+/// answers now. One that waits for the trader holds up no other.
 pub fn is_running(conn: &Connection, routine: i64) -> Result<bool> {
+    is_running_beside(conn, routine, 0)
+}
+
+/// [`is_running`], of the runs other than `run`.
+pub fn is_running_beside(conn: &Connection, routine: i64, run: i64) -> Result<bool> {
     let sql = "SELECT EXISTS (
                    SELECT 1 FROM ag_routine_run r LEFT JOIN ag_paused_run p ON p.run_id = r.run_id
-                   WHERE r.routine_id = ?1 AND r.finished_at IS NULL
+                   WHERE r.routine_id = ?1 AND r.finished_at IS NULL AND r.id <> ?2
                      AND COALESCE(p.state, '') NOT IN ('paused', 'expired'))";
-    Ok(conn.query_row(sql, [routine], |r| r.get(0))?)
+    Ok(conn.query_row(sql, [routine, run], |r| r.get(0))?)
 }
 
 /// Whether a run of the automation waits for the trader's approval.

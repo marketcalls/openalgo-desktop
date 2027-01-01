@@ -8,6 +8,7 @@
 use super::limits;
 use super::schedule::{parsed, Said, Schedule};
 use super::store::{Fields, Options, ReportPlace, ReportTo, Routine, Trigger};
+use super::triggers::WaitsFor;
 use crate::agent::also_send::SendTo;
 use crate::agent::bots::memory::text::mask;
 use crate::error::Result;
@@ -131,7 +132,7 @@ fn trigger_of(values: &Map<String, Value>) -> Said<Trigger> {
         Some(raw) => raw
             .as_str()
             .and_then(Trigger::named)
-            .ok_or_else(|| "An automation starts at a time: trigger is schedule.".into()),
+            .ok_or_else(|| "trigger is schedule or event.".into()),
     }
 }
 
@@ -144,8 +145,35 @@ fn refuse_code(values: &Map<String, Value>) -> Said<()> {
     Ok(())
 }
 
+/// When it runs, where the request says that: what its kind of trigger needs,
+/// and nothing of another's.
+fn put_trigger(
+    fields: &mut Fields,
+    trigger: Trigger,
+    values: &Map<String, Value>,
+    now: DateTime<Utc>,
+) -> Said<()> {
+    let set = |field: &str| values.get(field).is_some_and(|raw| !raw.is_null());
+    if trigger != Trigger::Event && set("event") {
+        return Err("Only an automation started by an event waits for one.".into());
+    }
+    if trigger != Trigger::Schedule && set("schedule") {
+        return Err("Only an automation started by time has a schedule.".into());
+    }
+    match trigger {
+        Trigger::Schedule if values.contains_key("schedule") => {
+            fields.schedule = Some(schedule_of(values.get("schedule"), now)?);
+        }
+        Trigger::Event if values.contains_key("event") => {
+            fields.event = Some(WaitsFor::checked(values.get("event"))?);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Put what is asked for into `fields`.
-fn put(fields: &mut Fields, asked: &Asked, now: DateTime<Utc>) -> Said<()> {
+fn put(fields: &mut Fields, asked: &Asked, trigger: Trigger, now: DateTime<Utc>) -> Said<()> {
     let values = &asked.values;
     refuse_code(values)?;
     if values.contains_key("name") {
@@ -161,9 +189,7 @@ fn put(fields: &mut Fields, asked: &Asked, now: DateTime<Utc>) -> Said<()> {
             fields.task = task;
         }
     }
-    if values.contains_key("schedule") {
-        fields.schedule = Some(schedule_of(values.get("schedule"), now)?);
-    }
+    put_trigger(fields, trigger, values, now)?;
     if let Some(on) = values.get("enabled") {
         fields.enabled = switch(on, "enabled")?;
     }
@@ -189,6 +215,7 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
         task: String::new(),
         search_words: String::new(),
         schedule: None,
+        event: None,
         enabled: true,
         options: Options {
             web_search: true,
@@ -198,11 +225,17 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
         },
         ai_runs_per_day: limits::USUAL,
     };
-    put(&mut fields, asked, now)?;
+    put(&mut fields, asked, trigger, now)?;
     text(values.get("name"), "name", NAME_CHARS)?;
     text(values.get("task"), "task", TASK_CHARS)?;
-    if trigger == Trigger::Schedule && fields.schedule.is_none() {
-        schedule_of(None, now)?;
+    match trigger {
+        Trigger::Schedule if fields.schedule.is_none() => {
+            schedule_of(None, now)?;
+        }
+        Trigger::Event if fields.event.is_none() => {
+            WaitsFor::checked(None)?;
+        }
+        _ => {}
     }
     Ok((trigger, fields))
 }
@@ -214,7 +247,7 @@ pub fn changed(stored: &Routine, asked: &Asked, now: DateTime<Utc>) -> Said<Fiel
         return Err("What starts an automation is set when it is made: make a new one.".into());
     }
     let mut fields = stored.fields.clone();
-    put(&mut fields, asked, now)?;
+    put(&mut fields, asked, stored.trigger, now)?;
     let turned_on = fields.enabled && !stored.fields.enabled;
     if turned_on && fields.schedule.as_ref().is_some_and(|s| s.has_passed(now)) {
         return Err(PASSED.into());

@@ -28,6 +28,7 @@ use crate::agent::unattended::TurnOrigin;
 use crate::agent::watches;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use rusqlite::types::{Type, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
@@ -36,6 +37,21 @@ pub(crate) const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
 
 pub(crate) fn stamp(now: DateTime<Utc>) -> String {
     now.format(STORED).to_string()
+}
+
+/// A stored time, in a column of a row.
+pub(crate) fn moment(r: &Row<'_>, column: usize) -> rusqlite::Result<DateTime<Utc>> {
+    let text: String = r.get(column)?;
+    NaiveDateTime::parse_from_str(&text, STORED)
+        .map(|at| at.and_utc())
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
+}
+
+pub(crate) fn maybe_moment(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<DateTime<Utc>>> {
+    match r.get_ref(column)? {
+        ValueRef::Null => Ok(None),
+        _ => moment(r, column).map(Some),
+    }
 }
 
 /// A stored time as the web's `_iso`: ISO 8601 with `+00:00`, microseconds

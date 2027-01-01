@@ -11,6 +11,7 @@ use crate::agent::mcp::client::{tool_name, tool_text};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
 use crate::agent::prompts::untrusted::THIRD_PARTY;
+use crate::agent::routines::happenings::origin;
 use crate::agent::tools::service::py_repr;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -162,7 +163,13 @@ async fn fetch(
         }
     }
     let answered = match hub.open(&ctx.app, spec).await {
-        Ok((client, credentials)) => client.call_tool(&credentials, name, sent).await,
+        Ok((client, credentials)) => {
+            // What it does there may reach OpenAlgo's own API.
+            let call = origin::connector_begins(&ctx.app).await;
+            let answered = client.call_tool(&credentials, name, sent).await;
+            origin::connector_ended(&ctx.app, call).await;
+            answered
+        }
         Err(e) => Err(e),
     };
     match answered {

@@ -8,7 +8,8 @@ use crate::agent::reordering::visible;
 use crate::agent::routines::ahead;
 use crate::agent::routines::openings::ist_label;
 use crate::agent::routines::running::trading_day;
-use crate::agent::routines::store::{self, Routine};
+use crate::agent::routines::store::{self, Routine, Trigger};
+use crate::agent::routines::triggers::described as when;
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
@@ -24,12 +25,6 @@ const OTHERS_NOTE: &str =
 pub(super) fn busiest_day(routine: &Routine) -> usize {
     let schedule = routine.fields.schedule.as_ref();
     schedule.map_or(0, |schedule| schedule.busiest_day())
-}
-
-/// When it runs, in words.
-fn when(routine: &Routine) -> String {
-    let schedule = routine.fields.schedule.as_ref();
-    schedule.map(|s| s.describe()).unwrap_or_default()
 }
 
 /// What the trader's card shows of a call: the automation as it is stored
@@ -107,6 +102,7 @@ pub(super) fn told(
     let next: Vec<String> = next.into_iter().map(ist_label).collect();
     let (line, often) = (line(routine), often(routine));
     let ahead = match next.is_empty() {
+        true if routine.trigger != Trigger::Schedule => String::new(),
         true => " It has no time ahead.".to_string(),
         false => format!(" Next: {}.", next.join(", ")),
     };

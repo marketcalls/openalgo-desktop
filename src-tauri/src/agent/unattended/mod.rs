@@ -252,6 +252,7 @@ pub static SOURCES: &[&dyn Source] = &[
     &WATCHES,
     &CHECK_BACKS,
     &crate::agent::routines::running::Scheduled,
+    &crate::agent::routines::calls::Called,
 ];
 
 /// Tell every source that an answer has ended.

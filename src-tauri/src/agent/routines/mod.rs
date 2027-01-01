@@ -7,6 +7,9 @@
 //!   run from its claim to its end. [`limits`], [`switches`]: what holds one
 //!   back. [`openings`]: what the bot is told. [`reports`]: what the trader
 //!   is told.
+//! - [`triggers`]: what starts one besides a time. [`happenings`]: what
+//!   happens to the trader's orders, and whose an order is. [`calls`]: the
+//!   runs such a thing starts.
 //! - [`checks`], [`changes`], [`service`]: making and changing one.
 //!   [`ahead`], [`seen`]: what the page shows.
 //! - [`store`]: the tables. [`told`]: the lines in the Inbox.
@@ -19,8 +22,10 @@
 
 pub mod ahead;
 pub mod by_bot;
+pub mod calls;
 pub mod changes;
 pub mod checks;
+pub mod happenings;
 pub mod limits;
 pub mod openings;
 pub mod reports;
@@ -33,6 +38,7 @@ pub mod switches;
 #[cfg(test)]
 mod tests;
 pub mod told;
+pub mod triggers;
 
 use crate::agent::bots::store::Owner;
 use crate::error::Result;

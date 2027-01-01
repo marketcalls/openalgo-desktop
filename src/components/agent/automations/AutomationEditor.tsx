@@ -68,6 +68,7 @@ const SYMBOL_CHARS = 40
 const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => String(index + 1))
 const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
   { trigger: 'schedule', label: 'Schedule' },
+  { trigger: 'event', label: 'Event' },
 ]
 
 type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) => void
@@ -645,6 +646,9 @@ function SchedulePreviewNote({ draft }: { draft: AutomationDraft }) {
   )
 }
 
+const WHOSE_ORDERS =
+  "Only an order that you, or a program of yours, send through OpenAlgo starts it: not one you place in your broker's own app, and never one that a bot places."
+
 function EventSection({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
   return (
     <section aria-label="Event" className="space-y-4">
@@ -670,7 +674,7 @@ function EventSection({ draft, set }: { draft: AutomationDraft; set: SetDraft })
           </Select>
         )}
       </Field>
-      <Field label="Only for this symbol" hint="The orders your bots place never start it.">
+      <Field label="Only for this symbol" hint={WHOSE_ORDERS}>
         {(id) => (
           <Input
             id={id}

@@ -168,6 +168,26 @@ describe('AutomationEditor', () => {
     })
   })
 
+  it('makes an automation that an order starts, and says whose orders never do', async () => {
+    const user = userEvent.setup()
+    const { onSave } = renderEditor()
+
+    await user.type(screen.getByLabelText('Name'), 'Fills')
+    await user.type(screen.getByLabelText('What to do each run'), 'Say what filled')
+    await user.click(screen.getByRole('tab', { name: 'Event' }))
+    expect(screen.queryByLabelText('Repeats')).not.toBeInTheDocument()
+    await choose('When', 'An order of yours fills')
+    expect(screen.getByText(/never one that a bot places\.$/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Only for this symbol'), 'sbin')
+    await user.click(screen.getByRole('button', { name: 'Add automation' }))
+
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+      trigger: 'event',
+      event: { on: 'order_filled', symbol: 'SBIN' },
+    })
+    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('schedule')
+  })
+
   it('says the alert channels are being read rather than asking to set one up', async () => {
     let answer: (channels: ReportChannel[]) => void = () => {}
     server.channels = new Promise((resolve) => {

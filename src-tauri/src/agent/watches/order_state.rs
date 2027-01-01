@@ -31,7 +31,7 @@ pub struct OrderState {
 
 /// A broker's text on one line, with nothing in it that cannot be seen and
 /// no key, at most `limit` characters.
-fn clean(text: &str, limit: usize) -> String {
+pub(in crate::agent) fn clean(text: &str, limit: usize) -> String {
     let text = redact_secrets(&one_line(&reordering::look(text)));
     text.chars().take(limit).collect()
 }
@@ -91,6 +91,25 @@ impl OrderState {
             reason: String::new(),
             status,
         }
+    }
+
+    /// What is known of it beside its number, for a text that lists it.
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
+        let price = self.price().map(price_text).unwrap_or_default();
+        vec![
+            ("symbol", self.symbol.clone()),
+            ("exchange", self.exchange.clone()),
+            ("action", self.action.clone()),
+            ("quantity", self.quantity.to_string()),
+            ("filled", self.filled.to_string()),
+            ("average price", price),
+            ("reason", self.reason.clone()),
+        ]
+    }
+
+    /// `BUY 50 NIFTY24DECFUT`.
+    pub fn order(&self) -> String {
+        format!("{} {} {}", self.action, self.quantity, self.symbol)
     }
 
     pub fn has_ended(&self) -> bool {
