@@ -6,16 +6,17 @@
 //! the run's tools, its arguments read, and then either run or set aside for
 //! approval: every call of a tool that needs one, and one whose tool asks
 //! for it just then (`AgentTool::asks`), which the run's earlier calls can
-//! be the reason for. Only a call that does nothing but save runs without
-//! one, in a chat at Full access that has read nothing from outside
-//! (`bots::levels`). A call over the limit, to
+//! be the reason for. Only a call that does nothing but save may run without
+//! one, where the chat is at Full access and nothing from outside may have
+//! asked for it (`bots::levels`). A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
 //! once the batch is done.
 
 use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
-use crate::agent::bots::levels;
+use crate::agent::bots::lasting::Why;
+use crate::agent::bots::levels::{self, Verdict};
 use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, Asked, Card, ToolCtx, ToolOutcome};
 use crate::agent::prompts::untrusted::is_from_outside;
@@ -100,15 +101,19 @@ impl Calls<'_> {
                 }
             };
             let asked = self.asked(&tool, &args).await;
-            let by_level = asked.is_none() && self.lets_through(&tool, &args).await;
-            if !by_level && (asked.is_some() || tool.spec().needs_approval) {
-                outcome.pending.push(pending(&call, &tool, args, asked));
-                continue;
-            }
-            let text = if by_level {
-                self.save_by_level(&tool, &call.call_id, args, out).await
-            } else {
-                self.execute(&tool, &call.call_id, args, None, out).await
+            let verdict = match asked {
+                None => self.by_level(&tool, &args).await,
+                Some(_) => Verdict::Asks(None),
+            };
+            let text = match verdict {
+                Verdict::Runs => self.save_by_level(&tool, &call.call_id, args, out).await,
+                Verdict::Asks(why) if asked.is_some() || tool.spec().needs_approval => {
+                    outcome
+                        .pending
+                        .push(pending(&call, &tool, args, asked, why));
+                    continue;
+                }
+                Verdict::Asks(_) => self.execute(&tool, &call.call_id, args, None, out).await,
             };
             outcome
                 .responses
@@ -124,12 +129,14 @@ impl Calls<'_> {
         tool.asks(self.ctx, &checked).await
     }
 
-    /// Whether the chat's approval level answers for a call the trader would
-    /// be asked about: a save, as the chat stands at this moment.
-    async fn lets_through(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> bool {
-        tool.spec().needs_approval
-            && tool.only_saves(args)
-            && levels::answers_for_a_save(self.ctx).await
+    /// What the chat's approval level makes of a call the trader would be
+    /// asked about. It answers for a save alone, as the chat stands at this
+    /// moment.
+    async fn by_level(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> Verdict {
+        if tool.spec().needs_approval && tool.only_saves(args) {
+            return levels::of_a_save(self.ctx).await;
+        }
+        Verdict::Asks(None)
     }
 
     /// Run a save the chat's level answered for. What a card could not have
@@ -298,11 +305,12 @@ fn pending(
     tool: &Arc<dyn AgentTool>,
     args: Map<String, Value>,
     asked: Option<Asked>,
+    why: Option<Why>,
 ) -> PendingCall {
     let spec = tool.spec();
-    let (card, mark) = match asked {
-        Some(asked) => (asked.card, Some(asked.mark)),
-        None => (tool.card(&args), None),
+    let (card, mark, reason) = match asked {
+        Some(asked) => (asked.card, Some(asked.mark), Some(asked.reason)),
+        None => (tool.card(&args), None, why.map(Why::reason)),
     };
     let missing = missing(tool, &args, &card);
     PendingCall {
@@ -313,6 +321,7 @@ fn pending(
             args: card.args,
             missing,
             kind: "confirmation".into(),
+            reason: reason.map(str::to_string),
         },
         call: call.clone(),
         args,

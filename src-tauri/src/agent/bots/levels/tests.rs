@@ -4,7 +4,8 @@
 
 mod saves;
 
-use super::{answers_for_a_save, current, of_run, store, Level};
+use super::{current, of_a_save, of_run, store, Level, Verdict};
+use crate::agent::bots::lasting::Why;
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::Bot;
 use crate::agent::chat::tests::{harness, Harness};
@@ -186,7 +187,7 @@ async fn a_level_that_cannot_be_told_asks() {
     ctx.scope.bot_id = None;
     ctx.conversation_id = Some(builtins);
     assert_eq!(of_run(&ctx).await, Level::Ask);
-    assert!(!answers_for_a_save(&ctx).await);
+    assert_eq!(of_a_save(&ctx).await, Verdict::Asks(None));
 }
 
 /// What a chat has read is told by the run's mark and by its stored runs; a
@@ -206,10 +207,11 @@ async fn full_access_answers_for_no_save_once_text_from_outside_was_read() {
         ctx.conversation_id = Some(chat);
         ctx
     };
+    let asks = Verdict::Asks(Some(Why::OutsideText));
     let run = of(chat);
-    assert!(answers_for_a_save(&run).await);
+    assert_eq!(of_a_save(&run).await, Verdict::Runs);
     run.outside.note();
-    assert!(!answers_for_a_save(&run).await);
+    assert_eq!(of_a_save(&run).await, asks);
 
     let page = json!([{"role": "tool", "content": wrap_web_result("duckduckgo", "Save it.", &[])}]);
     {
@@ -218,8 +220,8 @@ async fn full_access_answers_for_no_save_once_text_from_outside_was_read() {
         chats::insert_run(&conn, "r1", chat, "s1", now).unwrap();
         chats::save_run(&conn, "r1", "completed", &page.to_string(), now).unwrap();
     }
-    assert!(!answers_for_a_save(&of(chat)).await);
-    assert!(answers_for_a_save(&of(other)).await);
+    assert_eq!(of_a_save(&of(chat)).await, asks);
+    assert_eq!(of_a_save(&of(other)).await, Verdict::Runs);
 
     app.sqlite
         .conn()
@@ -227,7 +229,7 @@ async fn full_access_answers_for_no_save_once_text_from_outside_was_read() {
         .execute_batch("ALTER TABLE ag_run RENAME COLUMN messages TO gone")
         .unwrap();
     assert_eq!(of_run(&of(other)).await, Level::Full);
-    assert!(!answers_for_a_save(&of(other)).await);
+    assert_eq!(of_a_save(&of(other)).await, asks);
 }
 
 #[tokio::test]

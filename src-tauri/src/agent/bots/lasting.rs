@@ -11,6 +11,12 @@
 //! chat that has read such a text. The same test keeps the card of a save
 //! that Full access would let through ([`super::levels`]).
 //!
+//! A bot with an uploaded skill on waits as well, in every chat: the skill's
+//! description is in the prompt of each of its answers, whether or not the
+//! model ever opens a page of it. That is told by the skills the answer was
+//! given ([`BotScope`](crate::agent::contract::tool::BotScope)), the ones its
+//! prompt was built from.
+//!
 //! What a chat has read is told by what already marks it: the label on a
 //! tool's answer (`untrusted::OUTSIDE_LABELS`), in the run being answered
 //! ([`OutsideText`](crate::agent::contract::outside::OutsideText)) and in the
@@ -36,9 +42,29 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-const ASK_FIRST: &str = "This chat has read text from outside OpenAlgo, such as a web page, a file, an uploaded skill or a connector's answer, so the trader approves each change first. Make the call again and they are asked.";
+const ASK_FIRST: &str = "Text from outside OpenAlgo may have asked for this, such as a web page, a file, an uploaded skill or a connector's answer, so the trader approves each change first. Make the call again and they are asked.";
 
 const MOVED_ON: &str = "What the trader approved has changed since, so nothing was changed. Read what holds now and make the call again: they are asked about that.";
+
+/// Why a change waits for the trader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The chat has read text from outside OpenAlgo, or what it has read
+    /// cannot be told.
+    OutsideText,
+    /// The bot has a skill on that the trader uploaded.
+    UploadedSkill,
+}
+
+impl Why {
+    /// As the card tells the trader.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Why::OutsideText => "This chat has read a web page, a file, an uploaded skill or a connector's answer, which may have asked for this.",
+            Why::UploadedSkill => "This bot uses a skill you uploaded, so OpenAlgo asks before it keeps anything.",
+        }
+    }
+}
 
 /// Who asks for a change to what a bot keeps, where, and with what approval.
 #[derive(Debug, Clone)]
@@ -47,6 +73,8 @@ pub struct Asker {
     pub conversation: Option<i64>,
     /// The run that asks has read text from outside OpenAlgo.
     pub outside: bool,
+    /// The run was given an uploaded skill.
+    pub uploaded_skill: bool,
     /// The [`mark`] of the change the trader approved.
     pub approved: Option<String>,
 }
@@ -61,21 +89,31 @@ impl Asker {
             },
             conversation: ctx.conversation_id,
             outside: ctx.outside.was_read(),
+            uploaded_skill: ctx.scope.skills.any_uploaded_on(),
             approved: approved.map(str::to_string),
         }
     }
 
-    /// Whether the trader approves each change asked for here. A chat whose
-    /// history cannot be read counts as one that has read outside text.
-    pub fn waits(&self, conn: &Connection) -> bool {
-        self.outside
-            || self.approved.is_some()
+    /// Why the trader approves each change asked for here; none where it is
+    /// made as it comes. A chat whose history cannot be read counts as one
+    /// that has read outside text.
+    pub fn why(&self, conn: &Connection) -> Option<Why> {
+        let outside = self.outside
             || self.conversation.is_some_and(|chat| {
                 has_read_outside(conn, chat).unwrap_or_else(|e| {
                     tracing::error!("What an Agent chat has read could not be told: {}", e);
                     true
                 })
-            })
+            });
+        if outside {
+            return Some(Why::OutsideText);
+        }
+        self.uploaded_skill.then_some(Why::UploadedSkill)
+    }
+
+    /// Whether the trader approves this change, or has.
+    pub fn waits(&self, conn: &Connection) -> bool {
+        self.approved.is_some() || self.why(conn).is_some()
     }
 
     /// Whether the change with this [`mark`] may be stored.
@@ -98,20 +136,21 @@ pub struct Told {
     pub notice: Option<String>,
 }
 
-/// The change `read` finds a request to come to, where the trader is asked
+/// The change `read` finds a request to come to, and why the trader is asked
 /// about it first; none where it is made as it comes, changes nothing or
 /// cannot be made (the call itself says why).
 pub async fn question<T: Send + 'static>(
     app: &Arc<AppState>,
     asker: Asker,
     read: impl FnOnce(&AppState, &Connection, &Asker) -> Result<Option<T>> + Send + 'static,
-) -> Option<T> {
+) -> Option<(T, Why)> {
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
-        if !asker.waits(&conn) {
+        let Some(why) = asker.why(&conn) else {
             return Ok(None);
-        }
-        read(ctx, &conn, &asker)
+        };
+        let change = read(ctx, &conn, &asker)?;
+        Ok(change.map(|change| (change, why)))
     })
     .await
     .unwrap_or_else(|e| {

@@ -14,7 +14,7 @@ mod tests;
 
 use super::memory::service::today;
 use super::memory::text::{clean, first_chars};
-use super::notice::store::OUTSIDE_TEXT;
+use super::notice::store::{OUTSIDE_TEXT, UPLOADED_SKILL};
 use super::service::{of_bot, Kept};
 use super::store::{self as bots, Owner};
 use crate::agent::conversations::store::{iso, stamp};
@@ -152,6 +152,7 @@ fn outcome(call: &Call) -> &'static str {
         (Some("blocked"), _) => "blocked",
         (Some("unknown"), _) => "unknown",
         (Some(OUTSIDE_TEXT), _) => "kept_nothing",
+        (Some(UPLOADED_SKILL), _) => "kept_nothing_skill",
         (_, true) => "done",
         (_, false) => "failed",
     }

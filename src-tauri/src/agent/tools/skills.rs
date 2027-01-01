@@ -8,8 +8,9 @@
 //!
 //! SECURITY: a page of an uploaded skill is labelled as an attachment is
 //! (`untrusted::OPERATOR_SUPPLIED`): the trader uploaded it and did not
-//! necessarily write it. From then on what the bot keeps for good waits for
-//! the trader (`bots::lasting`).
+//! necessarily write it. While a bot has one on, and once a chat has read a
+//! page of one, what the bot keeps for good waits for the trader
+//! (`bots::lasting`).
 //!
 //! **Long text is paged, never truncated.** A reference page runs to 34k
 //! characters and a result is capped at [`SKILL_RESULT_CHARS`]. Cutting it

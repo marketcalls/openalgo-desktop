@@ -3,7 +3,7 @@
 
 use super::read::Item;
 use super::{words, Chat};
-use crate::agent::bots::lasting::Asker;
+use crate::agent::bots::lasting::{Asker, Why};
 use crate::agent::bots::memory::notes::{Action, Request};
 use crate::agent::bots::memory::text::mask;
 use crate::agent::bots::memory::{self, service};
@@ -25,8 +25,10 @@ const NOTICE_ROWS: i64 = 200;
 
 /// What a bot's journal calls a pass.
 pub const NOTICING: &str = "noticing";
-/// How the journal's row of a chat that has read outside text ended.
+/// How the journal's row of a pass ended that kept nothing for
+/// [`Why::OutsideText`], and for [`Why::UploadedSkill`].
 pub const OUTSIDE_TEXT: &str = "outside_text";
+pub const UPLOADED_SKILL: &str = "uploaded_skill";
 
 /// Migration `131_agent_noticed_through`: the last message of a chat a pass
 /// has read; none when it has read none.
@@ -51,8 +53,8 @@ pub enum Found {
     Unread(Unread),
 }
 
-/// The messages a pass is due on. One chat that has read text from outside
-/// is passed over, and its bot's journal says so.
+/// The messages a pass is due on. A chat in which the trader would be asked
+/// about each note is passed over, and its bot's journal says why.
 pub fn unread(app: &AppState, chat: &Chat) -> Result<Found> {
     if !switched_on(app) {
         return Ok(Found::Nothing);
@@ -65,12 +67,12 @@ pub fn unread(app: &AppState, chat: &Chat) -> Result<Found> {
     else {
         return Ok(Found::Nothing);
     };
-    if !asker(chat).waits(&conn) {
+    let Some(why) = asker(chat).why(&conn) else {
         return Ok(Found::Unread(unread));
-    }
+    };
     set_noticed_through(&conn, chat.id, unread.through)?;
     drop(conn);
-    passed_over(app, chat, &unread);
+    passed_over(app, chat, &unread, why);
     Ok(Found::Nothing)
 }
 
@@ -94,7 +96,7 @@ pub fn keep(
         return Ok(0);
     }
     let asker = asker(chat);
-    let outside = asker.waits(&tx);
+    let why = asker.why(&tx);
     let mut kept = 0;
     for item in items {
         let Some(sentence) = words::sentence_of(&item.quote, &unread.messages) else {
@@ -118,8 +120,8 @@ pub fn keep(
     set_noticed_through(&tx, chat.id, unread.through)?;
     tx.commit()?;
     drop(conn);
-    if outside {
-        passed_over(app, chat, unread);
+    if let Some(why) = why {
+        passed_over(app, chat, unread, why);
     } else if kept > 0 {
         let kept = json!({ "kept": kept });
         in_journal(app, chat, kept, true, "success");
@@ -134,6 +136,7 @@ fn asker(chat: &Chat) -> Asker {
         owner: chat.owner.clone(),
         conversation: Some(chat.id),
         outside: chat.outside.was_read(),
+        uploaded_skill: chat.uploaded_skill,
         approved: None,
     }
 }
@@ -148,9 +151,13 @@ fn is_there(conn: &Connection, chat: &Chat) -> Result<bool> {
     Ok(found.is_some_and(|c| c.surface == "chat" && c.bot_id == chat.owner.bot))
 }
 
-fn passed_over(app: &AppState, chat: &Chat, unread: &Unread) {
+fn passed_over(app: &AppState, chat: &Chat, unread: &Unread, why: Why) {
     let messages = json!({"messages": unread.messages.len()});
-    in_journal(app, chat, messages, false, OUTSIDE_TEXT);
+    let status = match why {
+        Why::OutsideText => OUTSIDE_TEXT,
+        Why::UploadedSkill => UPLOADED_SKILL,
+    };
+    in_journal(app, chat, messages, false, status);
 }
 
 fn in_journal(app: &AppState, chat: &Chat, args: serde_json::Value, ok: bool, status: &str) {

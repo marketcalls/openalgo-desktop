@@ -172,6 +172,7 @@ async fn facts_saved_at_once_are_all_kept() {
             owner: owner(None),
             conversation: None,
             outside: false,
+            uploaded_skill: false,
             approved: None,
         };
         let fact = Request {

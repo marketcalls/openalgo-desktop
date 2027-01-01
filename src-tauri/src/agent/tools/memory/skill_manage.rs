@@ -86,10 +86,12 @@ impl AgentTool for SkillManage {
     }
 
     async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
-        let effect = service::asks(&ctx.app, Asker::of(ctx, None), request(args).ok()?).await?;
+        let (effect, why) =
+            service::asks(&ctx.app, Asker::of(ctx, None), request(args).ok()?).await?;
         Some(Asked {
             card: card(&effect),
             mark: mark(&effect),
+            reason: why.reason(),
         })
     }
 

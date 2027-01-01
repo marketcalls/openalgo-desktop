@@ -19,6 +19,8 @@ pub const UPLOADED_ON: Surfaces = Surfaces::CHAT_AND_CHART;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct On {
     name: String,
+    /// The trader uploaded it.
+    uploaded: bool,
     skill: Option<Arc<LoadedSkill>>,
 }
 
@@ -51,7 +53,7 @@ impl RunSkills {
     pub fn of(set: &SkillSet, names: &[String], surface: Surface) -> RunSkills {
         let mut found = RunSkills::default();
         for (spec, skill) in set.iter().filter(|(spec, _)| spec.offered_on(surface)) {
-            found.add(spec.name, spec.title, names, || skill.cloned());
+            found.add((spec.name, spec.title), false, names, || skill.cloned());
         }
         found
     }
@@ -67,16 +69,17 @@ impl RunSkills {
             tracing::error!("The uploaded skills are off for this answer: {}", e);
             Vec::new()
         });
-        for name in uploaded.iter().filter(|name| !registry::is_shipped(name)) {
-            found.add(name, name, names, || uploaded_one(conn, name));
+        let uploaded = uploaded.iter().map(String::as_str);
+        for name in uploaded.filter(|name| !registry::is_shipped(name)) {
+            found.add((name, name), true, names, || uploaded_one(conn, name));
         }
         found
     }
 
     fn add(
         &mut self,
-        name: &str,
-        title: &str,
+        (name, title): (&str, &str),
+        uploaded: bool,
         wanted: &[String],
         load: impl FnOnce() -> Option<Arc<LoadedSkill>>,
     ) {
@@ -84,6 +87,7 @@ impl RunSkills {
         if wanted.contains(&name) {
             self.on.push(On {
                 name,
+                uploaded,
                 skill: load(),
             });
         } else {
@@ -97,6 +101,12 @@ impl RunSkills {
     /// Whether the bot has any skill on here.
     pub fn any_on(&self) -> bool {
         !self.on.is_empty()
+    }
+
+    /// Whether one that is on was uploaded: text of somebody's the trader
+    /// chose, which the prompt of this answer describes.
+    pub fn any_uploaded_on(&self) -> bool {
+        self.on.iter().any(|on| on.uploaded)
     }
 
     /// The names of the skills that are on, the shipped ones first.

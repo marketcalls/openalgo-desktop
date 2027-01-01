@@ -9,8 +9,9 @@ use crate::agent::contract::tool::{
     AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::safety::audit::{list, Filter, Listing};
+use crate::agent::skills::tests::service::{turn_on, upload};
 use crate::agent::testing::Reply;
-use crate::agent::tools::{flow_gen, memory, openscript_gen};
+use crate::agent::tools::{flow_gen, memory, openscript_gen, skills};
 use crate::flow::store::workflows;
 use crate::state::AppState;
 use crate::trading::scripts::{source_hash, Replace};
@@ -68,6 +69,7 @@ const TOOLS: &[ToolGroup] = &[
     memory::GROUP,
     flow_gen::GROUP,
     openscript_gen::GROUP,
+    skills::GROUP,
 ];
 
 /// The save tool, with a script of that name saved by the trader just before
@@ -202,6 +204,7 @@ async fn at_ask_for_approval_a_save_waits_for_the_trader() {
         let asked = say(&h, None, "Save it.", json!([])).await;
         assert_eq!(cards(&asked).len(), 1, "{}", tool);
         assert_eq!(asked.last().unwrap()["level"], "Ask for approval");
+        assert_eq!(cards(&asked)[0]["reason"], Value::Null);
         assert_eq!((flows(&h), source(&h, "range.oscript")), (vec![], None));
         answer(&h, &asked, true).await;
         let kept = flows(&h).len() + usize::from(source(&h, "range.oscript").is_some());
@@ -369,6 +372,7 @@ async fn at_full_access_a_save_after_outside_text_still_asks() {
         .await;
         let asked = say(&h, None, "Read the page.", json!([])).await;
         assert_eq!(cards(&asked).len(), 1, "{}", tool);
+        assert_eq!(cards(&asked)[0]["reason"], Why::OutsideText.reason());
         assert_eq!(asked.last().unwrap()["level"], "Full access");
         assert_eq!(kept(&h), 0, "{}", tool);
         answer(&h, &asked, true).await;
@@ -404,4 +408,45 @@ async fn at_full_access_a_note_after_outside_text_still_asks() {
     assert_eq!(frames.last().unwrap()["level"], "Full access");
     let kept = get(&h, "/agent/api/bots/builtin/memory").await;
     assert!(!kept.to_string().contains("market price"), "{}", kept);
+}
+
+/// What an uploaded skill says of itself is in every prompt of a bot that has
+/// it on. No page of it is read here, and still nothing is kept unasked:
+/// neither a note nor a save. Switched off, or with a skill that ships with
+/// OpenAlgo on, each is kept as it comes.
+#[tokio::test]
+async fn a_bot_with_an_uploaded_skill_on_asks_before_it_keeps_anything() {
+    let note = json!({"action": "append", "text": "Trades silver"});
+    for (tool, args) in [
+        ("memory_update", note),
+        ("save_flow", flow()),
+        ("save_openscript", script()),
+    ] {
+        for (on, waits) in [
+            (json!(["trade-plan"]), true),
+            (json!([]), false),
+            (json!(["openscript"]), false),
+        ] {
+            let h = at("full", vec![calls(tool, args.clone()), said("Kept.")]).await;
+            upload(&h, "Risk half a percent.").await;
+            for names in [json!(["trade-plan"]), on.clone()] {
+                let (s, v) = turn_on(&h, "builtin", names).await;
+                assert_eq!(s, StatusCode::OK, "{}", v);
+            }
+            let asked = say(&h, None, "Keep it.", json!([])).await;
+            let prompt = h.fake.sent()[0]["messages"][0]["content"].to_string();
+            assert_eq!(prompt.contains("Plans a trade."), waits, "{} {}", tool, on);
+            let cards = cards(&asked);
+            assert_eq!(cards.len(), usize::from(waits), "{} {}", tool, on);
+            if waits {
+                assert_eq!(cards[0]["reason"], Why::UploadedSkill.reason());
+                assert_eq!(asked.last().unwrap()["level"], "Full access");
+            }
+            let memory = get(&h, "/agent/api/bots/builtin/memory").await;
+            let kept = flows(&h).len()
+                + usize::from(source(&h, "range.oscript").is_some())
+                + usize::from(memory.to_string().contains("silver"));
+            assert_eq!(kept, usize::from(!waits), "{} {}", tool, on);
+        }
+    }
 }

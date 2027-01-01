@@ -120,6 +120,7 @@ fn chat_with(h: &Harness, bot: Option<i64>, messages: &[&str]) -> Chat {
         owner: owner(bot),
         model_id: None,
         outside: Default::default(),
+        uploaded_skill: false,
     }
 }
 

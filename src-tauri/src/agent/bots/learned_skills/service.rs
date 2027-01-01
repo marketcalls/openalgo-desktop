@@ -43,7 +43,7 @@ fn made_of(
 
 /// What the trader is asked before `request` is carried out
 /// ([`lasting::question`]).
-pub async fn asks(app: &Arc<AppState>, asker: Asker, request: Request) -> Option<Effect> {
+pub async fn asks(app: &Arc<AppState>, asker: Asker, request: Request) -> Option<(Effect, Why)> {
     lasting::question(app, asker, move |_, conn, asker| {
         Ok(match made_of(conn, asker, &request)? {
             Ok(Plan::Change(made)) => Some(made.effect),

@@ -281,6 +281,8 @@ pub struct Asked {
     /// Names that change. The approved call is run with it, and makes no
     /// other.
     pub mark: String,
+    /// Why the trader is asked, as the card tells them.
+    pub reason: &'static str,
 }
 
 /// One Agent tool.

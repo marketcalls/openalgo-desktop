@@ -19,7 +19,8 @@
 //! - a chat that has read text from outside OpenAlgo is not read at all: a
 //!   page repeated in an answer could tell the model what to list. The
 //!   journal says so. Should it read one meanwhile, the write refuses
-//!   ([`lasting`](super::lasting));
+//!   ([`lasting`](super::lasting)). Nor is a chat of a bot with an uploaded
+//!   skill on, whose words are in each of its prompts;
 //! - a noticed note is information, as every note is, and the trader sees it
 //!   in the bot's memory and in its journal, and can undo it.
 //!
@@ -61,6 +62,8 @@ pub struct Chat {
     model_id: Option<i64>,
     /// Whether the answer read text from outside.
     outside: OutsideText,
+    /// Whether it was given a skill the trader uploaded.
+    uploaded_skill: bool,
 }
 
 impl Chat {
@@ -75,6 +78,7 @@ impl Chat {
             },
             model_id,
             outside: ctx.outside.clone(),
+            uploaded_skill: ctx.scope.skills.any_uploaded_on(),
         })
     }
 }

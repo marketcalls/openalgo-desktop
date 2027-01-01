@@ -5,7 +5,7 @@
 
 use super::super::service::{asks, update};
 use super::{owner, request, Action};
-use crate::agent::bots::lasting::Asker;
+use crate::agent::bots::lasting::{Asker, Why};
 use crate::agent::bots::memory::notes::{Effect, Request};
 use crate::agent::bots::tests::page::{
     answer, answered, calls, cards, chat_of, notices, reads_and as reads_and_calls, said, say,
@@ -233,6 +233,7 @@ async fn the_write_itself_takes_no_change_the_trader_was_not_shown() {
         owner: owner(None),
         conversation: chat,
         outside,
+        uploaded_skill: false,
         approved: approved.map(str::to_string),
     };
     let fact = || Request {
@@ -264,7 +265,10 @@ async fn the_write_itself_takes_no_change_the_trader_was_not_shown() {
         keeps: Some("Likes gold".into()),
         ..Effect::default()
     };
-    assert_eq!(asks(&app, asker(false, None), fact()).await, Some(expected));
+    assert_eq!(
+        asks(&app, asker(false, None), fact()).await,
+        Some((expected, Why::OutsideText))
+    );
     assert!(update(&app, asker(false, None), fact()).await.is_err());
     assert_eq!(memory(&h).await["revision"], 0);
 }

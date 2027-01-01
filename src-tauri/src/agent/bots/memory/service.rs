@@ -6,7 +6,7 @@ use super::search::{self, Recalled, MAX_CHARS};
 use super::store::{self, Actor, Change, Outcome};
 use super::text::{filled_lines, mask, quoted};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
-use crate::agent::bots::lasting::{self, mark, Asker, Told};
+use crate::agent::bots::lasting::{self, mark, Asker, Told, Why};
 use crate::agent::bots::service::{of_bot, Kept};
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::reply::Refusal;
@@ -34,7 +34,7 @@ pub fn today(app: &AppState) -> NaiveDate {
 
 /// What the trader is asked before `request` is carried out
 /// ([`lasting::question`]).
-pub async fn asks(app: &Arc<AppState>, asker: Asker, request: Request) -> Option<Effect> {
+pub async fn asks(app: &Arc<AppState>, asker: Asker, request: Request) -> Option<(Effect, Why)> {
     lasting::question(app, asker, move |ctx, conn, asker| {
         let memory = store::read(conn, &asker.owner)?;
         let written = made_of(ctx, conn, asker, &memory, &request)?;

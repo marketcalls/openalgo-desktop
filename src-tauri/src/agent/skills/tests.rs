@@ -22,7 +22,7 @@ use crate::agent::tools::skills::{GROUP, SKILL_RESULT_CHARS};
 use crate::agent::tools::testing::ctx;
 use serde_json::{json, Map, Value};
 
-mod service;
+pub(crate) mod service;
 mod uploads;
 
 const DEMO_SKILL_MD: &str = "---

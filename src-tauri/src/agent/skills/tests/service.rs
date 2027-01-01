@@ -30,7 +30,7 @@ async fn send(h: &Harness, method: &str, path: &str, data: Vec<u8>) -> (StatusCo
 }
 
 /// Upload a pack with this page beside [`MD`].
-async fn upload(h: &Harness, page: &str) -> Value {
+pub(crate) async fn upload(h: &Harness, page: &str) -> Value {
     let pack = packed(&[("SKILL.md", MD), ("pages/sizing.md", page)]);
     let (s, v) = send(h, "POST", &format!("{}?file=plan.zip", UPLOADED), pack).await;
     assert_eq!(s, StatusCode::CREATED, "{}", v);
@@ -52,7 +52,7 @@ async fn listed(h: &Harness, bot: &str) -> Value {
     v["data"].clone()
 }
 
-async fn turn_on(h: &Harness, bot: &str, names: Value) -> (StatusCode, Value) {
+pub(crate) async fn turn_on(h: &Harness, bot: &str, names: Value) -> (StatusCode, Value) {
     let path = format!("/agent/api/bots/{}/skills-on", bot);
     h.json("PUT", &path, Some(json!({ "skills": names }))).await
 }

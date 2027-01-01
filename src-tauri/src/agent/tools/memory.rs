@@ -198,10 +198,12 @@ impl AgentTool for MemoryTool {
         let Kind::Update = self.kind else {
             return None;
         };
-        let effect = service::asks(&ctx.app, Asker::of(ctx, None), request(args).ok()?).await?;
+        let (effect, why) =
+            service::asks(&ctx.app, Asker::of(ctx, None), request(args).ok()?).await?;
         Some(Asked {
             card: card(&effect),
             mark: mark(&effect),
+            reason: why.reason(),
         })
     }
 

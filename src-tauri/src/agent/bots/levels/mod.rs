@@ -7,7 +7,7 @@
 //! | reads, or keeps the bot's own notes | runs | runs |
 //! | saves a new OpenScript or a flow | a card | runs, approved by the level |
 //! | replaces an OpenScript | a card | a card |
-//! | saves an OpenScript or a flow, or keeps something, after the chat read text from outside | a card | a card |
+//! | saves an OpenScript or a flow, or keeps something, where text from outside may have asked for it | a card | a card |
 //! | places, changes, cancels or closes an order | the order rules | the order rules |
 //!
 //! SECURITY: no level loosens an order. The level is asked about a call whose
@@ -16,10 +16,10 @@
 //! trader's approval of each one. Nor does it answer for a card a call asks
 //! for itself ([`super::lasting`]).
 //!
-//! SECURITY: nor does it answer for a save a page, a file or a connector may
-//! have asked for. Once the chat has read such a text, told by the same test
-//! that makes a note wait ([`Asker::waits`]), the card comes up at every level.
-//! The web lets that save through.
+//! SECURITY: nor does it answer for a save that a page, a file, a connector or
+//! an uploaded skill may have asked for. Where a note waits for the trader
+//! ([`Asker::why`], the one test of both), the card of a save comes up at
+//! every level. The web lets that save through.
 //!
 //! SECURITY: only the trader sets a level, through [`service`]. It is in no
 //! tool's arguments and not among a bot's fields ([`super::Bot`]), so nothing
@@ -48,7 +48,7 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
-use super::lasting::Asker;
+use super::lasting::{Asker, Why};
 use super::store::Owner;
 use crate::agent::contract::tool::ToolCtx;
 use crate::error::Result;
@@ -88,7 +88,7 @@ impl Level {
     fn hint(self) -> &'static str {
         match self {
             Level::Ask => "Asks you before it saves an OpenScript or a flow. Reading runs without asking.",
-            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. Once the chat has read something from outside OpenAlgo, such as a web page or a file, it also asks before it saves or remembers anything.",
+            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. It also asks before it saves or remembers anything once the chat has read something from outside OpenAlgo, such as a web page or a file, and always while the bot uses a skill you uploaded.",
         }
     }
 }
@@ -129,17 +129,29 @@ pub async fn of_run(ctx: &ToolCtx) -> Level {
         .unwrap_or(Level::Ask)
 }
 
-/// Whether the level answers for a save in the run of `ctx`, as the chat
-/// stands at this moment: at Full access, and where nothing from outside
-/// OpenAlgo has been read that may have asked for it. What cannot be read
-/// does not answer.
-pub async fn answers_for_a_save(ctx: &ToolCtx) -> bool {
+/// What a level makes of a save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Full access answers for it.
+    Runs,
+    /// The trader is asked; why, where Full access alone would not have.
+    Asks(Option<Why>),
+}
+
+/// What becomes of a save in the run of `ctx`, as the chat stands at this
+/// moment: it runs at Full access, where nothing from outside OpenAlgo may
+/// have asked for it. Where that cannot be read, the trader is asked.
+pub async fn of_a_save(ctx: &ToolCtx) -> Verdict {
     let asker = Asker::of(ctx, None);
     ctx.app
         .blocking(move |app| {
             let conn = app.sqlite.conn()?;
             let level = current(&conn, &asker.owner, asker.conversation)?;
-            Ok(level == Some(Level::Full) && !asker.waits(&conn))
+            if level != Some(Level::Full) {
+                return Ok(Verdict::Asks(None));
+            }
+            let why = asker.why(&conn);
+            Ok(why.map_or(Verdict::Runs, |why| Verdict::Asks(Some(why))))
         })
         .await
         .unwrap_or_else(|e| {
@@ -147,7 +159,7 @@ pub async fn answers_for_a_save(ctx: &ToolCtx) -> bool {
                 "Whether an agent save needs a card could not be read: {}",
                 e
             );
-            false
+            Verdict::Asks(None)
         })
 }
 

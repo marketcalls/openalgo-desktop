@@ -1,11 +1,12 @@
 //! SECURITY: nobody is there to approve what a pass keeps, so a chat that
-//! has read text from outside OpenAlgo is passed over, and the journal of
-//! its bot says so.
+//! has read text from outside OpenAlgo is passed over, as is every chat of a
+//! bot with an uploaded skill on, and the journal of the bot says so.
 
 use super::super::read::parse;
 use super::super::store::{keep, unread, Found};
 use super::*;
 use crate::agent::bots::tests::page::{calls, with_a_page};
+use crate::agent::skills::tests::service::{turn_on, upload};
 use tokio_util::sync::CancellationToken;
 
 /// The journal's calls, once there is one.
@@ -75,4 +76,40 @@ async fn nothing_is_kept_when_the_chat_reads_a_page_meanwhile() {
     assert_eq!(keep(h.ctx(), &chat, &read, &items, &stop).unwrap(), 0);
     assert_eq!(notes(&h), "");
     assert_eq!(told(&h).await[0]["outcome"], "kept_nothing");
+}
+
+/// The model of a pass is not asked either. The skill switched off, the next
+/// messages are read.
+#[tokio::test]
+async fn a_bot_with_an_uploaded_skill_on_has_nothing_noticed() {
+    let h = noticing(vec![
+        said("Noted."),
+        said("Noted."),
+        lists(json!([uses_zerodha()])),
+    ])
+    .await;
+    upload(&h, "Risk half a percent.").await;
+    turn_on(&h, "builtin", json!(["trade-plan"])).await;
+    let chat = chat_with(&h, None, &SAID[..5]);
+    say(&h, Some(chat.id), "I hold no stocks.", json!([])).await;
+    let calls = told(&h).await;
+    assert_eq!(
+        (&calls[0]["tool"], &calls[0]["outcome"], &calls[0]["line"]),
+        (
+            &json!("noticing"),
+            &json!("kept_nothing_skill"),
+            &json!("messages=6")
+        )
+    );
+    assert_eq!((asked(&h), notes(&h).as_str()), (1, ""));
+
+    turn_on(&h, "builtin", json!([])).await;
+    says(&h, chat.id, &SAID);
+    say(&h, Some(chat.id), "I hold no stocks.", json!([])).await;
+    within("the sentence to be kept", async {
+        while !notes(&h).ends_with(ZERODHA) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }
