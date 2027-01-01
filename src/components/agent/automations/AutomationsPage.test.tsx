@@ -13,6 +13,7 @@ import type {
   RoutineScope,
   RoutineValues,
 } from '@/api/agentRoutines'
+import { axe } from '@/test/a11y-utils'
 import {
   EVERY_MARKET_MINUTE,
   routine,
@@ -692,6 +693,22 @@ describe("An automation's row menu", () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' })
     )
     await waitFor(() => expect(server.deleted).toEqual([1]))
+  })
+
+  it('has no accessibility findings in its list, a card and its calendar', async () => {
+    server.routines = [
+      routine(1),
+      routine(2, { name: 'Expiry look', done: true, enabled: false, next_at: null }),
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Open Open check' }))
+    await screen.findByRole('button', { name: /^See run of Open check/ })
+    expect(await axe(document.body)).toHaveNoViolations()
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('tab', { name: 'Calendar' }))
+    expect(await axe(document.body)).toHaveNoViolations()
   })
 
   it('runs it now', async () => {

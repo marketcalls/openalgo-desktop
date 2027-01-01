@@ -350,8 +350,13 @@ function Toolbar({ bot, bots, view, adding, switches, onChangeBot, onView, onAdd
         onValueChange={(value) => onView(value === 'calendar' ? 'calendar' : 'list')}
       >
         <TabsList aria-label="Show as">
-          <TabsTrigger value="list">List</TabsTrigger>
-          <TabsTrigger value="calendar">Calendar</TabsTrigger>
+          {/* The list and the calendar are no panels of these tabs, so neither names one. */}
+          <TabsTrigger value="list" aria-controls={undefined}>
+            List
+          </TabsTrigger>
+          <TabsTrigger value="calendar" aria-controls={undefined}>
+            Calendar
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       {bot === 'all' ? (

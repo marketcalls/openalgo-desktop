@@ -274,7 +274,8 @@ function StartedBy({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
       >
         <TabsList aria-label="Started by" className="w-full">
           {TRIGGERS.map(({ trigger, label }) => (
-            <TabsTrigger key={trigger} value={trigger}>
+            // The fields below are no panel of these tabs, so none is named.
+            <TabsTrigger key={trigger} value={trigger} aria-controls={undefined}>
               {label}
             </TabsTrigger>
           ))}

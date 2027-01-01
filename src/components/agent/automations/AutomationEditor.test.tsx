@@ -9,6 +9,7 @@ import type {
   RoutineValues,
   SchedulePreview,
 } from '@/api/agentRoutines'
+import { axe } from '@/test/a11y-utils'
 import { EVERY_MARKET_MINUTE, routine, WEEKDAYS_PREVIEW } from '@/test/automationFixtures'
 import { refusal } from '@/test/botFixtures'
 import { renderWithQuery } from '@/test/queryRender'
@@ -234,6 +235,18 @@ describe('AutomationEditor', () => {
       check: { type: 'url', url: 'https://example.com/notices' },
       task: 'Tell me if it matters',
     })
+  })
+
+  it('has no accessibility findings, whatever starts it', async () => {
+    const user = userEvent.setup()
+    renderEditor()
+
+    for (const trigger of ['Event', 'Webhook', 'Schedule']) {
+      await user.click(screen.getByRole('tab', { name: trigger }))
+      expect(await axe(document.body)).toHaveNoViolations()
+    }
+    await user.click(screen.getByRole('radio', { name: 'Check then AI' }))
+    expect(await axe(document.body)).toHaveNoViolations()
   })
 
   it('says the alert channels are being read rather than asking to set one up', async () => {
