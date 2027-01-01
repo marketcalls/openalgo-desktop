@@ -805,6 +805,8 @@ Feature: The Agent and the chart Assistant
 
   # Source: src/components/agent/ContextRing.tsx
   # Test: src/pages/agent/AgentChat.context.test.tsx "rings the last answer's share of the model's window"
+  # Test: src/pages/agent/AgentChat.context.test.tsx "rings the window of its bot's own model, not the default's"
+  # Test: src/components/trading/AgentPanel.test.tsx "rings the window of the bot's own model, not the default's"
   # Test: src/components/agent/ContextRing.test.tsx "is honest with %s"
   # Test: src/lib/agent/compaction.test.ts "has none once a summary follows the answer it measured"
   @FR-AI-170
@@ -816,6 +818,7 @@ Feature: The Agent and the chart Assistant
     Examples:
       | measured                                                 | text                                            |
       | filled 150,000 of the 200,000 tokens the model can read  | that 75% is used                                |
+      | filled 150,000 of the 300,000 its bot's own model can    | that 50% is used                                |
       | ran on a model whose size is not known                   | the tokens, and that the size is not known      |
       | was followed by a summary                                | that the next answer measures again             |
 
