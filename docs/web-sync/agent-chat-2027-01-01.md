@@ -103,3 +103,20 @@ marks for a call that only loaded a tool's details, was misnamed or declined, an
 a command's output as it comes (all from engines, which are not decided yet), the
 bot's mascot in front of the line (with the bots), and a connector's own view and
 media (with the connectors).
+
+## The quick model (#2596, #2609, #2611)
+
+The rules for what is a simple question and which model is the quick one are the
+web's, with its cases as tests. What the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| Tools of a quick answer | None that orders; one that saves a Flow or a script, or acts in a connector, still asks | None that asks for an approval first | The quick model reads and explains; it changes nothing of the trader's |
+| A message sent into a quick answer | Goes into it, so "Buy 10 SBIN" is read by a model with no order tools | Waits for an answer of its own | It was written for the model the trader chose |
+| A quick model that cannot be used (its key is gone) | The message is refused | The chosen model answers | The trader never chose the quick one for this message |
+| A question in another script | Simple, whatever it asks: the word lists are English | Stays on the chosen model | "Buy" and "write" are not seen in it |
+| An answer that took a message in | Only its last part says whether a tool ran | The whole answer does | A question after an answer with tools stays on the chosen model |
+| The prompt of a quick answer while Trading is on | Says that Trading is disabled | Adds that this answer alone has no order tools, and how to ask for an order | The model would tell the trader to switch on what is on |
+| The warning that the spend limit is close | Stored with the answer | The same, since this change; it was lost when the chat was opened again | |
+
+The web names the quick model of an engine too; the desktop has no engines.

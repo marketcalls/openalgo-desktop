@@ -6,6 +6,7 @@
 
 use super::{operator_history, paused_state, still_answering, Caller, Refusal, NOT_FOUND};
 use crate::agent::contract::approval::{Decision, DecisionScope};
+use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
 use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx};
 use crate::agent::contract::viz::VizSink;
@@ -14,6 +15,7 @@ use crate::agent::follow_ups::{self, store::Asked};
 use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
+use crate::agent::quick_model;
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::steering::Switches;
 use crate::agent::run::{history, PausedState};
@@ -222,6 +224,8 @@ pub struct Turnkey {
     pub model_id: Option<i64>,
     pub effort: Option<String>,
     pub require_vision: bool,
+    /// How many files ride with the question.
+    pub files: usize,
     /// A resume: a failure reads "Could not resume the run".
     pub resuming: bool,
     /// When the request came in ([`ToolCtx::approved_at`]).
@@ -237,16 +241,14 @@ pub struct RunParts {
     pub tools: Vec<Arc<dyn AgentTool>>,
     pub history: Vec<ChatMessage>,
     pub client: Arc<ModelClient>,
-    /// Shown before the answer: the spend limit is close.
-    pub notice: Option<String>,
-    /// Shown before the answer: the chat's summary, when no page was told of
-    /// it yet.
-    pub summary: Option<Summary>,
+    /// What the trader is told before the answer.
+    pub told_first: Vec<Frame>,
     /// The model the question or its chat names, for the chat's next summary.
     pub model_id: Option<i64>,
-    /// What the question was sent with: a message goes into its answer only
-    /// when it was sent with the same.
-    pub switches: Switches,
+    /// What the question was sent with, for an answer that takes messages in:
+    /// only one sent with the same goes into it. None for a spoken answer and
+    /// the quick model's.
+    pub switches: Option<Switches>,
 }
 
 pub(crate) fn model_refusal(e: ModelError) -> Refusal {
@@ -301,12 +303,18 @@ async fn reads(
     .map_err(|e| internal("Agent run reads", e))
 }
 
-/// The model the turn runs on, once it may answer it, with the month's
-/// spending notice.
-async fn model_for(
-    app: &Arc<AppState>,
-    key: &Turnkey,
-) -> Result<(ResolvedModel, Option<String>), Refusal> {
+/// The model that answers a turn.
+struct Answerer {
+    model: ResolvedModel,
+    /// It is the quick model, for this message alone.
+    quick: bool,
+    /// The month's spending notice.
+    notice: Option<String>,
+}
+
+/// The model the turn runs on, once it may answer it: the chosen one, or its
+/// provider's quick one for a short question.
+async fn model_for(app: &Arc<AppState>, key: &Turnkey) -> Result<Answerer, Refusal> {
     let model = app
         .agent
         .resolver()
@@ -325,13 +333,90 @@ async fn model_for(
             model.display_name
         );
     }
-    // An approval finishes what the trader has already started.
-    let notice = if key.resuming {
-        None
-    } else {
-        spend_cap::check(app, &model).await?
-    };
-    Ok((model, notice))
+    // An approval finishes what the trader has already started, with the
+    // model that asked for it.
+    if key.resuming {
+        return Ok(Answerer {
+            model,
+            quick: false,
+            notice: None,
+        });
+    }
+    let quick = quick_model::for_question(
+        app,
+        &model,
+        key.conversation.id,
+        &key.operator_message,
+        key.files,
+    )
+    .await;
+    let is_quick = quick.is_some();
+    let model = quick.unwrap_or(model);
+    let notice = spend_cap::check(app, &model).await?;
+    Ok(Answerer {
+        model,
+        quick: is_quick,
+        notice,
+    })
+}
+
+/// What a page is told before the answer, in the web's order: the chat's
+/// summary when no page was told of it yet, the quick model, the warning that
+/// the spend limit is close.
+fn told_first(summary: Option<Summary>, answerer: &Answerer) -> Vec<Frame> {
+    let summary = summary.map(|s| Frame::Compaction {
+        by: s.by,
+        message_id: WireId::Number(s.id),
+        summary: s.text,
+    });
+    let quick = answerer.quick.then(|| Frame::QuickModel {
+        model: answerer.model.display_name.clone(),
+    });
+    let warning = answerer.notice.clone().map(|message| Frame::Notice {
+        level: NoticeLevel::Warning,
+        message,
+    });
+    [summary, quick, warning].into_iter().flatten().collect()
+}
+
+/// A run's tools. The quick model is given none that asks for an approval
+/// first, whatever toolkit it is from: it reads and explains, and changes
+/// nothing of the trader's.
+fn tools_for(app: &AppState, ctx: &ToolCtx, quick: bool) -> Vec<Arc<dyn AgentTool>> {
+    let mut tools = build_tools(app.agent.toolkits(), ctx);
+    if quick {
+        tools.retain(|t| !t.spec().needs_approval);
+    }
+    tools
+}
+
+/// The run's system prompt: the sections of its surface, what the trader
+/// set, the chat's summary and what this message alone adds.
+fn system_prompt(
+    app: &AppState,
+    key: &Turnkey,
+    r: &Reads,
+    caps: &Capabilities,
+    quick: bool,
+) -> String {
+    let mut lines = key.runtime_lines.clone();
+    if quick && key.trading_asked {
+        lines.push(quick_model::TOLD.into());
+    }
+    let mut extra = extra_sections(app, key.surface, caps, &r.web_sources);
+    extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
+    prompts::build_system_prompt(&SystemPrompt {
+        surface: Some(key.surface),
+        trading_enabled: caps.trading_enabled,
+        analyzer_mode: r.analyzer,
+        now: Some(app.now().with_timezone(&chrono_tz::Asia::Kolkata)),
+        override_text: r.settings.system_prompt_override.as_deref(),
+        extra_sections: extra,
+        extra_runtime_lines: lines,
+        voice_agent_name: r.settings.voice_agent_name.as_deref(),
+        max_chars: Some(prompts::max_prompt_chars()),
+        addresses: Some(addresses(app)),
+    })
 }
 
 /// Resolve the model and build the run's context, tools, prompt and
@@ -341,7 +426,8 @@ pub async fn run_parts(
     key: Turnkey,
     cancel: CancellationToken,
 ) -> Result<RunParts, Refusal> {
-    let (model, notice) = model_for(app, &key).await?;
+    let answerer = model_for(app, &key).await?;
+    let quick = answerer.quick;
     let failed = |r: Refusal| {
         if key.resuming && r.status == 500 {
             Refusal::new(500, "Could not resume the run", None)
@@ -356,7 +442,8 @@ pub async fn run_parts(
     let r = reads(app, key.surface, &key.conversation, key.web_search)
         .await
         .map_err(failed)?;
-    let trading = key.trading_asked
+    let trading = !quick
+        && key.trading_asked
         && r.settings.trading_enabled
         && (key.surface != Surface::Voice || r.settings.voice_trading_enabled);
     let caps = Capabilities {
@@ -364,6 +451,7 @@ pub async fn run_parts(
         web_search_enabled: key.web_search,
         mcp_enabled: r.settings.mcp_enabled,
     };
+    let system_prompt = system_prompt(app, &key, &r, &caps, quick);
     let ctx = ToolCtx {
         app: app.clone(),
         surface: key.surface,
@@ -385,45 +473,40 @@ pub async fn run_parts(
         viz: VizSink::new(),
         cancel,
     };
-    let tools = build_tools(app.agent.toolkits(), &ctx);
-    let mut extra = extra_sections(app, key.surface, &caps, &r.web_sources);
-    extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
-    let system_prompt = prompts::build_system_prompt(&SystemPrompt {
-        surface: Some(key.surface),
-        trading_enabled: trading,
-        analyzer_mode: r.analyzer,
-        now: Some(app.now().with_timezone(&chrono_tz::Asia::Kolkata)),
-        override_text: r.settings.system_prompt_override.as_deref(),
-        extra_sections: extra,
-        extra_runtime_lines: key.runtime_lines,
-        voice_agent_name: r.settings.voice_agent_name.as_deref(),
-        max_chars: Some(prompts::max_prompt_chars()),
-        addresses: Some(addresses(app)),
-    });
+    let tools = tools_for(app, &ctx, quick);
     tracing::info!(
         "Agent built: model={} surface={} trading={} analyzer={} conversation={}",
-        model.display_name,
+        answerer.model.display_name,
         key.surface.as_str(),
         trading,
         r.analyzer,
         key.conversation.id
     );
     Ok(RunParts {
-        effort: effective_effort(&model, key.effort.as_deref()),
+        effort: effective_effort(
+            &answerer.model,
+            if quick {
+                Some("off")
+            } else {
+                key.effort.as_deref()
+            },
+        ),
         history: history::replay(&r.past.runs),
         ctx,
-        model,
+        // An approval goes on with its answer: the next question tells.
+        told_first: told_first(
+            r.past.summary.filter(|s| s.unseen && !key.resuming),
+            &answerer,
+        ),
+        model: answerer.model,
         system_prompt,
         tools,
         client,
-        notice,
-        // An approval goes on with its answer: the next question tells.
-        summary: r.past.summary.filter(|s| s.unseen && !key.resuming),
         model_id: key.model_id,
-        switches: Switches {
+        switches: (key.surface != Surface::Voice && !quick).then_some(Switches {
             trading: key.trading_asked,
             web_search: key.web_search,
-        },
+        }),
     })
 }
 

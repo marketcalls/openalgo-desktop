@@ -35,6 +35,8 @@ pub struct TurnRecorder {
     /// A tool ran since the last prose.
     step_since_text: bool,
     tools: Vec<Map<String, Value>>,
+    /// What the trader was told before the run began; no answer by itself.
+    opening: Vec<Value>,
     notices: Vec<Value>,
     viz: Vec<Value>,
     ui: String,
@@ -123,9 +125,10 @@ impl TurnRecorder {
                 }
             }
             Frame::Usage(usage) => self.usage = Some(usage.clone()),
-            Frame::Notice { .. } | Frame::Error { .. } | Frame::Question { .. } => {
-                self.notices.push(frame.to_value())
-            }
+            Frame::Notice { .. }
+            | Frame::Error { .. }
+            | Frame::Question { .. }
+            | Frame::QuickModel { .. } => self.tell(frame.to_value()),
             Frame::Confirm { .. } => {
                 self.paused = true;
                 self.notices.push(frame.to_value());
@@ -139,11 +142,27 @@ impl TurnRecorder {
         }
     }
 
+    /// Keep what the trader was told beside the prose.
+    fn tell(&mut self, told: Value) {
+        if self.run_id.is_empty() {
+            self.opening.push(told);
+        } else {
+            self.notices.push(told);
+        }
+    }
+
     /// What was written up to here, as an answer of its own; what follows is
     /// another answer of the same run. The usage counts for the whole run,
-    /// so it stays with the last one.
+    /// so it stays with the last one; what was told before the run stays with
+    /// the first that has something in it.
     pub fn split(&mut self) -> TurnRecorder {
+        let opening = if self.has_content() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.opening)
+        };
         let next = TurnRecorder {
+            opening,
             run_id: self.run_id.clone(),
             session_id: self.session_id.clone(),
             usage: self.usage.take(),
@@ -155,6 +174,7 @@ impl TurnRecorder {
     /// Undo a [`TurnRecorder::split`] nothing was written after.
     pub fn rejoin(&mut self, mut before: TurnRecorder) {
         before.usage = self.usage.take();
+        before.opening.append(&mut self.opening);
         *self = before;
     }
 
@@ -174,7 +194,8 @@ impl TurnRecorder {
 
     /// Everything beside the prose, in the order it happened.
     pub fn sidecar(&self) -> Option<Value> {
-        let mut entries = self.notices.clone();
+        let mut entries = self.opening.clone();
+        entries.extend(self.notices.iter().cloned());
         entries.extend(self.viz.iter().cloned());
         if !self.ui.is_empty() {
             entries.push(json!({"type": "ui", "content": self.ui}));
@@ -379,5 +400,51 @@ mod tests {
         r.rejoin(before);
         assert_eq!(r.content(), "Two.");
         assert_eq!(kinds(&r), ["usage", "run"]);
+    }
+
+    /// A question whose answer was stopped at once leaves no empty answer
+    /// behind, only because a warning or the quick model was told of first.
+    #[test]
+    fn what_is_told_before_the_run_is_stored_with_its_answer_and_is_none_itself() {
+        let kinds = |r: &TurnRecorder| -> Vec<String> {
+            let side = r.sidecar().unwrap_or_default();
+            side.as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| e["type"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let warning = Frame::Notice {
+            level: NoticeLevel::Warning,
+            message: "n".into(),
+        };
+        let mut r = TurnRecorder::default();
+        r.observe(&Frame::QuickModel {
+            model: "Mini".into(),
+        });
+        r.observe(&warning);
+        r.observe(&Frame::Start {
+            run_id: "r1".into(),
+            session_id: "s1".into(),
+            conversation_id: WireId::Number(1),
+            user_message_id: WireId::Number(2),
+        });
+        assert!(!r.has_content());
+
+        // A message is taken in before anything is written: the next answer
+        // is the first.
+        let first = r.split();
+        assert!(!first.has_content());
+        r.rejoin(first);
+        let first = r.split();
+        assert_eq!(kinds(&first), ["run"]);
+        r.observe(&Frame::Token { delta: "Hi".into() });
+        assert!(r.has_content());
+        let first = r.split();
+        assert_eq!(kinds(&first), ["quick_model", "notice", "run"]);
+        assert_eq!(kinds(&r), ["run"]);
+
+        r.observe(&warning);
+        assert!(r.has_content(), "said of this answer");
     }
 }

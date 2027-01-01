@@ -327,6 +327,9 @@ pub enum Frame {
         id: String,
         questions: Vec<CardQuestion>,
     },
+    /// The provider's quick model answers this message, not the one chosen;
+    /// `model` is its name as the picker shows it.
+    QuickModel { model: String },
     /// The run failed; only a done frame follows.
     Error {
         message: String,
@@ -359,6 +362,7 @@ impl Frame {
             Frame::Compaction { .. } => "compaction",
             Frame::Steered { .. } => "steered",
             Frame::Question { .. } => "question",
+            Frame::QuickModel { .. } => "quick_model",
             Frame::Error { .. } => "error",
             Frame::Done { .. } => "done",
         }
@@ -556,6 +560,9 @@ mod tests {
             Frame::Question {
                 id: String::new(),
                 questions: vec![],
+            },
+            Frame::QuickModel {
+                model: String::new(),
             },
             Frame::Error {
                 message: String::new(),

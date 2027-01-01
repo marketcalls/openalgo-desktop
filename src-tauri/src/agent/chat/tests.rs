@@ -21,6 +21,7 @@ mod live;
 mod long_chats;
 mod model;
 mod questions;
+mod quick_model;
 mod sent_key;
 mod session_end;
 mod steps;

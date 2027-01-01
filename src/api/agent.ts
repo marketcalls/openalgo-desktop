@@ -282,6 +282,8 @@ export interface AgentSettings {
   kill_switch_file: string
   /** The connectors (MCP) switch. On by default: the servers that ship are read-only. */
   mcp_enabled: boolean
+  /** Whether a short question with nothing to act on goes to the provider's quick model. */
+  quick_model: boolean
   /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
   monthly_spend_limit_usd: string
   /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
@@ -889,6 +891,7 @@ export type MessageNotice =
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | { type: 'question'; id: string; questions: unknown[] }
+  | { type: 'quick_model'; model: string }
   | ({ type: 'usage' } & Usage)
   | {
       type: 'compaction'

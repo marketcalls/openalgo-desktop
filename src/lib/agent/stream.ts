@@ -276,6 +276,12 @@ export interface QuestionFrame {
   questions: unknown[]
 }
 
+/** The provider's quick model answers this message, not the model chosen; `model` is its name. */
+export interface QuickModelFrame {
+  type: 'quick_model'
+  model: string
+}
+
 /** The run failed. The upstream message is carried verbatim. */
 export interface ErrorFrame {
   type: 'error'
@@ -306,6 +312,7 @@ export type AgentFrame =
   | CompactionFrame
   | SteeredFrame
   | QuestionFrame
+  | QuickModelFrame
   | ErrorFrame
   | DoneFrame
 

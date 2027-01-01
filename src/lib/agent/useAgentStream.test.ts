@@ -338,6 +338,28 @@ describe('useAgentStream questions', () => {
   })
 })
 
+describe('useAgentStream quick model', () => {
+  it('names the quick model on the answer it gives, told before the run has a name', async () => {
+    replies = [
+      { type: 'quick_model', model: 'Claude Haiku 5.5' },
+      liveStart,
+      { type: 'token', delta: 'A covered call is' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('What is a covered call?')
+    })
+    replies = [liveStart, { type: 'token', delta: 'Done.' }]
+    await act(async () => {
+      await result.current.send('Buy 1 SBIN')
+    })
+
+    const answers = result.current.messages.filter((item) => item.role === 'assistant')
+    expect(answers.map((item) => item.quickModel)).toEqual(['Claude Haiku 5.5', null])
+  })
+})
+
 describe('useAgentStream steps', () => {
   const begun: AgentFrame = {
     type: 'start',

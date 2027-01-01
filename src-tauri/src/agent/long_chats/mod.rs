@@ -27,7 +27,9 @@
 //!   count of its orders ([`crate::agent::safety::guard`]). The web starts a
 //!   new session, and the count of orders a session may place with it.
 //! - **A summary costs what it costs.** It is not written past the monthly
-//!   spend limit, and it is booked ([`crate::agent::usage::ledger`]).
+//!   spend limit, and it is booked ([`crate::agent::usage::ledger`]). With the
+//!   quick model switched on that one writes it, when it has the room
+//!   ([`crate::agent::quick_model`]).
 //! - **It ends with the session it is written for**, as an answer does.
 
 pub mod folds;
@@ -40,6 +42,7 @@ use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store::{awaits_trader, Conversation, Message};
 use crate::agent::follow_ups;
+use crate::agent::quick_model;
 use crate::agent::reply::{Refusal, NOT_FOUND};
 use crate::agent::run::once::ask_once;
 use crate::agent::usage::ledger::{self, Booking, Origin, Source};
@@ -224,6 +227,10 @@ async fn ask(
         .map_err(|e| unwritten(job.conversation, &e))
         .ok()?;
     let request = summary::request(&work.previous, &work.turns);
+    let chars = summary::INSTRUCTIONS.chars().count() + request.chars().count();
+    let model = quick_model::for_summary(app, &model, chars)
+        .await
+        .unwrap_or(model);
     let said = tokio::select! {
         biased;
         _ = folding.stop().cancelled() => return None,

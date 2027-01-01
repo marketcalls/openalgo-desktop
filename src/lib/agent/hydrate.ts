@@ -17,6 +17,7 @@
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
  * | `{type: 'question', id, questions}` | one entry of `questions` |
+ * | `{type: 'quick_model', model}` | `quickModel` |
  *
  * A row of role `compaction` is not a turn: it is the divider of a summary or
  * a fresh start, and its one entry, `{type: 'compaction', by}`, says which.
@@ -226,6 +227,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
   let usage: AgentUsage | null = null
   let pending: AgentPendingConfirm | null = null
   const questions: AgentQuestionSet[] = []
+  let quickModel: string | null = null
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -288,6 +290,9 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
         if (asked) questions.push(asked)
         break
       }
+      case 'quick_model':
+        quickModel = toText(entry.model) || null
+        break
     }
   }
 
@@ -314,6 +319,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     usage,
     pending,
     questions,
+    quickModel,
     sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,

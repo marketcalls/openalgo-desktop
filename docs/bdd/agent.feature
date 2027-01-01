@@ -795,6 +795,63 @@ Feature: The Agent and the chart Assistant
     When the Agent looks up the same price for the fifth time in one answer
     Then the trader is told that it may be stuck and that Stop ends it
 
+  # Source: src-tauri/src/agent/quick_model/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_short_question_is_answered_by_the_quick_model_which_has_no_order_tool"
+  # Test: src/components/agent/CompactionNote.test.tsx "names the quick model under an answer it gave"
+  # Test: src/components/agent/config/QuickModelRow.test.tsx "reads off on a fresh install and switches on with one click"
+  @FR-AI-179
+  Scenario: A short question with the quick model switched on
+    Given the trader added a large and a small model of one provider, and chats with the large one
+    When the trader asks "What is a covered call?"
+    Then the small model answers, and the answer says which model it was
+    And the conversation keeps the large one for the next question
+
+  # Source: src-tauri/src/agent/quick_model/route.rs
+  # Test: src-tauri/src/agent/quick_model/route.rs "anything_that_could_lead_to_an_order_is_never_simple"
+  # Test: src-tauri/src/agent/quick_model/route.rs "work_code_links_long_text_and_go_aheads_are_not_simple"
+  # Test: src-tauri/src/agent/quick_model/route.rs "a_message_in_another_script_stays_on_the_chosen_model"
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_chat_it_has_no_room_for_or_that_used_a_tool_stays_on_the_chosen_model"
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "only_a_model_the_trader_can_use_at_the_same_address_is_the_quick_one"
+  @FR-AI-179
+  Scenario Outline: What the chosen model answers all the same
+    Given the quick model is switched on
+    When the trader sends <message>
+    Then the model the trader chose answers
+
+    Examples:
+      | message                                           |
+      | "Buy 1 SBIN at market"                            |
+      | "backtest this on SBIN"                           |
+      | "yes"                                             |
+      | a question in Hindi                               |
+      | a question with a file                            |
+      | a question in a chat too long for the quick model |
+      | a question while the quick model's key is missing |
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "it_writes_the_summary_of_a_chat_when_it_has_the_room"
+  @FR-AI-179
+  Scenario: The summary of a long conversation with the quick model switched on
+    When the earlier turns of a conversation are summarised
+    Then the quick model writes the summary when it has the room, and the chosen one when not
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_short_question_is_answered_by_the_quick_model_which_has_no_order_tool"
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "an_order_the_quick_model_asks_for_all_the_same_is_never_offered_or_placed"
+  @FR-AI-180
+  Scenario: The quick model asks for an order
+    Given Trading is on
+    When the quick model answers and asks for an order all the same
+    Then no approval card shows and nothing is placed
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_message_sent_into_a_quick_answer_waits_for_a_model_of_its_own"
+  @FR-AI-180
+  Scenario: A message sent while the quick model answers
+    When the trader sends "Buy 1 SBIN" into an answer of the quick model
+    Then it waits for that answer to end
+    And the model the trader chose answers it and asks for approval
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"

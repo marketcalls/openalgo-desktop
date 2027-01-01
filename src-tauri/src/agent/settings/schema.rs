@@ -54,6 +54,8 @@ pub const KILL_SWITCH_FILE: &str = "kill_switch_file";
 pub const VOICE_TRADING_ENABLED: &str = "voice_trading_enabled";
 pub const VOICE_AGENT_NAME: &str = "voice_agent_name";
 pub const MCP_ENABLED: &str = "mcp_enabled";
+/// Whether a short question may be answered by the provider's quick model.
+pub const QUICK_MODEL: &str = "quick_model";
 /// US dollars API models may cost in one IST calendar month; 0 is no limit.
 pub const MONTHLY_SPEND_LIMIT_USD: &str = "monthly_spend_limit_usd";
 /// Whether a chat shows each answer's tokens and cost.
@@ -192,6 +194,7 @@ pub const FIELDS: &[Field] = &[
         Some(3600),
     ),
     field(MCP_ENABLED, Kind::Bool, Shipped::Bool(true)),
+    field(QUICK_MODEL, Kind::Bool, Shipped::Bool(false)),
     bounded(
         MONTHLY_SPEND_LIMIT_USD,
         Kind::Money,

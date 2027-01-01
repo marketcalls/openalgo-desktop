@@ -10,6 +10,7 @@ const settings: AgentSettings = {
   require_analyzer_mode: false,
   follow_up_default: 'steer',
   show_tool_calls: false,
+  quick_model: false,
   system_prompt: null,
   default_reasoning_effort: 'off',
   max_orders_per_session: 20,

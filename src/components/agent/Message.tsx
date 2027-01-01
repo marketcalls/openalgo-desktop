@@ -619,6 +619,11 @@ export const Message = memo(function Message({
       {message.pending && onConfirm && (
         <PendingConfirm pending={message.pending} onConfirm={onConfirm} busy={busy} />
       )}
+      {message.quickModel && (
+        <p className="text-xs text-muted-foreground" data-testid="quick-model-note">
+          Answered by the quick model, {message.quickModel}
+        </p>
+      )}
       {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}

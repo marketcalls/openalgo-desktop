@@ -1,6 +1,6 @@
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { compactionMessage } from '@/lib/agent/useAgentStream'
+import { compactionMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
 import { render, screen } from '@/test/test-utils'
 import {
   COMPACTION_HINT,
@@ -43,5 +43,25 @@ describe('the fresh start divider', () => {
     await userEvent.click(screen.getByRole('button', { name: UNDO_FRESH_START }))
 
     expect(onUndo).toHaveBeenCalledWith('stored-9')
+  })
+})
+
+describe('the quick model note', () => {
+  it('names the quick model under an answer it gave', () => {
+    render(
+      <Message
+        message={createAgentMessage('assistant', 'Answered.', { quickModel: 'Claude Haiku 5.5' })}
+      />
+    )
+
+    expect(screen.getByTestId('quick-model-note')).toHaveTextContent(
+      'Answered by the quick model, Claude Haiku 5.5'
+    )
+  })
+
+  it('stays out of an answer from the chosen model', () => {
+    render(<Message message={createAgentMessage('assistant', 'Answered.')} />)
+
+    expect(screen.queryByTestId('quick-model-note')).not.toBeInTheDocument()
   })
 })

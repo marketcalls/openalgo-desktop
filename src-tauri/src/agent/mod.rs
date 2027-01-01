@@ -79,6 +79,7 @@ pub mod outbound;
 pub mod plan;
 pub mod prompts;
 pub mod providers;
+pub mod quick_model;
 pub mod redact;
 pub mod reordering;
 pub mod reply;

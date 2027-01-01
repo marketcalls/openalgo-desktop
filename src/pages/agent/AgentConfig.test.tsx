@@ -44,6 +44,7 @@ vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({
 vi.mock('@/components/agent/config/FollowUpDefaultRow', () => ({
   FollowUpDefaultRow: stub('follow-up default row'),
 }))
+vi.mock('@/components/agent/config/QuickModelRow', () => ({ QuickModelRow: stub('quick row') }))
 vi.mock('@/components/agent/config/ShowUsageRow', () => ({
   ShowUsageRow: stub('show usage row'),
 }))
@@ -147,6 +148,7 @@ describe('AgentConfig', () => {
 
     expect(screen.getByText('instructions row')).toBeInTheDocument()
     expect(screen.getByText('reasoning row')).toBeInTheDocument()
+    expect(screen.getByText('quick row')).toBeInTheDocument()
     expect(screen.getByText('show usage row')).toBeInTheDocument()
     expect(screen.getByText('spend limit row')).toBeInTheDocument()
     expect(within(sectionList()).getByRole('link', { current: 'page' })).toHaveTextContent(

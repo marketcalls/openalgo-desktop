@@ -301,6 +301,31 @@ pub fn fake_model(endpoint: &str, adapter: genai::adapter::AdapterKind) -> Resol
     }
 }
 
+/// A resolver that knows these models; the first is the default.
+pub struct FakeModels(pub Vec<ResolvedModel>);
+
+#[async_trait]
+impl ModelResolver for FakeModels {
+    fn is_configured(&self, _app: &AppState) -> bool {
+        true
+    }
+
+    async fn resolve(
+        &self,
+        _app: &Arc<AppState>,
+        requested: Option<i64>,
+    ) -> Result<ResolvedModel, ModelError> {
+        let id = requested.unwrap_or(self.0[0].id);
+        let known = self.0.iter().find(|m| m.id == id);
+        known.cloned().ok_or_else(|| {
+            ModelError::NotFound(format!(
+                "Model {} is not registered. Choose one of the configured models.",
+                id
+            ))
+        })
+    }
+}
+
 /// A resolver that always answers the fake model.
 pub struct FakeResolver(pub ResolvedModel);
 

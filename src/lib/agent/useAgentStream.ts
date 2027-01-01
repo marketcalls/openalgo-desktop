@@ -150,6 +150,8 @@ export interface AgentMessage {
   compaction: AgentCompaction | null
   /** What the model asked the trader, which ended the turn. */
   questions: AgentQuestionSet[]
+  /** The provider's quick model that answered this turn; null when the chosen model did. */
+  quickModel: string | null
   /** A user message the running answer took in while it worked. */
   sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
@@ -193,6 +195,7 @@ export function createAgentMessage(
     pending: null,
     compaction: null,
     questions: [],
+    quickModel: null,
     sentMidTurn: false,
     streaming: false,
     runId: null,
@@ -639,6 +642,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         }
+        case 'quick_model':
+          draft.quickModel = frame.model
+          scheduleFlush()
+          break
         case 'compaction': {
           const divider = compactionMessage(frame.message_id, frame.by, frame.summary)
           setMessages((prev) => withCompaction(prev, divider))

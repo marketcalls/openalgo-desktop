@@ -35,7 +35,8 @@ pub(super) async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
         text.push_str(&String::from_utf8_lossy(&chunk));
         let seen = frames(&text);
         if seen.iter().any(|f| f["type"] == "token") {
-            return (seen[0]["conversation_id"].as_i64().unwrap(), body);
+            let start = seen.iter().find(|f| f["type"] == "start").unwrap();
+            return (start["conversation_id"].as_i64().unwrap(), body);
         }
     }
 }

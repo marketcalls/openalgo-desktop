@@ -1,5 +1,5 @@
 {
-  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file. tool_start, tool_end and status were brought to 59a10bb48 by hand with that commit's frames.py: writes and failed are worked out there when not given, and tool_end is without loaded, misnamed and declined, which only an engine sets.",
+  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file. tool_start, tool_end, status and quick_model were brought to 59a10bb48 by hand with that commit's frames.py: writes and failed are worked out there when not given, and tool_end is without loaded, misnamed and declined, which only an engine sets.",
   "frame_types": [
     "start",
     "token",
@@ -16,6 +16,7 @@
     "compaction",
     "steered",
     "question",
+    "quick_model",
     "error",
     "done"
   ],
@@ -283,6 +284,14 @@
       },
       {
         "name": "questions",
+        "default": {
+          "required": true
+        }
+      }
+    ],
+    "quick_model": [
+      {
+        "name": "model",
         "default": {
           "required": true
         }
@@ -699,6 +708,13 @@
         ]
       },
       "sse": "data: {\"type\":\"question\",\"id\":\"q_0123456789abcdef\",\"questions\":[{\"question\":\"Which expiry?\",\"header\":\"Expiry\",\"multiSelect\":true,\"options\":[{\"label\":\"Weekly\",\"description\":\"This Tuesday\"},{\"label\":\"Monthly\"}]},{\"question\":\"How many lots?\",\"options\":[]}]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "quick_model",
+        "model": "Haiku 5.5"
+      },
+      "sse": "data: {\"type\":\"quick_model\",\"model\":\"Haiku 5.5\"}\n\n"
     },
     {
       "dict": {

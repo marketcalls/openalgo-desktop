@@ -18,7 +18,7 @@ pub mod operator_history;
 pub mod request;
 
 use crate::agent::attachments;
-use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
+use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store;
 use crate::agent::long_chats;
@@ -161,6 +161,7 @@ pub async fn start(
         model_id: build::model_of_turn(&conversation, model_id),
         effort: effort.clone(),
         require_vision: attachments::has_image(&files),
+        files: files.len(),
         resuming: false,
         asked_at,
     };
@@ -245,12 +246,10 @@ fn launch(
         tools,
         history,
         client,
-        notice,
-        summary,
+        told_first,
         model_id,
         switches,
     } = parts;
-    let surface = ctx.surface;
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
@@ -264,27 +263,18 @@ fn launch(
         user_message_id,
         start,
     };
-    if surface != Surface::Voice {
+    if let Some(switches) = switches {
         turn.steering().open(switches);
     }
     held.answering.started();
-    if let Some(summary) = summary {
-        turn.push(&Frame::Compaction {
-            by: summary.by,
-            message_id: WireId::Number(summary.id),
-            summary: summary.text,
-        });
-    }
-    if let Some(message) = notice {
-        turn.push(&Frame::Notice {
-            level: NoticeLevel::Warning,
-            message,
-        });
+    let conversation = turn.conversation;
+    let mut out = FrameOut::new(app.clone(), turn);
+    for frame in told_first {
+        out.send(frame);
     }
     let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
-        let conversation = turn.conversation;
-        run::drive(spec, client, FrameOut::new(me.clone(), turn)).await;
+        run::drive(spec, client, out).await;
         // Before the chat is free: what waits in it reads the summary.
         long_chats::after_turn(&me, &caller, conversation, model_id).await;
         drop(held);
@@ -391,6 +381,7 @@ pub async fn resume(
         model_id,
         effort: effort.or(stored_effort),
         require_vision: false,
+        files: 0,
         resuming: true,
         asked_at,
     };
