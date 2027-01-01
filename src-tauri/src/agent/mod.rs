@@ -509,4 +509,38 @@ mod tests {
                 .unwrap();
         assert_eq!(new.id, 41);
     }
+
+    /// The app quit while a message was being handed to an answer: after the
+    /// next start it is in the list again, for the trader to send.
+    #[tokio::test]
+    async fn a_start_lets_what_the_last_answer_was_handed_wait_again() {
+        use follow_ups::store::{keep, list, mark_steering, NewWaiting};
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let conn = t.ctx.sqlite.conn().unwrap();
+        let now = t.ctx.now();
+        let chat = conversations::store::create_conversation(&conn, "trader", None, "chat", now)
+            .unwrap()
+            .id;
+        let message = NewWaiting {
+            conversation_id: chat,
+            user_id: "trader",
+            content: "And INFY?",
+            options: &serde_json::Map::new(),
+            files: &[],
+            attachments: None,
+        };
+        keep(&conn, &message, now).unwrap();
+        let id = list(&conn, chat).unwrap()[0].id;
+        assert!(mark_steering(&conn, chat, &[id]).unwrap());
+        start(&t.ctx);
+        let waits = async {
+            while list(&conn, chat).unwrap()[0].steering {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), waits)
+            .await
+            .expect("the start puts it back");
+    }
 }
