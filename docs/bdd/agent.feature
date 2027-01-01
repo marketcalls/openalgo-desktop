@@ -3537,7 +3537,9 @@ Feature: The Agent and the chart Assistant
   # Test: src-tauri/src/agent/routines/by_bot/tests.rs "one_that_may_offer_orders_waits_for_the_trader"
   # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_chat_that_read_outside_text_asks_first"
   # Test: src-tauri/src/agent/routines/by_bot/tests.rs "what_it_could_not_have_made_by_itself_waits_for_the_trader"
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_card_names_the_chat_it_reports_into"
   # Test: src/components/agent/AutomationRequest.test.tsx "a change shows what it has now beside what it would have"
+  # Test: src/components/agent/AutomationRequest.test.tsx "one whose reports go elsewhere says where, and what of it changes"
   @FR-AI-251
   Scenario Outline: What a bot asks for first
     Given <what>
@@ -3548,6 +3550,7 @@ Feature: The Agent and the chart Assistant
       | what                                                       |
       | a change that makes an automation run more often           |
       | a change of an automation that may offer orders            |
+      | a change of an automation whose reports also go to Slack   |
       | a delete                                                   |
       | a new automation in a chat that has read a page on the web |
 

@@ -4,12 +4,14 @@
 use super::{Action, By, Done, Request, Told, NOTHING};
 use crate::agent::bots::store as bots;
 use crate::agent::contract::tool::Card;
+use crate::agent::conversations::store::get_conversation;
 use crate::agent::reordering::visible;
 use crate::agent::routines::ahead;
 use crate::agent::routines::openings::ist_label;
 use crate::agent::routines::pages::{address, Check};
+use crate::agent::routines::reports::places;
 use crate::agent::routines::running::trading_day;
-use crate::agent::routines::store::{self, Routine, Trigger};
+use crate::agent::routines::store::{self, ReportPlace, ReportTo, Routine, Trigger};
 use crate::agent::routines::triggers::described as when;
 use crate::error::Result;
 use crate::state::AppState;
@@ -34,6 +36,35 @@ fn page(routine: &Routine) -> Option<&str> {
     Some(url)
 }
 
+/// The chat an automation reports into, where that is not its bot's own.
+fn reports_into(tx: &Connection, routine: &Routine) -> Result<Option<String>> {
+    Ok(match places::now_to(tx, routine)? {
+        ReportTo::Named(ReportPlace::Main) => None,
+        ReportTo::Named(ReportPlace::Results) => Some("Its results chat".into()),
+        ReportTo::Chat(chat) => {
+            let title = get_conversation(tx, chat, &routine.owner.user)?.and_then(|c| c.title);
+            Some(match title {
+                Some(title) => format!("The chat \"{}\"", visible(&title)),
+                None => format!("Chat #{}", chat),
+            })
+        }
+    })
+}
+
+/// What a card shows of an automation that a change can change.
+fn changeable(tx: &Connection, routine: &Routine) -> Result<Map<String, Value>> {
+    let mut args = Map::new();
+    args.insert("name".into(), json!(visible(&routine.fields.name)));
+    args.insert("when".into(), json!(when(routine)));
+    args.insert("task".into(), json!(visible(&routine.fields.task)));
+    let limit = routine.fields.ai_runs_per_day;
+    args.insert("ai_runs_per_day".into(), json!(limit));
+    if let Some(chat) = reports_into(tx, routine)? {
+        args.insert("reports_into".into(), json!(chat));
+    }
+    Ok(args)
+}
+
 /// What the trader's card shows of a call: the automation as it is stored
 /// once they approve, and what of it changes.
 pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> Result<Card> {
@@ -42,18 +73,7 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
     };
     let fields = &routine.fields;
     let names = bot_names(tx, by.user())?;
-    let of = |routine: &Routine| {
-        json!({
-            "name": visible(&routine.fields.name),
-            "when": when(routine),
-            "task": visible(&routine.fields.task),
-            "ai_runs_per_day": routine.fields.ai_runs_per_day,
-        })
-    };
-    let mut args = match of(routine) {
-        Value::Object(args) => args,
-        _ => Map::new(),
-    };
+    let mut args = changeable(tx, routine)?;
     let number = done.before.as_ref().map_or(0, |before| before.id);
     args.insert("action".into(), json!(request.action.as_str()));
     args.insert("routine".into(), json!(number));
@@ -67,8 +87,13 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
     if let Some(page) = page(routine) {
         args.insert("watches".into(), json!(visible(page)));
     }
+    // No call changes these: a task a bot gives it is answered there too.
+    let channels = fields.options.to.labels();
+    if !channels.is_empty() {
+        args.insert("also_sends_to".into(), json!(channels));
+    }
     if let (Action::Change, Some(before)) = (request.action, &done.before) {
-        args.insert("before".into(), of(before));
+        args.insert("before".into(), Value::Object(changeable(tx, before)?));
     }
     Ok(Card {
         args,

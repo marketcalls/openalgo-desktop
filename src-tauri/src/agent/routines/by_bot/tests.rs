@@ -135,6 +135,12 @@ impl Bench {
         self.conn().execute(sql, params![id, option]).unwrap();
     }
 
+    /// The trader has its reports go to these channels too, on the page.
+    fn sends_to(&self, id: i64, channels: &str) {
+        let sql = "UPDATE ag_routine SET options = json_set(options, '$.send_to', json(?2)) WHERE id = ?1";
+        self.conn().execute(sql, params![id, channels]).unwrap();
+    }
+
     fn move_to(&self, id: i64, bot: i64) {
         let sql = "UPDATE ag_routine SET bot_id = ?2 WHERE id = ?1";
         self.conn().execute(sql, [id, bot]).unwrap();
@@ -502,12 +508,49 @@ async fn what_it_could_not_have_made_by_itself_waits_for_the_trader() {
     };
     let task = request(Action::Change, id, json!({"task": "Read more news."}));
     assert!(question(&b.t.ctx, searching, task).await.is_none());
+    // One whose reports also leave OpenAlgo.
+    let id = b.done(create(json!({}))).await.id;
+    b.sends_to(id, r#"["slack", "telegram"]"#);
+    let task = request(Action::Change, id, json!({"task": "List my holdings."}));
+    let card = b.approved(task, SENDS).await;
+    assert_eq!(card.args["also_sends_to"], "Telegram and Slack");
+    b.done(request(Action::Pause, id, json!({}))).await;
+    b.approved(request(Action::Resume, id, json!({})), SENDS)
+        .await;
     // One the trader gave more runs a day than a bot may set.
     let id = b.done(create(json!({}))).await.id;
     let more = request(Action::Change, id, json!({"ai_runs_per_day": 100}));
     b.approved(more, MORE).await;
     let task = request(Action::Change, id, json!({"task": "Look at SBIN."}));
     b.approved(task, MORE).await;
+}
+
+/// The trader reads where the answers to a new task go, where that is not the
+/// bot's own chat.
+#[tokio::test]
+async fn a_card_names_the_chat_it_reports_into() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    b.turn_on(id, "trading_enabled");
+    let asks = |changed: Value| b.approved(request(Action::Change, id, changed), MAY_OFFER);
+    let card = asks(json!({"task": "Look at SBIN."})).await;
+    for none in ["reports_into", "also_sends_to"] {
+        assert!(!card.args.contains_key(none), "{}", none);
+    }
+    // One that runs often reports into a chat of its own.
+    let card = asks(json!({"schedule": "every 5 minutes"})).await;
+    assert_eq!(card.args["reports_into"], "Its results chat");
+    assert_eq!(card.args["before"].get("reports_into"), None);
+    asks(json!({"schedule": "daily at 9:20"})).await;
+    let sql = "UPDATE ag_conversation SET title = 'Morning \u{202e}notes' WHERE id = ?1";
+    b.conn().execute(sql, [b.chat]).unwrap();
+    let sql = "UPDATE ag_routine SET options = json_set(options, '$.report_to', ?2) WHERE id = ?1";
+    b.conn().execute(sql, [id, b.chat]).unwrap();
+    let card = asks(json!({"task": "Look at INFY."})).await;
+    let chat = card.args["reports_into"].as_str().unwrap();
+    assert!(chat.starts_with("The chat \"Morning "), "{}", chat);
+    assert!(!chat.contains('\u{202e}'), "{}", chat);
+    assert_eq!(card.args["before"]["reports_into"], chat);
 }
 
 /// One that may offer orders is resumed only with the trader's approval;

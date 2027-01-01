@@ -6,12 +6,12 @@
 //! call turns either on. **A call waits for the trader when it leads to
 //! something the bot could not have made by itself in this chat** ([`Done::why`]):
 //! an automation that may offer orders, one that searches the web where the
-//! chat does not, one that watches a page where the chat does not go on the
-//! web, one with more AI runs a day than a bot may set. Any change
-//! of such a one waits, its name too (the run reads it), and so does its
-//! resume. So does one that would run more often, or more times a day, than
-//! the trader set, and every delete; a pause gives nothing and waits for
-//! nobody. In a chat that has read text from outside every call waits
+//! chat does not, one whose reports leave OpenAlgo, one that watches a page
+//! where the chat does not go on the web, one with more AI runs a day than a
+//! bot may set. Any change of such a one waits, its name too (the run reads
+//! it), and so does its resume. So does one that would run more often, or more
+//! times a day, than the trader set, and every delete; a pause gives nothing
+//! and waits for nobody. In a chat that has read text from outside every call waits
 //! ([`lasting`]). Another bot's automations are listed, paused, resumed and
 //! deleted from here, never made or changed. In an answer OpenAlgo started
 //! itself nothing of this happens at all.
@@ -79,6 +79,7 @@ const DELETES: &str = "OpenAlgo always asks before an automation is deleted.";
 const MAY_OFFER: &str = "It may offer you orders, so OpenAlgo asks first.";
 const RUNS_AGAIN: &str = "The bot asks you before it resumes this.";
 const SEARCHES: &str = "It may search the web, and this chat may not, so OpenAlgo asks first.";
+const SENDS: &str = "Its reports also leave OpenAlgo, so OpenAlgo asks first.";
 const READS: &str =
     "It reads a web page, and this chat may not go on the web, so OpenAlgo asks first.";
 const MORE: &str =
@@ -221,6 +222,9 @@ impl Done {
         }
         if after.fields.options.web_search && !by.web_search {
             return Some(SEARCHES);
+        }
+        if !after.fields.options.to.is_empty() {
+            return Some(SENDS);
         }
         let watches = after.fields.check.is_some();
         if watches && !by.web_search {

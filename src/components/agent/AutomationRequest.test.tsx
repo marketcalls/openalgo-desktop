@@ -61,6 +61,7 @@ describe('the approval card for a change to an automation', () => {
       expect(screen.getByText(shown)).toBeInTheDocument()
     }
     expect(screen.queryByText(/real orders|placed with your broker/i)).toBeNull()
+    expect(screen.queryByText(/^Reports/)).toBeNull()
     expect(approve()).toBeEnabled()
   })
 
@@ -87,6 +88,22 @@ describe('the approval card for a change to an automation', () => {
       expect(screen.getByText(shown)).toBeInTheDocument()
     }
     expect(screen.getByText(/new task/)).toBeInTheDocument()
+  })
+
+  it('one whose reports go elsewhere says where, and what of it changes', () => {
+    const { name, when, task } = OPEN
+    renderCard('routine_manage', {
+      ...OPEN,
+      action: 'change',
+      task: 'List my holdings.',
+      reports_into: 'Its results chat',
+      also_sends_to: 'Telegram and Slack',
+      before: { name, when, task, ai_runs_per_day: 24 },
+    })
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling
+    expect(value('Reports go to')).toHaveTextContent("Its results chatNow: The bot's chat")
+    expect(value('Reports also go to')).toHaveTextContent(/^Telegram and Slack$/)
   })
 
   it('one that watches a page names the page', () => {

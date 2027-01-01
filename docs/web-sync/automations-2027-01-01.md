@@ -30,9 +30,10 @@ names stay free for them.
 - A bot makes, changes, pauses, resumes and deletes automations when the trader
   asks. Whatever leads to more than the bot could have made by itself in that
   chat waits on a card: more runs, a page where the chat may not go on the web,
-  any change of one that may offer orders, a delete, and every change in a chat
-  that has read text from outside. The web asks for a delete, for code and for
-  the resume of one that trades.
+  any change of one that may offer orders or whose reports also go to a
+  channel, a delete, and every change in a chat that has read text from outside.
+  The card says where the reports go. The web asks for a delete, for code and
+  for the resume of one that trades.
 - A pause or a resume carries no other change. A run has none of these tools.
 - Keys in names and tasks are masked, and unseen characters are refused.
 

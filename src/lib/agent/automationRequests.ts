@@ -55,14 +55,19 @@ interface Stored {
   when: string
   task: string
   aiRuns: number
+  /** The chat its reports go to. */
+  reportsInto: string
 }
+
+/** What the server leaves out of a card: it is where reports go unless the trader chose otherwise. */
+const BOTS_CHAT = "The bot's chat"
 
 function stored(value: unknown): Stored | null {
   const args = (value ?? {}) as Args
   const [name, when, task] = [text(args.name), text(args.when), text(args.task)]
   const aiRuns = args.ai_runs_per_day
   if (name === null || when === null || task === null || typeof aiRuns !== 'number') return null
-  return { name, when, task, aiRuns }
+  return { name, when, task, aiRuns, reportsInto: text(args.reports_into) ?? BOTS_CHAT }
 }
 
 function line(label: string, value: string, before: string | undefined): AutomationLine {
@@ -70,6 +75,19 @@ function line(label: string, value: string, before: string | undefined): Automat
 }
 
 const limit = (automation: Stored) => `At most ${automation.aiRuns} a day`
+
+/** Where the answers to its task go, as far as that is not the bot's own chat. */
+function reportLines(
+  after: Stored,
+  before: Stored | null,
+  channels: string | null
+): AutomationLine[] {
+  const apart = [after, before].some((one) => one !== null && one.reportsInto !== BOTS_CHAT)
+  return [
+    ...(apart ? [line('Reports go to', after.reportsInto, before?.reportsInto)] : []),
+    ...(channels === null ? [] : [line('Reports also go to', channels, undefined)]),
+  ]
+}
 
 /** The change on a card; null when the card does not say what it is. */
 export function automationRequest(args: Args): AutomationRequest | null {
@@ -97,6 +115,7 @@ export function automationRequest(args: Args): AutomationRequest | null {
         ? []
         : [line('Reads first', `${page}. The bot is asked only when it changed.`, undefined)]),
       line('AI runs', limit(after), before ? limit(before) : undefined),
+      ...reportLines(after, before, text(args.also_sends_to)),
       line(
         'Orders',
         args.offers_orders

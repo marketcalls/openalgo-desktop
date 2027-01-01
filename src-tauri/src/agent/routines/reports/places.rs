@@ -22,18 +22,26 @@ pub fn apart(schedule: Option<&Schedule>) -> bool {
     }
 }
 
-/// The chat an automation reports into now, made when it has none. One the
-/// trader chose that is not theirs to report into any more gives way to the
-/// bot's own.
-pub fn of(tx: &Connection, routine: &Routine, now: DateTime<Utc>) -> Result<i64> {
-    let chosen = routine.fields.options.report_to;
-    if apart(routine.fields.schedule.as_ref()) || chosen == ReportTo::Named(ReportPlace::Results) {
-        return chats::special(tx, routine, Place::Results, now);
+/// Where an automation reports now. A chat the trader chose that is not
+/// theirs to report into any more gives way to the bot's own.
+pub fn now_to(conn: &Connection, routine: &Routine) -> Result<ReportTo> {
+    if apart(routine.fields.schedule.as_ref()) {
+        return Ok(ReportTo::Named(ReportPlace::Results));
     }
+    let chosen = routine.fields.options.report_to;
     if let ReportTo::Chat(chat) = chosen {
-        if chats::takes_reports(tx, chat, &routine.owner)? {
-            return Ok(chat);
+        if !chats::takes_reports(conn, chat, &routine.owner)? {
+            return Ok(ReportTo::Named(ReportPlace::Main));
         }
     }
-    chats::special(tx, routine, Place::Main, now)
+    Ok(chosen)
+}
+
+/// The chat an automation reports into now, made when it has none.
+pub fn of(tx: &Connection, routine: &Routine, now: DateTime<Utc>) -> Result<i64> {
+    match now_to(tx, routine)? {
+        ReportTo::Chat(chat) => Ok(chat),
+        ReportTo::Named(ReportPlace::Main) => chats::special(tx, routine, Place::Main, now),
+        ReportTo::Named(ReportPlace::Results) => chats::special(tx, routine, Place::Results, now),
+    }
 }
