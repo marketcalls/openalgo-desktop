@@ -706,10 +706,13 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
     ] {
         assert!(agent.iter().any(|r| r == route), "{} is not routed", route);
     }
-    assert!(table
+    let mut open: Vec<String> = table
         .iter()
-        .filter(|r| r.path.starts_with("/agent"))
-        .all(|r| r.access == Access::User));
+        .filter(|r| r.path.starts_with("/agent") && r.access != Access::User)
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    take_sign_in_upload(&mut open);
+    assert!(open.is_empty(), "no signed-in user needed: {:?}", open);
     for (method, path) in [
         (Method::GET, "/agent/api/x"),
         (Method::GET, "/agent/api"),
@@ -884,6 +887,20 @@ async fn a_completed_sign_in_stamps_the_password_check() {
     assert_eq!(stamp(&cookie_from(&headers).unwrap()), Some(h.ctx().now()));
 }
 
+/// Take the ChatGPT sign-in tool's upload out of a list of routes. The server
+/// build alone has it, and a list without it there, or with it in the desktop
+/// build, fails: its one-use import code, which the signed-in trader made, is
+/// its credential.
+fn take_sign_in_upload(routes: &mut Vec<String>) {
+    let upload = format!(
+        "POST {}",
+        crate::server::routes::agent::chatgpt::IMPORT_PATH
+    );
+    let listed = routes.iter().any(|r| *r == upload);
+    assert_eq!(listed, crate::edition::SERVER, "{}", upload);
+    routes.retain(|r| *r != upload);
+}
+
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
     let mut public: Vec<String> = routes::table()
@@ -891,13 +908,7 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
         .filter(|s| !matches!(s.access, Access::User | Access::UserJson))
         .map(|s| format!("{} {}", s.method, s.path))
         .collect();
-    // The server build alone takes the ChatGPT sign-in tool's upload: its
-    // one-use import code, which the signed-in trader made, is the
-    // credential.
-    const IMPORT: &str = "POST /agent/api/chatgpt/import";
-    let import = public.iter().any(|r| r == IMPORT);
-    assert_eq!(import, crate::edition::SERVER);
-    public.retain(|r| r != IMPORT);
+    take_sign_in_upload(&mut public);
     assert_eq!(
         public,
         vec![

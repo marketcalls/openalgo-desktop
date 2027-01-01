@@ -472,6 +472,7 @@ async fn every_session_write_needs_the_csrf_token() {
             exempt.push(format!("{} {}", spec.method, spec.path));
         }
     }
+    take_sign_in_upload(&mut exempt);
     assert_eq!(exempt, CSRF_EXEMPT);
 }
 
