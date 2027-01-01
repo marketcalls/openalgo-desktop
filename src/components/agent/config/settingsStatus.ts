@@ -3,7 +3,7 @@
  * says. Pure readings of what the server answered, so the line and the details
  * under it cannot disagree.
  *
- * Desktop: the web's file also words engines, chat apps and the backup model;
+ * Desktop: the web's file also words engines and the backup model;
  * each comes with its section. Who answers a web search is
  * worded by `@/lib/agent/webSearchRouting`, where the desktop's own order
  * (a chosen DuckDuckGo stays first) lives.
@@ -12,6 +12,7 @@
 import type {
   AgentModel,
   AgentSettings,
+  ChannelListing,
   ChatGptStatus,
   VoiceConfig,
   WebSearchConfig,
@@ -68,6 +69,18 @@ export function modelsStatus(models: AgentModel[] | undefined): {
     },
     action: 'Manage',
   }
+}
+
+/** The Telegram chat app's line: the account it is paired with, or what pairing needs. */
+export function telegramStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const paired = listing.channels.find((channel) => channel.kind === 'telegram')
+  if (paired && !paired.enabled) return { tone: 'attention', text: `Paused · ${paired.label}` }
+  if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }
+  if (!listing.telegram.running)
+    return { tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" }
+  return { tone: null, text: 'Not paired' }
 }
 
 /** `analyzeMode` is null while the platform's mode is unknown. */

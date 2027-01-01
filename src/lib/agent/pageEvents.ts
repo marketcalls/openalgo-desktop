@@ -11,6 +11,7 @@ export const AGENT_EVENTS = {
   checkBacks: 'agent_check_backs',
   watches: 'agent_watches',
   inbox: 'agent_inbox',
+  channels: 'agent_channels',
   queue: 'agent_queue',
   status: 'agent_status',
 } as const
@@ -50,6 +51,7 @@ function listen(client: QueryClient) {
       void client.invalidateQueries({ queryKey: agentQueryKeys.watches(payload.conversation_id) })
     },
     inbox: () => void client.invalidateQueries({ queryKey: agentQueryKeys.inbox() }),
+    channels: () => void client.invalidateQueries({ queryKey: agentQueryKeys.channels() }),
     status: (payload?: { conversation_id?: unknown; step?: unknown }) => {
       if (typeof payload?.conversation_id !== 'number' || !isStatusStep(payload.step)) return
       putChatStep(payload.conversation_id, payload.step)
@@ -80,6 +82,7 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.checkBacks, on.checkBacks)
     socket.on(AGENT_EVENTS.watches, on.watches)
     socket.on(AGENT_EVENTS.inbox, on.inbox)
+    socket.on(AGENT_EVENTS.channels, on.channels)
     socket.on(AGENT_EVENTS.queue, on.queue)
     socket.on(AGENT_EVENTS.status, on.status)
     socket.on('connect', on.caughtUp)
@@ -89,6 +92,7 @@ export function useAgentEvents(): void {
       socket.off(AGENT_EVENTS.checkBacks, on.checkBacks)
       socket.off(AGENT_EVENTS.watches, on.watches)
       socket.off(AGENT_EVENTS.inbox, on.inbox)
+      socket.off(AGENT_EVENTS.channels, on.channels)
       socket.off(AGENT_EVENTS.queue, on.queue)
       socket.off(AGENT_EVENTS.status, on.status)
       socket.off('connect', on.caughtUp)

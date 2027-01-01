@@ -1050,6 +1050,64 @@ export async function dismissInboxItem(id: number): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/inbox/${id}`)
 }
 
+/** A chat app the trader talks to their bots from, once paired. */
+export interface ChatChannel {
+  kind: 'telegram' | 'whatsapp' | 'slack' | 'discord'
+  /** How the app names the account, such as `@trader` or `+919876543210`. */
+  label: string
+  bot_id: number | null
+  conversation_id: number | null
+  /** Whether turns started from the app may use the order tools. Off until turned on. */
+  trading: boolean
+  /** Off keeps the pairing, and each message gets one line saying the bot is paused there. */
+  enabled: boolean
+  created_at: string
+}
+
+export interface ChannelListing {
+  channels: ChatChannel[]
+  /** Whether OpenAlgo's Telegram bot is running, so a code can be sent to it. */
+  telegram: { running: boolean; bot_username: string | null }
+}
+
+/** A one-time code that pairs the trader's account in a chat app. */
+export interface PairingCode {
+  code: string
+  expires_at: string
+  bot_username: string | null
+}
+
+export async function listChannels(): Promise<ChannelListing> {
+  const response = await webClient.get<{ data: ChannelListing }>(`${AGENT_API_BASE}/channels`)
+  return response.data.data
+}
+
+export async function makePairingCode(kind: ChatChannel['kind']): Promise<PairingCode> {
+  const response = await webClient.post<{ data: PairingCode }>(
+    `${AGENT_API_BASE}/channels/${kind}/code`
+  )
+  return response.data.data
+}
+
+export async function setChannelTrading(
+  kind: ChatChannel['kind'],
+  trading: boolean
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/channels/${kind}`, { trading })
+}
+
+/** Let the app's pairing answer, or pause it there without unpairing. */
+export async function setChannelEnabled(
+  kind: ChatChannel['kind'],
+  enabled: boolean
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/channels/${kind}`, { enabled })
+}
+
+export async function unpairChannel(kind: ChatChannel['kind']): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/channels/${kind}`)
+}
+
 /** Approve or reject one pending call, in the list form `/chat/confirm` takes. */
 export interface ConfirmDecision {
   /** The requirement id, or the tool call id when there is no requirement id. */
@@ -2150,6 +2208,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
   watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
   reportChannels: () => [...agentQueryKeys.all, 'report-channels'] as const,
+  channels: () => [...agentQueryKeys.all, 'channels'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)

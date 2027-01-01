@@ -14,7 +14,8 @@
 //! `{}`: a bot was made, changed or deleted. `agent_inbox` `{}`: what waits
 //! on the trader changed. `agent_check_backs` `{"conversation_id": int}`: when
 //! a bot comes back to that chat changed. `agent_watches`
-//! `{"conversation_id": int}`: what a bot watches for there changed. The
+//! `{"conversation_id": int}`: what a bot watches for there changed.
+//! `agent_channels` `{}`: a chat app was paired, switched or unpaired. The
 //! web's other events come with the parts they speak of.
 
 use crate::agent::contract::frames::Step;
@@ -56,6 +57,14 @@ pub const WATCHES: &str = "agent_watches";
 pub fn watches_changed(app: &AppState, conversation: i64) {
     let what = json!({"conversation_id": conversation});
     app.ui.emit_signed_in(None, WATCHES, &what);
+}
+
+/// The web's `events.CHANNELS`.
+pub const CHANNELS: &str = "agent_channels";
+
+/// A chat app was paired, switched or unpaired, from a page or from the app.
+pub fn channels_changed(app: &AppState) {
+    app.ui.emit_signed_in(None, CHANNELS, &json!({}));
 }
 
 /// An answer started (`running`) or ended in a conversation.

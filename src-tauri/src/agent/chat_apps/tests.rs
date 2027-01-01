@@ -1,0 +1,5 @@
+//! The chat apps against a fake of each app: who is answered, what pairs an
+//! account and what ends it. Nothing here reaches a real one.
+
+mod pairing;
+pub(crate) mod telegram_kit;

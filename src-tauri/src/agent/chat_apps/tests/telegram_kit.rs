@@ -1,0 +1,174 @@
+//! A trader with OpenAlgo's Telegram bot, against a fake Bot API on this
+//! computer: what they send reaches the bot's own handler, and what it sends
+//! is kept.
+
+use crate::agent::chat::tests::{harness, Harness};
+use crate::agent::testing::Reply;
+use crate::messaging::telegram::bot::Bot;
+use crate::messaging::telegram::{db, page};
+use crate::security::Secret;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+/// The trader's own Telegram account, and another one.
+pub(crate) const TRADER: i64 = 5_550_001;
+pub(crate) const STRANGER: i64 = 5_550_002;
+pub(crate) const GROUP: i64 = -100_200;
+const TOKEN: &str = "123456:TEST-TOKEN";
+
+/// What the bot asked of Telegram.
+#[derive(Default)]
+pub(crate) struct Fake {
+    calls: Mutex<Vec<(String, Value)>>,
+    arrived: watch::Sender<usize>,
+}
+
+async fn answer(
+    State(fake): State<Arc<Fake>>,
+    Path((bot, method)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    assert_eq!(bot, format!("bot{}", TOKEN));
+    let asked = serde_json::from_slice(&body).unwrap_or(json!({"file": true}));
+    let n = {
+        let mut calls = fake.calls.lock();
+        calls.push((method, asked));
+        calls.len()
+    };
+    fake.arrived.send_replace(n);
+    let result = json!({"message_id": n});
+    (StatusCode::OK, Json(json!({"ok": true, "result": result})))
+}
+
+impl Fake {
+    /// What was asked with `method`, in order.
+    pub fn of(&self, method: &str) -> Vec<Value> {
+        let calls = self.calls.lock();
+        let of = calls.iter().filter(|(asked, _)| asked == method);
+        of.map(|(_, body)| body.clone()).collect()
+    }
+
+    /// The words of every message sent.
+    pub fn texts(&self) -> Vec<String> {
+        let sent = self.of("sendMessage");
+        sent.iter()
+            .map(|m| m["text"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+/// A message, as Telegram hands it to the bot.
+pub(crate) fn message(from: i64, chat: i64, text: &str) -> Value {
+    let kind = if chat == from { "private" } else { "group" };
+    json!({"message": {
+        "message_id": 1,
+        "text": text,
+        "chat": {"id": chat, "type": kind},
+        "from": {"id": from, "first_name": "Asha", "username": "trader"},
+    }})
+}
+
+pub(crate) struct Telegram {
+    pub h: Harness,
+    pub fake: Arc<Fake>,
+    bot: tokio::sync::Mutex<Bot>,
+    server: JoinHandle<()>,
+}
+
+impl Drop for Telegram {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Telegram {
+    /// A signed-in trader whose bot runs, and whose model answers `script`.
+    pub async fn new(script: Vec<Reply>) -> Telegram {
+        let h = harness(script).await;
+        let fake = Arc::new(Fake::default());
+        let routes = Router::new()
+            .route("/{bot}/{method}", post(answer))
+            .with_state(fake.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, routes).await;
+        });
+        let telegram = &h.ctx().messaging.telegram;
+        telegram.set_api_base(&base);
+        let bot = Bot::new(telegram.api(h.ctx(), Secret::new(TOKEN)));
+        let t = Telegram {
+            h,
+            fake,
+            bot: tokio::sync::Mutex::new(bot),
+            server,
+        };
+        t.bot_runs(true);
+        t
+    }
+
+    /// The trader starts or stops the bot on the Telegram page.
+    pub fn bot_runs(&self, on: bool) {
+        let to = db::ConfigUpdate {
+            token: Some(Some(TOKEN.into())),
+            is_active: Some(on),
+            bot_username: Some("openalgo_test_bot".into()),
+            ..Default::default()
+        };
+        page::update_config(self.h.ctx(), to).unwrap();
+    }
+
+    /// Telegram hands the bot `update`.
+    pub async fn gets(&self, update: Value) {
+        let mut bot = self.bot.lock().await;
+        bot.handle_update(self.h.ctx(), &update).await;
+    }
+
+    /// The trader writes in their private chat with the bot.
+    pub async fn says(&self, text: &str) {
+        self.gets(message(TRADER, TRADER, text)).await;
+    }
+
+    /// What the bot answers the trader with, in one message.
+    pub async fn told(&self, text: &str) -> String {
+        let before = self.fake.texts().len();
+        self.says(text).await;
+        let after = self.fake.texts();
+        assert_eq!(after.len(), before + 1, "{}: {:?}", text, after);
+        after[before].clone()
+    }
+
+    /// A code made on the settings page.
+    pub async fn code(&self) -> String {
+        let (s, made) = self.h.json("POST", CODE, None).await;
+        assert_eq!(s, StatusCode::OK, "{}", made);
+        made["data"]["code"].as_str().unwrap().to_string()
+    }
+
+    /// The pairings as the settings page reads them.
+    pub async fn listed(&self) -> Vec<Value> {
+        let (s, v) = self.h.json("GET", "/agent/api/channels", None).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        v["data"]["channels"].as_array().unwrap().clone()
+    }
+
+    /// The trader pairs their account.
+    pub async fn pair(&self) {
+        let code = self.code().await;
+        let told = self.told(&format!("/pair {}", code)).await;
+        assert!(
+            told.starts_with("Paired with OpenAlgo as trader."),
+            "{}",
+            told
+        );
+    }
+}
+
+pub(crate) const CODE: &str = "/agent/api/channels/telegram/code";

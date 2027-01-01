@@ -48,6 +48,8 @@
 //!   `inbox/`: what waits on the trader (migration `151_agent_inbox`);
 //!   `also_send/`: an answer on its way to the alert channels; `leaving`:
 //!   text on its way out of OpenAlgo.
+//! - `chat_apps/`: the trader's own account in Telegram, paired to talk to
+//!   the bots from there (migration `168_agent_chat_apps`).
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -80,6 +82,7 @@ pub mod chart_catalogue;
 pub mod chart_contract;
 pub mod chart_geometry;
 pub mod chat;
+pub mod chat_apps;
 pub mod chatgpt;
 pub mod check_backs;
 pub mod contract;
@@ -170,6 +173,8 @@ pub struct AgentModule {
     also_send: also_send::deliver::Lanes,
     /// The prices and orders the bots watch.
     watches: Arc<watches::Watching>,
+    /// The chat apps the trader talks to the bots from.
+    chat_apps: chat_apps::ChatApps,
 }
 
 impl Default for AgentModule {
@@ -200,6 +205,7 @@ impl AgentModule {
             unattended: unattended::clock::Clock::default(),
             also_send: Default::default(),
             watches: Default::default(),
+            chat_apps: Default::default(),
         }
     }
 
@@ -221,6 +227,11 @@ impl AgentModule {
     /// The prices and orders the bots watch.
     pub fn watches(&self) -> &Arc<watches::Watching> {
         &self.watches
+    }
+
+    /// The chat apps the trader talks to the bots from.
+    pub fn chat_apps(&self) -> &chat_apps::ChatApps {
+        &self.chat_apps
     }
 
     /// The toolkits a run is built from.

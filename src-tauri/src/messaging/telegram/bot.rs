@@ -30,6 +30,7 @@ use chrono::Duration;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod agent_chat;
 mod closeall;
 
 const LINK_FIRST: &str = "Please link your account first using /link";
@@ -128,7 +129,9 @@ pub enum Gate {
     Ignore,
 }
 
-/// The one authorization gate every command and button passes. Only
+/// The one authorization gate of every command and button that acts through
+/// a linked API key (the chat with the Agent's bots asks for a pairing
+/// instead: `agent_chat`). Only
 /// `/start`, `/help` and `/link` run before linking; everything else needs
 /// the sender to be a linked user writing in a private chat with the bot
 /// (the chat id is the sender's id), so nobody else in a group can press a
@@ -283,6 +286,10 @@ impl Bot {
             .unwrap_or("")
             .to_lowercase();
         let args: Vec<String> = parts.map(String::from).collect();
+        if let Some(command) = agent_chat::command(&cmd, &args) {
+            self.on_agent_command(ctx, &cmd, command, chat, &from).await;
+            return;
+        }
         let linked = Self::user(ctx, from.id).is_some();
         // Linked users get members' caps; before linking each open command
         // is answered once an hour (link attempts have their own throttle).

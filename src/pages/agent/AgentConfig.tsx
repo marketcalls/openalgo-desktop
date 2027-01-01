@@ -34,6 +34,7 @@ import {
   listModels,
 } from '@/api/agent'
 import { InstructionsRow, ReasoningRow } from '@/components/agent/config/AgentBehaviourRows'
+import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { FollowUpDefaultRow } from '@/components/agent/config/FollowUpDefaultRow'
@@ -219,6 +220,8 @@ function SectionBody({
           <OrderLimitsRow />
         </SettingsGroup>
       )
+    case 'chat-apps':
+      return <ChatAppsGroup />
     case 'connectors':
       return connector ? (
         <div className="p-3 md:p-4">
