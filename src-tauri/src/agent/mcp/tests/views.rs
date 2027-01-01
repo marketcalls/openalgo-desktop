@@ -207,7 +207,7 @@ async fn a_view_reads_only_a_connector_its_chats_bot_has() {
         json!({"name": "None", "connectors": []}),
         json!({"name": "Prices", "toolkits": ["market"]}),
     ] {
-        let made = bots::create(app, "trader", &object(bot)).await;
+        let made = bots::create(app, "trader", object(bot)).await;
         let made = made.unwrap_or_else(|_| panic!("the bot was refused"));
         let id = made["data"]["id"].as_i64();
         of_bot.push(chat_of(&d, id, &["Search my notes for SBIN"]));
@@ -301,6 +301,21 @@ async fn a_view_sends_only_what_the_trader_wrote() {
     let (said, drawn) = draw(&d, NOTES, "{query: \"TATASTEEL\"}").await;
     assert!(said.text().contains("words the trader did not write"));
     assert_eq!(drawn, 0);
+}
+
+/// A view sends no more than a call of the Agent's own may, all of it the
+/// trader's words or not.
+#[tokio::test]
+async fn a_view_sends_only_so_much() {
+    let d = desk();
+    d.with_acme().await;
+    let long = ["SBIN"; 1000].join(" ");
+    let chat = chat_of(&d, None, &[&long]);
+    let refused = view(&d, chat, NOTES, json!({"query": long})).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(outcome(&refused), (422, "refused"));
+    assert!(refused.message.contains("exceed 4000 characters"));
+    assert!(sent(&d.server).is_empty());
 }
 
 /// What a connector wrote can come back with the trader's next message, from

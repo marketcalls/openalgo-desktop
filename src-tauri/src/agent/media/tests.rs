@@ -69,10 +69,8 @@ fn text(text: &str) -> Value {
 fn what_an_answer_marks_as_media_is_found() {
     let marked = |item: Value| in_answer(Some(&json!([item])), &none());
     let block = marked(json!({"type": "image", "data": b64(&png()), "mimeType": "image/png"}));
-    assert_eq!(
-        (block[0].media.mime, &block[0].source),
-        ("image/png", &Source::Bytes(png()))
-    );
+    assert_eq!(block[0].media.mime, "image/png");
+    assert!(block[0].source == Source::Bytes(png()));
     let clip = "https://cdn.example/a/clip";
     let link = marked(json!({"type": "resource_link", "uri": clip, "mimeType": "video/mp4"}));
     assert_eq!(
