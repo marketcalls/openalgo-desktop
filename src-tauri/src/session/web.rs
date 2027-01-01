@@ -597,12 +597,18 @@ mod tests {
             });
             assert!(st.is_signed_in(&s.id, now), "{}", how);
             assert!(!st.is_signed_in(&s.id, now + Duration::seconds(1)));
+            let (own, _) = st.of_the_app(now).unwrap();
             let mut signal = st.subscribe_ended();
             signal.borrow_and_update();
             st.remove(&anonymous.id);
             assert!(told.lock().is_empty(), "{}: nobody was signed in", how);
             end(&st, &s.id, now);
-            assert_eq!(*told.lock(), std::slice::from_ref(&s.id), "{}", how);
+            // The app's own ends with the last browser's, and only then.
+            let mut ended = vec![s.id.clone()];
+            if st.authenticated_count() == 0 {
+                ended.push(own);
+            }
+            assert_eq!(*told.lock(), ended, "{}", how);
             assert!(signal.has_changed().unwrap(), "{}", how);
             assert!(!st.is_signed_in(&s.id, now), "{}", how);
         }
