@@ -271,6 +271,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     viz,
     usage,
     pending,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

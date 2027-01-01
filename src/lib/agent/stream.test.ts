@@ -109,6 +109,17 @@ describe('streamAgentFrames', () => {
     expect(await collect()).toEqual([])
   })
 
+  it('says when the server kept the question waiting instead of starting it', async () => {
+    const ask = () =>
+      streamAgentFrames({ path: '/chat/stream', body: {}, onFrame: (frame) => seen.push(frame) })
+    const seen: unknown[] = []
+    mockFetch().mockResolvedValue(new Response('{"status":"success","queue":[]}', { status: 202 }))
+    expect(await ask()).toBe(true)
+    respondWith('data: {"type":"token","delta":"Up."}\n\n')
+    expect(await ask()).toBe(false)
+    expect(seen).toEqual([{ type: 'token', delta: 'Up.' }])
+  })
+
   it('delivers a final frame that arrived with no trailing newline', async () => {
     respondWith('data: {"type":"done","reason":"stop"}')
     const frames = await collect()

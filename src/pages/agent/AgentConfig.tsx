@@ -36,6 +36,7 @@ import {
 import { InstructionsRow, ReasoningRow } from '@/components/agent/config/AgentBehaviourRows'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
+import { FollowUpDefaultRow } from '@/components/agent/config/FollowUpDefaultRow'
 import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
 import { McpPanel } from '@/components/agent/config/McpPanel'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
@@ -196,6 +197,7 @@ function SectionBody({
         <SettingsGroup label="Behaviour and limits">
           <InstructionsRow />
           <ReasoningRow />
+          <FollowUpDefaultRow />
           <ShowUsageRow />
           <SpendLimitRow />
         </SettingsGroup>

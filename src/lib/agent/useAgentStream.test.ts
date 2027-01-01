@@ -13,6 +13,8 @@ import { createAgentMessage, useAgentStream } from './useAgentStream'
 type Step = AgentFrame | ((signal?: AbortSignal) => Promise<void>)
 
 let replies: Step[] = []
+/** The server kept the question among the waiting messages of its chat (202). */
+let kept = false
 
 /** What each stream was asked for, in order. */
 const requests: Array<{ path: string; body: unknown }> = []
@@ -29,6 +31,7 @@ vi.mock('./stream', async (importOriginal) => ({
       // The reader itself does not know that nobody listens any more.
       else onFrame(step)
     }
+    return kept
   },
 }))
 
@@ -54,6 +57,7 @@ function gate() {
 
 beforeEach(() => {
   replies = []
+  kept = false
   requests.length = 0
   cancelRun.mockClear()
   window.sessionStorage.clear()
@@ -306,5 +310,126 @@ describe('useAgentStream chart commands', () => {
     })
 
     expect(onChartCommand.mock.calls.map(([commands]) => commands[0].price)).toEqual([1, 4])
+  })
+})
+
+describe('useAgentStream steer', () => {
+  const steered = (answerId: number | string): AgentFrame => ({
+    type: 'steered',
+    content: 'And BANKNIFTY?',
+    message_id: 41,
+    answer_id: answerId,
+  })
+
+  it('closes the answer so far, then shows the message, then streams the rest', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 7 },
+      { type: 'token', delta: 'Looking at NIFTY.' },
+      steered(40),
+      { type: 'token', delta: 'BANKNIFTY is up.' },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('How is NIFTY?')
+    })
+
+    expect(result.current.messages.map((item) => [item.id, item.role, item.content])).toEqual([
+      [expect.stringMatching(/^user-/), 'user', 'How is NIFTY?'],
+      ['stored-40', 'assistant', 'Looking at NIFTY.'],
+      ['stored-41', 'user', 'And BANKNIFTY?'],
+      [expect.stringMatching(/^assistant-/), 'assistant', 'BANKNIFTY is up.'],
+    ])
+    expect(result.current.messages[1].streaming).toBe(false)
+    expect(result.current.messages.map((item) => item.sentMidTurn)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ])
+  })
+
+  it('shows only the message when the answer had nothing yet', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 7 },
+      steered(''),
+      { type: 'token', delta: 'BANKNIFTY is up.' },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('How is NIFTY?')
+    })
+
+    expect(result.current.messages.map((item) => [item.role, item.content])).toEqual([
+      ['user', 'How is NIFTY?'],
+      ['user', 'And BANKNIFTY?'],
+      ['assistant', 'BANKNIFTY is up.'],
+    ])
+  })
+
+  it('adds nothing twice for a page that rejoined after the split was stored', async () => {
+    replies = [
+      {
+        type: 'start',
+        run_id: 'run-9',
+        session_id: 'session-9',
+        conversation_id: 7,
+        user_message_id: 31,
+      },
+      { type: 'token', delta: 'Looking at NIFTY.' },
+      steered(40),
+      { type: 'token', delta: 'BANKNIFTY is up.' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      result.current.setConversation(7, [
+        createAgentMessage('user', 'How is NIFTY?', { id: 'stored-31' }),
+        createAgentMessage('assistant', 'Looking at NIFTY.', { id: 'stored-40' }),
+        createAgentMessage('user', 'And BANKNIFTY?', { id: 'stored-41' }),
+      ])
+      await result.current.rejoin()
+    })
+
+    expect(result.current.messages.map((item) => [item.id, item.content])).toEqual([
+      ['stored-31', 'How is NIFTY?'],
+      ['stored-40', 'Looking at NIFTY.'],
+      ['stored-41', 'And BANKNIFTY?'],
+      [expect.stringMatching(/^assistant-/), 'BANKNIFTY is up.'],
+    ])
+  })
+})
+
+describe('useAgentStream in a chat that answers unknown to the page', () => {
+  it('takes a question the server kept waiting off the thread again, and says so', async () => {
+    kept = true
+    const { result } = renderHook(() => useAgentStream())
+    act(() => result.current.setConversation(7, [question()]))
+
+    let waits = false
+    await act(async () => {
+      waits = await result.current.send('And BANKNIFTY?')
+    })
+
+    expect(waits).toBe(true)
+    expect(result.current.messages.map((item) => item.id)).toEqual(['stored-31'])
+    expect(result.current.running).toBe(false)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('keeps a question the server began to answer', async () => {
+    replies = [liveStart, { type: 'token', delta: 'Up.' }]
+    const { result } = renderHook(() => useAgentStream())
+
+    let waits = true
+    await act(async () => {
+      waits = await result.current.send('How is NIFTY?')
+    })
+
+    expect(waits).toBe(false)
+    expect(result.current.messages).toHaveLength(2)
   })
 })

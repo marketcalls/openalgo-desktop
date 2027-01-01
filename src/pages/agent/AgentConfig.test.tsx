@@ -41,6 +41,9 @@ vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({
   InstructionsRow: stub('instructions row'),
   ReasoningRow: stub('reasoning row'),
 }))
+vi.mock('@/components/agent/config/FollowUpDefaultRow', () => ({
+  FollowUpDefaultRow: stub('follow-up default row'),
+}))
 vi.mock('@/components/agent/config/ShowUsageRow', () => ({
   ShowUsageRow: stub('show usage row'),
 }))

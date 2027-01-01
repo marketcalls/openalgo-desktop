@@ -284,6 +284,12 @@ export interface AgentSettings {
   monthly_spend_limit_usd: string
   /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
   show_usage: boolean
+  /**
+   * What Enter does with a message sent while a bot works: `steer` it into the
+   * running turn (the default) or `queue` it for after. Ctrl or Cmd with Enter
+   * does the other one.
+   */
+  follow_up_default: 'steer' | 'queue'
 }
 
 /**
@@ -698,6 +704,8 @@ export interface Conversation {
   model_id?: number | null
   /** True while the server is writing an answer in this chat. */
   running?: boolean
+  /** How many messages wait in this chat for its answer to end. */
+  queued?: number
 }
 
 /** A request in a chat that still waits on the trader. */
@@ -852,6 +860,54 @@ export interface ChatMessage {
   tools: ToolCall[]
   notices: MessageNotice[]
   created_at: string
+  /** A question the running answer took in while it worked. */
+  sent_mid_turn?: boolean
+}
+
+/**
+ * A message sent while its chat was answering. The server sends the oldest
+ * ones as the chat's next turn when the answer ends, whether or not a page is
+ * open, on the model the chat has then.
+ */
+export interface QueuedMessage {
+  id: number
+  conversation_id: number
+  content: string
+  created_at: string
+  /** Steered into the running turn, and not taken in yet. */
+  steering?: boolean
+  /** Why it waits though it was sent to steer; see `FollowUpHeld`. */
+  held?: FollowUpHeld | null
+  /** The files it carries, by name. */
+  files?: { name: string; kind: string }[]
+  /** Desktop: why its turn could not start. It is not tried again by itself. */
+  reason?: string | null
+  /**
+   * Desktop: nothing but the trader sends it. A message starts by itself only
+   * for the sign-in it was sent in, never after a sign-out or a restart.
+   */
+  waits_for_you?: boolean
+}
+
+/**
+ * Why a message sent to steer waits instead: `files` (the turn cannot take
+ * its files), `person` (the chat waits on the trader's own answer), `restart`
+ * (the trader stopped the turn to send it) or, on the desktop, `switches` (it
+ * was sent with Trading or Web search set otherwise than the turn's).
+ */
+export type FollowUpHeld = 'files' | 'person' | 'restart' | 'switches'
+
+/** What a waiting question carries: its text and the turn's switches. */
+export interface QueueMessagePayload {
+  message: string
+  /** Only false is sent; absent means on. */
+  web_search?: false
+  trading_enabled?: boolean
+  reasoning_effort?: ReasoningEffort | null
+  /** Where it is answered: the trading panel's chats say `chart`; absent means the Agent chat. */
+  surface?: 'chat' | 'chart'
+  /** The chart the trading panel's message was sent beside, which the bot reads with it. */
+  chart_context?: Record<string, unknown>
 }
 
 export interface ConversationDetail {
@@ -1564,6 +1620,26 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
+  queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
+}
+
+/** The questions waiting in a chat, oldest first. */
+export async function listQueued(conversationId: number): Promise<QueuedMessage[]> {
+  const response = await webClient.get<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`
+  )
+  return response.data.data ?? []
+}
+
+/** Remove a waiting question. 404 when it was sent in the meantime. */
+export async function deleteQueued(
+  conversationId: number,
+  queuedId: number
+): Promise<QueuedMessage[]> {
+  const response = await webClient.delete<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}`
+  )
+  return response.data.data ?? []
 }
 
 /**

@@ -30,9 +30,24 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
     onFrame: (frame: unknown) => void
   }) => {
     streams.push({ path: request.path, body: request.body })
-    if (request.path.endsWith('/live') && replies.length === 0) return
+    if (request.path.endsWith('/live') && replies.length === 0) return false
     for (const frame of replies) request.onFrame(frame)
+    await open
     request.onFrame({ type: 'done', reason: 'stop' })
+    return false
+  },
+}))
+
+/** Holds a stream open once its frames are out. */
+let open: Promise<void> | null = null
+
+/** Every message sent while the chat answered. */
+const followUps: unknown[] = []
+
+vi.mock('@/api/agentFollowUps', () => ({
+  sendFollowUp: async (_id: number, payload: unknown) => {
+    followUps.push(payload)
+    return { queue: [], action: 'steer', held: null, started: false }
   },
 }))
 
@@ -47,6 +62,7 @@ let usageOn = false
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => [],
   getStatus: async () => ({ configured, default_model_id: 1, model_count: 1 }),
   // The composer asks which model the turn will run on so it knows whether a
   // file may be attached, and the picker lists them. Most tests configure
@@ -128,6 +144,8 @@ function box(): HTMLTextAreaElement {
 
 beforeEach(() => {
   streams.length = 0
+  followUps.length = 0
+  open = null
   replies = []
   configured = true
   tradingOn = false
@@ -412,6 +430,33 @@ describe('AgentPanel chart context', () => {
 
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body.chart_context).toBeUndefined()
+  })
+})
+
+describe('AgentPanel while the chat answers', () => {
+  it('sends a message with the chart as it is now, for the running answer', async () => {
+    replies = [{ type: 'token', delta: 'Still looking' }]
+    let end = () => {}
+    open = new Promise((resolve) => {
+      end = resolve
+    })
+    chats[7] = async () => storedChat(7, { running: true })
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    let charted = context()
+    wrap(<AgentPanel getChartContext={() => charted} onChartCommand={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Stop the running turn' })
+
+    charted = context({ symbol: 'INFY' })
+    await userEvent.type(box(), 'And now?{Enter}')
+
+    await waitFor(() => expect(followUps).toHaveLength(1))
+    expect(followUps[0]).toMatchObject({
+      message: 'And now?',
+      follow_up: 'steer',
+      surface: 'chart',
+      chart_context: { symbol: 'INFY' },
+    })
+    act(() => end())
   })
 })
 

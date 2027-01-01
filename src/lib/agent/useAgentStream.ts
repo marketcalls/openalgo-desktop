@@ -55,6 +55,7 @@ import {
   type AgentFrame,
   type AgentStreamPath,
   type NoticeFrame,
+  type SteeredFrame,
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
@@ -132,6 +133,8 @@ export interface AgentMessage {
   usage: AgentUsage | null
   /** Set when this turn paused for approval; null once it is decided. */
   pending: AgentPendingConfirm | null
+  /** A user message the running answer took in while it worked. */
+  sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -171,12 +174,77 @@ export function createAgentMessage(
     notices: [],
     usage: null,
     pending: null,
+    sentMidTurn: false,
     streaming: false,
     runId: null,
     sessionId: null,
     at: Date.now(),
     ...overrides,
   }
+}
+
+function storedId(id: number | string | null | undefined): string | null {
+  return id === '' || id == null ? null : `stored-${id}`
+}
+
+/**
+ * Put what a message sent mid-answer split off ahead of the answer streaming
+ * now. A page that rejoined already loaded them as stored rows; those stay as
+ * they are.
+ */
+export function withSteer(
+  messages: AgentMessage[],
+  draftId: string,
+  split: AgentMessage[]
+): AgentMessage[] {
+  const known = new Set(messages.map((message) => message.id))
+  const fresh = split.filter((message) => !known.has(message.id))
+  if (fresh.length === 0) return messages
+  const at = messages.findIndex((message) => message.id === draftId)
+  if (at < 0) return [...messages, ...fresh]
+  return [...messages.slice(0, at), ...fresh, ...messages.slice(at)]
+}
+
+/** The answer so far, closed, or null when it showed nothing. */
+function answerSoFar(draft: AgentMessage, frame: SteeredFrame): AgentMessage | null {
+  const stored = storedId(frame.answer_id)
+  const shown =
+    draft.content.trim() !== '' ||
+    draft.tools.length > 0 ||
+    draft.viz.length > 0 ||
+    draft.notices.length > 0
+  if (!stored && !shown) return null
+  return {
+    ...draft,
+    id: stored ?? createAgentMessage('assistant').id,
+    tools: draft.tools.map((tool) => ({ ...tool })),
+    notices: [...draft.notices],
+    viz: draft.viz.map((item) => ({ ...item })),
+    usage: null,
+    pending: null,
+    streaming: false,
+  }
+}
+
+function onSteeredFrame(
+  frame: SteeredFrame,
+  draft: AgentMessage,
+  setMessages: (update: (prev: AgentMessage[]) => AgentMessage[]) => void
+): void {
+  const answered = answerSoFar(draft, frame)
+  const stored = storedId(frame.message_id)
+  const question = createAgentMessage('user', frame.content, {
+    ...(stored ? { id: stored } : {}),
+    sentMidTurn: true,
+  })
+  const split = answered ? [answered, question] : [question]
+  draft.at = Date.now()
+  draft.content = ''
+  draft.reasoning = ''
+  draft.viz = []
+  draft.tools = []
+  draft.notices = []
+  setMessages((prev) => withSteer(prev, draft.id, split))
 }
 
 export interface UseAgentStreamOptions {
@@ -245,8 +313,12 @@ export interface UseAgentStreamResult {
   running: boolean
   conversationId: number | null
   error: string | null
-  /** Send a message and stream the answer. Ignored while a turn is running. */
-  send: (text: string, turn?: AgentTurnOptions) => Promise<void>
+  /**
+   * Send a message and stream the answer. Ignored while a turn is running.
+   * Resolves true when the chat was already answering, unknown to this page:
+   * the message is then off the thread and among the chat's waiting ones.
+   */
+  send: (text: string, turn?: AgentTurnOptions) => Promise<boolean>
   /**
    * Abort locally and cancel the run server side. Pressed before the run has
    * said its name, it takes effect as soon as it does; a second press then
@@ -482,6 +554,12 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
           break
+        case 'steered':
+          // In one commit, so the answer so far is never on screen twice.
+          onSteeredFrame(frame, draft, setMessages)
+          dirtyRef.current = true
+          flushNow()
+          break
         case 'usage':
           // Each usage frame is the running total for the turn, so the newest
           // replaces the last rather than adding to it. cost_usd stays null
@@ -511,7 +589,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           break
       }
     },
-    [scheduleFlush]
+    [flushNow, scheduleFlush]
   )
 
   /** Stop following, and cancel the run server side. */
@@ -535,7 +613,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
    *   the user's message on a send and nothing on a resume.
    * @param following - True to follow an answer already being written. When no
    *   frame comes there was none, and the assistant message goes again.
-   * @returns Whether any frame came.
+   * @returns Whether any frame came, and whether the server kept the question
+   *   among the waiting messages of a chat that answers, which takes it off
+   *   the thread again.
    */
   const runTurn = useCallback(
     async (
@@ -543,7 +623,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       body: Record<string, unknown>,
       prelude: AgentMessage[],
       following = false
-    ): Promise<boolean> => {
+    ): Promise<{ delivered: boolean; kept: boolean }> => {
       const draft = createAgentMessage('assistant', '', { streaming: true })
       draftRef.current = draft
       dirtyRef.current = false
@@ -562,6 +642,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       setRunning(true)
 
       let delivered = false
+      let kept = false
       const onFrame = (frame: AgentFrame) => {
         // A run left for another conversation has nothing to write to, and must
         // not write to what that conversation started.
@@ -571,7 +652,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         if (stopWantedRef.current === draft && draft.runId) void stopRun(draft.runId)
       }
       try {
-        await streamAgentFrames({ path, body, signal: controller.signal, onFrame })
+        kept = await streamAgentFrames({ path, body, signal: controller.signal, onFrame })
       } catch (cause) {
         // A stream failure arrives as an error frame, so anything thrown here
         // came out of a frame handler and is a client side bug worth showing.
@@ -586,8 +667,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           // Synchronous, not scheduled: an animation frame does not fire in a
           // background tab, and the tail of the answer must not wait for one.
           flushNow()
-          if (following && !delivered) {
-            setMessages((prev) => prev.filter((item) => item.id !== draft.id))
+          if (kept || (following && !delivered)) {
+            const gone = new Set([draft, ...prelude].map((item) => item.id))
+            setMessages((prev) => prev.filter((item) => !gone.has(item.id)))
           }
           draftRef.current = null
           abortRef.current = null
@@ -595,7 +677,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           setRunning(false)
         }
       }
-      return delivered
+      return { delivered, kept }
     },
     [flushNow, handleFrame, stopRun]
   )
@@ -603,7 +685,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
   const send = useCallback(
     async (text: string, turn: AgentTurnOptions = {}) => {
       const message = text.trim()
-      if (!message || runningRef.current) return
+      if (!message || runningRef.current) return false
       setError(null)
 
       const {
@@ -634,9 +716,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       // the body it always sent.
       if (turn.webSearch === false) body.web_search = false
 
-      await runTurn('/chat/stream', body, [
+      const { kept } = await runTurn('/chat/stream', body, [
         createAgentMessage('user', message, { attachments: files.map(attachmentMeta) }),
       ])
+      return kept
     },
     [runTurn]
   )
@@ -695,7 +778,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     const id = conversationIdRef.current
     if (id === null || runningRef.current) return false
     setError(null)
-    return runTurn(`/conversations/${id}/live`, { after: 0 }, [], true)
+    return (await runTurn(`/conversations/${id}/live`, { after: 0 }, [], true)).delivered
   }, [runTurn])
 
   const isIdleIn = useCallback(

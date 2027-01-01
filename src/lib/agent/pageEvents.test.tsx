@@ -18,6 +18,8 @@ const KEYS = {
   chatgpt: agentQueryKeys.chatgpt(),
   models: agentQueryKeys.models(),
   settings: agentQueryKeys.settings(),
+  waiting: agentQueryKeys.queue(7),
+  waitingElsewhere: agentQueryKeys.queue(8),
 }
 
 function mountAll() {
@@ -59,6 +61,16 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ open: 1, models: 1, settings: 1, chatgpt: 1 })
   })
 
+  it("reads a chat's waiting messages again when they change, and the lists that count them", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.waiting).toBe(1))
+
+    socket.push('agent_queue', { conversation_id: 7 })
+
+    await waitFor(() => expect(reads).toMatchObject({ waiting: 2, list: 2, otherList: 2 }))
+    expect(reads).toMatchObject({ waitingElsewhere: 1, open: 1, settings: 1 })
+  })
+
   it('reads every agent route again each time the socket connects, the first time too', async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.open).toBe(1))
@@ -73,13 +85,15 @@ describe('useAgentEvents', () => {
         chatgpt: 2,
         models: 2,
         settings: 2,
+        waiting: 2,
+        waitingElsewhere: 2,
       })
     )
   })
 
   it('stops listening when the page goes', () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(2)
+    expect(socket.listeners()).toBe(3)
 
     view.unmount()
 

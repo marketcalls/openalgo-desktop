@@ -6,7 +6,14 @@ import { useSocketContext } from '@/components/socket/SocketProvider'
 /** The events `agent/events.rs` pushes; each names what changed, never the data. */
 export const AGENT_EVENTS = {
   conversations: 'agent_conversations',
+  queue: 'agent_queue',
 } as const
+
+/** What `agent_conversations` carries: the chat, and whether a turn runs in it. */
+export interface ConversationsEvent {
+  conversation_id?: unknown
+  running?: unknown
+}
 
 function isConversationList(key: readonly unknown[]): boolean {
   return (
@@ -21,6 +28,11 @@ function listen(client: QueryClient) {
   return {
     conversations: () =>
       void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) }),
+    queue: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({ queryKey: agentQueryKeys.queue(payload.conversation_id) })
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -38,9 +50,11 @@ export function useAgentEvents(): void {
     if (!socket) return
     const on = listen(client)
     socket.on(AGENT_EVENTS.conversations, on.conversations)
+    socket.on(AGENT_EVENTS.queue, on.queue)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.conversations, on.conversations)
+      socket.off(AGENT_EVENTS.queue, on.queue)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

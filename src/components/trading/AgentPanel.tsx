@@ -47,6 +47,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type ConversationDetail,
   getConversation,
   getSettings,
   type ReasoningEffort,
@@ -56,14 +57,17 @@ import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
+import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatModel } from '@/lib/agent/useChatModel'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -205,18 +209,26 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     if (conversationId !== null) writeOpenChat(conversationId)
   }, [conversationId])
 
-  /** Open the chat the panel had, and follow the answer it is still writing. */
+  /** Put a stored chat on screen, and follow the answer it is still writing. */
+  const showChat = useCallback(
+    (id: number, { conversation, messages: stored, openRequests }: ConversationDetail) => {
+      openModel(conversation.model_id ?? null)
+      return openStored(id, hydrateMessages(stored, openRequests), conversation.running ?? false)
+    },
+    [openModel, openStored]
+  )
+
+  /** Open the chat the panel had. */
   const restoreChat = useCallback(
     async (id: number) => {
       try {
-        const { conversation, messages: stored, openRequests } = await getConversation(id)
+        const detail = await getConversation(id)
         if (taken.current) return
-        if (conversation.surface !== 'chart') {
+        if (detail.conversation.surface !== 'chart') {
           writeOpenChat(null)
           return
         }
-        openModel(conversation.model_id ?? null)
-        await openStored(id, hydrateMessages(stored, openRequests), conversation.running ?? false)
+        await showChat(id, detail)
       } catch (cause) {
         if (taken.current) return
         // Deleted since: an empty panel is the right answer. Any other failure
@@ -225,7 +237,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         else setOpenError(agentErrorMessage(cause, OPEN_FAILED))
       }
     },
-    [openModel, openStored]
+    [showChat]
   )
 
   const restored = useRef(false)
@@ -244,14 +256,37 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     reset()
   }, [reset, startNewModel])
 
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: showChat,
+    tradingEnabled,
+    effort,
+    surface: 'chart',
+    getChartContext,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
+  const { queue: waiting, onFollowUp } = followUps
+  const { readAgain } = waiting
+
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
       taken.current = true
       setOpenError(null)
       turnAsked()
-      void send(text, turn)
+      void send(text, turn).then((kept) => {
+        if (kept) readAgain()
+      })
     },
-    [send, turnAsked]
+    [readAgain, send, turnAsked]
+  )
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      setOpenError(null)
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
   )
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
@@ -366,9 +401,24 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                 ))}
               </div>
             )}
+            <QueuedMessages
+              items={waiting.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName=""
+              error={waiting.error}
+              onRemove={waiting.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waiting.steer}
+              onRestart={waiting.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
               running={running}
               placeholder="Ask about this chart"
               // The row the picker shows, so the attach control and the turn

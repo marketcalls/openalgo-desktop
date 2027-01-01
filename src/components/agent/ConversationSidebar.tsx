@@ -485,11 +485,15 @@ export function ConversationSidebar({
                     {conversation.running ? (
                       <span className="flex items-center gap-1.5 text-[11px] leading-none text-foreground/80">
                         <WorkingDots />
-                        Answering
+                        {conversation.queued
+                          ? `Answering · ${conversation.queued} queued`
+                          : 'Answering'}
                       </span>
                     ) : (
                       <span className="text-[11px] leading-none text-muted-foreground">
-                        {formatRelative(conversation.updated_at)}
+                        {conversation.queued
+                          ? `${conversation.queued} queued`
+                          : formatRelative(conversation.updated_at)}
                       </span>
                     )}
                   </button>

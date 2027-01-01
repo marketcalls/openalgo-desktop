@@ -62,6 +62,7 @@ import {
   agentErrorMessage,
   agentQueryKeys,
   type Conversation,
+  type ConversationDetail,
   getConversation,
   getSettings,
   getVoiceConfig,
@@ -74,14 +75,17 @@ import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatModel } from '@/lib/agent/useChatModel'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -131,6 +135,7 @@ export default function AgentChat() {
     queryFn: getSettings,
     staleTime: 30_000,
   })
+  const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const {
     messages,
     running,
@@ -153,7 +158,7 @@ export default function AgentChat() {
     // makes the config switch actually reach a turn; before this the flag was
     // never set and the order tools could not be offered at all, so an order
     // request came back as a refusal rather than an approval prompt.
-    tradingEnabled: settings.data?.data.trading_enabled ?? false,
+    tradingEnabled,
     // Watched only while a spoken turn is running. The frames still drive the
     // message list the ordinary way; this reads two things off the side of
     // them - the words to speak, and the fact that a tool is taking a while.
@@ -337,14 +342,6 @@ export default function AgentChat() {
    */
   const lastWebSearch = useRef(true)
 
-  const handleSend = useCallback(
-    (text: string, turn: ComposerTurn) => {
-      lastWebSearch.current = turn.webSearch
-      void send(text, turn)
-    },
-    [send]
-  )
-
   const handleStop = useCallback(() => {
     void stop()
   }, [stop])
@@ -454,6 +451,46 @@ export default function AgentChat() {
       void openStored(id, loaded, conversation.running ?? false)
     },
     [openModel, openStored]
+  )
+
+  const reopenChat = useCallback(
+    (id: number, detail: ConversationDetail) =>
+      showConversation(
+        id,
+        hydrateMessages(detail.messages, detail.openRequests),
+        detail.conversation
+      ),
+    [showConversation]
+  )
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: reopenChat,
+    tradingEnabled,
+    effort,
+    followUpDefault: settings.data?.data.follow_up_default,
+    spoken: speaking,
+  })
+  const { queue: waiting, onFollowUp } = followUps
+  const { readAgain } = waiting
+
+  const handleSend = useCallback(
+    (text: string, turn: ComposerTurn) => {
+      lastWebSearch.current = turn.webSearch
+      void send(text, turn).then((kept) => {
+        if (kept) readAgain()
+      })
+    },
+    [readAgain, send]
+  )
+
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
   )
 
   const handleSelectConversation = useCallback(
@@ -661,9 +698,24 @@ export default function AgentChat() {
               </Alert>
             )}
             {showUsage && <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />}
+            <QueuedMessages
+              items={waiting.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName=""
+              error={waiting.error}
+              onRemove={waiting.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waiting.steer}
+              onRestart={waiting.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
               running={running}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
@@ -684,7 +736,7 @@ export default function AgentChat() {
                       when the question is spoken instead of typed. */}
                   <VoiceButton
                     modelId={model.modelId}
-                    tradingEnabled={settings.data?.data.trading_enabled ?? false}
+                    tradingEnabled={tradingEnabled}
                     ask={askByVoice}
                     onSpokenLine={handleSpokenLine}
                     onTranscript={setSpokenLines}

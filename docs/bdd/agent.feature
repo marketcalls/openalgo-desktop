@@ -312,7 +312,8 @@ Feature: The Agent and the chart Assistant
       | the day ends at 03:00 IST                        |
 
   # Source: src-tauri/src/agent/chat/mod.rs
-  # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_a_second_question_and_an_edit"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_an_edit_and_leaves_the_others_free"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_spoken_question_never_waits_and_is_never_sent_in"
   # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"
   @FR-AI-61
   Scenario Outline: A conversation that is still answering
@@ -323,9 +324,137 @@ Feature: The Agent and the chart Assistant
 
     Examples:
       | does this                |
-      | asks another question    |
+      | asks a question aloud    |
       | changes a question       |
       | approves a waiting order |
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "messages_sent_during_a_tool_round_are_taken_in_after_it"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_waits_is_asked_after_a_stop_and_stop_and_send_goes_first"
+  # Test: src/pages/agent/AgentChat.followUps.test.tsx "goes into the answer on Enter, with the switches of the chat"
+  @FR-AI-160
+  Scenario Outline: Sending a message while the Agent answers
+    Given the Agent is working on an answer in a conversation
+    When the trader sends a message with "<choice>"
+    Then <result>
+
+    Examples:
+      | choice        | result                                                                              |
+      | Steer now     | the answer takes it in after its current step, and what follows is the answer to it |
+      | Queue         | it waits above the box and is asked when the answer has ended                       |
+      | Stop and send | the answer is stopped, and the message is asked before the others that wait         |
+
+  # Source: src-tauri/src/agent/follow_ups/admission.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_the_answer_cannot_take_waits_for_one_of_its_own"
+  # Test: src/components/agent/QueuedMessages.test.tsx "says when other switches wait for the next turn"
+  @FR-AI-160
+  Scenario Outline: A message the running answer cannot take in
+    Given the Agent is working on an answer with Trading and Web search on
+    When the trader sends <message> to go into it
+    Then the message waits for an answer of its own
+    And the page says that <reason>
+
+    Examples:
+      | message                       | reason                                            |
+      | a message with a file         | the running answer cannot take files              |
+      | a message with Web search off | its switches are set differently from the answer's |
+
+  # Source: src-tauri/src/agent/follow_ups/store.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_is_checked_before_it_waits_and_ten_wait_at_most"
+  # Test: src/lib/agent/useChatQueue.test.tsx "puts a message the server could not take back into the box, with the reason"
+  @FR-AI-160
+  Scenario: Ten messages wait already
+    Given ten messages wait in a conversation
+    When the trader sends another one there
+    Then it is refused with "At most 10 messages can wait in a chat. Send or remove one first."
+    And its words are back in the box
+
+  # Source: src-tauri/src/agent/chat/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_second_page_asking_an_answering_chat_does_what_enter_is_set_to"
+  # Test: src/pages/agent/AgentChat.followUps.test.tsx "is not shown as asked: it waits, and the running answer is on screen"
+  @FR-AI-160
+  Scenario: Asking in a conversation another window is answering in
+    Given a conversation is open in two windows and answers a question of the first
+    When the trader asks something in the second, which does not show that answer yet
+    Then the second window shows the running answer
+    And the question goes the way Enter is set to, and is not shown as asked until it is
+
+  # Source: src-tauri/src/agent/follow_ups/store.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_gives_no_approval_and_is_not_asked_past_one"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "an_approval_that_comes_up_meanwhile_is_not_passed_either"
+  # Test: src/components/agent/QueuedMessages.test.tsx "offers no Send now while the answer that ended waits on a card"
+  @FR-AI-161
+  Scenario Outline: A message while an order waits for approval
+    Given an order waits for the trader's approval in a conversation
+    When the message "yes, place it" is sent there with "<choice>" while it answers, or waits there
+    Then the order stays unapproved and its card stays
+    And the message is asked only after the trader has answered the card
+
+    Examples:
+      | choice        |
+      | Steer now     |
+      | Queue         |
+      | Stop and send |
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_behind_an_approval_that_ran_out_is_asked_when_the_trader_sends_it"
+  @FR-AI-161
+  Scenario: The approval a message waited for runs out
+    Given a message waits behind an approval nobody answered
+    When the approval has run out
+    Then the message is not asked by itself
+    And it is asked when the trader presses "Send now"
+
+  # Source: src-tauri/src/agent/follow_ups/owners.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "nothing_waiting_is_asked_once_its_session_has_ended"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_an_ended_session_left_waits_for_the_trader"
+  # Test: src/pages/agent/AgentChat.followUps.test.tsx "goes only when the trader sends it"
+  @FR-AI-162
+  Scenario Outline: What waits when the trader is signed out
+    Given a message waits in a conversation that is answering
+    When <this happens>
+    Then the message is not asked by itself, also after the next sign-in
+    And it is marked "Waits for you" and is asked when the trader sends it
+
+    Examples:
+      | this happens              |
+      | the trader signs out      |
+      | the day ends at 03:00 IST |
+      | OpenAlgo is restarted     |
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_at_the_monthly_limit_is_neither_sent_in_nor_asked"
+  # Test: src/components/agent/QueuedMessages.test.tsx "says why a turn could not start, under its message"
+  @FR-AI-163
+  Scenario: The monthly limit is reached while a message waits
+    Given a message waits in a conversation that is answering
+    When the month's spend reaches the limit and the answer ends
+    Then nothing is sent to the model for the message
+    And it stays in the list with the reason
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "an_order_asked_for_by_a_waiting_question_waits_for_its_approval"
+  @FR-AI-163
+  Scenario: A waiting message asks for an order
+    Given the message "Buy 1 SBIN at market" waits in a conversation
+    When the answer has ended and the message is asked
+    Then the order waits on its own approval card and nothing is placed
+
+  # Source: src/components/agent/config/FollowUpDefaultRow.tsx
+  # Test: src/components/agent/Composer.test.tsx "queues on Enter when that is the trader's default, and Ctrl and Enter steers"
+  # Test: src/components/agent/config/FollowUpDefaultRow.test.tsx "steers by default and saves queue when the trader picks it"
+  @FR-AI-164
+  Scenario Outline: What Enter does while the Agent answers
+    Given "Sending while a bot works" is set to <setting>
+    When the trader types a message while the Agent answers and presses <key>
+    Then the message <goes>
+
+    Examples:
+      | setting                     | key            | goes                           |
+      | Steer into the running turn | Enter          | goes into the running answer   |
+      | Steer into the running turn | Ctrl and Enter | waits for an answer of its own |
+      | Queue for after it          | Enter          | waits for an answer of its own |
+      | Queue for after it          | Ctrl and Enter | goes into the running answer   |
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"

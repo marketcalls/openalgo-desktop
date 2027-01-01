@@ -93,6 +93,7 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => [],
   listModels: async () => [],
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
