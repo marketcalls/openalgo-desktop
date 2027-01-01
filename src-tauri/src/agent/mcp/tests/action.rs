@@ -808,7 +808,7 @@ async fn chat_at(level: &str, args: Map<String, Value>) -> (Harness, Arc<FakeSer
 
 /// The same with a call of the Agent's tool `name`.
 pub(super) async fn chat_calling(
-    name: &str,
+    name: &'static str,
     level: &str,
     args: Map<String, Value>,
 ) -> (Harness, Arc<FakeServer>) {
