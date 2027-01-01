@@ -8,6 +8,7 @@ fn db() -> Connection {
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
+    crate::agent::unattended::store::migrate(&c).unwrap();
     c
 }
 
@@ -240,6 +241,7 @@ fn from_before_the_floor(named: &str) -> Connection {
     c.execute_batch(named).unwrap();
     migrate_identity(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
+    crate::agent::unattended::store::migrate(&c).unwrap();
     c
 }
 
@@ -356,6 +358,7 @@ fn a_paused_run_was_asked_its_question_and_what_was_sent_into_it() {
             tools: None,
             notices: None,
             sent_mid_turn,
+            origin: None,
         };
         insert_message(&c, conv, &message, t0())
             .unwrap()

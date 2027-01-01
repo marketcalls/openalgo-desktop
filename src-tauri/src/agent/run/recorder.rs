@@ -199,6 +199,12 @@ impl TurnRecorder {
         &self.text
     }
 
+    /// What the trader was told last of something that went wrong.
+    pub fn failure(&self) -> Option<&str> {
+        let mut told = self.notices.iter().rev();
+        told.find(|n| n["type"] == "error")?["message"].as_str()
+    }
+
     pub fn tools(&self) -> Option<Value> {
         (!self.tools.is_empty())
             .then(|| Value::Array(self.tools.iter().cloned().map(Value::Object).collect()))

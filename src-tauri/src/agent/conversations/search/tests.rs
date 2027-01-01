@@ -17,6 +17,7 @@ fn db() -> Connection {
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
+    crate::agent::unattended::store::migrate(&c).unwrap();
     c
 }
 

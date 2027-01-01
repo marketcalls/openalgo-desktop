@@ -208,7 +208,7 @@ async fn an_order_asked_for_with_nobody_there_is_never_placed() {
     let late = json!({"run_id": run, "conversation_id": conv, "decisions": {"c9": true}});
     let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(late)).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(v["message"], crate::agent::chat::build::EXPIRED);
+    assert_eq!(v["message"], crate::agent::chat::approval::EXPIRED);
     assert_eq!(h.fake.sent().len(), 1);
 }
 

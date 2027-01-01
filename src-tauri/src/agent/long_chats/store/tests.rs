@@ -23,6 +23,7 @@ fn db() -> (Connection, i64) {
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
     waiting::migrate(&c).unwrap();
+    crate::agent::unattended::store::migrate(&c).unwrap();
     let chat = create_conversation(&c, "trader", None, "chat", now()).unwrap();
     (c, chat.id)
 }
@@ -337,4 +338,28 @@ fn a_summary_gives_the_trader_no_words() {
     let typed = crate::agent::chat::operator_history::read(&c, chat);
     assert!(typed.contains("question 2"), "{}", typed);
     assert!(!typed.contains("ZYXWCORP"), "{}", typed);
+}
+
+/// A summary is read as what was said: what OpenAlgo started an answer with
+/// is not put into the trader's mouth.
+#[test]
+fn a_summary_tells_what_openalgo_started_from_what_the_trader_asked() {
+    let (c, chat, _) = chat_of(12);
+    c.execute(
+        "UPDATE ag_message SET origin = 'check_back' WHERE content = 'question 2'",
+        [],
+    )
+    .unwrap();
+    let work = work(&c, chat, 4).unwrap().unwrap();
+    assert!(
+        work.turns.contains("OpenAlgo: question 2"),
+        "{}",
+        work.turns
+    );
+    assert!(
+        work.turns.contains("Operator: question 1"),
+        "{}",
+        work.turns
+    );
+    assert!(!work.turns.contains("Operator: question 2"));
 }

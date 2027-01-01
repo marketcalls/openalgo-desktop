@@ -176,6 +176,7 @@ pub(crate) mod testing {
             viz: VizSink::new(),
             results: TurnResults::tagged("kqd".into()),
             outside: Default::default(),
+            unattended: None,
             cancel: CancellationToken::new(),
         }
     }

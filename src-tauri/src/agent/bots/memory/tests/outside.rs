@@ -300,6 +300,7 @@ async fn the_write_itself_takes_no_change_the_trader_was_not_shown() {
         conversation: chat,
         outside,
         uploaded_skill: false,
+        unattended: false,
         approved: approved.map(str::to_string),
     };
     let fact = || Request {

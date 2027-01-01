@@ -18,7 +18,7 @@
 //! (their stall watchdog runs on the monotonic clock, so a socket that died
 //! in the sleep would otherwise be noticed only after up to 90 s awake), the
 //! order reconciler settles what changed at the broker meanwhile, the
-//! sandbox catches up across a session boundary, and the signed-in devices
+//! Agent's clock looks for what came due in the sleep, the sandbox catches up across a session boundary, and the signed-in devices
 //! on the live feed check whether their sign-in lapsed in the sleep.
 
 use crate::state::AppState;
@@ -96,6 +96,7 @@ pub async fn woke(ctx: &AppState, slept: Duration) {
         depth_ws.reconnect();
     }
     ctx.reconciler.request_pass();
+    ctx.agent.unattended().woke();
     // A device socket's expiry timer runs on the monotonic clock, which a
     // sleep held back: each one checks its token against the wall clock.
     ctx.device_auth.announce();

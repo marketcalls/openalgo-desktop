@@ -156,6 +156,11 @@ impl Transcript {
         self.push(format!("Operator: {}", clip(content, MAX_MESSAGE_CHARS)));
     }
 
+    /// A message OpenAlgo started an answer with: never the operator's words.
+    pub fn started_itself(&mut self, content: &str) {
+        self.push(format!("OpenAlgo: {}", clip(content, MAX_MESSAGE_CHARS)));
+    }
+
     pub fn answer(&mut self, content: &str, tools: &Value) {
         let mut lines = vec![format!("Assistant: {}", clip(content, MAX_MESSAGE_CHARS))];
         let tools: Vec<&Value> = tools

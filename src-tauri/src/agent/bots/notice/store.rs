@@ -27,9 +27,11 @@ const NOTICE_ROWS: i64 = 200;
 /// What a bot's journal calls a pass.
 pub const NOTICING: &str = "noticing";
 /// How the journal's row of a pass ended that kept nothing for
-/// [`Why::OutsideText`], and for [`Why::UploadedSkill`].
+/// [`Why::OutsideText`], for [`Why::UploadedSkill`] and for
+/// [`Why::Unattended`].
 pub const OUTSIDE_TEXT: &str = "outside_text";
 pub const UPLOADED_SKILL: &str = "uploaded_skill";
+const UNATTENDED: &str = "unattended";
 
 /// Migration `131_agent_noticed_through`: the last message of a chat a pass
 /// has read; none when it has read none.
@@ -142,6 +144,7 @@ fn asker(chat: &Chat) -> Asker {
         conversation: Some(chat.id),
         outside: chat.outside.was_read(),
         uploaded_skill: chat.uploaded_skill,
+        unattended: false,
         approved: None,
     }
 }
@@ -161,6 +164,7 @@ fn passed_over(app: &AppState, chat: &Chat, unread: &Unread, why: Why) {
     let status = match why {
         Why::OutsideText => OUTSIDE_TEXT,
         Why::UploadedSkill => UPLOADED_SKILL,
+        Why::Unattended => UNATTENDED,
     };
     in_journal(app, chat, messages, false, status);
 }
@@ -181,7 +185,7 @@ fn since_last(conn: &Connection, chat: i64) -> Result<Option<Unread>> {
     let mut rows = conn.prepare(
         "SELECT m.id, m.content
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
-         WHERE c.id = ?1 AND m.role = 'user'
+         WHERE c.id = ?1 AND m.role = 'user' AND m.origin IS NULL
            AND m.id > COALESCE(c.noticed_through, 0)
          ORDER BY m.id DESC LIMIT ?2",
     )?;

@@ -33,6 +33,7 @@ mod session_end;
 mod steps;
 mod stream_ends;
 mod switches;
+mod unattended;
 mod views;
 mod web;
 
@@ -453,7 +454,7 @@ async fn an_approval_pauses_the_turn_and_resumes_it_once() {
     // A second approval of the same pause (another tab) resumes nothing.
     let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(body)).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(v["message"], crate::agent::chat::build::ALREADY_ANSWERED);
+    assert_eq!(v["message"], crate::agent::chat::approval::ALREADY_ANSWERED);
 }
 
 /// The duplicate-order check counts to the trader's approval, which is when
@@ -525,7 +526,7 @@ async fn an_approval_expires_after_ten_minutes() {
         json!({"run_id": confirm["run_id"], "conversation_id": conv, "decisions": {"c9": true}});
     let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(body)).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(v["message"], crate::agent::chat::build::EXPIRED);
+    assert_eq!(v["message"], crate::agent::chat::approval::EXPIRED);
     assert_eq!(h.fake.sent().len(), 1, "nothing ran");
 }
 
@@ -545,7 +546,7 @@ async fn an_approval_of_what_does_not_wait_here_is_told_so() {
             (s, v["message"].as_str(), v["kind"].as_str()),
             (
                 StatusCode::CONFLICT,
-                Some(crate::agent::chat::build::NOTHING_WAITING),
+                Some(crate::agent::chat::approval::NOTHING_WAITING),
                 Some("input")
             )
         );

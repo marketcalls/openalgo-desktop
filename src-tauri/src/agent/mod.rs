@@ -103,6 +103,7 @@ pub mod switches;
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
+pub mod unattended;
 pub mod usage;
 pub mod views;
 pub mod voice;
@@ -151,6 +152,8 @@ pub struct AgentModule {
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
     previous_closes: tools::price_reference::PreviousCloses,
+    /// The clock of what the app starts itself, and its waiting line.
+    unattended: unattended::clock::Clock,
 }
 
 impl Default for AgentModule {
@@ -178,12 +181,18 @@ impl AgentModule {
             mcp: mcp::ExternalData::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
+            unattended: unattended::clock::Clock::default(),
         }
     }
 
     /// The previous closes the charts are coloured against.
     pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
         &self.previous_closes
+    }
+
+    /// The clock of the answers OpenAlgo starts itself, and their line.
+    pub fn unattended(&self) -> &unattended::clock::Clock {
+        &self.unattended
     }
 
     /// The toolkits a run is built from.
@@ -269,8 +278,16 @@ impl AgentModule {
             self.folds.wait_idle().await;
         };
         if tokio::time::timeout_at(deadline, over).await.is_err() {
-            tracing::warn!("The Agent was still storing something at the quit");
+            tracing::warn!("The Agent was still storing something after it was stopped");
         }
+    }
+
+    /// Wait until what a sign-out, a lock, a password change, a fresh start
+    /// or a reset has stopped is over, at most [`STOPPED_WITHIN`]: an order
+    /// on its way is answered and recorded while the app is still whole.
+    pub async fn stopped(&self) {
+        self.finish(tokio::time::Instant::now() + STOPPED_WITHIN)
+            .await;
     }
 
     /// Who decides a run's model (the config lane's, once installed).
@@ -335,6 +352,9 @@ impl AgentModule {
     }
 }
 
+/// The longest a sign-out waits for the answers it stopped.
+const STOPPED_WITHIN: Duration = Duration::from_secs(5);
+
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
@@ -343,7 +363,7 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// end with it; tell the pages when an answer starts or ends, and ask what
 /// waits in a chat when it is free; close runs a quit left `running` (they
 /// never finished, so they are not history) and put what they were handed
-/// back to wait; then sweep expired approvals once a minute, telling the
+/// back to wait; start the clock of what the app starts itself; then sweep expired approvals once a minute, telling the
 /// approval hook each one will never resume. The task is owned by the app and
 /// ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
@@ -366,11 +386,20 @@ pub fn start(app: &Arc<crate::state::AppState>) {
         }
     });
     let (senders, folds) = (app.agent.follow_ups(), app.agent.folds());
-    app.sessions.on_ended(move |ids| {
-        senders.sessions_ended(ids);
-        folds.sessions_ended(ids);
-        runs.sessions_ended(ids);
+    app.sessions.on_ended({
+        let me = me.clone();
+        move |ids| {
+            senders.sessions_ended(ids);
+            folds.sessions_ended(ids);
+            runs.sessions_ended(ids);
+            // The approvals that were tied to the app's own session.
+            if let Some(app) = me.upgrade() {
+                app.agent.unattended().ring();
+            }
+        }
     });
+    let (tidied, ready) = tokio::sync::oneshot::channel();
+    unattended::clock::start(app, ready);
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
@@ -398,6 +427,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);
             }
         }
+        let _ = tidied.send(());
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         loop {
             tick.tick().await;

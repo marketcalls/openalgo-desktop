@@ -92,7 +92,7 @@ fn order_tools(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     }))]
 }
 
-const ORDERS: &[ToolGroup] = &[ToolGroup {
+pub(super) const ORDERS: &[ToolGroup] = &[ToolGroup {
     key: "test",
     surfaces: Surfaces::ALL,
     requires: &[],
@@ -101,7 +101,7 @@ const ORDERS: &[ToolGroup] = &[ToolGroup {
     build: order_tools,
 }];
 
-fn sent(run_id: &Value) -> bool {
+pub(super) fn sent(run_id: &Value) -> bool {
     SENT.lock().iter().any(|r| r == run_id)
 }
 
@@ -115,7 +115,7 @@ async fn with_a_card() -> (Harness, i64, Value) {
     (h, conv, approve)
 }
 
-fn cards(h: &Harness, conv: i64) -> usize {
+pub(super) fn cards(h: &Harness, conv: i64) -> usize {
     let conn = h.ctx().sqlite.conn().unwrap();
     store::open_approvals(&conn, conv, h.ctx().now())
         .unwrap()

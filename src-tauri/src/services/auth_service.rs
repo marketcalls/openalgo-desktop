@@ -617,7 +617,10 @@ impl AuthService {
         // sessions of a sign-in made meanwhile.
         ctx.sessions.clear();
         ctx.agent.stop_all();
-        ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
+        tokio::join!(
+            ctx.agent.stopped(),
+            ctx.flow.stop_all(crate::flow::STOP_GRACE),
+        );
         if let Err(e) = crate::services::broker_auth_service::BrokerAuthService::revoke(
             ctx,
             crate::events::SessionEndReason::Logout,
@@ -659,7 +662,10 @@ impl AuthService {
         ctx.security.lock_with(|| ctx.sessions.clear());
         Self::void_broker_sign_ins(ctx);
         ctx.agent.stop_all();
-        ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
+        tokio::join!(
+            ctx.agent.stopped(),
+            ctx.flow.stop_all(crate::flow::STOP_GRACE),
+        );
         ctx.messaging.shutdown().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
@@ -830,7 +836,10 @@ impl AuthService {
         // First, as in `start_fresh_everywhere`.
         ctx.sessions.clear();
         ctx.agent.stop_all();
-        ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
+        tokio::join!(
+            ctx.agent.stopped(),
+            ctx.flow.stop_all(crate::flow::STOP_GRACE),
+        );
         // Every schedule, alert and watch goes, with the workflows' feed
         // subscriptions; the reset below stands every workflow down (D-19).
         ctx.flow.triggers().reset().await;

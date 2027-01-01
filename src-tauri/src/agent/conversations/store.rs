@@ -21,6 +21,7 @@
 //! shown with an explicit offset (D-039).
 
 use crate::agent::bots::store::Owner;
+use crate::agent::unattended::TurnOrigin;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -204,6 +205,9 @@ pub struct Message {
     /// Sent into an answer while it was written, so it began no run and
     /// carries no run options.
     pub sent_mid_turn: bool,
+    /// What started the answer where the trader did not
+    /// ([`TurnOrigin`]): the words are then OpenAlgo's and a bot's.
+    pub origin: Option<String>,
     pub created_at: String,
 }
 
@@ -222,8 +226,16 @@ impl Message {
             tools: json_list(r.get(4)?),
             notices: json_list(r.get(5)?),
             sent_mid_turn: r.get(6)?,
-            created_at: r.get(7)?,
+            origin: r.get(7)?,
+            created_at: r.get(8)?,
         })
+    }
+
+    /// Whether these are the trader's own words. Whoever looks for what they
+    /// said asks this, and not for the role alone: a message OpenAlgo starts
+    /// an answer with has the same role, and its words are a bot's.
+    pub fn typed(&self) -> bool {
+        self.role == "user" && self.origin.is_none()
     }
 
     /// The web's `message_to_dict`.
@@ -236,13 +248,14 @@ impl Message {
             "tools": self.tools,
             "notices": self.notices,
             "sent_mid_turn": self.sent_mid_turn,
+            "origin": self.origin,
             "created_at": iso(&self.created_at),
         })
     }
 }
 
 const MESSAGE_COLUMNS: &str =
-    "id, conversation_id, role, content, tools, notices, sent_mid_turn, created_at";
+    "id, conversation_id, role, content, tools, notices, sent_mid_turn, origin, created_at";
 
 /// A conversation to open.
 #[derive(Debug, Clone)]
@@ -458,6 +471,8 @@ pub struct NewMessage<'a> {
     pub tools: Option<&'a Value>,
     pub notices: Option<&'a Value>,
     pub sent_mid_turn: bool,
+    /// What started the answer, where the trader did not.
+    pub origin: Option<TurnOrigin>,
 }
 
 /// Append one message and move its conversation to the top, in one
@@ -477,6 +492,7 @@ pub fn add_message(
         tools,
         notices,
         sent_mid_turn: false,
+        origin: None,
     };
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let stored = insert_message(&tx, conversation_id, &message, now)?;
@@ -502,8 +518,8 @@ pub fn insert_message(
     }
     tx.execute(
         "INSERT INTO ag_message
-            (conversation_id, role, content, tools, notices, sent_mid_turn, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            (conversation_id, role, content, tools, notices, sent_mid_turn, origin, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             conversation_id,
             message.role,
@@ -511,6 +527,7 @@ pub fn insert_message(
             as_text(message.tools),
             as_text(message.notices),
             message.sent_mid_turn,
+            message.origin.map(TurnOrigin::as_str),
             ts
         ],
     )?;
@@ -522,6 +539,7 @@ pub fn insert_message(
         tools: message.tools.cloned().unwrap_or_else(|| json!([])),
         notices: message.notices.cloned().unwrap_or_else(|| json!([])),
         sent_mid_turn: message.sent_mid_turn,
+        origin: message.origin.map(|o| o.as_str().to_string()),
         created_at: ts,
     }))
 }

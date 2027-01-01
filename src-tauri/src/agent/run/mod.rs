@@ -51,6 +51,8 @@ use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
 use crate::agent::tools::directory::Directory;
+use crate::agent::unattended::ties::AskedUnder;
+use crate::agent::unattended::{Ended, StartedFor};
 use crate::agent::usage::ledger::{self, Origin, Source};
 use calls::{Calls, PendingCall};
 use genai::chat::ChatMessage;
@@ -128,6 +130,16 @@ pub struct PausedState {
     /// The quick model, when it asks: the approval goes on with it.
     #[serde(default)]
     pub quick_model: Option<i64>,
+    /// What OpenAlgo started the run for, where no trader asked.
+    #[serde(default)]
+    pub started_for: Option<StartedFor>,
+    /// The trader's words such a run may search with: the message it was
+    /// started with is not theirs.
+    #[serde(default)]
+    pub words: Option<String>,
+    /// What the approval holds under; none when an earlier version asked.
+    #[serde(default)]
+    pub asked_under: Option<AskedUnder>,
 }
 
 /// Everything one turn needs, built by the chat service before the stream
@@ -143,6 +155,8 @@ pub struct RunSpec {
     pub history: Vec<ChatMessage>,
     pub user_message_id: WireId,
     pub start: Start,
+    /// What an approval this run asks for holds under.
+    pub asked_under: AskedUnder,
 }
 
 /// How the turn ended, for the run's stored status.
@@ -155,12 +169,20 @@ enum Ending {
 }
 
 /// Run one turn to its end, sending frames into `out`, then store the run
-/// and the answer.
-pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: FrameOut) {
+/// and the answer. How it ended, and what the bot said.
+pub async fn drive(
+    spec: RunSpec,
+    client: Arc<client::ModelClient>,
+    mut out: FrameOut,
+) -> (Ended, String) {
     let app = spec.ctx.app.clone();
     let turn_limit = app.agent.turn_limit();
     let origin = match &spec.start {
-        Start::Fresh(_) => Origin::Asked(Source::You),
+        Start::Fresh(_) => Origin::Asked(
+            spec.ctx
+                .unattended
+                .map_or(Source::You, |s| s.origin.used_by()),
+        ),
         Start::Resume(_) => Origin::Follows,
     };
     if matches!(spec.start, Start::Fresh(_)) {
@@ -233,6 +255,12 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
         sandbox_only: spec.ctx.scope.sandbox_only,
         bot_id: spec.ctx.scope.bot_id,
         quick_model,
+        started_for: spec.ctx.unattended,
+        words: spec
+            .ctx
+            .unattended
+            .map(|_| spec.ctx.operator_message.text()),
+        asked_under: Some(spec.asked_under),
     };
     let ending = finish(outcome, &spec.ctx, unfinished, &mut out).await;
     if let Some(answer) = turn::unanswered(&messages) {
@@ -240,7 +268,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             messages.push(answer);
         }
     }
-    persist(&spec.ctx, &messages, ending, origin, out).await;
+    persist(&spec.ctx, &messages, ending, origin, out).await
 }
 
 async fn go(turn: &mut Turn<'_>, resume: Option<Answered>, out: &mut FrameOut) -> LoopEnd {
@@ -357,6 +385,20 @@ fn status_of(ending: &Ending) -> &'static str {
     }
 }
 
+/// How a turn ended, for whoever started it without a page. `waits`: its card
+/// is stored.
+fn ended_as(ending: &Ending, waits: bool, recorder: &recorder::TurnRecorder) -> Ended {
+    match ending {
+        Ending::Done(DoneReason::Stop) => Ended::Answered,
+        Ending::Done(DoneReason::Cancelled) => Ended::Stopped,
+        Ending::Paused(..) if waits => Ended::Waits,
+        Ending::StillPaused(_) => Ended::Waits,
+        Ending::Done(DoneReason::Incomplete) | Ending::Paused(..) => {
+            Ended::Failed(recorder.failure().unwrap_or_default().to_string())
+        }
+    }
+}
+
 /// Store the run's messages and status, a pause, and the answer; never
 /// fails the turn (a lost transcript is logged).
 async fn persist(
@@ -365,11 +407,10 @@ async fn persist(
     ending: Ending,
     origin: Origin,
     mut out: FrameOut,
-) {
+) -> (Ended, String) {
     let app = ctx.app.clone();
     let now = app.now();
     let run_id = ctx.run_id.clone();
-    let session_id = ctx.session_id.clone();
     let conversation = ctx.conversation_id;
     let user = ctx.user_id.clone();
     let json = stored_as(messages, &ending);
@@ -390,7 +431,7 @@ async fn persist(
         SaveRun {
             conversation,
             run_id: run_id.clone(),
-            session_id: session_id.clone(),
+            session_id: ctx.session_id.clone(),
             user: user.clone(),
             status: status_of(&ending),
             messages: json,
@@ -399,39 +440,17 @@ async fn persist(
         },
     )
     .await;
-    let mut last = Vec::new();
-    if let Some((_, requirements)) = paused.filter(|_| confirm) {
-        if saved {
-            // D-017: only a run started on the voice surface can be
-            // approved by voice; opened before the card reaches the page.
-            if ctx.surface == crate::agent::contract::tool::Surface::Voice {
-                app.agent
-                    .voice()
-                    .windows
-                    .note_pause(&run_id, std::time::Instant::now());
-            }
-            last.push(Frame::Confirm {
-                run_id: run_id.clone(),
-                session_id: session_id.clone(),
-                requirements,
-                level: Some(levels::of_run(ctx).await.label().into()),
-                paper: ctx.scope.sandbox_only,
-            });
-        } else {
-            last.push(Frame::Error {
-                message:
-                    "The approval could not be saved, so this order was not placed. Ask again."
-                        .into(),
-                kind: ErrorKind::Internal,
-            });
-            last.push(Frame::Done {
-                reason: DoneReason::Incomplete,
-            });
-        }
-    }
+    let last = match paused.filter(|_| confirm) {
+        Some((_, requirements)) => card_or_why_not(ctx, requirements, saved).await,
+        None => Vec::new(),
+    };
     for frame in &last {
         out.recorder.observe(frame);
     }
+    let ended = (
+        ended_as(&ending, saved, &out.recorder),
+        out.recorder.content().to_string(),
+    );
     let used = out.recorder.usage().cloned();
     store_answer(&app, conversation, &user, std::mem::take(&mut out.recorder)).await;
     if let (Some(conversation_id), Some(usage)) = (conversation, used) {
@@ -454,6 +473,37 @@ async fn persist(
     for frame in &last {
         out.turn().push(frame);
     }
+    ended
+}
+
+/// The last frames of a turn that paused: its card once it is `saved`, else
+/// that there is none.
+async fn card_or_why_not(ctx: &ToolCtx, requirements: Vec<Requirement>, saved: bool) -> Vec<Frame> {
+    if !saved {
+        let message = "The approval could not be saved, so this order was not placed. Ask again.";
+        return vec![
+            Frame::Error {
+                message: message.into(),
+                kind: ErrorKind::Internal,
+            },
+            Frame::Done {
+                reason: DoneReason::Incomplete,
+            },
+        ];
+    }
+    // D-017: only a run started on the voice surface can be approved by
+    // voice; opened before the card reaches the page.
+    if ctx.surface == crate::agent::contract::tool::Surface::Voice {
+        let windows = &ctx.app.agent.voice().windows;
+        windows.note_pause(&ctx.run_id, std::time::Instant::now());
+    }
+    vec![Frame::Confirm {
+        run_id: ctx.run_id.clone(),
+        session_id: ctx.session_id.clone(),
+        requirements,
+        level: Some(levels::of_run(ctx).await.label().into()),
+        paper: ctx.scope.sandbox_only,
+    }]
 }
 
 /// One run's stored state.

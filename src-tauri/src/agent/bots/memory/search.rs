@@ -153,7 +153,9 @@ struct Said {
     conversation: i64,
     title: Option<String>,
     at: String,
-    role: String,
+    /// The trader typed it: a bot wrote the rest, what OpenAlgo starts an
+    /// answer with among it.
+    typed: bool,
     content: String,
 }
 
@@ -168,7 +170,7 @@ fn said(
 ) -> Result<Vec<Said>> {
     let like: Vec<String> = words.iter().map(|w| format!("%{}%", as_typed(w))).collect();
     let mut rows = conn.prepare(
-        "SELECT c.id, c.title, m.created_at, m.role, m.content
+        "SELECT c.id, c.title, m.created_at, m.role = 'user' AND m.origin IS NULL, m.content
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
          WHERE c.user_id = ?1 AND c.surface = 'chat' AND c.bot_id IS ?2
            AND m.role IN ('user', 'assistant')
@@ -190,7 +192,7 @@ fn said(
                     conversation: r.get(0)?,
                     title: r.get(1)?,
                     at: r.get(2)?,
-                    role: r.get(3)?,
+                    typed: r.get(3)?,
                     content: r.get(4)?,
                 })
             },
@@ -207,7 +209,7 @@ fn chat_hits(rows: &[Said], words: &Words, forgotten: &Forgotten) -> Vec<Hit> {
             continue;
         };
         let title = chat_name(row.title.as_deref().unwrap_or_default(), forgotten);
-        let trader = row.role == "user";
+        let trader = row.typed;
         let hit = Hit {
             answered_in: (!trader || answers_a_card(&row.content)).then_some(row.conversation),
             source: format!("chat \"{}\"", title),

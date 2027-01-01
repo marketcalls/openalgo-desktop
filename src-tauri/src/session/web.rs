@@ -95,7 +95,8 @@ pub fn random_token() -> String {
 
 /// The sessions behind their lock, and who is told when one ends.
 mod held {
-    use super::WebSession;
+    use super::{random_token, WebSession};
+    use chrono::{DateTime, Utc};
     use parking_lot::Mutex;
     use std::collections::HashMap;
     use std::sync::OnceLock;
@@ -103,11 +104,28 @@ mod held {
     type Map = HashMap<String, WebSession>;
     type OnEnded = Box<dyn Fn(&[String]) + Send + Sync>;
 
+    /// The browsers' sessions, and the app's own.
+    struct Held {
+        map: Map,
+        /// The id of the app's own session ([`Sessions::own`]).
+        own: String,
+    }
+
+    /// An id for the app's own session. No browser's is like it: a
+    /// [`random_token`] has no colon.
+    fn own_id() -> String {
+        format!("app:{}", random_token())
+    }
+
+    fn any_signed_in(map: &Map) -> bool {
+        map.values().any(|s| s.user.is_some())
+    }
+
     /// The only way to write the sessions is [`Sessions::change`], which
     /// sees every signed-in session that ends, whatever ended it: a new way
     /// to end one cannot forget to say so.
     pub(super) struct Sessions {
-        map: Mutex<Map>,
+        held: Mutex<Held>,
         /// Moves after a signed-in session ended.
         pub(super) ended: tokio::sync::watch::Sender<u64>,
         on_ended: OnceLock<OnEnded>,
@@ -116,7 +134,10 @@ mod held {
     impl Default for Sessions {
         fn default() -> Self {
             Self {
-                map: Mutex::default(),
+                held: Mutex::new(Held {
+                    map: Map::new(),
+                    own: own_id(),
+                }),
                 ended: tokio::sync::watch::channel(0).0,
                 on_ended: OnceLock::new(),
             }
@@ -132,21 +153,40 @@ mod held {
         }
 
         pub(super) fn read<R>(&self, f: impl FnOnce(&Map) -> R) -> R {
-            f(&self.map.lock())
+            f(&self.held.lock().map)
+        }
+
+        /// The app's own session and whose it is, while a browser is signed
+        /// in since `boundary`.
+        pub(super) fn own(&self, boundary: DateTime<Utc>) -> Option<(String, String)> {
+            let held = self.held.lock();
+            let current = |s: &&WebSession| s.since(boundary);
+            let user = held
+                .map
+                .values()
+                .filter(current)
+                .find_map(|s| s.user.clone())?;
+            Some((held.own.clone(), user))
         }
 
         /// Write the sessions, then tell who listens which signed-in ones
-        /// ended, before the caller goes on and without the lock.
+        /// ended, before the caller goes on and without the lock. With the
+        /// last of them the app's own ends; its next one has another id.
         pub(super) fn change<R>(&self, f: impl FnOnce(&mut Map) -> R) -> R {
             let (answer, ended) = {
-                let mut map = self.map.lock();
-                let mut ended: Vec<String> = map
+                let mut held = self.held.lock();
+                let mut ended: Vec<String> = held
+                    .map
                     .values()
                     .filter(|s| s.user.is_some())
                     .map(|s| s.id.clone())
                     .collect();
-                let answer = f(&mut map);
+                let answer = f(&mut held.map);
+                let map = &held.map;
                 ended.retain(|id| map.get(id).is_none_or(|s| s.user.is_none()));
+                if !ended.is_empty() && !any_signed_in(map) {
+                    ended.push(std::mem::replace(&mut held.own, own_id()));
+                }
                 (answer, ended)
             };
             if !ended.is_empty() {
@@ -186,6 +226,15 @@ impl WebSessionStore {
     /// It must not use this store.
     pub fn on_ended(&self, tell: impl Fn(&[String]) + Send + Sync + 'static) {
         self.sessions.on_ended(Box::new(tell));
+    }
+
+    /// The app's own session and its user: what the app starts itself runs
+    /// in it ([`crate::session::of_the_app`]). There is one while a browser
+    /// is signed in since `boundary`; it ends with the last of them, and the
+    /// one after it has another id. It is no browser's: a cookie that names
+    /// it is signed out, for it is not among the sessions.
+    pub fn of_the_app(&self, boundary: DateTime<Utc>) -> Option<(String, String)> {
+        self.sessions.own(boundary)
     }
 
     /// Whether session `id` is signed in, and has been since `boundary`.
@@ -390,6 +439,47 @@ mod tests {
         assert_eq!(st.signed_in_user().as_deref(), Some("u"));
         st.remove(&s.id);
         assert!(st.get(&s.id, now).is_none());
+    }
+
+    /// What the app starts itself ends with the last signed-in browser, and
+    /// not with one of several. A cookie that names the app's session opens
+    /// nothing.
+    #[test]
+    fn the_apps_own_session_lasts_while_a_browser_is_signed_in() {
+        use std::sync::{Arc, Mutex};
+        let st = WebSessionStore::new();
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let hears = told.clone();
+        st.on_ended(move |ids| hears.lock().unwrap().extend_from_slice(ids));
+        let now = Utc::now();
+        let morning = now - Duration::hours(1);
+        let sign_in = |at: DateTime<Utc>| {
+            let s = st.create(at);
+            st.update(&s.id, |x| {
+                x.user = Some("trader".into());
+                x.authenticated_at = Some(at);
+            });
+            s.id
+        };
+        st.create(now);
+        assert_eq!(st.of_the_app(morning), None, "nobody is signed in");
+        let (one, two) = (sign_in(now), sign_in(now));
+        let (own, user) = st.of_the_app(morning).expect("somebody is");
+        assert_eq!(user, "trader");
+        assert!(st.get(&own, now).is_none(), "no browser has it");
+        assert_eq!(
+            st.of_the_app(now + Duration::seconds(1)),
+            None,
+            "a sign-in of the day before"
+        );
+        st.remove(&one);
+        assert_eq!(st.of_the_app(morning), Some((own.clone(), user)));
+        assert_eq!(*told.lock().unwrap(), [one]);
+        st.remove(&two);
+        assert_eq!(st.of_the_app(morning), None);
+        assert_eq!(told.lock().unwrap()[1..], [two, own.clone()]);
+        sign_in(now);
+        assert_ne!(st.of_the_app(morning).expect("signed in again").0, own);
     }
 
     #[test]
