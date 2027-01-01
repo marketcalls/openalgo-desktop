@@ -232,6 +232,8 @@ change decide what is sent.
 - **FR-AI-159** A view stays what it was while the chat goes on. What its buttons write waits in the message box, also while an answer is written or a waiting message is edited; only the trader sends it. A message taken into an answer leaves the views before it, and what was picked in them, with the part that drew them. (`src/lib/agent/viewActions.ts`)
 - **FR-AI-23** A workflow the Agent wrote is saved only after approval, and is saved switched off. (`src-tauri/src/agent/tools/flow_gen.rs`)
 - **FR-AI-24** An OpenScript file is saved only after approval; an existing one is replaced only when that was asked for, and a copy is kept. (`src-tauri/src/agent/tools/openscript_gen.rs`)
+- **FR-AI-292** Before it writes Python for the trader, the Agent reads OpenAlgo's own guide to the SDK, with the addresses of this app and what is true on this computer: the trader keeps the file and runs it. Other questions do not carry the guide. A spoken answer writes no code. (`src-tauri/src/agent/tools/sdk_guide.rs`)
+- **FR-AI-293** The Agent is told never to ask the trader to run a script, open a terminal or install something for what one of its tools does, and, where no tool does it, to say what is missing and offer the closest thing. (`src-tauri/src/agent/prompts/sections_ahead.json`)
 - **FR-AI-25** The Assistant works on the chart that is on screen when the question is sent, and only adds and removes marks of its own. (`src-tauri/src/agent/chart_contract.rs`)
 
 ### Web search

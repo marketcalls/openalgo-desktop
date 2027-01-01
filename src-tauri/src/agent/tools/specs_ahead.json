@@ -452,6 +452,185 @@
       },
       "needs_approval": false
     },
+    "get_option_chain": {
+      "description": "Option chain around ATM for one underlying and expiry: a call and a put per\nstrike with quote, lot size and ATM/ITM/OTM label. with_greeks adds IV and the\nGreeks at no extra broker cost; prefer it to get_option_greeks for more than\none or two contracts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Such as NIFTY, RELIANCE or CRUDEOIL. A futures symbol with its\nown expiry (NIFTY28OCT25FUT) is accepted and its expiry wins."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "The underlying's exchange, such as NSE_INDEX, BSE_INDEX, NSE or\nMCX; NFO and BFO are mapped back."
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "DDMMMYY such as 28NOV25; look it up, never guess. Empty only\nwhen underlying carries the expiry."
+          },
+          "strike_count": {
+            "type": "integer",
+            "description": "Strikes each side of ATM, 5 by default (about 7 fit with\nGreeks), at most 100; 0 for the whole chain, rarely wanted."
+          },
+          "with_greeks": {
+            "type": "boolean",
+            "description": "True to add IV and the Greeks to every leg."
+          }
+        },
+        "required": [
+          "underlying",
+          "exchange",
+          "expiry_date"
+        ]
+      },
+      "needs_approval": false
+    },
+    "get_option_greeks": {
+      "description": "Implied volatility and the Greeks of one option contract (Black-76, off\nthe expiry's forward); read them as given. For a ladder or a spread call\nget_option_chain with with_greeks instead: the same numbers in one request.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "The exact option symbol, [Base][DDMMMYY][Strike][CE|PE] such as\nNIFTY28NOV2524000CE, from get_option_symbol or a chain leg."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "The option's exchange, not the underlying's: NFO, BFO, MCX,\nCDS, BCD, NCDEX, NCO or CRYPTO."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ]
+      },
+      "needs_approval": false
+    },
+    "plot_combined_premium": {
+      "description": "Chart the combined premium of option legs over time as a line; never\nask for or describe a combined candle. Without ``legs``: the rolling ATM\nstraddle of ``underlying``, its strike following spot. With ``legs``: those\ncontracts summed, strikes fixed. Say which you drew.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Such as NIFTY: needed without ``legs``, and expands a\nshorthand leg such as \"23850CE\"."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "The underlying's exchange; empty to look it up."
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "DDMMMYY, current_week, next_week, current_month or\nnext_month; empty for the nearest."
+          },
+          "legs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "At most eight: symbols such as \"NIFTY08SEP2623850CE\", the\nshorthand \"23850CE\", or objects such as {\"symbol\": ..., \"side\":\n\"SELL\", \"lots\": 1}. A sold leg is subtracted."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size, 5m by default."
+          },
+          "days": {
+            "type": "integer",
+            "description": "Recent sessions to span, 1 to 5."
+          },
+          "indicators": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "At most six studies of the line, such as\n[\"supertrend\", \"ema:20\"]."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
     "plot_payoff": {
       "description": "Draw an option structure's payoff at expiry: profit and loss, breakevens,\nmaximum profit and loss. Never describe or draw a payoff in text. Name contracts\nin ``legs``, set ``include_open_positions`` for the open positions, or both.\nEvery number on the curve is fetched here; you supply only which contracts,\nwhich side and how many.",
       "parameters": {
@@ -737,6 +916,62 @@
       },
       "needs_approval": false
     },
+    "plot_open_interest": {
+      "description": "Draw call and put open interest by strike for one expiry: the OI walls,\nthe strikes acting as support and resistance, and the put-call ratio. Use it\nfor any question about OI, max OI strikes, PCR or where an expiry may land.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Such as NIFTY or RELIANCE."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "The underlying's exchange, such as NSE_INDEX, NSE or MCX; NFO\nand BFO are mapped back."
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "DDMMMYY such as 28NOV25; look it up, never guess."
+          },
+          "strike_count": {
+            "type": "integer",
+            "description": "Strikes each side of ATM, 15 by default, at most 100."
+          }
+        },
+        "required": [
+          "underlying",
+          "exchange",
+          "expiry_date"
+        ]
+      },
+      "needs_approval": false
+    },
+    "plot_gamma_exposure": {
+      "description": "Draw net gamma exposure by strike for one expiry.\nGEX is gamma times the open interest in the units the price is quoted\nin, calls minus puts, so a positive bar is a strike where dealers are\nlong gamma and tend to damp movement, and a negative one is where they\nare short it and tend to amplify. Reach for it when the operator asks\nabout gamma, GEX, dealer positioning, pinning, or where price is likely\nto be held or accelerated.\n\nThis one is slow: it prices the Greeks of every listed strike around\nATM, so it costs a full chain fetch plus an inversion per leg. Ask for it\nwhen it is what the question is about, not as background.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Underlying symbol, for example ``NIFTY`` or\n``BANKNIFTY``."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange of the underlying. ``NSE_INDEX``, ``BSE_INDEX``,\n``NSE``, ``BSE``, or the option exchange ``NFO`` or ``BFO``."
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "Expiry in DDMMMYY format, for example ``28NOV25``."
+          }
+        },
+        "required": [
+          "underlying",
+          "exchange",
+          "expiry_date"
+        ]
+      },
+      "needs_approval": false
+    },
     "render_ui": {
       "description": "Render a view: cards, tables, charts and live market components.\nBind what OpenAlgo or a connector set to Allow can read with Query;\nmarket components fetch their own prices. Never type a price, a\ncandle or anything worked out from them, volume, open interest, a\nGreek, P&L or an account figure. Literal numbers, such as a\nshareholding from the web, come from a page this turn's web steps\nreturned, cited in WebSources, or from the operator or your own\nworking, labelled as typed. Read its guide first.\n\nSeveral calls draw several views, in order. Ordinary answers stay markdown.",
       "parameters": {
@@ -750,6 +985,152 @@
         "required": [
           "markup"
         ]
+      },
+      "needs_approval": false
+    },
+    "stream_quotes": {
+      "description": "Open a live streaming card for a list of instruments.\nThis is the tool for watch, track, monitor, stream, live and \"keep an\neye on\". The card subscribes to the broker feed in the browser and\nupdates on its own for as long as the message is on screen, so the\noperator watches it rather than asking you again.\n\nFor **one** instrument asked about **once**, use ``show_instrument``\ninstead: it draws the full card, with the day's range, an intraday\nchart, the 52 week high and low, the order book and the operator's own\nposition. Use this one when there are several instruments, or when the\noperator asked to watch rather than to know.\n\nA symbol that does not resolve is named back to you and left off the\ncard; the rest still stream. Outside market hours the card shows the\nlast snapshot and says the market is closed.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The instruments to watch, as a list of objects each\ncarrying a ``symbol`` and an ``exchange``, for example\n``[{\"symbol\": \"RELIANCE\", \"exchange\": \"NSE\"}, {\"symbol\":\n\"NIFTY\", \"exchange\": \"NSE_INDEX\"}]``. A plain ``\"NSE:INFY\"``\nstring is accepted in place of an object, or on its own for a\nsingle instrument. Both fields are\nrequired on every entry; the exchange is not inherited from the\nentry before it. When the operator did not name an exchange,\nuse NSE for an Indian share and the index code for an index,\nsay which you used, and open the card: do not stop to ask,\nbecause a symbol listed on both NSE and BSE is the normal case\nrather than an ambiguity worth a turn. At most 12 instruments,\nor 4 in Depth mode, and anything past that is dropped rather\nthan refused."
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How much each tick carries. ``LTP`` is the last traded price\nonly. ``Quote``, the default, adds the day's open, high, low,\nvolume and the best bid and ask, which is what a watchlist row\nshows. ``Depth`` adds the five level order book, and is worth\nthe extra weight only when the question is about liquidity or\nthe spread. The protocol numbers 1, 2 and 3 mean the same three."
+          }
+        },
+        "required": [
+          "symbols"
+        ]
+      },
+      "needs_approval": false
+    },
+    "stream_combo": {
+      "description": "Open a live card showing one derived value recomputed on every tick.\n\"The live ATM straddle of NIFTY this week\" is not a list of quotes: it\nis one number, and it moves whenever either leg moves. This tool\nresolves the legs, states the formula, and the card evaluates it per\ntick in the browser. The same shape covers a strangle, a vertical\nspread, a ratio and a synthetic basis, so reach for it whenever the\noperator wants to watch a **combination** rather than instruments side\nby side.\n\nThe value is always ``constant + sum(multiplier x price)``, where a\nbought leg counts positive and a sold leg negative. Nothing about the\nnumber is yours to compute or to state: the expiry, the spot, the ATM\nstrike, the strike interval, the option symbols and the seeded premiums\nare all fetched here.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The underlying: ``NIFTY``, ``BANKNIFTY``, ``SENSEX``,\n``RELIANCE``, ``CRUDEOIL``. Required unless ``legs`` names the\ncontracts outright."
+          },
+          "exchange": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exchange of the **underlying** (NSE_INDEX, BSE_INDEX, NSE,\nBSE or MCX), not of the options. Leave it empty to look it up,\nwhich is right almost always."
+          },
+          "structure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which combination to build: ``straddle`` (the default,\nthe ATM call plus the ATM put), ``strangle``, ``call_spread``,\n``put_spread``, ``call_ratio``, ``put_ratio``, ``synthetic``\n(the synthetic future, strike plus call less put) or ``basis``\n(that synthetic less spot). Ignored when ``legs`` is given."
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "``current_week`` (the default, the nearest listed expiry),\n``next_week``, ``current_month``, ``next_month``, or an exact\ndate in DDMMMYY form such as ``09SEP26``. Every one of these\nis resolved against the expiries actually listed, and the\nresult names the date that was picked."
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many strikes out of the money the wing legs sit, for the\nstructures that have one: the strangle, the spreads and the\nratios. Defaults to 1, meaning the first strike out. Ignored by\nthe straddle, the synthetic and the basis."
+          },
+          "legs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact contracts to combine, instead of a named structure.\nAt most 8, each either an OpenAlgo symbol such as\n``\"NIFTY09SEP2624500CE\"``, an exchange-qualified\n``\"NFO:NIFTY09SEP2624500CE\"``, the shorthand ``\"24500CE\"``\nwhen ``underlying`` and ``expiry`` are both set, or an object\nsuch as ``{\"symbol\": \"NIFTY09SEP2624500CE\", \"side\": \"SELL\",\n\"lots\": 2}``. ``side`` defaults to BUY, so a plain list of two\nsymbols is their sum and a sold leg is subtracted."
+          }
+        },
+        "required": []
       },
       "needs_approval": false
     },
@@ -808,6 +1189,164 @@
           "questions"
         ],
         "additionalProperties": false
+      },
+      "needs_approval": false
+    },
+    "place_smart_order": {
+      "description": "Place a real order that moves a position to a target size.\nTHIS PLACES A REAL ORDER WITH REAL MONEY and pauses for the operator's\nexplicit approval before it runs. A risk check runs inside this tool\nafter that approval and can still refuse it.\n\nA smart order compares ``position_size`` with the position the account\nactually holds in this symbol and product, then sends only the\ndifference. Holding 100 and asking for 150 buys 50; holding 100 and\nasking for -100 sells 200; holding exactly the target sends nothing and\nreports that no action was needed. Use it when the operator describes a\nposition they want to end up with rather than a trade they want to send.\n\nThe difference comes from the position read just before sending, is\nrisk-checked, and is sent as an order of exactly that side and size. An\nunreadable position refuses the order.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, exactly as a lookup returned it, for\nexample ``INFY`` or ``NIFTY28MAR2420800CE``."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code the symbol trades on, for example ``NSE`` or\n``NFO``. Index codes are quote-only and cannot be traded."
+          },
+          "action": {
+            "type": "string",
+            "description": "``BUY`` or ``SELL``. It is used only when the account holds\nno position in this symbol and the target is zero; otherwise the\ndirection is derived from the difference."
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole number of units to send when there is no position\nand no target, for example ``50``. Not lots. Pass 0 when only\n``position_size`` matters."
+          },
+          "position_size": {
+            "type": "integer",
+            "description": "The position to end up holding, in units and signed:\n``150`` for long 150, ``-75`` for short 75, ``0`` for flat. To\nflatten an existing position use the ``close_position`` tool\ninstead, which is built for it."
+          },
+          "product": {
+            "type": "string",
+            "description": "Required, with no default: ``CNC``, ``NRML`` or ``MIS``.\nThe position is matched within this product, so it must be the\nproduct the position is held under, and MIS is squared off\nautomatically before the close while the others are not."
+          },
+          "price_type": {
+            "type": "string",
+            "description": "``MARKET`` (default), ``LIMIT``, ``SL`` or ``SL-M``."
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limit price in rupees, for example ``1450.5``. Required for\nLIMIT and SL. Leave it out, or pass 0, otherwise."
+          },
+          "trigger_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Trigger price in rupees, for example ``1440.0``.\nRequired for SL and SL-M. Leave it out, or pass 0, otherwise."
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange",
+          "action",
+          "quantity",
+          "position_size",
+          "product"
+        ]
+      },
+      "needs_approval": true
+    },
+    "modify_order": {
+      "description": "Modify a real pending order on the broker.\nTHIS CHANGES A REAL ORDER and pauses for the operator's explicit\napproval before it runs. A risk check runs inside this tool after that\napproval and can still refuse it: the changed order must meet the same\nper-order limits as a new one.\n\nThe broker replaces the order wholesale, so every field below is sent\nwhether or not it changed. Read the order book first and repeat the\nvalues you are not changing, or an unstated field is silently\noverwritten with whatever you passed here.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "The broker's order id, exactly as the order book reported\nit, for example ``240307000616990``. Never invent one."
+          },
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol of the existing order, for example ``INFY``."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange code of the existing order, for example ``NSE``."
+          },
+          "action": {
+            "type": "string",
+            "description": "``BUY`` or ``SELL``. This is the side of the existing order;\na modify does not flip it."
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "The order quantity after the change, in whole units."
+          },
+          "product": {
+            "type": "string",
+            "description": "Required: ``CNC``, ``NRML`` or ``MIS``, matching the\nexisting order. Read it from the order book rather than\nassuming, because MIS is squared off automatically and the\nothers are not."
+          },
+          "price_type": {
+            "type": "string",
+            "description": "``MARKET``, ``LIMIT``, ``SL`` or ``SL-M`` after the\nchange. There is no default: state what the order should become."
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limit price in rupees after the change, for example\n``1455.0``. Required for LIMIT and SL. Leave it out, or pass 0,\notherwise."
+          },
+          "trigger_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Trigger price in rupees after the change. Required\nfor SL and SL-M. Leave it out, or pass 0, otherwise."
+          }
+        },
+        "required": [
+          "order_id",
+          "symbol",
+          "exchange",
+          "action",
+          "quantity",
+          "product",
+          "price_type"
+        ]
+      },
+      "needs_approval": true
+    },
+    "read_sdk_guide": {
+      "description": "Read the guide to writing Python against OpenAlgo with the openalgo SDK.\nCall it before writing the first script, strategy or snippet for the\noperator to run, and again whenever its text is no longer in the\nconversation, and write the code the way it shows. Not for answering a\nquestion: use the other tools for that.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
       },
       "needs_approval": false
     },
@@ -1347,6 +1886,21 @@
       "description": "Ask the trader questions with their likely answers as buttons. The turn ends with the questions and their answer is their next message.",
       "tools": [
         "ask_trader"
+      ]
+    },
+    {
+      "key": "sdk_guide",
+      "class": "SdkGuideToolkit",
+      "module": "services.agent.tools.sdk_guide",
+      "order": 57,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Read the guide to writing Python against OpenAlgo with the SDK.",
+      "tools": [
+        "read_sdk_guide"
       ]
     },
     {

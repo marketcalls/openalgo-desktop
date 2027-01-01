@@ -41,6 +41,7 @@ pub mod orders;
 pub mod phrases;
 pub mod price_reference;
 pub mod save_card;
+pub mod sdk_guide;
 pub mod service;
 pub mod settings_card;
 pub mod show_data;
@@ -82,6 +83,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     ask::GROUP,
     // Order 50, every surface, requires Trading.
     orders::GROUP,
+    // Order 57, chat and chart.
+    sdk_guide::GROUP,
     // Order 58, chat and chart, with a skill on for the bot.
     skills::GROUP,
     // Order 59, chat and chart, with one that is off.

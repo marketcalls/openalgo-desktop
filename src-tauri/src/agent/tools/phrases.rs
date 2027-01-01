@@ -246,6 +246,11 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Plain("Reading how to draw a view"),
     ),
     (
+        "read_sdk_guide",
+        Step::Reading,
+        Plain("Reading the OpenAlgo guide"),
+    ),
+    (
         "show_setting",
         Step::Reading,
         Plain("Finding the setting for that"),

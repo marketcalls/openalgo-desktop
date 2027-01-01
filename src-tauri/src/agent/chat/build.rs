@@ -617,7 +617,6 @@ fn system_prompt(
         extra_runtime_lines: lines,
         voice_agent_name: r.settings.voice_agent_name.as_deref(),
         max_chars: Some(prompts::max_prompt_chars()),
-        addresses: Some(addresses(app)),
     })
 }
 
@@ -771,16 +770,6 @@ fn extra_sections(
     extra.extend(r.kept.iter().cloned());
     extra.extend(web_sources_section(&r.web_sources));
     extra
-}
-
-/// The app's own addresses for generated code: the configured App and
-/// market data ports, on this computer.
-fn addresses(app: &AppState) -> (String, String) {
-    let c = app.server_config();
-    (
-        format!("http://127.0.0.1:{}", app.listening_port()),
-        format!("ws://127.0.0.1:{}", c.ws_port),
-    )
 }
 
 /// A chat deleted while its question was being checked (the web's

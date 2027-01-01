@@ -3182,6 +3182,35 @@ Feature: The Agent and the chart Assistant
       | taken | without replacing        | nothing is saved and the old file stays        |
       | taken | replacing the old one    | the new file is saved and the old one is kept as a copy |
 
+  # Source: src-tauri/src/agent/tools/sdk_guide.rs
+  # Test: src-tauri/src/agent/prompts/mod.rs "the_sdk_guide_is_read_with_a_tool_and_not_sent_with_every_message"
+  # Test: src-tauri/src/agent/tools/sdk_guide.rs "the_guide_is_whole_and_says_what_is_true_here"
+  @FR-AI-292
+  Scenario: The trader asks for a script
+    Given OpenAlgo listens on a port the trader chose
+    When they ask the Agent for a Python script
+    Then it reads the guide to the SDK before it writes the script
+    And the guide names OpenAlgo's own address with that port
+    And a question that asks for no script does not carry the guide
+
+  # Source: src-tauri/src/agent/tools/sdk_guide.rs
+  # Test: src-tauri/src/agent/tools/sdk_guide.rs "every_bot_has_it_where_its_prompt_names_it"
+  @FR-AI-292
+  Scenario: A bot with few tools is asked for a script
+    Given a bot that has only the market data tools
+    When the trader asks it for a script in a chat or beside the chart
+    Then it can read the guide
+    And a spoken question to it is told nothing of the guide
+
+  # Source: src-tauri/src/agent/prompts/sections_ahead.json
+  # Test: src-tauri/src/agent/prompts/mod.rs "every_surface_is_told_to_use_a_tool_and_not_ask_for_a_script"
+  @FR-AI-293
+  Scenario: No tool does what the trader asks for
+    Given the trader asks for something none of the Agent's tools does
+    When the Agent answers
+    Then it is told not to ask the trader to run a script, open a terminal or install anything
+    And to say what is missing and offer the closest thing
+
   # Source: src-tauri/src/agent/chart_contract.rs
   # Test: src/components/trading/AgentPanel.test.tsx "reads the chart at send time, not at mount"
   # Test: src-tauri/src/agent/tools/chart/tests.rs "the_symbol_is_the_chart_s_and_a_tool_cannot_change_it"

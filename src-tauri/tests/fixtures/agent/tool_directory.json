@@ -57,7 +57,7 @@
     "get_option_chain"
   ],
   "describe_tools": {
-    "description": "Answers the full description and JSON Schema of up to 8 of OpenAlgo's other tools. Call it before your first call_tool to one of them. The other tools:\n- get_depth: Fetch the order book depth for one instrument.\n- get_option_chain: Fetch the option chain around ATM for one underlying and one expiry.",
+    "description": "Answers the full description and JSON Schema of up to 8 of OpenAlgo's other tools. Call it before your first call_tool to one of them. The other tools:\n- get_depth: Fetch the order book depth for one instrument.\n- get_option_chain: Option chain around ATM for one underlying and expiry: a call and a put per strike with quote, lot size and ATM/ITM/OTM label.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -128,15 +128,15 @@
     "get_tradebook": "Fetch today's executed trades, the fills rather than the orders.",
     "get_open_position": "Fetch the net quantity held in one exact contract.",
     "get_order_status": "Fetch the current state of one order placed today.",
-    "get_option_chain": "Fetch the option chain around ATM for one underlying and one expiry.",
+    "get_option_chain": "Option chain around ATM for one underlying and expiry: a call and a put per strike with quote, lot size and ATM/ITM/OTM label.",
     "get_option_symbol": "Resolve one tradable option symbol from an offset relative to ATM.",
-    "get_option_greeks": "Fetch implied volatility and the Greeks for one option contract.",
+    "get_option_greeks": "Implied volatility and the Greeks of one option contract (Black-76, off the expiry's forward); read them as given.",
     "get_synthetic_future": "Compute the forward the options market is pricing for one expiry.",
-    "plot_combined_premium": "Chart the combined premium of several option legs over time.",
-    "plot_payoff": "Draw the payoff diagram of an option structure at expiry.",
+    "plot_combined_premium": "Chart the combined premium of option legs over time as a line; never ask for or describe a combined candle.",
+    "plot_payoff": "Draw an option structure's payoff at expiry: profit and loss, breakevens, maximum profit and loss.",
     "show_instrument": "Show a full instrument card for one symbol in the conversation.",
     "plot_price_chart": "Draw a price chart of one instrument whenever a price, trend or range should be seen, with a one line summary (open, close, high, low, ch...",
-    "plot_open_interest": "Draw call and put open interest by strike for one expiry.",
+    "plot_open_interest": "Draw call and put open interest by strike for one expiry: the OI walls, the strikes acting as support and resistance, and the put-call ra...",
     "plot_gamma_exposure": "Draw net gamma exposure by strike for one expiry.",
     "plot_volatility_surface": "Draw a 3D implied volatility surface across strikes and expiries.",
     "render_ui": "Render a view: cards, tables, charts and live market components.",
@@ -162,6 +162,7 @@
     "call_mcp_tool": "Call one tool on an external data server and return its answer.",
     "show_data": "Draw a result this turn already read, as a chart or card.",
     "ask_trader": "Ask the trader when the choice is theirs and neither their words nor a tool settle it: which instrument or expiry, how much, which plan.",
+    "read_sdk_guide": "Read the guide to writing Python against OpenAlgo with the openalgo SDK.",
     "show_skill_setting": "Show a button to your Skills settings for a skill that is off.",
     "memory_update": "Change your memory, the notes under YOUR MEMORY.",
     "memory_search": "Search your past chats with this trader and your memory archive.",
@@ -169,6 +170,8 @@
     "check_back": "Come back to this chat later as a new turn, to look again at what the trader wants checked then, such as a level or an order.",
     "watch_price": "Watch a price for the trader (\"tell me when NIFTY crosses 24,450\").",
     "watch_order": "Watch an order and come back to this chat when it completes, is rejected or is cancelled (\"when my limit buy fills, place the stop\").",
+    "show_media": "Show the operator, in the chat, an image, video or audio clip a connector made.",
+    "request_mcp_action": "Ask the operator to approve one call to an external tool, then run it.",
     "show_setting": "Show a card naming a switch that keeps what was asked for off, with a button to its page.",
     "read_ui_guide": "Read a guide to drawing in this chat before your first call of the tools it covers in a conversation, and again once its text has left it."
   },
