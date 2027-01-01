@@ -7,31 +7,29 @@
 //!
 //! A failure keeps the provider's own words, because "invalid API key" and
 //! "model not found" need different fixes; only the key the request was sent
-//! with is taken out of them, and they are capped at 2,000 characters. The
-//! outcome is recorded on the row: a first pass makes an enabled model the
-//! default when none is, a failing default hands the default on. It is the
-//! outcome of the address and the key that were tested, so nothing is recorded
-//! on a model that has another by then (the web records it on whatever the row
-//! is now).
+//! with, and what looks like one, is taken out of them (`run::sent_key`), and
+//! they are capped at 2,000 characters. The outcome is recorded on the row: a
+//! first pass makes an enabled model the default when none is, a failing
+//! default hands the default on. It is the outcome of the address and the key
+//! that were tested, so nothing is recorded on a model that has another by
+//! then (the web records it on whatever the row is now).
 
 use super::secrets;
 use super::service::model_json;
 use super::store::{self, ModelRow, NOT_FOUND};
 use super::success;
-use crate::agent::contract::model::{
-    ModelError, Pricing, ProviderAuth, ProviderCredentials, ResolvedModel,
-};
+use crate::agent::contract::model::{Pricing, ResolvedModel};
 use crate::agent::providers::validate_provider_config;
+use crate::agent::redact::redact_text;
 use crate::agent::reply::Refusal;
 use crate::agent::resolver::resolve_row;
 use crate::agent::run::client::StreamOpenError;
+use crate::agent::run::sent_key::{SentKey, Untold};
 use crate::db::sqlite::write_transaction;
 use crate::security::Secret;
 use crate::state::AppState;
-use async_trait::async_trait;
 use futures_util::StreamExt;
 use genai::chat::ChatRequest;
-use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -154,16 +152,15 @@ pub async fn test_within(app: &Arc<AppState>, id: i64, limit: Duration) -> Resul
         .blocking(move |c| Ok(prepare(&ctx, c, id)))
         .await
         .map_err(internal)??;
-    let (tested, mut model) = match prepared {
+    let (tested, model) = match prepared {
         Prepared::Answered(body) => return Ok(body),
         Prepared::Ready(ready) => *ready,
     };
-    let sent = Arc::new(SentKey::new(model.credentials.clone()));
-    model.credentials = sent.clone();
+    let (model, sent) = SentKey::watch(model);
     let started = Instant::now();
     let outcome = send(app, &model, limit).await;
     let latency_ms = started.elapsed().as_millis() as u64;
-    let error = outcome.err().map(|text| clean(sent.key().as_ref(), text));
+    let error = outcome.err().map(|text| shown(&sent, &text));
     if let Some(error) = &error {
         tracing::warn!(
             "Agent model {} failed its credential test: {}",
@@ -274,85 +271,19 @@ fn provider_text(e: &genai::Error) -> String {
         })
 }
 
-/// What a test's request took.
-enum Sent {
-    Nothing,
-    /// The model has no key (a local server).
-    Keyless,
-    Key(Secret),
-}
-
-/// A model's credentials, keeping the key the test was sent with. By the time
-/// the provider answers, the stored key may be another, or the model may have
-/// moved to a server this one's key is not read for.
-struct SentKey {
-    credentials: Arc<dyn ProviderCredentials>,
-    sent: Mutex<Sent>,
-}
-
-impl SentKey {
-    fn new(credentials: Arc<dyn ProviderCredentials>) -> SentKey {
-        SentKey {
-            credentials,
-            sent: Mutex::new(Sent::Nothing),
-        }
-    }
-
-    /// The key that was sent; none when nothing was, or the model has none.
-    fn key(&self) -> Option<Secret> {
-        match &*self.sent.lock() {
-            Sent::Key(key) => Some(key.clone()),
-            _ => None,
-        }
-    }
-
-    /// Whether `now` is what was sent: the same key, or none both times. A
-    /// test that sent nothing says nothing about a key.
-    fn is_still(&self, now: Option<&Secret>) -> bool {
-        match &*self.sent.lock() {
-            Sent::Nothing => true,
-            Sent::Keyless => now.is_none(),
-            Sent::Key(key) => now.is_some_and(|now| now.expose() == key.expose()),
-        }
-    }
-}
-
-#[async_trait]
-impl ProviderCredentials for SentKey {
-    async fn fetch(&self) -> Result<ProviderAuth, ModelError> {
-        let auth = self.credentials.fetch().await?;
-        *self.sent.lock() = auth.key.clone().map_or(Sent::Keyless, Sent::Key);
-        Ok(auth)
-    }
-}
-
-/// The shortest key that is cut out of a message. A shorter one is found in
-/// ordinary words, and what is left around it would give it away.
-const MIN_CUT: usize = 8;
-
-/// What is shown for a message that quotes a key too short to cut out.
+/// What is shown and stored when nothing of the provider's message can be.
 const QUOTES_KEY: &str =
     "The provider refused the request. Its message is not shown, because the API key is in it.";
 
-/// The key taken out of the provider's words (it may quote the one it was
-/// sent), as it is and as JSON writes it, secret-shaped text too, and the
-/// length capped.
-fn clean(key: Option<&Secret>, text: String) -> String {
-    let mut text = text;
-    if let Some(key) = key.filter(|k| !k.expose().is_empty()) {
-        let written = Value::from(key.expose()).to_string();
-        let inner = written.strip_prefix('"').and_then(|w| w.strip_suffix('"'));
-        let escaped = Secret::new(inner.unwrap_or_default());
-        for form in [&escaped, key] {
-            if form.len() >= MIN_CUT {
-                text = text.replace(form.expose(), "[redacted]");
-            } else if text.contains(form.expose()) {
-                return QUOTES_KEY.into();
-            }
-        }
-    }
-    let text = crate::agent::redact::redact_text(&text);
-    text.chars().take(MAX_TEST_ERROR_CHARS).collect()
+/// What is shown, stored and logged of a failure: the provider's words
+/// without the key it was sent, the length capped.
+fn shown(sent: &SentKey, text: &str) -> String {
+    let told = sent.told(text).unwrap_or_else(|why| match why {
+        Untold::QuotesKey => QUOTES_KEY.into(),
+        // Nothing was sent: these are OpenAlgo's own words.
+        Untold::NotCompared => redact_text(text),
+    });
+    told.chars().take(MAX_TEST_ERROR_CHARS).collect()
 }
 
 #[cfg(test)]

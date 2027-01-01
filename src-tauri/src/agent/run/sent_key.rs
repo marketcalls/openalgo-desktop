@@ -28,6 +28,15 @@ pub const QUOTES_KEY: &str = "Its message is not logged, because the API key is 
 pub const NOT_COMPARED: &str =
     "Its message is not logged, because the API key could not be looked for in it.";
 
+/// Why a provider's message cannot be told.
+#[derive(Debug, PartialEq)]
+pub enum Untold {
+    /// It quotes a key too short to cut out.
+    QuotesKey,
+    /// Nothing was sent, so there is no key to look for in it.
+    NotCompared,
+}
+
 /// A key as a provider shortens it itself (`sk-proj-****abcd`).
 static MASKED: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"[^\s"']*\*{3,}[^\s"']*"#).ok());
@@ -100,24 +109,40 @@ impl SentKey {
         Some(forms)
     }
 
-    /// What the log keeps of a refusal: the provider's words with the key,
-    /// and what looks like one, taken out before they are cut short.
+    /// Whether `now` is the key the last request took, or none both times.
+    /// A request that took nothing says nothing about a key.
+    pub fn is_still(&self, now: Option<&Secret>) -> bool {
+        match &*self.sent.lock() {
+            Sent::Nothing => true,
+            Sent::Keyless => now.is_none(),
+            Sent::Key(key) => now.is_some_and(|now| now.expose() == key.expose()),
+        }
+    }
+
+    /// What the log keeps of a refusal: the provider's words, or why not.
     pub fn logged(&self, text: &str) -> String {
-        let Some(forms) = self.forms() else {
-            return NOT_COMPARED.into();
-        };
+        self.told(text).unwrap_or_else(|why| match why {
+            Untold::QuotesKey => QUOTES_KEY.into(),
+            Untold::NotCompared => NOT_COMPARED.into(),
+        })
+    }
+
+    /// A provider's words with the key, and what looks like one, taken out
+    /// before they are cut short.
+    pub fn told(&self, text: &str) -> Result<String, Untold> {
+        let forms = self.forms().ok_or(Untold::NotCompared)?;
         let mut text = text.to_string();
         for form in &forms {
             if form.len() >= MIN_CUT {
                 text = text.replace(form.expose(), REDACTED);
             } else if text.contains(form.expose()) {
-                return QUOTES_KEY.into();
+                return Err(Untold::QuotesKey);
             }
         }
         if let Some(masked) = MASKED.as_ref().filter(|_| !forms.is_empty()) {
             text = masked.replace_all(&text, REDACTED).into_owned();
         }
-        redact_text(&text)
+        Ok(redact_text(&text))
     }
 
     /// Takes the key out of what the last request streams back. A key too
@@ -281,6 +306,17 @@ mod tests {
         let keyless = sent(None).await;
         assert_eq!(keyless.logged("model not found"), "model not found");
         assert_eq!(SentKey::unsent().logged("model not found"), NOT_COMPARED);
+    }
+
+    #[tokio::test]
+    async fn the_key_that_was_sent_is_known_from_another() {
+        let (key, other) = (Secret::from(KEY), Secret::from("another-key"));
+        let known = sent(Some(KEY)).await;
+        assert!(known.is_still(Some(&key)));
+        assert!(!known.is_still(Some(&other)) && !known.is_still(None));
+        let keyless = sent(None).await;
+        assert!(keyless.is_still(None) && !keyless.is_still(Some(&key)));
+        assert!(SentKey::unsent().is_still(Some(&key)));
     }
 
     /// However the provider cuts its answer into pieces.

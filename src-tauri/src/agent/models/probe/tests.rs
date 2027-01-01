@@ -4,7 +4,7 @@
 use super::*;
 use crate::agent::models::service;
 use crate::security::Unlocked;
-use crate::services::tunnel::fake::capture_logs;
+use crate::services::tunnel::fake::capture_app_log;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -42,7 +42,7 @@ async fn tested(
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/v1", server.local_addr().unwrap());
     let id = add(&t.ctx, &address, key);
-    let log = capture_logs();
+    let log = capture_app_log();
     let serve = async {
         let (mut socket, _) = server.accept().await.unwrap();
         let mut request = Vec::new();
@@ -236,23 +236,4 @@ async fn a_replaced_keys_refusal_does_not_take_the_default_away() {
     assert_eq!(seen.answer["message"], json!(CHANGED));
     assert_eq!(seen.row.last_test_ok, Some(true));
     assert!(seen.row.is_default);
-}
-
-#[test]
-fn a_key_is_hidden_as_it_is_and_as_json_writes_it() {
-    let key = Secret::new("plum\"cart\\77");
-    let text = r#"refused: plum"cart\77 {"key":"plum\"cart\\77"}"#;
-    assert_eq!(
-        clean(Some(&key), text.into()),
-        r#"refused: [redacted] {"key":"[redacted]"}"#
-    );
-    assert_eq!(
-        clean(None, "connection refused".into()),
-        "connection refused"
-    );
-    let short = Secret::new("none");
-    assert_eq!(
-        clean(Some(&short), "connection refused".into()),
-        "connection refused"
-    );
 }

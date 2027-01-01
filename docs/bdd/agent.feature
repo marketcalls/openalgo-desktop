@@ -65,6 +65,7 @@ Feature: The Agent and the chart Assistant
   # Test: src-tauri/src/agent/chat/tests/sent_key.rs "an_answer_that_quotes_the_key_is_shown_and_stored_without_it"
   # Test: src-tauri/src/agent/chat/tests/sent_key.rs "a_call_that_quotes_the_key_runs_and_asks_without_it"
   # Test: src-tauri/src/startup/tests.rs "the_model_clients_own_lines_are_not_kept"
+  # Test: src-tauri/src/agent/models/probe/tests.rs "the_key_a_test_was_sent_with_is_hidden_after_the_model_moved"
   @FR-AI-03
   Scenario Outline: A provider that quotes the key it was sent
     Given the trader has saved a key for a model
@@ -77,6 +78,7 @@ Feature: The Agent and the chart Assistant
       | an error in mid-answer |
       | its answer             |
       | an order it proposes   |
+      | a model's test         |
 
   # Source: src-tauri/src/agent/chatgpt/mod.rs
   # Test: src-tauri/src/agent/chatgpt/tests/request.rs "a_plan_turn_is_billed_by_its_rows_prefix_alone"
