@@ -371,19 +371,17 @@ async fn the_bot_is_asked_only_when_the_page_changed() {
         .is_none());
     assert!(b.reads(at(9, 25), Ok(read("Notices\nOld line"))).is_none());
     assert_eq!(b.used(), 0, "no AI run was used");
-    let quiet: Vec<(String, Option<String>, i64, bool, Option<i64>)> = b
-        .history()
-        .into_iter()
-        .map(|run| (run.status, run.outcome, run.times, run.ai, run.chat))
+    let history = b.history();
+    let told: Vec<_> = history
+        .iter()
+        .map(|run| (run.status.as_str(), run.outcome.as_deref(), run.times))
         .collect();
     assert_eq!(
-        quiet,
-        [
-            ("ran".into(), Some(FIRST_READ.into()), 1, false, None),
-            ("ran".into(), Some(SAME.into()), 2, false, None),
-        ],
+        told,
+        [("ran", Some(FIRST_READ), 1), ("ran", Some(SAME), 2)],
         "the quiet ones are one row"
     );
+    assert!(history.iter().all(|run| !run.ai && run.chat.is_none()));
 
     let run = b.reads(at(9, 30), Ok(read("Notices\nNew line"))).unwrap();
     let block = "<outside_event source=\"check\" trust=\"outside\" routine=\"Notices\">";
