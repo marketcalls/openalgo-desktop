@@ -27,6 +27,7 @@ async fn only_safer_settings_are_applied_and_only_when_ticked() {
         &rows.map(|(k, v)| (k, v.to_string())),
     )
     .unwrap();
+    let before = read_all(&h.ctx().sqlite.conn().unwrap()).unwrap();
     let file = settings_file(json!({
         "trading_enabled": true, "voice_trading_enabled": true, "voice_enabled": true,
         "allow_bulk_destructive": true, "require_analyzer_mode": false, "memory_notice": true,
@@ -68,7 +69,7 @@ async fn only_safer_settings_are_applied_and_only_when_ticked() {
         "memory_notice",
         "system_prompt",
     ] {
-        assert_eq!(stored(&h, never), None, "{}", never);
+        assert_eq!(stored(&h, never), before.get(never).cloned(), "{}", never);
     }
 }
 
@@ -141,11 +142,15 @@ async fn a_new_connector_arrives_off_and_without_a_key() {
             "auth_method": "header", "header_names": ["Authorization"],
             "tool_permissions": {"read": "allow"}, "default_permission": "allow"})
     };
+    let own = format!(
+        "https://127.0.0.1:{}/mcp",
+        h.ctx().server_config().http_port
+    );
     let listed = json!([
         named("good", "https://good.example.com/mcp"),
         named("tokened", "https://tokened.example.com/s/OTc4ZGM2YjEtNzQ4Ny00YzBk/mcp?key=abcd"),
         named("plain", "http://plain.example.com/mcp"),
-        named("inside", "https://127.0.0.1:5000/mcp"),
+        named("inside", &own),
         {"key": "teleport", "source": "builtin", "title": "Teleport", "url": ""},
     ]);
     let file = reaching(json!(["good", "plain", "inside"]), listed);

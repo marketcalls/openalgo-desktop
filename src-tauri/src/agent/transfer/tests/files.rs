@@ -19,6 +19,7 @@ fn one_bot(parts: &[(&str, Value)]) -> Vec<u8> {
 #[tokio::test]
 async fn a_file_the_web_wrote_is_read() {
     let h = desk().await;
+    let before = rows(h.ctx());
     let review = reviewed(&h, WEB_EXPORT, &json!({})).await;
     assert_eq!(review["kind"], "openalgo");
     assert_eq!(review["label"], "OpenAlgo export of 2026-07-02");
@@ -54,7 +55,7 @@ async fn a_file_the_web_wrote_is_read() {
         review["connectors"]["added"],
         json!(["Alpha data", "Beta news"])
     );
-    assert_eq!(rows(h.ctx()), 0, "a review stores nothing");
+    assert_eq!(rows(h.ctx()), before, "a review stores nothing");
 }
 
 #[tokio::test]
@@ -184,6 +185,7 @@ async fn a_field_named_like_a_credential_refuses_the_file() {
         let why = refused(&h, &agent_file(&[("connectors.json", connectors)])).await;
         assert!(why.contains("may be a key or a password"), "{}", why);
     }
+    a_minute_later(&h);
     // What a tool was called with is masked, like all text, and its names
     // are someone else's.
     let chat = json!([{"title": "Morning", "surface": "chat", "created_at": "2026-07-01T04:30:15+00:00",
@@ -369,7 +371,7 @@ async fn an_earlier_bot_file_that_breaks_a_rule_is_refused_with_the_reason() {
         ),
         (
             earlier_bot(json!({"name": ""})),
-            "The bot's name is required",
+            "The bot's name is required.",
         ),
         (
             earlier_bot(json!({"shape": "cube"})),
@@ -377,7 +379,7 @@ async fn an_earlier_bot_file_that_breaks_a_rule_is_refused_with_the_reason() {
         ),
         (
             earlier_bot(json!({"skills": [skill("Trade Plan")]})),
-            "A skill name is lowercase words",
+            "Skill 1: A skill name is lowercase words",
         ),
         (
             earlier_bot(json!({"skills": [skill("trade-plan"), skill("trade-plans")]})),
@@ -390,7 +392,7 @@ async fn an_earlier_bot_file_that_breaks_a_rule_is_refused_with_the_reason() {
     ];
     for (file, reason) in files {
         let why = refused(&h, &file).await;
-        assert!(why.contains(reason), "{}: {}", reason, why);
+        assert!(why.starts_with(reason), "{}: {}", reason, why);
     }
 }
 

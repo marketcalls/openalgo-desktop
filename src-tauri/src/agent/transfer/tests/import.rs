@@ -263,6 +263,7 @@ async fn an_agent_that_changed_since_its_review_is_reviewed_again() {
 #[tokio::test]
 async fn another_choice_or_another_file_needs_its_own_review() {
     let h = desk().await;
+    let before = rows(h.ctx());
     let review = reviewed(&h, WEB_EXPORT, &json!({})).await;
     let (status, _) = import_as(&h, WEB_EXPORT, &json!({"settings": true}), &review).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -275,13 +276,14 @@ async fn another_choice_or_another_file_needs_its_own_review() {
         body["message"],
         "Read the review of the file first, then import it."
     );
-    assert_eq!(rows(h.ctx()), 0);
+    assert_eq!(rows(h.ctx()), before);
 }
 
 /// A store that fails at any point of it leaves nothing behind.
 #[tokio::test]
 async fn an_import_that_fails_part_way_leaves_nothing() {
     let h = desk().await;
+    let before = rows(h.ctx());
     let choices = json!({"settings": true});
     let review = reviewed(&h, WEB_EXPORT, &choices).await;
     for table in [
@@ -314,7 +316,7 @@ async fn an_import_that_fails_part_way_leaves_nothing() {
             .unwrap()
             .execute_batch("DROP TRIGGER stops")
             .unwrap();
-        assert_eq!(rows(h.ctx()), 0, "{}", table);
+        assert_eq!(rows(h.ctx()), before, "{}", table);
     }
     let (status, _) = import_as(&h, WEB_EXPORT, &choices, &review).await;
     assert_eq!(status, StatusCode::CREATED);

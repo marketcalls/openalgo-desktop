@@ -290,49 +290,64 @@ async fn a_file_is_written_as_the_web_writes_it() {
         parts.iter().map(|(path, _)| path.clone()).collect()
     };
     assert_eq!(names(&ours), names(&webs));
+    let mut differs = Vec::new();
     for ((path, ours), (_, webs)) in ours.iter().zip(&webs) {
-        let values = || -> (Value, Value) {
-            (
-                serde_json::from_str(ours).unwrap(),
-                serde_json::from_str(webs).unwrap(),
-            )
-        };
-        match path.as_str() {
-            "manifest.json" => {
-                let (ours, mut webs) = values();
-                // No automations here yet, and another moment and maker.
-                webs["counts"]["routines"] = json!(0);
-                webs["counts"]["watches"] = json!(0);
-                webs["openalgo_version"] = json!(env!("CARGO_PKG_VERSION"));
-                webs["exported_at"] = json!("2026-10-09T04:30:00+00:00");
-                assert_eq!(ours, webs);
-            }
-            "bots/bot-1/routines.json" | "bots/bot-1/watches.json" => assert_eq!(ours, "[]"),
-            "settings.json" => {
-                let (ours, mut webs) = values();
-                // Of the engines and of the web's chat, which are not here.
-                let listed = webs["settings"].as_object_mut().unwrap();
-                listed.retain(|key, _| {
-                    !["engine_retest", "color_user_bubbles"].contains(&key.as_str())
-                });
-                assert_eq!(ours, webs);
-            }
-            "connectors.json" => {
-                let (mut ours, mut webs) = values();
-                let listed = ours["connectors"].as_array_mut().unwrap();
-                listed.retain(|connector| connector["source"] == "custom");
-                // A level per tool is the web's alone.
-                for connector in webs["connectors"].as_array_mut().unwrap() {
-                    connector["default_permission"] = Value::Null;
-                }
-                assert_eq!(ours, webs);
-            }
-            path if path.ends_with("/skills.json") => {
-                let (ours, webs) = values();
-                assert_eq!(told(ours), told(webs));
-            }
-            path => assert_eq!(ours, webs, "{}", path),
+        let (ours, webs) = compared(path, ours, webs);
+        if ours != webs {
+            differs.push(format!("{}\n ours {}\n webs {}", path, ours, webs));
         }
+    }
+    assert!(differs.is_empty(), "{}", differs.join("\n"));
+}
+
+/// A part of both files as far as the two apps write the same: as it is, or
+/// as JSON without what only one of them has.
+fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
+    let values = || -> (Value, Value) {
+        (
+            serde_json::from_str(ours).unwrap(),
+            serde_json::from_str(webs).unwrap(),
+        )
+    };
+    match path {
+        "manifest.json" => {
+            let (ours, mut webs) = values();
+            // No automations here yet, and another moment and maker.
+            webs["counts"]["routines"] = json!(0);
+            webs["counts"]["watches"] = json!(0);
+            webs["openalgo_version"] = json!(env!("CARGO_PKG_VERSION"));
+            webs["exported_at"] = json!("2026-10-09T04:30:00+00:00");
+            (ours, webs)
+        }
+        "bots/bot-1/routines.json" | "bots/bot-1/watches.json" => (json!(ours), json!("[]")),
+        "settings.json" => {
+            let (ours, mut webs) = values();
+            // Of the engines and of the web's chat, which are not here.
+            let listed = webs["settings"].as_object_mut().unwrap();
+            listed
+                .retain(|key, _| !["engine_retest", "color_user_bubbles"].contains(&key.as_str()));
+            (ours, webs)
+        }
+        "connectors.json" => {
+            let (mut ours, mut webs) = values();
+            let listed = ours["connectors"].as_array_mut().unwrap();
+            listed.retain(|connector| connector["source"] == "custom");
+            // A level per tool is the web's alone.
+            for connector in webs["connectors"].as_array_mut().unwrap() {
+                connector["default_permission"] = Value::Null;
+            }
+            (ours, webs)
+        }
+        path if path.ends_with("/skills.json") => {
+            let (ours, webs) = values();
+            (told(ours), told(webs))
+        }
+        // What looks like a key is written as one word here, and with its
+        // length on the web.
+        _ => (
+            json!(ours),
+            json!(webs.replace("«redacted 40 chars»", "[redacted]")),
+        ),
     }
 }
 

@@ -111,14 +111,14 @@ async fn a_bot_here_keeps_what_it_is_and_gets_only_what_was_ticked() {
 
     // The same file again brings nothing, and the trader can undo it.
     assert_eq!(reviewed(&h, &full(), &into).await["nothing_new"], true);
-    let path = format!("/agent/api/bots/{}/memory", id);
-    let (_, memory) = h.json("GET", &path, None).await;
+    let path = format!("/agent/api/bots/{}/memory/changes", id);
+    let (_, changes) = h.json("GET", &path, None).await;
     assert!(
-        memory
+        changes
             .to_string()
             .contains("Imported from OpenAlgo export of 2026-07-02"),
         "{}",
-        memory
+        changes
     );
 }
 

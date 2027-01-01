@@ -4,7 +4,6 @@
 use super::super::notes::Forgotten;
 use super::super::text::unescaped;
 use super::super::State;
-use crate::agent::contract::tool::MAX_RESULT_CHARS;
 use crate::agent::tools::answer::{json_result, label};
 use serde_json::{json, Value};
 
@@ -13,6 +12,12 @@ fn forgotten(phrase: &str) -> Forgotten {
         forgotten: phrase.into(),
         ..State::default()
     })
+}
+
+/// Texts of a thousand characters each: one text of a result is shortened at
+/// two thousand, and the result is cut at twelve.
+fn rows(count: usize) -> Vec<String> {
+    vec!["x".repeat(1_000); count]
 }
 
 fn result(payload: &Value) -> String {
@@ -58,7 +63,7 @@ fn a_phrase_is_found_in_a_stored_result() {
 #[test]
 fn a_phrase_is_found_in_json_inside_a_result_that_was_cut() {
     let inner = json!({"text": "north\nquiet\nriver"}).to_string();
-    let text = result(&json!({"body": inner, "rows": "x".repeat(MAX_RESULT_CHARS)}));
+    let text = result(&json!({"body": inner, "rows": rows(12)}));
     assert!(text.contains("\"truncated\":true"));
     assert!(forgotten("quiet river").named_in(&text), "{}", text);
 }
@@ -69,9 +74,9 @@ fn a_phrase_is_found_in_json_inside_a_result_that_was_cut() {
 fn a_phrase_beside_the_cut_is_found_while_it_is_there() {
     let forgotten = forgotten("quiet river");
     let (mut there, mut gone) = (0, 0);
-    for pad in (11_000..MAX_RESULT_CHARS).step_by(13) {
-        let text = format!("{}\nquiet river\n{}", "x".repeat(pad), "y".repeat(5_000));
-        let text = result(&json!({ "text": text }));
+    for pad in (0..1_900).step_by(13) {
+        let text = format!("{}\nquiet river\n", "x".repeat(pad));
+        let text = result(&json!({"above": rows(10), "middle": text, "under": rows(5)}));
         let is_there = text.contains("quiet river");
         assert_eq!(forgotten.named_in(&text), is_there, "after {}", pad);
         if is_there {

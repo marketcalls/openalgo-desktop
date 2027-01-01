@@ -89,7 +89,7 @@ fn profile(fields: &Fields<'_>) -> Checked<Profile> {
         let text = fields.optional(name, name, TEXT_CHARS)?;
         named.insert(name.to_string(), text.map_or(Value::Null, Value::String));
     }
-    let bot = described(&named).map_err(|why| fields.broken(&why))?;
+    let bot = described(&named).map_err(|why| Stop::refused(format!("The bot's {}.", why)))?;
     Ok(Profile {
         name: bot.name,
         description: bot.description,
@@ -106,14 +106,15 @@ fn profile(fields: &Fields<'_>) -> Checked<Profile> {
 
 fn skills(fields: &Fields<'_>) -> Checked<Vec<LearnedSkill>> {
     let mut kept: Vec<LearnedSkill> = Vec::new();
-    for (at, value) in fields.items("skills", "skills", MAX_SKILLS)? {
+    let listed = fields.items("skills", "skills", MAX_SKILLS)?;
+    for (number, (at, value)) in (1..).zip(listed) {
         let skill = Fields::of(value, at, fields.masker())?;
         let (name, rules) = checked(
             &skill.text("name", "name", TEXT_CHARS)?,
             &skill.text("description", "description", TEXT_CHARS)?,
             &skill.text("body", "rules", TEXT_CHARS)?,
         )
-        .map_err(|why| skill.broken(&why.0))?;
+        .map_err(|why| Stop::refused(format!("Skill {}: {}", number, why.0)))?;
         if kept
             .iter()
             .any(|other| folded(&other.name) == folded(&name))
@@ -135,6 +136,6 @@ fn skills(fields: &Fields<'_>) -> Checked<Vec<LearnedSkill>> {
 
 fn notes(fields: &Fields<'_>) -> Checked<Vec<String>> {
     let typed = fields.text("memory", "memory", TEXT_CHARS)?;
-    let notes = person_edit(&typed).map_err(|why| fields.broken(&why.0))?;
+    let notes = person_edit(&typed).map_err(|why| Stop::refused(why.0))?;
     Ok(filled_lines(&notes))
 }

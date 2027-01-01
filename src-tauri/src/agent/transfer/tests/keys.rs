@@ -35,8 +35,8 @@ fn none_of(keys: &[String], text: &str, place: &str) {
 
 /// Every key the app stores, written into every text the Agent keeps, is in
 /// no part of the file and in no line of the log.
-#[test]
-fn no_key_of_the_app_leaves_in_a_file() {
+#[tokio::test]
+async fn no_key_of_the_app_leaves_in_a_file() {
     let (t, keys) = app_with_every_key();
     let logs = capture_logs();
     let all = keys.join(" and ");
@@ -142,8 +142,8 @@ fn no_key_of_the_app_leaves_in_a_file() {
 
 /// A key of this app in a file from elsewhere is masked before the review
 /// shows it or a refusal repeats it.
-#[test]
-fn no_key_comes_in_or_is_repeated() {
+#[tokio::test]
+async fn no_key_comes_in_or_is_repeated() {
     let (t, keys) = app_with_every_key();
     let logs = capture_logs();
     let masker = Masker::read(&t.ctx).unwrap();
@@ -207,12 +207,14 @@ async fn nothing_moves_while_the_keys_cannot_be_read() {
         "planted-value-1234",
     )
     .unwrap();
-    conn.execute("UPDATE ag_secret SET ciphertext = 'not one'", [])
+    // A value is sealed to the name it is saved under.
+    conn.execute("UPDATE ag_secret SET name = 'provider:other'", [])
         .unwrap();
     drop(conn);
+    let before = rows(h.ctx());
     let (status, body) = h.json("GET", &format!("{}/export", API), None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", body);
     let (status, body) = sent(&h, "check", &[("file", "a.zip")], WEB_EXPORT.to_vec()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", body);
-    assert_eq!(rows(h.ctx()), 0);
+    assert_eq!(rows(h.ctx()), before);
 }

@@ -66,6 +66,12 @@ fn rows(app: &AppState) -> i64 {
     )
 }
 
+/// A file is read twenty times a minute at most: the next minute.
+fn a_minute_later(h: &Harness) {
+    let limiter = &h.ctx().limiter;
+    limiter.freeze(Some(limiter.now() + std::time::Duration::from_secs(61)));
+}
+
 /// A zip of `parts`, a text as it is and anything else as JSON.
 fn zipped(parts: &[(&str, Value)]) -> Vec<u8> {
     let texts: Vec<(&str, String)> = parts
