@@ -228,6 +228,40 @@ async fn nothing_that_asks_the_trader_first_can_be_called_through_it() {
     }
 }
 
+/// A tool that ends the answer is always sent whole, listed by name or not:
+/// behind the directory it would be run as a step among others.
+#[test]
+fn a_tool_that_ends_the_answer_is_never_behind_it() {
+    struct Ends(ToolSpec);
+    #[async_trait]
+    impl AgentTool for Ends {
+        fn spec(&self) -> &ToolSpec {
+            &self.0
+        }
+        fn ends_answer(&self) -> bool {
+            true
+        }
+        async fn call(&self, _: &ToolCtx, _: Map<String, Value>) -> ToolOutcome {
+            ToolOutcome::json(&json!({}))
+        }
+    }
+    let behind = |ends: bool| {
+        let spec = ToolSpec {
+            name: "ask_later",
+            description: "Ask the trader.".into(),
+            parameters: json!({"type": "object", "properties": {}}),
+            needs_approval: false,
+        };
+        let tool: Arc<dyn AgentTool> = match ends {
+            true => Arc::new(Ends(spec)),
+            false => Arc::new(Echo(spec)),
+        };
+        let directory = Directory::of(Surface::Chat, &[tool]);
+        directory.behind.tools.len()
+    };
+    assert_eq!((behind(false), behind(true)), (1, 0));
+}
+
 /// A toolkit switched off for the bot is out of the directory as well: its
 /// tools are in neither list, and `call_tool` finds none of them. Whichever
 /// toolkit it is, `ask_trader` and the cards included.

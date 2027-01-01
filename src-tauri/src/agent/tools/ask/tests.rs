@@ -94,6 +94,14 @@ fn a_cut_leaves_nothing_unseen() {
     assert!(label.ends_with("x\u{1F468}"), "{:?}", label);
 }
 
+/// What cannot be seen does not use up a question's length.
+#[test]
+fn a_question_is_measured_by_what_is_seen_of_it() {
+    let hidden = "\u{200B}".repeat(MAX_QUESTION_CHARS);
+    let asked = parsed(json!([{"question": format!("{hidden}Which expiry?")}]));
+    assert_eq!(asked[0]["question"], "Which expiry?");
+}
+
 /// Web `test_several_picks_are_asked_for_in_either_spelling`.
 #[test]
 fn several_picks_are_asked_for_in_either_spelling() {
