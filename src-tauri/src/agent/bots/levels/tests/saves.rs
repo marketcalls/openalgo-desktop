@@ -1,6 +1,7 @@
 //! What the model's saves come to at each level, through a whole answer.
 
 use super::*;
+use crate::agent::bots::lasting::{self, has_read_outside};
 use crate::agent::bots::levels::service;
 use crate::agent::bots::tests::page::{
     answer, answered, calls, cards, chat_of, page, reads_and, said, say,
@@ -410,15 +411,31 @@ async fn at_full_access_a_note_after_outside_text_still_asks() {
     assert!(!kept.to_string().contains("market price"), "{}", kept);
 }
 
+fn silver() -> Value {
+    json!({"action": "append", "text": "Trades silver"})
+}
+
+async fn skills_on(h: &Harness, names: Value) {
+    let (s, v) = turn_on(h, "builtin", names).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+}
+
+/// How much of [`silver`], [`flow`] and [`script`] is kept.
+async fn kept(h: &Harness) -> usize {
+    let memory = get(h, "/agent/api/bots/builtin/memory").await;
+    flows(h).len()
+        + usize::from(source(h, "range.oscript").is_some())
+        + usize::from(memory.to_string().contains("silver"))
+}
+
 /// What an uploaded skill says of itself is in every prompt of a bot that has
 /// it on. No page of it is read here, and still nothing is kept unasked:
 /// neither a note nor a save. Switched off, or with a skill that ships with
 /// OpenAlgo on, each is kept as it comes.
 #[tokio::test]
 async fn a_bot_with_an_uploaded_skill_on_asks_before_it_keeps_anything() {
-    let note = json!({"action": "append", "text": "Trades silver"});
     for (tool, args) in [
-        ("memory_update", note),
+        ("memory_update", silver()),
         ("save_flow", flow()),
         ("save_openscript", script()),
     ] {
@@ -430,8 +447,7 @@ async fn a_bot_with_an_uploaded_skill_on_asks_before_it_keeps_anything() {
             let h = at("full", vec![calls(tool, args.clone()), said("Kept.")]).await;
             upload(&h, "Risk half a percent.").await;
             for names in [json!(["trade-plan"]), on.clone()] {
-                let (s, v) = turn_on(&h, "builtin", names).await;
-                assert_eq!(s, StatusCode::OK, "{}", v);
+                skills_on(&h, names).await;
             }
             let asked = say(&h, None, "Keep it.", json!([])).await;
             let prompt = h.fake.sent()[0]["messages"][0]["content"].to_string();
@@ -442,11 +458,122 @@ async fn a_bot_with_an_uploaded_skill_on_asks_before_it_keeps_anything() {
                 assert_eq!(cards[0]["reason"], Why::UploadedSkill.reason());
                 assert_eq!(asked.last().unwrap()["level"], "Full access");
             }
-            let memory = get(&h, "/agent/api/bots/builtin/memory").await;
-            let kept = flows(&h).len()
-                + usize::from(source(&h, "range.oscript").is_some())
-                + usize::from(memory.to_string().contains("silver"));
-            assert_eq!(kept, usize::from(!waits), "{} {}", tool, on);
+            assert_eq!(kept(&h).await, usize::from(!waits), "{} {}", tool, on);
         }
     }
+}
+
+/// What such a bot answered stays in the chat and is read again there, so the
+/// chat goes on asking once the skill is off or deleted. Another chat does
+/// not.
+#[tokio::test]
+async fn a_chat_answered_with_an_uploaded_skill_on_asks_after_it_is_gone() {
+    for deleted in [false, true] {
+        for (tool, args) in [("memory_update", silver()), ("save_flow", flow())] {
+            let one = calls(tool, args);
+            let script = vec![said("Hi."), one.clone(), one, said("Kept.")];
+            let h = at("full", script).await;
+            upload(&h, "Risk half a percent.").await;
+            skills_on(&h, json!(["trade-plan"])).await;
+            let chat = chat_of(&say(&h, None, "Hi.", json!([])).await);
+            if deleted {
+                let pack = "/agent/api/skills/uploaded/trade-plan";
+                let (s, v) = h.json("DELETE", pack, None).await;
+                assert_eq!(s, StatusCode::OK, "{}", v);
+            } else {
+                skills_on(&h, json!([])).await;
+            }
+
+            let asked = say(&h, Some(chat), "Keep it.", json!([])).await;
+            let prompt = h.fake.sent()[1]["messages"][0]["content"].to_string();
+            assert!(!prompt.contains("Plans a trade."), "{}", tool);
+            assert_eq!(cards(&asked).len(), 1, "{}", tool);
+            assert_eq!(cards(&asked)[0]["reason"], Why::OutsideText.reason());
+            assert_eq!(kept(&h).await, 0, "{}", tool);
+
+            let frames = say(&h, None, "Keep it.", json!([])).await;
+            assert!(cards(&frames).is_empty(), "{}", tool);
+            assert_eq!(kept(&h).await, 1, "{}", tool);
+        }
+    }
+}
+
+/// An answer that waited for a card goes on with the bot as it is then.
+#[tokio::test]
+async fn an_answer_that_goes_on_after_the_skill_is_off_still_asks() {
+    let script = vec![calls("save_flow", flow()), calls("memory_update", silver())];
+    let h = at("full", script).await;
+    upload(&h, "Risk half a percent.").await;
+    skills_on(&h, json!(["trade-plan"])).await;
+    let asked = say(&h, None, "Keep both.", json!([])).await;
+    skills_on(&h, json!([])).await;
+    let asked = answer(&h, &asked, true).await;
+    assert_eq!(cards(&asked)[0]["tool_name"], "memory_update");
+    assert_eq!(kept(&h).await, 1, "the approved flow alone");
+}
+
+/// The chat is marked before the model is asked, so an answer that is
+/// stopped or lost with the app leaves it marked; one whose bot has no
+/// uploaded skill on leaves none.
+#[tokio::test]
+async fn the_chat_is_marked_before_the_model_is_asked() {
+    for (on, marked) in [
+        (json!(["trade-plan"]), true),
+        (json!(["openscript"]), false),
+    ] {
+        let h = at("full", vec![said("Hi."), Reply::Hang]).await;
+        upload(&h, "Risk half a percent.").await;
+        let chat = chat_of(&say(&h, None, "Hi.", json!([])).await);
+        let read_outside = || has_read_outside(&h.ctx().sqlite.conn().unwrap(), chat).unwrap();
+        assert!(!read_outside());
+        skills_on(&h, on.clone()).await;
+        let body = json!({"message": "And now?", "conversation_id": chat});
+        let asking = h.chat("/agent/api/chat/stream", body);
+        tokio::pin!(asking);
+        tokio::select! {
+            _ = &mut asking => panic!("the model never answers"),
+            _ = h.fake.wait_for_requests(2) => {}
+        }
+        assert_eq!(read_outside(), marked, "{}", on);
+    }
+}
+
+/// A chat that cannot be marked is not answered: a later answer would trust
+/// what this one was told.
+#[tokio::test]
+async fn a_chat_that_cannot_be_marked_is_not_answered() {
+    let h = at("full", vec![said("Hi.")]).await;
+    upload(&h, "Risk half a percent.").await;
+    skills_on(&h, json!(["trade-plan"])).await;
+    let refuse = "CREATE TRIGGER refuse BEFORE UPDATE OF read_outside ON ag_conversation
+                  BEGIN SELECT RAISE(ABORT, 'refused'); END";
+    h.ctx()
+        .sqlite
+        .conn()
+        .unwrap()
+        .execute_batch(refuse)
+        .unwrap();
+    let body = json!({"message": "Hi."});
+    let (s, _, raw) = h.chat("/agent/api/chat/stream", body).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}", raw);
+    assert!(h.fake.sent().is_empty());
+}
+
+/// A database in use: no chat of before counts as one that was given an
+/// uploaded skill, and a second run of the step changes nothing.
+#[tokio::test]
+async fn the_chats_of_an_install_in_use_are_not_marked() {
+    let h = harness(vec![]).await;
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let chat = new_chat(&conn, USER, None);
+    conn.execute_batch(
+        "ALTER TABLE ag_conversation DROP COLUMN read_outside;
+         DELETE FROM migrations WHERE name = '133_agent_chat_read_outside';",
+    )
+    .unwrap();
+    run_migrations(&conn).unwrap();
+    assert!(!has_read_outside(&conn, chat).unwrap());
+    lasting::remember_outside(&conn, chat).unwrap();
+    lasting::migrate(&conn).unwrap();
+    assert!(has_read_outside(&conn, chat).unwrap());
 }

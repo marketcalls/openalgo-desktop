@@ -2,6 +2,7 @@
 
 use super::super::search::{search, MAX_CHARS};
 use super::*;
+use crate::agent::bots::lasting::remember_outside;
 use crate::agent::conversations::store::{add_message, insert_conversation, NewConversation};
 use crate::agent::prompts::untrusted::wrap_web_result;
 use rusqlite::params;
@@ -269,6 +270,11 @@ fn an_answer_of_a_chat_that_read_a_page_is_text_from_outside() {
     );
     read_a_page(page);
     assert!(!outside("SENSEX") && outside("GOLD"));
+    // So is one the bot gave while it had an uploaded skill on.
+    let skilled = chat(&conn, &CHAT, &[("assistant", "SILVER rose")]);
+    assert!(!outside("SILVER"));
+    remember_outside(&conn, skilled).unwrap();
+    assert!(outside("SILVER"));
 }
 
 #[test]

@@ -374,6 +374,16 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     .map_err(|e| internal("Agent run reads", e))?
 }
 
+/// Mark the chat of a run whose prompt holds text from outside, before the
+/// model is asked. A chat that cannot be marked is not answered: its later
+/// answers would trust what this one was told.
+async fn remember_outside(app: &Arc<AppState>, key: &Turnkey) -> Result<(), Refusal> {
+    let chat = key.conversation.id;
+    app.blocking(move |ctx| bots::lasting::remember_outside(&*ctx.sqlite.conn()?, chat))
+        .await
+        .map_err(|e| internal("Agent chat mark", e))
+}
+
 /// The model the turn runs on, once it may answer it, with the month's
 /// spending notice.
 async fn model_for(
@@ -431,6 +441,9 @@ pub async fn run_parts(
         .agent
         .client()
         .map_err(|e| failed(internal("Agent model client", e)))?;
+    if r.scope.skills.any_uploaded_on() {
+        remember_outside(app, &key).await.map_err(failed)?;
+    }
     let trading = key.trading_asked
         && r.bot.may_trade
         && r.settings.trading_enabled

@@ -78,11 +78,12 @@ async fn nothing_is_kept_when_the_chat_reads_a_page_meanwhile() {
     assert_eq!(told(&h).await[0]["outcome"], "kept_nothing");
 }
 
-/// The model of a pass is not asked either. The skill switched off, the next
-/// messages are read.
+/// The model of a pass is not asked either. The skill switched off, the chats
+/// it was on in are still passed over, and a new one is read.
 #[tokio::test]
 async fn a_bot_with_an_uploaded_skill_on_has_nothing_noticed() {
     let h = noticing(vec![
+        said("Noted."),
         said("Noted."),
         said("Noted."),
         lists(json!([uses_zerodha()])),
@@ -106,6 +107,25 @@ async fn a_bot_with_an_uploaded_skill_on_has_nothing_noticed() {
     turn_on(&h, "builtin", json!([])).await;
     says(&h, chat.id, &SAID);
     say(&h, Some(chat.id), "I hold no stocks.", json!([])).await;
+    within("the journal to say so again", async {
+        loop {
+            let calls = journal(&h, "calls").await;
+            let outcomes = calls.as_array().unwrap().iter().map(|c| &c["outcome"]);
+            if outcomes
+                .filter(|outcome| *outcome == "kept_nothing")
+                .count()
+                == 1
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!((asked(&h), notes(&h).as_str()), (2, ""));
+
+    let other = chat_with(&h, None, &SAID[..5]);
+    say(&h, Some(other.id), "I hold no stocks.", json!([])).await;
     within("the sentence to be kept", async {
         while !notes(&h).ends_with(ZERODHA) {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

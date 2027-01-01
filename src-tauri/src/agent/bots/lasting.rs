@@ -15,14 +15,17 @@
 //! description is in the prompt of each of its answers, whether or not the
 //! model ever opens a page of it. That is told by the skills the answer was
 //! given ([`BotScope`](crate::agent::contract::tool::BotScope)), the ones its
-//! prompt was built from.
+//! prompt was built from. Its answers stay in the chat when the skill is
+//! switched off, so the chat is marked before the model is asked
+//! ([`remember_outside`]).
 //!
-//! What a chat has read is told by what already marks it: the label on a
-//! tool's answer (`untrusted::OUTSIDE_LABELS`), in the run being answered
-//! ([`OutsideText`](crate::agent::contract::outside::OutsideText)) and in the
-//! chat's stored runs, and the attachments of the trader's messages. All of
-//! the chat counts, not only the runs replayed to the model: a later answer
-//! may have repeated the page.
+//! What a chat has read is one question, [`has_read_outside`]: that mark, the
+//! label on a tool's answer (`untrusted::OUTSIDE_LABELS`) in the chat's stored
+//! runs, and the attachments of the trader's messages. The run being answered
+//! tells it itself
+//! ([`OutsideText`](crate::agent::contract::outside::OutsideText)). All of the
+//! chat counts, not only the runs replayed to the model: a later answer may
+//! have repeated the page.
 //!
 //! The tool asks before its call runs (`AgentTool::asks`), and the write
 //! itself lets nothing by: [`Asker::may_store`] is called in the transaction
@@ -35,6 +38,7 @@ use crate::agent::chat::request::ATTACHMENTS_NOTICE;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::prompts::untrusted::OUTSIDE_LABELS;
 use crate::agent::reordering;
+use crate::db::sqlite::migrations::add_column;
 use crate::error::Result;
 use crate::state::AppState;
 use rusqlite::{params, Connection};
@@ -96,19 +100,22 @@ impl Asker {
 
     /// Why the trader approves each change asked for here; none where it is
     /// made as it comes. A chat whose history cannot be read counts as one
-    /// that has read outside text.
+    /// that has read outside text. While an uploaded skill is on the chat is
+    /// marked too, and the skill is what the trader is told of.
     pub fn why(&self, conn: &Connection) -> Option<Why> {
-        let outside = self.outside
-            || self.conversation.is_some_and(|chat| {
-                has_read_outside(conn, chat).unwrap_or_else(|e| {
-                    tracing::error!("What an Agent chat has read could not be told: {}", e);
-                    true
-                })
-            });
-        if outside {
+        if self.outside {
             return Some(Why::OutsideText);
         }
-        self.uploaded_skill.then_some(Why::UploadedSkill)
+        if self.uploaded_skill {
+            return Some(Why::UploadedSkill);
+        }
+        let chat = self.conversation?;
+        has_read_outside(conn, chat)
+            .unwrap_or_else(|e| {
+                tracing::error!("What an Agent chat has read could not be told: {}", e);
+                true
+            })
+            .then_some(Why::OutsideText)
     }
 
     /// Whether the trader approves this change, or has.
@@ -184,14 +191,34 @@ pub fn mark(change: &impl Serialize) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// Whether the chat holds text from outside: in a tool's answer of one of its
-/// runs, or as an attachment of the trader's.
+/// Migration `133_agent_chat_read_outside`: whether an answer of the chat was
+/// given text from outside in its prompt.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let column = "INTEGER NOT NULL DEFAULT 0";
+    add_column(conn, "ag_conversation", "read_outside", column)
+}
+
+/// Mark the chat, for good, as one whose answers may follow text from
+/// outside that no stored run shows: an uploaded skill's description, which
+/// is in the prompt alone. Called before the model is asked, so that neither
+/// a stop nor a crash loses it.
+pub fn remember_outside(conn: &Connection, chat: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE ag_conversation SET read_outside = 1 WHERE id = ?1 AND read_outside = 0",
+        [chat],
+    )?;
+    Ok(())
+}
+
+/// Whether the chat holds text from outside: by its mark, in a tool's answer
+/// of one of its runs, or as an attachment of the trader's.
 pub fn has_read_outside(conn: &Connection, chat: i64) -> Result<bool> {
     // A run is stored as JSON, in which a label's quotes are escaped.
     let [theirs, uploaded] = OUTSIDE_LABELS.map(|label| label.replace('"', "\\\""));
     let attached = format!("\"{}\"", ATTACHMENTS_NOTICE);
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM ag_run
+        "SELECT EXISTS (SELECT 1 FROM ag_conversation WHERE id = ?1 AND read_outside <> 0)
+             OR EXISTS (SELECT 1 FROM ag_run
                         WHERE conversation_id = ?1
                             AND (instr(messages, ?2) > 0 OR instr(messages, ?3) > 0))
              OR EXISTS (SELECT 1 FROM ag_message
