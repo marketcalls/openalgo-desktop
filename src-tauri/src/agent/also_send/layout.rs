@@ -38,7 +38,7 @@ fn markup_of(channel: ChannelName) -> &'static Markup {
 pub struct Answer {
     heading: String,
     text: String,
-    /// There is more of it than is read.
+    /// There is more of it in the chat than is read here.
     cut: bool,
 }
 
@@ -52,12 +52,14 @@ impl Answer {
         }
     }
 
-    /// Its words as `mask` leaves them.
+    /// Its words as `mask` leaves them. What is masked is in the chat, and
+    /// the message says so as it does of what was cut.
     pub fn masked(self, mask: impl Fn(&str) -> String) -> Answer {
+        let text = mask(&self.text);
         Answer {
             heading: mask(&self.heading),
-            text: mask(&self.text),
-            cut: self.cut,
+            cut: self.cut || text != self.text,
+            text,
         }
     }
 }

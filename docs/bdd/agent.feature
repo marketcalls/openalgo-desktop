@@ -3181,24 +3181,26 @@ Feature: The Agent and the chart Assistant
       | AB1234 with an unseen character inside |
 
   # Source: src-tauri/src/agent/leaving/named.rs
-  # Test: src-tauri/src/agent/leaving/named/tests.rs "what_a_text_calls_a_secret_does_not_leave"
-  # Test: src-tauri/src/agent/leaving/named/tests.rs "a_headers_value_goes_to_the_end_of_its_line_or_its_quote"
-  # Test: src-tauri/src/agent/leaving/named/tests.rs "a_value_in_quotes_goes_up_to_the_quote_that_closes_it"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "after_the_name_of_a_secret_the_line_does_not_leave"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "a_secret_below_its_name_does_not_leave_either"
   # Test: src-tauri/src/agent/leaving/named/tests.rs "a_sentence_that_tells_a_password_is_read_too"
-  # Test: src-tauri/src/agent/leaving/named/tests.rs "what_a_trader_wants_to_read_stays"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "an_instruments_token_stays_and_any_other_does_not"
+  # Test: src-tauri/src/agent/leaving/named/tests.rs "an_ordinary_sentence_stays"
+  # Test: src-tauri/src/agent/also_send/layout/tests.rs "no_app_draws_an_id_or_a_key_together_again"
   @FR-AI-208
   Scenario Outline: What a text calls a password on its way out
-    When a bot's answer that also goes to Telegram says <said>
+    When a bot's answer that also goes to Telegram has the line <said>
     Then Telegram gets <sent>
+    And where something was masked, the message says that the rest is in the chat
 
     Examples:
-      | said                           | sent                       |
-      | password: hunter22             | password: [redacted]       |
-      | password: "two words, a comma" | password: "[redacted]"     |
-      | Authorization: Basic abc==     | Authorization: [redacted]  |
-      | the MPIN is 1234               | the MPIN is [redacted]     |
-      | Your password is safe.         | Your password is safe.     |
-      | The token is 26000.            | The token is 26000.        |
+      | said                         | sent                               |
+      | password: hunter22, then     | password: [redacted]               |
+      | Authorization: Basic abc==   | Authorization: [redacted]          |
+      | Password: and a code block   | the code block's text [redacted]   |
+      | the MPIN is 1234             | the MPIN is [redacted]             |
+      | Your password is safe.       | Your password is safe.             |
+      | The token is 26000.          | The token is 26000.                |
 
   # Source: src-tauri/src/agent/check_backs/mod.rs
   # Test: src-tauri/src/agent/chat/tests/check_backs.rs "the_bot_comes_back_once_and_is_told_what_for"
