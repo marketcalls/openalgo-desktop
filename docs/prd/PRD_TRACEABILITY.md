@@ -221,6 +221,26 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-217 | `src-tauri/src/agent/watches/orders.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-218 | `src-tauri/src/agent/watches/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-219 | `src-tauri/src/services/lifecycle/quit.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-270 | `src-tauri/src/agent/chat_apps/codes.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-271 | `src-tauri/src/agent/chat_apps/commands.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-272 | `src-tauri/src/agent/chat_apps/bridge/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-273 | `src-tauri/src/agent/chat_apps/store.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-274 | `src-tauri/src/agent/chat_apps/bridge/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-275 | `src-tauri/src/agent/chat_apps/commands.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-276 | `src-tauri/src/agent/chat_apps/through.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-277 | `src-tauri/src/agent/chat_apps/bridge/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-278 | `src-tauri/src/agent/chat_apps/messenger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-279 | `src-tauri/src/agent/chat_apps/card.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-280 | `src-tauri/src/agent/chat_apps/held.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-281 | `src-tauri/src/agent/chat/approval.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-282 | `src-tauri/src/agent/chat_apps/questions.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-283 | `src-tauri/src/agent/chat_apps/whatsapp.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-284 | `src-tauri/src/agent/chat_apps/connect/saved.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-285 | `src-tauri/src/agent/chat_apps/connect/connection.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-286 | `src-tauri/src/agent/chat_apps/connect/arriving.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-287 | `src-tauri/src/agent/chat_apps/discord/arriving.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-288 | `src-tauri/src/agent/data/text.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-289 | `src-tauri/src/agent/usage/text.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

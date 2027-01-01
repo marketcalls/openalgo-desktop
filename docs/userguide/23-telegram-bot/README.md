@@ -5,7 +5,9 @@
 OpenAlgo Desktop has a Telegram bot and a WhatsApp bot built in. Both send you
 an alert when an order is placed, modified or cancelled, and both answer
 commands such as `/positions` and `/pnl` from your phone. It can also post the
-same alerts to a Slack or Discord channel (see [Slack and Discord](#slack-and-discord)).
+same alerts to a Slack or Discord channel (see [Slack and Discord](#slack-and-discord)),
+and your Agent's bots can answer you in all four
+(see [Talking to the Agent's bots](#talking-to-the-agents-bots)).
 
 Every channel is on one page: **Automate**, **Alerts** in the side menu. Each
 channel has an on/off switch, a **Send test** button, and the order events it
@@ -259,6 +261,51 @@ OpenAlgo web. A Flow workflow can post with the **Slack** and **Discord**
 nodes ([chapter 21](../21-flow-visual-builder/README.md)), and a chart alert
 can go to Slack or Discord like Telegram.
 
+## Talking to the Agent's bots
+
+If you use the AI Agent, you can talk to its bots from these apps too: ask from
+your phone what you would ask in OpenAlgo, and read the answer there. The chat is
+also in OpenAlgo, with its charts. Everything is switched on by you, one app at a
+time, in **Agent**, **Settings**, **Chat apps**, and it works only while OpenAlgo
+is open and you are signed in.
+
+| App | How to set it up |
+| --- | --- |
+| Telegram | Start the Telegram bot, choose **Pair**, **Make a code**, and send `/pair` and the code to the bot in a private chat |
+| WhatsApp | Link your phone on the WhatsApp page, then choose **Turn on WhatsApp**. Your bots answer in your chat with yourself and in no other chat |
+| Slack | Make your own Slack app from the manifest the page gives you, save its two tokens, then pair with a code in a direct message to it |
+| Discord | Make your own Discord application, save its bot token, then pair with a code in a direct message to it |
+
+A code works once, for ten minutes, and for one account. Never send it in a
+group or a channel: one that others could read stops working.
+
+**Who is answered.** Only the account you paired, in its own chat with the bot.
+Nobody else gets an answer. What you forward or quote is not read as yours.
+
+**Commands.** Telegram and WhatsApp take `/new`, `/stop`, `/bots` and `/usage`;
+in Slack and Discord write the word alone, or use the app's slash commands.
+
+**Orders.** A bot cannot trade from an app until you turn on **Trade from
+Telegram** (or the app's own switch) there. Each order is then shown in full, with
+Live or Sandbox, and waits for your **Approve**; in WhatsApp you write `approve`
+and the number in the message. An approval counts for that one order, once, and
+for ten minutes. Cancelling or closing everything, two orders at once and
+anything that does not fit in the message can be denied there, and is approved
+in OpenAlgo. Your limits and the Agent's stop switch hold as in the app. With
+the switch off, the app only says that a request waits in OpenAlgo.
+
+**A Discord channel.** You can also be answered in one channel of a server.
+Everyone who can open it reads the answers, your positions and P&L included, so
+pick one only you can open. No order is asked for or approved there.
+
+**To stop it,** turn off **Answer in Telegram** to pause, or **Unpair**. A new
+OpenAlgo password unpairs every app. If you lost your phone, unpair it in
+OpenAlgo and end its sessions in the app itself.
+
+What a bot answers goes through the servers of the app you ask from, like any
+message there. OpenAlgo takes keys, passwords and your broker's account number
+out first, but not your positions or figures.
+
 ## After a forgotten password or an account reset
 
 Setting a new password from the sign-in page (Forgot password) cannot open
@@ -266,7 +313,9 @@ what the old password locked, which includes the Telegram token, the
 WhatsApp session and the Slack and Discord webhooks, and it changes your API
 key. Save your Telegram bot's token again, choose **Start Bot**, and send the
 bot `/link` again with the new API key. Pair WhatsApp again and save the Slack
-and Discord webhooks again. **Reset account** unlinks all of them.
+and Discord webhooks again. If you talked to the Agent's bots from an app,
+connect Slack and Discord and pair each app again. **Reset account** unlinks all
+of them.
 
 ## Troubleshooting
 

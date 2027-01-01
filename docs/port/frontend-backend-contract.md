@@ -192,6 +192,7 @@ Only the routes this part added are listed; they keep the web's shapes
 - **/agent/inbox**: `/agent/api/inbox` GET :5190 `{rows, count}`; `/<id>/answer` POST :5204, `{decision: "approve" | "reject", note}` for an approval and `{text, trading_enabled}` for a question; `/<id>` DELETE :5387. A second answer is a 409 that says how the first one ended
 - **For the page of automations, which is still to come**: `/agent/api/bots/<bot>/check-backs` GET :4788 and `/watches` GET :4771 (`<bot>` may be `all`); `/agent/api/check-backs/<row>` PATCH `{paused}` :4829; `/agent/api/watches/<row>` PATCH `{paused}` :4814
 - A stored message and a hit of the chat search carry `origin`: null for what the trader or a bot wrote, else `check_back`, `watch` or `routine` for what OpenAlgo started an answer with
+- **/agent/config, Chat apps**: `/agent/api/channels` GET :5438 `{channels, telegram, whatsapp, slack, discord}`; `/<kind>` POST :5462 (turn on WhatsApp), PATCH `{enabled}` or `{trading}` :5529, DELETE :5559; `/<kind>/code` POST :5495. `/agent/api/chat-apps/<kind>` (`slack` or `discord`; agent_chat_apps.py) PUT the tokens :60, PATCH `{channel_id}` :82, DELETE :105. The tokens are never answered
 - `/agent/api/chat/confirm` answers 409 with `outcome` where the approval is over: how it ended, as the Inbox says it. Desktop only
 
 Calls with no web route behind them: `authApi.getSession`, `getBrokers`,
