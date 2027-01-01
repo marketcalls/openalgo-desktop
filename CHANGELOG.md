@@ -319,6 +319,22 @@ position in the Sensex future and leave the Sensex 50 one open.**
   that reads as a trading or money action. Moving a connector to another server
   asks for its key again, and a request that may have arrived is never sent a
   second time.
+- **Choose for each tool of a connector: Allow, Ask first or Blocked.** A tool that
+  can change something, or that its service does not mark as only reading, always
+  asks first. A tool that is new or changed asks until you allow it again.
+- **The Agent can ask to do something at a connected service.** The card shows
+  exactly what is sent. Nothing is sent before you approve it, and it is sent
+  once. When no clear answer comes back, the chat says so and you check at the
+  service.
+- **Sign in to a connector in your browser**, or with a client ID and secret.
+  OpenAlgo names the host that gets the access before you press Connect. From
+  another computer this needs OpenAlgo Server at its https address.
+- **Images, video and sound from a connector** show in the chat and can be
+  downloaded. They are kept with the chat and removed with it.
+- The Agent reads a long list from a connector whole, and can filter, sort and add
+  it up without asking the service again. A view can show a connector's data if
+  its tool is set to Allow.
+- An answer lists the connectors, skills and web pages it used.
 - **NSE India's data is back in the Agent, and on.** What the Agent looks up
   there is asked of NSE's own servers, so the words it searches for go to NSE. To
   turn it off: System, Admin, Agent Config, Connectors, NSE India, More actions,
