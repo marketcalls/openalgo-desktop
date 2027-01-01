@@ -36,9 +36,6 @@ pub(crate) mod signin;
 mod transfer;
 pub(crate) mod words;
 
-/// The name the run's model client shapes a request by.
-pub(crate) use request as codex;
-
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

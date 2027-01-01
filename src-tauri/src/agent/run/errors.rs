@@ -8,6 +8,7 @@
 //! cause in plain words and the one thing to do next. A cause is named only when the failure says so.
 
 use super::sent_key::SentKey;
+use crate::agent::chatgpt::words::plan_error;
 use crate::agent::contract::frames::ErrorKind;
 use crate::agent::redact::redact_text;
 use regex::Regex;
@@ -383,10 +384,14 @@ pub fn provider_message(failure: &ProviderFailure, provider_kind: &str, sent: &S
     }
     let detail = redact_text(failure.text.trim());
     let code = status_code(&detail, failure.status);
-    let text = sentence(
-        category(&failure.names, &detail, code),
-        provider_label(&detail, Some(provider_kind)),
-    );
+    // A ChatGPT plan names its own limits, and what ends each.
+    let text = match plan_error(&detail) {
+        Some(sentence) => sentence.to_string(),
+        None => sentence(
+            category(&failure.names, &detail, code),
+            provider_label(&detail, Some(provider_kind)),
+        ),
+    };
     log_failure(&text, &failure.text, sent);
     text
 }
@@ -433,6 +438,7 @@ fn for_the_log(said: &str, sent: &SentKey) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::chatgpt::words::PLAN_CODES;
 
     fn said(names: Vec<&'static str>, status: Option<u16>, text: &str, provider: &str) -> String {
         provider_message(
@@ -496,6 +502,20 @@ mod tests {
             ),
             "This conversation has grown too long for the model. Start a new chat and ask again."
         );
+    }
+
+    /// The web's `trader_message` looks for a plan's code first: a used up
+    /// plan is not an account without credits.
+    #[test]
+    fn a_plans_own_limit_is_told_as_the_plans() {
+        let refusal = |code: &str| {
+            let body = serde_json::json!({"error": {"code": code, "message": "quota exceeded"}});
+            said(vec![], Some(429), &body.to_string(), "chatgpt")
+        };
+        for (code, sentence) in PLAN_CODES {
+            assert_eq!(refusal(code), *sentence);
+        }
+        assert!(refusal("insufficient_quota").contains("no credits left"));
     }
 
     #[test]
