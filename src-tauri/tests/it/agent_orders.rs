@@ -59,6 +59,7 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
+        outside: Default::default(),
         cancel: CancellationToken::new(),
     }
 }
