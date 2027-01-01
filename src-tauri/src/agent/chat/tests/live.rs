@@ -255,6 +255,77 @@ async fn an_approved_order_is_finished_and_stored_without_its_page() {
     assert_eq!(v["open_requests"], json!([]));
 }
 
+/// Six answers are written at once, so one that kept its place after its end
+/// would leave a place fewer until the app is started again. The ends of its
+/// session are in `session_end`.
+#[tokio::test]
+async fn an_answer_gives_its_place_back_however_it_ends() {
+    let h = harness(vec![
+        Reply::Text(vec!["Hi."]),
+        Reply::Fail(500, "{}"),
+        order(),
+        Reply::Text(vec!["Placed."]),
+        Reply::Hang,
+        Reply::Hang,
+        Reply::Hang,
+    ])
+    .await;
+    h.ctx().agent.set_toolkits(TEST_TOOLKITS);
+    let taken = || h.ctx().agent.slots().open();
+    let ask = "/agent/api/chat/stream";
+
+    h.chat(ask, json!({"message": "hi"})).await;
+    assert_eq!(taken(), 0, "finished");
+    h.chat(ask, json!({"message": "hi"})).await;
+    assert_eq!(taken(), 0, "refused by the provider");
+    let (confirm, conv) = paused(&h).await;
+    assert_eq!(taken(), 0, "waiting for an approval");
+    let mut decided =
+        json!({"run_id": confirm["run_id"], "conversation_id": conv, "decisions": {"c9": true}});
+    h.chat("/agent/api/chat/confirm", decided.clone()).await;
+    assert_eq!(taken(), 0, "approved and finished");
+
+    // Turned away before anything is asked: an approval already given, and
+    // a model that is not there.
+    decided["decisions"] = json!({"c9": false});
+    let (s, _) = h
+        .json("POST", "/agent/api/chat/confirm", Some(decided))
+        .await;
+    assert!(s.is_client_error(), "{}", s);
+    let unknown = json!({"message": "hi", "model_id": 999});
+    let (s, _) = h.json("POST", ask, Some(unknown)).await;
+    assert!(s.is_client_error(), "{}", s);
+    assert_eq!(taken(), 0, "turned away");
+
+    let (start, body) = open_until_start(&h, json!({"message": "think"})).await;
+    let chat = start["conversation_id"].clone();
+    let second = json!({"message": "and?", "conversation_id": chat});
+    let (s, _) = h.json("POST", ask, Some(second)).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    drop(body);
+    assert_eq!(taken(), 1, "the answer goes on, and keeps its place");
+    let stop = format!(
+        "/agent/api/chat/{}/cancel",
+        start["run_id"].as_str().unwrap()
+    );
+    h.json("POST", &stop, None).await;
+    idle(&h).await;
+    assert_eq!(taken(), 0, "stopped");
+
+    let (start, body) = open_until_start(&h, json!({"message": "think"})).await;
+    let chat = format!("/agent/api/conversations/{}", start["conversation_id"]);
+    h.json("DELETE", &chat, None).await;
+    rest(body).await;
+    assert_eq!(taken(), 0, "its chat deleted");
+
+    h.ctx()
+        .agent
+        .set_turn_limit(std::time::Duration::from_millis(50));
+    let slow = h.chat(ask, json!({"message": "slow"}));
+    within("the cut-off", slow).await;
+    assert_eq!(taken(), 0, "cut off");
+}
+
 /// The web's `test_the_stopped_answer_of_a_deleted_chat_is_stored_in_no_chat`.
 #[tokio::test]
 async fn deleting_a_chat_stops_its_answer_and_stores_it_nowhere() {

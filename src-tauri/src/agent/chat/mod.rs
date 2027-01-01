@@ -169,7 +169,10 @@ pub async fn start(
         parts,
         user_row.map(WireId::Number).unwrap_or_default(),
         Start::Fresh(input),
-        Held { answering, slot },
+        Held {
+            _slot: slot,
+            answering,
+        },
     ))
 }
 
@@ -195,10 +198,11 @@ fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage 
     ChatMessage::user(MessageContent::from_parts(parts))
 }
 
-/// What a turn holds until its answer is stored. The slot goes first, so a
-/// page that sees the answer end finds room for the next one.
+/// What a turn holds until its answer is stored, and gives back when it is
+/// dropped. The slot goes first, so a page that sees the answer end finds
+/// room for the next one.
 struct Held {
-    slot: Slot,
+    _slot: Slot,
     answering: Answering,
 }
 
@@ -377,7 +381,10 @@ pub async fn resume(
         parts,
         user_message_id,
         start,
-        Held { answering, slot },
+        Held {
+            _slot: slot,
+            answering,
+        },
     ))
 }
 
