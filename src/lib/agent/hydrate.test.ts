@@ -296,6 +296,7 @@ describe('hydrateMessages', () => {
           },
           { id: 'c', name: 'place_order', ok: true, at: 9, writes: true, unclear: true },
           { id: 'd', name: 'get_quotes', ok: false },
+          { id: 'e', name: 'get_depth', ok: false, loaded: true },
         ],
       }),
     ])
@@ -303,8 +304,9 @@ describe('hydrateMessages', () => {
     expect(tools[0]).toMatchObject({ at: 0, ok: true })
     expect(tools[1]).toMatchObject({ at: 9, writes: true, failed: true, reason: 'x' })
     expect(tools[2]).toMatchObject({ writes: true, unclear: true })
+    expect(tools[4]).toMatchObject({ ok: false, loaded: true })
     // A row of an earlier version says none of it.
-    for (const field of ['at', 'writes', 'failed', 'reason', 'unclear']) {
+    for (const field of ['at', 'writes', 'loaded', 'failed', 'reason', 'unclear']) {
       expect(tools[3]).not.toHaveProperty(field)
     }
   })

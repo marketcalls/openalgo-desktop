@@ -19,6 +19,7 @@ pub mod account;
 pub mod answer;
 pub mod ask;
 pub mod chart;
+pub mod directory;
 pub mod flow_gen;
 pub mod indicators;
 pub mod instrument;

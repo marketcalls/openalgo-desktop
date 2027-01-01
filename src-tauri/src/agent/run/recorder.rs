@@ -88,6 +88,7 @@ impl TurnRecorder {
                 ok,
                 result,
                 duration,
+                loaded,
                 failed,
                 reason,
                 unclear,
@@ -110,7 +111,8 @@ impl TurnRecorder {
                 entry.insert("ok".into(), json!(ok));
                 entry.insert("result".into(), result.clone());
                 entry.insert("duration".into(), json!(duration));
-                for (field, holds) in [("failed", failed), ("unclear", unclear)] {
+                for (field, holds) in [("loaded", loaded), ("failed", failed), ("unclear", unclear)]
+                {
                     if *holds {
                         entry.insert(field.into(), json!(true));
                     }
@@ -250,6 +252,7 @@ mod tests {
                 ok: true,
                 result: json!("{}"),
                 duration: Some(0.5),
+                loaded: false,
                 failed: false,
                 reason: None,
                 unclear: false,
@@ -325,6 +328,7 @@ mod tests {
             ok: true,
             result: json!("r"),
             duration: None,
+            loaded: id == "c4",
             failed,
             reason: reason.map(String::from),
             unclear,
@@ -339,6 +343,8 @@ mod tests {
             end("c2", true, Some("RMS: blocked"), false),
             start("c3", true),
             end("c3", false, None, true),
+            start("c4", false),
+            end("c4", false, None, false),
             text("Nothing"),
             text(" was sent."),
         ] {
@@ -360,7 +366,10 @@ mod tests {
             said(1),
             [yes.clone(), yes.clone(), Some(json!("RMS: blocked")), None]
         );
-        assert_eq!(said(2), [yes.clone(), None, None, yes]);
+        assert_eq!(said(2), [yes.clone(), None, None, yes.clone()]);
+        assert_eq!(said(3), [None, None, None, None]);
+        let loaded: Vec<_> = (0..4).map(|n| tools[n].get("loaded").cloned()).collect();
+        assert_eq!(loaded, [None, None, None, yes]);
     }
 
     /// The web's `_TurnRecorder.steered`: the run's usage stands once, under

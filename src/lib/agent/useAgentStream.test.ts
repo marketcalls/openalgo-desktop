@@ -385,6 +385,16 @@ describe('useAgentStream steps', () => {
       },
       { type: 'token', delta: 'It was' },
       { type: 'token', delta: ' refused.' },
+      { type: 'tool_start', id: 'c2', name: 'get_depth', args: {} },
+      {
+        type: 'tool_end',
+        id: 'c2',
+        name: 'get_depth',
+        ok: false,
+        result: '{}',
+        duration: 0,
+        loaded: true,
+      },
       { type: 'done', reason: 'stop' },
     ]
     const { result } = renderHook(() => useAgentStream())
@@ -400,6 +410,7 @@ describe('useAgentStream steps', () => {
       failed: true,
       reason: 'Margin is short.',
     })
+    expect(answer.tools[1]).toMatchObject({ ok: false, loaded: true })
   })
 
   it('says what an answer does while it runs, and nothing of it once it ended or a message went in', async () => {

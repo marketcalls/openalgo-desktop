@@ -1,0 +1,170 @@
+{
+  "_comment": "Captured from the web's services/agent/tool_directory.py by scripts/agent/capture_tool_directory.py. Regenerate only from the web.",
+  "web_commit": "59a10bb48",
+  "sent_whole": [
+    "analyse_chart",
+    "ask_trader",
+    "call_mcp_tool",
+    "clear_drawings",
+    "compute_indicator",
+    "compute_indicators_batch",
+    "describe_indicator",
+    "draw_levels",
+    "draw_trendline",
+    "draw_zone",
+    "find_patterns",
+    "get_funds",
+    "get_history",
+    "get_holdings",
+    "get_orderbook",
+    "get_positions",
+    "get_quote",
+    "get_quotes",
+    "get_skill_instructions",
+    "get_skill_reference",
+    "indicator_help",
+    "list_indicators",
+    "list_mcp_tools",
+    "memory_search",
+    "memory_update",
+    "place_order",
+    "plot_gamma_exposure",
+    "plot_open_interest",
+    "plot_price_chart",
+    "plot_volatility_surface",
+    "profile_update",
+    "read_chart",
+    "read_sdk_guide",
+    "read_ui_guide",
+    "render_ui",
+    "run_backtest",
+    "scan_symbols",
+    "search_symbols",
+    "show_data",
+    "show_instrument",
+    "show_media",
+    "show_setting",
+    "show_skill_setting",
+    "skill_manage",
+    "stream_combo",
+    "stream_quotes",
+    "web_fetch",
+    "web_research",
+    "web_search"
+  ],
+  "behind": [
+    "get_depth",
+    "get_option_chain"
+  ],
+  "describe_tools": {
+    "description": "Answers the full description and JSON Schema of up to 8 of OpenAlgo's other tools. Call it before your first call_tool to one of them. The other tools:\n- get_depth: Fetch the order book depth for one instrument.\n- get_option_chain: Fetch the option chain around ATM for one underlying and one expiry.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "The tool names, as the list in this description gives them."
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "call_tool": {
+    "description": "Run one of the tools describe_tools lists, by name, with arguments that match the schema describe_tools gave for it. Its answer is that tool's own.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The tool's name."
+        },
+        "arguments": {
+          "type": "object",
+          "description": "The tool's arguments, matching the schema describe_tools gave."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "lines": {
+    "read_chart": "Report what is on the chart right now.",
+    "analyse_chart": "Analyse the chart on screen: trend, structure and momentum.",
+    "find_patterns": "Find candlestick and chart patterns, and mark every one on the chart.",
+    "draw_levels": "Draw the strongest horizontal support and resistance levels on the chart.",
+    "draw_trendline": "Draw a trendline through real swing points, or both rails of a channel.",
+    "draw_zone": "Shade a demand or supply zone, derived from the bars around a real swing.",
+    "clear_drawings": "Remove your own markup from the chart.",
+    "list_chart_indicators": "List the indicators this chart can DRAW.",
+    "add_chart_indicator": "Add an indicator to the chart the operator is looking at.",
+    "remove_chart_indicator": "Remove an indicator from the chart.",
+    "get_quote": "Fetch the latest quote for one instrument.",
+    "get_quotes": "Fetch the latest quote for several instruments in one call.",
+    "get_depth": "Fetch the order book depth for one instrument.",
+    "get_history": "Fetch historical candles for one instrument.",
+    "get_intervals": "List the candle intervals the connected broker supports.",
+    "search_symbols": "Search OpenAlgo's instrument master for listed contracts.",
+    "get_symbol": "Confirm one exact contract and return what an order needs to know.",
+    "get_expiry_dates": "List the live expiry dates for a futures or options underlying.",
+    "list_indicators": "List the technical indicators that can be computed, by keyword or category.",
+    "describe_indicator": "Show the exact call signature of one indicator before computing it.",
+    "compute_indicator": "Compute one technical indicator over real candles.",
+    "compute_indicators_batch": "Compute several indicators on one instrument in a single call.",
+    "scan_symbols": "Screen several instruments for one indicator condition.",
+    "get_funds": "Fetch the account's cash, collateral, used margin and P&L.",
+    "get_positions": "Fetch every open intraday and carry position for the trading day.",
+    "get_holdings": "Fetch the delivery portfolio: shares held beyond the trading day.",
+    "get_orderbook": "Fetch every order placed today, whatever state it ended in.",
+    "get_tradebook": "Fetch today's executed trades, the fills rather than the orders.",
+    "get_open_position": "Fetch the net quantity held in one exact contract.",
+    "get_order_status": "Fetch the current state of one order placed today.",
+    "get_option_chain": "Fetch the option chain around ATM for one underlying and one expiry.",
+    "get_option_symbol": "Resolve one tradable option symbol from an offset relative to ATM.",
+    "get_option_greeks": "Fetch implied volatility and the Greeks for one option contract.",
+    "get_synthetic_future": "Compute the forward the options market is pricing for one expiry.",
+    "plot_combined_premium": "Chart the combined premium of several option legs over time.",
+    "plot_payoff": "Draw the payoff diagram of an option structure at expiry.",
+    "show_instrument": "Show a full instrument card for one symbol in the conversation.",
+    "plot_price_chart": "Draw a price chart of one instrument in the conversation.",
+    "plot_open_interest": "Draw call and put open interest by strike for one expiry.",
+    "plot_gamma_exposure": "Draw net gamma exposure by strike for one expiry.",
+    "plot_volatility_surface": "Draw a 3D implied volatility surface across strikes and expiries.",
+    "render_ui": "Render a card of general data: charts, tables, metric callouts.",
+    "stream_quotes": "Open a live streaming card for a list of instruments.",
+    "stream_combo": "Open a live card showing one derived value recomputed on every tick.",
+    "place_order": "Place a real order on the operator's live broker account.",
+    "place_smart_order": "Place a real order that moves a position to a target size.",
+    "modify_order": "Modify a real pending order on the broker.",
+    "cancel_order": "Cancel one real pending order on the broker.",
+    "cancel_all_orders": "Cancel every open order on the account.",
+    "close_position": "Close one real open position by squaring it off at market.",
+    "close_all_positions": "Square off every open position on the account.",
+    "get_skill_instructions": "Read a skill's instructions: how to author one kind of thing on this platform.",
+    "get_skill_reference": "Read one reference page of a skill, such as a name table or a list of pitfalls.",
+    "list_openscripts": "List the OpenScript scripts already stored in strategies/openscript/.",
+    "save_openscript": "Save an OpenScript study or strategy to strategies/openscript/ as source.",
+    "validate_flow": "Check Flow workflow JSON against the real Flow validator, saving nothing.",
+    "save_flow": "Validate Flow workflow JSON and import it as a new INACTIVE workflow.",
+    "web_search": "Search the public web and get back a list of pages with short extracts.",
+    "web_research": "Ask a research provider a question and get one answer with its citations.",
+    "web_fetch": "Open one web page and read its text, as a browser would show it.",
+    "list_mcp_tools": "List the tools one external data server offers, or describe one in full.",
+    "call_mcp_tool": "Call one tool on an external data server and return its answer.",
+    "ask_trader": "Ask the trader when the choice is theirs and neither their words nor a tool settle it: which instrument or expiry, how much, which plan."
+  },
+  "described": "{\"tools\": [{\"name\": \"get_depth\", \"description\": \"Fetch the order book depth for one instrument.\\nDepth is the resting bid and ask ladder, normally five levels a side,\\nwith the total buy and sell quantity behind them. Use it to judge\\nliquidity and the spread before sizing an order. An index has no order\\nbook; quote it instead.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"symbol\": {\"type\": \"string\", \"description\": \"OpenAlgo symbol, in capitals, exactly as the instrument is\\nlisted. For example ``SBIN`` or ``NIFTY28MAR2420800CE``.\"}, \"exchange\": {\"type\": \"string\", \"description\": \"Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\\nCDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index\\nexchange is normally unavailable.\"}}, \"required\": [\"symbol\", \"exchange\"]}}], \"unknown\": [\"buy_everything\"]}",
+  "described_unknown": "There is no tool named buy_everything behind call_tool. The ones there are: get_depth, get_option_chain.",
+  "called_unknown": "There is no tool named buy_everything behind call_tool. The ones there are: get_depth, get_option_chain.",
+  "details": "{\"tool_details_loaded\": \"get_depth\", \"refused\": \"The refusal.\", \"description\": \"Fetch the order book depth for one instrument.\\nDepth is the resting bid and ask ladder, normally five levels a side,\\nwith the total buy and sell quantity behind them. Use it to judge\\nliquidity and the spread before sizing an order. An index has no order\\nbook; quote it instead.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"symbol\": {\"type\": \"string\", \"description\": \"OpenAlgo symbol, in capitals, exactly as the instrument is\\nlisted. For example ``SBIN`` or ``NIFTY28MAR2420800CE``.\"}, \"exchange\": {\"type\": \"string\", \"description\": \"Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\\nCDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index\\nexchange is normally unavailable.\"}}, \"required\": [\"symbol\", \"exchange\"]}, \"next_step\": \"Nothing ran. Call call_tool again now, with name get_depth, with arguments that match these parameters. This is not a failure to report.\"}",
+  "through": "get_depth is reached only through call_tool."
+}

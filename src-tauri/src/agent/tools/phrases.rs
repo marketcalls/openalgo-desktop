@@ -221,6 +221,12 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Step::Reading,
         Plain("Reading how to draw a view"),
     ),
+    (
+        "describe_tools",
+        Step::Reading,
+        Plain("Looking through its tools"),
+    ),
+    ("call_tool", Step::Working, Plain("Working on it")),
     // Views and charts
     ("render_ui", Step::Charts, Plain("Drawing a view")),
     ("show_data", Step::Charts, Plain("Drawing the figures")),

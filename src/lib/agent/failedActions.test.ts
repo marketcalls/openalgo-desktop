@@ -58,6 +58,7 @@ describe('failed actions', () => {
       failedActions([
         { id: 'a', name: 'place_order', writes: true, ok: true, failed: false },
         { id: 'b', name: 'get_funds', ok: false, failed: true, reason: 'x' },
+        { id: 'c', name: 'place_order', writes: true, ok: false, loaded: true },
       ])
     ).toEqual([])
   })

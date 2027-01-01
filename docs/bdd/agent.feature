@@ -852,6 +852,30 @@ Feature: The Agent and the chart Assistant
     Then it waits for that answer to end
     And the model the trader chose answers it and asks for approval
 
+  # Source: src-tauri/src/agent/tools/directory.rs
+  # Test: src-tauri/src/agent/tools/directory/tests.rs "a_typed_chat_lists_the_core_and_names_the_rest"
+  # Test: src-tauri/src/agent/chat/tests/directory.rs "a_tool_reached_by_name_runs_and_is_shown_as_itself"
+  @FR-AI-181
+  Scenario: A tool the question did not carry whole
+    When the trader asks for the market depth of SBIN
+    Then the Agent looks the tool up, runs it, and the answer's steps name it as any other
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/directory.rs "a_guess_before_the_schema_draws_nothing_and_reads_the_schema"
+  # Test: src/components/agent/ToolTimeline.test.tsx "shows a call made before the schema arrived as a grey step that loaded its details"
+  @FR-AI-181
+  Scenario: The Agent guesses how a tool is called
+    When the Agent calls such a tool with the wrong details before it read how
+    Then nothing runs and its step says that the details were loaded, not that it failed
+
+  # Source: src-tauri/src/agent/tools/directory.rs
+  # Test: src-tauri/src/agent/tools/directory/tests.rs "nothing_that_asks_the_trader_first_can_be_called_through_it"
+  # Test: src-tauri/src/agent/chat/tests/directory.rs "an_order_cannot_be_asked_for_through_it"
+  @FR-AI-181
+  Scenario: An order is not reached that way
+    When the Agent asks for an order through the list of other tools
+    Then no approval card shows and nothing is placed
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"

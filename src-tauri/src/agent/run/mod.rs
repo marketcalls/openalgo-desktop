@@ -49,6 +49,7 @@ use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
+use crate::agent::tools::directory::Directory;
 use crate::agent::usage::ledger::{self, Origin, Source};
 use calls::{Calls, PendingCall};
 use genai::chat::ChatMessage;
@@ -173,6 +174,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
         }
     };
     let (model, sent) = sent_key::SentKey::watch(spec.model);
+    let directory = Directory::of(spec.ctx.surface, &spec.tools);
     let mut turn = Turn {
         client: &client,
         model: &model,
@@ -180,10 +182,11 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
         effort: spec.effort,
         system: &spec.system_prompt,
         history: &spec.history,
-        declared: turn::declare(&spec.tools),
+        declared: turn::declare(&directory.offered(&spec.tools)),
         calls: Calls {
             ctx: &spec.ctx,
             tools: &spec.tools,
+            directory: &directory,
             made: calls_made,
             repeats: repeats::Repeats::default(),
         },

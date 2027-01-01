@@ -741,6 +741,11 @@ export interface ToolCall {
   /** JSON safe and length capped by the server. */
   result?: unknown
   /**
+   * The call was made before the model had the tool's schema, so nothing ran
+   * and the result is that schema. `ok` is false, but it is not a failure.
+   */
+  loaded?: boolean
+  /**
    * The call changes something the trader owns (an order, a save), as the
    * server classes it: one that did not go through always shows.
    */

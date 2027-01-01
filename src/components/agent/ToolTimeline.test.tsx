@@ -70,6 +70,32 @@ describe('ToolTimeline', () => {
     expect(within(openStep(/^Place order/)).getByText('Failed in 1.50 s')).toBeInTheDocument()
   })
 
+  it('shows a call made before the schema arrived as a grey step that loaded its details', () => {
+    render(
+      <ToolTimeline
+        tools={[
+          {
+            id: 'a',
+            name: 'get_expiry_dates',
+            args: {},
+            ok: false,
+            loaded: true,
+            result: '{"tool_details_loaded": "get_expiry_dates"}',
+            duration: 0.01,
+          },
+          { id: 'b', name: 'get_expiry_dates', args: { symbol: 'NIFTY' }, ok: true },
+        ]}
+      />
+    )
+    const button = screen.getByLabelText("Loaded the tool's details · Nothing ran · Tool details")
+    expect(button).not.toHaveClass('text-destructive')
+    expect(button).toHaveClass('text-muted-foreground')
+    const step = openStep(/Loaded the tool's details/)
+    expect(within(step).getByText('Nothing ran')).not.toHaveClass('text-destructive')
+    expect(within(step).getByText('get_expiry_dates')).toBeInTheDocument()
+    expect(screen.queryByText(/Failed/)).toBeNull()
+  })
+
   it('never says failed of an order nothing is known of', () => {
     render(
       <ToolTimeline

@@ -4,6 +4,7 @@ import {
   describeRun,
   groupToolSteps,
   humanizeToolName,
+  isLoadedStep,
   toolStepLabel,
   toolStepName,
 } from './toolStepLabel'
@@ -68,6 +69,15 @@ describe('toolStepLabel', () => {
     expect(humanizeToolName('get_option_chain')).toBe('Get option chain')
     expect(humanizeToolName('getOptionChain')).toBe('Get option chain')
     expect(humanizeToolName('mcp__openalgo__get_quotes')).toBe('Get quotes')
+  })
+})
+
+describe('isLoadedStep', () => {
+  it('is a call that only loaded the schema, never a success or a plain failure', () => {
+    expect(isLoadedStep({ ok: false, loaded: true })).toBe(true)
+    expect(isLoadedStep({ ok: false })).toBe(false)
+    expect(isLoadedStep({ ok: true, loaded: true })).toBe(false)
+    expect(isLoadedStep({ loaded: true })).toBe(false)
   })
 })
 

@@ -7,10 +7,12 @@ import { toolStepLabel } from './toolStepLabel'
  * stored call, as the fields a `ToolCall` keeps.
  */
 export function failureOf(source: {
+  loaded?: unknown
   failed?: unknown
   reason?: unknown
   unclear?: unknown
-}): Pick<ToolCall, 'failed' | 'reason' | 'unclear'> {
+}): Pick<ToolCall, 'loaded' | 'failed' | 'reason' | 'unclear'> {
+  if (source.loaded === true) return { loaded: true }
   if (source.unclear === true) return { unclear: true }
   if (source.failed !== true) return {}
   return typeof source.reason === 'string' && source.reason

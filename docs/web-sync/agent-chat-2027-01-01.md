@@ -120,3 +120,15 @@ web's, with its cases as tests. What the desktop does otherwise:
 | The warning that the spend limit is close | Stored with the answer | The same, since this change; it was lost when the chat was opened again | |
 
 The web names the quick model of an engine too; the desktop has no engines.
+
+## Fewer words with every question (#2598, #2754)
+
+`describe_tools` and `call_tool`, what is sent whole, each line and every answer
+of theirs are the web's (`scripts/agent/capture_tool_directory.py` records them).
+With every switch on, a typed chat's tools take 29 percent fewer characters. What
+the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| A tool behind the list called by its own name | "The requested tool does not exist" | It runs, checked as any other | A chat from before the change shows its model such calls, and the Flow skill names one; nothing that asks the trader first is behind the list |
+| A call the list cannot place (no such tool, an order) | A failed step | No step, as for every other unknown tool here | The same answer to the model either way |

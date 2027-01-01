@@ -117,6 +117,8 @@ export interface ToolEndFrame {
   result: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration: number | null
+  /** True when the call only loaded the tool's schema (`ToolCall.loaded`). */
+  loaded?: boolean
   /** It did not do what it was asked: it raised, or its result says so. */
   failed?: boolean
   /** Why, in the words of its result, when it gives them. */

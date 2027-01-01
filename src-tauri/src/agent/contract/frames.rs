@@ -248,6 +248,11 @@ pub enum Frame {
         result: Value,
         #[serde(default)]
         duration: Option<f64>,
+        /// Its schema had not reached the model: nothing ran, and the result
+        /// is that schema. Neither done nor failed. Left out when it is not
+        /// so.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        loaded: bool,
         /// It did not do what it was asked: it raised, or its result says so,
         /// as every refusal and broker rejection of an order does.
         #[serde(default)]
@@ -520,6 +525,7 @@ mod tests {
                 ok: true,
                 result: Value::Null,
                 duration: None,
+                loaded: false,
                 failed: false,
                 reason: None,
                 unclear: false,

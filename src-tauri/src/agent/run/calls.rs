@@ -7,7 +7,8 @@
 //! needs no approval) or set aside for approval. A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
-//! once the batch is done.
+//! once the batch is done. A call that goes through the tool directory is the
+//! tool it names from here on ([`Directory::meant`]).
 //!
 //! A question to the trader ends the answer with its batch
 //! ([`AgentTool::ends_answer`]). Nothing that needs approval is asked for
@@ -23,6 +24,7 @@ use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
 use crate::agent::redact::{redact, redact_map};
 use crate::agent::tool_guard::{self, read_arguments};
 use crate::agent::tools::ask;
+use crate::agent::tools::directory::{Directory, Meant};
 use futures_util::FutureExt;
 use genai::chat::{ToolCall, ToolResponse};
 use serde::{Deserialize, Serialize};
@@ -52,6 +54,8 @@ pub struct BatchOutcome {
 pub struct Calls<'a> {
     pub ctx: &'a ToolCtx,
     pub tools: &'a [Arc<dyn AgentTool>],
+    /// Which of them the model reaches by name only.
+    pub directory: &'a Directory,
     /// Calls counted so far in this run (paused ones included).
     pub made: usize,
     /// Calls made again and again since the trader last said something.
@@ -68,6 +72,16 @@ fn limit_reached(name: &str) -> String {
 impl Calls<'_> {
     fn find(&self, name: &str) -> Option<&Arc<dyn AgentTool>> {
         self.tools.iter().find(|t| t.spec().name == name)
+    }
+
+    /// The tool a call is for, with its arguments; else what the model is
+    /// told of a call that runs nothing.
+    fn meant(&self, call: &ToolCall) -> Result<Meant, String> {
+        if let Some(meant) = self.directory.meant(call) {
+            return meant;
+        }
+        let tool = self.find(&call.fn_name).ok_or(tool_guard::UNKNOWN_TOOL)?;
+        Ok((tool.clone(), read_arguments(&call.fn_arguments)?))
     }
 
     /// Run or set aside every call of one model turn.
@@ -88,14 +102,8 @@ impl Calls<'_> {
                 ));
                 continue;
             }
-            let Some(tool) = self.find(&call.fn_name).cloned() else {
-                outcome
-                    .responses
-                    .push(ToolResponse::new(&call.call_id, tool_guard::UNKNOWN_TOOL));
-                continue;
-            };
-            let args = match read_arguments(&call.fn_arguments) {
-                Ok(a) => a,
+            let (tool, args) = match self.meant(&call) {
+                Ok(meant) => meant,
                 Err(message) => {
                     outcome
                         .responses
@@ -152,43 +160,23 @@ impl Calls<'_> {
             });
         }
         let started = Instant::now();
-        let outcome = match tool_guard::validate(&spec.parameters, &args) {
-            Ok(checked) => {
-                match std::panic::AssertUnwindSafe(tool.call(self.ctx, checked))
-                    .catch_unwind()
-                    .await
-                {
-                    Ok(o) => o,
-                    Err(_) => {
-                        tracing::error!("Agent tool {} failed unexpectedly", spec.name);
-                        ToolOutcome::Retry(format!(
-                            "{} failed inside OpenAlgo. This is a platform failure: report it to the user rather than calling the tool again.",
-                            spec.name
-                        ))
-                    }
-                }
-            }
-            Err(refusals) => {
-                tracing::warn!(
-                    "Agent tool {} refused its arguments ({} errors, {} argument keys)",
-                    spec.name,
-                    refusals.len(),
-                    args.len()
-                );
-                ToolOutcome::Retry(tool_guard::correction(spec.name, &refusals, &args))
-            }
-        };
+        let (outcome, loaded) = self.answer(tool, &args).await;
         let Ended {
             failed,
             reason,
             unclear,
-        } = failures::ended(&outcome);
+        } = if loaded {
+            Ended::default()
+        } else {
+            failures::ended(&outcome)
+        };
         out.send(Frame::ToolEnd {
             id: call_id.into(),
             name: spec.name.into(),
             ok: outcome.is_ok(),
             result: redact(&Value::String(outcome.text().to_string())),
             duration: Some(started.elapsed().as_secs_f64()),
+            loaded,
             failed,
             reason,
             unclear,
@@ -198,7 +186,47 @@ impl Calls<'_> {
                 out.send(frame);
             }
         }
-        outcome
+        if loaded {
+            return outcome;
+        }
+        self.directory.answered(spec, outcome)
+    }
+
+    /// The call itself, its arguments checked first. True with it when it
+    /// answered only the schema the model had not read, so nothing ran.
+    async fn answer(
+        &self,
+        tool: &Arc<dyn AgentTool>,
+        args: &Map<String, Value>,
+    ) -> (ToolOutcome, bool) {
+        let spec = tool.spec();
+        let checked = match tool_guard::validate(&spec.parameters, args) {
+            Ok(checked) => checked,
+            Err(refusals) => {
+                let why = tool_guard::correction(spec.name, &refusals, args);
+                if let Some(details) = self.directory.details(spec, &refusals, &why) {
+                    return (ToolOutcome::Retry(details), true);
+                }
+                tracing::warn!(
+                    "Agent tool {} refused its arguments ({} errors, {} argument keys)",
+                    spec.name,
+                    refusals.len(),
+                    args.len()
+                );
+                return (ToolOutcome::Retry(why), false);
+            }
+        };
+        let ran = std::panic::AssertUnwindSafe(tool.call(self.ctx, checked))
+            .catch_unwind()
+            .await;
+        let outcome = ran.unwrap_or_else(|_| {
+            tracing::error!("Agent tool {} failed unexpectedly", spec.name);
+            ToolOutcome::Retry(format!(
+                "{} failed inside OpenAlgo. This is a platform failure: report it to the user rather than calling the tool again.",
+                spec.name
+            ))
+        });
+        (outcome, false)
     }
 
     /// Apply the trader's decisions to a paused batch (keyed by tool call
@@ -267,6 +295,7 @@ fn not_run(p: &PendingCall, out: &mut FrameOut) -> String {
         ok: false,
         result: tool_guard::UNKNOWN_TOOL.into(),
         duration: None,
+        loaded: false,
         failed: true,
         reason: Some(failures::SWITCHED_OFF.into()),
         unclear: false,

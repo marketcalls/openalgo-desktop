@@ -83,6 +83,7 @@ fn ends(id: &str) -> Frame {
         ok: true,
         result: Value::Null,
         duration: None,
+        loaded: false,
         failed: false,
         reason: None,
         unclear: false,

@@ -5,7 +5,9 @@
  * there were and what they were: `5 steps · Cm get equity stocks ×4, Get
  * quotes`. A call that failed, was refused or is still running stands on its
  * own, so it is never hidden behind a summary. Each step opens to its status,
- * the tool it ran, its input and its result.
+ * the tool it ran, its input and its result. A call made before the model had
+ * the tool's schema only loaded that schema: it stands on its own too, grey, not
+ * failed.
  *
  * A turn can make dozens of calls with large results while tokens stream in at
  * frame rate, so a step's details are built only once it is opened, a result is
@@ -16,7 +18,7 @@
  * interpreted.
  */
 
-import { Check, ChevronRight, Circle, CircleHelp, Loader2, X } from 'lucide-react'
+import { BookOpen, Check, ChevronRight, Circle, CircleHelp, Loader2, X } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import type { ToolCall } from '@/api/agent'
 import {
@@ -30,6 +32,8 @@ import {
 import {
   describeRun,
   groupToolSteps,
+  isLoadedStep,
+  LOADED_STEP_LABEL,
   toolStepLabel,
   toolStepName,
   wentThrough,
@@ -162,11 +166,13 @@ function TextBox({ text }: { text: string }) {
 
 function stepStatus(tool: ToolCall, live: boolean): string {
   if (tool.ok === undefined) return live ? 'Running' : 'No result'
+  if (isLoadedStep(tool)) return 'Nothing ran'
   if (tool.unclear) return 'Outcome not known'
   return wentThrough(tool) ? 'Completed' : 'Failed'
 }
 
 function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
+  if (isLoadedStep(tool)) return <BookOpen className="h-3.5 w-3.5" aria-hidden />
   if (tool.ok === undefined) {
     return live ? (
       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -183,7 +189,7 @@ function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
 
 function statusLine(tool: ToolCall, live: boolean): string {
   const status = stepStatus(tool, live)
-  const ended = tool.ok !== undefined && tool.unclear !== true
+  const ended = tool.ok !== undefined && tool.unclear !== true && !isLoadedStep(tool)
   const duration = ended ? formatDuration(tool.duration) : ''
   return duration ? `${status} in ${duration}` : status
 }
@@ -195,7 +201,7 @@ function noResultText(tool: ToolCall, live: boolean): string {
 
 /** Finished, and not known to have done what it was asked. */
 function failedStep(tool: ToolCall): boolean {
-  return tool.ok !== undefined && !wentThrough(tool)
+  return tool.ok !== undefined && !wentThrough(tool) && !isLoadedStep(tool)
 }
 
 function StepResult({ tool, live }: StepProps) {
@@ -249,6 +255,7 @@ function sameStep(a: StepProps, b: StepProps): boolean {
     a.tool.id === b.tool.id &&
     a.tool.name === b.tool.name &&
     a.tool.ok === b.tool.ok &&
+    a.tool.loaded === b.tool.loaded &&
     a.tool.failed === b.tool.failed &&
     a.tool.unclear === b.tool.unclear &&
     a.tool.duration === b.tool.duration &&
@@ -259,7 +266,7 @@ function sameStep(a: StepProps, b: StepProps): boolean {
 
 const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
   const [open, setOpen] = useState(false)
-  const label = toolStepLabel(tool)
+  const label = isLoadedStep(tool) ? LOADED_STEP_LABEL : toolStepLabel(tool)
   const status = stepStatus(tool, live)
   const failed = failedStep(tool)
   return (

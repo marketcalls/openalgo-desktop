@@ -11,6 +11,7 @@ use super::sent_key::{Cover, SentKey};
 use super::usage::{Totals, UsageMeter};
 use crate::agent::contract::frames::{ErrorKind, Frame};
 use crate::agent::contract::model::ResolvedModel;
+use crate::agent::contract::tool::ToolSpec;
 use crate::agent::providers::prompt_cache;
 use futures_util::StreamExt;
 use genai::chat::{
@@ -292,11 +293,10 @@ impl Words {
 }
 
 /// The tools as genai declares them to the provider.
-pub fn declare(tools: &[std::sync::Arc<dyn crate::agent::contract::tool::AgentTool>]) -> Vec<Tool> {
-    tools
+pub fn declare(specs: &[&ToolSpec]) -> Vec<Tool> {
+    specs
         .iter()
-        .map(|t| {
-            let s = t.spec();
+        .map(|s| {
             Tool::new(s.name)
                 .with_description(s.description.to_string())
                 .with_schema(s.parameters.clone())

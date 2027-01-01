@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod directory;
 mod follow_ups;
 mod live;
 mod long_chats;
@@ -372,7 +373,11 @@ async fn tools_run_in_turn_and_their_renderings_follow_them() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
-    assert_eq!(tools, ["get_quote", "draw", "place_order"]);
+    // "draw" has a line in the directory, and ran by its own name all the same.
+    assert_eq!(
+        tools,
+        ["get_quote", "place_order", "describe_tools", "call_tool"]
+    );
     let answers: Vec<&Value> = sent[1]["messages"]
         .as_array()
         .unwrap()
