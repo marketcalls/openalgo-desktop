@@ -1383,3 +1383,85 @@ Feature: The Agent and the chart Assistant
     When they save the card there
     Then they are told that it was not saved
     And the card can be saved again
+
+  # Source: src-tauri/src/agent/tools/show_data.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_read_is_labelled_drawn_and_kept_with_the_answer"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "every_read_is_drawn_as_the_web_draws_it"
+  @FR-AI-140
+  Scenario: A read is shown as the view it fits
+    Given the Agent read the day's change of three shares
+    When it shows them as a change
+    Then the view has those three figures, as the tool answered them
+    And the model was told which view was drawn, and none of its figures
+    And the view is there when the chat is opened again
+
+  # Source: src-tauri/src/agent/data/shapes/mod.rs
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_read_that_left_rows_out_is_a_table"
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "a_read_that_does_not_fit_is_a_table_that_says_why"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "shows a table, and why, when the result fits no chart"
+  @FR-AI-140
+  Scenario Outline: A read is shown as a table instead
+    Given the Agent read <read>
+    When it asks for a ranking
+    Then the rows are shown as a table
+    And a line says <why>
+
+    Examples:
+      | read                          | why                                    |
+      | one order                     | that a ranking needs at least two rows |
+      | the first rows of a long list | how many rows the read left out        |
+
+  # Source: src-tauri/src/agent/tools/show_data.rs
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "what_it_cannot_draw_is_refused_with_what_to_send"
+  # Test: src-tauri/src/agent/data/results.rs "a_label_of_another_turn_is_told_from_an_unknown_one"
+  # Test: src-tauri/src/agent/chat/tests/views.rs "an_approved_calls_answer_is_never_a_read"
+  @FR-AI-140
+  Scenario Outline: The model names something that is no read of this turn
+    Given the Agent read quotes in this turn
+    When the model asks for a view of <something>
+    Then nothing is drawn
+    And the model is told what it can name
+
+    Examples:
+      | something                     |
+      | a price it typed              |
+      | a read of an earlier question |
+      | an order that was approved    |
+
+  # Source: src-tauri/src/agent/data/shapes/bars.rs
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_move_is_worked_out_from_the_reads_own_two_prices"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_move_stays_beside_its_own_rows_prices"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "instruments_are_indexed_from_the_first_time_they_share"
+  @FR-AI-141
+  Scenario: A move is worked out only where both prices are known
+    Given a read of INFY at 1520.50 with a previous close of 1510.00
+    And of a contract that has no previous close
+    When the Agent shows the change
+    Then INFY is up 0.70 percent
+    And the contract has no move, in the view and in its table
+
+  # Source: src-tauri/src/agent/data/shapes/over_time.rs
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "a_history_says_its_last_day_is_still_running"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "every_read_is_drawn_as_the_web_draws_it"
+  @FR-AI-141
+  Scenario Outline: The last period still runs
+    Given daily closes up to <day>, of a contract on <exchange>
+    When the Agent shows them at <time>
+    Then the last day is marked <mark>
+
+    Examples:
+      | day         | exchange | time      | mark                 |
+      | a trade day | NSE      | 12:00 IST | as still in progress |
+      | a trade day | MCX      | 22:30 IST | as still in progress |
+      | a trade day | MCX      | 23:55 IST | as complete          |
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "marks a value the read does not have, and never writes it as zero"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "gives each result of its own a table and its notes, named by that result"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_missing_open_interest_is_no_bar_of_zero"
+  @FR-AI-142
+  Scenario: The rows behind a view
+    Given a read of open interest in which one contract has none reported
+    When the trader looks at its rows
+    Then that contract's open interest is marked as missing
+    And a contract whose open interest is zero shows 0

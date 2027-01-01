@@ -66,3 +66,38 @@ recording. The next full capture makes the second file empty.
   page names no path; only a PNG or a PDF with a plain name, at most
   32 MiB, is written, and only for the signed-in user on the app's own page.
 - A browser opened on the app downloads the file, as on the web.
+
+## A read as the view it fits (marketcalls/openalgo#2786, #2828)
+
+`agent::data` and `agent::tools::show_data`, the web's `data_results.py`,
+`data_table.py`, `data_shapes.py` and `tools/show_data.py`. What the web draws
+of 36 reads in 456 cases is recorded by `scripts/agent/capture_web_views.py`
+into `data_views.json`, and the desktop must choose the same field for field.
+
+Not copied, because the web is wrong there:
+
+- **Two columns for one move.** The web adds the move it works out to a read
+  that has a `change_pct` of its own, and a heading without cells when it has
+  no pair of prices. The desktop adds the column only when it worked the move
+  out. The three recorded cases are marked `web_defect`.
+- **A move beside another row's prices.** With several reads the table shows
+  200 rows of each; the web puts the moves of the first rows beside them,
+  which are other rows once a read has more than 200. Each move here is its
+  own row's.
+- **A figure past the 48th column** that was not named makes a table here; the
+  web fails on it.
+
+Otherwise different:
+
+- A date with a two-digit year stays text. It is never read as the year 26.
+- A cell or an argument that holds a secret is hidden, as in the list of tool
+  calls: a view is on the screen and in the stored answer.
+- The model is not sent to `read_ui_guide` or told to cite with `WebSources`,
+  which the desktop's `render_ui` does not have.
+- A read a tool marked failed gets no label, so it cannot be drawn.
+
+Not carried yet: the hint and the shape a connector's `connector.json` may
+give, the text tables of the chat apps, and the chart side of the card. The
+web draws the chart with `@openuidev/dashboard-library`; until that library is
+decided on, the card shows the rows of every view and says that the chart is
+not drawn.

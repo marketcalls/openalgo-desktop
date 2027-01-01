@@ -14,6 +14,7 @@
  * | `live_combo` | the shared market data feed | as above |
  * | `setting_off` | a card that opens the page of a switch that is off | new here |
  * | `snapshot` | a card for what a read returned; the live quotes card once it goes live | new here |
+ * | `data_view` | the rows of a read `show_data` chose a view for | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
  * chart by mounting `CandleViz` in its inline variant, so the number of things
@@ -35,10 +36,12 @@
  */
 
 import { lazy, type ReactNode, Suspense, useMemo } from 'react'
+import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
 import { ViewHostContext } from '@/lib/agent/viewScope'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
+import { DataViewCard } from './DataViewCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
@@ -153,6 +156,15 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case 'snapshot':
       return (
         <SnapshotCard
+          spec={item.spec}
+          title={item.title}
+          source={item.source}
+          className={className}
+        />
+      )
+    case DATA_VIEW_VIZ:
+      return (
+        <DataViewCard
           spec={item.spec}
           title={item.title}
           source={item.source}
