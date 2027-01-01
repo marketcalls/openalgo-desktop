@@ -1,8 +1,8 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
 //! ([`bots`]) and what each of them keeps ([`bot_memory`],
-//! [`bot_skills`]) and did ([`bot_journal`]), the
-//! configuration routes ([`config`]: status, catalogue, models, settings),
+//! [`bot_skills`]) and did ([`bot_journal`]), when it asks first
+//! ([`levels`]), the configuration routes ([`config`]: status, catalogue, models, settings),
 //! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
 //! routes ([`voice`]), the external data routes ([`external`]), what the
 //! answers used ([`usage`]), and two desktop additions: the audit trail's read route ([`audit`], D-006) and
@@ -25,6 +25,7 @@ pub mod chatgpt;
 pub mod config;
 pub mod conversations;
 pub mod external;
+pub mod levels;
 pub mod orders;
 pub mod skills;
 pub mod usage;
@@ -60,6 +61,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(bot_memory::table());
     routes.extend(bot_skills::table());
     routes.extend(bot_journal::table());
+    routes.extend(levels::table());
     routes.extend(skills::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());

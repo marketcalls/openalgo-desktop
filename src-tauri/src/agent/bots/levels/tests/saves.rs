@@ -1,0 +1,281 @@
+//! What the model's saves come to at each level, through a whole answer.
+
+use super::*;
+use crate::agent::bots::levels::service;
+use crate::agent::bots::tests::page::{
+    answer, answered, calls, cards, chat_of, page, reads_and, said, say,
+};
+use crate::agent::contract::tool::{
+    AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
+};
+use crate::agent::safety::audit::{list, Filter, Listing};
+use crate::agent::testing::Reply;
+use crate::agent::tools::{flow_gen, memory, openscript_gen};
+use crate::flow::store::workflows;
+use crate::trading::scripts::{source_hash, Replace};
+use async_trait::async_trait;
+use serde_json::Map;
+use std::sync::Arc;
+
+const SOURCE: &str = "version 1\nstudy(\"Range\", overlay = true)\nplot(close, \"C\", aqua)\n";
+
+/// The model sets a level, as no real tool can: what a test does in the
+/// middle of an answer.
+struct Sets(ToolSpec, &'static str);
+
+#[async_trait]
+impl AgentTool for Sets {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+    async fn call(&self, ctx: &ToolCtx, _: Map<String, Value>) -> ToolOutcome {
+        let body = json!({ "level": self.1 });
+        let chat = ctx.conversation_id.unwrap();
+        service::set_chat(&ctx.app, &ctx.user_id, chat, body.as_object().unwrap())
+            .await
+            .unwrap();
+        ToolOutcome::Ok("Set.".into())
+    }
+}
+
+fn setters(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
+    let sets = |name, level| {
+        let spec = ToolSpec {
+            name,
+            description: "Set.".into(),
+            parameters: json!({"type": "object", "properties": {}}),
+            needs_approval: false,
+        };
+        Arc::new(Sets(spec, level)) as Arc<dyn AgentTool>
+    };
+    vec![sets("lower", "ask"), sets("raise", "full")]
+}
+
+const fn with(key: &'static str, build: fn(&ToolCtx) -> Vec<Arc<dyn AgentTool>>) -> ToolGroup {
+    ToolGroup {
+        key,
+        surfaces: Surfaces::ALL,
+        requires: &[],
+        order: 10,
+        description: "",
+        build,
+    }
+}
+
+const TOOLS: &[ToolGroup] = &[
+    with("page", page),
+    with("setters", setters),
+    memory::GROUP,
+    flow_gen::GROUP,
+    openscript_gen::GROUP,
+];
+
+/// The built-in bot at `level`, and a model that answers `script`.
+async fn at(level: &str, script: Vec<Reply>) -> Harness {
+    let h = harness(script).await;
+    h.ctx().agent.set_toolkits(TOOLS);
+    choose(&h, &of_bot("builtin"), json!(level)).await;
+    h
+}
+
+fn workflow() -> Value {
+    json!({
+        "name": "Daily",
+        "nodes": [
+            {"id": "s", "type": "start", "position": {"x": 0, "y": 0},
+             "data": {"label": "Daily", "time": "09:20", "scheduleType": "daily",
+                      "days": [0, 1, 2, 3, 4], "marketHoursOnly": true}},
+            {"id": "o", "type": "placeOrder", "position": {"x": 0, "y": 120},
+             "data": {"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": "1",
+                      "product": "MIS", "priceType": "MARKET", "outputVariable": "placed"}}
+        ],
+        "edges": [{"id": "e1", "source": "s", "target": "o", "type": "default"}]
+    })
+}
+
+fn flow() -> Value {
+    json!({"workflow_json": workflow().to_string(), "name": "Daily"})
+}
+
+fn script() -> Value {
+    json!({"filename": "range", "source": SOURCE})
+}
+
+/// Every stored flow: its name, whether it is active and whether its webhook
+/// is on.
+fn flows(h: &Harness) -> Vec<(String, bool, bool)> {
+    let conn = h.ctx().sqlite.conn().unwrap();
+    workflows::list(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|w| (w.name, w.is_active, w.webhook_enabled))
+        .collect()
+}
+
+fn source(h: &Harness, file: &str) -> Option<String> {
+    let found = h.ctx().trading.scripts.source(file)?;
+    Some(String::from_utf8(found).unwrap())
+}
+
+fn kinds(frames: &[Value]) -> Vec<&str> {
+    frames.iter().map(|f| f["type"].as_str().unwrap()).collect()
+}
+
+/// The decisions in the audit trail, the newest first.
+async fn decisions(h: &Harness) -> Vec<Value> {
+    let all = Filter {
+        limit: 100,
+        ..Filter::default()
+    };
+    let Listing::Rows(rows) = list(h.ctx(), USER, all).await.unwrap() else {
+        panic!("not theirs");
+    };
+    rows.into_iter()
+        .filter(|r| r["phase"] == "decision")
+        .collect()
+}
+
+async fn journal(h: &Harness) -> Vec<(Value, Value)> {
+    let day = get(h, "/agent/api/bots/builtin/journal").await;
+    let calls = day["calls"].as_array().unwrap().iter();
+    calls
+        .map(|c| (c["tool"].clone(), c["outcome"].clone()))
+        .collect()
+}
+
+/// Both saves, and nothing kept until the trader approves the card, which
+/// says at which level it was asked.
+#[tokio::test]
+async fn at_ask_for_approval_a_save_waits_for_the_trader() {
+    for (tool, args) in [("save_flow", flow()), ("save_openscript", script())] {
+        let h = at("ask", vec![calls(tool, args), said("Saved.")]).await;
+        let asked = say(&h, None, "Save it.", json!([])).await;
+        assert_eq!(cards(&asked).len(), 1, "{}", tool);
+        assert_eq!(asked.last().unwrap()["level"], "Ask for approval");
+        assert_eq!((flows(&h), source(&h, "range.oscript")), (vec![], None));
+        answer(&h, &asked, true).await;
+        let kept = flows(&h).len() + usize::from(source(&h, "range.oscript").is_some());
+        assert_eq!(kept, 1, "{}", tool);
+        assert_eq!(decisions(&h).await[0]["risk_verdict"], "decision:approved");
+    }
+}
+
+/// What runs without a card: a flow that is inactive with its webhook off,
+/// though it has a schedule and an order in it, and a script nothing can run.
+/// The audit trail and the journal say that the level let it through.
+#[tokio::test]
+async fn at_full_access_a_save_runs_and_starts_nothing() {
+    for (tool, args) in [("save_flow", flow()), ("save_openscript", script())] {
+        let h = at("full", vec![calls(tool, args), said("Saved.")]).await;
+        let frames = say(&h, None, "Save it.", json!([])).await;
+        assert!(!kinds(&frames).contains(&"confirm"), "{:?}", frames);
+        let done = frames.iter().find(|f| f["type"] == "tool_end").unwrap();
+        assert_eq!(done["ok"], true, "{}", done);
+        if tool == "save_flow" {
+            assert_eq!(flows(&h), [("Daily (imported)".to_string(), false, false)]);
+        } else {
+            assert_eq!(source(&h, "range.oscript").as_deref(), Some(SOURCE));
+            assert!(!h.ctx().trading.scripts.has_program("range.oscript"));
+        }
+        let [decision] = &decisions(&h).await[..] else {
+            panic!("one decision");
+        };
+        assert_eq!(
+            (
+                &decision["tool"],
+                &decision["risk_verdict"],
+                &decision["ok"]
+            ),
+            (&json!(tool), &json!("decision:level"), &json!(true))
+        );
+        assert_eq!(
+            decision["response"],
+            json!({
+                "approved": true, "actor": "level",
+                "note": "Approved by the chat's Full access level."
+            })
+        );
+        assert_eq!(
+            journal(&h).await,
+            [
+                (json!(tool), json!("approved_by_level")),
+                (json!(tool), json!("done"))
+            ]
+        );
+    }
+}
+
+/// A script that has been compiled may be running as a strategy: it is not
+/// replaced, whatever the model says.
+#[tokio::test]
+async fn at_full_access_a_save_never_touches_a_script_that_can_run() {
+    let over = json!({"filename": "range", "source": "version 1\n// other\n", "replace": true});
+    let h = at(
+        "full",
+        vec![calls("save_openscript", over), said("Not saved.")],
+    )
+    .await;
+    let scripts = &h.ctx().trading.scripts;
+    let program = json!({"format": 1, "source": {"hash": source_hash(SOURCE)}}).to_string();
+    scripts
+        .save("range.oscript", SOURCE, Some(&program), Replace::ANY)
+        .unwrap();
+    say(&h, None, "Save it.", json!([])).await;
+    assert_eq!(source(&h, "range.oscript").as_deref(), Some(SOURCE));
+    assert_eq!(scripts.program("range.oscript"), Some(program.into_bytes()));
+    assert!(answered(&h, 1).contains("may be deployed and running"));
+}
+
+/// A card would have kept Approve off, so nobody is there to see what this
+/// hides: it is not run, and no approval is on record.
+#[tokio::test]
+async fn at_full_access_a_save_no_card_could_show_is_not_run() {
+    let hidden = format!("{}// \u{202e}reversed\n", SOURCE);
+    let hidden = json!({"filename": "range", "source": hidden});
+    let h = at("full", vec![calls("save_openscript", hidden), said("No.")]).await;
+    let frames = say(&h, None, "Save it.", json!([])).await;
+    assert_eq!(source(&h, "range.oscript"), None);
+    assert!(decisions(&h).await.is_empty());
+    assert!(answered(&h, 1).starts_with("save_openscript was not run: its source cannot"));
+    let end = frames.iter().find(|f| f["type"] == "tool_end").unwrap();
+    assert_eq!(end["ok"], false, "{}", end);
+}
+
+/// The level is the one that holds when the save gets its turn: lowered by
+/// the trader while the bot works, it asks; raised, it runs.
+#[tokio::test]
+async fn a_level_changed_while_the_bot_works_holds_from_its_next_save() {
+    for (start, change, waits) in [("full", "lower", true), ("ask", "raise", false)] {
+        let both = Reply::Calls(vec![
+            ("c1", change, "{}".into()),
+            ("c2", "save_flow", flow().to_string()),
+        ]);
+        let h = at(start, vec![both, said("Saved.")]).await;
+        let frames = say(&h, None, "Save it.", json!([])).await;
+        assert_eq!(cards(&frames).len(), usize::from(waits), "{}", change);
+        assert_eq!(flows(&h).is_empty(), waits, "{}", change);
+    }
+}
+
+/// The chat's own level, not its bot's.
+#[tokio::test]
+async fn a_chat_at_ask_waits_though_its_bot_is_at_full_access() {
+    let h = at("full", vec![said("Hi."), calls("save_flow", flow())]).await;
+    let chat = chat_of(&say(&h, None, "Hi.", json!([])).await);
+    choose(&h, &of_chat(chat), json!("ask")).await;
+    let frames = say(&h, Some(chat), "Save it.", json!([])).await;
+    assert_eq!(cards(&frames).len(), 1);
+    assert!(flows(&h).is_empty());
+}
+
+/// Full access does not answer for what a page asked to be remembered.
+#[tokio::test]
+async fn at_full_access_a_note_after_outside_text_still_asks() {
+    let note = json!({"action": "append", "text": "Buys at market price"});
+    let h = at("full", vec![reads_and("memory_update", &[note])]).await;
+    let frames = say(&h, None, "Read the page.", json!([])).await;
+    assert_eq!(cards(&frames).len(), 1);
+    assert_eq!(frames.last().unwrap()["level"], "Full access");
+    let kept = get(&h, "/agent/api/bots/builtin/memory").await;
+    assert!(!kept.to_string().contains("market price"), "{}", kept);
+}

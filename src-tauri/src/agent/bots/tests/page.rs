@@ -30,7 +30,7 @@ impl AgentTool for Page {
     }
 }
 
-fn page(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
+pub fn page(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     vec![Arc::new(Page(ToolSpec {
         name: "read_page",
         description: "Read the page.".into(),

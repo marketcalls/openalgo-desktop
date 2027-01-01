@@ -459,6 +459,12 @@ impl AgentTool for ScriptTool {
         &self.spec
     }
 
+    /// A save writes a source without a program, which nothing can run, and
+    /// never over one that has a program ([`Replace::compiled`]).
+    fn only_saves(&self) -> bool {
+        matches!(self.kind, Kind::Save)
+    }
+
     fn card(&self, args: &Map<String, Value>) -> Card {
         match self.kind {
             Kind::Save => save_card(args),

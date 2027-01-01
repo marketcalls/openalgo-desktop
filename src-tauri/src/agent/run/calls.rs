@@ -6,17 +6,20 @@
 //! the run's tools, its arguments read, and then either run or set aside for
 //! approval: every call of a tool that needs one, and one whose tool asks
 //! for it just then (`AgentTool::asks`), which the run's earlier calls can
-//! be the reason for. A call over the limit, to
+//! be the reason for. Only a tool that does nothing but save runs without
+//! one, in a chat at Full access (`bots::levels`). A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
 //! once the batch is done.
 
 use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
+use crate::agent::bots::levels::{self, Level};
 use crate::agent::contract::frames::{Frame, Requirement};
-use crate::agent::contract::tool::{AgentTool, Asked, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{AgentTool, Asked, Card, ToolCtx, ToolOutcome};
 use crate::agent::prompts::untrusted::is_from_outside;
 use crate::agent::redact::redact;
+use crate::agent::safety::approval;
 use crate::agent::tool_guard::{self, read_arguments};
 use futures_util::FutureExt;
 use genai::chat::{ToolCall, ToolResponse};
@@ -96,11 +99,16 @@ impl Calls<'_> {
                 }
             };
             let asked = self.asked(&tool, &args).await;
-            if asked.is_some() || tool.spec().needs_approval {
+            let by_level = asked.is_none() && self.lets_through(&tool).await;
+            if !by_level && (asked.is_some() || tool.spec().needs_approval) {
                 outcome.pending.push(pending(&call, &tool, args, asked));
                 continue;
             }
-            let text = self.execute(&tool, &call.call_id, args, None, out).await;
+            let text = if by_level {
+                self.save_by_level(&tool, &call.call_id, args, out).await
+            } else {
+                self.execute(&tool, &call.call_id, args, None, out).await
+            };
             outcome
                 .responses
                 .push(ToolResponse::new(&call.call_id, text));
@@ -113,6 +121,47 @@ impl Calls<'_> {
     async fn asked(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> Option<Asked> {
         let checked = tool_guard::validate(&tool.spec().parameters, args).ok()?;
         tool.asks(self.ctx, &checked).await
+    }
+
+    /// Whether the chat's approval level answers for a call the trader would
+    /// be asked about: a save, at Full access, as it stands at this moment.
+    async fn lets_through(&self, tool: &Arc<dyn AgentTool>) -> bool {
+        tool.spec().needs_approval
+            && tool.only_saves()
+            && levels::of_run(self.ctx).await == Level::Full
+    }
+
+    /// Run a save the chat's level answered for. What a card could not have
+    /// shown whole is not run, and the level's decision is in the audit trail
+    /// before the save is made.
+    async fn save_by_level(
+        &self,
+        tool: &Arc<dyn AgentTool>,
+        call_id: &str,
+        args: Map<String, Value>,
+        out: &mut FrameOut,
+    ) -> String {
+        let name = tool.spec().name;
+        let card = tool.card(&args);
+        let missing = missing(tool, &args, &card);
+        if missing.is_empty() {
+            approval::by_level(self.ctx, call_id, name, &card.args).await;
+            return self.execute(tool, call_id, args, None, out).await;
+        }
+        let refusal = levels::unshown(name, &missing);
+        out.send(Frame::ToolStart {
+            id: call_id.into(),
+            name: name.into(),
+            args: tool.listed_args(&args),
+        });
+        out.send(Frame::ToolEnd {
+            id: call_id.into(),
+            name: name.into(),
+            ok: false,
+            result: Value::String(refusal.clone()),
+            duration: None,
+        });
+        refusal
     }
 
     /// Run one tool with its frames: the arguments checked first, the
@@ -231,6 +280,18 @@ impl Calls<'_> {
     }
 }
 
+/// What of a call keeps Approve off: what did not arrive, and what the card
+/// could not show as it is.
+fn missing(tool: &Arc<dyn AgentTool>, args: &Map<String, Value>, card: &Card) -> Vec<String> {
+    let mut missing = tool_guard::missing_arguments(&tool.spec().parameters, args);
+    for field in &card.unshown {
+        if !missing.contains(field) {
+            missing.push(field.clone());
+        }
+    }
+    missing
+}
+
 fn pending(
     call: &ToolCall,
     tool: &Arc<dyn AgentTool>,
@@ -242,14 +303,7 @@ fn pending(
         Some(asked) => (asked.card, Some(asked.mark)),
         None => (tool.card(&args), None),
     };
-    // Approve stays off for what did not arrive and for what the card could
-    // not show as it is.
-    let mut missing = tool_guard::missing_arguments(&spec.parameters, &args);
-    for field in card.unshown {
-        if !missing.contains(&field) {
-            missing.push(field);
-        }
-    }
+    let missing = missing(tool, &args, &card);
     PendingCall {
         requirement: Requirement {
             id: format!("req-{}", uuid::Uuid::new_v4()),

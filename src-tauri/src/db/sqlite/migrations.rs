@@ -188,6 +188,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "131_agent_noticed_through",
         crate::agent::bots::notice::store::migrate,
     ),
+    (
+        "132_agent_approval_level",
+        crate::agent::bots::levels::store::migrate,
+    ),
 ];
 
 /// Run all database migrations

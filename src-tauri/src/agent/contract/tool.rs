@@ -315,6 +315,14 @@ pub trait AgentTool: Send + Sync {
         self.call(ctx, args).await
     }
 
+    /// Whether all it does is keep something that runs nothing and changes
+    /// nothing that runs, so that a chat at Full access lets it through with
+    /// no card (`agent::bots::levels`). Asked only of a tool whose spec needs
+    /// approval; an order never says so.
+    fn only_saves(&self) -> bool {
+        false
+    }
+
     /// The approval card of a paused call (its requirement, and the
     /// decision row). The tool still runs on the arguments as sent. A tool
     /// that saves what the trader reads shows it whole instead

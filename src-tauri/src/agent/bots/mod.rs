@@ -19,6 +19,7 @@
 //!   the trader wants a kind of task done. [`lasting`]: when a change to
 //!   either waits for the trader. [`kept`]: what an answer is told of them.
 //! - [`journal`]: what it did on one day, read and never written.
+//! - [`levels`]: whether its saves ask the trader first.
 //! - `chat/build.rs` reads the bot of a turn, once, when the turn starts.
 
 pub mod checks;
@@ -27,6 +28,7 @@ pub mod journal;
 pub mod kept;
 pub mod lasting;
 pub mod learned_skills;
+pub mod levels;
 pub mod memory;
 pub mod notice;
 pub mod service;

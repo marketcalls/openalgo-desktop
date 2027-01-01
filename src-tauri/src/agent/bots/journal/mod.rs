@@ -19,7 +19,7 @@ use super::service::{of_bot, Kept};
 use super::store::{self as bots, Owner};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::reply::Refusal;
-use crate::agent::safety::approval::UNNAMED_TOOL;
+use crate::agent::safety::approval::{BY_LEVEL, UNNAMED_TOOL};
 use crate::agent::safety::audit::Phase;
 use crate::clock::ist_offset;
 use crate::error::Result;
@@ -143,6 +143,7 @@ fn outcome(call: &Call) -> &'static str {
     if call.phase == Phase::Decision.as_str() {
         return match (call.verdict.as_deref(), call.ok) {
             (Some("decision:abandoned"), _) => "unanswered",
+            (Some(BY_LEVEL), _) => "approved_by_level",
             (_, true) => "approved",
             (_, false) => "declined",
         };

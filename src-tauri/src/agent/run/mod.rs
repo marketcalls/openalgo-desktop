@@ -39,6 +39,7 @@ pub mod tape;
 pub mod turn;
 pub mod usage;
 
+use crate::agent::bots::levels;
 use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, WireId};
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
@@ -389,6 +390,7 @@ async fn persist(
                 run_id: run_id.clone(),
                 session_id: session_id.clone(),
                 requirements,
+                level: Some(levels::of_run(ctx).await.label().into()),
                 paper: ctx.scope.sandbox_only,
             });
         } else {
