@@ -222,6 +222,16 @@ async fn an_account_reset_ends_every_pairing() {
     nobody_stays_paired_after(|app| AuthService::reset_account(app).unwrap()).await;
 }
 
+/// The web keeps the pairing.
+#[tokio::test]
+async fn a_password_change_ends_every_pairing() {
+    nobody_stays_paired_after(|app| {
+        let new = "Fresh@12345";
+        AuthService::change_password(app, "trader", "Str0ng!Passw0rd", new, new).unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_fresh_start_ends_every_pairing() {
     nobody_stays_paired_after(|app| {

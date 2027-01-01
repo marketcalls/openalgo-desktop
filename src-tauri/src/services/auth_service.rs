@@ -471,7 +471,8 @@ impl AuthService {
     ) -> Result<u64> {
         // Every device is signed out in the password's own transaction
         // (device sign-in design revision R4 M3; the web signs them out
-        // after its commit, best effort).
+        // after its commit, best effort), and a phone paired with the
+        // Agent's bots is one of them (the web keeps it paired).
         let mut devices = Default::default();
         let generation = state.security.change_password(
             &state.sqlite,
@@ -481,7 +482,7 @@ impl AuthService {
             || AppError::Validation(PASSWORD_CHANGED_MEANWHILE.into()),
             |conn| {
                 devices = crate::device_auth::service::sign_out::password_changed_in(state, conn)?;
-                Ok(())
+                crate::agent::chat_apps::store::wipe(conn)
             },
         )?;
         state.sessions.clear();

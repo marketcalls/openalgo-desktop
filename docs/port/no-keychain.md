@@ -94,9 +94,9 @@ webhook addresses are SHA-256 digests and need no key.
 | Second device signs in | yes (unchanged) | The password still unwraps the vault; the keys in memory are the same. |
 | Logout | wiped | Every browser session ends; the broker session is revoked (memory first); the keys are dropped (the raw key and pepper are zeroed when the last copy goes, the AES key schedule too with `aes/zeroize`) together with every browser session, under the lock a sign-in issues its session under (`lock_with`), so no session issued during the revoke outlives its keys; Telegram and WhatsApp end as at an app exit, keeping their "on" setting, and come back at the next sign-in; every cache is cleared after the lock, and `on_logout` runs on every broker adapter, not only the logged-in one. The lock bumps the credentials generation, so a sign-in that was being checked when the logout landed gets no session. |
 | App quit | wiped | Process exit; the shutdown path runs the same lock. |
-| Password change | yes (unchanged) | Hash and wrapping in one transaction; every browser session ends (as before) and every cache is cleared. The keys do not change, so they stay. |
-| Forgotten password (Set a new password) | no | New keys, new wrapping, new hash, encrypted values dropped, in one transaction. The trader signs in with the new password. |
-| Account reset | no | As before, plus the vault row is deleted in the same transaction. |
+| Password change | yes (unchanged) | Hash and wrapping in one transaction; every browser session ends (as before) and every cache is cleared. Every device is signed out and every chat app is unpaired from the Agent's bots in the same transaction. The keys do not change, so they stay. |
+| Forgotten password (Set a new password) | no | New keys, new wrapping, new hash, encrypted values dropped and every chat app unpaired from the Agent's bots, in one transaction. The trader signs in with the new password. |
+| Account reset | no | As before, plus the vault row is deleted and every chat app unpaired from the Agent's bots in the same transaction. |
 | 03:00 IST boundary | yes | As before: the broker session ends and every browser session ends. The keys are not wiped: the maintainer's rule is logout or quit. A trader who wants the API off overnight logs out. Recorded as a deliberate choice. |
 
 While locked:

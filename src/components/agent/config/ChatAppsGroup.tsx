@@ -44,7 +44,7 @@ export function ChatAppsGroup() {
   return (
     <SettingsGroup
       label="Chat apps"
-      footnote="Only the account you pair reaches your bots; messages and button presses from anyone else are ignored."
+      footnote="Only the account you pair reaches your bots; messages and button presses from anyone else are ignored. A new OpenAlgo password unpairs every app."
     >
       <SettingsItem
         title="Telegram"
