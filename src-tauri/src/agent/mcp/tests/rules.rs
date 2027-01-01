@@ -491,7 +491,7 @@ fn every_form_of_a_header_value_is_hidden() {
 /// A short value would blank ordinary words.
 #[test]
 fn a_value_of_three_characters_is_not_searched_for() {
-    let sent = Credentials::new(vec![("X-Region".into(), Secret::new("ind".into()))]);
+    let sent = Credentials::new(vec![("X-Region".into(), Secret::new("ind"))]);
     assert_eq!(sent.scrub_text("The index"), "The index");
 }
 
