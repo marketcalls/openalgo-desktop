@@ -12,7 +12,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BotRef, BotValues, BuiltinBot } from '@/api/agent'
+import type { BotRef, BotValues, BuiltinBot, InboxItem } from '@/api/agent'
 import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
 import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -70,6 +70,7 @@ let stepsOn = false
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listQueued: async () => [],
+  getInbox: async () => ({ rows: inbox, count: inbox.length }),
   getStatus: async () => ({ configured, default_model_id: 1, model_count: 1 }),
   // The composer asks which model the turn will run on so it knows whether a
   // file may be attached, and the picker lists them. Most tests configure
@@ -139,6 +140,9 @@ function divider(conversationId: number, by: string) {
     created_at: '2026-12-11T09:01:00Z',
   }
 }
+/** What waits on the trader. */
+let inbox: InboxItem[] = []
+
 /** What the trader changed of the built-in bot. */
 let builtin: Partial<BuiltinBot> = {}
 
@@ -222,6 +226,7 @@ beforeEach(() => {
   saved.length = 0
   listed.length = 0
   chats = {}
+  inbox = []
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -314,6 +319,95 @@ describe('AgentPanel closed and opened again', () => {
 
     expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
     expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull()
+  })
+})
+
+describe("AgentPanel and the Inbox's items", () => {
+  const WAITING = {
+    id: 5,
+    conversation_id: 61,
+    kind: 'approval',
+    run_id: 'run-1',
+    card: { source: 'api' },
+  } as unknown as InboxItem
+  const PAUSED = {
+    type: 'confirm',
+    run_id: 'run-1',
+    session_id: 's-1',
+    requirements: [
+      {
+        id: 'c1',
+        tool_call_id: 'c1',
+        tool_name: 'place_order',
+        args: { symbol: 'SBIN', exchange: 'NSE', action: 'BUY', quantity: 1 },
+        missing: [],
+      },
+    ],
+  }
+  const waiting = () => {
+    const chat = storedChat(61, { answer: 'Shall I?' })
+    return {
+      ...chat,
+      messages: [chat.messages[0], { ...chat.messages[1], notices: [PAUSED] }],
+      openRequests: [WAITING],
+    }
+  }
+  const panel = (open: number | null, onOpened = vi.fn()) => (
+    <AgentPanel
+      getChartContext={() => context()}
+      onChartCommand={vi.fn()}
+      openConversation={open}
+      onOpened={onOpened}
+    />
+  )
+
+  it("opens the chat the Inbox's link names and not the last one, its order still waiting", async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    chats[7] = async () => storedChat(7, { answer: 'Old levels.' })
+    chats[61] = async () => waiting()
+    const opened = vi.fn()
+    wrap(panel(61, opened))
+
+    expect(await screen.findByText('Question in chat 61')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    expect(screen.queryByText('Old levels.')).toBeNull()
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('says so when the chat the link names is gone', async () => {
+    wrap(panel(61))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not found|Could not open/)
+  })
+
+  it('shows the answer once the order is approved in the Inbox', async () => {
+    chats[61] = async () => waiting()
+    inbox = [WAITING]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}>{panel(61)}</QueryClientProvider>)
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeEnabled()
+    await waitFor(() => expect(client.getQueryData(['agent', 'inbox'])).toBeTruthy())
+
+    const placed = { ...storedChat(61, { answer: 'Placed order SB-1.' }).messages[1], id: 612 }
+    chats[61] = async () => ({
+      ...waiting(),
+      messages: [...waiting().messages, placed],
+      openRequests: [],
+    })
+    inbox = []
+    await client.invalidateQueries({ queryKey: ['agent', 'inbox'] })
+
+    expect(await screen.findByText('Placed order SB-1.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+  })
+
+  it('links to the Inbox with how many items wait on the trader', async () => {
+    inbox = [WAITING, { ...WAITING, id: 6 }]
+    wrap(panel(null))
+
+    const link = await screen.findByRole('link', { name: 'Inbox, 2 waiting on you' })
+    expect(link).toHaveAttribute('href', '/agent/inbox')
+    expect(link).toHaveTextContent('2')
   })
 })
 

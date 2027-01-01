@@ -4,6 +4,7 @@
 use super::*;
 use crate::agent::bots::lasting::{Asker, Why};
 use crate::agent::bots::learned_skills::store as skills;
+use crate::agent::conversations::store::list_messages;
 use crate::agent::mcp::store as connectors;
 use crate::agent::transfer::store::is_from_file;
 
@@ -153,6 +154,63 @@ async fn a_bot_with_words_from_a_file_asks_before_it_keeps_anything() {
     assert_eq!(status, StatusCode::OK, "{}", body);
     let conn = h.ctx().sqlite.conn().unwrap();
     assert!(!is_from_file(&conn, &of(Some(id))).unwrap());
+}
+
+/// What OpenAlgo wrote to start an answer is never the trader's own words,
+/// here or on the computer the chat is moved to: a search and a connector's
+/// request are built from what they typed.
+#[tokio::test]
+async fn a_message_openalgo_wrote_stays_its_own_in_a_file() {
+    let h = desk().await;
+    let said = |text: &str, role: &str, origin: Value| {
+        json!({"role": role, "content": text, "origin": origin,
+            "created_at": "2026-07-01T04:30:16+00:00"})
+    };
+    let chats = json!([{"title": "Old", "surface": "chat", "created_at": "2026-07-01T04:30:15+00:00",
+    "messages": [
+        said("Typed", "user", Value::Null),
+        said("[Check back] look", "user", json!("check_back")),
+        said("[Watch] NIFTY", "user", json!("watch")),
+        said("[Code run] done", "user", json!("code_run")),
+        said("A kind to come", "user", json!({"kind": "new"})),
+        said("Answered", "assistant", json!("watch")),
+    ]}]);
+    let builtin =
+        json!({"key": "builtin", "builtin": true, "profile": {"name": "OpenAlgo"}, "switches": {}});
+    let file = agent_file(&[
+        ("bots/builtin/bot.json", builtin),
+        ("bots/builtin/chats.json", chats),
+    ]);
+    imported(&h, &file, &json!({"bots": {"builtin": "builtin"}})).await;
+    let stored = {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        let id = conn
+            .query_row("SELECT MAX(id) FROM ag_conversation", [], |r| r.get(0))
+            .unwrap();
+        list_messages(&conn, id, 10).unwrap()
+    };
+    let origins: Vec<Option<&str>> = stored.iter().map(|m| m.origin.as_deref()).collect();
+    let wrote = [
+        None,
+        Some("check_back"),
+        Some("watch"),
+        Some("routine"),
+        Some("routine"),
+        None,
+    ];
+    assert_eq!(origins, wrote);
+    let typed = stored.iter().filter(|m| m.typed());
+    assert_eq!(
+        typed.map(|m| m.content.as_str()).collect::<Vec<_>>(),
+        ["Typed"]
+    );
+
+    // And out again, for the next computer.
+    let (_, file) = exported(&h, "?bot=builtin&chats=1").await;
+    let out = part(&file, "bots/builtin/chats.json");
+    let out = out[0]["messages"].as_array().unwrap();
+    let origins: Vec<Option<&str>> = out.iter().map(|m| m["origin"].as_str()).collect();
+    assert_eq!(origins, wrote);
 }
 
 /// What a skill or a note of a file says stands in the prompt as what a file

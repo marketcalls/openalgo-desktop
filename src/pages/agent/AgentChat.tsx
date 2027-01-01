@@ -80,6 +80,7 @@ import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
+import { ComesBack } from '@/components/agent/ComesBack'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -95,11 +96,12 @@ import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { botOf } from '@/lib/agent/builtinBot'
-import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
+import { type FollowUp, newestTurn, serverStartedTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useCardAnswer } from '@/lib/agent/useCardAnswer'
@@ -427,7 +429,10 @@ export default function AgentChat() {
    * its question, so none is offered above a fresh start, which it would take
    * away without a word.
    */
-  const retryableId = newest?.role === 'assistant' ? newest.id : null
+  const answerableId = newest?.role === 'assistant' ? newest.id : null
+  // Retry asks the last question again as the trader's own words, so it is not
+  // offered under an answer OpenAlgo started: nobody typed that question.
+  const retryableId = serverStartedTurn(messages) ? null : answerableId
 
   /** The most recent question, which is what a retry replaces. */
   const lastUserMessage = useMemo(() => {
@@ -538,6 +543,7 @@ export default function AgentChat() {
     followUpDefault: settings.data?.data.follow_up_default,
     spoken: speaking,
   })
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: reopenChat })
   const { queue: waiting, onFollowUp } = followUps
   const { readAgain } = waiting
 
@@ -843,7 +849,7 @@ export default function AgentChat() {
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
                     onRetry={message.id === retryableId ? handleRetry : undefined}
-                    onAnswer={answerable && message.id === retryableId ? handleAnswer : undefined}
+                    onAnswer={answerable && message.id === answerableId ? handleAnswer : undefined}
                     onUndoFreshStart={message.id === undoable ? context.undoFreshStart : undefined}
                     busy={running}
                     showUsage={showUsage}
@@ -875,6 +881,7 @@ export default function AgentChat() {
               </Alert>
             )}
             {showUsage && <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />}
+            <ComesBack conversationId={conversationId} botName={drawn.name} />
             <QueuedMessages
               items={waiting.items}
               running={running}

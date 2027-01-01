@@ -46,9 +46,9 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, SquarePen } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { AlertCircle, Inbox as InboxIcon, SquarePen } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
@@ -60,6 +60,7 @@ import {
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { sectionPath } from '@/components/agent/config/sections'
@@ -69,14 +70,19 @@ import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { useReportChannels } from '@/lib/agent/routines'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
@@ -88,10 +94,11 @@ import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useWatches } from '@/lib/agent/watches'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
-import { FOCUS, HELP, RULE } from './panels/panelStyles'
+import { COUNT, FOCUS, HELP, RULE } from './panels/panelStyles'
 
 /**
  * The starting prompts, and deliberately four.
@@ -183,11 +190,21 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
+  openConversation?: number | null
+  onOpened?: () => void
 }
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  openConversation = null,
+  onOpened,
+}: AgentPanelProps) {
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
+  const inboxCount = useInbox().view.count
 
   // Effort belongs to the question, so it is per turn and not remembered.
   const { listing, builtin: bot, modelId: botModelId } = useChatBot()
@@ -303,9 +320,20 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   useEffect(() => {
     if (restored.current) return
     restored.current = true
+    // A chat the address asks for is opened below, in place of the last one.
+    if (openConversation !== null) return
     const id = readOpenChat()
     if (id !== null) void openChat(id, false)
-  }, [openChat])
+  }, [openChat, openConversation])
+
+  const openAsked = useEffectEvent((id: number) => {
+    onOpened?.()
+    if (id !== conversationId) void openChat(id, true)
+  })
+  useEffect(() => {
+    if (openConversation !== null) openAsked(openConversation)
+  }, [openConversation])
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: showChat })
 
   const startChat = useCallback(() => {
     shown.current += 1
@@ -315,6 +343,9 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     reset()
   }, [reset, startNewModel])
 
+  const checkBacks = useCheckBacks(conversationId)
+  const watches = useWatches(conversationId)
+  const reportChannels = useReportChannels()
   const followUps = useFollowUps({
     conversationId,
     running,
@@ -403,6 +434,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         </button>
         <UsedInSession turns={turnTools} className="text-text-2" />
         <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="h-7 shrink-0 gap-1 px-1.5 text-text-2 hover:bg-raised hover:text-foreground"
+        >
+          <Link to={INBOX_PATH} aria-label={inboxLabel(inboxCount)} title="Inbox">
+            <InboxIcon className="size-4" aria-hidden />
+            {inboxCount > 0 ? <span className={COUNT}>{inboxCount}</span> : null}
+          </Link>
+        </Button>
+        <Button
           type="button"
           variant="ghost"
           size="icon-sm"
@@ -479,6 +521,22 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                 </AlertDescription>
               </Alert>
             )}
+            <CheckBacks
+              items={checkBacks.items}
+              error={checkBacks.error}
+              botName={bot.name}
+              onCancel={checkBacks.cancel}
+              channels={reportChannels.channels}
+              onSendTo={checkBacks.sendTo}
+            />
+            <Watches
+              items={watches.items}
+              error={watches.error}
+              botName={bot.name}
+              onCancel={watches.cancel}
+              channels={reportChannels.channels}
+              onSendTo={watches.sendTo}
+            />
             {/* Above the box, and withheld while a turn runs: a chip that
                 appeared under a streaming answer would move the composer down
                 mid-read for a suggestion that cannot be acted on yet. */}

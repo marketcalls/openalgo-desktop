@@ -7,7 +7,8 @@
 //! the page for it was refused. Only the trader's own rows qualify: a turn
 //! stores the typed text, never the composed input, so an attached file is
 //! not in them, and an assistant reply, which can quote a web page, is not
-//! either; nor is the model's question in the answer to a card. Bounded on
+//! either; nor is the model's question in the answer to a card, nor a message
+//! OpenAlgo started an answer with, whose note a bot wrote. Bounded on
 //! purpose (the last eight, at most 4,000 characters): it bounds what an old
 //! message can contribute, not what the model reads.
 //!
@@ -60,7 +61,7 @@ fn chars(text: &str) -> usize {
 pub fn from_rows(rows: &[Message]) -> String {
     let typed: Vec<&str> = rows
         .iter()
-        .filter(|r| r.role == "user")
+        .filter(|r| r.typed())
         .map(|r| r.content.as_str())
         .collect();
     let newest = &typed[typed.len().saturating_sub(MAX_MESSAGES)..];

@@ -42,7 +42,7 @@ use crate::zip::ZipWriter;
 use bot::Learned;
 use documents::{text, Connector, Connectors, Counts, Manifest, Settings};
 use rusqlite::Connection;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const TOO_LARGE: &str = "This would be a larger file than OpenAlgo can import again. Export without the chats, or export one bot at a time.";
@@ -262,6 +262,7 @@ impl Writer<'_> {
             Source::Builtin => Address::default(),
         };
         let header_names = row.header_names.iter();
+        let own = row.permissions.own.iter();
         Connector {
             key: self.named(&row.key),
             source: row.source.as_str(),
@@ -273,8 +274,10 @@ impl Writer<'_> {
             use_for: self.masker.text(&row.use_for),
             header_names: header_names.map(|name| self.masker.text(name)).collect(),
             auth_method: row.auth_method.map(|method| method.as_str()),
-            tool_permissions: Map::new(),
-            default_permission: None,
+            tool_permissions: own
+                .map(|(tool, may)| (self.masker.text(tool), may.as_str()))
+                .collect(),
+            default_permission: row.permissions.default.as_str(),
             enabled: row.enabled,
         }
     }

@@ -166,6 +166,9 @@
     "memory_update": "Change your memory, the notes under YOUR MEMORY.",
     "memory_search": "Search your past chats with this trader and your memory archive.",
     "skill_manage": "Read, create, patch or delete one of your skills under YOUR SKILLS.",
+    "check_back": "Come back to this chat later as a new turn, to look again at what the trader wants checked then, such as a level or an order.",
+    "watch_price": "Watch a price for the trader (\"tell me when NIFTY crosses 24,450\").",
+    "watch_order": "Watch an order and come back to this chat when it completes, is rejected or is cancelled (\"when my limit buy fills, place the stop\").",
     "show_setting": "Show a card naming a switch that keeps what was asked for off, with a button to its page.",
     "read_ui_guide": "Read a guide to drawing in this chat before your first call of the tools it covers in a conversation, and again once its text has left it."
   },

@@ -44,6 +44,13 @@
 //!   a long chat goes on from, and the fresh start; `stream/`: a turn's
 //!   frames as SSE; `reply`: a refusal before anything streams.
 //! - `events`: what the pages update on instead of asking again and again.
+//! - `unattended/`: the answers OpenAlgo starts itself, their waiting line
+//!   and clock (migration `150_agent_unattended`); `check_backs/` and
+//!   `watches/`: the times, prices and orders a bot comes back to its chat
+//!   for (migrations `152_agent_check_backs`, `153_agent_watches`);
+//!   `inbox/`: what waits on the trader (migration `151_agent_inbox`);
+//!   `also_send/`: an answer on its way to the alert channels; `leaving`:
+//!   text on its way out of OpenAlgo.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -67,11 +74,12 @@
 //!
 //! Nothing a turn needs starts at boot: a run is built when the trader sends
 //! a message, so a platform whose Agent cannot work still starts. [`start`]
-//! closes runs a quit left open and sweeps expired approvals and ended
-//! tapes once a minute, and ends the turns of every browser session that
-//! ends, whatever ends it; [`AgentModule::stop_all`] ends every turn at
-//! sign-out, lock, reset and quit.
+//! closes runs a quit left open and sweeps ended tapes once a minute, and
+//! ends the turns of every browser session that ends, whatever ends it;
+//! [`AgentModule::stop_all`] ends every turn at sign-out, lock, reset and
+//! quit.
 
+pub mod also_send;
 pub mod attachments;
 pub mod bots;
 pub mod catalog;
@@ -80,13 +88,16 @@ pub mod chart_contract;
 pub mod chart_geometry;
 pub mod chat;
 pub mod chatgpt;
+pub mod check_backs;
 pub mod contract;
 pub mod conversations;
 pub(crate) mod data;
 pub mod documents;
 pub mod events;
 pub mod follow_ups;
+pub mod inbox;
 pub mod indicators;
+pub(crate) mod leaving;
 pub mod long_chats;
 pub mod mcp;
 pub mod media;
@@ -113,9 +124,11 @@ pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
 pub mod transfer;
+pub mod unattended;
 pub mod usage;
 pub mod views;
 pub mod voice;
+pub mod watches;
 pub mod websearch;
 pub mod words;
 
@@ -165,6 +178,12 @@ pub struct AgentModule {
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
     previous_closes: tools::price_reference::PreviousCloses,
+    /// The clock of what the app starts itself, and its waiting line.
+    unattended: unattended::clock::Clock,
+    /// The answers on their way to the alert channels.
+    also_send: also_send::deliver::Lanes,
+    /// The prices and orders the bots watch.
+    watches: Arc<watches::Watching>,
 }
 
 impl Default for AgentModule {
@@ -194,6 +213,9 @@ impl AgentModule {
             media: media::Media::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
+            unattended: unattended::clock::Clock::default(),
+            also_send: Default::default(),
+            watches: Default::default(),
         }
     }
 
@@ -204,6 +226,21 @@ impl AgentModule {
 
     pub(crate) fn transfers(&self) -> &transfer::service::Turns {
         &self.transfers
+    }
+
+    /// The clock of the answers OpenAlgo starts itself, and their line.
+    pub fn unattended(&self) -> &unattended::clock::Clock {
+        &self.unattended
+    }
+
+    /// The queues of what goes out to the alert channels.
+    pub fn also_send(&self) -> &also_send::deliver::Lanes {
+        &self.also_send
+    }
+
+    /// The prices and orders the bots watch.
+    pub fn watches(&self) -> &Arc<watches::Watching> {
+        &self.watches
     }
 
     /// The toolkits a run is built from.
@@ -292,8 +329,16 @@ impl AgentModule {
             self.folds.wait_idle().await;
         };
         if tokio::time::timeout_at(deadline, over).await.is_err() {
-            tracing::warn!("The Agent was still storing something at the quit");
+            tracing::warn!("The Agent was still storing something after it was stopped");
         }
+    }
+
+    /// Wait until what a sign-out, a lock, a password change, a fresh start
+    /// or a reset has stopped is over, at most [`STOPPED_WITHIN`]: an order
+    /// on its way is answered and recorded while the app is still whole.
+    pub async fn stopped(&self) {
+        self.finish(tokio::time::Instant::now() + STOPPED_WITHIN)
+            .await;
     }
 
     /// Who decides a run's model (the config lane's, once installed).
@@ -363,7 +408,10 @@ impl AgentModule {
     }
 }
 
-/// Once a minute, how often expired approvals are swept.
+/// The longest a sign-out waits for the answers it stopped.
+const STOPPED_WITHIN: Duration = Duration::from_secs(5);
+
+/// How often the tapes of ended answers are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 /// At startup: from now on a browser session's answers, the summaries and
@@ -371,9 +419,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// end with it; tell the pages when an answer starts or ends, and ask what
 /// waits in a chat when it is free; close runs a quit left `running` (they
 /// never finished, so they are not history) and put what they were handed
-/// back to wait; then sweep expired approvals once a minute, telling the
-/// approval hook each one will never resume. The task is owned by the app and
-/// ends with it.
+/// back to wait; start the clock, which starts what the app starts itself
+/// and ends the approvals that hold no longer, and what watches prices and
+/// orders for the bots; then sweep the ended tapes once a minute. The task is owned by the app and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -394,12 +442,22 @@ pub fn start(app: &Arc<crate::state::AppState>) {
         }
     });
     let (senders, folds) = (app.agent.follow_ups(), app.agent.folds());
-    app.sessions.on_ended(move |ids| {
-        senders.sessions_ended(ids);
-        folds.sessions_ended(ids);
-        runs.sessions_ended(ids);
+    app.sessions.on_ended({
+        let me = me.clone();
+        move |ids| {
+            senders.sessions_ended(ids);
+            folds.sessions_ended(ids);
+            runs.sessions_ended(ids);
+            // The approvals that were tied to the app's own session.
+            if let Some(app) = me.upgrade() {
+                app.agent.unattended().ring();
+            }
+        }
     });
     let started = std::time::SystemTime::now();
+    let (tidied, ready) = tokio::sync::oneshot::channel();
+    unattended::clock::start(app, ready);
+    watches::start(app);
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
@@ -431,6 +489,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);
             }
         }
+        let _ = tidied.send(());
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         loop {
             tick.tick().await;
@@ -438,27 +497,9 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             if app.shutdown.is_cancelled() {
                 return;
             }
-            sweep(&app).await;
+            app.agent.runs.sweep();
         }
     });
-}
-
-async fn sweep(app: &Arc<crate::state::AppState>) {
-    let now = app.now();
-    app.agent.runs.sweep();
-    match app
-        .blocking(move |c| conversations::store::expire_paused(&*c.sqlite.conn()?, now))
-        .await
-    {
-        Ok(ids) => {
-            let hook = app.agent.approvals();
-            for id in ids {
-                app.agent.voice.windows.forget(&id);
-                hook.abandoned(app, &id).await;
-            }
-        }
-        Err(e) => tracing::warn!("Expired Agent approvals could not be swept: {}", e),
-    }
 }
 
 #[cfg(test)]

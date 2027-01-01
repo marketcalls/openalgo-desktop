@@ -21,6 +21,10 @@
 //! shown with an explicit offset (D-039).
 
 use crate::agent::bots::store::Owner;
+use crate::agent::check_backs;
+use crate::agent::inbox::{self, WrotePast};
+use crate::agent::unattended::TurnOrigin;
+use crate::agent::watches;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -204,6 +208,9 @@ pub struct Message {
     /// Sent into an answer while it was written, so it began no run and
     /// carries no run options.
     pub sent_mid_turn: bool,
+    /// What started the answer where the trader did not
+    /// ([`TurnOrigin`]): the words are then OpenAlgo's and a bot's.
+    pub origin: Option<String>,
     pub created_at: String,
 }
 
@@ -222,8 +229,16 @@ impl Message {
             tools: json_list(r.get(4)?),
             notices: json_list(r.get(5)?),
             sent_mid_turn: r.get(6)?,
-            created_at: r.get(7)?,
+            origin: r.get(7)?,
+            created_at: r.get(8)?,
         })
+    }
+
+    /// Whether these are the trader's own words. Whoever looks for what they
+    /// said asks this, and not for the role alone: a message OpenAlgo starts
+    /// an answer with has the same role, and its words are a bot's.
+    pub fn typed(&self) -> bool {
+        self.role == "user" && self.origin.is_none()
     }
 
     /// The web's `message_to_dict`.
@@ -236,13 +251,14 @@ impl Message {
             "tools": self.tools,
             "notices": self.notices,
             "sent_mid_turn": self.sent_mid_turn,
+            "origin": self.origin,
             "created_at": iso(&self.created_at),
         })
     }
 }
 
 const MESSAGE_COLUMNS: &str =
-    "id, conversation_id, role, content, tools, notices, sent_mid_turn, created_at";
+    "id, conversation_id, role, content, tools, notices, sent_mid_turn, origin, created_at";
 
 /// A conversation to open.
 #[derive(Debug, Clone)]
@@ -424,8 +440,9 @@ pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()>
     Ok(())
 }
 
-/// Delete a conversation with its messages, waiting ones included, its runs
-/// and paused runs; false when it is not the user's.
+/// Delete a conversation with its messages, waiting ones included, its runs,
+/// paused runs, what waits on the trader in it and when its bot comes back to
+/// it; false when it is not the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let owned: Option<i64> = tx
@@ -446,6 +463,9 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         [id],
     )?;
     crate::agent::media::store::forget_chat(&tx, id)?;
+    inbox::store::forget_chat(&tx, id)?;
+    check_backs::store::forget_chat(&tx, id)?;
+    watches::store::forget_chat(&tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(true)
@@ -459,10 +479,12 @@ pub struct NewMessage<'a> {
     pub tools: Option<&'a Value>,
     pub notices: Option<&'a Value>,
     pub sent_mid_turn: bool,
+    /// What started the answer, where the trader did not.
+    pub origin: Option<TurnOrigin>,
 }
 
-/// Append one message and move its conversation to the top, in one
-/// transaction; `None` when the conversation was deleted meanwhile.
+/// [`insert_message`] in a transaction of its own (a test's).
+#[cfg(test)]
 pub fn add_message(
     conn: &Connection,
     conversation_id: i64,
@@ -478,6 +500,7 @@ pub fn add_message(
         tools,
         notices,
         sent_mid_turn: false,
+        origin: None,
     };
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let stored = insert_message(&tx, conversation_id, &message, now)?;
@@ -485,7 +508,8 @@ pub fn add_message(
     Ok(stored)
 }
 
-/// [`add_message`] inside the caller's own transaction.
+/// Append one message and move its conversation to the top, in the caller's
+/// transaction; `None` when the conversation was deleted meanwhile.
 pub fn insert_message(
     tx: &Connection,
     conversation_id: i64,
@@ -503,8 +527,8 @@ pub fn insert_message(
     }
     tx.execute(
         "INSERT INTO ag_message
-            (conversation_id, role, content, tools, notices, sent_mid_turn, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            (conversation_id, role, content, tools, notices, sent_mid_turn, origin, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             conversation_id,
             message.role,
@@ -512,6 +536,7 @@ pub fn insert_message(
             as_text(message.tools),
             as_text(message.notices),
             message.sent_mid_turn,
+            message.origin.map(TurnOrigin::as_str),
             ts
         ],
     )?;
@@ -523,6 +548,7 @@ pub fn insert_message(
         tools: message.tools.cloned().unwrap_or_else(|| json!([])),
         notices: message.notices.cloned().unwrap_or_else(|| json!([])),
         sent_mid_turn: message.sent_mid_turn,
+        origin: message.origin.map(|o| o.as_str().to_string()),
         created_at: ts,
     }))
 }
@@ -616,7 +642,8 @@ pub fn truncate_from(
     conn: &Connection,
     conversation_id: i64,
     message_id: i64,
-) -> Result<Vec<Message>> {
+    now: DateTime<Utc>,
+) -> Result<(Vec<Message>, WrotePast)> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let removed = {
         let sql = format!(
@@ -633,8 +660,9 @@ pub fn truncate_from(
         "DELETE FROM ag_message WHERE conversation_id = ?1 AND id >= ?2",
         params![conversation_id, message_id],
     )?;
+    let past = inbox::trader_wrote(&tx, conversation_id, now)?;
     tx.commit()?;
-    Ok(removed)
+    Ok((removed, past))
 }
 
 /// Start recording a run.
@@ -693,8 +721,13 @@ pub fn delete_runs(conn: &Connection, run_ids: &[String]) -> Result<usize> {
 }
 
 /// Runs a crash or quit left `running`: they never finished, so they are
-/// not history.
+/// not history. An approval that was being carried out then was given, and
+/// its run is over.
 pub fn close_interrupted_runs(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    conn.execute(
+        "UPDATE ag_paused_run SET state = 'done' WHERE state = 'resuming'",
+        [],
+    )?;
     Ok(conn.execute(
         "UPDATE ag_run SET status = 'error', updated_at = ?1 WHERE status = 'running'",
         [stamp(now)],
@@ -765,15 +798,15 @@ pub enum Claim {
 
 /// Claim a paused run for one resume, under one statement: the check and
 /// the claim cannot be split between two approvals (the web resumed a run
-/// approved from two tabs twice).
+/// approved from two tabs twice). In the caller's transaction, which it
+/// drops to leave the run waiting.
 pub fn claim_paused(
-    conn: &Connection,
+    tx: &Connection,
     run_id: &str,
     user: &str,
     now: DateTime<Utc>,
 ) -> Result<Claim> {
     let ts = stamp(now);
-    let tx = crate::db::sqlite::write_transaction(conn)?;
     let claimed = tx.execute(
         "UPDATE ag_paused_run SET state = 'resuming'
          WHERE run_id = ?1 AND user_id = ?2 AND state = 'paused' AND expires_at > ?3",
@@ -818,33 +851,22 @@ pub fn claim_paused(
             Some(_) => Claim::AlreadyAnswered,
         }
     };
-    tx.commit()?;
     Ok(claim)
 }
 
-/// The approvals of a conversation that still wait, oldest first: what the
-/// web's `open_items_in` says about them.
+/// The runs of a conversation whose approval still waits, oldest first.
 pub fn open_approvals(
     conn: &Connection,
     conversation_id: i64,
     now: DateTime<Utc>,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<String>> {
     let mut st = conn.prepare(
-        "SELECT run_id, paused_at, expires_at FROM ag_paused_run
+        "SELECT run_id FROM ag_paused_run
          WHERE conversation_id = ?1 AND state = 'paused' AND expires_at > ?2
          ORDER BY paused_at, run_id",
     )?;
     let rows = st
-        .query_map(params![conversation_id, stamp(now)], |r| {
-            Ok(json!({
-                "conversation_id": conversation_id,
-                "kind": "approval",
-                "run_id": r.get::<_, String>(0)?,
-                "state": "open",
-                "created_at": iso(&r.get::<_, String>(1)?),
-                "expires_at": iso(&r.get::<_, String>(2)?),
-            }))
-        })?
+        .query_map(params![conversation_id, stamp(now)], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -882,31 +904,17 @@ pub fn release_paused(conn: &Connection, run_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Give back a claim a resume could not use (it named another
-/// conversation): the run waits for approval again.
-pub fn unclaim_paused(conn: &Connection, run_id: &str) -> Result<()> {
-    conn.execute(
-        "UPDATE ag_paused_run SET state = 'paused' WHERE run_id = ?1 AND state = 'resuming'",
-        [run_id],
+/// End the approvals that wait in a chat, which the trader wrote past; the
+/// runs they were for.
+pub fn pass_by(conn: &Connection, conversation_id: i64) -> Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "UPDATE ag_paused_run SET state = 'expired'
+         WHERE conversation_id = ?1 AND state = 'paused' RETURNING run_id",
     )?;
-    Ok(())
-}
-
-/// Paused runs past their expiry, marked expired; their ids.
-pub fn expire_paused(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<String>> {
-    let ts = stamp(now);
-    let mut st = conn
-        .prepare("SELECT run_id FROM ag_paused_run WHERE state = 'paused' AND expires_at <= ?1")?;
-    let ids = st
-        .query_map([&ts], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for id in &ids {
-        conn.execute(
-            "UPDATE ag_paused_run SET state = 'expired' WHERE run_id = ?1 AND state = 'paused'",
-            [id],
-        )?;
-    }
-    Ok(ids)
+    let runs = st
+        .query_map([conversation_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(runs)
 }
 
 #[cfg(test)]

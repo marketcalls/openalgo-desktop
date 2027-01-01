@@ -19,6 +19,7 @@ pub use crate::agent::openui::web_pages::WebPages;
 use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
 use crate::agent::tools::phrases::{self, Working};
+use crate::agent::unattended::StartedFor;
 use crate::agent::words::said_by_trader;
 use crate::security::Secret;
 use crate::state::AppState;
@@ -479,6 +480,10 @@ pub struct ToolCtx {
     pub pages: WebPages,
     /// Whether a tool of this run has answered with text from outside.
     pub outside: OutsideText,
+    /// What OpenAlgo started this run for, where no trader asked. Their
+    /// message is then `operator_message` no more than it is the one that
+    /// started it: that holds the last words they typed in the chat.
+    pub unattended: Option<StartedFor>,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
@@ -508,6 +513,7 @@ impl ToolCtx {
             results: TurnResults::none(),
             pages: WebPages::default(),
             outside: OutsideText::default(),
+            unattended: None,
             cancel: CancellationToken::new(),
         }
     }

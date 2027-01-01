@@ -231,6 +231,7 @@ impl Kit {
             results: TurnResults::tagged("kqd".into()),
             pages: Default::default(),
             outside: Default::default(),
+            unattended: None,
             cancel: CancellationToken::new(),
         }
     }

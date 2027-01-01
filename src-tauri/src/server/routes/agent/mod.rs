@@ -2,7 +2,8 @@
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
 //! ([`bots`]) and what each of them keeps ([`bot_memory`],
 //! [`bot_skills`]) and did ([`bot_journal`]), when it asks first
-//! ([`levels`]), messages sent while a conversation answers ([`follow_ups`]),
+//! ([`levels`]), what waits on the trader ([`inbox`]),
+//! messages sent while a conversation answers ([`follow_ups`]),
 //! its summary and fresh start ([`long_chats`]), the configuration routes
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
 //! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
@@ -30,11 +31,13 @@ pub mod bot_skills;
 pub mod bots;
 pub mod chat;
 pub mod chatgpt;
+pub mod check_backs;
 pub mod config;
 pub mod connector_sign_in;
 pub mod conversations;
 pub mod external;
 pub mod follow_ups;
+pub mod inbox;
 pub mod levels;
 pub mod long_chats;
 pub mod media;
@@ -44,6 +47,7 @@ pub mod transfer;
 pub mod usage;
 pub mod views;
 pub mod voice;
+pub mod watches;
 pub mod websearch;
 
 use super::{Access, RouteSpec};
@@ -86,6 +90,9 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(connector_sign_in::table());
     routes.extend(usage::table());
     routes.extend(follow_ups::table());
+    routes.extend(inbox::table());
+    routes.extend(check_backs::table());
+    routes.extend(watches::table());
     routes.extend(long_chats::table());
     routes
 }

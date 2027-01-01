@@ -103,6 +103,47 @@ fn a_zip_is_bounded_before_it_is_unpacked() {
     }
 }
 
+/// Each thing a zip may not declare is refused for what it is, before a byte
+/// is unpacked: another guard that happens to refuse the same file would hide
+/// that one is gone.
+#[test]
+fn what_a_zip_declares_is_refused_by_name() {
+    use crate::agent::transfer::archive::{unpacked, MAX_ENTRY_BYTES, MAX_UNPACKED_BYTES};
+    use crate::agent::transfer::package::Stop;
+    const MODE: usize = 38;
+    const SIZE: usize = 24;
+    // `value` written over a field of every entry in the zip's directory.
+    let declares = |names: &[&str], content: &[u8], field: usize, value: u32| {
+        let parts: Vec<(&str, &[u8])> = names.iter().map(|name| (*name, content)).collect();
+        let mut file = build(&parts);
+        let entries: Vec<usize> = (0..file.len() - 4)
+            .filter(|&at| file[at..].starts_with(b"PK\x01\x02"))
+            .collect();
+        assert_eq!(entries.len(), names.len());
+        for at in entries {
+            file[at + field..at + field + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        match unpacked(&file, |_| true) {
+            Err(Stop::Refused(why)) => why,
+            other => panic!("{:?}", other.map(|parts| parts.len())),
+        }
+    };
+    let link = declares(&["a.json"], b"b.json", MODE, 0o120_777 << 16);
+    assert!(link.contains("holds a link (a.json)"), "{}", link);
+
+    let size = u32::try_from(MAX_ENTRY_BYTES + 1).unwrap();
+    let large = declares(&["a.json"], b"{}", SIZE, size);
+    assert!(large.contains("one part of an import may be"), "{}", large);
+
+    let small = vec![0u8; 2 << 20];
+    let dense = declares(&["a.json"], &small, SIZE, 2 << 20);
+    assert!(dense.contains("times its packed size"), "{}", dense);
+
+    let third = u32::try_from(MAX_UNPACKED_BYTES / 3 + 1).unwrap();
+    let all = declares(&["a.json", "b.json", "c.json"], b"{}", SIZE, third);
+    assert!(all.starts_with("The file unpacks to"), "{}", all);
+}
+
 /// The size a zip declares is never trusted: one that unpacks to more is
 /// damaged, and its memory is not made for it.
 #[test]

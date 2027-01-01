@@ -7,7 +7,7 @@
 //! | reads, or keeps the bot's own notes | runs | runs |
 //! | saves a new OpenScript or a flow | a card | runs, approved by the level |
 //! | replaces an OpenScript | a card | a card |
-//! | saves an OpenScript or a flow, or keeps something, where text from outside may have asked for it | a card | a card |
+//! | saves an OpenScript or a flow, or keeps something, where text from outside may have asked for it, or in an answer OpenAlgo started itself | a card | a card |
 //! | places, changes, cancels or closes an order | the order rules | the order rules |
 //!
 //! SECURITY: no level loosens an order. The level is asked about a call whose
@@ -88,7 +88,7 @@ impl Level {
     fn hint(self) -> &'static str {
         match self {
             Level::Ask => "Asks you before it saves an OpenScript or a flow. Reading runs without asking.",
-            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. It also asks before it saves or remembers anything once the chat has read something from outside OpenAlgo, such as a web page or a file, and always while the bot uses a skill you uploaded or holds something from a file you imported.",
+            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. It also asks before it saves or remembers anything once the chat has read something from outside OpenAlgo, such as a web page or a file, always while the bot uses a skill you uploaded or holds something from a file you imported, and in every answer OpenAlgo starts itself, such as a check-back.",
         }
     }
 }

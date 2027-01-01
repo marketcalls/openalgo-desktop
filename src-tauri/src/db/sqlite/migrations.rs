@@ -205,6 +205,16 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "144_agent_follow_ups",
         crate::agent::follow_ups::store::migrate,
     ),
+    (
+        "150_agent_unattended",
+        crate::agent::unattended::store::migrate,
+    ),
+    ("151_agent_inbox", crate::agent::inbox::store::migrate),
+    (
+        "152_agent_check_backs",
+        crate::agent::check_backs::store::migrate,
+    ),
+    ("153_agent_watches", crate::agent::watches::store::migrate),
     ("157_agent_transfer", crate::agent::transfer::store::migrate),
 ];
 

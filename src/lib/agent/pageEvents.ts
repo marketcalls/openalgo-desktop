@@ -8,6 +8,9 @@ import { isStatusStep, putChatStep } from './liveStatus'
 export const AGENT_EVENTS = {
   conversations: 'agent_conversations',
   bots: 'agent_bots',
+  checkBacks: 'agent_check_backs',
+  watches: 'agent_watches',
+  inbox: 'agent_inbox',
   queue: 'agent_queue',
   status: 'agent_status',
 } as const
@@ -36,6 +39,17 @@ function listen(client: QueryClient) {
       void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
     },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
+    checkBacks: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({
+        queryKey: agentQueryKeys.checkBacks(payload.conversation_id),
+      })
+    },
+    watches: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({ queryKey: agentQueryKeys.watches(payload.conversation_id) })
+    },
+    inbox: () => void client.invalidateQueries({ queryKey: agentQueryKeys.inbox() }),
     status: (payload?: { conversation_id?: unknown; step?: unknown }) => {
       if (typeof payload?.conversation_id !== 'number' || !isStatusStep(payload.step)) return
       putChatStep(payload.conversation_id, payload.step)
@@ -63,12 +77,18 @@ export function useAgentEvents(): void {
     const on = listen(client)
     socket.on(AGENT_EVENTS.conversations, on.conversations)
     socket.on(AGENT_EVENTS.bots, on.bots)
+    socket.on(AGENT_EVENTS.checkBacks, on.checkBacks)
+    socket.on(AGENT_EVENTS.watches, on.watches)
+    socket.on(AGENT_EVENTS.inbox, on.inbox)
     socket.on(AGENT_EVENTS.queue, on.queue)
     socket.on(AGENT_EVENTS.status, on.status)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.conversations, on.conversations)
       socket.off(AGENT_EVENTS.bots, on.bots)
+      socket.off(AGENT_EVENTS.checkBacks, on.checkBacks)
+      socket.off(AGENT_EVENTS.watches, on.watches)
+      socket.off(AGENT_EVENTS.inbox, on.inbox)
       socket.off(AGENT_EVENTS.queue, on.queue)
       socket.off(AGENT_EVENTS.status, on.status)
       socket.off('connect', on.caughtUp)

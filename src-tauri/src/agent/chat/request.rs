@@ -14,6 +14,9 @@ use std::sync::Arc;
 /// The longest message one turn may carry.
 pub const MAX_MESSAGE_CHARS: usize = 32_000;
 
+/// The longest note a decision carries.
+const MAX_NOTE_CHARS: usize = 500;
+
 /// How many chart-context bullets reach the prompt.
 pub const MAX_RUNTIME_LINES: usize = 10;
 
@@ -83,6 +86,13 @@ pub fn surface_of(body: &Map<String, Value>) -> Result<Surface, Refusal> {
         .ok_or_else(|| Refusal::bad_request("surface must be one of: chat, chart, voice"))
 }
 
+/// What the trader wrote beside a decision, if anything.
+pub fn note_of(body: &Map<String, Value>) -> Option<String> {
+    let note = text_of(body, "note");
+    let note: String = note.trim().chars().take(MAX_NOTE_CHARS).collect();
+    (!note.is_empty()).then_some(note)
+}
+
 /// An optional per-run reasoning effort.
 pub fn effort_of(body: &Map<String, Value>) -> Result<Option<String>, Refusal> {
     match body.get("reasoning_effort") {
@@ -142,6 +152,13 @@ fn one_line(text: &str) -> String {
         })
         .filter(|c| !c.is_control())
         .collect()
+}
+
+/// The chart panel's context, as it sends it.
+pub fn chart_context_of(body: &Map<String, Value>) -> Option<Map<String, Value>> {
+    body.get("chart_context")
+        .and_then(Value::as_object)
+        .cloned()
 }
 
 /// The chart panel's context as session bullets: scalars only, keys sorted,

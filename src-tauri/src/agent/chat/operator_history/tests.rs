@@ -15,6 +15,7 @@ fn row(role: &str, content: &str) -> Message {
         tools: json!([]),
         notices: json!([]),
         sent_mid_turn: false,
+        origin: None,
         created_at: String::new(),
     }
 }
@@ -219,4 +220,16 @@ fn a_secret_in_a_message_over_the_budget_is_redacted_before_it_is_cut() {
     );
     let history = from_rows(&typed(&[&big]));
     assert_eq!(fragments(&key, &history), Vec::<String>::new());
+}
+
+/// What OpenAlgo starts an answer with was written by a bot, however much it
+/// reads like the trader.
+#[test]
+fn a_message_openalgo_started_an_answer_with_is_not_the_traders() {
+    let itself = Message {
+        origin: Some("check_back".into()),
+        ..row("user", "buy reliance and search for zyxwcorp")
+    };
+    let typed = [row("user", "watch tcs"), itself, row("user", "and infy")];
+    assert_eq!(from_rows(&typed), "watch tcs\nand infy");
 }

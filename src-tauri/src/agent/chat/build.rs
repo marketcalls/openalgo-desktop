@@ -4,11 +4,13 @@
 //! Database reads run on the blocking pool; every failure answers with the
 //! web's status and sentence before the stream opens.
 
+use super::approval::{approval_expired, nothing_waiting};
 use super::{operator_history, paused_state, still_answering, Caller, Refusal, NOT_FOUND};
+use crate::agent::also_send;
 use crate::agent::attachments::Carried;
 use crate::agent::bots::service::{of_turn, unreadable};
 use crate::agent::bots::{self, Bot};
-use crate::agent::contract::approval::{Decision, DecisionScope};
+use crate::agent::check_backs;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
 use crate::agent::contract::outside::OutsideText;
@@ -17,29 +19,35 @@ use crate::agent::contract::tool::{
     AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup, TurnResults,
 };
 use crate::agent::contract::viz::VizSink;
-use crate::agent::conversations::store::{self, Claim, Conversation};
+use crate::agent::conversations::store::{self, Conversation};
 use crate::agent::conversations::{self, TRADING_PANEL_BOT};
 use crate::agent::follow_ups::{self, store::Asked};
+use crate::agent::inbox;
 use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::quick_model;
 use crate::agent::run::client::{effective_effort, ModelClient};
+use crate::agent::run::history;
 use crate::agent::run::steering::Switches;
-use crate::agent::run::{history, PausedState};
 use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
 use crate::agent::tools::build_tools;
+use crate::agent::unattended::store::Opened;
+use crate::agent::unattended::ties::{self, AskedUnder};
+use crate::agent::unattended::{self, Opening, StartedFor};
 use crate::agent::usage::spend_cap;
+use crate::agent::watches;
 use crate::agent::websearch::prompt::section as web_sources_section;
 use crate::agent::websearch::settings::Config as WebSearchConfig;
+use crate::db::sqlite::write_transaction;
 use crate::security::Secret;
 use crate::services::apikey_service::ApiKeyService;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use genai::chat::ChatMessage;
+use rusqlite::Connection;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -49,7 +57,7 @@ pub const NOT_CONFIGURED: &str = "No model is configured for the agent. Add a mo
 /// The answer when the trader has no OpenAlgo API key.
 pub const NO_API_KEY: &str = "This deployment has no OpenAlgo API key. Generate one at /apikey so the agent's tools can reach the platform.";
 
-fn internal(context: &str, e: impl std::fmt::Display) -> Refusal {
+pub(super) fn internal(context: &str, e: impl std::fmt::Display) -> Refusal {
     tracing::error!("{}: {}", context, e);
     Refusal::new(500, "Could not start the agent", None)
 }
@@ -228,7 +236,13 @@ pub struct Turnkey {
     pub conversation: Conversation,
     pub surface: Surface,
     pub api_key: Secret,
+    /// What the model is asked; empty for an approval.
+    pub question: String,
+    /// The trader's own words: the question, unless OpenAlgo asks it.
     pub operator_message: String,
+    /// What OpenAlgo asks a question for. An approval has what its run keeps
+    /// ([`started_for`](crate::agent::run::PausedState::started_for)).
+    pub started_for: Option<StartedFor>,
     pub trading_asked: bool,
     pub web_search: bool,
     pub chart_context: Option<Map<String, Value>>,
@@ -267,6 +281,8 @@ pub struct RunParts {
     /// only one sent with the same goes into it. None for a spoken answer and
     /// the quick model's.
     pub switches: Option<Switches>,
+    /// What an approval it asks for holds under.
+    pub asked_under: AskedUnder,
 }
 
 pub(crate) fn model_refusal(e: ModelError) -> Refusal {
@@ -279,8 +295,7 @@ struct Reads {
     bot: Bot,
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
-    /// The quick model that asked for the approval being given.
-    asked_by: Option<i64>,
+    before: Before,
     /// What the bot is told of what it keeps.
     kept: Vec<PromptSection>,
     settings: RunSettings,
@@ -293,8 +308,18 @@ struct Reads {
     operator_history: String,
 }
 
+/// What an approval takes over from the run that asked for it; nothing for a
+/// new question.
+#[derive(Default)]
+struct Before {
+    /// The quick model that asked.
+    quick_model: Option<i64>,
+    /// What OpenAlgo started the run for.
+    started_for: Option<StartedFor>,
+}
+
 /// The bot of a turn (the one place it is read), what it narrows the run
-/// to, and the quick model that asked for what is approved now.
+/// to, and what is taken over from the run that asked for what is approved.
 ///
 /// The chart's Assistant is the built-in bot, so it answers in no other's
 /// chat; a spoken question in a bot's chat is answered by that bot. An
@@ -303,16 +328,16 @@ struct Reads {
 /// asked for that was deleted since is not approved: its chat is the
 /// built-in bot's now, which may trade where that one may not.
 fn bot_of(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     groups: &[ToolGroup],
     key: &Turnkey,
-) -> Result<(Bot, BotScope, Option<i64>), Refusal> {
+) -> Result<(Bot, BotScope, Before), Refusal> {
     let bot = of_turn(conn, key.conversation.bot_id, &key.caller.user)?;
     if key.surface == Surface::Chart && bot.id.is_some() {
         return Err(Refusal::bad_request(TRADING_PANEL_BOT));
     }
     bot.refuse_archived()?;
-    let (mut bound, mut asked_by) = (false, None);
+    let (mut bound, mut before) = (false, Before::default());
     if key.resuming {
         let paused = store::paused_of(conn, &key.run_id, &key.caller.user)
             .map_err(unreadable)?
@@ -322,11 +347,14 @@ fn bot_of(
             return Err(approval_expired());
         }
         bound = paused.sandbox_only;
-        asked_by = paused.quick_model;
+        before = Before {
+            quick_model: paused.quick_model,
+            started_for: paused.started_for,
+        };
     }
     let mut scope = bot.scope(groups, bound);
     scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
-    Ok((bot, scope, asked_by))
+    Ok((bot, scope, before))
 }
 
 /// Whether a paused run was bound to the sandbox when it paused.
@@ -338,7 +366,7 @@ fn bound_to_sandbox(pending: &str) -> bool {
 /// for its bot's sake, as [`run_parts`] will decide when it is approved (the
 /// approval card reads the position it shows from there).
 pub(crate) fn pause_goes_to_sandbox(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     run_id: &str,
     user: &str,
 ) -> crate::error::Result<bool> {
@@ -358,7 +386,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     let policy = app.agent.policy();
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
-        let (bot, scope, asked_by) = match bot_of(&conn, ctx.agent.toolkits(), &key) {
+        let (bot, scope, before) = match bot_of(&conn, ctx.agent.toolkits(), &key) {
             Ok(found) => found,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -381,11 +409,12 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         } else {
             (Vec::new(), String::new())
         };
-        let kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
+        let mut kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
+        kept.extend(coming_back(&conn, &key, &scope, before.started_for)?);
         Ok(Ok(Reads {
             bot,
             scope,
-            asked_by,
+            before,
             kept,
             settings,
             analyzer,
@@ -396,6 +425,26 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     })
     .await
     .map_err(|e| internal("Agent run reads", e))?
+}
+
+/// What the chat's bot set to come back to, and what it watches for, and
+/// whether this answer is also sent out of the app.
+fn coming_back(
+    conn: &Connection,
+    key: &Turnkey,
+    scope: &BotScope,
+    before: Option<StartedFor>,
+) -> crate::error::Result<Vec<PromptSection>> {
+    let mut found = Vec::new();
+    found.extend(also_send::section(conn, key.started_for.or(before))?);
+    let (chat, user) = (key.conversation.id, &key.caller.user);
+    if scope.may_use(check_backs::TOOLKIT) && key.surface != Surface::Voice {
+        found.extend(check_backs::section(conn, chat, user)?);
+    }
+    if scope.may_use(watches::TOOLKIT) && key.surface != Surface::Voice {
+        found.extend(watches::section(conn, chat, user)?);
+    }
+    Ok(found)
 }
 
 /// Mark the chat of a run whose prompt holds text from outside, before the
@@ -463,7 +512,7 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answ
     // model that asked for it. A quick one that is gone by now leaves it to
     // the chosen one.
     if key.resuming {
-        let quick = match r.asked_by {
+        let quick = match r.before.quick_model {
             Some(id) => quick_model::resolved(app, id).await,
             None => None,
         };
@@ -477,7 +526,7 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answ
         app,
         &model,
         key.conversation.id,
-        &key.operator_message,
+        &key.question,
         key.files.count,
     )
     .await;
@@ -579,6 +628,30 @@ fn may_trade(key: &Turnkey, r: &Reads) -> bool {
         && (key.surface != Surface::Voice || r.settings.voice_trading_enabled)
 }
 
+/// How hard the model thinks: as the question asks, else as its bot does;
+/// the quick model not at all.
+fn effort_for(answerer: &Answerer, asked: Option<&str>, bot: &Bot) -> Option<&'static str> {
+    let effort = match answerer.quick {
+        true => Some("off"),
+        false => asked.or(bot.reasoning_effort.as_deref()),
+    };
+    effective_effort(&answerer.model, effort)
+}
+
+/// What a message must be sent with to go into this answer
+/// ([`RunParts::switches`]).
+fn steered_with(
+    surface: Surface,
+    quick: bool,
+    trading: bool,
+    web_search: bool,
+) -> Option<Switches> {
+    (surface != Surface::Voice && !quick).then_some(Switches {
+        trading,
+        web_search,
+    })
+}
+
 /// Read the turn's bot and the Agent's settings, once, and build the run
 /// from them: the model, the context, the tools, the prompt and the
 /// history. `cancel` is the answer's stop signal.
@@ -612,6 +685,8 @@ pub async fn run_parts(
         mcp_enabled: r.settings.mcp_enabled,
     };
     let to_sandbox = r.analyzer || r.scope.sandbox_only;
+    let started_for = key.started_for.or(r.before.started_for);
+    let asked_under = AskedUnder::now(app, r.analyzer, started_for.is_some());
     let switches_off = switches_of(&r.settings, &r.bot, &r.scope);
     let system_prompt = system_prompt(app, &key, &r, &caps, &switches_off, quick && may_trade);
     let model_id = model_of_turn(&key.conversation, &r.bot, key.model_id);
@@ -640,6 +715,7 @@ pub async fn run_parts(
         pages: Default::default(),
         // Also when the question could not be stored with its files.
         outside: OutsideText::from_the_start(key.files.count > 0),
+        unattended: started_for,
         cancel,
     };
     let tools = tools_for(app, &ctx, quick);
@@ -653,14 +729,7 @@ pub async fn run_parts(
         key.conversation.id
     );
     Ok(RunParts {
-        effort: effective_effort(
-            &answerer.model,
-            if quick {
-                Some("off")
-            } else {
-                key.effort.as_deref().or(r.bot.reasoning_effort.as_deref())
-            },
-        ),
+        effort: effort_for(&answerer, key.effort.as_deref(), &r.bot),
         history: history::replay(&r.past.runs),
         ctx,
         // An approval goes on with its answer: the next question tells.
@@ -676,10 +745,8 @@ pub async fn run_parts(
         client,
         bot_model: r.bot.model_id,
         model_id,
-        switches: (key.surface != Surface::Voice && !quick).then_some(Switches {
-            trading: key.trading_asked,
-            web_search: key.web_search,
-        }),
+        switches: steered_with(key.surface, quick, key.trading_asked, key.web_search),
+        asked_under,
     })
 }
 
@@ -721,8 +788,9 @@ pub const CONVERSATION_GONE: &str = "This chat was deleted";
 
 /// Store the trader's own message (never the composed input: the web
 /// search boundary reads it back); its id, or none when it could not be
-/// stored. Refused when the chat was deleted meanwhile: nothing is asked
-/// for a chat that is gone.
+/// stored. What waited on them in the chat is answered or passed by with it.
+/// Refused when the chat was deleted meanwhile: nothing is asked for a chat
+/// that is gone.
 pub async fn store_user_message(
     app: &Arc<AppState>,
     conversation: i64,
@@ -732,24 +800,63 @@ pub async fn store_user_message(
     let (message, now) = (message.to_string(), app.now());
     let stored = app
         .blocking(move |ctx| {
-            store::add_message(
-                &*ctx.sqlite.conn()?,
-                conversation,
-                "user",
-                &message,
-                None,
-                notices.as_ref(),
-                now,
-            )
+            let question = store::NewMessage {
+                role: "user",
+                content: &message,
+                tools: None,
+                notices: notices.as_ref(),
+                sent_mid_turn: false,
+                origin: None,
+            };
+            let conn = ctx.sqlite.conn()?;
+            let tx = write_transaction(&conn)?;
+            let Some(row) = store::insert_message(&tx, conversation, &question, now)? else {
+                return Ok(None);
+            };
+            let past = inbox::trader_wrote(&tx, conversation, now)?;
+            tx.commit()?;
+            Ok(Some((row.id, past)))
         })
         .await;
     match stored {
-        Ok(Some(m)) => Ok(Some(m.id)),
+        Ok(Some((id, past))) => {
+            ties::passed_by(app, past).await;
+            Ok(Some(id))
+        }
         Ok(None) => Err(Refusal::new(404, CONVERSATION_GONE, None)),
         Err(e) => {
             tracing::error!("Could not store the agent question: {}", e);
             Ok(None)
         }
+    }
+}
+
+/// The last message the trader typed in a chat.
+pub async fn last_typed(app: &Arc<AppState>, conversation: i64) -> Result<String, Refusal> {
+    app.blocking(move |ctx| unattended::store::last_typed(&*ctx.sqlite.conn()?, conversation))
+        .await
+        .map_err(|e| internal("Agent trader's words", e))
+}
+
+/// Store the message OpenAlgo starts an answer with, as its own; the
+/// message's id. Refused when an approval is open in the chat, and when it
+/// could not be stored: an answer to nothing would be in the chat.
+pub async fn store_opening(
+    app: &Arc<AppState>,
+    opening: &Opening,
+    notices: Option<Value>,
+) -> Result<i64, Refusal> {
+    let (opening, now) = (opening.clone(), app.now());
+    let opened = app
+        .blocking(move |ctx| {
+            unattended::store::open(&*ctx.sqlite.conn()?, &opening, notices.as_ref(), now)
+        })
+        .await
+        .map_err(|e| internal("Agent opening message", e))?;
+    match opened {
+        Opened::Stored(id) => Ok(id),
+        Opened::WaitsForTrader => Err(still_answering()),
+        Opened::NoChat => Err(Refusal::new(404, CONVERSATION_GONE, None)),
     }
 }
 
@@ -784,146 +891,4 @@ pub async fn ask_waiting(
         Asked::NotWaiting => Err(Refusal::new(404, follow_ups::NO_LONGER_WAITING, None)),
         Asked::NoChat => Err(Refusal::new(404, CONVERSATION_GONE, None)),
     }
-}
-
-/// What a paused run was asked.
-#[derive(Default)]
-pub struct AskedOfRun {
-    /// Its question, and what the trader sent into its answer.
-    pub words: String,
-    /// The run options its question recorded.
-    pub options: Value,
-}
-
-/// What a paused run was asked (the resume rebuilds the run from it); empty
-/// when that cannot be read, which gives the web tools no words to send.
-pub async fn words_of_run(app: &Arc<AppState>, conversation: i64, run_id: &str) -> AskedOfRun {
-    let run = run_id.to_string();
-    let rows = app
-        .blocking(move |ctx| store::words_of_run(&*ctx.sqlite.conn()?, conversation, &run))
-        .await
-        .unwrap_or_else(|e| {
-            tracing::error!(
-                "The question of a paused Agent run could not be read: {}",
-                e
-            );
-            Vec::new()
-        });
-    AskedOfRun {
-        words: rows
-            .iter()
-            .map(|m| m.content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-        options: rows
-            .into_iter()
-            .next()
-            .map(|m| m.notices)
-            .unwrap_or_default(),
-    }
-}
-
-/// The answer when a resume finds the approval gone.
-pub const EXPIRED: &str = "This approval has expired, so nothing was placed. Ask again.";
-pub const ALREADY_ANSWERED: &str =
-    "This approval was already answered, so nothing more was placed.";
-pub const NOTHING_WAITING: &str = "Nothing is waiting for your approval on this answer.";
-
-fn approval_expired() -> Refusal {
-    Refusal::new(409, EXPIRED, Some(json!({"kind": "expired"})))
-}
-
-fn nothing_waiting() -> Refusal {
-    Refusal::new(409, NOTHING_WAITING, Some(json!({"kind": "input"})))
-}
-
-/// Claim the paused run for this resume (one approval resumes it once)
-/// and load its messages.
-pub async fn claim(
-    app: &Arc<AppState>,
-    run_id: &str,
-    user: &str,
-    conversation_id: i64,
-) -> Result<(PausedState, Vec<ChatMessage>), Refusal> {
-    let (run, user, now) = (run_id.to_string(), user.to_string(), app.now());
-    let (claim, messages) = app
-        .blocking(move |ctx| {
-            let conn = ctx.sqlite.conn()?;
-            let claim = match store::claim_paused(&conn, &run, &user, now)? {
-                // Another conversation's run: not this resume's to take.
-                Claim::Claimed(row) if row.conversation_id != conversation_id => {
-                    store::unclaim_paused(&conn, &run)?;
-                    Claim::NotFound
-                }
-                other => other,
-            };
-            let messages = match &claim {
-                Claim::Claimed(_) => store::run_messages(&conn, &run)?,
-                _ => None,
-            };
-            Ok((claim, messages))
-        })
-        .await
-        .map_err(|e| internal("Agent approval claim", e))?;
-    match claim {
-        Claim::Claimed(row) => {
-            let state = paused_state(&row.pending).ok_or_else(nothing_waiting)?;
-            let messages = messages
-                .and_then(|m| serde_json::from_str::<Vec<ChatMessage>>(&m).ok())
-                .unwrap_or_default();
-            Ok((state, messages))
-        }
-        Claim::NotFound => Err(nothing_waiting()),
-        Claim::Expired => Err(approval_expired()),
-        Claim::AlreadyAnswered => Err(Refusal::new(
-            409,
-            ALREADY_ANSWERED,
-            Some(json!({"kind": "input"})),
-        )),
-    }
-}
-
-/// Hand the decisions to the approval hook before the run resumes, so an
-/// approval is in the trail even if the resumed run then fails.
-pub async fn record_decisions(
-    app: &Arc<AppState>,
-    caller: &Caller,
-    ctx: &ToolCtx,
-    paused: &PausedState,
-    decisions: &HashMap<String, bool>,
-    names: &HashMap<String, String>,
-    note: Option<&str>,
-) {
-    let list: Vec<Decision> = decisions
-        .iter()
-        .map(|(id, approved)| {
-            let call = paused
-                .calls
-                .iter()
-                .find(|c| &c.call.call_id == id || &c.requirement.id == id);
-            Decision {
-                tool_call_id: id.clone(),
-                tool_name: call
-                    .map(|c| c.requirement.tool_name.clone())
-                    .or_else(|| names.get(id).cloned())
-                    .unwrap_or_else(|| "pending_tool".into()),
-                // What a bot keeps is told in its own history, which goes
-                // with the bot; the trail is kept (`bots::lasting`).
-                args: call
-                    .and_then(|c| match c.mark {
-                        None => Some(c.requirement.args.clone()),
-                        Some(_) => c.on_record.clone(),
-                    })
-                    .unwrap_or_default(),
-                approved: *approved,
-            }
-        })
-        .collect();
-    let scope = DecisionScope {
-        conversation_id: ctx.conversation_id,
-        run_id: ctx.run_id.clone(),
-        actor: caller.user.clone(),
-        note: note.map(str::to_string),
-    };
-    app.agent.approvals().decided(app, &scope, &list).await;
 }

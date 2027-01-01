@@ -157,6 +157,29 @@ change decide what is sent.
 - **FR-AI-68** A conversation shows when it was written, in Indian time: a time line above its first message, on each new day and after a quiet quarter of an hour, and the exact time of each message on hover or after a long press. (`src/lib/agent/timeStamps.ts`)
 - **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
 
+### When a bot comes back by itself
+
+- **FR-AI-200** OpenAlgo starts an answer itself when a check-back comes due or a watch is met. The message it starts with is shown as OpenAlgo's and never counts as the trader's words, for the model, a web search or a bot's memory. It is asked with the switches of the chat it was set in, and no page has to be open. (`src-tauri/src/agent/unattended/mod.rs`)
+- **FR-AI-201** At most two such answers are written at once and two starts are three seconds apart, the earliest due first, beside the trader's own chats and not in their place. What waited ten minutes is skipped, and the Inbox says so. However many look at the same moment, each starts once. (`src-tauri/src/agent/unattended/line.rs`)
+- **FR-AI-202** In an answer OpenAlgo started, every order waits for the trader's approval as anywhere, and so does everything that lasts: a note, a learned skill and a save, at every approval level. (`src-tauri/src/agent/bots/lasting.rs`)
+- **FR-AI-203** Nothing starts while the trader is signed out. An answer OpenAlgo started ends with the last signed-in browser, whatever ends that, and its open approvals end with it. Every approval also ends when OpenAlgo was switched between live and analyzer mode, or another broker account was connected, after it was asked; nothing is placed, and the trader is told why. (`src-tauri/src/agent/unattended/ties.rs`)
+- **FR-AI-204** The Inbox lists what waits on the trader from every bot: an order or a change to approve, a question, a sign-in, and what could not start, with the number beside its name. An item ends where it is answered, in the Inbox or in its chat, and when what it asks can no longer be given. (`src-tauri/src/agent/inbox/mod.rs`, `src/components/agent/Inbox.tsx`)
+- **FR-AI-205** An order is approved once. A second answer, from another window or a second click, places nothing and is told how the first one ended, and a double click never answers the next item. An order that lacks something, its quantity for example, can only be rejected. (`src-tauri/src/agent/chat/approval.rs`)
+- **FR-AI-206** What the trader writes to a question in the Inbox is their next message in that chat. It may trade only where the answer that asked could, and an order it leads to waits for its own approval. Writing in a chat answers its open questions and passes an open approval by. (`src-tauri/src/agent/inbox/answering.rs`)
+- **FR-AI-207** What waits on the trader from an answer they did not ask for can go to Telegram, WhatsApp, Slack and Discord as the group "Needs you". It says what an order would do, so no channel carries it until the trader ticks it there. (`src-tauri/src/messaging/channels/needs_you.rs`)
+- **FR-AI-208** A text that leaves OpenAlgo for a channel holds no key, nothing that stands after the name of a password, a key or a code on its line or the next, and not the broker's account number, whichever way it is read: as it is written, or as the channel draws it with its marks, escapes and unseen characters gone. Where something was masked, the message says that the rest is in the chat in OpenAlgo. (`src-tauri/src/agent/leaving.rs`)
+- **FR-AI-209** A bot can set a check-back: a time, at most 30 days ahead and in India's time, at which it comes back to the chat for what it noted. It stands above the message box with its time and note, where the trader cancels it, and the bot knows which it has set. (`src-tauri/src/agent/check_backs/mod.rs`)
+- **FR-AI-210** A check-back that came due while OpenAlgo was closed or the trader was signed out starts late and says how late. One more than 12 hours late is not started, and the Inbox says so. One that broke off with the app is closed and said, never started again. (`src-tauri/src/agent/check_backs/source.rs`)
+- **FR-AI-211** A start that is refused, with the broker logged out, the model gone or the month's limit reached, is tried again every minute for an hour. Then one item for the chat says why and stays until the bot gets through there again. (`src-tauri/src/agent/check_backs/source.rs`)
+- **FR-AI-212** The answer of a check-back or a watch also goes to the channels the trader chose for it, as text. A channel the bot names counts only in the trader's own turn of a chat that has read nothing from outside; to send to fewer is always taken. Nothing is sent after the sign-out, and the row says how each channel took it. (`src-tauri/src/agent/also_send/mod.rs`)
+- **FR-AI-213** What a bot wrote down after it read text from outside, the note of a check-back or a watch, keeps the chat marked as one that has read such text, also when the trader edits the message above it and the text goes. A broker's own words for a rejected order count as text from outside. (`src-tauri/src/agent/bots/lasting.rs`)
+- **FR-AI-214** A bot can watch for a price at or above, or at or below, a level, with no model running. Every price of the feed is judged, in the order it came, and the first that meets the level brings the bot back to the chat, once. While storing it takes long, the price is kept. (`src-tauri/src/agent/watches/prices.rs`)
+- **FR-AI-215** A watched instrument the feed says nothing of for 15 seconds is asked for. When no broker has been logged in for ten minutes of an open market, one item in the Inbox says that the prices are not read, until one is. (`src-tauri/src/agent/watches/follower.rs`, `src-tauri/src/agent/watches/notice.rs`)
+- **FR-AI-216** A bot can watch an order until it completes, is rejected or is cancelled, and comes back with how it ended. An update that was missed, by a sign-out, a lost stream or a sleep, is made up for from the order book. Where the broker sends no order updates the watch is refused, with what to do instead. (`src-tauri/src/agent/watches/orders.rs`)
+- **FR-AI-217** A watched order belongs to the broker account it was placed in, or to the sandbox. The same number in another book ends nothing. (`src-tauri/src/agent/watches/orders.rs`)
+- **FR-AI-218** A watch lasts a day for an order and a week for a price unless the trader says otherwise, 30 days at most. One whose time is over starts nothing and is shown as ended. (`src-tauri/src/agent/watches/store.rs`)
+- **FR-AI-219** The question at quit names the check-backs that wait and what the bots watch for, since neither happens while OpenAlgo is closed. (`src-tauri/src/services/lifecycle/quit.rs`)
+
 ### Orders by the Agent
 
 - **FR-AI-10** Trading is off until the trader switches it on; while it is off the model is offered no order tool. (`src-tauri/src/agent/settings/schema.rs`)
@@ -265,6 +288,11 @@ change decide what is sent.
 | Journal entries in a file | the newest 20,000 of a bot |
 | Files read | 20 a minute |
 | Agent orders only in analyzer mode | off; can be switched on |
+| Answers OpenAlgo starts itself | 2 at the same time, 3 seconds apart, 10 minutes in the line |
+| Check-backs that wait | 10 in a chat, 50 for a bot, 30 days ahead |
+| Watches | 10 in a chat, 50 for a bot, 100 in all, 30 days |
+| The note of either | 500 characters |
+| Items the Inbox keeps | the last 200 |
 | Web calls | 10 a turn (at most 50), 200 a day (at most 10,000) |
 | Time for a spoken yes | 30 seconds (5 to 300) |
 | Voice ends when nobody speaks | after 180 seconds (30 to 3,600) |
@@ -302,6 +330,21 @@ change decide what is sent.
   voice page's rules. The web applies them when ticked.
 - There are two approval levels. The web's third, Approve for me, leaves
   commands to an engine's own reviewer, and the desktop runs neither.
+- An approval also ends with the mode and the broker account it was asked
+  under, and with the sign-in where OpenAlgo started the answer. On the web it
+  stays for its time.
+- In an answer OpenAlgo started, whatever lasts waits for the trader, at Full
+  access too. The web saves it.
+- "Needs you" goes to no channel until the trader ticks it. On the web every
+  channel nobody has changed carries it.
+- A text that leaves OpenAlgo is searched for keys as it is read too, and for
+  the broker's account number. The web searches it as it is written, and not
+  for the account.
+- A channel a bot names for its answer is taken only from the trader's own turn
+  in a chat without text from outside. The web takes it anywhere.
+- A watch judges every price of the feed. The web looks every 15 seconds.
+- A watched order is told apart by its account. The web goes by the
+  trader and the number.
 - An update keeps the OpenScript and Flow guides on for the built-in bot; on
   the web every skill starts off.
 - A chat opened by a spoken line belongs to the bot on screen; the web gives it

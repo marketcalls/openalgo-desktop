@@ -369,6 +369,13 @@ export function connectorPagePath(
   return `/agent/config/connectors/custom/${connector.key}`
 }
 
+/** A path the chat or the Inbox may link to: a connector's page, and nothing else. */
+const CONNECTOR_PAGE = /^\/agent\/config\/connectors\/(?:module|custom)\/[a-z][a-z0-9_]{1,31}$/
+
+export function isConnectorPage(path: unknown): path is string {
+  return typeof path === 'string' && CONNECTOR_PAGE.test(path)
+}
+
 type Raw = Record<string, unknown>
 
 function record(value: unknown): Raw {

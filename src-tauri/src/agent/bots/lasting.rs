@@ -25,6 +25,9 @@
 //! whoever wrote the file, and they are in the prompt of each of its answers
 //! or a search away. The bot is marked for good when the file comes in
 //! (`transfer::store::mark_from_file`).
+//! An answer OpenAlgo started itself ([`crate::agent::unattended`]) waits as
+//! well, whatever its chat has read: nobody is there who asked for it, and
+//! the note it was started with was written by a model.
 //!
 //! What a chat has read is one question, [`has_read_outside`]: that mark, the
 //! label on a tool's answer (`untrusted::OUTSIDE_LABELS`) in the chat's stored
@@ -54,7 +57,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-const ASK_FIRST: &str = "Text from outside OpenAlgo may have asked for this, such as a web page, a file, an uploaded skill or a connector's answer, so the trader approves each change first. Make the call again and they are asked.";
+const ASK_FIRST: &str = "Text from outside OpenAlgo may have asked for this, such as a web page, a file, an uploaded skill or a connector's answer, or the trader was not there to ask, so the trader approves each change first. Make the call again and they are asked.";
 
 const MOVED_ON: &str = "What the trader approved has changed since, so nothing was changed. Read what holds now and make the call again: they are asked about that.";
 
@@ -69,6 +72,8 @@ pub enum Why {
     /// The bot holds something from a file the trader imported, or whether it
     /// does cannot be told.
     FromFile,
+    /// OpenAlgo started the answer itself, so no trader has just asked.
+    Unattended,
 }
 
 impl Why {
@@ -78,6 +83,7 @@ impl Why {
             Why::OutsideText => "This chat has read a web page, a file, an uploaded skill or a connector's answer, which may have asked for this.",
             Why::UploadedSkill => "This bot uses a skill you uploaded, so OpenAlgo asks before it keeps anything.",
             Why::FromFile => "This bot holds notes, skills or instructions from a file you imported, so OpenAlgo asks before it keeps anything.",
+            Why::Unattended => "OpenAlgo started this answer itself, while you were not asking, so it asks before anything is kept.",
         }
     }
 }
@@ -91,6 +97,8 @@ pub struct Asker {
     pub outside: bool,
     /// The run was given an uploaded skill.
     pub uploaded_skill: bool,
+    /// OpenAlgo started the run itself ([`crate::agent::unattended`]).
+    pub unattended: bool,
     /// The [`mark`] of the change the trader approved.
     pub approved: Option<String>,
 }
@@ -106,6 +114,7 @@ impl Asker {
             conversation: ctx.conversation_id,
             outside: ctx.outside.was_read(),
             uploaded_skill: ctx.scope.skills.any_uploaded_on(),
+            unattended: ctx.unattended.is_some(),
             approved: approved.map(str::to_string),
         }
     }
@@ -131,13 +140,16 @@ impl Asker {
         if from_file {
             return Some(Why::FromFile);
         }
-        let chat = self.conversation?;
-        has_read_outside(conn, chat)
-            .unwrap_or_else(|e| {
+        let read_outside = self.conversation.is_some_and(|chat| {
+            has_read_outside(conn, chat).unwrap_or_else(|e| {
                 tracing::error!("What an Agent chat has read could not be told: {}", e);
                 true
             })
-            .then_some(Why::OutsideText)
+        });
+        if read_outside {
+            return Some(Why::OutsideText);
+        }
+        self.unattended.then_some(Why::Unattended)
     }
 
     /// Whether the trader approves this change, or has.
@@ -222,13 +234,36 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 
 /// Mark the chat, for good, as one whose answers may follow text from
 /// outside that no stored run shows: an uploaded skill's description, which
-/// is in the prompt alone. Called before the model is asked, so that neither
-/// a stop nor a crash loses it.
+/// is in the prompt alone, what came with a message OpenAlgo started an
+/// answer with, or a note a bot made of it ([`note_outside`]). Called before
+/// the model is asked, so that neither a stop nor a crash loses it.
 pub fn remember_outside(conn: &Connection, chat: i64) -> Result<()> {
     conn.execute(
         "UPDATE ag_conversation SET read_outside = 1 WHERE id = ?1 AND read_outside = 0",
         [chat],
     )?;
+    Ok(())
+}
+
+/// A bot writes something down in `chat` that stands in later answers there,
+/// the note of a check-back or a watch say, in an answer that has read text
+/// from outside itself (`outside`) or after one that has. The note may say
+/// what that text asked for, and it stays when the trader edits the message
+/// above it and the page goes, so the chat stays marked. In the transaction
+/// that writes it.
+pub fn note_outside(conn: &Connection, chat: i64, outside: bool) -> Result<()> {
+    if outside || has_read_outside(conn, chat)? {
+        remember_outside(conn, chat)?;
+    }
+    Ok(())
+}
+
+/// What a bot said in one chat is written into another, a report say: the
+/// other has read whatever the first has. In the transaction that writes it.
+pub fn carry_outside(conn: &Connection, from: i64, into: i64) -> Result<()> {
+    if has_read_outside(conn, from)? {
+        remember_outside(conn, into)?;
+    }
     Ok(())
 }
 

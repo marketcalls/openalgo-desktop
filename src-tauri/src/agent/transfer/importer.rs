@@ -235,6 +235,7 @@ impl Writer<'_> {
                 tools: message.tools.as_ref(),
                 notices: None,
                 sent_mid_turn: false,
+                origin: message.origin,
             };
             insert_message(self.tx, id, &new, message.created_at)?;
         }

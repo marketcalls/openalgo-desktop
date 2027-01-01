@@ -6,11 +6,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   Bot,
   BuiltinBot,
   Conversation,
+  InboxItem,
   ListConversationsParams,
   MessageHit,
   SearchMessagesParams,
@@ -77,8 +79,12 @@ let asked: Array<ListConversationsParams | undefined> = []
 let searched: SearchMessagesParams[] = []
 let opened: Array<[number, number | undefined]> = []
 
+let inbox: InboxItem[] = []
+let found: MessageHit[] = []
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  getInbox: async () => ({ rows: inbox, count: inbox.length }),
   listBots: async () => ({
     bots: [{ ...OPTIONS_DESK, ...shelf.desk }, ...shelf.bots],
     builtin: shelf.builtin,
@@ -103,7 +109,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
   searchMessages: async (params: SearchMessagesParams) => {
     searched.push(params)
-    return [hit(2, 21, 'assistant'), hit(1, 11, 'user')]
+    return found
   },
   getConversation: async (id: number, through?: number) => {
     opened.push([id, through])
@@ -124,13 +130,17 @@ beforeEach(() => {
   shelf.updated = []
   searched = []
   opened = []
+  inbox = []
+  found = [hit(2, 21, 'assistant'), hit(1, 11, 'user')]
 })
 
 function renderSidebar(first: Partial<ConversationSidebarProps>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (props: Partial<ConversationSidebarProps>) => (
     <QueryClientProvider client={client}>
-      <ConversationSidebar activeId={null} onNewChat={vi.fn()} onSelect={vi.fn()} {...props} />
+      <MemoryRouter>
+        <ConversationSidebar activeId={null} onNewChat={vi.fn()} onSelect={vi.fn()} {...props} />
+      </MemoryRouter>
     </QueryClientProvider>
   )
   const view = render(ui(first))
@@ -355,7 +365,9 @@ describe('ConversationSidebar answering', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <AgentEvents />
-        <ConversationSidebar activeId={1} onNewChat={vi.fn()} onSelect={vi.fn()} />
+        <MemoryRouter>
+          <ConversationSidebar activeId={1} onNewChat={vi.fn()} onSelect={vi.fn()} />
+        </MemoryRouter>
       </QueryClientProvider>
     )
     await userEvent.click(await screen.findByRole('button', { name: 'Options desk' }))
@@ -426,6 +438,38 @@ describe('ConversationSidebar answering', () => {
   })
 })
 
+describe('ConversationSidebar Inbox', () => {
+  const waits = {
+    id: 1,
+    bot_id: null,
+    conversation_id: 8,
+    kind: 'failed',
+    origin: 'check_back',
+    subject: 'Opening range',
+    text: 'The model it used is gone.',
+    card: {},
+    created_at: '2026-12-04T09:00:00+00:00',
+  } as unknown as InboxItem
+
+  it.each(['0', '1'])(
+    'counts what waits, open or folded (%s), and opens its chat',
+    async (folded) => {
+      window.localStorage.setItem('oa-agent-sidebar-collapsed', folded)
+      inbox = [waits]
+      const onSelect = vi.fn()
+      renderSidebar({ onSelect })
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Inbox, 1 waiting on you' }))
+      await userEvent.click(await screen.findByRole('button', { name: /Opening range/ }))
+      await userEvent.click(screen.getByRole('button', { name: 'Open the chat' }))
+
+      await waitFor(() => expect(onSelect).toHaveBeenCalled())
+      expect(opened).toEqual([[8, undefined]])
+      expect(screen.queryByRole('dialog')).toBeNull()
+    }
+  )
+})
+
 describe('ConversationSidebar search', () => {
   const box = () => screen.getByRole('searchbox', { name: 'Search chats' })
   const list = () => screen.findByRole('button', { name: /^Nifty outlook/ })
@@ -443,6 +487,18 @@ describe('ConversationSidebar search', () => {
     expect(within(found).getByText('You:', { exact: false })).toBeInTheDocument()
     expect(screen.queryByText('Nifty outlook')).toBeNull()
     expect(searched).toEqual([{ q: 'nifty', surface: ['chat', 'voice'], limit: 40 }])
+  })
+
+  it('says OpenAlgo wrote the message it started an answer with', async () => {
+    found = [{ ...hit(1, 11, 'user'), origin: 'watch' }]
+    renderSidebar({})
+    await list()
+
+    await userEvent.type(box(), 'nifty')
+
+    const region = await screen.findByRole('region', { name: 'Messages found' })
+    expect(within(region).getByText('OpenAlgo:', { exact: false })).toBeInTheDocument()
+    expect(within(region).queryByText('You:', { exact: false })).toBeNull()
   })
 
   it('searches nothing for one letter, and Escape brings the chats back', async () => {

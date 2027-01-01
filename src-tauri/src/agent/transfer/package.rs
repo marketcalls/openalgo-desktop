@@ -8,6 +8,7 @@
 
 use crate::agent::bots::service::MAX_BOTS as BOTS_A_TRADER_MAKES;
 use crate::agent::skills::uploads::Pack;
+use crate::agent::unattended::TurnOrigin;
 use crate::error::AppError;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -103,6 +104,8 @@ pub struct LearnedSkill {
 pub struct Message {
     pub role: &'static str,
     pub content: String,
+    /// What wrote it where the trader did not.
+    pub origin: Option<TurnOrigin>,
     pub created_at: DateTime<Utc>,
     /// The steps of an answer, as the page draws them.
     pub tools: Option<Value>,

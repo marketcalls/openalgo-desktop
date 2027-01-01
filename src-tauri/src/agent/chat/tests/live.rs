@@ -3,7 +3,9 @@
 //! nobody approved, and ends with its chat, the session and the app.
 
 use super::*;
+use crate::agent::chat::{hold, Caller};
 use crate::agent::contract::model::{ModelError, ModelResolver, ResolvedModel};
+use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::{self, store};
 use futures_util::FutureExt;
 use tokio::sync::Notify;
@@ -208,19 +210,22 @@ async fn an_order_asked_for_with_nobody_there_is_never_placed() {
     let late = json!({"run_id": run, "conversation_id": conv, "decisions": {"c9": true}});
     let (s, v) = h.json("POST", "/agent/api/chat/confirm", Some(late)).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(v["message"], crate::agent::chat::build::EXPIRED);
+    assert_eq!(v["message"], crate::agent::chat::approval::EXPIRED);
     assert_eq!(h.fake.sent().len(), 1);
 }
 
 /// Refused before the pause is claimed, so the card still works.
 #[tokio::test]
 async fn an_approval_given_while_the_chat_answers_can_be_given_again() {
-    let (reply, go_on) = held("Thinking", Reply::Text(vec!["."]));
-    let h = harness(vec![order(), reply, Reply::Text(vec!["Placed."])]).await;
+    let h = harness(vec![order(), Reply::Text(vec!["Placed."])]).await;
     h.ctx().agent.set_toolkits(TEST_TOOLKITS);
     let (confirm, conv) = paused(&h).await;
-    let (_, body) =
-        asked_until_words(&h, json!({"message": "and why?", "conversation_id": conv})).await;
+    idle(&h).await;
+    let caller = Caller {
+        user: USER.into(),
+        session: h.browser_session().to_string(),
+    };
+    let answers = hold(h.ctx(), &caller, conv, "", Surface::Chat).await;
     let approve =
         json!({"run_id": confirm["run_id"], "conversation_id": conv, "decisions": {"c9": true}});
     let (s, v) = h
@@ -230,8 +235,7 @@ async fn an_approval_given_while_the_chat_answers_can_be_given_again() {
         (s, v["kind"].as_str()),
         (StatusCode::CONFLICT, Some("busy"))
     );
-    go_on.notify_one();
-    rest(body).await;
+    drop(answers.unwrap());
     let (s, f, raw) = h.chat("/agent/api/chat/confirm", approve).await;
     assert_eq!(s, StatusCode::OK, "{}", raw);
     assert_eq!(

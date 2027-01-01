@@ -9,10 +9,11 @@
 //! [`follow`] reads it again from any page (web openalgo#2604, #2749).
 //!
 //! - [`request`]: the request's fields; [`build`]: one run's tools, prompt
-//!   and history; [`operator_history`]: the trader's earlier messages the
+//!   and history; [`approval`]: what a paused run was asked, and its claim; [`operator_history`]: the trader's earlier messages the
 //!   web tools may take words from; [`start`] and [`resume`]: a new turn
 //!   and an approval.
 
+pub mod approval;
 pub mod build;
 pub mod operator_history;
 pub mod request;
@@ -27,6 +28,7 @@ use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
 use crate::agent::run::tape::Follower;
 use crate::agent::run::{self, PausedState, Resume, RunSpec, Start};
 use crate::agent::stream::{Slot, STREAMS_BUSY_MESSAGE};
+use crate::agent::unattended::{self, line, Opening, TurnEnd};
 use crate::state::AppState;
 use build::{RunParts, Turnkey};
 use genai::chat::{Binary, ChatMessage, ContentPart, MessageContent};
@@ -122,6 +124,19 @@ async fn hold_and_build(
     Ok((answering, parts?))
 }
 
+/// Who asks a new turn of a conversation.
+enum Asks<'a> {
+    /// The trader: a question typed now, or the messages of its list with
+    /// these ids, as one.
+    Trader(&'a [i64]),
+    /// OpenAlgo itself ([`crate::agent::unattended`]).
+    Itself(&'a Opening),
+}
+
+/// What a turn holds its place among the answers with: dropping it makes
+/// room for another.
+type Room = Box<dyn Send>;
+
 /// One turn of a conversation: a question typed now, or the messages
 /// `waiting` of its list as one (`POST /agent/api/chat/stream` and
 /// [`crate::agent::follow_ups`]).
@@ -131,8 +146,50 @@ pub async fn start(
     body: &Map<String, Value>,
     waiting: &[i64],
 ) -> Result<Streaming, Refusal> {
-    let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
+    let asked = ask(app, caller, body, Asks::Trader(waiting), Box::new(slot));
+    Ok(asked.await?.1)
+}
+
+/// One turn OpenAlgo starts itself, in its own `slot`; the run's id. Its
+/// chat may have no page: nobody follows its frames until one opens.
+pub(crate) async fn start_unattended(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    body: &Map<String, Value>,
+    opening: &Opening,
+    slot: line::Slot,
+) -> Result<String, Refusal> {
+    let asked = ask(app, caller, body, Asks::Itself(opening), Box::new(slot));
+    Ok(asked.await?.0)
+}
+
+/// The trader's words a turn runs with: its message, or, where OpenAlgo asks
+/// itself, what it was set with, else the last the trader typed in the chat.
+async fn operator_words(
+    app: &Arc<AppState>,
+    asks: &Asks<'_>,
+    message: &str,
+) -> Result<String, Refusal> {
+    match asks {
+        Asks::Trader(_) => Ok(message.to_string()),
+        Asks::Itself(Opening {
+            search_words: Some(words),
+            ..
+        }) => Ok(words.clone()),
+        Asks::Itself(opening) => build::last_typed(app, opening.conversation).await,
+    }
+}
+
+/// Ask one turn: its run's id, and its frames.
+async fn ask(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    body: &Map<String, Value>,
+    asks: Asks<'_>,
+    room: Room,
+) -> Result<(String, Streaming), Refusal> {
+    let asked_at = app.now();
     let api_key = build::preconditions(app).await?;
     let message = request::message_of(body)?;
     let surface = request::surface_of(body)?;
@@ -143,19 +200,22 @@ pub async fn start(
     let (conversation, opened_here) =
         build::conversation_for(app, caller, body, &message, surface).await?;
     let lines = request::runtime_lines(body.get("chart_context"));
+    let run_id = uuid::Uuid::new_v4().to_string();
     let key = Turnkey {
         caller: caller.clone(),
-        run_id: uuid::Uuid::new_v4().to_string(),
+        run_id: run_id.clone(),
         conversation: conversation.clone(),
         surface,
         api_key,
-        operator_message: message.clone(),
+        operator_message: operator_words(app, &asks, &message).await?,
+        question: message.clone(),
+        started_for: match &asks {
+            Asks::Trader(_) => None,
+            Asks::Itself(opening) => Some(opening.started_for),
+        },
         trading_asked: request::trading_asked(body),
         web_search,
-        chart_context: body
-            .get("chart_context")
-            .and_then(Value::as_object)
-            .cloned(),
+        chart_context: request::chart_context_of(body),
         runtime_lines: lines.clone(),
         model_id,
         effort: effort.clone(),
@@ -179,22 +239,28 @@ pub async fn start(
         attachments::stored_metadata(&files),
     );
     build::keep_first_model(app, conversation.id, model_id, parts.bot_model).await;
-    let user_row = match waiting {
-        [] => build::store_user_message(app, conversation.id, &message, notices).await?,
-        ids => Some(build::ask_waiting(app, conversation.id, ids, &message, notices).await?),
+    let user_row = match &asks {
+        Asks::Trader([]) => {
+            build::store_user_message(app, conversation.id, &message, notices).await?
+        }
+        Asks::Trader(ids) => {
+            Some(build::ask_waiting(app, conversation.id, ids, &message, notices).await?)
+        }
+        Asks::Itself(opening) => Some(build::store_opening(app, opening, notices).await?),
     };
     let input = model_input(&message, &files);
-    Ok(launch(
+    let streaming = launch(
         app,
         caller,
         parts,
         user_row.map(WireId::Number).unwrap_or_default(),
         Start::Fresh(input),
         Held {
-            _slot: slot,
+            _room: room,
             answering,
         },
-    ))
+    );
+    Ok((run_id, streaming))
 }
 
 /// What the model reads for the turn: the message, the text files and
@@ -221,10 +287,10 @@ fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage 
 }
 
 /// What a turn holds until its answer is stored, and gives back when it is
-/// dropped. The slot goes first, so a page that sees the answer end finds
+/// dropped. The room goes first, so a page that sees the answer end finds
 /// room for the next one.
 struct Held {
-    _slot: Slot,
+    _room: Room,
     answering: Answering,
 }
 
@@ -250,8 +316,15 @@ fn launch(
         told_first,
         model_id,
         switches,
+        asked_under,
     } = parts;
-    let noticed = bots::notice::Chat::of(&ctx, model_id);
+    let started = ctx.unattended.map(|s| (s, ctx.run_id.clone()));
+    // Nothing is noticed after an answer nobody asked for: the trader said
+    // nothing in it.
+    let noticed = match started {
+        None => bots::notice::Chat::of(&ctx, model_id),
+        Some(_) => None,
+    };
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
@@ -266,6 +339,7 @@ fn launch(
         history,
         user_message_id,
         start,
+        asked_under,
     };
     if let Some(switches) = switches {
         turn.steering().open(switches, bot);
@@ -278,7 +352,18 @@ fn launch(
     }
     let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
-        run::drive(spec, client, out).await;
+        let (ended, answer) = run::drive(spec, client, out).await;
+        if let Some((started_for, run_id)) = started {
+            let end = TurnEnd {
+                started_for,
+                user: caller.user.clone(),
+                conversation,
+                run_id,
+                ended,
+                answer,
+            };
+            unattended::ended(&me, &end).await;
+        }
         // Before the chat is free: what waits in it reads the summary.
         long_chats::after_turn(&me, &caller, conversation, model_id).await;
         let pass = noticed.and_then(|chat| bots::notice::begin(&me, &caller, chat));
@@ -327,8 +412,17 @@ pub async fn follow(
     }))
 }
 
-/// `POST /agent/api/chat/confirm`: resume a paused run with the trader's
-/// decisions.
+/// The run a request names.
+fn run_id_of(named: &str) -> Result<String, Refusal> {
+    let run_id = named.trim();
+    if run_id.is_empty() {
+        return Err(Refusal::bad_request("A run_id is required"));
+    }
+    Ok(run_id.to_string())
+}
+
+/// `POST /agent/api/chat/confirm`, and an approval given in the Inbox:
+/// resume a paused run with the trader's decisions.
 pub async fn resume(
     app: &Arc<AppState>,
     caller: &Caller,
@@ -337,13 +431,10 @@ pub async fn resume(
     let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
-    let run_id = request::text_of(&body, "run_id").trim().to_string();
-    if run_id.is_empty() {
-        return Err(Refusal::bad_request("A run_id is required"));
-    }
+    let run_id = run_id_of(&request::text_of(&body, "run_id"))?;
     let conversation_id = build::whole_number(body.get("conversation_id"))
         .ok_or_else(|| Refusal::bad_request("conversation_id must be a whole number"))?;
-    let conversation = build::owned_conversation(app, conversation_id, &caller.user)
+    let mut conversation = build::owned_conversation(app, conversation_id, &caller.user)
         .await?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
     let session_id = Some(request::text_of(&body, "session_id").trim().to_string())
@@ -354,23 +445,15 @@ pub async fn resume(
     if decisions.is_empty() {
         return Err(Refusal::bad_request("At least one decision is required"));
     }
-    let note: Option<String> = Some(
-        request::text_of(&body, "note")
-            .trim()
-            .chars()
-            .take(500)
-            .collect::<String>(),
-    )
-    .filter(|n| !n.is_empty());
+    let note = request::note_of(&body);
     let surface = request::surface_of(&body)?;
     let effort = request::effort_of(&body)?;
-    let asked = build::words_of_run(app, conversation.id, &run_id).await;
+    let asked = approval::words_of_run(app, conversation.id, &run_id, &caller.user).await;
     let (stored_effort, stored_lines, stored_web) = request::run_options_of(&asked.options);
     let lines = Some(request::runtime_lines(body.get("chart_context")))
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
     let model_id = build::model_id_of(&body)?;
-    let mut conversation = conversation;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
         caller: caller.clone(),
@@ -378,14 +461,14 @@ pub async fn resume(
         conversation,
         surface,
         api_key,
+        question: String::new(),
         operator_message: asked.words,
+        // What its run was started for is kept with it.
+        started_for: None,
         trading_asked: request::trading_asked(&body),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
-        chart_context: body
-            .get("chart_context")
-            .and_then(Value::as_object)
-            .cloned(),
+        chart_context: request::chart_context_of(&body),
         runtime_lines: lines,
         model_id,
         effort: effort.or(stored_effort),
@@ -395,11 +478,19 @@ pub async fn resume(
     };
     // Before the pause is claimed: a chat that is still answering refuses
     // the approval, and the card can be approved again.
-    let (answering, parts) = hold_and_build(app, key).await?;
-    let (paused, messages) = build::claim(app, &run_id, &caller.user, conversation_id).await?;
+    let (answering, parts) = match hold_and_build(app, key).await {
+        Ok(held) => held,
+        Err(r) => return Err(approval::busy_or_over(app, &run_id, r).await),
+    };
+    let of = approval::ApprovalOf {
+        run_id: run_id.clone(),
+        user: caller.user.clone(),
+        conversation_id,
+    };
+    let (paused, messages) = approval::claim(app, of, &decisions).await?;
     // Answered here, so a spoken yes can no longer approve it.
     app.agent.voice().windows.forget(&run_id);
-    build::record_decisions(
+    approval::record_decisions(
         app,
         caller,
         &parts.ctx,
@@ -410,12 +501,12 @@ pub async fn resume(
     )
     .await;
     let user_message_id = paused.user_message_id.clone();
-    let start = Start::Resume(Resume {
+    let start = Start::Resume(Box::new(Resume {
         decisions,
         note,
         paused,
         messages,
-    });
+    }));
     Ok(launch(
         app,
         caller,
@@ -423,7 +514,7 @@ pub async fn resume(
         user_message_id,
         start,
         Held {
-            _slot: slot,
+            _room: Box::new(slot),
             answering,
         },
     ))
@@ -433,11 +524,8 @@ pub async fn resume(
 /// effort; a run that already ended or is not this session's answers the
 /// same (D-015: only a session that started or follows it stops it).
 pub fn cancel(app: &AppState, caller: &Caller, run_id: &str) -> Result<Value, Refusal> {
-    let run_id = run_id.trim();
-    if run_id.is_empty() {
-        return Err(Refusal::bad_request("A run_id is required"));
-    }
-    app.agent.runs().cancel(run_id, &caller.session);
+    let run_id = run_id_of(run_id)?;
+    app.agent.runs().cancel(&run_id, &caller.session);
     tracing::info!("Agent run {} cancelled by {}", run_id, caller.user);
     Ok(json!({"status": "success", "message": "Cancellation requested", "run_id": run_id}))
 }

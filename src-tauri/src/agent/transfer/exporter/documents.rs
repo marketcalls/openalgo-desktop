@@ -5,6 +5,7 @@
 use crate::error::Result;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 #[derive(Serialize)]
 pub struct Manifest {
@@ -112,7 +113,7 @@ pub struct Chat {
 pub struct Message {
     pub role: String,
     pub content: String,
-    /// Who wrote a message the trader did not type; the desktop has none.
+    /// What wrote a message the trader did not type.
     pub origin: Option<String>,
     pub created_at: Value,
     pub tools: Option<Value>,
@@ -135,8 +136,10 @@ pub struct Connector {
     pub use_for: String,
     pub header_names: Vec<String>,
     pub auth_method: Option<&'static str>,
-    pub tool_permissions: Map<String, Value>,
-    pub default_permission: Option<String>,
+    /// What each of its tools may do here. An import takes none of it: there
+    /// every tool asks first.
+    pub tool_permissions: BTreeMap<String, &'static str>,
+    pub default_permission: &'static str,
     pub enabled: bool,
 }
 

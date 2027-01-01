@@ -55,15 +55,11 @@ import { ChevronRight } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { connectorRequest, isConnectorRequest } from '@/lib/agent/connectorRequest'
 import { failedActions } from '@/lib/agent/failedActions'
-import { isKeepTool, keepChange } from '@/lib/agent/keeps'
 import { type BotLook, BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { turnMedia } from '@/lib/agent/media'
-import { isSaveTool, shownWhole } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -76,18 +72,16 @@ import {
   AnswerTableHead,
   AnswerTableRow,
 } from './AnswerTable'
+import { lacksDetails, placesOrders, WaitingCalls } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider } from './CompactionNote'
-import { ConnectorRequestCard } from './ConnectorRequestCard'
-import { KeepRequest } from './KeepRequest'
 import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { ExactTimeLine, useExactTime } from './MessageTime'
-import { OrderApproval } from './OrderApproval'
+import { OpeningLine } from './OpeningLine'
 import { QuestionCard } from './QuestionCard'
-import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
@@ -392,86 +386,23 @@ function PendingConfirm({
     [onConfirm, pending.requirements]
   )
 
-  // A call missing a required argument would be approved as an order with no
-  // symbol or quantity, and refused by the tool only after the approval. The
-  // server names what is missing from the tool's own signature, so a tool that
-  // takes no arguments at all (cancel every order, close every position) is
-  // not mistaken for one whose details were lost.
-  // A save says on its own card what it could not show.
-  const missing = pending.requirements
-    .filter((requirement) => !isSaveTool(requirement.tool_name))
-    .flatMap((requirement: ConfirmRequirement) => requirement.missing ?? [])
-  const incomplete =
-    missing.length > 0 ||
-    pending.requirements.some(
-      ({ tool_name, args, missing }) =>
-        (isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])) ||
-        (isKeepTool(tool_name) && keepChange(tool_name, args ?? {}) === null) ||
-        (isConnectorRequest(tool_name) && connectorRequest(args ?? {}) === null)
-    )
+  const incomplete = lacksDetails(pending.requirements)
 
   // The run was bound to the sandbox, or its bot was moved there since: the
   // server sends the order there either way.
   const toSandbox = pending.paper || sandboxBot
-  const placesOrders = pending.requirements.some(
-    ({ tool_name }) =>
-      !isSaveTool(tool_name) && !isKeepTool(tool_name) && !isConnectorRequest(tool_name)
-  )
 
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/60 bg-amber-50 p-3 dark:border-amber-600/60 dark:bg-amber-950/40">
       <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
         This turn is waiting for your approval.
       </p>
-      {toSandbox && placesOrders && (
+      {toSandbox && placesOrders(pending.requirements) && (
         <p className="text-xs text-amber-900 dark:text-amber-200">
           This bot trades in the sandbox. What you approve goes there, not to your broker.
         </p>
       )}
-      <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) =>
-          isSaveTool(requirement.tool_name) ? (
-            <SaveRequest
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-              reason={requirement.reason}
-            />
-          ) : isKeepTool(requirement.tool_name) ? (
-            <KeepRequest
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-              reason={requirement.reason}
-            />
-          ) : isConnectorRequest(requirement.tool_name) ? (
-            <ConnectorRequestCard
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-              reason={requirement.reason}
-            />
-          ) : (
-            <li
-              key={requirement.id || requirement.tool_call_id}
-              className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
-            >
-              {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
-              <OrderApproval
-                requirement={requirement}
-                runId={pending.runId}
-                toSandbox={toSandbox}
-              />
-            </li>
-          )
-        )}
-      </ul>
-      {missing.length > 0 && (
-        <p className="text-xs text-amber-900 dark:text-amber-200">
-          Some details did not arrive ({missing.join(', ')}), so this cannot be approved. Reject it
-          and ask again.
-        </p>
-      )}
+      <WaitingCalls calls={pending.requirements} runId={pending.runId} toSandbox={toSandbox} />
       {pending.level ? (
         <p className="text-xs text-muted-foreground" data-approval-level>
           Approval level: {pending.level}
@@ -587,6 +518,18 @@ export const Message = memo(function Message({
         summary={message.compaction.summary}
         by={message.compaction.by}
         onUndo={onUndoFreshStart}
+        className={className}
+      />
+    )
+  }
+
+  if (message.role === 'user' && message.origin) {
+    return (
+      <OpeningLine
+        id={message.id}
+        origin={message.origin}
+        content={message.content}
+        time={time}
         className={className}
       />
     )

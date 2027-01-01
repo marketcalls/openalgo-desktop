@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage } from '@/api/agent'
+import type { ChatMessage, InboxItem, MessageOrigin } from '@/api/agent'
 import { sumUsage } from '@/components/agent/UsageBadge'
 import { hydrateMessages } from './hydrate'
 import { OPENUI_VIZ } from './viz'
@@ -309,14 +309,7 @@ describe('hydrateMessages', () => {
       session_id: 'session-1',
       requirements: [],
     }
-    const open = {
-      conversation_id: 7,
-      kind: 'approval' as const,
-      run_id: 'run-1',
-      state: 'open' as const,
-      created_at: '2026-01-01T00:00:00+00:00',
-      expires_at: null,
-    }
+    const open = { kind: 'approval', run_id: 'run-1' } as InboxItem
     const rows = [
       storedMessage({ id: 1, notices: [confirm] }),
       storedMessage({ id: 2, content: 'A report.' }),
@@ -326,6 +319,22 @@ describe('hydrateMessages', () => {
     expect(hydrateMessages(rows, [{ ...open, run_id: 'run-2' }])[0].pending).toBeNull()
     // Expired, or ended at a restart: it is the newest message, and over.
     expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
+  })
+
+  it('says which messages OpenAlgo wrote, and reads no other word as one', () => {
+    const origins = ['check_back', 'watch', 'routine', null, undefined, 'somebody']
+    const rows = origins.map((origin, index) =>
+      storedMessage({ id: index + 1, role: 'user', origin: origin as MessageOrigin })
+    )
+
+    expect(hydrateMessages(rows).map((message) => message.origin)).toEqual([
+      'check_back',
+      'watch',
+      'routine',
+      null,
+      null,
+      null,
+    ])
   })
 
   it('keeps where a stored step stands in the answer and what became of it', () => {

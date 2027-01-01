@@ -31,6 +31,9 @@ pub struct Hit {
     pub conversation_id: i64,
     pub message_id: i64,
     pub role: String,
+    /// What OpenAlgo wrote the message for; none for the trader's words and
+    /// for an answer.
+    pub origin: Option<String>,
     pub created_at: Value,
     #[serde(flatten)]
     pub line: Line,
@@ -69,7 +72,7 @@ pub fn search(
     };
     let mut st = conn.prepare(
         "SELECT m.conversation_id, m.id, m.role, m.created_at, m.content,
-                c.title, c.bot_id, c.surface
+                c.title, c.bot_id, c.surface, m.origin
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
          WHERE c.user_id = ?1
            AND m.role IN ('user', 'assistant')
@@ -92,6 +95,7 @@ pub fn search(
                     title: r.get(5)?,
                     bot_id: r.get(6)?,
                     surface: r.get(7)?,
+                    origin: r.get(8)?,
                 })
             },
         )?

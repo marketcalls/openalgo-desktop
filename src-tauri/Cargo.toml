@@ -161,6 +161,9 @@ anyhow = "1.0"
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# How wide a character is in a fixed-width font: the tables the Agent sends
+# to the alert channels are aligned with it.
+unicode-width = "0.2"
 
 # Exact decimal money (sandbox engine)
 rust_decimal = { version = "1", default-features = false, features = ["std"] }

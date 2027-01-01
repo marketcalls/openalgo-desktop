@@ -48,12 +48,13 @@ Feature: Messages on Telegram, WhatsApp, Slack and Discord
       | an order fills in the sandbox            |
 
   # Source: src-tauri/src/messaging/channels/settings.rs
-  # Test: src-tauri/src/messaging/channels/settings/tests.rs "with_nothing_saved_the_bots_receive_everything_and_webhooks_nothing"
+  # Test: src-tauri/src/messaging/channels/settings/tests.rs "with_nothing_saved_the_bots_receive_every_order_and_webhooks_nothing"
   # Test: src-tauri/src/messaging/channels/settings/tests.rs "slack_cannot_be_switched_on_without_a_webhook"
   @FR-MSG-03
   Scenario: A new installation
     Given the trader has never opened the Alerts page
-    Then Telegram and WhatsApp receive every group once their bots run
+    Then Telegram and WhatsApp receive every group of orders once their bots run
+    And no channel receives "Needs you"
     And Slack and Discord are off
     And they cannot be switched on before a webhook is saved
 
@@ -97,12 +98,14 @@ Feature: Messages on Telegram, WhatsApp, Slack and Discord
   # Source: src-tauri/src/messaging/channels/notice.rs
   # Test: src-tauri/src/messaging/channels/subscriber/tests.rs "a_whatsapp_logout_reaches_every_channel_that_is_on_whatever_its_groups"
   # Test: src-tauri/src/messaging/whatsapp/mod.rs "a_logout_is_told_once_until_paired_again_or_unlinked"
+  # Test: src-tauri/src/messaging/channels/notice.rs "a_logout_waits_in_the_inbox_until_it_is_over"
   @FR-MSG-06
   Scenario: WhatsApp logs the app out
     Given WhatsApp alerts and Slack are on, and Slack receives no order group
     When WhatsApp logs the linked device out
     Then Slack gets one message that says so and where to pair again
     And a channel that is switched off gets nothing
+    And the Agent's Inbox shows it until the device is paired again or unlinked
 
   # Source: src-tauri/src/messaging/telegram/bot.rs
   # Test: src-tauri/src/messaging/telegram/bot.rs "every_command_and_button_passes_the_gate"

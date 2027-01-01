@@ -718,16 +718,6 @@ export interface Conversation {
   queued?: number
 }
 
-/** A request in a chat that still waits on the trader. */
-export interface OpenRequest {
-  conversation_id: number
-  kind: 'approval'
-  run_id: string
-  state: 'open'
-  created_at: string
-  expires_at: string | null
-}
-
 /**
  * A bot: its own instructions, model and tool scope.
  *
@@ -974,6 +964,114 @@ export interface ConfirmRequirement {
   reason?: string
 }
 
+/**
+ * Where an item came from: what OpenAlgo started the answer for, `chat` for a
+ * chat the trader asked in, or `channel` for an alert channel.
+ */
+export type InboxOrigin = MessageOrigin | 'chat' | 'channel'
+
+/**
+ * What waits on the trader: `approval` (a call), `question` (a bot's
+ * question), `sign_in` (a connector a run waits on), `failed` (an answer
+ * OpenAlgo could not start, one per failure streak) or `channel` (an alert
+ * channel that stopped: WhatsApp logged OpenAlgo out). The web's `engine` and
+ * `offer` are not here: the desktop has neither.
+ */
+export type InboxKind = 'approval' | 'question' | 'sign_in' | 'failed' | 'channel'
+
+/** The alert channel a `channel` item says stopped. */
+export type StoppedChannel = 'whatsapp'
+
+/** One call of a run's approval, as its `confirm` card showed it. */
+export interface InboxRequirement {
+  id: string
+  tool_call_id: string
+  tool_name: string
+  args: Record<string, unknown>
+  /** Arguments the call lacks: it cannot be approved, only rejected. */
+  missing: string[]
+  kind: 'order' | 'connector' | 'confirmation'
+  /** What approving it does, in one sentence. */
+  summary: string
+  /** Desktop: why the trader is asked, where the call would run without a card elsewhere. */
+  reason?: string
+}
+
+/** What an item shows and what answering it sends; its fields depend on its kind. */
+export interface InboxCard {
+  /** An approval's run: an API model's paused run. */
+  source?: 'api'
+  requirements?: InboxRequirement[]
+  /**
+   * Whether the turn that asked could place orders: a paused run's resumed run
+   * keeps it, and a question's answer runs with it.
+   */
+  trading?: boolean
+  /** An order of it goes to the sandbox. */
+  paper?: boolean
+  /** A question's questions, in the `ask_trader` card's shape. */
+  questions?: unknown[]
+  /** A report's text, for a question its run asked. */
+  report?: string
+  /** The page that fixes a failure, a sign-in or a stopped channel. */
+  fix?: string
+  /** The alert channel that stopped, on a `channel` item. */
+  channel?: StoppedChannel
+}
+
+/** One thing that waits on the trader. Every surface reads the same item. */
+export interface InboxItem {
+  id: number
+  bot_id: number | null
+  /** The chat it is answered in; null where it has none. */
+  conversation_id: number | null
+  kind: InboxKind
+  origin: InboxOrigin
+  subject: string
+  text: string
+  /** An OpenAlgo page it points to, such as a connector's. */
+  link?: string | null
+  card: InboxCard
+  run_id: string | null
+  request_id: string | null
+  routine_id: number | null
+  state: 'open' | 'settled'
+  /** UTC ISO of an approval's deadline. */
+  expires_at: string | null
+  settled_at: string | null
+  outcome: string | null
+  created_at: string
+  /** Where its conversation was asked: the Agent chat, or the Charts page's panel (`chart`). */
+  surface?: AgentSurface | null
+}
+
+export interface InboxView {
+  /** The open items, newest first. */
+  rows: InboxItem[]
+  /** How many items are open: what waits on the trader now. */
+  count: number
+}
+
+/** An approval's decision, or a question's answer as the question card writes it. */
+export type InboxAnswer =
+  | { decision: 'approve' | 'reject'; note?: string }
+  | { text: string; trading_enabled?: boolean }
+
+export async function getInbox(): Promise<InboxView> {
+  const response = await webClient.get<{ data: InboxView }>(`${AGENT_API_BASE}/inbox`)
+  return response.data.data
+}
+
+/** Answer an item in place, through the same checks the chat uses. */
+export async function answerInboxItem(id: number, answer: InboxAnswer): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/inbox/${id}/answer`, answer)
+}
+
+/** Dismiss an item that asks no decision on a call. */
+export async function dismissInboxItem(id: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/inbox/${id}`)
+}
+
 /** Approve or reject one pending call, in the list form `/chat/confirm` takes. */
 export interface ConfirmDecision {
   /** The requirement id, or the tool call id when there is no requirement id. */
@@ -1054,9 +1152,14 @@ export interface ChatMessage {
   tools: ToolCall[]
   notices: MessageNotice[]
   created_at: string
+  /** Set on a `user` row OpenAlgo wrote, such as a check-back's opening; null for the trader's words. */
+  origin?: MessageOrigin | null
   /** A question the running answer took in while it worked. */
   sent_mid_turn?: boolean
 }
+
+/** Who wrote a user row the trader did not type: a check-back's or a watch's opening. */
+export type MessageOrigin = 'check_back' | 'routine' | 'watch'
 
 /**
  * A message sent while its chat was answering. The server sends the oldest
@@ -1108,7 +1211,7 @@ export interface ConversationDetail {
   conversation: Conversation
   messages: ChatMessage[]
   /** What waits on the trader in this chat: a stored card offers its answer only while open. */
-  openRequests: OpenRequest[]
+  openRequests: InboxItem[]
 }
 
 /** A route that reports what it did rather than returning a row. */
@@ -1684,7 +1787,7 @@ export async function getConversation(id: number, through?: number): Promise<Con
   const response = await webClient.get<{
     data: Conversation
     messages: ChatMessage[]
-    open_requests?: OpenRequest[]
+    open_requests?: InboxItem[]
   }>(
     `${AGENT_API_BASE}/conversations/${id}`,
     through === undefined ? undefined : { params: { through } }
@@ -1910,6 +2013,8 @@ export interface MessageHit {
   conversation_id: number
   message_id: number
   role: 'user' | 'assistant'
+  /** Set on a message OpenAlgo wrote; null for the trader's words and for an answer. */
+  origin?: MessageOrigin | null
   created_at: string
   /** A line of the message around the match. */
   snippet: string
@@ -2069,6 +2174,11 @@ export const agentQueryKeys = {
   // Under the models' own key, so whatever reads those again reads this again.
   modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
+  inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
+  checkBacks: (conversationId: number) =>
+    [...agentQueryKeys.all, 'check-backs', conversationId] as const,
+  watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
+  reportChannels: () => [...agentQueryKeys.all, 'report-channels'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)
@@ -2099,6 +2209,120 @@ export const agentQueryKeys = {
     [...agentQueryKeys.botMemory(owner), 'changes'] as const,
   botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,
   botSkillChanges: (owner: MemoryOwner) => [...agentQueryKeys.botSkills(owner), 'changes'] as const,
+}
+
+/** A channel a routine's results may also go to. */
+export type ReportChannel = 'telegram' | 'whatsapp' | 'slack' | 'discord'
+
+/**
+ * Where each Slack or Discord of a `send_to` reaches the trader: their `direct` message with
+ * the bot, or the `webhook` of the alert channel.
+ */
+export type SendPlaces = Partial<Record<ReportChannel, 'direct' | 'webhook'>>
+
+/** A time the bot set to come back to a chat: one waiting, or one that failed. */
+export interface CheckBack {
+  id: number
+  conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
+  note: string
+  /** UTC ISO. */
+  due_at: string
+  /** A paused one does not start, even once due; resumed, it starts on the next check. */
+  status: 'pending' | 'paused' | 'starting' | 'failed'
+  /** Why a failed one failed. */
+  outcome: string | null
+  created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  send_places?: SendPlaces
+  /** How each channel took its answer: `delivered` or why it failed. */
+  sent: Partial<Record<ReportChannel, string>> | null
+}
+
+/** A price or an order the bot watches in a chat: one still on, or one that ended unmet. */
+export interface Watch {
+  id: number
+  conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
+  symbol: string
+  exchange: string
+  /** Set on an order watch, which its order's update ends rather than a price. */
+  orderid: string | null
+  /** A price watch is met at or past `level`; an order watch has `order` and level 0. */
+  condition: 'above' | 'below' | 'order'
+  level: number
+  note: string
+  /** A paused one is not checked, and still ends at `expires_at`. */
+  status: 'watching' | 'paused' | 'expired'
+  /** The price when it was set; null when it could not be read then. */
+  set_price: number | null
+  last_price: number | null
+  /** UTC ISO. */
+  expires_at: string
+  created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  send_places?: SendPlaces
+}
+
+export async function listWatches(conversationId: number): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/watches`
+  )
+  return response.data.data ?? []
+}
+
+/** Stop a watch, or clear one that ended unmet. */
+export async function cancelWatch(conversationId: number, watchId: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`)
+}
+
+export async function listCheckBacks(conversationId: number): Promise<CheckBack[]> {
+  const response = await webClient.get<{ data: CheckBack[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
+  )
+  return response.data.data ?? []
+}
+
+/** Change where a waiting check-back's answer also goes. */
+export async function changeCheckBackSendTo(
+  conversationId: number,
+  checkBackId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`,
+    { send_to: sendTo }
+  )
+}
+
+/** Change where a watch's answer also goes. */
+export async function changeWatchSendTo(
+  conversationId: number,
+  watchId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`, {
+    send_to: sendTo,
+  })
+}
+
+/** Cancel a waiting check-back, or clear a failed one. */
+export async function cancelCheckBack(conversationId: number, checkBackId: number): Promise<void> {
+  await webClient.delete(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`
+  )
+}
+
+/** The channels set up now, which a routine's "Also send to" may choose. */
+export async function listReportChannels(): Promise<ReportChannel[]> {
+  const response = await webClient.get<{ data: ReportChannel[] }>(
+    `${AGENT_API_BASE}/routines/send-to`
+  )
+  return response.data.data ?? []
 }
 
 /** The questions waiting in a chat, oldest first. */

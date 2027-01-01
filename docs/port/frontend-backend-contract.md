@@ -48,6 +48,8 @@ useSocket, MarketDataManager, errorReporter and Footer.
 | `order_update` | listen | subscribers/socketio_subscriber.py:248; websocket_proxy/server.py:1874 | /charts blotter |
 | `agent_conversations` | listen | services/agent/events.py:46 | every layout (`AgentEvents`): the list of chats is read again |
 | `agent_bots` | listen | services/agent/events.py | every layout (`AgentEvents`): the list of bots, and the history that is open, are read again |
+| `agent_inbox` `{}` | listen | services/agent/events.py:52 | every layout (`AgentEvents`): what waits on the trader, and how many, are read again |
+| `agent_check_backs`, `agent_watches` `{conversation_id}` | listen | services/agent/events.py:49, :51 | every layout (`AgentEvents`): the strip above that chat's message box is read again |
 | `analyzer_mode_changed` | listen | none: desktop only (UI-01), `{analyze_mode, mode}` after every analyzer mode change from the app, `/api/v1/analyzer/toggle`, MCP or Telegram | shell (`components/desktop/ModeSync`) |
 | `force_logout` | listen | blueprints/auth.py:728, :832, :1336, :1463; utils/session.py:276 | shell |
 | `active_sessions_update` | listen | blueprints/auth.py:1341; utils/session.py:285; utils/auth_utils.py:496 | shell |
@@ -180,6 +182,17 @@ Calls beyond the shell and shared modules.
 - **/logs/latency**: `/latency/api/logs` GET :175; api/stats :208; export :247 (latency.py)
 - **/health**: `/health/check` GET :102; api/current :256; api/history :309; api/stats :337; api/alerts :351; api/alerts/<id>/acknowledge POST :380; .../resolve POST :395; export GET :415 (health.py)
 - **/settings/server** (desktop only): `/settings/api/server` GET returns `{status, data:{http_host, http_port, ws_host, ws_port, lan_enabled}}`; POST takes the same fields and returns `{status, message, data?}`; a refusal message is shown to the trader as-is.
+
+## The Agent: what starts by itself, and the Inbox
+
+Only the routes this part added are listed; they keep the web's shapes
+(blueprints/agent.py).
+
+- **/agent and the Charts panel**: `/agent/api/conversations/<id>/check-backs` GET :5061; `/<row>` DELETE :5078, PATCH `{send_to}` :5134. `/agent/api/conversations/<id>/watches` GET :5155; `/<row>` DELETE :5172, PATCH `{send_to}` :5145. `/agent/api/routines/send-to` GET :4844: the channels that are set up
+- **/agent/inbox**: `/agent/api/inbox` GET :5190 `{rows, count}`; `/<id>/answer` POST :5204, `{decision: "approve" | "reject", note}` for an approval and `{text, trading_enabled}` for a question; `/<id>` DELETE :5387. A second answer is a 409 that says how the first one ended
+- **For the page of automations, which is still to come**: `/agent/api/bots/<bot>/check-backs` GET :4788 and `/watches` GET :4771 (`<bot>` may be `all`); `/agent/api/check-backs/<row>` PATCH `{paused}` :4829; `/agent/api/watches/<row>` PATCH `{paused}` :4814
+- A stored message and a hit of the chat search carry `origin`: null for what the trader or a bot wrote, else `check_back`, `watch` or `routine` for what OpenAlgo started an answer with
+- `/agent/api/chat/confirm` answers 409 with `outcome` where the approval is over: how it ended, as the Inbox says it. Desktop only
 
 Calls with no web route behind them: `authApi.getSession`, `getBrokers`,
 `initiateBrokerAuth` (`/auth/session`, `/auth/brokers`, `/auth/broker/<b>`) and

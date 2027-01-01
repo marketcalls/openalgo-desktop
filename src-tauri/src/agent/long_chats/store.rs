@@ -216,7 +216,8 @@ pub fn work(conn: &Connection, conversation: i64, keep: usize) -> Result<Option<
         return Ok(None);
     };
     let mut st = conn.prepare(
-        "SELECT role, content, tools FROM ag_message
+        "SELECT CASE WHEN origin IS NULL THEN role ELSE 'origin' END, content, tools
+         FROM ag_message
          WHERE conversation_id = ?1 AND id >= ?2 AND id < ?3
            AND role IN ('user', 'assistant') ORDER BY id",
     )?;
@@ -224,14 +225,16 @@ pub fn work(conn: &Connection, conversation: i64, keep: usize) -> Result<Option<
     let (mut turns, mut folded) = (Transcript::default(), 0);
     while let Some(row) = rows.next()? {
         let content: String = row.get(1)?;
-        if row.get::<_, String>(0)? == "user" {
-            turns.question(&content);
-        } else {
-            let tools: Option<String> = row.get(2)?;
-            turns.answer(
-                &content,
-                &serde_json::from_str(tools.as_deref().unwrap_or("[]"))?,
-            );
+        match row.get::<_, String>(0)?.as_str() {
+            "user" => turns.question(&content),
+            "origin" => turns.started_itself(&content),
+            _ => {
+                let tools: Option<String> = row.get(2)?;
+                turns.answer(
+                    &content,
+                    &serde_json::from_str(tools.as_deref().unwrap_or("[]"))?,
+                );
+            }
         }
         folded += 1;
     }
@@ -257,6 +260,7 @@ fn insert_divider(
         tools: None,
         notices: Some(&notices),
         sent_mid_turn: false,
+        origin: None,
     };
     insert_message(tx, conversation, &row, now)
 }

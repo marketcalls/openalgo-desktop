@@ -64,6 +64,7 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
         results: TurnResults::new(),
         pages: Default::default(),
         outside: Default::default(),
+        unattended: None,
         cancel: CancellationToken::new(),
     }
 }

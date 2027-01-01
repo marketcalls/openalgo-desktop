@@ -109,6 +109,7 @@ async fn the_write_itself_takes_no_skill_the_trader_was_not_shown() {
         conversation: None,
         outside: true,
         uploaded_skill: false,
+        unattended: false,
         approved: approved.map(str::to_string),
     };
     let made = || super::create("plan", "Use when planning", "- Show the spread");

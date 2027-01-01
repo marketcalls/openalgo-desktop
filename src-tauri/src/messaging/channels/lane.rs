@@ -47,11 +47,17 @@ pub(crate) struct Lane {
 }
 
 impl Lane {
-    /// A lane of `capacity` posts with its workers started on `ctx`.
-    fn start(ctx: &Arc<AppState>, name: &'static str, capacity: usize) -> Arc<Lane> {
+    /// A lane of `capacity` posts with its `workers` started on `ctx`; with
+    /// one, they go in the order they came.
+    pub(crate) fn start(
+        ctx: &Arc<AppState>,
+        name: &'static str,
+        capacity: usize,
+        workers: usize,
+    ) -> Arc<Lane> {
         let (tx, rx) = mpsc::channel::<Job>(capacity.max(1));
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
-        for _ in 0..WORKERS_PER_CHANNEL {
+        for _ in 0..workers {
             let rx = rx.clone();
             let weak = Arc::downgrade(ctx);
             ctx.spawn(work(name, rx, weak));
@@ -131,7 +137,7 @@ impl Lanes {
             WebhookKind::Discord => (&self.discord, "discord"),
         };
         slot.lock()
-            .get_or_insert_with(|| Lane::start(ctx, name, MAX_PENDING))
+            .get_or_insert_with(|| Lane::start(ctx, name, MAX_PENDING, WORKERS_PER_CHANNEL))
             .clone()
     }
 }
@@ -148,5 +154,5 @@ where
 
 #[cfg(test)]
 pub(crate) fn probe(ctx: &Arc<AppState>, capacity: usize) -> Arc<Lane> {
-    Lane::start(ctx, "probe", capacity)
+    Lane::start(ctx, "probe", capacity, WORKERS_PER_CHANNEL)
 }

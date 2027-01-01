@@ -371,6 +371,7 @@ pub fn ask(
         tools: None,
         notices,
         sent_mid_turn: false,
+        origin: None,
     };
     let Some(row) = insert_message(&tx, conversation_id, &question, now)? else {
         return Ok(Asked::NoChat);
@@ -424,6 +425,7 @@ pub fn take_in(
                 tools: b.tools.as_ref(),
                 notices: b.notices.as_ref(),
                 sent_mid_turn: false,
+                origin: None,
             };
             insert_message(&tx, conversation_id, &row, now)?.map(|m| m.id)
         }
@@ -434,6 +436,7 @@ pub fn take_in(
         tools: None,
         notices: None,
         sent_mid_turn: true,
+        origin: None,
     };
     let Some(row) = insert_message(&tx, conversation_id, &question, now)? else {
         return Ok(None);

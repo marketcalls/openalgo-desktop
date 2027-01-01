@@ -71,6 +71,7 @@ import { cn } from '@/lib/utils'
 import { ArchivedBots } from './ArchivedBots'
 import { type BotActions, BotSection, titleOf } from './BotSection'
 import { ChatSearch, ChatSearchBox, SEARCH_LABEL } from './ChatSearch'
+import { InboxButton } from './Inbox'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -338,6 +339,14 @@ export function ConversationSidebar({
     })
   }, [])
 
+  const inbox = (
+    <InboxButton
+      bots={listing.data ?? NO_BOTS}
+      busy={busy}
+      onOpenChat={(id) => void handleOpen(id)}
+    />
+  )
+
   if (collapsed) {
     return (
       <div
@@ -367,6 +376,7 @@ export function ConversationSidebar({
         >
           <Search className="h-4 w-4" aria-hidden />
         </Button>
+        {inbox}
         <Button
           type="button"
           variant="ghost"
@@ -399,6 +409,7 @@ export function ConversationSidebar({
           <Plus className="h-4 w-4" aria-hidden />
           New chat
         </Button>
+        {inbox}
         <Button
           type="button"
           variant="ghost"

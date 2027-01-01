@@ -53,12 +53,20 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
-/// description once), ours.
-const DESKTOP_WORDS: [(&str, &str, &str); 1] = [(
-    "call_mcp_tool",
-    "instead of reading\npage after page.",
-    "instead of reading\npage after page. It runs in SQLite: true and false are 1 and 0.",
-)];
+/// description once), ours. The web's watches read a price every 15 seconds,
+/// and the desktop's read each one.
+const DESKTOP_WORDS: [(&str, &str, &str); 2] = [
+    (
+        "call_mcp_tool",
+        "instead of reading\npage after page.",
+        "instead of reading\npage after page. It runs in SQLite: true and false are 1 and 0.",
+    ),
+    (
+        "watch_price",
+        "code checks it every 15 seconds with no model running",
+        "code reads each price as it comes, with no model running",
+    ),
+];
 
 /// The web's description of tool `name` in the desktop's words.
 pub(super) fn desktop_words(name: &str, web: &str) -> String {

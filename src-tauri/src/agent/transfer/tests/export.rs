@@ -4,6 +4,7 @@
 use super::*;
 use crate::agent::bots::learned_skills::{store as skills, Rules};
 use crate::agent::bots::memory::store::{self as notes, Actor, Change};
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::conversations::store as chats;
 use crate::agent::mcp::store::{self as connectors, AuthMethod, Draft, Tested};
 use crate::agent::models::secrets;
@@ -101,8 +102,9 @@ fn connector(h: &Harness, key: &str, title: &str, url: &str, signs_in: bool) {
         } else {
             AuthMethod::None
         },
+        sign_in: None,
     };
-    connectors::create(h.ctx(), &draft, &Tested::default()).unwrap();
+    connectors::create(h.ctx(), Began::now(h.ctx()), &draft, &Tested::default()).unwrap();
     if !signs_in {
         connectors::set_enabled(h.ctx(), key, false).unwrap();
     }
@@ -339,13 +341,9 @@ fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
             (ours, webs)
         }
         "connectors.json" => {
-            let (mut ours, mut webs) = values();
+            let (mut ours, webs) = values();
             let listed = ours["connectors"].as_array_mut().unwrap();
             listed.retain(|connector| connector["source"] == "custom");
-            // A level per tool is the web's alone.
-            for connector in webs["connectors"].as_array_mut().unwrap() {
-                connector["default_permission"] = Value::Null;
-            }
             (ours, webs)
         }
         path if path.ends_with("/skills.json") => {

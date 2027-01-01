@@ -43,6 +43,9 @@ pub async fn expire_if_crossed(ctx: &AppState, last_check: DateTime<Utc>) -> boo
         );
     }
     ctx.sessions.end_before(boundary);
+    if ctx.sessions.authenticated_count() == 0 {
+        ctx.agent.stopped().await;
+    }
     true
 }
 
@@ -69,10 +72,27 @@ fn day_began(ctx: &AppState, now: DateTime<Utc>) -> DateTime<Utc> {
     boundary::last_boundary(now, cfg.session_expiry_hour, cfg.session_expiry_minute)
 }
 
-/// Whether browser session `id` may start something now: it is signed in
-/// as [`web_session`] sees it, and the app is not quitting.
+/// Whether session `id` may start something now, a browser's or the app's
+/// own ([`of_the_app`]): it is signed in as [`web_session`] sees it, and the
+/// app is not quitting.
 pub fn is_signed_in(ctx: &AppState, id: &str) -> bool {
-    !ctx.shutdown.is_cancelled() && ctx.sessions.is_signed_in(id, day_began(ctx, ctx.now()))
+    if ctx.shutdown.is_cancelled() {
+        return false;
+    }
+    ctx.sessions.is_signed_in(id, day_began(ctx, ctx.now()))
+        || of_the_app(ctx).is_some_and(|(own, _)| own == id)
+}
+
+/// The session of what the app starts itself, and its user: there is one
+/// while the keys are unlocked and a browser is signed in as [`web_session`]
+/// sees it. It ends with the last of them (a sign-out, a lock, a password
+/// change, a fresh start, a reset, the daily boundary), and everything
+/// started in it ends then as a browser's answers end with theirs.
+pub fn of_the_app(ctx: &AppState) -> Option<(String, String)> {
+    if ctx.shutdown.is_cancelled() || !ctx.security.is_unlocked() {
+        return None;
+    }
+    ctx.sessions.of_the_app(day_began(ctx, ctx.now()))
 }
 
 /// A continuous (crypto) session is not renewed at the daily boundary, so

@@ -15,8 +15,10 @@ use crate::agent::bots;
 use crate::agent::chat::{self, Caller};
 use crate::agent::contract::tool::Surface;
 use crate::agent::follow_ups;
+use crate::agent::inbox;
 use crate::agent::models;
 use crate::agent::reply::{Refusal, NOT_FOUND};
+use crate::agent::unattended::ties;
 use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
@@ -227,7 +229,7 @@ fn message_id_of(asked: Option<&str>) -> Result<Option<i64>, Refusal> {
 /// `GET /agent/api/conversations/{id}?through=17`: the conversation and its
 /// messages, oldest first and back to message `through` when one is named
 /// (as a search result opens it), whether an answer is being written that they do not have
-/// yet, and the approvals that still wait (`open_requests`).
+/// yet, and what waits on the trader in it (`open_requests`).
 ///
 /// An answer stored while this reads is read again (the web's
 /// `read_settled`), so a page neither misses it nor follows it and draws
@@ -274,7 +276,8 @@ async fn read_one(
             None => MAX_MESSAGES,
         };
         let messages = store::list_messages(&conn, id, rows)?;
-        let waiting = store::open_approvals(&conn, id, now)?;
+        let waiting = inbox::store::waiting_in(&conn, id, now)?;
+        let waiting = waiting.iter().map(inbox::store::Item::to_json).collect();
         Ok(Some((conv, messages, waiting)))
     })
     .await
@@ -346,14 +349,16 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
         return Err(Refusal::new(404, NOT_FOUND, None));
     }
     app.agent.follow_ups().forget_chat(id);
+    inbox::tell(app, inbox::After::changed(true));
     Ok(json!({"status": "success", "message": "Conversation deleted"}))
 }
 
 /// `DELETE /agent/api/conversations/{id}/messages/{message_id}`: remove a
 /// message and everything after it from both stores, the transcript and
 /// the runs the model replays, so an edited question is not answered from
-/// the history it replaced. No answer may begin or run there meanwhile; one
-/// that was just stopped is waited for.
+/// the history it replaced. What waited on the trader in the chat is passed
+/// by. No answer may begin or run there meanwhile; one that was just stopped
+/// is waited for.
 pub async fn truncate(
     app: &Arc<AppState>,
     caller: &Caller,
@@ -372,7 +377,7 @@ pub async fn truncate(
             bots::notice::store::unread_from(&conn, id, message_id)?;
             // A summary being written may hold what is being removed.
             folds.stop(id);
-            let removed = store::truncate_from(&conn, id, message_id)?;
+            let (removed, past) = store::truncate_from(&conn, id, message_id, ctx.now())?;
             // One that began between the stop and the removal.
             folds.stop(id);
             let runs: Vec<String> = removed
@@ -390,11 +395,12 @@ pub async fn truncate(
                 tracing::error!("Could not forget agent runs: {}", e);
                 0
             });
-            Ok(Some((removed.len(), forgotten)))
+            Ok(Some((removed.len(), forgotten, past)))
         })
         .await
         .map_err(failed("Could not truncate the conversation"))?;
-    let (removed, forgotten) = done.ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    let (removed, forgotten, past) = done.ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    ties::passed_by(app, past).await;
     tracing::info!(
         "Truncated conversation {} from message {}: {} messages, {} runs forgotten",
         id,

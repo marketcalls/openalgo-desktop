@@ -28,6 +28,7 @@ use crate::agent::bots::memory::MAX_LINES;
 use crate::agent::bots::BUILTIN_NAME;
 use crate::agent::skills::registry::MAX_NAME_CHARS;
 use crate::agent::skills::uploads::Pack;
+use crate::agent::unattended::TurnOrigin;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -489,6 +490,7 @@ fn message(at: String, value: &Value, masker: &Masker) -> Checked<Option<Message
     Ok(Some(Message {
         role,
         content: fields.text("content", "text", MAX_MESSAGE_CHARS)?,
+        origin: TurnOrigin::of_file(fields.get("origin").filter(|_| role == "user")),
         created_at: fields.moment("created_at", "time")?,
         tools,
     }))

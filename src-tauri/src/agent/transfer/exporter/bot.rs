@@ -311,7 +311,7 @@ impl Learned<'_> {
             .map(|message| Message {
                 role: message.role,
                 content: self.cut(&message.content, MAX_MESSAGE_CHARS),
-                origin: None,
+                origin: message.origin,
                 created_at: iso(&message.created_at),
                 tools: Some(&message.tools)
                     .filter(|tools| tools.as_array().is_some_and(|steps| !steps.is_empty()))

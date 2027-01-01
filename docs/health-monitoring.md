@@ -220,9 +220,9 @@ socket, each while it runs or once anything it carried was skipped):
   updates arrived;
 - per reader inside the app, since OpenAlgo started and since the
   connection began: how many updates it skipped because it had fallen
-  behind. The readers are strategies, scalping stops and sandbox orders
-  (each skip is a price a stop, a target or a fill never saw; each acts on
-  the next price), apps on the market data feed, and order updates (the
+  behind. The readers are strategies, scalping stops, sandbox orders and
+  the prices the Agent's bots watch for (each skip is a price a stop, a
+  target, a fill or a watch never saw; each acts on the next price), apps on the market data feed, and order updates (the
   order book is read again). A skip is not a lost order.
 
 The losses count since OpenAlgo started, so a feed that reconnects does not

@@ -1,6 +1,8 @@
 //! What a review shows, and what of a file it offers.
 
 use super::*;
+use crate::agent::chatgpt::custody::Began;
+use crate::agent::mcp::permissions::Permission;
 use crate::agent::mcp::store::{self as connectors, AuthMethod, Draft, Tested};
 use crate::agent::settings::store::{read_all, write_all};
 
@@ -85,8 +87,9 @@ fn connector(h: &Harness, key: &str, title: &str, url: &str) {
             "Bearer planted-header-77aa".into(),
         )],
         auth_method: AuthMethod::Header,
+        sign_in: None,
     };
-    connectors::create(h.ctx(), &draft, &Tested::default()).unwrap();
+    connectors::create(h.ctx(), Began::now(h.ctx()), &draft, &Tested::default()).unwrap();
 }
 
 fn reaching(connectors: Value, listed: Value) -> Vec<u8> {
@@ -175,6 +178,8 @@ async fn a_new_connector_arrives_off_and_without_a_key() {
             "{}",
             row.key
         );
+        // The file allows its tools, for the trader who wrote it.
+        assert_eq!(row.permissions.chosen("read"), Permission::Ask);
         assert!(
             !row.url.contains("OTc4") && !row.url.contains('?'),
             "{}",
