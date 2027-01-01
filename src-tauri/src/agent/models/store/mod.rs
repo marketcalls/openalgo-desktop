@@ -444,7 +444,8 @@ pub fn set_default(conn: &Connection, id: i64) -> Answer<()> {
 /// pass clears the error and makes an enabled model the default when no
 /// other enabled model holds it (the first model a trader tests is the one
 /// they meant to use); a failure keeps the provider's own message and takes
-/// the default away (another tested model gets it).
+/// the default away (another tested model gets it). Inside a transaction, in
+/// which the caller has seen that the model is still the one it tested.
 pub fn record_test(
     conn: &Connection,
     id: i64,
@@ -459,8 +460,7 @@ pub fn record_test(
             .to_string()
     });
     let run = || -> rusqlite::Result<Answer<()>> {
-        let tx = crate::db::sqlite::write_transaction(conn)?;
-        let row: Option<(bool, bool)> = tx
+        let row: Option<(bool, bool)> = conn
             .query_row(
                 "SELECT enabled, is_default FROM ag_provider_model WHERE id = ?1",
                 params![id],
@@ -470,34 +470,33 @@ pub fn record_test(
         let Some((enabled, is_default)) = row else {
             return Ok(Err(NOT_FOUND.into()));
         };
-        tx.execute(
+        conn.execute(
             "UPDATE ag_provider_model
                 SET last_tested_at = ?1, last_test_ok = ?2, last_test_error = ?3
               WHERE id = ?4",
             params![stamp(now), ok, message, id],
         )?;
         if ok && enabled {
-            let other_default: bool = tx.query_row(
+            let other_default: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM ag_provider_model
                     WHERE is_default = 1 AND enabled = 1 AND id <> ?1)",
                 params![id],
                 |r| r.get(0),
             )?;
             if !other_default {
-                clear_other_defaults(&tx, Some(id))?;
-                tx.execute(
+                clear_other_defaults(conn, Some(id))?;
+                conn.execute(
                     "UPDATE ag_provider_model SET is_default = 1 WHERE id = ?1",
                     params![id],
                 )?;
             }
         } else if !ok && is_default {
-            tx.execute(
+            conn.execute(
                 "UPDATE ag_provider_model SET is_default = 0 WHERE id = ?1",
                 params![id],
             )?;
-            promote_replacement(&tx, id)?;
+            promote_replacement(conn, id)?;
         }
-        tx.commit()?;
         Ok(Ok(()))
     };
     run().unwrap_or_else(|e| failed("test", e))

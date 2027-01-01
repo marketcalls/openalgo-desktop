@@ -7,19 +7,25 @@
 //!
 //! A failure keeps the provider's own words, because "invalid API key" and
 //! "model not found" need different fixes; only the key the request was sent
-//! with is taken out of them, and they are capped at 2,000 characters. The outcome is recorded
-//! on the row: a first pass makes an enabled model the default when none is,
-//! a failing default hands the default on.
+//! with is taken out of them, and they are capped at 2,000 characters. The
+//! outcome is recorded on the row: a first pass makes an enabled model the
+//! default when none is, a failing default hands the default on. It is the
+//! outcome of the address and the key that were tested, so nothing is recorded
+//! on a model that has another by then (the web records it on whatever the row
+//! is now).
 
 use super::secrets;
 use super::service::model_json;
-use super::store::{self, NOT_FOUND};
+use super::store::{self, ModelRow, NOT_FOUND};
 use super::success;
-use crate::agent::contract::model::{ModelError, ProviderAuth, ProviderCredentials, ResolvedModel};
+use crate::agent::contract::model::{
+    ModelError, Pricing, ProviderAuth, ProviderCredentials, ResolvedModel,
+};
 use crate::agent::providers::validate_provider_config;
 use crate::agent::reply::Refusal;
 use crate::agent::resolver::resolve_row;
 use crate::agent::run::client::StreamOpenError;
+use crate::db::sqlite::write_transaction;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -40,16 +46,20 @@ pub const MAX_TEST_ERROR_CHARS: usize = 2000;
 /// What a passing test says.
 pub const PASSED: &str = "The provider accepted the request";
 
+/// What a test says of a model that was edited before the provider answered.
+pub const CHANGED: &str =
+    "This model was changed while it was being tested, so the result was not kept. Test it again.";
+
 fn internal(e: impl std::fmt::Display) -> Refusal {
     tracing::error!("An Agent model test could not run: {}", e);
     Refusal::new(500, "The test could not be run. Try again.", None)
 }
 
 /// Before anything is sent: the answer when the row cannot be sent at all,
-/// or the model to send to.
+/// or the row that is tested and the model to send to.
 enum Prepared {
     Answered(Value),
-    Ready(Box<ResolvedModel>),
+    Ready(Box<(ModelRow, ResolvedModel)>),
 }
 
 /// The web's order: a configuration the gate refuses is a failed test with
@@ -68,31 +78,59 @@ fn prepare(app: &Arc<AppState>, c: &AppState, id: i64) -> Result<Prepared, Refus
         row.base_url.as_deref(),
         has_key,
     ) {
-        record(&conn, id, false, Some(problem.as_str()), c);
-        let data = model_json(&conn, &row_after(&conn, id)?)?;
+        record(&conn, c, &row, None, Some(problem.as_str()))?;
+        let data = model_json(&conn, &row_now(&conn, id)?)?;
         return Ok(Prepared::Answered(answer(false, &problem, 0, Some(data))));
     }
     drop(conn);
     match resolve_row(app, &row) {
-        Ok(model) => Ok(Prepared::Ready(Box::new(model))),
+        Ok(model) => Ok(Prepared::Ready(Box::new((row, model)))),
         Err(e) => {
             let conn = c.sqlite.conn().map_err(internal)?;
-            record(&conn, id, false, Some(e.message()), c);
+            record(&conn, c, &row, None, Some(e.message()))?;
             Ok(Prepared::Answered(answer(false, e.message(), 0, None)))
         }
     }
 }
 
-fn row_after(conn: &rusqlite::Connection, id: i64) -> Result<store::ModelRow, Refusal> {
+fn row_now(conn: &rusqlite::Connection, id: i64) -> Result<ModelRow, Refusal> {
     store::get(conn, id)
         .map_err(internal)?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))
 }
 
-fn record(conn: &rusqlite::Connection, id: i64, ok: bool, error: Option<&str>, c: &AppState) {
-    if let Err(e) = store::record_test(conn, id, ok, error, c.now()) {
+/// Record the outcome of a test of `tested` (an error, or a pass), in one
+/// transaction with the look at what the model is now. Not recorded, and
+/// false, when it is no longer what was tested: another address, another key
+/// than the one `sent`, or another model that was given a deleted one's id.
+fn record(
+    conn: &rusqlite::Connection,
+    c: &AppState,
+    tested: &ModelRow,
+    sent: Option<&SentKey>,
+    error: Option<&str>,
+) -> Result<bool, Refusal> {
+    let tx = write_transaction(conn).map_err(internal)?;
+    let now = row_now(&tx, tested.id)?;
+    let unchanged = now.provider_kind == tested.provider_kind
+        && now.model_name == tested.model_name
+        && now.base_url == tested.base_url
+        && sent.is_none_or(|sent| sent.is_still(answering_key(&tx, c, &now).as_ref()));
+    if !unchanged {
+        return Ok(false);
+    }
+    let recorded = store::record_test(&tx, tested.id, error.is_none(), error, c.now())
+        .and_then(|()| tx.commit().map_err(|e| e.to_string()));
+    if let Err(e) = recorded {
         tracing::warn!("An Agent model test result could not be recorded: {}", e);
     }
+    Ok(true)
+}
+
+/// The key the next request of `row` would be sent with.
+fn answering_key(conn: &rusqlite::Connection, c: &AppState, row: &ModelRow) -> Option<Secret> {
+    let found = secrets::describe(conn, &row.secret_names()).ok()?;
+    secrets::get(conn, &c.security, &row.answering_key(&found)?.name)
 }
 
 fn answer(ok: bool, message: &str, latency_ms: u64, data: Option<Value>) -> Value {
@@ -116,36 +154,58 @@ pub async fn test_within(app: &Arc<AppState>, id: i64, limit: Duration) -> Resul
         .blocking(move |c| Ok(prepare(&ctx, c, id)))
         .await
         .map_err(internal)??;
-    let mut model = match prepared {
+    let (tested, mut model) = match prepared {
         Prepared::Answered(body) => return Ok(body),
-        Prepared::Ready(model) => model,
+        Prepared::Ready(ready) => *ready,
     };
     let sent = Arc::new(SentKey::new(model.credentials.clone()));
     model.credentials = sent.clone();
     let started = Instant::now();
     let outcome = send(app, &model, limit).await;
     let latency_ms = started.elapsed().as_millis() as u64;
-    let (ok, message) = match outcome {
-        Ok(()) => (true, PASSED.to_string()),
-        Err(text) => (false, clean(sent.key().as_ref(), text)),
-    };
-    if !ok {
+    let error = outcome.err().map(|text| clean(sent.key().as_ref(), text));
+    if let Some(error) = &error {
         tracing::warn!(
             "Agent model {} failed its credential test: {}",
             model.display_name,
-            message
+            error
         );
     }
-    let stored = message.clone();
-    let data = app
-        .blocking(move |c| {
-            let conn = c.sqlite.conn()?;
-            record(&conn, id, ok, (!ok).then_some(stored.as_str()), c);
-            Ok(row_after(&conn, id).and_then(|row| model_json(&conn, &row)))
-        })
-        .await
-        .map_err(internal)??;
-    Ok(answer(ok, &message, latency_ms, Some(data)))
+    // A plan's sign-in is not a key of the model's and is renewed as it is used.
+    let sent = (model.pricing != Pricing::Subscription).then_some(sent);
+    app.blocking(move |c| {
+        let conn = c.sqlite.conn()?;
+        Ok(finish(
+            &conn,
+            c,
+            &tested,
+            sent.as_deref(),
+            error,
+            latency_ms,
+        ))
+    })
+    .await
+    .map_err(internal)?
+}
+
+/// Record what the provider said, and answer with it and the model as it is
+/// now.
+fn finish(
+    conn: &rusqlite::Connection,
+    c: &AppState,
+    tested: &ModelRow,
+    sent: Option<&SentKey>,
+    error: Option<String>,
+    latency_ms: u64,
+) -> Result<Value, Refusal> {
+    let kept = record(conn, c, tested, sent, error.as_deref())?;
+    let data = model_json(conn, &row_now(conn, tested.id)?)?;
+    let (ok, message) = match &error {
+        _ if !kept => (false, CHANGED),
+        Some(error) => (false, error.as_str()),
+        None => (true, PASSED),
+    };
+    Ok(answer(ok, message, latency_ms, Some(data)))
 }
 
 /// One request, capped at one token, every chunk read, within the limit.
@@ -214,25 +274,46 @@ fn provider_text(e: &genai::Error) -> String {
         })
 }
 
+/// What a test's request took.
+enum Sent {
+    Nothing,
+    /// The model has no key (a local server).
+    Keyless,
+    Key(Secret),
+}
+
 /// A model's credentials, keeping the key the test was sent with. By the time
 /// the provider answers, the stored key may be another, or the model may have
 /// moved to a server this one's key is not read for.
 struct SentKey {
     credentials: Arc<dyn ProviderCredentials>,
-    sent: Mutex<Option<Secret>>,
+    sent: Mutex<Sent>,
 }
 
 impl SentKey {
     fn new(credentials: Arc<dyn ProviderCredentials>) -> SentKey {
         SentKey {
             credentials,
-            sent: Mutex::new(None),
+            sent: Mutex::new(Sent::Nothing),
         }
     }
 
     /// The key that was sent; none when nothing was, or the model has none.
     fn key(&self) -> Option<Secret> {
-        self.sent.lock().clone()
+        match &*self.sent.lock() {
+            Sent::Key(key) => Some(key.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether `now` is what was sent: the same key, or none both times. A
+    /// test that sent nothing says nothing about a key.
+    fn is_still(&self, now: Option<&Secret>) -> bool {
+        match &*self.sent.lock() {
+            Sent::Nothing => true,
+            Sent::Keyless => now.is_none(),
+            Sent::Key(key) => now.is_some_and(|now| now.expose() == key.expose()),
+        }
     }
 }
 
@@ -240,7 +321,7 @@ impl SentKey {
 impl ProviderCredentials for SentKey {
     async fn fetch(&self) -> Result<ProviderAuth, ModelError> {
         let auth = self.credentials.fetch().await?;
-        *self.sent.lock() = auth.key.clone();
+        *self.sent.lock() = auth.key.clone().map_or(Sent::Keyless, Sent::Key);
         Ok(auth)
     }
 }

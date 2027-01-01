@@ -36,7 +36,7 @@ change decide what is sent.
 
 ### Settings
 
-- **FR-AI-70** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
+- **FR-AI-82** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
 
 ### Connectors
 
@@ -47,6 +47,7 @@ change decide what is sent.
 - **FR-AI-78** A model's own key is sent only to the server it was entered for: an edit that moves the model to another server asks for the key again, and an address and its key are saved together or not at all. (`src-tauri/src/agent/models/service.rs`)
 - **FR-AI-79** A model whose address is changed to another server while it answers is sent no key at the old address; the answer ends and says why. (`src-tauri/src/agent/resolver/mod.rs`)
 - **FR-AI-80** A key saved for every Ollama or OpenAI-compatible model belongs to the one server it was entered for and is sent to no other; where an earlier version used one key for several servers, each model asks for its key again. (`src-tauri/src/agent/models/key_server.rs`)
+- **FR-AI-81** A model's test counts for the address and the key that were tested: a model that has another by the time the provider answers stays untested, and the trader is told to test it again. (`src-tauri/src/agent/models/probe.rs`)
 
 ### A turn
 

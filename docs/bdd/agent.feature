@@ -192,7 +192,7 @@ Feature: The Agent and the chart Assistant
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens Models for an address that names no section"
-  @FR-AI-70
+  @FR-AI-82
   Scenario Outline: Opening a part of the Agent's settings by its address
     When the trader opens or reloads "<address>"
     Then the settings page shows <section>
@@ -351,6 +351,21 @@ Feature: The Agent and the chart Assistant
     Then each model at the two servers asks for its key before its next request and names its server
     And the model on this computer goes on without a key
     And the saved key is sent nowhere until it is entered again
+
+  # Source: src-tauri/src/agent/models/probe.rs
+  # Test: src-tauri/src/agent/models/probe/tests.rs "a_pass_is_not_kept_for_an_address_or_a_key_that_was_not_tested"
+  # Test: src-tauri/src/agent/models/probe/tests.rs "a_replaced_keys_refusal_does_not_take_the_default_away"
+  @FR-AI-81
+  Scenario Outline: A model is edited while it is being tested
+    Given a model whose test is waiting for the provider's answer
+    When the trader changes its <what> and the provider then accepts the test
+    Then <result>
+
+    Examples:
+      | what    | result                                                                |
+      | name    | the model has passed its test                                         |
+      | address | the model stays untested and the trader is told to test it again      |
+      | key     | the model stays untested and the trader is told to test it again      |
 
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/chat/tests.rs "an_edit_forgets_the_turns_it_removes"

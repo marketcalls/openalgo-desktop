@@ -173,3 +173,11 @@ For the web's maintainer, what to change and where:
   web has not, `api_key_request`, with that sentence. The add and edit dialogs say whose server
   the saved key is, and save a key for another one for that model only
   (`modelKeyServer.ts`).
+- **A test counts for what was tested.** The web's `record_model_test`
+  (`database/agent_db.py`) writes the result on the row as it is when the provider
+  answers, so a model that was moved, or given another key, while its test ran gets
+  the old server's pass, and with it the default. Its connectors have a guard
+  against this (`config_rev`), its models have none. Here the result is recorded in
+  one transaction with a look at the model's address and its key
+  (`models/probe.rs`, `record`); when either is no longer the one tested, nothing is
+  recorded and the answer says to test again.
