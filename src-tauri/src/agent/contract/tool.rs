@@ -16,10 +16,13 @@ use super::viz::VizSink;
 pub use crate::agent::data::results::TurnResults;
 pub use crate::agent::openui::web_pages::WebPages;
 use crate::agent::switches::Switch;
+use crate::agent::tools::phrases::{self, Working};
+use crate::agent::words::said_by_trader;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -245,6 +248,12 @@ impl ToolOutcome {
         }
     }
 
+    pub fn into_text(self) -> String {
+        match self {
+            ToolOutcome::Ok(t) | ToolOutcome::Retry(t) => t,
+        }
+    }
+
     pub fn is_ok(&self) -> bool {
         matches!(self, ToolOutcome::Ok(_))
     }
@@ -280,6 +289,13 @@ pub trait AgentTool: Send + Sync {
     /// argument never reaches here. Long work watches `ctx.cancel`.
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome;
 
+    /// The answer ends once this tool has run: what comes next is the
+    /// trader's. A call that needs approval beside it is not asked for,
+    /// since what the trader says may change it.
+    fn ends_answer(&self) -> bool {
+        false
+    }
+
     /// The approval card of a paused call (its requirement, and the
     /// decision row). The tool still runs on the arguments as sent. A tool
     /// that saves what the trader reads shows it whole instead
@@ -288,11 +304,50 @@ pub trait AgentTool: Send + Sync {
         Card::redacted(args)
     }
 
+    /// What a call with these arguments is doing, in the trader's words, for
+    /// the line under the answer. A tool added without a row in
+    /// [`crate::agent::tools::phrases`] fails a test there.
+    fn at_work(&self, args: &Map<String, Value>) -> Working {
+        phrases::working(self.spec().name, args)
+    }
+
     /// The arguments as the chat's list of tool calls shows and keeps them,
     /// every secret removed and every size bounded. A tool that knows where
     /// else a secret may stand takes it out first.
     fn listed_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
         crate::agent::redact::redact_map(args)
+    }
+}
+
+/// What the trader typed for a turn, with what they sent into it since. Its
+/// clones are one text: a tool built before a message came knows its words.
+/// The model's questions on an answered card are not among them
+/// ([`crate::agent::words::said_by_trader`]).
+#[derive(Debug, Clone, Default)]
+pub struct OperatorWords(Arc<Mutex<String>>);
+
+impl OperatorWords {
+    pub fn text(&self) -> String {
+        self.0.lock().clone()
+    }
+
+    /// The trader sent more while the answer was written.
+    pub fn add(&self, typed: &str) {
+        let mut text = self.0.lock();
+        text.push_str("\n\n");
+        text.push_str(&said_by_trader(typed));
+    }
+}
+
+impl From<String> for OperatorWords {
+    fn from(typed: String) -> OperatorWords {
+        OperatorWords(Arc::new(Mutex::new(said_by_trader(&typed))))
+    }
+}
+
+impl From<&str> for OperatorWords {
+    fn from(typed: &str) -> OperatorWords {
+        typed.to_string().into()
     }
 }
 
@@ -329,7 +384,7 @@ pub struct ToolCtx {
     pub analyzer_mode: bool,
     /// The trader's own message for this turn: the web search taint
     /// boundary builds every outbound query from it.
-    pub operator_message: String,
+    pub operator_message: OperatorWords,
     /// The trader's earlier messages in the conversation, redacted and
     /// bounded (`chat::operator_history`): the web tools may take words and
     /// addresses from them too, never from a reply or a file. Empty where
@@ -367,7 +422,7 @@ impl ToolCtx {
             scope: BotScope::default(),
             switches_off: Vec::new(),
             analyzer_mode: false,
-            operator_message: String::new(),
+            operator_message: OperatorWords::default(),
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::none(),

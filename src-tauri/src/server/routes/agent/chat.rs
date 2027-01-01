@@ -5,6 +5,7 @@
 use super::{path_id, refused, AgentBody, ApiCaller, Caller, StreamCaller};
 use crate::agent::chat as service;
 use crate::agent::contract::frames::SSE_HEADERS;
+use crate::agent::follow_ups::{self, Sent};
 use crate::agent::stream::sse_body;
 use crate::server::envelope::json_response;
 use crate::state::AppState;
@@ -34,13 +35,18 @@ fn events(s: service::Streaming) -> Response {
     resp
 }
 
-/// `POST /agent/api/chat/stream`: one turn, as SSE.
+/// `POST /agent/api/chat/stream`: one turn, as SSE, or 202 with what became
+/// of the message when its conversation is answering.
 pub async fn stream(
     State(ctx): Ctx,
     Caller(c): StreamCaller,
     AgentBody(body): AgentBody,
 ) -> Response {
-    streamed(service::start(&ctx, &c, body).await)
+    match follow_ups::send(&ctx, &c, body).await {
+        Ok(Sent::Answer(s)) => events(s),
+        Ok(Sent::FollowUp(v)) => json_response(StatusCode::ACCEPTED, v),
+        Err(e) => refused(e),
+    }
 }
 
 /// `POST /agent/api/chat/confirm`: resume a paused run, as SSE.

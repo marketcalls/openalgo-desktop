@@ -300,6 +300,18 @@ fn a_group_the_agent_does_not_own_is_dropped() {
     assert_eq!(v.agent_groups, [Group::Levels]);
 }
 
+/// Desktop: an indicator's name can come from a script someone else wrote, so
+/// nothing in the prompt's text is there unseen.
+#[test]
+fn what_cannot_be_seen_is_not_carried() {
+    let v = view(json!({
+        "symbol": "IN\u{200B}FY\u{E0041}",
+        "indicators": [{"id": "x", "name": "My\u{3164}line\u{E0100}\u{FE0F}"}],
+    }));
+    assert_eq!(v.symbol, "IN FY");
+    assert_eq!(v.indicators[0].name, "My line");
+}
+
 #[test]
 fn an_unmodelled_field_is_not_carried() {
     let v = view(json!({

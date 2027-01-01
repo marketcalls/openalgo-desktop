@@ -1,12 +1,14 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
-//! ([`bots`]), the
-//! configuration routes ([`config`]: status, catalogue, models, settings),
-//! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
-//! routes ([`voice`]), the external data routes ([`external`]), what the
-//! answers used ([`usage`]), and two desktop additions: the audit trail's read route ([`audit`], D-006) and
-//! what a paused smart order will send ([`orders`], for the approval card),
-//! and the reads a card in an answer makes ([`views`]).
+//! ([`bots`]), messages sent while a conversation answers ([`follow_ups`]),
+//! its summary and fresh start ([`long_chats`]), the configuration routes
+//! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
+//! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
+//! the external data routes ([`external`]), what the answers used
+//! ([`usage`]), and two desktop additions: the audit trail's read route
+//! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
+//! for the approval card), and the reads a card in an answer makes
+//! ([`views`]).
 //! Every route needs the signed-in user and carries the session's CSRF token
 //! on writes, like every page route; none is public.
 //!
@@ -22,6 +24,8 @@ pub mod chatgpt;
 pub mod config;
 pub mod conversations;
 pub mod external;
+pub mod follow_ups;
+pub mod long_chats;
 pub mod orders;
 pub mod usage;
 pub mod views;
@@ -60,6 +64,8 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(voice::table());
     routes.extend(external::table());
     routes.extend(usage::table());
+    routes.extend(follow_ups::table());
+    routes.extend(long_chats::table());
     routes
 }
 

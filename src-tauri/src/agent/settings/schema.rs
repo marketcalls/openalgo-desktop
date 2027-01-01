@@ -54,10 +54,18 @@ pub const KILL_SWITCH_FILE: &str = "kill_switch_file";
 pub const VOICE_TRADING_ENABLED: &str = "voice_trading_enabled";
 pub const VOICE_AGENT_NAME: &str = "voice_agent_name";
 pub const MCP_ENABLED: &str = "mcp_enabled";
+/// Whether a short question may be answered by the provider's quick model.
+pub const QUICK_MODEL: &str = "quick_model";
 /// US dollars API models may cost in one IST calendar month; 0 is no limit.
 pub const MONTHLY_SPEND_LIMIT_USD: &str = "monthly_spend_limit_usd";
 /// Whether a chat shows each answer's tokens and cost.
 pub const SHOW_USAGE: &str = "show_usage";
+/// What Enter does while a chat answers: `steer` sends the message into the
+/// answer, `queue` after it.
+pub const FOLLOW_UP_DEFAULT: &str = "follow_up_default";
+/// Whether a chat shows each tool step and the model's reasoning. Off, it says
+/// in plain words what is being done, then shows the answer.
+pub const SHOW_TOOL_CALLS: &str = "show_tool_calls";
 
 /// `off`, `low`, `medium`, `high`: a model's thinking effort.
 pub const REASONING_EFFORTS: &[&str] = &["off", "low", "medium", "high"];
@@ -186,6 +194,7 @@ pub const FIELDS: &[Field] = &[
         Some(3600),
     ),
     field(MCP_ENABLED, Kind::Bool, Shipped::Bool(true)),
+    field(QUICK_MODEL, Kind::Bool, Shipped::Bool(false)),
     bounded(
         MONTHLY_SPEND_LIMIT_USD,
         Kind::Money,
@@ -194,6 +203,15 @@ pub const FIELDS: &[Field] = &[
         None,
     ),
     field(SHOW_USAGE, Kind::Bool, Shipped::Bool(false)),
+    Field {
+        key: FOLLOW_UP_DEFAULT,
+        kind: Kind::Enum,
+        default: Shipped::Text("steer"),
+        min: None,
+        max: None,
+        choices: &["queue", "steer"],
+    },
+    field(SHOW_TOOL_CALLS, Kind::Bool, Shipped::Bool(false)),
 ];
 
 /// The voice block, seeded as rows by migration 098 as the web's

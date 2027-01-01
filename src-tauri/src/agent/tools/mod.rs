@@ -17,8 +17,10 @@
 
 pub mod account;
 pub mod answer;
+pub mod ask;
 pub mod candles_card;
 pub mod chart;
+pub mod directory;
 pub mod flow_gen;
 pub mod indicators;
 pub mod instrument;
@@ -34,6 +36,7 @@ pub mod options;
 pub mod options_common;
 pub mod order_vocab;
 pub mod orders;
+pub mod phrases;
 pub mod price_reference;
 pub mod save_card;
 pub mod service;
@@ -71,6 +74,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     openui::GROUP,
     // Order 45, every surface.
     show_data::GROUP,
+    // Order 48, chat and chart.
+    ask::GROUP,
     // Order 50, every surface, requires Trading.
     orders::GROUP,
     // Order 58, chat and chart.
@@ -161,7 +166,7 @@ pub(crate) mod testing {
             scope: Default::default(),
             switches_off: Vec::new(),
             analyzer_mode: false,
-            operator_message: String::new(),
+            operator_message: Default::default(),
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),

@@ -20,8 +20,12 @@ const NEGATIVE_NUMBER = /^-\d+(?:\.\d+)?$/
 export function sanitizeCSV(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return ''
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
-  const guarded = /^[=+\-@\t\r]/.test(value) && !NEGATIVE_NUMBER.test(value) ? `'${value}` : value
-  return /[",\n\r]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded
+  return csvQuoted(/^[=+\-@\t\r]/.test(value) && !NEGATIVE_NUMBER.test(value) ? `'${value}` : value)
+}
+
+/** One cell of a CSV file, in quotes when it holds a comma, a quote or a line break. */
+export function csvQuoted(cell: string): string {
+  return /[",\n\r]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell
 }
 
 /**

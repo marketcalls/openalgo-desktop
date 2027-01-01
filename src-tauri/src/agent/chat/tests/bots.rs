@@ -11,12 +11,12 @@ use crate::agent::tools::testkit::{map, Kit};
 use crate::brokers::mock::{MockBroker, MockCall};
 
 /// An OpenAlgo with a broker that is Live, where the Agent may trade.
-struct Live {
-    h: Harness,
+pub(super) struct Live {
+    pub h: Harness,
     mock: Arc<MockBroker>,
 }
 
-async fn live(script: Vec<Reply>) -> Live {
+pub(super) async fn live(script: Vec<Reply>) -> Live {
     let kit = Kit::new();
     kit.analyzer(false);
     kit.price("SBIN", "NSE", 800.0);
@@ -30,7 +30,7 @@ async fn live(script: Vec<Reply>) -> Live {
 
 impl Live {
     /// Orders, and reads of the account, that reached the broker.
-    fn at_the_broker(&self) -> Vec<MockCall> {
+    pub fn at_the_broker(&self) -> Vec<MockCall> {
         self.mock
             .calls()
             .into_iter()
@@ -39,7 +39,7 @@ impl Live {
     }
 }
 
-fn sbin() -> Reply {
+pub(super) fn sbin() -> Reply {
     Reply::Calls(vec![(
         "c9",
         "place_order",
@@ -47,17 +47,17 @@ fn sbin() -> Reply {
     )])
 }
 
-fn said(words: &'static str) -> Reply {
+pub(super) fn said(words: &'static str) -> Reply {
     Reply::Text(vec![words])
 }
 
-async fn made(h: &Harness, fields: Value) -> i64 {
+pub(super) async fn made(h: &Harness, fields: Value) -> i64 {
     let (s, v) = h.json("POST", "/agent/api/bots", Some(fields)).await;
     assert_eq!(s, StatusCode::CREATED, "{}", v);
     v["data"]["id"].as_i64().unwrap()
 }
 
-async fn change(h: &Harness, bot: impl std::fmt::Display, fields: Value) {
+pub(super) async fn change(h: &Harness, bot: impl std::fmt::Display, fields: Value) {
     let path = format!("/agent/api/bots/{}", bot);
     let (s, v) = h.json("PATCH", &path, Some(fields)).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
@@ -89,7 +89,7 @@ async fn approve(h: &Harness, f: &[Value]) -> Vec<Value> {
 }
 
 /// The names of the tools the model was given for its `n`th request.
-fn tools_of(h: &Harness, n: usize) -> Vec<String> {
+pub(super) fn tools_of(h: &Harness, n: usize) -> Vec<String> {
     let sent = h.fake.sent();
     let tools = sent[n]["tools"].as_array().cloned().unwrap_or_default();
     tools
@@ -98,7 +98,7 @@ fn tools_of(h: &Harness, n: usize) -> Vec<String> {
         .collect()
 }
 
-fn prompt_of(h: &Harness, n: usize) -> String {
+pub(super) fn prompt_of(h: &Harness, n: usize) -> String {
     let sent = h.fake.sent();
     sent[n]["messages"][0]["content"]
         .as_str()
@@ -107,7 +107,7 @@ fn prompt_of(h: &Harness, n: usize) -> String {
 }
 
 /// The orders the sandbox has.
-async fn in_the_sandbox(h: &Harness) -> usize {
+pub(super) async fn in_the_sandbox(h: &Harness) -> usize {
     let book = h.ctx().sandbox.orderbook().await;
     book.unwrap_or_else(|e| panic!("{}", e.message))
         .data

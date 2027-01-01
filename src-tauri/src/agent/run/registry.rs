@@ -20,12 +20,16 @@
 //! - Who asked to be told ([`LiveTurns::on_change`]: the pages, by an event)
 //!   hears once that an answer started and once that it ended. A chat only
 //!   held for an edit is not answering, and nobody hears of it.
+//! - A message sent while a chat answers goes into that answer
+//!   ([`LiveTurns::steer`]) or waits until the chat is free
+//!   ([`LiveTurns::on_free`]).
 //!
 //! Bounded: a running answer holds a stream slot
 //! ([`crate::agent::stream::MAX_CONCURRENT_STREAMS`]), and the tapes kept
 //! after their end are at most [`MAX_KEPT`] and [`MAX_KEPT_BYTES`] together,
 //! oldest dropped first.
 
+use super::steering::Steered;
 use super::tape::{Follower, LiveTurn};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -84,10 +88,14 @@ struct Inner {
 /// Told that a chat started (`true`) or ended answering.
 type Told = Box<dyn Fn(i64, bool) + Send + Sync>;
 
+/// Told that a chat is free for its next question.
+type Free = Box<dyn Fn(i64) + Send + Sync>;
+
 #[derive(Default)]
 pub struct LiveTurns {
     inner: Mutex<Inner>,
     told: OnceLock<Told>,
+    free: OnceLock<Free>,
     /// How many answers still have their guard, published on every change so
     /// a waiter learns of it without polling.
     live: watch::Sender<usize>,
@@ -118,6 +126,15 @@ impl Drop for Answering {
         self.turns.publish(&inner);
         drop(inner);
         self.turns.tell(&self.turn, false);
+        // Not after an edit: its own question follows at once.
+        if let Some(free) = self
+            .turns
+            .free
+            .get()
+            .filter(|_| !self.turn.run_id().is_empty())
+        {
+            free(self.turn.conversation);
+        }
     }
 }
 
@@ -155,6 +172,15 @@ impl LiveTurns {
     pub fn on_change(&self, told: impl Fn(i64, bool) + Send + Sync + 'static) {
         if self.told.set(Box::new(told)).is_err() {
             tracing::warn!("The Agent's answers are already reported somewhere");
+        }
+    }
+
+    /// Call `free` each time a chat is free for its next question: its
+    /// answer is over, however it ended, or its question was refused before
+    /// it began. Once, at startup; called with no lock of the registry held.
+    pub fn on_free(&self, free: impl Fn(i64) + Send + Sync + 'static) {
+        if self.free.set(Box::new(free)).is_err() {
+            tracing::warn!("The Agent's waiting questions are already started somewhere");
         }
     }
 
@@ -267,10 +293,31 @@ impl LiveTurns {
 
     /// Whether a chat's answer is not in it yet.
     pub fn is_running(&self, conversation: i64) -> bool {
+        self.running(conversation).is_some()
+    }
+
+    /// A chat's answer that is not in it yet.
+    pub fn running(&self, conversation: i64) -> Option<Arc<LiveTurn>> {
         self.inner
             .lock()
             .running()
-            .any(|t| t.conversation == conversation)
+            .find(|t| t.conversation == conversation)
+            .cloned()
+    }
+
+    /// Send a message into the answer a chat is writing; false when no
+    /// answer takes it. `signed_in` is asked under the lock the end of a
+    /// session needs, so a message is refused here or taken out by
+    /// [`LiveTurns::sessions_ended`].
+    pub fn steer(
+        &self,
+        conversation: i64,
+        message: Steered,
+        signed_in: &(dyn Fn() -> bool + Send + Sync),
+    ) -> bool {
+        let inner = self.inner.lock();
+        let turn = inner.running().find(|t| t.conversation == conversation);
+        turn.is_some_and(|t| signed_in() && !t.is_settling() && t.steering().put(message))
     }
 
     /// The chats whose answer is not in them yet.

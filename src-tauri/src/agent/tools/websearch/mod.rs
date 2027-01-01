@@ -41,7 +41,8 @@ mod search;
 
 use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
-    AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Capability, OperatorWords, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
+    MAX_RESULT_CHARS,
 };
 use crate::agent::prompts::untrusted::wrap_web_result;
 use crate::agent::tools::specs::web_or_log;
@@ -70,8 +71,8 @@ const NO_OPERATOR_MESSAGE: &str = "Nothing was sent to any provider. Every outgo
 
 /// What the toolkit's tools share in one run.
 struct Shared {
-    /// The trader's message for the turn, redacted.
-    operator_message: String,
+    /// The trader's message for the turn.
+    operator_message: OperatorWords,
     /// Their earlier messages in the conversation, redacted (web 5e19ce407):
     /// a follow-up keeps the company it names only earlier.
     operator_history: String,
@@ -82,7 +83,7 @@ struct Shared {
 
 fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     let shared = Arc::new(Shared {
-        operator_message: taint::redact(&ctx.operator_message),
+        operator_message: ctx.operator_message.clone(),
         operator_history: taint::redact(&ctx.operator_history),
         budget: Budget::new(),
         run: RunState::new(ctx.pages.clone()),
@@ -228,15 +229,21 @@ async fn mark_used(app: &Arc<AppState>, outcome: &Outcome) {
 }
 
 impl Shared {
+    /// The trader's message for the turn, redacted.
+    fn operator_message(&self) -> String {
+        taint::redact(&self.operator_message.text())
+    }
+
     /// Everything the trader typed that an address may be matched to or
     /// built from (`_operator_words`): the turn's message and their earlier
     /// ones, or nothing when the turn has no message of its own, so a run
     /// with nothing from the trader fetches nothing they named earlier.
     fn operator_words(&self) -> String {
-        if self.operator_message.is_empty() {
+        let message = self.operator_message();
+        if message.is_empty() {
             return String::new();
         }
-        format!("{}\n{}", self.operator_message, self.operator_history)
+        format!("{}\n{}", message, self.operator_history)
     }
 }
 

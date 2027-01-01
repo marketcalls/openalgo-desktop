@@ -44,7 +44,7 @@ export type AgentSurface = 'chat' | 'chart' | 'voice'
 export type ApiKeyScope = 'provider' | 'model'
 
 /** A message role as `ag_message.role` records it. */
-export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
+export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction'
 
 /** Severity of a notice frame shown beside the conversation. */
 export type NoticeLevel = 'info' | 'warning' | 'error'
@@ -176,6 +176,8 @@ export interface AgentModel {
   supports_reasoning: boolean
   default_reasoning_effort: ReasoningEffort
   supports_vision: boolean
+  /** Whether the model reads a PDF, as the model catalogue says. */
+  supports_pdf?: boolean
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -193,6 +195,8 @@ export interface AgentModel {
    * null. The web has no such field: it sends one shared key to every server.
    */
   api_key_request?: string | null
+  /** Tokens of a chat the model reads, or null when the catalogue does not know it. */
+  context_window?: number | null
   created_at: string
   updated_at: string
   /** Never present. Declared so nothing can assign a key onto a model row. */
@@ -280,10 +284,20 @@ export interface AgentSettings {
   kill_switch_file: string
   /** The connectors (MCP) switch. On by default: the servers that ship are read-only. */
   mcp_enabled: boolean
+  /** Whether a short question with nothing to act on goes to the provider's quick model. */
+  quick_model: boolean
   /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
   monthly_spend_limit_usd: string
   /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
   show_usage: boolean
+  /**
+   * What Enter does with a message sent while a bot works: `steer` it into the
+   * running turn (the default) or `queue` it for after. Ctrl or Cmd with Enter
+   * does the other one.
+   */
+  follow_up_default: 'steer' | 'queue'
+  /** Whether a chat shows each tool step and the bot's reasoning, and not only what it does in plain words. */
+  show_tool_calls: boolean
 }
 
 /**
@@ -698,6 +712,8 @@ export interface Conversation {
   model_id?: number | null
   /** True while the server is writing an answer in this chat. */
   running?: boolean
+  /** How many messages wait in this chat for its answer to end. */
+  queued?: number
 }
 
 /** A request in a chat that still waits on the trader. */
@@ -823,8 +839,32 @@ export interface ToolCall {
   ok?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
+  /**
+   * The call was made before the model had the tool's schema, so nothing ran
+   * and the result is that schema. `ok` is false, but it is not a failure.
+   */
+  loaded?: boolean
+  /**
+   * The call changes something the trader owns (an order, a save), as the
+   * server classes it: one that did not go through always shows.
+   */
+  writes?: boolean
+  /**
+   * The call did not do what it was asked, as the server read it: it raised, or
+   * the platform, the broker or a connector refused it.
+   */
+  failed?: boolean
+  /** Why a failed call did not go through, in its result's own words, when it gives them. */
+  reason?: string
+  /** Desktop: the call was sent and no clear answer came back, so it may have been done. */
+  unclear?: boolean
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
+  /**
+   * How much of the answer's text came before the call, in UTF-16 code units:
+   * where the answer splits into the messages either side of the step.
+   */
+  at?: number
 }
 
 /**
@@ -874,7 +914,22 @@ export interface Usage {
    * this field existed has none, and an older row must still render.
    */
   billing?: UsageBilling
+  /**
+   * Tokens the turn's last model call read and wrote: how much of the model's
+   * context the conversation fills. Absent on a row stored before it existed,
+   * and null when no call reported any.
+   */
+  context_tokens?: number | null
+  /** The model's input window, or null when the catalog does not know it. */
+  context_window?: number | null
 }
+
+/**
+ * Why the model reads no further up: a summary OpenAlgo wrote after a turn
+ * (`auto`) or on Compact context (`manual`). `fresh` is a fresh start: no
+ * summary, and the model reads nothing above it.
+ */
+export type CompactionBy = 'auto' | 'manual' | 'fresh'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -952,7 +1007,17 @@ export type MessageNotice =
       pages?: string[]
     }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
+  | { type: 'question'; id: string; questions: unknown[] }
+  | { type: 'quick_model'; model: string }
   | ({ type: 'usage' } & Usage)
+  | {
+      type: 'compaction'
+      by: CompactionBy
+      /** The first message the summary kept word for word; absent on a fresh start. */
+      first_kept_message_id?: number
+      /** How many messages the summary stands for. */
+      folded_messages?: number
+    }
 
 export interface ChatMessage {
   id: number
@@ -962,6 +1027,54 @@ export interface ChatMessage {
   tools: ToolCall[]
   notices: MessageNotice[]
   created_at: string
+  /** A question the running answer took in while it worked. */
+  sent_mid_turn?: boolean
+}
+
+/**
+ * A message sent while its chat was answering. The server sends the oldest
+ * ones as the chat's next turn when the answer ends, whether or not a page is
+ * open, on the model the chat has then.
+ */
+export interface QueuedMessage {
+  id: number
+  conversation_id: number
+  content: string
+  created_at: string
+  /** Steered into the running turn, and not taken in yet. */
+  steering?: boolean
+  /** Why it waits though it was sent to steer; see `FollowUpHeld`. */
+  held?: FollowUpHeld | null
+  /** The files it carries, by name. */
+  files?: { name: string; kind: string }[]
+  /** Desktop: why its turn could not start. It is not tried again by itself. */
+  reason?: string | null
+  /**
+   * Desktop: nothing but the trader sends it. A message starts by itself only
+   * for the sign-in it was sent in, never after a sign-out or a restart.
+   */
+  waits_for_you?: boolean
+}
+
+/**
+ * Why a message sent to steer waits instead: `files` (the turn cannot take
+ * its files), `person` (the chat waits on the trader's own answer), `restart`
+ * (the trader stopped the turn to send it) or, on the desktop, `switches` (it
+ * was sent with Trading or Web search set otherwise than the turn's).
+ */
+export type FollowUpHeld = 'files' | 'person' | 'restart' | 'switches'
+
+/** What a waiting question carries: its text and the turn's switches. */
+export interface QueueMessagePayload {
+  message: string
+  /** Only false is sent; absent means on. */
+  web_search?: false
+  trading_enabled?: boolean
+  reasoning_effort?: ReasoningEffort | null
+  /** Where it is answered: the trading panel's chats say `chart`; absent means the Agent chat. */
+  surface?: 'chat' | 'chart'
+  /** The chart the trading panel's message was sent beside, which the bot reads with it. */
+  chart_context?: Record<string, unknown>
 }
 
 export interface ConversationDetail {
@@ -1039,6 +1152,47 @@ export async function listCatalogModels(
 export async function listModels(): Promise<AgentModel[]> {
   const response = await webClient.get<{ data: AgentModel[] }>(`${AGENT_API_BASE}/models`)
   return response.data.data ?? []
+}
+
+/** One model an AI offers, with the row that already stores it, if any. */
+export interface CatalogAiModel {
+  /** The stored model name a pick of it keeps. */
+  name: string
+  label: string
+  /** Whether it takes a reasoning effort. */
+  reasoning: boolean
+  row_id: number | null
+}
+
+/** Where an AI sits in the menu: a sign-in, an API key, or this computer. */
+export type CatalogSection = 'cloud' | 'api' | 'local'
+
+/** One connected provider, and every model it offers. */
+export interface CatalogAi {
+  /** `plan`, `api:<kind>`, `litellm:<prefix>` or `local:<kind>`. */
+  key: string
+  title: string
+  section: CatalogSection
+  /** Whether a pick of a model with no row adds one; false lists only its rows. */
+  addable: boolean
+  /** The model the AI runs when none is chosen, by name. */
+  default: string | null
+  models: CatalogAiModel[]
+}
+
+/** Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer. */
+export async function listModelCatalog(): Promise<CatalogAi[]> {
+  const response = await webClient.get<{ data: CatalogAi[] }>(`${AGENT_API_BASE}/model-catalog`)
+  return response.data.data ?? []
+}
+
+/** The model row for a model an AI lists, added on the server when it has none yet. */
+export async function pickCatalogModel(ai: string, model: string): Promise<AgentModel> {
+  const response = await webClient.post<{ data: AgentModel }>(
+    `${AGENT_API_BASE}/model-catalog/pick`,
+    { ai, model }
+  )
+  return response.data.data
 }
 
 /**
@@ -1653,6 +1807,41 @@ export async function truncateConversation(
 }
 
 /**
+ * Condense the conversation's earlier turns into a summary now.
+ *
+ * The chat's model writes it, so this waits for one model call. The latest
+ * exchange stays word for word, and the whole transcript stays on screen.
+ *
+ * @returns The stored `compaction` row.
+ */
+export async function compactConversation(
+  conversationId: number,
+  modelId: number | null
+): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/compact`,
+    modelId === null ? {} : { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** From here on the chat's model reads nothing above this line; answers the line's row. */
+export async function startFresh(conversationId: number): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/fresh-start`,
+    {}
+  )
+  return response.data.data
+}
+
+/** Remove the chat's fresh start `messageId`, while no message follows it. */
+export async function undoFreshStart(conversationId: number, messageId: number): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/conversations/${conversationId}/fresh-start/undo`, {
+    message_id: messageId,
+  })
+}
+
+/**
  * Delete a conversation and its messages. Its audit rows stay: they are a trade
  * record and they outlive the conversation the trade was typed into.
  */
@@ -1708,6 +1897,8 @@ export const agentQueryKeys = {
     [...agentQueryKeys.catalog(), 'models', provider, chatOnly] as const,
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
+  // Under the models' own key, so whatever reads those again reads this again.
+  modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
@@ -1731,8 +1922,28 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
+  queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
   botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+}
+
+/** The questions waiting in a chat, oldest first. */
+export async function listQueued(conversationId: number): Promise<QueuedMessage[]> {
+  const response = await webClient.get<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`
+  )
+  return response.data.data ?? []
+}
+
+/** Remove a waiting question. 404 when it was sent in the meantime. */
+export async function deleteQueued(
+  conversationId: number,
+  queuedId: number
+): Promise<QueuedMessage[]> {
+  const response = await webClient.delete<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}`
+  )
+  return response.data.data ?? []
 }
 
 /**

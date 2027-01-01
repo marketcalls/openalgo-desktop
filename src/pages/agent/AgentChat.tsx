@@ -68,6 +68,7 @@ import {
   type Bot,
   BUILTIN_REF,
   type Conversation,
+  type ConversationDetail,
   getConversation,
   getSettings,
   getVoiceConfig,
@@ -79,22 +80,30 @@ import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { sectionPath } from '@/components/agent/config/sections'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { botOf } from '@/lib/agent/builtinBot'
+import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatBot } from '@/lib/agent/useChatBot'
 import { useChatModel } from '@/lib/agent/useChatModel'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -162,6 +171,7 @@ export default function AgentChat() {
     queryFn: getSettings,
     staleTime: 30_000,
   })
+  const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const {
     messages,
     running,
@@ -174,6 +184,8 @@ export default function AgentChat() {
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chat',
     modelId: model.modelId,
@@ -185,7 +197,7 @@ export default function AgentChat() {
     // makes the config switch actually reach a turn; before this the flag was
     // never set and the order tools could not be offered at all, so an order
     // request came back as a refusal rather than an approval prompt.
-    tradingEnabled: settings.data?.data.trading_enabled ?? false,
+    tradingEnabled,
     // Watched only while a spoken turn is running. The frames still drive the
     // message list the ordinary way; this reads two things off the side of
     // them - the words to speak, and the fact that a tool is taking a while.
@@ -345,7 +357,23 @@ export default function AgentChat() {
 
   const stamped = useStampedIds(messages)
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
+
+  // The composer and the sidebar wait for a summary or a fresh start, so the
+  // next question is read after it and its divider lands in the chat it was
+  // asked for.
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId: model.modelId,
+    modelWindow: useModelWindow(model.own ?? model.followed),
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
+  const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
 
   usePinNewestQuestion(threadRef, messages)
 
@@ -373,14 +401,6 @@ export default function AgentChat() {
    */
   const lastWebSearch = useRef(true)
 
-  const handleSend = useCallback(
-    (text: string, turn: ComposerTurn) => {
-      lastWebSearch.current = turn.webSearch
-      void send(text, turn)
-    },
-    [send]
-  )
-
   const handleStop = useCallback(() => {
     void stop()
   }, [stop])
@@ -395,13 +415,13 @@ export default function AgentChat() {
   // The sidebar has already fetched the conversation and hydrated it, so the
   // thread is switched in one commit: the id the next message continues, and
   // the stored turns with their tools, notices and usage on them.
-  /** The newest answer, the only one worth offering a retry on. */
-  const lastAssistantId = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'assistant') return messages[index].id
-    }
-    return null
-  }, [messages])
+  const newest = newestTurn(messages)
+  /**
+   * The only answer worth offering a retry on. A retry deletes everything after
+   * its question, so none is offered above a fresh start, which it would take
+   * away without a word.
+   */
+  const retryableId = newest?.role === 'assistant' ? newest.id : null
 
   /** The most recent question, which is what a retry replaces. */
   const lastUserMessage = useMemo(() => {
@@ -491,6 +511,53 @@ export default function AgentChat() {
       void openStored(id, loaded, conversation.running ?? false)
     },
     [openModel, openStored, showBot]
+  )
+
+  const reopenChat = useCallback(
+    (id: number, detail: ConversationDetail) =>
+      showConversation(
+        id,
+        hydrateMessages(detail.messages, detail.openRequests),
+        detail.conversation
+      ),
+    [showConversation]
+  )
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: reopenChat,
+    tradingEnabled,
+    effort,
+    followUpDefault: settings.data?.data.follow_up_default,
+    spoken: speaking,
+  })
+  const { queue: waiting, onFollowUp } = followUps
+  const { readAgain } = waiting
+
+  const handleSend = useCallback(
+    (text: string, turn: ComposerTurn) => {
+      lastWebSearch.current = turn.webSearch
+      void send(text, turn).then((kept) => {
+        if (kept) readAgain()
+      })
+    },
+    [readAgain, send]
+  )
+
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
+  )
+  const handleAnswer = useCardAnswer(running, conversationId, sendAnswer)
+  const answerable = !running || conversationId !== null
+
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
   )
 
   const handleSelectConversation = useCallback(
@@ -626,7 +693,7 @@ export default function AgentChat() {
         activeId={conversationId}
         activeBotId={botId}
         surface={AGENT_SURFACES}
-        busy={replacing || speaking}
+        busy={replacing || speaking || compacting}
         answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
@@ -757,14 +824,14 @@ export default function AgentChat() {
                     message={message}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
-                    onRetry={
-                      message.role === 'assistant' && message.id === lastAssistantId
-                        ? handleRetry
-                        : undefined
-                    }
+                    onRetry={message.id === retryableId ? handleRetry : undefined}
+                    onAnswer={answerable && message.id === retryableId ? handleAnswer : undefined}
+                    onUndoFreshStart={message.id === undoable ? context.undoFreshStart : undefined}
                     busy={running}
                     showUsage={showUsage}
+                    showToolCalls={showToolCalls}
                     sandboxBot={drawn.paper}
+                    look={drawn}
                     conversationId={conversationId}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
@@ -790,10 +857,30 @@ export default function AgentChat() {
               </Alert>
             )}
             {showUsage && <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />}
+            <QueuedMessages
+              items={waiting.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName={drawn.name}
+              error={waiting.error}
+              onRemove={waiting.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waiting.steer}
+              onRestart={waiting.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
+              botName={drawn.name}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               running={running}
+              disabled={compacting}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
               modelId={model.own ?? model.followed}
@@ -805,6 +892,7 @@ export default function AgentChat() {
                     effort={effort}
                     onEffortChange={setEffort}
                     follow={{ botName: drawn.name, modelId: model.followed }}
+                    onManage={() => navigate(sectionPath('models'))}
                     disabled={running || model.moving}
                   />
                   {/* Renders nothing unless voice is configured and switched
@@ -813,7 +901,7 @@ export default function AgentChat() {
                       when the question is spoken instead of typed. */}
                   <VoiceButton
                     modelId={model.modelId}
-                    tradingEnabled={settings.data?.data.trading_enabled ?? false}
+                    tradingEnabled={tradingEnabled}
                     ask={askByVoice}
                     onSpokenLine={handleSpokenLine}
                     onTranscript={setSpokenLines}

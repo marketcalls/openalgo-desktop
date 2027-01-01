@@ -17,7 +17,7 @@ import { Server } from 'lucide-react'
 import { fetchCSRFToken } from '@/api/client'
 import type { UpdateActivity, UpdateWarning } from '@/api/updates'
 import type { NavItem } from '@/config/navigation'
-import { downloadBlob } from '@/lib/agent/cardImage'
+import { downloadBlob } from '@/lib/downloadBlob'
 import { readJsonReply } from '@/lib/jsonReply'
 
 /** True when running inside the Tauri window rather than a plain browser tab. */

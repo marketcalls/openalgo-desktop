@@ -45,6 +45,7 @@
 //!   a leading control character, so a search's URL holding one matched a
 //!   clean request and went out as returned.
 
+use crate::agent::reordering::can_hide;
 use crate::agent::words::{printable, split, strip_edges};
 use crate::flow::nodes::http::guard::{is_refused, same_host};
 use crate::flow::nodes::http::url::{urlsplit, Split};
@@ -167,7 +168,7 @@ fn not_fetched(why: &str) -> String {
 /// A character no page address carries as text: white space, a control
 /// character, or one that is invisible when shown.
 fn unseen(c: char) -> bool {
-    c.is_whitespace() || !printable(c)
+    c.is_whitespace() || !printable(c) || can_hide(c)
 }
 
 /// The checks every address passes, the one asked for and the one sent:

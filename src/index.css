@@ -1392,8 +1392,16 @@ select::-webkit-scrollbar-thumb {
   }
 }
 
-/* The dots of a chat that is still answering (WorkingDots.tsx). With reduced
-   motion they rest at an even tone. */
+/* The live line under a running answer (TurnStatusLine.tsx): working dots
+   beside a shimmering phrase. The dots also mark a chat that is still
+   answering. With reduced motion they rest at an even tone. */
+@keyframes status-dots-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
 @keyframes working-dot {
   0%,
   100% {
@@ -1407,8 +1415,75 @@ select::-webkit-scrollbar-thumb {
   }
 }
 
+@keyframes status-sheen {
+  0% {
+    background-position: 100% 0;
+  }
+  35%,
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@keyframes status-phrase-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.status-dots-in {
+  animation: status-dots-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 .working-dot {
   animation: working-dot 1.6s steps(2, jump-none) infinite;
+}
+
+/* The bot's mascot stands first and leaves for the dots. */
+@keyframes mascot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes status-mascot-out {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+.mascot-in {
+  animation: mascot-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 14px 14px;
+}
+
+.status-mascot-out {
+  animation: status-mascot-out 240ms ease-in both;
+}
+
+.status-sheen {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 30%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 70%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: status-sheen 2s linear infinite;
+}
+
+.status-phrase-in {
+  animation: status-phrase-in 320ms ease-out both;
 }
 
 .chevron-turn {
@@ -1501,11 +1576,25 @@ select::-webkit-scrollbar-thumb {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .status-dots-in,
+  .status-phrase-in {
+    animation: none;
+  }
+
   .working-dot {
     animation: none;
     opacity: 0.6;
   }
 
+  .status-sheen {
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .mascot-in,
+  .status-mascot-out,
   .menu-in,
   .side-panel,
   .side-panel[data-leaving] {
@@ -1514,5 +1603,15 @@ select::-webkit-scrollbar-thumb {
 
   .chevron-turn {
     transition: none;
+  }
+}
+
+/* Desktop: Windows' contrast themes take the background away, and with it
+   text that is see-through to show it. */
+@media (forced-colors: active) {
+  .status-sheen {
+    background-image: none;
+    color: CanvasText;
+    -webkit-text-fill-color: currentColor;
   }
 }

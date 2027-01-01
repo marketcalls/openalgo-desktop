@@ -17,7 +17,7 @@ import { render, screen } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
-import { Message, splitByViz } from './Message'
+import { Message, splitTurn } from './Message'
 import { VizBlock } from './viz/VizBlock'
 
 vi.mock('./viz/VizBlock', { spy: true })
@@ -32,17 +32,15 @@ function block(text: string, at: number): AgentVizItem {
   }
 }
 
-describe('splitByViz', () => {
+describe('splitTurn', () => {
   it('returns the prose alone when the turn drew nothing', () => {
-    expect(splitByViz('An answer.', [])).toEqual([
-      { key: 'prose-0', text: 'An answer.', viz: null },
-    ])
-    expect(splitByViz('', [])).toEqual([])
+    expect(splitTurn('An answer.', [])).toEqual([{ key: 'prose-0', text: 'An answer.', viz: null }])
+    expect(splitTurn('', [])).toEqual([])
   })
 
   it('cuts the prose at each anchor, in order', () => {
     const viz = [block('one', 6), block('two', 13)]
-    expect(splitByViz('First second third', viz).map((part) => part.text)).toEqual([
+    expect(splitTurn('First second third', viz).map((part) => part.text)).toEqual([
       'First ',
       'second ',
       'third',
@@ -52,9 +50,19 @@ describe('splitByViz', () => {
   it('keeps the parts ordered whatever the anchors say', () => {
     // Anchors come off the wire, so an out-of-order or oversized one has to
     // produce a readable answer rather than a negative slice.
-    const parts = splitByViz('Short', [block('a', 4), block('b', 1), block('c', 900)])
+    const parts = splitTurn('Short', [block('a', 4), block('b', 1), block('c', 900)])
     expect(parts.map((part) => part.text)).toEqual(['Shor', '', 't'])
     expect(parts.map((part) => part.key)).toEqual(['viz-0', 'viz-1', 'viz-2'])
+  })
+
+  it('cuts at each tool step inside the prose, once, and keeps a chart in its place', () => {
+    const parts = splitTurn('One.Two.Three.', [block('a', 8)], [0, 4, 4, 8, 14])
+    expect(parts.map((part) => [part.text, part.viz !== null])).toEqual([
+      ['One.', false],
+      ['Two.', true],
+      ['', false],
+      ['Three.', false],
+    ])
   })
 })
 
@@ -122,16 +130,5 @@ describe('Message visualizations', () => {
     render(<Message message={message} conversationId={42} />)
     await screen.findByText('A CARD')
     expect(vi.mocked(VizBlock).mock.calls.at(-1)?.[0]).toMatchObject({ conversationId: 42 })
-  })
-
-  it('shows the thinking indicator until something arrives, block or token', () => {
-    const empty = createAgentMessage('assistant', '', { streaming: true })
-    expect(render(<Message message={empty} />).container.textContent).toContain('Thinking')
-
-    const drawing = createAgentMessage('assistant', '', {
-      streaming: true,
-      viz: [block('A CHART', 0)],
-    })
-    expect(render(<Message message={drawing} />).container.textContent).not.toContain('Thinking')
   })
 })

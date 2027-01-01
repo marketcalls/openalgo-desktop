@@ -140,7 +140,78 @@ pub struct Usage {
     pub model: Option<String>,
     /// From the start of the run to the first visible output.
     pub ttft_ms: Option<f64>,
+    /// What the turn's last model call read and wrote: how much of the
+    /// model's context the chat fills. `None` when no call reported any.
+    pub context_tokens: Option<u64>,
+    /// The model's input window, or `None` when the catalog does not know it.
+    pub context_window: Option<u32>,
 }
+
+/// Why a chat's earlier turns are behind a divider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactedBy {
+    /// Condensed into a summary because the chat grew long.
+    Auto,
+    /// Condensed because the trader asked for it.
+    Manual,
+    /// Left behind by a fresh start: there is no summary.
+    Fresh,
+}
+
+/// One of the likely answers to a question.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// One question of a card the trader answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardQuestion {
+    pub question: String,
+    /// A word or two naming it, for its tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Several options may be picked; written only when it is so.
+    #[serde(
+        rename = "multiSelect",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub multi_select: bool,
+    #[serde(default)]
+    pub options: Vec<AnswerOption>,
+}
+
+/// What a running answer is doing, in a word that names no symbol, query or
+/// file, so the list of chats may show it (the web's `STATUS_STEPS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Step {
+    Thinking,
+    Writing,
+    Waiting,
+    Asking,
+    Prices,
+    Options,
+    Account,
+    Orders,
+    Charts,
+    Analysis,
+    Symbols,
+    Web,
+    Connector,
+    Memory,
+    Building,
+    Planning,
+    Reading,
+    Working,
+}
+
+/// The longest [`Frame::Status`] phrase, in characters.
+pub const STATUS_PHRASE_MAX: usize = 60;
 
 /// Every frame on the wire, discriminated on `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,6 +234,10 @@ pub enum Frame {
         name: String,
         #[serde(default)]
         args: Map<String, Value>,
+        /// It changes something the trader owns, so the chat says when it
+        /// fails, its steps hidden too.
+        #[serde(default)]
+        writes: bool,
     },
     /// The matching end of a [`Frame::ToolStart`].
     ToolEnd {
@@ -173,6 +248,23 @@ pub enum Frame {
         result: Value,
         #[serde(default)]
         duration: Option<f64>,
+        /// Its schema had not reached the model: nothing ran, and the result
+        /// is that schema. Neither done nor failed. Left out when it is not
+        /// so.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        loaded: bool,
+        /// It did not do what it was asked: it raised, or its result says so,
+        /// as every refusal and broker rejection of an order does.
+        #[serde(default)]
+        failed: bool,
+        /// Why, in the words of its result.
+        #[serde(default)]
+        reason: Option<String>,
+        /// It was sent and no clear answer came back, so it may have been
+        /// done. Left out when it is not so: the web's frame has no such
+        /// field and calls this failed.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unclear: bool,
     },
     /// New characters of the model's reasoning trace.
     Reasoning { delta: String },
@@ -219,8 +311,46 @@ pub enum Frame {
     },
     /// A message about the run, shown beside the conversation.
     Notice { level: NoticeLevel, message: String },
+    /// What the answer is doing now, for the line under it. Never stored,
+    /// and one that is missed is made up for by the next.
+    Status {
+        /// At most [`STATUS_PHRASE_MAX`] characters, or empty for the page's
+        /// own words for `step`.
+        phrase: String,
+        step: Step,
+    },
     /// The turn's running usage.
     Usage(Usage),
+    /// The chat's earlier turns were condensed into `summary`, stored as
+    /// `message_id`; sent before the first answer that reads it.
+    Compaction {
+        by: CompactedBy,
+        #[serde(default)]
+        message_id: WireId,
+        #[serde(default)]
+        summary: String,
+    },
+    /// A message the trader sent while the answer was written, taken in: it
+    /// is stored as `message_id`, the answer before it as `answer_id` (`""`
+    /// when nothing was written yet), and what follows is a new answer.
+    Steered {
+        content: String,
+        #[serde(default)]
+        message_id: WireId,
+        #[serde(default)]
+        answer_id: WireId,
+    },
+    /// What the model asked the trader with `ask_trader`; its answer ends
+    /// with it. The trader's next message answers it, so nothing waits for
+    /// an answer to this frame.
+    Question {
+        /// Names this card, for the page.
+        id: String,
+        questions: Vec<CardQuestion>,
+    },
+    /// The provider's quick model answers this message, not the one chosen;
+    /// `model` is its name as the picker shows it.
+    QuickModel { model: String },
     /// The run failed; only a done frame follows.
     Error {
         message: String,
@@ -248,7 +378,12 @@ impl Frame {
             Frame::ChartCommand { .. } => "chart_command",
             Frame::Confirm { .. } => "confirm",
             Frame::Notice { .. } => "notice",
+            Frame::Status { .. } => "status",
             Frame::Usage(_) => "usage",
+            Frame::Compaction { .. } => "compaction",
+            Frame::Steered { .. } => "steered",
+            Frame::Question { .. } => "question",
+            Frame::QuickModel { .. } => "quick_model",
             Frame::Error { .. } => "error",
             Frame::Done { .. } => "done",
         }
@@ -398,6 +533,7 @@ mod tests {
                 id: "i".into(),
                 name: "n".into(),
                 args: Map::new(),
+                writes: false,
             },
             Frame::ToolEnd {
                 id: "i".into(),
@@ -405,6 +541,10 @@ mod tests {
                 ok: true,
                 result: Value::Null,
                 duration: None,
+                loaded: false,
+                failed: false,
+                reason: None,
+                unclear: false,
             },
             Frame::Reasoning { delta: "a".into() },
             Frame::Ui {
@@ -429,7 +569,28 @@ mod tests {
                 level: NoticeLevel::Info,
                 message: String::new(),
             },
+            Frame::Status {
+                phrase: String::new(),
+                step: Step::Thinking,
+            },
             Frame::Usage(Usage::default()),
+            Frame::Compaction {
+                by: CompactedBy::Auto,
+                message_id: WireId::default(),
+                summary: String::new(),
+            },
+            Frame::Steered {
+                content: String::new(),
+                message_id: WireId::default(),
+                answer_id: WireId::default(),
+            },
+            Frame::Question {
+                id: String::new(),
+                questions: vec![],
+            },
+            Frame::QuickModel {
+                model: String::new(),
+            },
             Frame::Error {
                 message: String::new(),
                 kind: ErrorKind::Internal,
@@ -470,7 +631,10 @@ mod tests {
                     let filler = match (ty.as_str(), name) {
                         ("tool_end", "ok") => Value::Bool(true),
                         ("notice", "level") => Value::String("info".into()),
+                        ("status", "step") => Value::String("thinking".into()),
+                        ("compaction", "by") => Value::String("auto".into()),
                         ("start", "conversation_id") => Value::from(3),
+                        ("question", "questions") => Value::Array(vec![]),
                         _ => Value::String("x".into()),
                     };
                     obj.insert(name.into(), filler);
@@ -522,6 +686,15 @@ mod tests {
                 ErrorKind::Internal
             ]
             .map(|r| as_wire(serde_json::to_value(r).unwrap()))
+        );
+        let steps: Vec<Step> = serde_json::from_value(f["status_steps"].clone()).unwrap();
+        assert_eq!(steps.len(), 18);
+        assert_eq!(
+            steps
+                .into_iter()
+                .map(|s| as_wire(serde_json::to_value(s).unwrap()))
+                .collect::<Vec<_>>(),
+            names("status_steps")
         );
         #[derive(serde::Deserialize)]
         struct Recorded {

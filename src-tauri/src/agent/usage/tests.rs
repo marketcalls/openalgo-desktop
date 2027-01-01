@@ -5,7 +5,7 @@
 //! not know and of counts below zero cannot be written here: the usage
 //! frame's types have neither.
 
-use super::ledger::{self, book, month, month_start, Answer, Origin, Source};
+use super::ledger::{self, book, month, month_start, Booking, Origin, Source, COMPACTION, TURN};
 use super::report::{monday_of, week, weeks_ago_of, Week};
 use crate::agent::contract::frames::{Billing, Usage};
 use crate::agent::conversations::store;
@@ -24,6 +24,7 @@ fn db() -> Connection {
     store::migrate_identity(&c).unwrap();
     ledger::migrate(&c).unwrap();
     crate::agent::bots::store::migrate(&c).unwrap();
+    crate::agent::follow_ups::store::migrate(&c).unwrap();
     c
 }
 
@@ -59,10 +60,11 @@ fn plan(input_tokens: u64, output_tokens: u64) -> Usage {
     }
 }
 
-fn answer(conversation_id: i64, run_id: &str, origin: Origin, usage: Usage) -> Answer {
-    Answer {
+fn answer(conversation_id: i64, run_id: &str, origin: Origin, usage: Usage) -> Booking {
+    Booking {
+        kind: TURN,
         conversation_id,
-        run_id: run_id.into(),
+        run_id: Some(run_id.into()),
         user: USER.into(),
         origin,
         usage,
@@ -179,6 +181,31 @@ fn only_usage_paid_per_token_is_money_spent() {
     );
 }
 
+/// An answer on a plan may come with what it would have cost: that is told
+/// with the plan, and is no money spent, nor does it count toward the limit.
+#[test]
+fn the_cost_of_an_answer_on_a_plan_is_not_money_spent() {
+    let c = db();
+    let now = ist(2026, 12, 15, 11, 30);
+    let id = chat(&c, now);
+    let on_the_plan = |cost_usd| Usage {
+        cost_usd,
+        ..plan(9000, 500)
+    };
+    for used in [
+        metered(Some(0.3)),
+        metered(None),
+        on_the_plan(Some(4.0)),
+        on_the_plan(None),
+    ] {
+        assert!(book(&c, &answer(id, "r", YOU, used), now).unwrap());
+    }
+    let m = month(&c, now).unwrap();
+    assert_eq!((m.spent_usd, m.unpriced), (0.3, 1));
+    let plan = &m.by_billing["subscription"];
+    assert_eq!((plan.rows, plan.unpriced, plan.cost_usd), (2, 1, 4.0));
+}
+
 #[test]
 fn deleting_a_chat_leaves_what_it_spent_in_the_month() {
     let c = db();
@@ -208,9 +235,9 @@ fn an_approved_part_counts_as_the_source_that_started_the_run() {
     for (chat, run, origin) in [
         (id, "r1", routine),
         (id, "r2", YOU),
-        (id, "r1", Origin::Resumed),
-        (id, "never booked", Origin::Resumed),
-        (quiet, "never booked either", Origin::Resumed),
+        (id, "r1", Origin::Follows),
+        (id, "never booked", Origin::Follows),
+        (quiet, "never booked either", Origin::Follows),
     ] {
         book(&c, &answer(chat, run, origin, metered(None)), now).unwrap();
     }
@@ -226,6 +253,28 @@ fn an_approved_part_counts_as_the_source_that_started_the_run() {
             None
         ]
     );
+}
+
+/// A summary costs the month what it costs, for whom the answer before it
+/// was, and is no answer of its own.
+#[test]
+fn a_summary_counts_with_the_answer_it_follows() {
+    let c = db();
+    let now = ist(2026, 12, 15, 11, 30);
+    let id = chat(&c, now);
+    let routine = Origin::Asked(Source::Routine);
+    book(&c, &answer(id, "r1", routine, metered(Some(0.5))), now).unwrap();
+    let summary = Booking {
+        kind: COMPACTION,
+        run_id: None,
+        ..answer(id, "", Origin::Follows, metered(Some(0.25)))
+    };
+    assert!(book(&c, &summary, now).unwrap());
+    let by = [Some("routine".to_string()), Some("routine".to_string())];
+    assert_eq!(sources(&c), by);
+    assert_eq!(month(&c, now).unwrap().spent_usd, 0.75);
+    let read = week(&c, 0, now).unwrap();
+    assert_eq!((read.total.cost_usd, read.total.runs), (0.75, 1));
 }
 
 #[test]
@@ -281,7 +330,7 @@ fn week_of_usage() -> (Connection, Week) {
             at(0, 0, 20),
             builtin,
             "r1",
-            Origin::Resumed,
+            Origin::Follows,
             metered(Some(0.02)),
         ),
         (at(1, 9, 0), desk, "r2", routine, plan(5000, 500)),
@@ -292,7 +341,7 @@ fn week_of_usage() -> (Connection, Week) {
     }
     // Sunday night: the resumed part of a chat with nothing booked.
     let quiet = chat(&c, monday);
-    let late = answer(quiet, "r4", Origin::Resumed, metered(None));
+    let late = answer(quiet, "r4", Origin::Follows, metered(None));
     book(&c, &late, at(6, 23, 59)).unwrap();
     let read = week(&c, 0, ist(2026, 12, 16, 12, 0)).unwrap();
     (c, read)

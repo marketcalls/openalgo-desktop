@@ -2,12 +2,21 @@ import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import { useSocketContext } from '@/components/socket/SocketProvider'
+import { isStatusStep, putChatStep } from './liveStatus'
 
 /** The events `agent/events.rs` pushes; each names what changed, never the data. */
 export const AGENT_EVENTS = {
   conversations: 'agent_conversations',
   bots: 'agent_bots',
+  queue: 'agent_queue',
+  status: 'agent_status',
 } as const
+
+/** What `agent_conversations` carries: the chat, and whether a turn runs in it. */
+export interface ConversationsEvent {
+  conversation_id?: unknown
+  running?: unknown
+}
 
 function isConversationList(key: readonly unknown[]): boolean {
   return (
@@ -20,9 +29,22 @@ function isConversationList(key: readonly unknown[]): boolean {
 
 function listen(client: QueryClient) {
   return {
-    conversations: () =>
-      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) }),
+    conversations: (payload?: ConversationsEvent) => {
+      if (typeof payload?.conversation_id === 'number' && typeof payload.running === 'boolean') {
+        putChatStep(payload.conversation_id, null)
+      }
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
+    status: (payload?: { conversation_id?: unknown; step?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number' || !isStatusStep(payload.step)) return
+      putChatStep(payload.conversation_id, payload.step)
+    },
+    queue: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({ queryKey: agentQueryKeys.queue(payload.conversation_id) })
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -41,10 +63,14 @@ export function useAgentEvents(): void {
     const on = listen(client)
     socket.on(AGENT_EVENTS.conversations, on.conversations)
     socket.on(AGENT_EVENTS.bots, on.bots)
+    socket.on(AGENT_EVENTS.queue, on.queue)
+    socket.on(AGENT_EVENTS.status, on.status)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.conversations, on.conversations)
       socket.off(AGENT_EVENTS.bots, on.bots)
+      socket.off(AGENT_EVENTS.queue, on.queue)
+      socket.off(AGENT_EVENTS.status, on.status)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

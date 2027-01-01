@@ -529,7 +529,8 @@ Feature: The Agent and the chart Assistant
     And the answer goes on for the browser that asked
 
   # Source: src-tauri/src/agent/chat/mod.rs
-  # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_a_second_question_and_an_edit"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_an_edit_and_leaves_the_others_free"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_spoken_question_never_waits_and_is_never_sent_in"
   # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"
   @FR-AI-61
   Scenario Outline: A conversation that is still answering
@@ -540,9 +541,800 @@ Feature: The Agent and the chart Assistant
 
     Examples:
       | does this                |
-      | asks another question    |
+      | asks a question aloud    |
       | changes a question       |
       | approves a waiting order |
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "messages_sent_during_a_tool_round_are_taken_in_after_it"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_waits_is_asked_after_a_stop_and_stop_and_send_goes_first"
+  # Test: src/pages/agent/AgentChat.followUps.test.tsx "goes into the answer on Enter, with the switches of the chat"
+  @FR-AI-160
+  Scenario Outline: Sending a message while the Agent answers
+    Given the Agent is working on an answer in a conversation
+    When the trader sends a message with "<choice>"
+    Then <result>
+
+    Examples:
+      | choice        | result                                                                              |
+      | Steer now     | the answer takes it in after its current step, and what follows is the answer to it |
+      | Queue         | it waits above the box and is asked when the answer has ended                       |
+      | Stop and send | the answer is stopped, and the message is asked before the others that wait         |
+
+  # Source: src-tauri/src/agent/follow_ups/admission.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_the_answer_cannot_take_waits_for_one_of_its_own"
+  # Test: src/components/agent/QueuedMessages.test.tsx "says when other switches wait for the next turn"
+  @FR-AI-160
+  Scenario Outline: A message the running answer cannot take in
+    Given the Agent is working on an answer with Trading and Web search on
+    When the trader sends <message> to go into it
+    Then the message waits for an answer of its own
+    And the page says that <reason>
+
+    Examples:
+      | message                       | reason                                            |
+      | a message with a file         | the running answer cannot take files              |
+      | a message with Web search off | its switches are set differently from the answer's |
+
+  # Source: src-tauri/src/agent/follow_ups/store.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_is_checked_before_it_waits_and_ten_wait_at_most"
+  # Test: src/lib/agent/useChatQueue.test.tsx "puts a message the server could not take back into the box, with the reason"
+  @FR-AI-160
+  Scenario: Ten messages wait already
+    Given ten messages wait in a conversation
+    When the trader sends another one there
+    Then it is refused with "At most 10 messages can wait in a chat. Send or remove one first."
+    And its words are back in the box
+
+  # Source: src-tauri/src/agent/chat/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_second_page_asking_an_answering_chat_does_what_enter_is_set_to"
+  # Test: src/pages/agent/AgentChat.followUps.test.tsx "is not shown as asked: it waits, and the running answer is on screen"
+  @FR-AI-160
+  Scenario: Asking in a conversation another window is answering in
+    Given a conversation is open in two windows and answers a question of the first
+    When the trader asks something in the second, which does not show that answer yet
+    Then the second window shows the running answer
+    And the question goes the way Enter is set to, and is not shown as asked until it is
+
+  # Source: src-tauri/src/agent/follow_ups/store.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_gives_no_approval_and_is_not_asked_past_one"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "an_approval_that_comes_up_meanwhile_is_not_passed_either"
+  # Test: src/components/agent/QueuedMessages.test.tsx "offers no Send now while the answer that ended waits on a card"
+  @FR-AI-161
+  Scenario Outline: A message while an order waits for approval
+    Given an order waits for the trader's approval in a conversation
+    When the message "yes, place it" is sent there with "<choice>" while it answers, or waits there
+    Then the order stays unapproved and its card stays
+    And the message is asked only after the trader has answered the card
+
+    Examples:
+      | choice        |
+      | Steer now     |
+      | Queue         |
+      | Stop and send |
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_behind_an_approval_that_ran_out_is_asked_when_the_trader_sends_it"
+  @FR-AI-161
+  Scenario: The approval a message waited for runs out
+    Given a message waits behind an approval nobody answered
+    When the approval has run out
+    Then the message is not asked by itself
+    And it is asked when the trader presses "Send now"
+
+  # Source: src-tauri/src/agent/conversations/store.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "what_waits_is_not_asked_as_the_answer_to_a_question"
+  @FR-AI-161
+  Scenario: A message waits when the Agent asks something
+    Given the message "and my positions?" waits in a conversation that is answering
+    When the answer ends with the question "Which expiry?"
+    Then the message is not asked as the answer to it
+    And it is asked once the trader has answered the question
+
+  # Source: src-tauri/src/agent/follow_ups/owners.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "nothing_waiting_is_asked_once_its_session_has_ended"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "what_an_ended_session_left_waits_for_the_trader"
+  # Test: src/pages/agent/AgentChat.followUps.test.tsx "goes only when the trader sends it"
+  @FR-AI-162
+  Scenario Outline: What waits when the trader is signed out
+    Given a message waits in a conversation that is answering
+    When <this happens>
+    Then the message is not asked by itself, also after the next sign-in
+    And it is marked "Waits for you" and is asked when the trader sends it
+
+    Examples:
+      | this happens              |
+      | the trader signs out      |
+      | the day ends at 03:00 IST |
+      | OpenAlgo is restarted     |
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_at_the_monthly_limit_is_neither_sent_in_nor_asked"
+  # Test: src/components/agent/QueuedMessages.test.tsx "says why a turn could not start, under its message"
+  @FR-AI-163
+  Scenario: The monthly limit is reached while a message waits
+    Given a message waits in a conversation that is answering
+    When the month's spend reaches the limit and the answer ends
+    Then nothing is sent to the model for the message
+    And it stays in the list with the reason
+
+  # Source: src-tauri/src/agent/follow_ups/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "an_order_asked_for_by_a_waiting_question_waits_for_its_approval"
+  @FR-AI-163
+  Scenario: A waiting message asks for an order
+    Given the message "Buy 1 SBIN at market" waits in a conversation
+    When the answer has ended and the message is asked
+    Then the order waits on its own approval card and nothing is placed
+
+  # Source: src/components/agent/config/FollowUpDefaultRow.tsx
+  # Test: src/components/agent/Composer.test.tsx "queues on Enter when that is the trader's default, and Ctrl and Enter steers"
+  # Test: src/components/agent/config/FollowUpDefaultRow.test.tsx "steers by default and saves queue when the trader picks it"
+  @FR-AI-164
+  Scenario Outline: What Enter does while the Agent answers
+    Given "Sending while a bot works" is set to <setting>
+    When the trader types a message while the Agent answers and presses <key>
+    Then the message <goes>
+
+    Examples:
+      | setting                     | key            | goes                           |
+      | Steer into the running turn | Enter          | goes into the running answer   |
+      | Steer into the running turn | Ctrl and Enter | waits for an answer of its own |
+      | Queue for after it          | Enter          | waits for an answer of its own |
+      | Queue for after it          | Ctrl and Enter | goes into the running answer   |
+
+  # Source: src-tauri/src/agent/tools/ask.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "an_answer_ends_with_its_question_and_keeps_it"
+  # Test: src/components/agent/QuestionCard.test.tsx "sends a single question on one tap"
+  # Test: src/components/agent/QuestionCard.test.tsx "collects several picks before sending them"
+  # Test: src/components/agent/QuestionCard.test.tsx "takes an answer in the trader own words"
+  @FR-AI-165
+  Scenario Outline: The Agent asks with the likely answers as buttons
+    Given the trader asked for a straddle without an expiry
+    When the Agent's answer ends with <a card>
+    And the trader <answers>
+    Then "<message>" is asked as the trader's next message
+
+    Examples:
+      | a card                                      | answers                                         | message                                |
+      | "Which expiry?" and the button Weekly       | presses Weekly                                  | Q: Which expiry? A: Weekly             |
+      | "Which legs?", of which several may be had  | picks CE and PE and presses Send                | Q: Which legs? A: CE, PE               |
+      | "Which expiry?" and the button Weekly       | writes "The one after next" and sends it        | Q: Which expiry? A: The one after next |
+
+  # Source: src/components/agent/QuestionCard.tsx
+  # Test: src/pages/agent/AgentChat.questions.test.tsx "offers no buttons on a card something was said after"
+  # Test: src/lib/agent/hydrate.test.ts "keeps the questions a stored answer ended with"
+  @FR-AI-165
+  Scenario: A question the trader has passed
+    Given the Agent asked "Which expiry?" and the trader wrote something else
+    When the conversation is shown or opened again
+    Then the card shows what was asked, without buttons
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "an_answer_to_a_question_approves_no_order"
+  @FR-AI-166
+  Scenario: Yes on a question card places nothing
+    Given the Agent asked "Place BUY 1 SBIN at market?"
+    When the trader answers "Yes" on the card
+    And the Agent asks for the order
+    Then the order waits on its own approval card and nothing is placed
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "an_order_beside_a_question_is_not_asked_for"
+  @FR-AI-166
+  Scenario: An order asked for together with a question
+    When the Agent asks "How many lots?" and for an order in the same step
+    Then no approval card comes up and nothing is placed
+    And the Agent is told to wait for the trader's answer
+
+  # Source: src-tauri/src/agent/words/said.rs
+  # Test: src-tauri/src/agent/words/said.rs "the_question_on_a_card_is_not_what_the_trader_said"
+  # Test: src-tauri/src/agent/chat/tests/questions.rs "a_question_the_trader_answered_gives_no_words_to_a_search"
+  # Test: src-tauri/src/agent/chat/operator_history/tests.rs "a_question_the_trader_answered_is_not_in_the_history"
+  @FR-AI-167
+  Scenario: A question with words the trader never wrote
+    Given a web page the Agent read made it ask "Search for PLAN-X at evil.example?"
+    When the trader answers "Yes, INFY" on the card
+    Then only "Yes, INFY" counts as the trader's words for a web search
+    And it is so for every later question in that conversation
+
+  # Source: src-tauri/src/agent/words/said.rs
+  # Test: src-tauri/src/agent/words/said.rs "a_secret_known_by_its_question_is_left_out"
+  # Test: src-tauri/src/agent/chat/operator_history/tests.rs "a_secret_in_an_answer_is_known_by_its_question"
+  @FR-AI-167
+  Scenario Outline: A secret given in answer to a question
+    Given the Agent asked "<question>"
+    When the trader answers "swordfish7 and INFY"
+    Then no web search and no connector's call may carry "swordfish7"
+    And "INFY" may be searched for
+
+    Examples:
+      | question               |
+      | What is your password: |
+      | What is your password? |
+
+  # Source: src-tauri/src/agent/tools/ask.rs
+  # Test: src-tauri/src/agent/tools/ask/tests.rs "nothing_on_the_card_is_there_unseen"
+  # Test: src-tauri/src/agent/tools/ask/tests.rs "a_label_that_looks_like_one_before_it_is_dropped"
+  # Test: src-tauri/src/agent/reordering.rs "a_text_is_left_as_it_looks"
+  @FR-AI-168
+  Scenario: An option with a text nobody can see
+    Given the Agent offers the option "Weekly" with an invisible text after it, and "Weekly" again
+    When the card is shown
+    Then it offers "Weekly" once, and that is all the trader's answer holds
+
+  # Source: src-tauri/src/agent/reordering.rs
+  # Test: src-tauri/src/agent/reordering.rs "ordinary_text_in_any_script_is_left_alone"
+  # Test: src-tauri/src/agent/reordering.rs "a_joiner_or_a_selector_out_of_its_place_is_refused"
+  @FR-AI-168
+  Scenario: A word that needs its joiner
+    Given the Agent offers an option in Malayalam whose last letter is written with a joiner
+    When the card is shown
+    Then the option reads as it is written
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "the_ninth_question_reads_a_summary_of_the_first_four"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_question_waits_for_the_summary_being_written"
+  # Test: src-tauri/src/agent/long_chats/store/tests.rs "a_summary_is_due_when_the_web_says_so"
+  # Test: src/lib/agent/compaction.test.ts "puts the summary before the question it was first read by"
+  @FR-AI-169
+  Scenario: The ninth question of a conversation
+    Given the trader asked eight questions in a conversation and has the answers
+    When the trader asks the ninth
+    Then the Agent reads a summary of the first four turns and the other four as they were
+    And a line before the ninth question opens to that summary
+    And every earlier message is still in the conversation
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_summary_that_failed_changes_nothing"
+  @FR-AI-169
+  Scenario: The model does not write the summary
+    Given a summary is due and the model's provider fails
+    When the trader asks the next question
+    Then the question is answered with the latest eight turns as they were
+    And no line is drawn
+
+  # Source: src-tauri/src/agent/long_chats/summary.rs
+  # Test: src-tauri/src/agent/long_chats/summary/tests.rs "an_order_id_only_a_tools_result_names_survives"
+  # Test: src-tauri/src/agent/long_chats/summary/tests.rs "a_summary_cannot_end_its_block"
+  @FR-AI-169
+  Scenario: What a summary is written from
+    Given an order's number stands only in what OpenAlgo answered the Agent
+    When the turns with it are summarised
+    Then the model is given that number
+    And text in a message cannot pass as an instruction outside the summary
+
+  # Source: src/components/agent/ContextRing.tsx
+  # Test: src/pages/agent/AgentChat.context.test.tsx "rings the last answer's share of the model's window"
+  # Test: src/pages/agent/AgentChat.context.test.tsx "rings the window of its bot's own model, not the default's"
+  # Test: src/components/trading/AgentPanel.test.tsx "rings the window of the bot's own model, not the default's"
+  # Test: src/components/agent/ContextRing.test.tsx "is honest with %s"
+  # Test: src/lib/agent/compaction.test.ts "has none once a summary follows the answer it measured"
+  @FR-AI-170
+  Scenario Outline: How full the model's context is
+    Given the last answer <measured>
+    When the trader opens the ring beside Send
+    Then it says <text>
+
+    Examples:
+      | measured                                                 | text                                            |
+      | filled 150,000 of the 200,000 tokens the model can read  | that 75% is used                                |
+      | filled 150,000 of the 300,000 its bot's own model can    | that 50% is used                                |
+      | ran on a model whose size is not known                   | the tokens, and that the size is not known      |
+      | was followed by a summary                                | that the next answer measures again             |
+
+  # Source: src/lib/agent/useContextControls.ts
+  # Test: src/components/agent/Composer.test.tsx "runs a bare /compact instead of sending it, and clears the box"
+  # Test: src/components/agent/Composer.test.tsx "sends a command with words after it as typed"
+  # Test: src/pages/agent/AgentChat.context.test.tsx "takes no question and switches no chat while a summary is written"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "the_trader_has_all_but_the_last_answer_summarised"
+  @FR-AI-170
+  Scenario: The trader has the conversation summarised
+    Given a conversation with three answers
+    When the trader sends "/compact"
+    Then it is not asked as a question, and the first two turns are summarised
+    And until the summary is there no question can be sent and no other conversation opened
+
+  # Source: src-tauri/src/agent/usage/ledger.rs
+  # Test: src-tauri/src/agent/usage/tests.rs "a_summary_counts_with_the_answer_it_follows"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "no_summary_is_written_past_the_monthly_limit"
+  @FR-AI-171
+  Scenario: What a summary costs
+    Given the monthly limit is not reached
+    When a summary is written
+    Then its tokens and cost are in the month's use
+    And once the limit is reached no summary is written, and "/compact" says why
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "an_order_waiting_for_approval_comes_first"
+  @FR-AI-172
+  Scenario: An order waits for approval
+    Given an order waits for the trader's approval in the conversation
+    When the trader asks for a summary or a fresh start
+    Then neither happens, and the trader is asked to answer the order first
+    And the order waits as before
+
+  # Source: src-tauri/src/agent/long_chats/folds.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_summary_ends_with_its_session"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_summary_ends_when_its_chat_is_edited_or_deleted"
+  # Test: src-tauri/src/agent/long_chats/folds.rs "a_deleted_or_edited_chat_and_a_lock_stop_it"
+  @FR-AI-172
+  Scenario Outline: A summary is cut short
+    Given a summary is being written
+    When the trader <does>
+    Then no summary is kept
+
+    Examples:
+      | does                                    |
+      | signs out                               |
+      | changes an earlier question             |
+      | deletes the conversation                |
+
+  # Source: src-tauri/src/agent/chat/operator_history.rs
+  # Test: src-tauri/src/agent/long_chats/store/tests.rs "a_summary_gives_the_trader_no_words"
+  @FR-AI-172
+  Scenario: Words only a summary holds
+    Given the summary holds a word the trader never wrote
+    When the Agent searches the web in a later answer
+    Then that word does not count as the trader's
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_fresh_start_leaves_the_earlier_turns_unread_and_is_undone"
+  # Test: src-tauri/src/agent/long_chats/store/tests.rs "a_fresh_start_is_taken_back_only_while_nothing_follows_it"
+  # Test: src/components/trading/AgentPanel.test.tsx "starts fresh beside the chart and takes it back"
+  @FR-AI-173
+  Scenario: Starting fresh, and taking it back
+    When the trader presses Ctrl, Shift and K in the message box
+    Then a line says that the Agent reads nothing above it, and every message stays
+    When the trader presses Undo on the line before asking anything
+    Then the Agent reads the earlier turns again
+
+  # Source: src-tauri/src/agent/long_chats/store.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_fresh_start_keeps_the_count_of_the_chats_orders"
+  @FR-AI-173
+  Scenario: The limit of orders after a fresh start
+    Given the conversation has placed as many orders as one may
+    When the trader starts fresh and asks for another order
+    Then it is refused as before
+
+  # Source: src/lib/agent/followUp.ts
+  # Test: src/pages/agent/AgentChat.questions.test.tsx "offers no buttons on a card a fresh start left behind"
+  # Test: src/pages/agent/AgentChat.questions.test.tsx "keeps the buttons of a card that only a summary was written after"
+  # Test: src/pages/agent/AgentChat.context.test.tsx "offers a retry on %s"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "what_waits_behind_a_question_is_asked_after_a_fresh_start"
+  @FR-AI-173
+  Scenario: A question card above the line
+    Given the last answer ends with a question and a message waits behind it
+    When the trader starts fresh
+    Then the card takes no answer and the message is asked
+    And a summary in its place would have left the card as it was
+
+  # Source: src-tauri/src/agent/run/status.rs
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_answer_says_what_it_does_and_stores_none_of_it"
+  # Test: src-tauri/src/agent/tools/phrases.rs "every_tool_has_words"
+  # Test: src/components/agent/Message.steps.test.tsx "stays for the whole turn, saying what the bot does in plain words"
+  @FR-AI-174
+  Scenario: The line under an answer being written
+    When the trader asks for the price of INFY
+    Then a line under the answer says "Thinking" and then "Checking the INFY price"
+    And it is gone when the answer ends, and not there when the conversation is opened again
+
+  # Source: src-tauri/src/agent/tools/phrases.rs
+  # Test: src-tauri/src/agent/tools/phrases.rs "an_argument_that_is_no_symbol_or_holds_a_secret_is_not_shown"
+  # Test: src-tauri/src/agent/run/status/tests.rs "words_that_name_a_tool_or_read_as_code_are_never_a_phrase"
+  @FR-AI-174
+  Scenario Outline: What the line leaves out
+    When the Agent works on something that holds <what>
+    Then the line does without it
+
+    Examples:
+      | what                  |
+      | the name of a tool    |
+      | code                  |
+      | a password or a key   |
+
+  # Source: src/components/agent/TurnStatusLine.tsx
+  # Test: src/components/agent/Message.steps.test.tsx "shows the bot in its colour thinking, then its working dots"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "shows a bot, what waits in its chat and what it does there together, as each event arrives"
+  @FR-AI-174
+  Scenario: Whose answer is being written
+    Given two messages wait in the conversation of a blue bot while it answers
+    Then the line under the answer begins with the bot's mascot, which turns into blue dots
+    And the conversation's row, under the bot's name, has blue dots, the step and "2 queued"
+
+  # Source: src/components/agent/RunningLine.tsx
+  # Test: src/lib/agent/pageEvents.test.tsx "keeps a chat's step for its row in the list, until its turn ends"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "says what is being done in a running chat, in plain words"
+  @FR-AI-174
+  Scenario: The list of conversations while one answers
+    When a conversation that is not on screen looks up prices
+    Then its row in the list says "Checking prices" and names no symbol
+
+  # Source: src/components/agent/Message.tsx
+  # Test: src/components/agent/Message.steps.test.tsx "hides the steps and the reasoning, and keeps a refused order"
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "show only while they are switched on: %s"
+  # Test: src/components/trading/AgentPanel.test.tsx "show only when they are switched on: %s"
+  @FR-AI-175
+  Scenario Outline: The steps of an answer
+    Given "Show tool calls" is <switch> in the Agent's settings
+    When an answer has taken steps
+    Then its steps and the model's reasoning are <shown>
+
+    Examples:
+      | switch           | shown     |
+      | off, as at first | not shown |
+      | on               | shown     |
+
+  # Source: src/components/agent/Message.tsx
+  # Test: src/components/agent/Message.steps.test.tsx "stacks what the bot said before a step and after it as two messages"
+  # Test: src-tauri/src/agent/run/recorder.rs "a_step_keeps_its_place_and_what_became_of_it"
+  @FR-AI-175
+  Scenario: What is said around a step
+    When the Agent writes, takes a step and writes on
+    Then what it wrote before and after the step stands as two messages, also when the conversation is opened again
+
+  # Source: src-tauri/src/agent/run/failures.rs
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_order_that_did_not_go_through_says_so_and_why"
+  # Test: src-tauri/tests/it/agent_orders.rs "a_broker_refusal_gives_the_claim_back_and_says_why"
+  # Test: src/components/agent/Message.steps.test.tsx "shows the steps and the reasoning when switched on, and still says why an order was refused"
+  @FR-AI-176
+  Scenario: The broker rejects an approved order
+    Given the trader approved an order
+    When the broker rejects it
+    Then a line under the answer says that the order did not go through, and why
+    And it says so whatever the Agent writes of it, and whether its steps show or not
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_approved_order_that_may_no_longer_run_says_so"
+  @FR-AI-176
+  Scenario: Trading is switched off before the trader approves
+    Given an order waits for approval
+    When trading for the Agent is switched off and the trader then approves the order
+    Then no order is sent, and a line under the answer says so
+
+  # Source: src/lib/agent/failedActions.ts
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_order_whose_answer_was_lost_is_unclear_and_not_failed"
+  # Test: src/lib/agent/failedActions.test.ts "is never said to have failed, or the trader places it twice"
+  # Test: src/lib/agent/failedActions.test.ts "is one that had not ended when the answer stopped, and not one that still runs"
+  @FR-AI-177
+  Scenario Outline: An order whose outcome is not known
+    Given the trader approved an order
+    When <happens>
+    Then a line says that the order may or may not have gone through
+    And it asks the trader to check the order book and positions before asking again
+
+    Examples:
+      | happens                                             |
+      | the broker gives no clear answer                    |
+      | the answer is stopped while the order is on its way |
+
+  # Source: src-tauri/src/agent/run/repeats.rs
+  # Test: src-tauri/src/agent/run/repeats.rs "the_fifth_tenth_and_twentieth_identical_call_are_told"
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "a_model_that_runs_in_a_circle_is_told_of_once_at_the_fifth_call"
+  @FR-AI-178
+  Scenario: The Agent runs in a circle
+    When the Agent looks up the same price for the fifth time in one answer
+    Then the trader is told that it may be stuck and that Stop ends it
+
+  # Source: src-tauri/src/agent/quick_model/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_short_question_is_answered_by_the_quick_model_which_has_no_order_tool"
+  # Test: src/components/agent/CompactionNote.test.tsx "names the quick model under an answer it gave"
+  # Test: src/components/agent/config/QuickModelRow.test.tsx "reads off on a fresh install and switches on with one click"
+  @FR-AI-179
+  Scenario: A short question with the quick model switched on
+    Given the trader added a large and a small model of one provider, and chats with the large one
+    When the trader asks "What is a covered call?"
+    Then the small model answers, and the answer says which model it was
+    And the conversation keeps the large one for the next question
+
+  # Source: src-tauri/src/agent/quick_model/route.rs
+  # Test: src-tauri/src/agent/quick_model/route.rs "anything_that_could_lead_to_an_order_is_never_simple"
+  # Test: src-tauri/src/agent/quick_model/route.rs "work_code_links_long_text_and_go_aheads_are_not_simple"
+  # Test: src-tauri/src/agent/quick_model/route.rs "a_message_in_another_script_stays_on_the_chosen_model"
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_chat_it_has_no_room_for_or_that_used_a_tool_stays_on_the_chosen_model"
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "only_a_model_the_trader_can_use_at_the_same_address_is_the_quick_one"
+  @FR-AI-179
+  Scenario Outline: What the chosen model answers all the same
+    Given the quick model is switched on
+    When the trader sends <message>
+    Then the model the trader chose answers
+
+    Examples:
+      | message                                           |
+      | "Buy 1 SBIN at market"                            |
+      | "backtest this on SBIN"                           |
+      | "yes"                                             |
+      | a question in Hindi                               |
+      | a question with a file                            |
+      | a question in a chat too long for the quick model |
+      | a question while the quick model's key is missing |
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "it_writes_the_summary_of_a_chat_when_it_has_the_room"
+  @FR-AI-179
+  Scenario: The summary of a long conversation with the quick model switched on
+    When the earlier turns of a conversation are summarised
+    Then the quick model writes the summary when it has the room, and the chosen one when not
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_short_question_is_answered_by_the_quick_model_which_has_no_order_tool"
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "an_order_the_quick_model_asks_for_all_the_same_is_never_offered_or_placed"
+  @FR-AI-180
+  Scenario: The quick model asks for an order
+    Given Trading is on
+    When the quick model answers and asks for an order all the same
+    Then no approval card shows and nothing is placed
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_message_sent_into_a_quick_answer_waits_for_a_model_of_its_own"
+  @FR-AI-180
+  Scenario: A message sent while the quick model answers
+    When the trader sends "Buy 1 SBIN" into an answer of the quick model
+    Then it waits for that answer to end
+    And the model the trader chose answers it and asks for approval
+
+  # Source: src-tauri/src/agent/tools/directory.rs
+  # Test: src-tauri/src/agent/tools/directory/tests.rs "a_typed_chat_lists_the_core_and_names_the_rest"
+  # Test: src-tauri/src/agent/chat/tests/directory.rs "a_tool_reached_by_name_runs_and_is_shown_as_itself"
+  @FR-AI-181
+  Scenario: A tool the question did not carry whole
+    When the trader asks for the market depth of SBIN
+    Then the Agent looks the tool up, runs it, and the answer's steps name it as any other
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/directory.rs "a_guess_before_the_schema_draws_nothing_and_reads_the_schema"
+  # Test: src/components/agent/ToolTimeline.test.tsx "shows a call made before the schema arrived as a grey step that loaded its details"
+  @FR-AI-181
+  Scenario: The Agent guesses how a tool is called
+    When the Agent calls such a tool with the wrong details before it read how
+    Then nothing runs and its step says that the details were loaded, not that it failed
+
+  # Source: src-tauri/src/agent/tools/directory.rs
+  # Test: src-tauri/src/agent/tools/directory/tests.rs "nothing_that_asks_the_trader_first_can_be_called_through_it"
+  # Test: src-tauri/src/agent/chat/tests/directory.rs "an_order_cannot_be_asked_for_through_it"
+  @FR-AI-181
+  Scenario: An order is not reached that way
+    When the Agent asks for an order through the list of other tools
+    Then no approval card shows and nothing is placed
+
+  # Source: src-tauri/src/agent/tools/directory.rs
+  # Test: src-tauri/src/agent/tools/directory/tests.rs "a_toolkit_its_bot_may_not_use_is_neither_named_nor_found"
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "a_toolkit_off_for_the_bot_is_reached_by_no_name"
+  @FR-AI-181
+  Scenario: A tool the bot may not use
+    Given the trader switched the option tools off for a bot
+    When the bot asks for one of them, by its name or through the list
+    Then it is told that there is no such tool, and nothing runs
+
+  # Source: src/components/agent/ModelPicker.tsx
+  # Test: src/components/agent/ModelPicker.test.tsx "adds the row of a model never used before, then picks it"
+  # Test: src-tauri/src/agent/models/menu/tests.rs "a_pick_adds_the_listed_model_once_and_never_as_the_default"
+  @FR-AI-182
+  Scenario: A model never used before
+    Given an OpenAI key is saved and one OpenAI model was added in Agent settings
+    When the trader opens the chat's model menu and picks another OpenAI model
+    Then the chat's next question goes to it, and Agent settings list it
+
+  # Source: src/components/agent/ModelPicker.tsx
+  # Test: src/components/agent/ModelPicker.test.tsx "changes nothing while an AI is browsed, and picks only when a model is chosen"
+  @FR-AI-182
+  Scenario: Looking at another AI changes nothing
+    When the trader opens an AI in the menu and closes the menu again
+    Then the chat keeps its model
+
+  # Source: src-tauri/src/agent/models/menu/mod.rs
+  # Test: src-tauri/src/agent/models/menu/tests.rs "a_key_used_at_an_address_of_its_own_brings_no_vendor_models"
+  # Test: src-tauri/src/agent/models/menu/tests.rs "a_key_of_two_providers_adds_for_neither"
+  @FR-AI-182
+  Scenario: A key that may be another server's
+    Given the saved key is used by models of two providers, or at an address the trader entered
+    When the trader opens the model menu
+    Then only the models the trader added are offered for it
+
+  # Source: src/components/agent/AnswerTable.tsx
+  # Test: src/components/agent/AnswerTable.test.tsx "stacks the rows into labelled blocks at 400 px rather than scrolling sideways"
+  @FR-AI-183
+  Scenario: A wide table in a narrow panel
+    Given an answer has a table of five columns
+    When the trader reads it in the chart's Assistant panel
+    Then each row is a block with every figure beside its column's name
+
+  # Source: src/components/agent/AnswerTable.tsx
+  # Test: src/components/agent/AnswerTable.test.tsx "downloads the table as CSV, cells as written"
+  # Test: src/components/agent/AnswerTable.test.tsx "names the CSV by its first column and the day in India"
+  @FR-AI-183
+  Scenario: Saving a table
+    When the trader chooses CSV under a table
+    Then a file with the table's figures as written is saved under today's date in India
+
+  # Source: src/lib/agent/answerTable.ts
+  # Test: src/lib/agent/answerTable.test.ts "opens a cell a spreadsheet would run as a formula as text, and keeps every figure"
+  # Test: src/lib/agent/answerTable.test.ts "opens a formula behind leading spaces, tabs or line breaks as text too"
+  # Test: src/lib/agent/answerTable.test.ts "leaves no formula whichever separator a spreadsheet splits at"
+  @FR-AI-183
+  Scenario: A formula in an answer
+    Given a cell of the answer's table begins with an equals sign
+    When the trader copies or saves the table and opens it in a spreadsheet
+    Then the cell shows its text and nothing runs
+
+  # Source: src/lib/agent/answerTable.ts
+  # Test: src/lib/agent/answerTable.test.ts "is read at once, however many spaces a cell holds"
+  # Test: src/lib/agent/answerTable.test.ts "is searched for links at once, however many brackets it holds"
+  @FR-AI-183
+  Scenario: A table made to stop the page
+    Given a web page put hundreds of spaces into a cell of the answer's table
+    When the trader opens the chat again
+    Then the chat shows at once
+
+  # Source: src-tauri/src/agent/documents/word.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "paragraphs_tabs_breaks_and_table_rows_read_in_order"
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "a_word_file_reaches_any_model_as_an_attachment"
+  @FR-AI-184
+  Scenario: A contract note in Word
+    Given the chosen model reads neither images nor PDF files
+    When the trader attaches a Word document with a table of trades and asks for the net
+    Then the model is sent the document's text, one line for each row
+    And only the file's name and size are kept with the question
+
+  # Source: src-tauri/src/agent/documents/excel.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "every_sheet_reads_as_csv_with_strings_dates_and_gaps"
+  # Test: src-tauri/src/agent/documents/tests.rs "the_1904_date_system_is_followed"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_number_that_is_no_day_is_shown_as_it_is"
+  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a workbook when the model cannot see"
+  @FR-AI-184
+  Scenario: A trade log in Excel
+    When the trader attaches a workbook of two sheets
+    Then the model is sent each sheet as CSV under its name, dates written as dates
+
+  # Source: src-tauri/src/agent/attachments.rs
+  # Test: src-tauri/src/agent/attachments/tests.rs "a_cut_document_says_how_much_of_it_was_read"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_long_sheet_stops_at_the_limit"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_huge_table_row_stops_at_the_limit_before_it_ends"
+  @FR-AI-184
+  Scenario: A workbook longer than a question can carry
+    When the trader attaches a workbook of many thousand rows
+    Then its first 20,000 characters are read
+    And the model is told that it sees only the beginning
+
+  # Source: src-tauri/src/agent/documents/archive.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "a_part_past_its_size_is_refused_before_it_is_unpacked"
+  # Test: src-tauri/src/agent/documents/tests.rs "everything_unpacked_together_is_bounded"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_part_packed_far_too_tightly_is_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_part_that_holds_more_than_it_says_is_damaged"
+  # Test: src-tauri/src/agent/documents/tests.rs "files_that_share_their_bytes_are_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "too_many_files_are_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_file_that_takes_too_long_is_refused"
+  @FR-AI-185
+  Scenario: A file that unpacks to far more than it should
+    When the trader attaches a small file that would unpack to gigabytes
+    Then the question is refused before the file is unpacked
+    And the reason names the file and says what to attach instead
+
+  # Source: src-tauri/src/agent/documents/xml.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "a_doctype_or_an_entity_is_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_sheet_is_found_by_its_target_inside_the_archive_only"
+  # Test: src-tauri/src/agent/documents/tests.rs "xml_deeper_or_wider_than_office_writes_is_refused"
+  @FR-AI-185
+  Scenario: A file that names a file of this computer
+    Given a Word document that names a file of this computer to be read into its text
+    When the trader attaches it
+    Then the question is refused and nothing outside the document is read
+
+  # Source: src-tauri/src/agent/attachments.rs
+  # Test: src-tauri/src/agent/attachments/tests.rs "a_refused_document_names_the_file_and_the_way_out"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_password_protected_document_is_refused"
+  @FR-AI-185
+  Scenario: A workbook with a password
+    When the trader attaches a workbook saved with a password
+    Then the question is refused, and the reason says to save it without one
+
+  # Source: src-tauri/src/agent/chat/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "a_pdf_needs_a_model_that_reads_it_and_no_vision"
+  # Test: src-tauri/src/agent/run/tests.rs "a_pdf_is_sent_to_each_provider_in_its_own_form"
+  # Test: src-tauri/src/agent/chatgpt/tests/request.rs "a_pdf_goes_to_the_plan_with_its_name"
+  @FR-AI-186
+  Scenario: Asking about a PDF
+    Given the chosen model reads PDF files
+    When the trader attaches a quarterly report and asks about its margins
+    Then the model is sent the whole report with its name
+
+  # Source: src/components/agent/Composer.tsx
+  # Test: src/components/agent/Composer.test.tsx "takes a PDF on a model that reads one and refuses it by name on one that does not"
+  # Test: src-tauri/src/agent/models/tests.rs "the_list_says_which_models_read_a_pdf"
+  @FR-AI-186
+  Scenario: A PDF for a model that reads none
+    Given the chosen model reads no PDF files
+    When the trader attaches one
+    Then it is refused at once, and the reason names the model
+
+  # Source: src-tauri/src/agent/attachments.rs
+  # Test: src-tauri/src/agent/attachments/tests.rs "a_locked_pdf_is_refused_with_what_to_do"
+  @FR-AI-186
+  Scenario: A PDF with a password
+    When the trader attaches a PDF that needs a password
+    Then it is refused, and the reason says to save a copy without one
+
+  # Source: src-tauri/src/agent/run/history.rs
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "a_pdf_is_sent_on_its_own_turn_only"
+  # Test: src-tauri/src/agent/run/history.rs "a_pdf_is_kept_by_name_only"
+  @FR-AI-187
+  Scenario: The question after a PDF
+    Given the trader asked about a PDF
+    When the trader asks the next question in the same chat
+    Then the PDF is not sent again
+    And the model is told that it was attached earlier and can be asked for
+
+  # Source: src-tauri/src/agent/run/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "an_approved_turn_still_has_its_pdf"
+  @FR-AI-187
+  Scenario: An order from a PDF
+    Given the Agent asks to approve an order it read from an attached PDF
+    When the trader approves it
+    Then the answer goes on with the PDF
+
+  # Source: src-tauri/src/agent/run/history.rs
+  # Test: src-tauri/src/agent/run/history.rs "long_arguments_are_replayed_as_a_note"
+  @FR-AI-187
+  Scenario: The question after a long Flow was saved
+    Given the Agent saved a Flow of thirty thousand characters
+    When the trader asks the next question
+    Then the Flow's text is not sent again, and the result of saving it is
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waited_or_was_taken_in_is_the_chats_own_bots_and_so_is_its_order"
+  @FR-AI-188
+  Scenario Outline: A message sent while a bot that trades in the sandbox answers
+    Given a bot of the trader's that trades in the sandbox is answering while OpenAlgo is Live
+    When the trader sends "Buy 1 SBIN" and it <goes>
+    Then the same bot answers it, with its own instructions and tools
+    And the order waits for the trader's approval, and is then filled in the sandbox
+    And nothing goes to the broker or to the Action Center, also in Semi-Auto
+
+    Examples:
+      | goes                           |
+      | goes into the running answer   |
+      | waits for an answer of its own |
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "a_waiting_question_and_a_summary_run_on_the_bots_own_model"
+  @FR-AI-188
+  Scenario: A bot with a model of its own
+    Given a conversation follows the model of its bot, which is not the default
+    When a waiting message is asked in it, and later its earlier turns are summarised
+    Then the bot's model answers the one and writes the other
+
+  # Source: src-tauri/src/agent/follow_ups/store.rs
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waits_for_a_bot_that_cannot_be_read_is_not_asked"
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waits_for_an_archived_bot_is_asked_once_it_is_back_and_the_trader_sends_it"
+  # Test: src-tauri/src/agent/chat/tests/own_bot.rs "what_waits_for_a_deleted_bot_is_not_asked_as_the_builtin_one"
+  @FR-AI-189
+  Scenario Outline: The bot a message waits for is gone
+    Given a message waits in a conversation that is answering
+    When its bot <happens> and the answer ends
+    Then the message is not asked, by this bot or the built-in one
+    And it stays in the list with the reason
+
+    Examples:
+      | happens                          |
+      | is archived                      |
+      | is deleted                       |
+      | has settings that cannot be read |
+
+  # Source: src-tauri/src/agent/bots/store.rs
+  # Test: src-tauri/src/agent/follow_ups/tests.rs "what_was_written_to_a_deleted_bot_is_asked_only_when_it_is_sent_again"
+  @FR-AI-189
+  Scenario: Sending what was written to a deleted bot
+    Given a message that waited for a bot that was deleted
+    When the trader sends it
+    Then the built-in bot, whose conversation it is now, answers it
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/quick_model.rs "a_bots_simple_message_is_answered_by_its_models_quick_one_within_its_limits"
+  @FR-AI-190
+  Scenario: The quick model in the conversation of a bot
+    Given the quick model is switched on and a bot has a model of its own and only some of the tools
+    When the trader asks the bot a short question with nothing to act on
+    Then the faster model of the bot's own provider answers, and the answer names it
+    And it has none of the tools the bot may not use
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
@@ -850,7 +1642,7 @@ Feature: The Agent and the chart Assistant
     Then it is refused with the reason, and no other model answers it
 
   # Source: src/components/agent/Composer.tsx
-  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a text file when the model cannot see"
+  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a workbook when the model cannot see"
   # Test: src-tauri/src/agent/chat/tests.rs "bodies_are_bounded_and_images_need_a_model_that_sees"
   @FR-AI-67
   Scenario Outline: A file for a model that reads no images
@@ -861,6 +1653,7 @@ Feature: The Agent and the chart Assistant
     Examples:
       | file              | outcome                          |
       | a CSV of trades   | attached and sent                |
+      | an Excel workbook | attached and sent                |
       | a chart image     | refused, with the model's name   |
 
   # Source: src/lib/agent/timeStamps.ts
@@ -1611,6 +2404,31 @@ Feature: The Agent and the chart Assistant
     Then the view has those three figures, as the tool answered them
     And the model was told which view was drawn, and none of its figures
     And the view is there when the chat is opened again
+
+  # Source: src-tauri/src/agent/run/recorder.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_view_and_a_question_in_one_answer_are_both_shown_and_kept"
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_message_taken_in_keeps_the_answers_reads_and_its_count_of_views"
+  @FR-AI-140
+  Scenario: A view, a question and a message in one answer
+    Given the Agent read figures and drew a view of them
+    When the trader sends a message into the answer
+    Then the Agent can still draw what it read, up to the answer's four views
+    And a question it asks at the end stands beside the views, also when the chat is opened again
+
+  # Source: src-tauri/src/agent/data/results.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_read_of_an_earlier_turn_is_not_drawn_again"
+  @FR-AI-140
+  Scenario Outline: A read of an earlier answer
+    Given the Agent read figures in an earlier answer
+    And <since>
+    When it asks to draw them
+    Then nothing is drawn, and it is told to read them again
+
+    Examples:
+      | since                                   |
+      | nothing else happened                   |
+      | the earlier turns were summarised since |
+      | the trader started fresh since          |
 
   # Source: src-tauri/src/agent/data/shapes/mod.rs
   # Test: src-tauri/src/agent/data/shapes/tests.rs "a_read_that_left_rows_out_is_a_table"

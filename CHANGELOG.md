@@ -149,6 +149,27 @@ position in the Sensex future and leave the Sensex 50 one open.**
   equity leverage, which crypto does not use.
 - An order refused for its quantity says what a quantity has to be.
 
+### When your internet drops
+
+- **A button no longer waits for the internet and then acts by itself.** While
+  the computer was offline, some buttons did nothing when pressed, and acted
+  once the connection was back. **A strategy could start Live that way, long
+  after you pressed Start.** It was so for Start, Stop, closing a leg and the
+  kill switch of a strategy, for running a Flow workflow, and for the Agent's
+  settings with its kill switch. Each now reaches OpenAlgo at once. Order forms
+  and the buttons of the Positions page were never affected.
+
+### macOS
+
+- **What you export in the OpenAlgo window on a Mac is now saved.** Until now it
+  was not: the page said "Downloaded", and no file came.
+  That was so for the Order Book, Trade Book, Positions, Holdings, GTT orders
+  and logs as CSV, a chart or the Sector Rotation map as a picture, Flow
+  workflows, watchlists and saved chart layouts. The file goes to your Downloads
+  folder; one with the same name is kept and the new one gets a number. The first
+  time, macOS can ask whether OpenAlgo may use that folder: choose Allow. If a
+  file cannot be saved, OpenAlgo says so.
+
 ### The Agent's bots
 
 - **The Agent has bots.** Make one with New bot: a name, a job, a look, its own
@@ -194,6 +215,31 @@ position in the Sensex future and leave the Sensex 50 one open.**
   an answer looked finished, and with Google Gemini and Ollama an order in it
   went up for your approval. A finished answer whose connection drops at the very
   end is no longer forgotten.
+- **Write while the Agent answers.** Your message goes into the running answer,
+  waits for its turn, or stops the answer and goes first. What waits is listed
+  above the box. It never approves an order, and after you sign out it waits for
+  you. What waits for a bot you archive or delete is asked only when you send it.
+- **An action that did not go through is always said under the answer**, with the
+  reason. If it is not clear whether an order reached your broker, the Agent says
+  so and asks you to check your order book and positions first.
+- While the Agent works, one line says what it does in plain words. Its steps and
+  reasoning are hidden at first. To see them: Agent settings, Show tool calls.
+- **The Agent can ask you with buttons**, for example which expiry. What you pick
+  is your next message and never approves an order.
+- **Long conversations are no longer forgotten in silence.** Earlier turns are kept
+  as a summary you can open. A ring beside Send shows how full the Agent's memory
+  of the conversation is; there you can compact it, or start fresh in the same
+  conversation and undo that. A summary is written by your model and counts
+  toward the monthly limit.
+- **Attach a PDF** for a model that reads PDFs, and a Word, Excel or zip file for
+  any model. A PDF goes whole to your AI provider, with that one question only. The
+  others are read on your computer, and only their text is sent.
+- One model menu lists the models of every AI you have connected.
+- Let a smaller, cheaper model of the same provider answer short questions. It is
+  off at first: add that model, then switch on "Quick model for simple questions"
+  in the Agent settings. It only reads and never prepares an order.
+- Each question sends less text, so it costs less.
+- Copy a table from an answer, or save it as a CSV file.
 - Each conversation has its own address: reload, Back and a link open it.
 - Search all your conversations (Ctrl+K, on a Mac Cmd+K).
 - Each conversation keeps its own model. Before, a pick in the model menu held

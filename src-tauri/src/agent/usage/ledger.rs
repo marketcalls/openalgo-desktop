@@ -1,7 +1,7 @@
 //! The usage ledger, `ag_usage` (migration `118_agent_usage`): what each
 //! answer used, one row, written when the answer ends from its last usage
-//! frame. A row outlives its chat, so deleting or editing one leaves the
-//! month's total as it was.
+//! frame, and what each summary of a long chat used. A row outlives its
+//! chat, so deleting or editing one leaves the month's total as it was.
 //!
 //! A month is the calendar month in IST, the month a trader in India counts
 //! in. Only `metered` usage is money paid per token; an answer on a ChatGPT
@@ -18,9 +18,12 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The kind of an answer's row (the web also books summaries and engine
-/// tests, which the desktop does not make yet).
+/// The kind of an answer's row.
 pub const TURN: &str = "turn";
+
+/// The kind of the row of a summary of a chat's earlier turns
+/// ([`crate::agent::long_chats`]).
+pub const COMPACTION: &str = "compaction";
 
 /// Migration `118_agent_usage`. No foreign key: a deleted chat keeps its
 /// rows.
@@ -83,34 +86,38 @@ impl Source {
     }
 }
 
-/// How an answer names its source.
+/// How a booked piece of work names its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// It opens a run, started by this source.
+    /// It was started by this source.
     Asked(Source),
-    /// It goes on with a run after an approval: the source of the run's
-    /// first booked part, else of the chat's latest answer.
-    Resumed,
+    /// It goes on with other work, a run after its approval or a summary
+    /// nobody asked for: the source of the run's first booked part, else of
+    /// the chat's latest answer (the web's `FOLLOW`).
+    Follows,
 }
 
-/// One answer to book.
+/// One answer, or one summary, to book.
 #[derive(Debug, Clone)]
-pub struct Answer {
+pub struct Booking {
+    /// [`TURN`] or [`COMPACTION`].
+    pub kind: &'static str,
     pub conversation_id: i64,
-    pub run_id: String,
+    /// None for a summary, which is no run.
+    pub run_id: Option<String>,
     pub user: String,
     pub origin: Origin,
     /// Its last usage frame.
     pub usage: Usage,
 }
 
-/// Book what one answer used. The answer is already in the chat, so a
+/// Book what one answer or summary used. It is already in the chat, so a
 /// failure is logged and changes nothing for the trader.
-pub async fn book_answer(app: &Arc<AppState>, answer: Answer) {
+pub async fn book_use(app: &Arc<AppState>, booking: Booking) {
     let now = app.now();
-    let conversation = answer.conversation_id;
+    let conversation = booking.conversation_id;
     if let Err(e) = app
-        .blocking(move |c| book(&*c.sqlite.conn()?, &answer, now))
+        .blocking(move |c| book(&*c.sqlite.conn()?, &booking, now))
         .await
     {
         tracing::error!(
@@ -121,10 +128,10 @@ pub async fn book_answer(app: &Arc<AppState>, answer: Answer) {
     }
 }
 
-/// Write the row; false when the answer reported nothing. A cost that is no
-/// price is booked as unknown.
-pub fn book(conn: &Connection, answer: &Answer, now: DateTime<Utc>) -> Result<bool> {
-    let u = &answer.usage;
+/// Write the row; false when nothing was reported. A cost that is no price
+/// is booked as unknown.
+pub fn book(conn: &Connection, booking: &Booking, now: DateTime<Utc>) -> Result<bool> {
+    let u = &booking.usage;
     let cost = u.cost_usd.filter(|c| c.is_finite() && *c >= 0.0);
     let counts = [
         u.input_tokens,
@@ -139,14 +146,16 @@ pub fn book(conn: &Connection, answer: &Answer, now: DateTime<Utc>) -> Result<bo
     let bot: Option<i64> = conn
         .query_row(
             "SELECT bot_id FROM ag_conversation WHERE id = ?1",
-            [answer.conversation_id],
+            [booking.conversation_id],
             |r| r.get(0),
         )
         .optional()?
         .flatten();
-    let source = match answer.origin {
+    let source = match booking.origin {
         Origin::Asked(source) => Some(source.as_str().to_string()),
-        Origin::Resumed => followed_source(conn, answer.conversation_id, &answer.run_id)?,
+        Origin::Follows => {
+            followed_source(conn, booking.conversation_id, booking.run_id.as_deref())?
+        }
     };
     conn.execute(
         "INSERT INTO ag_usage (ts, kind, billing, model, conversation_id, run_id, input_tokens,
@@ -154,17 +163,17 @@ pub fn book(conn: &Connection, answer: &Answer, now: DateTime<Utc>) -> Result<bo
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             stamp(now),
-            TURN,
+            booking.kind,
             u.billing.as_str(),
             u.model,
-            answer.conversation_id,
-            answer.run_id,
+            booking.conversation_id,
+            booking.run_id,
             input,
             output,
             cached,
             reasoning,
             cost,
-            answer.user,
+            booking.user,
             bot,
             source,
         ],
@@ -174,7 +183,11 @@ pub fn book(conn: &Connection, answer: &Answer, now: DateTime<Utc>) -> Result<bo
 
 /// The source of the run's first booked part, else of the chat's latest
 /// answer; none when neither is booked (it reads as not recorded).
-fn followed_source(conn: &Connection, conversation: i64, run_id: &str) -> Result<Option<String>> {
+fn followed_source(
+    conn: &Connection,
+    conversation: i64,
+    run_id: Option<&str>,
+) -> Result<Option<String>> {
     let first: Option<String> = conn
         .query_row(
             "SELECT source FROM ag_usage WHERE run_id = ?1 AND source IS NOT NULL
@@ -214,10 +227,10 @@ pub struct Totals {
 pub struct Month {
     /// `YYYY-MM`.
     pub month: String,
-    /// What the answers paid per token cost: the money spent.
+    /// What the answers and summaries paid per token cost: the money spent.
     pub spent_usd: f64,
-    /// Answers paid per token whose model has no price: missing from
-    /// `spent_usd`.
+    /// Answers and summaries paid per token whose model has no price:
+    /// missing from `spent_usd`.
     pub unpriced: i64,
     pub by_billing: BTreeMap<String, Totals>,
 }
