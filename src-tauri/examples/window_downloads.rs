@@ -52,6 +52,7 @@ setTimeout(() => {
   save(chart.toDataURL('image/png'), 'SBIN-5m.png')
 }, 1200)
 setTimeout(() => save('/export', ''), 2200)
+setTimeout(() => save('data:image/png;base64,iVBORw0KGgo=', 'SBIN-5m.png'), 3200)
 const rest = setInterval(async () => {
   if ((await (await fetch('/saved')).text()) !== 'yes') return
   clearInterval(rest)
@@ -62,9 +63,11 @@ const rest = setInterval(async () => {
 </script>"#;
 
     /// What each way of saving leaves in Downloads, and how the file begins.
-    const SAVED: [(&str, &[u8]); 3] = [
+    const SAVED: [(&str, &[u8]); 4] = [
         ("orderbook.csv", b"Symbol,Qty\nSBIN,10\n"),
         ("SBIN-5m.png", b"\x89PNG\r\n\x1a\n"),
+        // The same name again keeps the first.
+        ("SBIN-5m (1).png", b"\x89PNG\r\n\x1a\n"),
         ("logs.csv", b"Time,Order\n"),
     ];
 
@@ -174,6 +177,9 @@ const rest = setInterval(async () => {
             .iter()
             .all(|name| !folder.join(name).exists());
         let told = told.load(Ordering::SeqCst);
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let names: Vec<_> = files.map(|file| file.file_name()).collect();
+        println!("In the folder: {names:?}");
         println!("Not saved: {missing:?}; the other files refused: {refused}; told: {told}");
         missing.is_empty() && (!asks || (refused && told == 1))
     }
