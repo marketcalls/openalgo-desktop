@@ -181,3 +181,24 @@ For the web's maintainer, what to change and where:
   one transaction with a look at the model's address and its key
   (`models/probe.rs`, `record`); when either is no longer the one tested, nothing is
   recorded and the answer says to test again.
+
+## Usage and the monthly spend limit
+
+Carried: the switch for tokens and cost under an answer and the monthly spend limit
+(marketcalls/openalgo#2616, #2656), both under Behaviour and limits, and the Usage
+section with a week, its totals, who asked and who pays (marketcalls/openalgo#2614,
+#2628, #2885). The ledger and the limit itself are the chat's part. Setting names,
+routes, answers and the sentences are the web's.
+
+What is different:
+
+- **The charts are drawn with Plotly**, which the desktop has. The web uses
+  `@openuidev/dashboard-library`, which the desktop does not, and one page is no
+  reason to add it. The colours are the web's, and the table beside each chart has
+  the same figures.
+- **Bots are listed once there is one.** The web always lists them, so a desktop
+  without chat bots would show a table with one line, "OpenAlgo".
+- **"Not recorded" is explained only in a week that has some.** It is usage from
+  before the source was kept, which a new desktop never has.
+- The texts do not name engines, which the desktop does not have.
+- A failure is told in the page's own sentence, not in the browser's (D-024).

@@ -3,8 +3,8 @@
  * says. Pure readings of what the server answered, so the line and the details
  * under it cannot disagree.
  *
- * Desktop: the web's file also words engines, chat apps, the backup model and
- * the spend limit; each comes with its section. Who answers a web search is
+ * Desktop: the web's file also words engines, chat apps and the backup model;
+ * each comes with its section. Who answers a web search is
  * worded by `@/lib/agent/webSearchRouting`, where the desktop's own order
  * (a chosen DuckDuckGo stays first) lives.
  */
@@ -126,4 +126,26 @@ export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus 
   const name =
     chosen?.result_kind === 'answer' && chosen.ready ? chosen.label : linkProviderLabel(config)
   return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
+}
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+/**
+ * The monthly spend limit's line.
+ *
+ * @param limit - The stored limit in dollars; zero is no limit.
+ * @param spent - This month's metered spend, or undefined before it is read.
+ */
+export function spendStatus(limit: number, spent: number | undefined): RowStatus {
+  if (limit <= 0) {
+    return {
+      tone: null,
+      text: spent === undefined ? 'Off' : `Off. ${usd.format(spent)} spent this month`,
+    }
+  }
+  if (spent === undefined) return { tone: null, text: `${usd.format(limit)} a month` }
+  return {
+    tone: spent >= limit ? 'attention' : 'ready',
+    text: `${usd.format(spent)} of ${usd.format(limit)} this month`,
+  }
 }

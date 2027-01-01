@@ -17,9 +17,10 @@ export const CONFIG_SECTIONS = [
   {
     slug: 'behaviour',
     title: 'Behaviour and limits',
-    hint: 'Your instructions and reasoning',
+    hint: 'Your instructions, reasoning, usage, spend',
     wide: false,
   },
+  { slug: 'usage', title: 'Usage', hint: 'Tokens and spend by week', wide: true },
   {
     slug: 'trading',
     title: 'Trading',

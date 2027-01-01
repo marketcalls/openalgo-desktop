@@ -998,6 +998,22 @@ export async function getSettings(): Promise<AgentSettingsResponse> {
   return { data: response.data.data, defaults: response.data.defaults }
 }
 
+/** This IST calendar month of the usage ledger, from `GET /agent/api/usage`. */
+export interface AgentUsageMonth {
+  /** `YYYY-MM`. */
+  month: string
+  /** What API models billed per token cost this month, in US dollars. */
+  spent_usd: number
+  /** Metered answers on a model with no published price, missing from `spent_usd`. */
+  unpriced: number
+}
+
+/** What the agent has spent this month, for the monthly limit's meter. */
+export async function getUsage(): Promise<AgentUsageMonth> {
+  const response = await webClient.get<{ data: AgentUsageMonth }>(`${AGENT_API_BASE}/usage`)
+  return response.data.data
+}
+
 /**
  * Persist a partial settings update and return the full settings after it.
  */
@@ -1526,6 +1542,7 @@ export const agentQueryKeys = {
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
+  usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)
   // answers with the same refreshed object, so one cache entry stays correct

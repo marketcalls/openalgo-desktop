@@ -671,6 +671,40 @@ Feature: The Agent and the chart Assistant
       | asks a model of their ChatGPT plan              |
       | approves an order the Agent is waiting to place |
 
+  # Source: src/components/agent/config/ShowUsageRow.tsx
+  # Test: src/components/agent/config/ShowUsageRow.test.tsx "reads off on a fresh install and switches on"
+  # Test: src/components/agent/config/ShowUsageRow.test.tsx "reads off when the setting is missing from the reply"
+  @FR-AI-83
+  Scenario: Tokens and cost under an answer are switched on
+    Given a new install, in which answers show neither tokens nor cost
+    When the trader turns on "Show token usage in chats" in the Agent's settings
+    Then each answer shows its tokens, and its cost where the model has a published price
+
+  # Source: src/components/agent/config/UsagePanel.tsx
+  # Test: src/components/agent/config/UsagePanel.test.tsx "opens on this week with its totals, the month kept, and plan tokens on your plan"
+  # Test: src/components/agent/config/UsagePanel.test.tsx "reads an earlier week from the week picker"
+  # Test: src/components/agent/config/UsagePanel.test.tsx "shows each chart as a table on request"
+  @FR-AI-83
+  Scenario: The trader looks at a week of usage
+    Given the Agent answered this week and last week
+    When the trader opens Usage in the Agent's settings and picks last week
+    Then the week's tokens, answers and API spend are shown, by day, by who asked and by who pays
+    And each chart can be read as a table
+
+  # Source: src/components/agent/config/UsagePanel.tsx
+  # Test: src/components/agent/config/UsagePanel.test.tsx "lists no bots while the built-in one is the only one"
+  # Test: src/components/agent/config/UsagePanel.test.tsx "lists each bot with its tokens, its spend or on your plan, and its runs"
+  @FR-AI-83
+  Scenario Outline: Usage by bot
+    Given a week in which <who> used the Agent
+    When the trader opens Usage
+    Then <result>
+
+    Examples:
+      | who                       | result                                             |
+      | only the trader           | no list of bots is shown                           |
+      | the trader and a chat bot | each is listed with its tokens, spend and answers  |
+
   # Source: src/components/agent/Message.tsx
   # Test: src/components/agent/Message.security.test.tsx "renders no img element for a markdown image"
   # Test: src/components/agent/Message.security.test.tsx "drops a raw script tag instead of parsing it into an element"

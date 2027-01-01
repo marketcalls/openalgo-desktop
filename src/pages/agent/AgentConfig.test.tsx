@@ -41,6 +41,13 @@ vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({
   InstructionsRow: stub('instructions row'),
   ReasoningRow: stub('reasoning row'),
 }))
+vi.mock('@/components/agent/config/ShowUsageRow', () => ({
+  ShowUsageRow: stub('show usage row'),
+}))
+vi.mock('@/components/agent/config/SpendLimitRow', () => ({
+  SpendLimitRow: stub('spend limit row'),
+}))
+vi.mock('@/components/agent/config/UsagePanel', () => ({ UsagePanel: stub('usage panel') }))
 vi.mock('@/components/agent/config/McpPanel', () => ({ McpPanel: stub('connectors panel') }))
 vi.mock('@/components/agent/config/McpConnectorPage', () => ({
   McpConnectorPage: ({ kind, name }: { kind: string; name: string }) => (
@@ -98,7 +105,15 @@ describe('AgentConfig', () => {
     const names = within(sectionList())
       .getAllByRole('link')
       .map((link) => link.getAttribute('href')?.split('/').pop())
-    expect(names).toEqual(['models', 'behaviour', 'trading', 'connectors', 'web-search', 'voice'])
+    expect(names).toEqual([
+      'models',
+      'behaviour',
+      'usage',
+      'trading',
+      'connectors',
+      'web-search',
+      'voice',
+    ])
   })
 
   it('opens a section from the list at its own address', async () => {
@@ -126,9 +141,18 @@ describe('AgentConfig', () => {
 
     expect(screen.getByText('instructions row')).toBeInTheDocument()
     expect(screen.getByText('reasoning row')).toBeInTheDocument()
+    expect(screen.getByText('show usage row')).toBeInTheDocument()
+    expect(screen.getByText('spend limit row')).toBeInTheDocument()
     expect(within(sectionList()).getByRole('link', { current: 'page' })).toHaveTextContent(
       /^Behaviour and limits/
     )
+  })
+
+  it('keeps the usage by week in a section of its own', () => {
+    open('/agent/config/usage')
+
+    expect(screen.getByText('usage panel')).toBeInTheDocument()
+    expect(screen.queryByText('show usage row')).not.toBeInTheDocument()
   })
 
   it("opens a connector's own page inside the Connectors section", async () => {

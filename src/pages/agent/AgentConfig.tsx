@@ -41,6 +41,8 @@ import { McpPanel } from '@/components/agent/config/McpPanel'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
+import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
+import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import {
   CONFIG_SECTIONS,
   type ConfigSection,
@@ -56,6 +58,7 @@ import {
 } from '@/components/agent/config/settingsStatus'
 import { TradingRow } from '@/components/agent/config/TradingRow'
 import { KillSwitchRow, OrderLimitsRow } from '@/components/agent/config/TradingSafetyRows'
+import { UsagePanel } from '@/components/agent/config/UsagePanel'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -193,8 +196,12 @@ function SectionBody({
         <SettingsGroup label="Behaviour and limits">
           <InstructionsRow />
           <ReasoningRow />
+          <ShowUsageRow />
+          <SpendLimitRow />
         </SettingsGroup>
       )
+    case 'usage':
+      return <UsagePanel />
     case 'trading':
       return (
         <SettingsGroup label="Trading">

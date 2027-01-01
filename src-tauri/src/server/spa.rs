@@ -158,6 +158,7 @@ const AGENT_CONFIG: &str = "/agent/config/:section?";
 const AGENT_CONFIG_SECTIONS: &[&str] = &[
     "models",
     "behaviour",
+    "usage",
     "trading",
     "connectors",
     "web-search",
