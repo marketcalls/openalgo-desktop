@@ -35,7 +35,7 @@ impl Owners {
 
     /// Who sent each message of a chat, where anybody has.
     pub fn of(&self, conversation: i64) -> HashMap<i64, String> {
-        self.0
+        self.senders
             .lock()
             .get(&conversation)
             .cloned()
