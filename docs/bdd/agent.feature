@@ -1356,3 +1356,30 @@ Feature: The Agent and the chart Assistant
       | Let a spoken request reach the order tools | in the chat                       | does not name it   |
       | Let the agent use connectors               | with a connector set up           | names the switch   |
       | Let the agent use connectors               | with no connector set up          | does not name it   |
+
+  # Source: src/lib/desktop.ts
+  # Test: src/lib/desktop.test.ts "asks the app window for its save window, and downloads nothing"
+  # Test: src/lib/desktop.test.ts "downloads the file in a browser"
+  # Test: src-tauri/src/commands/save_card.rs "a_card_is_saved_as_the_bytes_the_page_drew"
+  @FR-AI-139
+  Scenario Outline: A card is saved
+    Given an answer with a card, open <where>
+    When the trader chooses <format> under "Save this card"
+    Then <result>
+
+    Examples:
+      | where             | format      | result                                                  |
+      | in the app window | Save as PNG | the save window opens, and the PNG goes where they say   |
+      | in the app window | Save as PDF | the save window opens, and the PDF goes where they say   |
+      | in a browser      | Save as PNG | the browser downloads the PNG                            |
+      | in a browser      | Save as PDF | the browser downloads the PDF                            |
+
+  # Source: src-tauri/src/commands/save_card.rs
+  # Test: src-tauri/src/commands/save_card.rs "a_place_that_cannot_be_written_is_told_without_its_path"
+  # Test: src/components/agent/viz/SavableCard.test.tsx "says so when the card cannot be drawn"
+  @FR-AI-139
+  Scenario: A card cannot be saved
+    Given the folder the trader chose cannot be written
+    When they save the card there
+    Then they are told that it was not saved
+    And the card can be saved again

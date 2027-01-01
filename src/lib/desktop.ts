@@ -17,6 +17,7 @@ import { Server } from 'lucide-react'
 import { fetchCSRFToken } from '@/api/client'
 import type { UpdateActivity, UpdateWarning } from '@/api/updates'
 import type { NavItem } from '@/config/navigation'
+import { downloadBlob } from '@/lib/agent/cardImage'
 import { readJsonReply } from '@/lib/jsonReply'
 
 /** True when running inside the Tauri window rather than a plain browser tab. */
@@ -159,6 +160,33 @@ function downloadInPlace(url: string): void {
   document.body.appendChild(link)
   link.click()
   link.remove()
+}
+
+/**
+ * Save a card of the Agent's answer.
+ *
+ * The app window has no downloads of its own, so the trader picks the place
+ * in the system's save window (the `save_card` command); closing it saves
+ * nothing and is not an error. A browser downloads the file.
+ */
+export async function saveCardFile(blob: Blob, fileName: string): Promise<void> {
+  if (!isDesktopShell()) {
+    downloadBlob(blob, fileName)
+    return
+  }
+  await invoke('save_card', { name: fileName, data: await base64Of(blob) })
+}
+
+function base64Of(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result)
+      resolve(url.slice(url.indexOf(',') + 1))
+    }
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
 }
 
 function anchorFromEvent(event: MouseEvent): HTMLAnchorElement | null {

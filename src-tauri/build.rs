@@ -29,6 +29,7 @@ fn tauri_app() {
         "start_fresh",
         "window_proof",
         "restart_to_update",
+        "save_card",
     ]);
     if let Err(e) = tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app)) {
         panic!("tauri build failed: {e:#}");

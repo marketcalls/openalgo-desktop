@@ -55,3 +55,14 @@ last carried from (`specs.json`). A tool whose arguments changed since, or that
 is new, is recorded alone with `scripts/agent/capture_web_tools.py --ahead
 <tool>` into `specs_ahead.json`, and the contract test compares it with that
 recording. The next full capture makes the second file empty.
+
+## Saving a card (marketcalls/openalgo#2613)
+
+- The menu, the picture and the PDF are the web's (`SavableCard.tsx`,
+  `cardImage.ts`).
+- In the app window the file goes through a shell command, `save_card`, and
+  the system's save window: the web view on macOS drops a download link
+  when the app registers no download handler, and this one does not. The
+  page names no path; only a PNG or a PDF with a plain name, at most
+  32 MiB, is written, and only for the signed-in user on the app's own page.
+- A browser opened on the app downloads the file, as on the web.

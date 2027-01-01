@@ -44,6 +44,7 @@ import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
+import { SavableCard } from './SavableCard'
 import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
@@ -100,7 +101,15 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
     () => (conversationId === undefined ? null : { conversationId }),
     [conversationId]
   )
-  const card = drawCard(item, streaming, className)
+  if (item.kind === SETTING_OFF_VIZ)
+    return <SettingOffCard spec={item.spec} className={className} />
+  const drawn = drawCard(item, streaming, className)
+  if (drawn === null) return null
+  const card = (
+    <SavableCard name={item.title || item.kind} writing={streaming}>
+      {drawn}
+    </SavableCard>
+  )
   return host ? <ViewHostContext.Provider value={host}>{card}</ViewHostContext.Provider> : card
 }
 
@@ -150,8 +159,6 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
           className={className}
         />
       )
-    case SETTING_OFF_VIZ:
-      return <SettingOffCard spec={item.spec} className={className} />
     case 'payoff':
       // The card computes the curve with strategyMath and draws it with the
       // /strategybuilder chart, so nothing about the payoff lives here.
