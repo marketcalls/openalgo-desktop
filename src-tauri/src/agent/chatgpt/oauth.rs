@@ -183,16 +183,21 @@ pub fn client() -> Result<reqwest_agent::Client, Refused> {
     })
 }
 
-async fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Reply, Refused> {
+/// The fields as a form's body. In a function of its own: the encoder cannot
+/// be held while a request waits.
+fn form_body(fields: &[(&str, &str)]) -> Secret {
     let mut form = url::form_urlencoded::Serializer::new(String::new());
     for (name, value) in fields {
         form.append_pair(name, value);
     }
-    let body = Secret::new(form.finish());
+    Secret::new(form.finish())
+}
+
+async fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Reply, Refused> {
     let request = client()?
         .post(url)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(body.expose().to_string());
+        .body(form_body(fields).expose().to_string());
     send(request).await
 }
 

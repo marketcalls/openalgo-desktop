@@ -134,7 +134,7 @@ impl Custody {
         }
         *unsaved = None;
         drop(unsaved);
-        record::load(&app.sqlite.conn()?, &app.security)
+        record::load(&*app.sqlite.conn()?, &app.security)
     }
 
     async fn read(self: &Arc<Self>, app: &Arc<AppState>) -> Result<Stored, Refused> {
@@ -348,7 +348,7 @@ impl Custody {
         if !self.write(app, began, record).await {
             return Err(words::SAVE_FAILED);
         }
-        let noted = app.blocking(|c| record::reconnected(&c.sqlite.conn()?));
+        let noted = app.blocking(|c| record::reconnected(&*c.sqlite.conn()?));
         if noted.await.is_err() {
             tracing::warn!("The notice about the earlier ChatGPT sign-in could not be cleared");
         }
@@ -451,7 +451,7 @@ impl Custody {
             return Err(words::DIFFERENT_ACCOUNT);
         }
         let host_id = app
-            .blocking(|c| record::host_id(&c.sqlite.conn()?))
+            .blocking(|c| record::host_id(&*c.sqlite.conn()?))
             .await
             .map_err(|_| words::SAVE_FAILED)?;
         let expired = who.expires_at <= now;

@@ -248,7 +248,7 @@ impl SignIn {
         let (returning, host_id) = app
             .blocking(move |c| {
                 let returning = Returning::of(custody.stored(c)?);
-                Ok((returning, record::host_id(&c.sqlite.conn()?)?))
+                Ok((returning, record::host_id(&*c.sqlite.conn()?)?))
             })
             .await
             .map_err(|e| {

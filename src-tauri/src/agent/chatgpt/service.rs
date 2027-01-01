@@ -56,7 +56,7 @@ pub async fn status(app: &Arc<AppState>, here: bool) -> Result<Value, Refusal> {
     let (stored, reconnect) = app
         .blocking(move |c| {
             let stored = custody.stored(c)?;
-            Ok((stored, record::reconnect_required(&c.sqlite.conn()?)?))
+            Ok((stored, record::reconnect_required(&*c.sqlite.conn()?)?))
         })
         .await
         .map_err(|_| {
