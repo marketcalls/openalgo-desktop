@@ -39,7 +39,7 @@ import { lazy, type ReactNode, Suspense, useMemo } from 'react'
 import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
 import { ViewHostContext } from '@/lib/agent/viewScope'
 import type { AgentVizItem } from '@/lib/agent/viz'
-import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
+import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
 import { DataViewCard } from './DataViewCard'
 import { InstrumentCard } from './InstrumentCard'
@@ -52,14 +52,16 @@ import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
- * The OpenUI parser and the parts a card is drawn with, fetched only once a turn
- * holds a card: most conversations never draw one. The chart library is a chunk
- * of its own again, which only a card with a chart asks for.
+ * The component libraries a view is drawn with, and the parts a card of 1.0.16
+ * or earlier is, each fetched only once a turn holds one: most conversations
+ * never do. The chart library is a chunk of its own again, which only a card
+ * with a chart asks for.
  *
  * The fallback is deliberately empty. A spinner where a figure is about to
  * appear reads as a slower answer, and the chunk is served from the same origin
  * as the page that asked for it.
  */
+const OpenUiViz = lazy(async () => ({ default: (await import('./OpenUiViz')).OpenUiViz }))
 const StoredCardViz = lazy(async () => ({
   default: (await import('./StoredCardViz')).StoredCardViz,
 }))
@@ -100,7 +102,7 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   )
   if (item.kind === SETTING_OFF_VIZ)
     return <SettingOffCard spec={item.spec} className={className} />
-  const drawn = drawCard(item, className)
+  const drawn = drawCard(item, streaming, className)
   if (drawn === null) return null
   const card = (
     <SavableCard name={item.title || item.kind} writing={streaming}>
@@ -110,7 +112,7 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   return host ? <ViewHostContext.Provider value={host}>{card}</ViewHostContext.Provider> : card
 }
 
-function drawCard(item: AgentVizItem, className?: string): ReactNode {
+function drawCard(item: AgentVizItem, writing?: boolean, className?: string): ReactNode {
   switch (item.kind) {
     case 'candles':
       return (
@@ -172,7 +174,18 @@ function drawCard(item: AgentVizItem, className?: string): ReactNode {
     case OPENUI_VIZ:
       return (
         <Suspense fallback={null}>
-          <StoredCardViz markup={openUiMarkup(item.spec)} className={className} />
+          {openUiView(item.spec) ? (
+            <OpenUiViz
+              markup={openUiMarkup(item.spec)}
+              view={openUiView(item.spec)}
+              state={openUiState(item.spec)}
+              pages={openUiPages(item.spec)}
+              writing={writing}
+              className={className}
+            />
+          ) : (
+            <StoredCardViz markup={openUiMarkup(item.spec)} className={className} />
+          )}
         </Suspense>
       )
     default:

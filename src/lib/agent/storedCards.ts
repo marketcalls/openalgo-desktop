@@ -44,14 +44,11 @@ export const STORED_COMPONENTS = {
 
 export type StoredComponent = keyof typeof STORED_COMPONENTS
 
-/** The roots a view of 2.0.0 is written with. */
-const VIEW_ROOTS = new Set(['Col', 'Dashboard'])
-
-const ROOT = /^root\s*=(?!=)\s*(?:([A-Za-z]\w*)\s*\()?/
+const ROOT = /^root\s*=(?!=)/
 
 /** Where each `root = ` statement starts, outside strings and brackets. */
-function roots(markup: string): { at: number; name: string }[] {
-  const found: { at: number; name: string }[] = []
+function roots(markup: string): number[] {
+  const found: number[] = []
   let depth = 0
   for (let at = 0; at < markup.length; at += 1) {
     const char = markup[at]
@@ -62,8 +59,7 @@ function roots(markup: string): { at: number; name: string }[] {
     if (char === '(' || char === '[' || char === '{') depth += 1
     else if (char === ')' || char === ']' || char === '}') depth = Math.max(0, depth - 1)
     else if (char === 'r' && depth === 0 && !/[\w$.@]/.test(markup[at - 1] ?? '')) {
-      const match = ROOT.exec(markup.slice(at, at + 200))
-      if (match) found.push({ at, name: match[1] ?? '' })
+      if (ROOT.test(markup.slice(at, at + 200))) found.push(at)
     }
   }
   return found
@@ -78,12 +74,6 @@ function endOfString(markup: string, from: number): number {
   return markup.length - 1
 }
 
-/** Whether `markup` is a card of an earlier version rather than a view of this one. */
-export function isStoredCard(markup: string): boolean {
-  const first = roots(markup)[0]
-  return first === undefined || !VIEW_ROOTS.has(first.name)
-}
-
 /**
  * The cards in a stored answer, each a program of its own.
  *
@@ -92,7 +82,7 @@ export function isStoredCard(markup: string): boolean {
  * `root` belongs to the first.
  */
 export function storedPrograms(markup: string): string[] {
-  const starts = roots(markup).map((root) => root.at)
+  const starts = roots(markup)
   if (starts.length < 2) return [markup]
   return starts.map((start, index) =>
     markup.slice(index === 0 ? 0 : start, starts[index + 1] ?? markup.length).trim()

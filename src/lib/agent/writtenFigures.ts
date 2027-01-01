@@ -9,8 +9,8 @@
  * picker) shows nothing of its own, and a power of ten or a half only moves the
  * unit of a read or averages two, so neither counts.
  *
- * `services/agent/written_figures.py` answers the same question on the server,
- * and `test/fixtures/agent_views/typed_figures.json` holds both to the same
+ * `src-tauri/src/agent/openui/figures.rs` answers the same question on the server,
+ * and `src-tauri/tests/fixtures/agent/typed_figures.json` holds both to the same
  * cases.
  */
 
@@ -154,10 +154,18 @@ function withoutNames(text: string): string {
   return COLOUR.test(text) ? '' : text.replace(CONTRACTS, '').replace(DATES, '')
 }
 
+/**
+ * Desktop: the letters just before `at`, where the word that names a number
+ * stands. All of the text before every number would be read once for each.
+ */
+function justBefore(text: string, at: number): string {
+  return text.slice(Math.max(0, at - 64), at)
+}
+
 /** `text` without the years that name a period: `Budget 2026`, not `LTP 2026`. */
 function withoutYears(text: string): string {
   return text.replace(BARE_YEAR, (year, at: number) =>
-    VALUE_BEFORE.test(text.slice(0, at)) || VALUE_AFTER.test(text.slice(at + year.length))
+    VALUE_BEFORE.test(justBefore(text, at)) || VALUE_AFTER.test(text.slice(at + year.length))
       ? year
       : ''
   )
@@ -177,7 +185,7 @@ function hasShortFigure(text: string): boolean {
   return [...text.matchAll(SHORT_NUMBER)].some(
     (number) =>
       number[1] !== undefined ||
-      (!NUMBERED_NAME.test(text.slice(0, number.index)) &&
+      (!NUMBERED_NAME.test(justBefore(text, number.index)) &&
         !PERIOD_AFTER.test(text.slice(number.index + number[0].length)))
   )
 }
@@ -365,6 +373,9 @@ interface Part {
 
 /** How many values of one program are looked at before it is taken to hold a written figure. */
 const MAX_STEPS = 50_000
+/** Desktop: a text counts as a value for each of these letters, and one joined from pieces is no longer than a program. */
+const LETTERS_A_STEP = 100
+const MAX_JOINED = 20_000
 
 class TooLarge extends Error {}
 
@@ -380,14 +391,21 @@ class Reader {
     this.state = state
   }
 
-  private step() {
-    this.steps += 1
+  private step(count = 1) {
+    this.steps += count
     if (this.steps > MAX_STEPS) throw new TooLarge()
+  }
+
+  /** Desktop: a joined text, counted by its letters. */
+  private text(letters: number) {
+    if (letters > MAX_JOINED) throw new TooLarge()
+    this.step(Math.ceil(letters / LETTERS_A_STEP))
   }
 
   /** The written text and numbers `value` can show at `path`; the components inside it join `parts`. */
   shown(value: unknown, loops: Loops, formatted = false, path: Path = []): Shown[] {
     this.step()
+    if (typeof value === 'string') this.step(Math.ceil(value.length / LETTERS_A_STEP))
     if (typeof value === 'string' || typeof value === 'number') {
       if (typeof value === 'string' && countsItems(path)) return [{ value: 0, formatted }]
       const isField = path.some((step) => typeof step === 'string' && step !== OPTION)
@@ -535,7 +553,9 @@ class Reader {
     const left = this.joined(value.left)
     const right = this.joined(value.right)
     if (left === undefined || right === undefined) return undefined
-    return typeof left === 'number' && typeof right === 'number' ? left + right : `${left}${right}`
+    if (typeof left === 'number' && typeof right === 'number') return left + right
+    this.text(String(left).length + String(right).length)
+    return `${left}${right}`
   }
 
   private call(node: ExprNode, loops: Loops, formatted: boolean, path: Path): Shown[] {
@@ -572,9 +592,12 @@ class Reader {
     const pieces = this.pieces(value, loops)
     this.parts.length = found
     const rows = Math.max(0, ...pieces.map((piece) => piece.length))
-    return Array.from({ length: rows }, (_, row) =>
-      pieces.map((piece) => piece[row] ?? piece[0] ?? NOT_WRITTEN).join('')
-    )
+    return Array.from({ length: rows }, (_, row) => {
+      this.step(pieces.length)
+      const phrase = pieces.map((piece) => piece[row] ?? piece[0] ?? NOT_WRITTEN)
+      this.text(phrase.reduce((letters, piece) => letters + piece.length, 0))
+      return phrase.join('')
+    })
   }
 
   private pieces(value: unknown, loops: Loops): string[][] {
@@ -787,5 +810,11 @@ const rootParser = createParser(ROOTS)
 /** Whether a program's root names the dashboard library's `Dashboard`, by the renderer's own parse. */
 export function isDashboardProgram(markup: string): boolean {
   if (!markup.includes('Dashboard')) return false
-  return rootParser.parse(markup).root?.typeName === 'Dashboard'
+  try {
+    return rootParser.parse(markup).root?.typeName === 'Dashboard'
+  } catch {
+    // Desktop: nested too deep to read. The view's own parse fails the same
+    // way, inside the boundary that says so.
+    return false
+  }
 }

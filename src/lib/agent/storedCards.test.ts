@@ -5,7 +5,6 @@ import cards from './fixtures/stored-cards.json'
 import {
   callIn,
   canPlot,
-  isStoredCard,
   STORED_COMPONENTS,
   saidIn,
   saysFigures,
@@ -43,14 +42,6 @@ describe('the cards stored by 1.0.4 to 1.0.16', () => {
       (name) => !new RegExp(`\\b${name}\\(`).test(all)
     )
     expect(without).toEqual([])
-  })
-
-  it('reads every one of them as a stored card, and no view of this version', () => {
-    for (const card of cards) expect(isStoredCard(card.markup), card.name).toBe(true)
-    expect(isStoredCard('root = Col([t])\nt = Title("Root = Card(")')).toBe(false)
-    expect(isStoredCard('$tf = "5m"\nroot = Dashboard([])')).toBe(false)
-    expect(isStoredCard('t = Text("root = Col(")\nroot = Card([t])')).toBe(true)
-    expect(isStoredCard('nothing to read')).toBe(true)
   })
 
   it('splits two cards stored end to end, and no string that looks like one', () => {

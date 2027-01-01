@@ -1,0 +1,259 @@
+/**
+ * One view: a program `render_ui` drew, rendered with the view library.
+ *
+ * - **Reads go through one provider per view.** `Query` statements call
+ *   `viewToolProvider`, which posts to OpenAlgo's view-data route or reads the
+ *   browser's market data cache; live subscriptions are released on unmount.
+ * - **Actions only fill the composer** (`lib/agent/viewActions.ts`), but
+ *   one: a click on a page the view cites opens it (`lib/agent/webSources.ts`).
+ * - **Picked values are kept** with the message that drew the view, so a
+ *   reload shows the same timeframe, and are handed back as `initialState`.
+ * - **A view with an id arrives whole**, so it reads while the rest of the
+ *   answer streams. Only the single view an older server streamed in pieces
+ *   is drawn with `isStreaming`, which holds the unresolved tail back.
+ * - **Drawn by the library its root names.** `root = Col(...)` is drawn by the
+ *   Intelligent UI library, Chart included (`AgentChart.tsx`);
+ *   `root = Dashboard(...)` by the dashboard library, under its own
+ *   `ThemeProvider` (`dashboardView.tsx`, fetched for such a view only), so Row, Card and
+ *   Table are the ones the program was written for. Each `ThemeProvider` scopes
+ *   its variables to the view and follows OpenAlgo's light or dark mode (the
+ *   analyzer's is dark); charts keep the library's palette.
+ * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
+ * - **A part the renderer could not draw is said** on the Sources line
+ *   rather than left as a gap, until the program changes; `render_ui` refuses
+ *   most such programs first.
+ */
+
+import { ThemeProvider } from '@openuidev/intelligent-ui-library'
+import {
+  Component,
+  lazy,
+  memo,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
+import {
+  keptState,
+  LiveFields,
+  MAX_KEPT_PICKS,
+  SourceBook,
+  saveViewState,
+  ViewVisibility,
+  viewToolProvider,
+} from '@/lib/agent/viewData'
+import { guardView } from '@/lib/agent/viewGuard'
+import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
+import { VIEW_SURFACE } from '@/lib/agent/viewTokens'
+import { isDashboardProgram } from '@/lib/agent/writtenFigures'
+import { cn } from '@/lib/utils'
+import { CardSkeleton } from './chartFrame'
+import { agentViewLibrary, readAgentView } from './viewComponents'
+import { ViewStage, viewLibrary } from './viewStage'
+
+/** How long a picker must rest before its value is kept. */
+const SAVE_DELAY_MS = 800
+
+const COL_VIEW = viewLibrary(agentViewLibrary, readAgentView)
+
+const DashboardStage = lazy(async () => ({
+  default: (await import('./dashboardView')).DashboardStage,
+}))
+
+interface BoundaryProps {
+  /** Clearing the caught error whenever this changes is what allows recovery. */
+  resetKey: string
+  children: ReactNode
+}
+
+interface BoundaryState {
+  failed: boolean
+  seen: string
+}
+
+const VIEW_FAILED = 'This view could not be drawn. Ask again to redraw it.'
+
+/** Keep a render failure inside the view that caused it; a longer program retries. */
+export class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { failed: false, seen: '' }
+
+  static getDerivedStateFromError(): Partial<BoundaryState> {
+    return { failed: true }
+  }
+
+  static getDerivedStateFromProps(
+    props: BoundaryProps,
+    state: BoundaryState
+  ): Partial<BoundaryState> | null {
+    if (props.resetKey === state.seen) return null
+    return { failed: false, seen: props.resetKey }
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[agent viz] openui', error)
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <output className="block text-xs text-muted-foreground">{VIEW_FAILED}</output>
+  }
+}
+
+/**
+ * Keep the values the trader picks, with the message that drew the view.
+ *
+ * A pick made while the answer is still being written, or before the chat is
+ * saved, waits and is kept once it is; one still waiting when the view goes is
+ * sent then. A refusal is said under the view rather than dropped.
+ */
+function useKeptState(conversationId: number | null, view: string, writing: boolean) {
+  const pending = useRef<Record<string, unknown> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [problem, setProblem] = useState('')
+
+  const flush = useCallback(() => {
+    const state = pending.current
+    if (!state || writing || !view || conversationId === null) return
+    void saveViewState(conversationId, view, state).then((outcome) => {
+      if (pending.current !== state) return
+      if (outcome.kept) {
+        pending.current = null
+        setProblem('')
+      } else if (!outcome.retry) {
+        pending.current = null
+        setProblem(outcome.message ?? 'These picks could not be kept.')
+      }
+    })
+  }, [conversationId, view, writing])
+
+  const flushRef = useRef(flush)
+  useEffect(() => {
+    flushRef.current = flush
+    flush()
+  }, [flush])
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+      flushRef.current()
+    },
+    []
+  )
+
+  const keep = useCallback((state: Record<string, unknown>) => {
+    const kept = keptState(state)
+    if (Object.keys(kept).length === 0) return
+    if (Object.keys(kept).length > MAX_KEPT_PICKS) {
+      setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
+      return
+    }
+    pending.current = kept
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
+  }, [])
+  return { keep, problem }
+}
+
+function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVisibility) {
+  useEffect(() => {
+    const node = frame.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const last = entries[entries.length - 1]
+        if (last) visibility.set(last.isIntersecting)
+      },
+      { rootMargin: '300px 0px' }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [frame, visibility])
+  useEffect(() => () => visibility.close(), [visibility])
+}
+
+export interface OpenUiVizProps {
+  /** The whole program for this view so far. Incomplete while streaming. */
+  markup: string
+  /** True while the program itself is still arriving in pieces. */
+  streaming?: boolean
+  /** True while the answer holding the view is still being written, so not yet saved. */
+  writing?: boolean
+  /** The view's id, from its `ui` frame; empty for a view stored before ids. */
+  view?: string
+  /** The values picked in this view, as stored with the message. */
+  state?: Record<string, unknown>
+  /** The cited page addresses the server accepted for this view's `WebSources`. */
+  pages?: readonly string[]
+  className?: string
+}
+
+export const OpenUiViz = memo(function OpenUiViz({
+  markup,
+  streaming = false,
+  writing = false,
+  view = '',
+  state,
+  pages,
+  className,
+}: OpenUiVizProps) {
+  const mode = useIsDarkTheme() ? 'dark' : 'light'
+  const { conversationId } = useViewHost()
+  const [live] = useState(() => new LiveFields(conversationId))
+  const [sources] = useState(() => new SourceBook())
+  const [visibility] = useState(() => new ViewVisibility())
+  const provider = useMemo(
+    () => viewToolProvider(conversationId, live, sources, visibility),
+    [conversationId, live, sources, visibility]
+  )
+  const scope = useMemo(
+    () => ({ conversationId, sources, visibility }),
+    [conversationId, sources, visibility]
+  )
+  const dashboard = useMemo(() => isDashboardProgram(markup), [markup])
+  const { keep, problem } = useKeptState(conversationId, view, writing)
+  const frame = useRef<HTMLDivElement>(null)
+  useOnScreen(frame, visibility)
+
+  useEffect(() => () => live.release(), [live])
+  const cited = (pages ?? []).join('\n')
+  useLayoutEffect(() => sources.allow(cited ? cited.split('\n') : []), [cited, sources])
+  const drawn = markup.trim().length > 0
+  useLayoutEffect(() => (drawn && frame.current ? guardView(frame.current) : undefined), [drawn])
+
+  if (!drawn) return null
+
+  const stage = { markup, streaming, provider, state, onStateUpdate: keep }
+
+  return (
+    <ThemeProvider mode={mode} lightTheme={VIEW_SURFACE} darkTheme={VIEW_SURFACE}>
+      <div
+        ref={frame}
+        className={cn('my-3 min-w-0', className)}
+        data-view={view || undefined}
+        data-view-mode={mode}
+      >
+        <OpenUiBoundary resetKey={markup}>
+          <ViewScopeContext.Provider value={scope}>
+            {dashboard ? (
+              <Suspense fallback={<CardSkeleton />}>
+                <DashboardStage {...stage} mode={mode} />
+              </Suspense>
+            ) : (
+              <ViewStage {...stage} drawnWith={COL_VIEW} />
+            )}
+          </ViewScopeContext.Provider>
+        </OpenUiBoundary>
+        {problem ? (
+          <output className="mt-1 block text-xs text-muted-foreground">{problem}</output>
+        ) : null}
+      </div>
+    </ThemeProvider>
+  )
+})
