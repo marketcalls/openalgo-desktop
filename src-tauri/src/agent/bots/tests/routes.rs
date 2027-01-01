@@ -39,8 +39,9 @@ async fn the_list_has_the_builtin_bot_and_the_toolkits_a_bot_can_be_given() {
         assert!(keys.contains(&given), "{:?}", keys);
     }
     // Orders follow the trading switch, skills are not chosen per bot yet,
-    // and the chart's tools are the chart's.
-    for other in ["orders", "skills", "chart"] {
+    // every bot has the view of what it read and the card of a switch, and
+    // the chart's tools are the chart's.
+    for other in ["orders", "skills", "show_data", "settings_card", "chart"] {
         assert!(!keys.contains(&other), "{:?}", keys);
     }
     assert!(toolkits

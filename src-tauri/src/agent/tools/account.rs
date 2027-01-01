@@ -17,10 +17,12 @@ use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
+use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::redact::redact;
 use crate::agent::tools::answer::{json_result, label};
 use crate::agent::tools::market::{data_of, VALID_EXCHANGES};
 use crate::agent::tools::service::{busy_message, failure_message, ServiceReply, SERVICE_TIMEOUT};
+use crate::agent::tools::snapshot_cards::{self, Asked};
 use crate::agent::tools::specs;
 use crate::agent::tools::values::{py_str, quote, type_name};
 use async_trait::async_trait;
@@ -167,6 +169,8 @@ struct Book {
     rows_in: Option<&'static str>,
     rows_key: &'static str,
     empty_note: &'static str,
+    /// The read its card is refreshed with; the trade book has no card.
+    view: Option<&'static str>,
 }
 
 const POSITIONS: Book = Book {
@@ -176,6 +180,7 @@ const POSITIONS: Book = Book {
     rows_in: None,
     rows_key: "positions",
     empty_note: "There are no open positions. The position book is empty, so the operator is flat.",
+    view: Some("positions"),
 };
 const HOLDINGS: Book = Book {
     tool: "get_holdings",
@@ -184,6 +189,7 @@ const HOLDINGS: Book = Book {
     rows_in: Some("holdings"),
     rows_key: "holdings",
     empty_note: "There are no holdings. The delivery portfolio is empty.",
+    view: Some("holdings"),
 };
 const ORDERS: Book = Book {
     tool: "get_orderbook",
@@ -192,6 +198,7 @@ const ORDERS: Book = Book {
     rows_in: Some("orders"),
     rows_key: "orders",
     empty_note: "No orders were placed today. The order book is empty.",
+    view: Some("order_book"),
 };
 const TRADES: Book = Book {
     tool: "get_tradebook",
@@ -200,6 +207,7 @@ const TRADES: Book = Book {
     rows_in: None,
     rows_key: "trades",
     empty_note: "No trades were executed today. The trade book is empty.",
+    view: None,
 };
 
 #[async_trait]
@@ -210,11 +218,11 @@ impl AgentTool for AccountTool {
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {
         let done = match self.kind {
-            Kind::Funds => get_funds(ctx).await,
-            Kind::Positions => get_book(ctx, &POSITIONS).await,
-            Kind::Holdings => get_book(ctx, &HOLDINGS).await,
-            Kind::OrderBook => get_book(ctx, &ORDERS).await,
-            Kind::TradeBook => get_book(ctx, &TRADES).await,
+            Kind::Funds => get_funds(ctx, &args).await,
+            Kind::Positions => get_book(ctx, &POSITIONS, &args).await,
+            Kind::Holdings => get_book(ctx, &HOLDINGS, &args).await,
+            Kind::OrderBook => get_book(ctx, &ORDERS, &args).await,
+            Kind::TradeBook => get_book(ctx, &TRADES, &args).await,
             Kind::OpenPosition => get_open_position(ctx, &args).await,
             Kind::OrderStatus => get_order_status(ctx, &args).await,
         };
@@ -241,7 +249,25 @@ fn envelope(ctx: &ToolCtx, currency: bool, fields: Vec<(&str, Value)>) -> Map<St
     p
 }
 
-async fn get_funds(ctx: &ToolCtx) -> Result<ToolOutcome, ToolOutcome> {
+/// `answer` after drawing the card of an account read, which takes no
+/// arguments of its own.
+fn with_card(
+    ctx: &ToolCtx,
+    tool: &'static str,
+    view: &'static str,
+    answer: ToolOutcome,
+    args: &Map<String, Value>,
+) -> ToolOutcome {
+    let asked = Asked {
+        tool,
+        view,
+        args: Map::new(),
+        resolved: Vec::new(),
+    };
+    snapshot_cards::show(ctx, asked, answer, args)
+}
+
+async fn get_funds(ctx: &ToolCtx, args: &Map<String, Value>) -> Result<ToolOutcome, ToolOutcome> {
     let response = ctx
         .service_read("funds_service.get_funds", "funds", Map::new())
         .await?;
@@ -257,7 +283,8 @@ async fn get_funds(ctx: &ToolCtx) -> Result<ToolOutcome, ToolOutcome> {
             json!("The broker returned no fund figures. That is an empty answer rather than an error; say the balance could not be read rather than reporting zero."),
         );
     }
-    Ok(json_result("get_funds", &Value::Object(result), &[]))
+    let answer = json_result("get_funds", &Value::Object(result), &[]);
+    Ok(with_card(ctx, "get_funds", "funds", answer, args))
 }
 
 /// A book's rows, the fields beside them (`statistics`), and whether the
@@ -292,15 +319,21 @@ pub fn split_book(
     }
 }
 
-async fn get_book(ctx: &ToolCtx, book: &Book) -> Result<ToolOutcome, ToolOutcome> {
+async fn get_book(
+    ctx: &ToolCtx,
+    book: &Book,
+    args: &Map<String, Value>,
+) -> Result<ToolOutcome, ToolOutcome> {
     let payload = ctx
         .service_read(book.label, book.endpoint, Map::new())
         .await?;
     let (rows, extras, recognised) = split_book(&payload, book.rows_in);
     let text = book_result(sandbox_note(ctx), book, &rows, &extras, recognised);
-    Ok(ToolOutcome::Ok(
-        crate::agent::prompts::untrusted::wrap_tool_result(book.tool, &text, &[]),
-    ))
+    let answer = ToolOutcome::Ok(wrap_tool_result(book.tool, &text, &[]));
+    Ok(match book.view {
+        Some(view) => with_card(ctx, book.tool, view, answer, args),
+        None => answer,
+    })
 }
 
 /// Whether a payload, redacted, fits one result whole.

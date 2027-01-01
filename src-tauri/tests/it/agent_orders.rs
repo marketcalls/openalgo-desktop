@@ -5,7 +5,7 @@
 
 use crate::api_v1_support::H;
 use openalgo_desktop_lib::agent::contract::tool::{
-    AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome,
+    AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome, TurnResults,
 };
 use openalgo_desktop_lib::agent::contract::viz::VizSink;
 use openalgo_desktop_lib::agent::safety::audit::{self, Filter, Listing};
@@ -54,11 +54,13 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
             ..Default::default()
         },
         scope: Default::default(),
+        switches_off: Vec::new(),
         analyzer_mode: false,
         operator_message: String::new(),
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
+        results: TurnResults::new(),
         cancel: CancellationToken::new(),
     }
 }

@@ -379,6 +379,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                       message={message}
                       busy={running}
                       showUsage={showUsage}
+                      conversationId={conversationId}
                       onConfirm={handleConfirm}
                       sandboxBot={bot.paper}
                     />

@@ -13,6 +13,8 @@
 //! cancellation token.
 
 use super::viz::VizSink;
+pub use crate::agent::data::results::TurnResults;
+use crate::agent::switches::Switch;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -316,6 +318,9 @@ pub struct ToolCtx {
     /// a result.
     pub api_key: Secret,
     pub caps: Capabilities,
+    /// The trader's switches that keep an ability of this run off, for the
+    /// card that names one (`tools::settings_card`).
+    pub switches_off: Vec<Switch>,
     /// What the run's bot narrows.
     pub scope: BotScope,
     /// Whether the run's orders go to the sandbox, as it stood when the run
@@ -335,9 +340,38 @@ pub struct ToolCtx {
     /// Where a rendering tool leaves its frame (charts, cards, OpenUI,
     /// chart commands), so the payload never travels through the model.
     pub viz: VizSink,
+    /// What this turn's tools read, for `show_data`.
+    pub results: TurnResults,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
+}
+
+impl ToolCtx {
+    /// The context of a read the page makes itself, outside any answer: it
+    /// can neither trade, search nor draw.
+    pub fn for_page(app: &Arc<AppState>, user: &str, api_key: Secret) -> ToolCtx {
+        ToolCtx {
+            app: app.clone(),
+            surface: Surface::Chat,
+            conversation_id: None,
+            run_id: String::new(),
+            session_id: String::new(),
+            approved_at: app.now(),
+            user_id: user.to_string(),
+            api_key,
+            caps: Capabilities::default(),
+            scope: BotScope::default(),
+            switches_off: Vec::new(),
+            analyzer_mode: false,
+            operator_message: String::new(),
+            operator_history: String::new(),
+            chart_context: None,
+            viz: VizSink::none(),
+            results: TurnResults::none(),
+            cancel: CancellationToken::new(),
+        }
+    }
 }
 
 impl std::fmt::Debug for ToolCtx {

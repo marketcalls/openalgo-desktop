@@ -17,24 +17,26 @@ use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::contract::viz::no_sink_message;
 use crate::agent::tools::account::{current_mode, looks_flat, CURRENCY};
 use crate::agent::tools::answer::{label, tool_answer};
 use crate::agent::tools::market::candles::{
     candle_columns, chart_bars, iso_ist, summarise_candles,
 };
-use crate::agent::tools::market::normalise::{
-    daily_interval, normalise_interval, normalise_pair, today,
-};
-use crate::agent::tools::market::{data_of, master, BrokerIntervals, IST};
+use crate::agent::tools::market::contract::{normalise_contract, read_contract};
+use crate::agent::tools::market::normalise::{daily_interval, normalise_interval, today};
+use crate::agent::tools::market::{data_of, BrokerIntervals};
+use crate::agent::tools::near_month::NearMonth;
 use crate::agent::tools::numbers::{as_number, format_number, format_price, price, py_round};
 use crate::agent::tools::options::normalise_int;
+use crate::agent::tools::price_reference::{bar_session, reference_close, DailyReader};
 use crate::agent::tools::specs;
 use crate::agent::tools::symbols::{DERIVATIVE_EXCHANGES, INDEX_EXCHANGES};
+use crate::agent::tools::trading_sessions::last_sessions;
 use crate::agent::tools::values::truthy_text;
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The renderer this tool emits.
@@ -148,28 +150,12 @@ pub fn depth_levels(raw: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
-/// The IST session date of a bar's UTC epoch `time`.
-fn session_date(time: &Value) -> String {
-    as_number(time)
-        .and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0))
-        .map(|t| {
-            t.with_timezone(&IST)
-                .date_naive()
-                .format("%Y-%m-%d")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
+/// The trading sessions the bars cover, oldest first.
 fn sessions_of(bars: &[Map<String, Value>]) -> Vec<String> {
-    let mut ordered: Vec<String> = Vec::new();
-    for bar in bars {
-        let day = session_date(bar.get("time").unwrap_or(&Value::Null));
-        if !day.is_empty() && ordered.last() != Some(&day) {
-            ordered.push(day);
-        }
-    }
-    ordered
+    let days: BTreeSet<NaiveDate> = bars.iter().filter_map(bar_session).collect();
+    days.iter()
+        .map(|day| day.format("%Y-%m-%d").to_string())
+        .collect()
 }
 
 /// The calendar date of an ISO timestamp a summary rendered.
@@ -236,7 +222,7 @@ struct Card<'a> {
     symbol: &'a str,
     exchange: &'a str,
     interval: &'a str,
-    sessions: i64,
+    sessions: usize,
     today: NaiveDate,
 }
 
@@ -245,9 +231,9 @@ async fn show_instrument(
     args: &Map<String, Value>,
     intervals: &BrokerIntervals,
 ) -> Result<ToolOutcome, ToolOutcome> {
-    let listed = master(&ctx.app);
-    let (symbol, exchange, mut notices) =
-        normalise_pair(&listed, args.get("symbol"), args.get("exchange"))?;
+    let contract = normalise_contract(&ctx.app, args.get("symbol"), args.get("exchange"))?;
+    let (symbol, exchange) = (contract.symbol.clone(), contract.exchange.clone());
+    let mut notices = contract.notices.clone();
     let sessions = match args.get("days") {
         None => DEFAULT_SESSIONS,
         given => normalise_int(given, "days", 1, MAX_SESSIONS, Some(DEFAULT_SESSIONS))?,
@@ -258,13 +244,9 @@ async fn show_instrument(
     let (interval, interval_notice) = normalise_interval(raw_interval, "api", accepted.as_deref())?;
     notices.extend(interval_notice);
     let labels = [label("symbol", &symbol), label("exchange", &exchange)];
-    let mut request = Map::new();
-    request.insert("symbol".into(), json!(symbol));
-    request.insert("exchange".into(), json!(exchange));
     // The quote is the one hard requirement: no quote, no card.
-    let response = ctx
-        .service_read("quotes_service.get_quotes", "quotes", request)
-        .await?;
+    let label_name = "quotes_service.get_quotes";
+    let response = read_contract(ctx, &contract, label_name, "quotes", contract.request()).await?;
     let quote = normalise_quote(&data_of(response));
     let Some(ltp) = quote.get("ltp").and_then(as_number) else {
         let message = format!(
@@ -274,14 +256,17 @@ async fn show_instrument(
         return Ok(tool_answer("show_instrument", &message, &[], &labels));
     };
     let mut spec = card_head(ctx, &symbol, &exchange, quote, &mut notices);
+    let resolved: Vec<Value> = contract.near.iter().map(NearMonth::wire).collect();
+    spec.insert("resolved".into(), json!(resolved));
     let card = Card {
         symbol: &symbol,
         exchange: &exchange,
         interval: &interval,
-        sessions,
+        sessions: sessions as usize,
         today: today(&ctx.app),
     };
-    let (unavailable, sources) = gather(ctx, &card, ltp, accepted.as_deref(), &mut spec).await;
+    let accepted = accepted.as_deref();
+    let (unavailable, sources) = gather(ctx, &card, ltp, accepted, &mut spec, &mut notices).await;
     if !notices.is_empty() {
         spec.insert("notices".into(), json!(notices));
     }
@@ -289,7 +274,7 @@ async fn show_instrument(
         Value::Object(m) => m,
         _ => Map::new(),
     };
-    let title = format!("{} {}", symbol, exchange);
+    let title = format!("{} {}", contract.heading(), exchange);
     if !ctx.viz.emit(
         "show_instrument",
         INSTRUMENT_VIZ,
@@ -297,10 +282,12 @@ async fn show_instrument(
         &title,
         &sources.join(", "),
     ) {
-        let message = no_sink_message("instrument card");
+        let message = ctx.viz.not_drawn("instrument card", &symbol);
         return Ok(tool_answer("show_instrument", &message, &[], &labels));
     }
-    let message = confirmation(&spec, &unavailable);
+    let mut said = contract.notices.clone();
+    said.push(confirmation(&spec, &unavailable));
+    let message = said.join(" ");
     Ok(tool_answer("show_instrument", &message, &[], &labels))
 }
 
@@ -344,6 +331,7 @@ async fn gather(
     ltp: f64,
     accepted: Option<&[String]>,
     spec: &mut Map<String, Value>,
+    notices: &mut Vec<String>,
 ) -> (Vec<String>, Vec<&'static str>) {
     let mut unavailable = Map::new();
     let mut sources = vec!["quotes_service"];
@@ -356,7 +344,7 @@ async fn gather(
         (
             "intraday",
             "history_service",
-            intraday_section(ctx, card).await,
+            intraday_section(ctx, card, accepted, notices).await,
         ),
         (
             "week_52",
@@ -497,9 +485,16 @@ async fn history_rows(
 }
 
 /// The intraday price and volume series: a window of calendar days, the
-/// most recent sessions kept, capped at the most recent bars.
-async fn intraday_section(ctx: &ToolCtx, card: &Card<'_>) -> Section {
-    let start = card.today - Duration::days(7.max(card.sessions * 4));
+/// most recent sessions kept, capped at the most recent bars, and
+/// coloured against the price every chart of the instrument is
+/// ([`reference_close`]).
+async fn intraday_section(
+    ctx: &ToolCtx,
+    card: &Card<'_>,
+    accepted: Option<&[String]>,
+    notices: &mut Vec<String>,
+) -> Section {
+    let start = card.today - Duration::days(7.max(card.sessions as i64 * 4));
     let records = history_rows(ctx, card, card.interval, start).await?;
     let columns = records.first().map(candle_columns).unwrap_or_default();
     let bars = chart_bars(&records, &columns);
@@ -514,16 +509,8 @@ async fn intraday_section(ctx: &ToolCtx, card: &Card<'_>) -> Section {
             )),
         ));
     }
-    let ordered = sessions_of(&bars);
-    let keep = ordered.len().saturating_sub(card.sessions as usize);
-    let kept = &ordered[keep..];
-    let mut selected: Vec<Map<String, Value>> = if kept.is_empty() {
-        bars
-    } else {
-        bars.into_iter()
-            .filter(|b| kept.contains(&session_date(b.get("time").unwrap_or(&Value::Null))))
-            .collect()
-    };
+    let time_of = |bar: &Map<String, Value>| bar.get("time").and_then(Value::as_i64);
+    let mut selected = last_sessions(bars, card.sessions, time_of);
     let omitted = selected.len().saturating_sub(MAX_INSTRUMENT_BARS);
     if omitted > 0 {
         selected.drain(..omitted);
@@ -542,7 +529,20 @@ async fn intraday_section(ctx: &ToolCtx, card: &Card<'_>) -> Section {
         b.get("volume")
             .is_some_and(crate::agent::tools::values::truthy)
     });
+    let reader = DailyReader {
+        ctx,
+        symbol: card.symbol,
+        exchange: card.exchange,
+        source: "api",
+        daily: &daily_interval(accepted),
+    };
+    let reference = reference_close(&reader, card.interval, &selected, notices).await;
     let mut section = Map::new();
+    section.insert("reference_close".into(), json!(reference.map(|r| r.close)));
+    section.insert(
+        "reference_source".into(),
+        json!(reference.map(|r| r.source.as_str())),
+    );
     section.insert("interval".into(), json!(card.interval));
     section.insert("sessions".into(), json!(sessions_of(&selected)));
     section.insert("bar_count".into(), json!(selected.len()));

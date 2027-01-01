@@ -279,6 +279,8 @@ mod agent_audit;
 mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
+// What a card in an answer reads (blueprints/agent_views.py).
+mod agent_views;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).

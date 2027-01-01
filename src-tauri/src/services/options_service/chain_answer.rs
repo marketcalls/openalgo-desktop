@@ -2,7 +2,7 @@
 //! TOOLS-13): `/api/v1/optionchain` answers its body with the web's zeros
 //! for a missing leg (contract), and the chain tools read which legs came
 //! back without a quote or without open interest, so they never total a
-//! gap as zero.
+//! gap as zero. The Agent's chain reads ask for null there ([`GapsAsNull`]).
 
 use super::chain_greeks::{add_leg_greeks, ChainTime};
 use super::expiry_cutoff::exercise_delivers_underlying;
@@ -26,7 +26,55 @@ pub struct ChainAnswer {
     pub oi_missing: HashSet<String>,
 }
 
+/// Attached to an `optionchain` request made in this process by a reader that
+/// must not take a gap for a zero (the Agent): its answer has null for what
+/// the broker did not send ([`ChainAnswer::with_gaps`]). No client can set it,
+/// so `/api/v1` keeps the web's zeros.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GapsAsNull;
+
+/// What a leg's quote fills in; a leg without a quote has none of them.
+const QUOTED: [&str; 11] = [
+    "ltp",
+    "bid",
+    "ask",
+    "bid_qty",
+    "ask_qty",
+    "open",
+    "high",
+    "low",
+    "prev_close",
+    "volume",
+    "oi",
+];
+
 impl ChainAnswer {
+    /// The body with null for each figure the broker did not send: every
+    /// quoted figure of a leg without a quote, the open interest of a leg
+    /// quoted without it.
+    pub(crate) fn with_gaps(mut self) -> Value {
+        let rows = self.body.get_mut("chain").and_then(Value::as_array_mut);
+        for row in rows.into_iter().flatten() {
+            for side in ["ce", "pe"] {
+                let Some(leg) = row.get_mut(side).and_then(Value::as_object_mut) else {
+                    continue;
+                };
+                let symbol = leg.get("symbol").and_then(Value::as_str).unwrap_or("");
+                let unread: &[&str] = if self.quote_missing.contains(symbol) {
+                    &QUOTED
+                } else if self.oi_missing.contains(symbol) {
+                    &["oi"]
+                } else {
+                    &[]
+                };
+                for field in unread {
+                    leg.insert((*field).into(), Value::Null);
+                }
+            }
+        }
+        self.body
+    }
+
     /// Legs in the chain whose open interest is not a reading.
     pub fn oi_unknown(&self) -> HashSet<&str> {
         self.quote_missing

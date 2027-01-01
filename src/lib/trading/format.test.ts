@@ -3,12 +3,16 @@ import Plotly from '@/lib/plotly-2d'
 import {
   compactIndian,
   fmtPrice,
+  fmtShownPrice,
+  formatDate,
   formatDateTimeIst,
   formatIndian,
   formatPercent,
   formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
+  quoteTick,
+  shownDecimals,
 } from './format'
 
 describe('formatIndian', () => {
@@ -35,6 +39,62 @@ describe('fmtPrice', () => {
   it('still writes a terminal price to its tick, grouped', () => {
     expect(fmtPrice(25752.8, 0.05, 25752.8)).toBe('25,752.80')
     expect(fmtPrice(1234567.5, 0.0025, 1234567.5)).toBe('12,34,567.5000')
+  })
+})
+
+describe('fmtShownPrice', () => {
+  it.each([
+    ['NSE', 3071.2, '3,071.20'],
+    ['NSE', 2921.75, '2,921.75'],
+    ['NSE', 0.85, '0.85'],
+    ['BSE', 1234567.5, '12,34,567.50'],
+    ['NSE_INDEX', 24191, '24,191.00'],
+    ['BSE_INDEX', 80123.45, '80,123.45'],
+    ['NFO', 0.05, '0.05'],
+    ['NFO', 245.35, '245.35'],
+    ['MCX', 6123, '6,123.00'],
+    ['MCX', 76543, '76,543.00'],
+  ])('writes a %s price of %s as the cards always did: %s', (exchange, price, shown) => {
+    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(shown)
+    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(fmtPrice(price, undefined, price))
+  })
+
+  it.each([
+    ['CDS', 84.1225, '84.1225'],
+    ['CDS', 0.1475, '0.1475'],
+    ['BCD', 0.0025, '0.0025'],
+    ['CRYPTO', 9876543.5, '98,76,543.50'],
+    ['CRYPTO', 0.1475, '0.1475'],
+    ['CRYPTO', 0.00001234, '0.00001234'],
+    ['CRYPTO', 0, '0.00'],
+  ])('keeps the figures of a %s price of %s: %s', (exchange, price, shown) => {
+    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(shown)
+  })
+
+  it("takes an instrument's own tick over its exchange's, never cutting below two decimals", () => {
+    expect(shownDecimals(0.0025, 0.1475)).toBe(4)
+    expect(shownDecimals(1, 6123)).toBe(2)
+    expect(shownDecimals(0.00000001, 0.5)).toBe(8)
+    expect(shownDecimals(undefined, -0.000123)).toBe(7)
+  })
+
+  it('reads a price left long by float arithmetic as the price it is', () => {
+    expect(shownDecimals(undefined, 24400.15 + 1e-11)).toBe(2)
+    expect(shownDecimals(undefined, 0.1 + 0.2)).toBe(4)
+    expect(fmtShownPrice(0.1 + 0.2, quoteTick('CRYPTO'), 0.1 + 0.2)).toBe('0.3000')
+  })
+
+  it('gives a crypto price of one or more the decimals it is written with, at least two', () => {
+    expect(fmtShownPrice(2.1234, undefined, 2.1234)).toBe('2.1234')
+    expect(fmtShownPrice(2.1235, quoteTick('CRYPTO'), 2.1234)).toBe('2.1235')
+    expect(fmtShownPrice(98765.4321, undefined, 98765.4321)).toBe('98,765.4321')
+    expect(fmtShownPrice(61234, undefined, 61234)).toBe('61,234.00')
+    expect(shownDecimals(undefined, 1.23456789123)).toBe(8)
+  })
+
+  it('writes every price of one instrument with the decimals of its reference', () => {
+    expect(fmtShownPrice(0.00002, undefined, 0.00001234)).toBe('0.00002000')
+    expect(fmtShownPrice(2, undefined, 0.00001234)).toBe('2.00000000')
   })
 })
 
@@ -105,6 +165,20 @@ describe('formatDateTimeIst', () => {
 
   it('takes the Indian date when UTC is still on the day before', () => {
     expect(formatDateTimeIst(Date.UTC(2026, 11, 6, 19, 0))).toBe('07 Dec 2026, 00:30')
+  })
+})
+
+describe('formatDate', () => {
+  it('writes a reported date day first, with or without its year', () => {
+    expect(formatDate('2021-12-07')).toBe('7 Dec 2021')
+    expect(formatDate('2026-03-31')).toBe('31 Mar 2026')
+    expect(formatDate('2021-12-10', false)).toBe('10 Dec')
+  })
+
+  it('returns anything that is not a plain date as it came', () => {
+    expect(formatDate('ongoing')).toBe('ongoing')
+    expect(formatDate('2021-13-01')).toBe('2021-13-01')
+    expect(formatDate(null)).toBe('')
   })
 })
 

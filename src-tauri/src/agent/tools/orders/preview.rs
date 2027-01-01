@@ -7,14 +7,12 @@
 use super::plans::smart_order;
 use super::{reads, smart};
 use crate::agent::chat::build::pause_goes_to_sandbox;
-use crate::agent::contract::tool::{BotScope, Capabilities, Surface, ToolCtx};
-use crate::agent::contract::viz::VizSink;
+use crate::agent::contract::tool::ToolCtx;
 use crate::agent::safety::previews;
 use crate::services::apikey_service::ApiKeyService;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 /// Whether the paused run's orders go to the sandbox for its bot's sake.
 async fn goes_to_sandbox(
@@ -57,27 +55,8 @@ pub async fn smart_order_preview(
             return json!({"held": null, "target": target});
         }
     };
-    let ctx = ToolCtx {
-        app: app.clone(),
-        surface: Surface::Chat,
-        conversation_id: None,
-        run_id: String::new(),
-        session_id: String::new(),
-        approved_at: app.now(),
-        user_id: user.to_string(),
-        api_key: key,
-        caps: Capabilities::default(),
-        scope: BotScope {
-            sandbox_only,
-            ..BotScope::default()
-        },
-        analyzer_mode: false,
-        operator_message: String::new(),
-        operator_history: String::new(),
-        chart_context: None,
-        viz: VizSink::new(),
-        cancel: CancellationToken::new(),
-    };
+    let mut ctx = ToolCtx::for_page(app, user, key);
+    ctx.scope.sandbox_only = sandbox_only;
     let text = |k: &str| {
         order
             .get(k)

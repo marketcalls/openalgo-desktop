@@ -167,6 +167,23 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - Each bot keeps a history of its settings, and you can put earlier instructions
   back.
 
+### The Agent's cards and charts
+
+- **The Agent took an option's missing open interest for zero** and added it to
+  the totals and the put-call ratio, in every version since 1.0.4. It now says
+  how many values are missing and gives no total.
+- Quotes, depth, funds, positions, holdings and orders show as cards, with the
+  time in IST and a mark in analyzer mode. A card can read its figures again,
+  and quotes and depth can go live.
+- Ask for a comparison, a ranking or a trend of what the Agent read, and it
+  shows the rows as a view. A value the broker did not send is marked as
+  missing.
+- Save a card as a PNG or a PDF.
+- The Agent finds the near-month future of a commodity or currency by name, and
+  can chart the last trading sessions you ask for.
+- When something you ask for is switched off, the Agent names the switch and
+  shows a button to its page.
+
 ### The Agent's conversations
 
 - **An answer goes on when you leave the page** or open another conversation,

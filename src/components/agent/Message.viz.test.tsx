@@ -14,10 +14,13 @@
  */
 
 import { render, screen } from '@testing-library/react'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
 import { Message, splitByViz } from './Message'
+import { VizBlock } from './viz/VizBlock'
+
+vi.mock('./viz/VizBlock', { spy: true })
 
 function block(text: string, at: number): AgentVizItem {
   return {
@@ -112,6 +115,13 @@ describe('Message visualizations', () => {
 
     expect(text.indexOf('THE CHART')).toBeGreaterThan(text.indexOf('Here it is.'))
     expect(text.indexOf('THE CHART')).toBeLessThan(text.indexOf('half a file'))
+  })
+
+  it('tells a block which chat it is in, for a card that reads again', async () => {
+    const message = createAgentMessage('assistant', '', { viz: [block('A CARD', 0)] })
+    render(<Message message={message} conversationId={42} />)
+    await screen.findByText('A CARD')
+    expect(vi.mocked(VizBlock).mock.calls.at(-1)?.[0]).toMatchObject({ conversationId: 42 })
   })
 
   it('shows the thinking indicator until something arrives, block or token', () => {

@@ -51,6 +51,17 @@ pub fn json_result_ordered<T: Serialize + ?Sized>(
     ToolOutcome::Ok(wrap_tool_result(tool, text.text(), &borrowed(labels)))
 }
 
+/// The JSON inside a result's `<tool_result>` block; `None` when the block
+/// holds no JSON.
+pub fn result_json(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let inner = match text.strip_suffix("\n</tool_result>") {
+        Some(block) if block.starts_with("<tool_result") => block.split_once('\n')?.1,
+        _ => text,
+    };
+    serde_json::from_str(inner).ok()
+}
+
 /// A rendering tool's confirmation, with its notices appended as
 /// `" Note: ..."`, labelled as data.
 pub fn tool_answer(
@@ -89,13 +100,14 @@ mod tests {
         );
         assert!(out.is_ok());
         let text = out.text();
-        let (head, rest) = text.split_once('\n').unwrap_or_default();
-        assert_eq!(head, "<tool_result tool=\"get_quote\" symbol=\"INFY\">");
-        let body = rest.strip_suffix("\n</tool_result>").unwrap_or_default();
-        let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+        assert!(text.starts_with("<tool_result tool=\"get_quote\" symbol=\"INFY\">\n"));
         assert_eq!(
-            parsed,
-            json!({"symbol": "INFY", "quote": {"ltp": 1520.5}, "auth_token": "[redacted]"})
+            result_json(text),
+            Some(json!({"symbol": "INFY", "quote": {"ltp": 1520.5}, "auth_token": "[redacted]"}))
+        );
+        assert_eq!(
+            result_json("<tool_result tool=\"x\">\nplain words\n</tool_result>"),
+            None
         );
     }
 

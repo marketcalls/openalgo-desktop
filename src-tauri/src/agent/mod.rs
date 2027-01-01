@@ -13,6 +13,8 @@
 //!   `/api/v1` path the tools reach OpenAlgo through.
 //! - `indicators/`: the 128 `openalgo.ta` indicators the indicator tools
 //!   compute, on `oa_core`, with the web's registry and refusals.
+//! - `data/`: what a turn's tools read, kept by name, and the views
+//!   `show_data` draws of it.
 //! - `prompts/`: the system prompt, its sections and the untrusted-text
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
@@ -70,6 +72,7 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub(crate) mod data;
 pub mod events;
 pub mod indicators;
 pub mod mcp;
@@ -88,11 +91,13 @@ pub mod settings;
 pub mod setup_gate;
 pub mod skills;
 pub mod stream;
+pub mod switches;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
 pub mod usage;
+pub mod views;
 pub mod voice;
 pub mod websearch;
 pub mod words;
@@ -131,6 +136,8 @@ pub struct AgentModule {
     mcp: mcp::ExternalData,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
+    /// The previous closes the charts are coloured against.
+    previous_closes: tools::price_reference::PreviousCloses,
 }
 
 impl Default for AgentModule {
@@ -155,7 +162,13 @@ impl AgentModule {
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
             spend_warned: usage::spend_cap::Warned::default(),
+            previous_closes: Default::default(),
         }
+    }
+
+    /// The previous closes the charts are coloured against.
+    pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
+        &self.previous_closes
     }
 
     /// The toolkits a run is built from.

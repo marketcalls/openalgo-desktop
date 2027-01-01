@@ -275,7 +275,11 @@ fn search_request(query: &str, exchange: &str) -> Map<String, Value> {
 /// A search for suggestions, while another call has already failed: every
 /// failure here is swallowed so the original answer still reaches the
 /// model.
-async fn quiet_search(ctx: &ToolCtx, query: &str, exchange: &str) -> Vec<Map<String, Value>> {
+pub(super) async fn quiet_search(
+    ctx: &ToolCtx,
+    query: &str,
+    exchange: &str,
+) -> Vec<Map<String, Value>> {
     if query.is_empty() {
         return Vec::new();
     }

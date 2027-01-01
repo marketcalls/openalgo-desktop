@@ -464,6 +464,8 @@ export interface MessageProps {
   showUsage?: boolean
   /** The chat's bot trades in the sandbox, so an order waiting here goes there. */
   sandboxBot?: boolean
+  /** The chat the turn is in, for a card that reads again. Null until it is saved. */
+  conversationId?: number | null
   className?: string
 }
 
@@ -480,6 +482,7 @@ export const Message = memo(function Message({
   busy = false,
   showUsage = false,
   sandboxBot = false,
+  conversationId = null,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -558,7 +561,13 @@ export const Message = memo(function Message({
       {parts.map((part) => (
         <Fragment key={part.key}>
           {part.text ? <Prose text={part.text} /> : null}
-          {part.viz ? <VizBlock item={part.viz} streaming={message.streaming} /> : null}
+          {part.viz ? (
+            <VizBlock
+              item={part.viz}
+              streaming={message.streaming}
+              conversationId={conversationId}
+            />
+          ) : null}
         </Fragment>
       ))}
       {split?.hasOpenFence && (

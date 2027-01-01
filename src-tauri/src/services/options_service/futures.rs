@@ -37,6 +37,17 @@ fn unexpired_futures(
     listed
 }
 
+/// Every future of `base` on `exchange` expiring today or later, soonest
+/// first, with its expiry date (web `upcoming_futures`).
+pub(crate) fn upcoming_futures(
+    ctx: &AppState,
+    base: &str,
+    exchange: &str,
+) -> Vec<(NaiveDate, String)> {
+    let snap = ctx.symbols.snapshot();
+    unexpired_futures(snap.rows(), base, exchange, today_ist(ctx))
+}
+
 /// The near-month unexpired future of `base` on a no-spot exchange.
 pub(super) fn near_future(
     rows: &[SymToken],

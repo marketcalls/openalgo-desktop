@@ -9,8 +9,9 @@ use crate::agent::bots::service::{of_turn, unreadable};
 use crate::agent::bots::{self, Bot};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
+use crate::agent::contract::policy::RunSettings;
 use crate::agent::contract::tool::{
-    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup,
+    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup, TurnResults,
 };
 use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations::store::{self, Claim, Conversation};
@@ -18,6 +19,7 @@ use crate::agent::conversations::{self, TRADING_PANEL_BOT};
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::{history, PausedState};
+use crate::agent::switches::Switch;
 use crate::agent::tools::build_tools;
 use crate::agent::usage::spend_cap;
 use crate::agent::websearch::prompt::section as web_sources_section;
@@ -254,7 +256,7 @@ struct Reads {
     bot: Bot,
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
-    settings: crate::agent::contract::policy::RunSettings,
+    settings: RunSettings,
     analyzer: bool,
     history: Vec<String>,
     /// The trader's preferred sources for company figures, and their
@@ -366,6 +368,27 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     .map_err(|e| internal("Agent run reads", e))?
 }
 
+/// Every switch that keeps an ability of the run off: the platform's, and the
+/// bot's own (the web's `bots.switches_off`). The bot's connector tools are
+/// named only where the trader has a connector.
+fn switches_of(settings: &RunSettings, bot: &Bot, scope: &BotScope) -> Vec<Switch> {
+    let mut off = settings.switches_off.clone();
+    off.extend(
+        [
+            (Switch::BotTrading, !bot.may_trade),
+            (Switch::BotAccount, !scope.may_use("account")),
+            (
+                Switch::BotConnectors,
+                settings.has_connectors && !scope.may_use("mcp"),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(switch, is_off)| is_off.then_some(switch)),
+    );
+    off.sort();
+    off
+}
+
 /// The model the turn runs on, once it may answer it, with the month's
 /// spending notice.
 async fn model_for(
@@ -446,12 +469,14 @@ pub async fn run_parts(
         user_id: key.caller.user.clone(),
         api_key: key.api_key,
         caps,
+        switches_off: switches_of(&r.settings, &r.bot, &r.scope),
         scope: r.scope,
         analyzer_mode: to_sandbox,
         operator_message: key.operator_message,
         operator_history: r.operator_history,
         chart_context: key.chart_context,
         viz: VizSink::new(),
+        results: TurnResults::new(),
         cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);
@@ -461,7 +486,7 @@ pub async fn run_parts(
         trading_enabled: trading,
         analyzer_mode: to_sandbox,
         sandbox_bot: ctx.scope.sandbox_only,
-        bot_orders_off: r.settings.trading_enabled && !r.bot.may_trade,
+        switches_off: &ctx.switches_off,
         now: Some(app.now().with_timezone(&chrono_tz::Asia::Kolkata)),
         override_text: r.settings.system_prompt_override.as_deref(),
         extra_sections: extra,

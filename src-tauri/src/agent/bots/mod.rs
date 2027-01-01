@@ -42,8 +42,10 @@ pub const NOT_FOUND: &str = "Bot not found";
 pub const BUILTIN_STAYS: &str = "The built-in bot answers every chat without a bot of its own, so it cannot be archived or deleted.";
 
 /// The toolkits no bot is set up with: `orders` follows its trading switch,
-/// and `skills` is offered to every bot until a skill is chosen per bot.
-const NOT_CHOSEN: &[&str] = &["orders", "skills"];
+/// `skills` is offered to every bot until a skill is chosen per bot,
+/// `show_data` draws only what the answer's own reads returned, and
+/// `settings_card` names a switch that is off.
+const NOT_CHOSEN: &[&str] = &["orders", "skills", "show_data", "settings_card"];
 
 /// One bot, whole.
 #[derive(Debug, Clone, PartialEq, Default)]

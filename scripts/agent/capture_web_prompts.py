@@ -16,6 +16,15 @@ Usage, from the desktop repository root, with the web's own environment
     /path/to/openalgo/.venv/bin/python -I scripts/agent/capture_web_prompts.py /path/to/openalgo
 
 Regenerate only from the web; never edit either file by hand.
+
+A section the web changed or added later, which the desktop ships before the
+next full capture, is recorded on its own from that web commit:
+
+    ... capture_web_prompts.py /path/to/openalgo --ahead 59a10bb48 visualization show_data
+
+It writes only `src-tauri/src/agent/prompts/sections_ahead.json`, with exactly
+the base sections named. A full capture has them all: delete that file's
+sections after one.
 """
 
 from __future__ import annotations
@@ -39,12 +48,34 @@ def _section(s) -> dict:
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def main(web_root: str) -> None:
+def _prompts(web_root: str):
     sys.path.insert(0, web_root)
     # The web's logging writes log/errors.jsonl under the working directory.
     os.chdir(tempfile.mkdtemp(prefix="capture-web-prompts-"))
     from services.agent import prompts  # noqa: PLC0415 - on the path only now
 
+    return prompts
+
+
+def ahead(web_root: str, commit: str, keys: list[str]) -> None:
+    """Record the base sections `keys` of a later web commit."""
+    known = {s.key: s for s in _prompts(web_root).BASE_SECTIONS}
+    out = ROOT / "src-tauri/src/agent/prompts/sections_ahead.json"
+    record = {
+        "_comment": (
+            "Generated from the web's services/agent/prompts.py by "
+            "scripts/agent/capture_web_prompts.py --ahead: base sections of a later "
+            "web commit than sections.json. Never edit by hand."
+        ),
+        "web_commit": commit,
+        "base": [_section(known[key]) for key in keys],
+    }
+    out.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote sections_ahead.json: {', '.join(keys)}")
+
+
+def main(web_root: str) -> None:
+    prompts = _prompts(web_root)
     builder_src = Path(web_root, "services/agent/builder.py").read_text(encoding="utf-8")
     max_chars = int(re.search(r"^DEFAULT_MAX_PROMPT_CHARS = (\d+)", builder_src, re.M).group(1))
 
@@ -140,6 +171,9 @@ def main(web_root: str) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 4 and sys.argv[2] == "--ahead":
+        ahead(sys.argv[1], sys.argv[3], sys.argv[4:])
+        raise SystemExit
     if len(sys.argv) != 2:
         raise SystemExit("usage: capture_web_prompts.py /path/to/openalgo")
     main(sys.argv[1])

@@ -193,8 +193,18 @@ async fn a_bot_has_the_tools_it_was_given_and_no_others() {
     let (chat, _) = ask(h, json!({"bot_id": bot, "web_search": true})).await;
     let given = tools_of(h, 0);
     assert!(given.contains(&"get_quote".to_string()), "{:?}", given);
-    // Its trading switch decides the order tools, not the list.
-    assert!(given.contains(&"place_order".to_string()), "{:?}", given);
+    // Its trading switch decides the order tools, not the list. What draws
+    // only what it read, and what names a switch that is off, every bot has.
+    for always in ["place_order", "show_data", "show_setting"] {
+        assert!(given.contains(&always.to_string()), "{}", always);
+    }
+    let told = prompt_of(h, 0);
+    assert!(
+        told.contains("the account tools [bot_account]")
+            && told.contains("in this bot's settings, Tools"),
+        "{}",
+        told
+    );
     for other in [
         "get_funds",
         "web_search",
@@ -239,8 +249,11 @@ async fn a_bot_that_may_not_trade_has_no_order_tool_on_any_way_in() {
             n,
             given
         );
-        // And it can say which switch is off.
-        assert!(prompt_of(h, n).contains("\"May place orders\" in this bot's settings"));
+        // And it can say which switch is off; a spoken answer has no card.
+        let tag = if n == 1 { "" } else { " [bot_trading]" };
+        let named = format!("\"May place orders\"{} in this bot's settings", tag);
+        assert!(prompt_of(h, n).contains(&named), "{}", n);
+        assert_eq!(given.contains(&"show_setting".to_string()), n != 1);
     }
     change(h, "builtin", json!({"may_trade": true})).await;
     ask(h, json!({"surface": "chart"})).await;

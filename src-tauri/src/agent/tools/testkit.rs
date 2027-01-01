@@ -12,7 +12,9 @@ use crate::agent::contract::tool::{
     AgentTool, Capabilities, Surface, ToolCtx, ToolGroup, ToolOutcome,
 };
 use crate::agent::contract::viz::VizSink;
+use crate::agent::data::results::TurnResults;
 use crate::agent::tool_guard;
+use crate::agent::tools::answer::result_json;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::mock::{MockBroker, MockCall};
 use crate::brokers::types::Quote;
@@ -90,6 +92,28 @@ pub fn master_rows() -> Vec<SymToken> {
                 ));
             }
         }
+    }
+    rows
+}
+
+/// [`master_rows`] with the futures whose bare names a trader asks for:
+/// commodities and a currency, among them contracts that expire on the test
+/// clock's own day.
+pub fn future_rows() -> Vec<SymToken> {
+    let mut rows = master_rows();
+    for (symbol, exchange, expiry) in [
+        ("CRUDEOIL19OCT26FUT", "MCX", "19-OCT-26"),
+        ("CRUDEOIL18NOV26FUT", "MCX", "18-NOV-26"),
+        ("CRUDEOILM19OCT26FUT", "MCX", "19-OCT-26"),
+        ("GOLD04DEC26FUT", "MCX", "04-DEC-26"),
+        ("GOLDM05NOV26FUT", "MCX", "05-NOV-26"),
+        ("GOLDPETAL30OCT26FUT", "MCX", "30-OCT-26"),
+        ("NATURALGAS09OCT26FUT", "MCX", "09-OCT-26"),
+        ("NATURALGAS28OCT26FUT", "MCX", "28-OCT-26"),
+        ("USDINR09OCT26FUT", "CDS", "09-OCT-26"),
+        ("USDINR28OCT26FUT", "CDS", "28-OCT-26"),
+    ] {
+        rows.push(row(symbol, exchange, "FUT", expiry, 0.0, 100));
     }
     rows
 }
@@ -198,11 +222,13 @@ impl Kit {
             api_key: Secret::new(self.key.clone()),
             caps: Capabilities::default(),
             scope: Default::default(),
+            switches_off: Vec::new(),
             analyzer_mode: false,
             operator_message: String::new(),
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),
+            results: TurnResults::tagged("kqd".into()),
             cancel: CancellationToken::new(),
         }
     }
@@ -244,16 +270,15 @@ pub async fn call_checked(tool: &dyn AgentTool, ctx: &ToolCtx, args: &Value) -> 
     }
 }
 
-/// The JSON inside a `<tool_result ...>` block.
+/// The JSON inside a `<tool_result ...>` block, whatever follows the block.
 pub fn body(outcome: &ToolOutcome) -> Value {
+    const CLOSING: &str = "\n</tool_result>";
     let text = outcome.text();
-    let inner = text
-        .split_once('\n')
-        .map(|(_, rest)| rest)
-        .unwrap_or(text)
-        .trim_end_matches("</tool_result>")
-        .trim_end_matches('\n');
-    serde_json::from_str(inner).unwrap_or_else(|e| panic!("{}: {}", e, text))
+    let block = match text.find(CLOSING) {
+        Some(end) => &text[..end + CLOSING.len()],
+        None => text,
+    };
+    result_json(block).unwrap_or_else(|| panic!("no JSON in {}", text))
 }
 
 /// The opening tag of a result.

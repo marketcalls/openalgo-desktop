@@ -1386,3 +1386,340 @@ Feature: The Agent and the chart Assistant
       | voice  | yes, buy 50 more  | 5       | not approved |
       | voice  | yes               | 120     | not approved |
       | typing | yes               | 5       | not approved |
+
+  # Source: src-tauri/src/agent/tools/near_month.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_bare_name_is_its_own_near_month_future"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_bare_commodity_names_its_contract_on_the_card"
+  @FR-AI-130
+  Scenario Outline: A commodity asked for by its name alone
+    Given today is 9 October 2026
+    When the trader asks the Agent for the price of <name> on <exchange>
+    Then it reads <contract>
+    And the card is headed "<name>, near month: <contract>"
+    And the answer says that this is not a spot price
+
+    Examples:
+      | name     | exchange | contract           |
+      | CRUDEOIL | MCX      | CRUDEOIL19OCT26FUT |
+      | GOLD     | MCX      | GOLD04DEC26FUT     |
+      | NIFTY    | NFO      | NIFTY27OCT26FUT    |
+
+  # Source: src-tauri/src/agent/tools/near_month.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "on_its_expiry_day_a_contract_is_near_until_it_stops_trading"
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_currency_contract_gives_way_at_half_past_twelve"
+  @FR-AI-130
+  Scenario Outline: A bare name on the day its contract expires
+    Given the <first> future expires today and the <next> one later
+    When the trader asks for <name> at <time>
+    Then the Agent reads the one that expires <which>
+
+    Examples:
+      | name       | first     | next      | time  | which |
+      | NATURALGAS | 09-OCT-26 | 28-OCT-26 | 10:00 | today |
+      | NATURALGAS | 09-OCT-26 | 28-OCT-26 | 23:59 | later |
+      | USDINR     | 09-OCT-26 | 28-OCT-26 | 12:29 | today |
+      | USDINR     | 09-OCT-26 | 28-OCT-26 | 12:31 | later |
+
+  # Source: src-tauri/src/agent/tools/market/contract.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "an_exchange_without_instruments_says_how_to_load_them"
+  # Test: src-tauri/src/agent/tools/market/tests.rs "a_failed_read_says_why_the_name_was_not_placed"
+  @FR-AI-130
+  Scenario: A name that is not an instrument
+    When the Agent reads a name that MCX does not list
+    Then it is told which listed symbols start with that name
+    But while no MCX instruments are loaded it is told how to load them
+
+  # Source: src-tauri/src/agent/tools/trading_sessions.rs
+  # Test: src-tauri/src/agent/tools/market/tests.rs "get_history_keeps_the_last_trading_sessions"
+  # Test: src-tauri/src/agent/tools/trading_sessions.rs "sessions_are_the_days_that_traded"
+  @FR-AI-131
+  Scenario: The last two sessions after a weekend
+    Given the market traded on Thursday, Friday and Monday
+    When the trader asks on Monday for the last two sessions
+    Then the candles of Friday and Monday are read
+
+  # Source: src-tauri/src/agent/tools/price_reference.rs
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "an_intraday_chart_is_measured_from_the_previous_close"
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "a_daily_chart_is_measured_from_its_first_bar"
+  @FR-AI-132
+  Scenario Outline: What a chart is coloured against
+    Given INFY closed yesterday at 1,499.50
+    When the Agent draws INFY in <bars> bars
+    Then the chart is green at or above <price>, and says so
+
+    Examples:
+      | bars     | price                |
+      | 5 minute | 1,499.50             |
+      | daily    | the first bar's close |
+
+  # Source: src-tauri/src/agent/tools/price_reference.rs
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "an_unreadable_previous_close_is_said"
+  @FR-AI-132
+  Scenario: The close of the session before cannot be read
+    When the Agent draws a 5 minute chart and the broker does not give yesterday's close
+    Then the chart is coloured against its first bar
+    And a note under it says so
+
+  # Source: src-tauri/src/agent/tools/snapshot_cards.rs
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_quote_is_drawn_from_the_tools_own_answer_once"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "an_account_card_says_its_mode_and_an_empty_book_is_drawn"
+  @FR-AI-133
+  Scenario Outline: The figures the Agent read are on a card
+    Given <mode> is on
+    When the Agent reads the <read>
+    Then the answer has one card with the figures as they were read
+    And the card says when they were read and that they are of <mode>
+
+    Examples:
+      | read      | mode          |
+      | positions | Live          |
+      | funds     | analyzer mode |
+      | holdings  | analyzer mode |
+      | orders    | analyzer mode |
+
+  # Source: src-tauri/src/agent/tools/snapshot_cards.rs
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "no_card_is_claimed_where_none_is_drawn"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_history_is_charted_once_with_the_price_charts_own_spec"
+  @FR-AI-133
+  Scenario: No card where there is nothing to show
+    When a read fails
+    Then the answer has no card, and the Agent is not told that there is one
+
+  # Source: src-tauri/src/agent/contract/viz.rs
+  # Test: src-tauri/src/agent/contract/viz.rs "an_answer_shows_four_charts_and_any_card_beside_them"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_chart_past_the_answers_four_is_said_to_be_left_out"
+  @FR-AI-134
+  Scenario: The fifth chart of an answer
+    Given an answer already shows four charts
+    When the Agent draws another
+    Then it is left out
+    And the Agent is told so, by the name of the instrument
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_read_outside_the_registry_or_the_chat_is_refused"
+  # Test: src-tauri/src/server/tests/agent_views.rs "a_card_reads_only_for_the_signed_in_trader"
+  @FR-AI-135
+  Scenario Outline: What a card may not do
+    When a page asks a card's read for <what>
+    Then it is refused
+
+    Examples:
+      | what                             |
+      | an order                         |
+      | another person's conversation    |
+      | figures without being signed in  |
+
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/views/tests.rs "an_account_read_is_never_an_earlier_one"
+  @FR-AI-135
+  Scenario: Positions are read again
+    Given a positions card in an answer
+    When the trader switches analyzer mode on and the card is refreshed
+    Then it shows the positions of analyzer mode
+
+  # Source: src/components/agent/viz/snapshot/SnapshotCard.tsx
+  # Test: src/components/agent/viz/snapshot/SnapshotCard.test.tsx "swaps a quote for the realtime card in Quote mode, in place"
+  # Test: src/components/agent/viz/snapshot/SnapshotCard.test.tsx "streams at most twelve instruments, and gives every one back when the page is left"
+  @FR-AI-136
+  Scenario: A card of fifteen quotes goes live
+    Given an answer has a card of 15 quotes
+    When the trader presses Go live
+    Then 12 of them show live prices, and the card says that 3 are not on it
+    And no price is taken for the card once the page is left
+
+  # Source: src/components/agent/viz/snapshot/WatchlistCard.tsx
+  # Test: src/components/agent/viz/snapshot/WatchlistCard.test.tsx "draws no line for a row whose read failed, and keeps the rest"
+  # Test: src/components/agent/viz/VizBlock.test.tsx "draws a snapshot, whose trend line reads in the chat the block is in"
+  @FR-AI-136
+  Scenario: The last session of one instrument cannot be read
+    Given an answer has a card of several quotes
+    When the candles of one of them cannot be read
+    Then that row has no line, and its figures stay
+    And the other rows have theirs
+
+  # Source: src/components/agent/viz/snapshot/AccountCards.tsx
+  # Test: src/components/agent/viz/snapshot/AccountCards.test.tsx "gives no total while the P&L of one row is missing"
+  # Test: src/components/agent/viz/snapshot/AccountCards.test.tsx "marks Analyzer funds, and says when a figure is missing rather than writing zero"
+  @FR-AI-137
+  Scenario: The broker did not report the P&L of one position
+    Given an answer has a card of two positions
+    When the P&L of one of them is missing
+    Then that figure is shown as not reported
+    And the card shows no total P&L
+
+  # Source: src-tauri/src/agent/switches.rs
+  # Test: src-tauri/src/agent/chat/tests/switches.rs "an_order_asked_for_with_trading_off_shows_the_switchs_card"
+  # Test: src/components/agent/viz/SettingOffCard.test.tsx "names the switch and where it is, and its button opens that page"
+  @FR-AI-138
+  Scenario: An order is asked for while trading from the Agent is off
+    Given Let the agent place orders is off
+    When the trader asks the Agent to buy
+    Then the answer has a card that names the switch and its page, Agent settings, Trading
+    And its button opens that page
+    And the switch is still off
+
+  # Source: src-tauri/src/agent/settings/policy.rs
+  # Test: src-tauri/src/agent/settings/tests.rs "a_run_is_told_the_switches_that_are_off_on_its_surface"
+  # Test: src-tauri/src/agent/mcp/tests/toolkit.rs "the_switch_and_a_connector_decide_the_toolkit_and_the_section"
+  @FR-AI-138
+  Scenario Outline: The switches the Agent names
+    Given <switch> is off
+    When the trader asks <where>
+    Then the Agent <answer>
+
+    Examples:
+      | switch                                     | where                             | answer             |
+      | Let a spoken request reach the order tools | by voice                          | names the switch   |
+      | Let a spoken request reach the order tools | in the chat                       | does not name it   |
+      | Let the agent use connectors               | with a connector set up           | names the switch   |
+      | Let the agent use connectors               | with no connector set up          | does not name it   |
+
+  # Source: src/lib/desktop.ts
+  # Test: src/lib/desktop.test.ts "asks the app window for its save window, and downloads nothing"
+  # Test: src/lib/desktop.test.ts "downloads the file in a browser"
+  # Test: src-tauri/src/commands/save_card.rs "a_card_is_saved_as_the_bytes_the_page_drew"
+  @FR-AI-139
+  Scenario Outline: A card is saved
+    Given an answer with a card, open <where>
+    When the trader chooses <format> under "Save this card"
+    Then <result>
+
+    Examples:
+      | where             | format      | result                                                  |
+      | in the app window | Save as PNG | the save window opens, and the PNG goes where they say   |
+      | in the app window | Save as PDF | the save window opens, and the PDF goes where they say   |
+      | in a browser      | Save as PNG | the browser downloads the PNG                            |
+      | in a browser      | Save as PDF | the browser downloads the PDF                            |
+
+  # Source: src-tauri/src/commands/save_card.rs
+  # Test: src-tauri/src/commands/save_card.rs "a_place_that_cannot_be_written_is_told_without_its_path"
+  # Test: src/components/agent/viz/SavableCard.test.tsx "says so when the card cannot be drawn"
+  @FR-AI-139
+  Scenario: A card cannot be saved
+    Given the folder the trader chose cannot be written
+    When they save the card there
+    Then they are told that it was not saved
+    And the card can be saved again
+
+  # Source: src-tauri/src/agent/tools/show_data.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_read_is_labelled_drawn_and_kept_with_the_answer"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "every_read_is_drawn_as_the_web_draws_it"
+  @FR-AI-140
+  Scenario: A read is shown as the view it fits
+    Given the Agent read the day's change of three shares
+    When it shows them as a change
+    Then the view has those three figures, as the tool answered them
+    And the model was told which view was drawn, and none of its figures
+    And the view is there when the chat is opened again
+
+  # Source: src-tauri/src/agent/data/shapes/mod.rs
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_read_that_left_rows_out_is_a_table"
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "a_read_that_does_not_fit_is_a_table_that_says_why"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "shows a table, and why, when the result fits no chart"
+  @FR-AI-140
+  Scenario Outline: A read is shown as a table instead
+    Given the Agent read <read>
+    When it asks for a ranking
+    Then the rows are shown as a table
+    And a line says <why>
+
+    Examples:
+      | read                          | why                                    |
+      | one order                     | that a ranking needs at least two rows |
+      | the first rows of a long list | how many rows the read left out        |
+
+  # Source: src-tauri/src/agent/tools/show_data.rs
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "what_it_cannot_draw_is_refused_with_what_to_send"
+  # Test: src-tauri/src/agent/data/results.rs "a_label_of_another_turn_is_told_from_an_unknown_one"
+  # Test: src-tauri/src/agent/chat/tests/views.rs "an_approved_calls_answer_is_never_a_read"
+  @FR-AI-140
+  Scenario Outline: The model names something that is no read of this turn
+    Given the Agent read quotes in this turn
+    When the model asks for a view of <something>
+    Then nothing is drawn
+    And the model is told what it can name
+
+    Examples:
+      | something                     |
+      | a price it typed              |
+      | a read of an earlier question |
+      | an order that was approved    |
+
+  # Source: src-tauri/src/agent/data/shapes/bars.rs
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_move_is_worked_out_from_the_reads_own_two_prices"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_move_stays_beside_its_own_rows_prices"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "instruments_are_indexed_from_the_first_time_they_share"
+  @FR-AI-141
+  Scenario: A move is worked out only where both prices are known
+    Given a read of INFY at 1520.50 with a previous close of 1510.00
+    And of a contract that has no previous close
+    When the Agent shows the change
+    Then INFY is up 0.70 percent
+    And the contract has no move, in the view and in its table
+
+  # Source: src-tauri/src/agent/data/shapes/over_time.rs
+  # Test: src-tauri/src/agent/tools/show_data/tests.rs "a_history_says_its_last_day_is_still_running"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "every_read_is_drawn_as_the_web_draws_it"
+  @FR-AI-141
+  Scenario Outline: The last period still runs
+    Given daily closes up to <day>, of a contract on <exchange>
+    When the Agent shows them at <time>
+    Then the last day is marked <mark>
+
+    Examples:
+      | day         | exchange | time      | mark                 |
+      | a trade day | NSE      | 12:00 IST | as still in progress |
+      | a trade day | MCX      | 22:30 IST | as still in progress |
+      | a trade day | MCX      | 23:55 IST | as complete          |
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "marks a value the read does not have, and never writes it as zero"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "gives each result of its own a table and its notes, named by that result"
+  # Test: src-tauri/src/agent/data/shapes/tests.rs "a_missing_open_interest_is_no_bar_of_zero"
+  @FR-AI-142
+  Scenario: The rows behind a view
+    Given a read of open interest in which one contract has none reported
+    When the trader looks at its rows
+    Then that contract's open interest is marked as missing
+    And a contract whose open interest is zero shows 0
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/tests.rs "every_read_names_a_tool_that_only_reads"
+  # Test: src-tauri/src/agent/views/tests.rs "the_choices_of_a_view_are_read_like_its_figures"
+  @FR-AI-143
+  Scenario: A view reads what the Agent's own read tools read
+    Given the list of what a view may read
+    Then each entry is a tool that reads
+    And none of them waits for the trader's approval
+
+  # Source: src-tauri/src/agent/views/shapes.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_combined_premium_is_its_legs_added_where_both_traded"
+  @FR-AI-143
+  Scenario: The combined premium of two legs
+    Given a call that closed at 120 and 125 and a put that closed at 80 and 70
+    And a third candle that only the call has
+    When a view reads their combined premium, both bought
+    Then it has 200 and 195
+    And the third candle is left out, and said to be
+
+  # Source: src-tauri/src/services/options_service/chain_answer.rs
+  # Test: src-tauri/src/services/options_service/pricing_tests.rs "a_gap_is_a_zero_in_public_and_null_for_a_reader_that_asks"
+  # Test: src-tauri/src/agent/tools/options/tests.rs "the_agent_reads_a_missing_open_interest_as_missing"
+  # Test: src-tauri/src/agent/views/tests.rs "open_interest_by_strike_keeps_a_gap_apart_from_a_zero"
+  @FR-AI-144
+  Scenario: The Agent reads a chain with a gap
+    Given an option the broker sent no open interest for
+    And an option whose open interest is zero
+    When the Agent reads the chain
+    Then the first has no open interest and the second has 0
+    And the Agent is told that one option's open interest is missing
+    And a program that asks the public API still gets 0 for both
+
+  # Source: src-tauri/src/agent/tools/viz.rs
+  # Test: src-tauri/src/agent/tools/viz/tests.rs "open_interest_with_a_gap_has_no_total_and_no_ratio"
+  @FR-AI-144
+  Scenario: The open interest chart of a chain with a gap
+    Given an option the broker sent no open interest for
+    When the Agent draws open interest by strike
+    Then that option has no bar
+    And the answer has no total, no put-call ratio and no highest strike

@@ -10,9 +10,8 @@
 
 use super::{MAX_PREMIUM_POINTS, PREMIUM_VIZ};
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::contract::viz::no_sink_message;
 use crate::agent::tools::answer::{label, tool_answer};
-use crate::agent::tools::market::candles::{candle_columns, chart_bars};
+use crate::agent::tools::market::candles::{candle_columns, chart_bars, history_records};
 use crate::agent::tools::market::master;
 use crate::agent::tools::numbers::{as_number, format_number, format_price, price, py_round};
 use crate::agent::tools::options::normalise_symbol;
@@ -22,7 +21,7 @@ use crate::agent::tools::options_common::{
     signed_multiplier,
 };
 use crate::agent::tools::values::truthy_text;
-use crate::agent::tools::viz::{arg_or, history_records, tools_service, TIMEZONE};
+use crate::agent::tools::viz::{arg_or, tools_service, TIMEZONE};
 use crate::analytics::series::{cap_last_n_dates, trading_window};
 use crate::services::history_tools_service;
 use crate::services::options_service::today_ist;
@@ -46,8 +45,9 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delivered {
     Drawn,
-    /// The run has no sink.
-    NoSink,
+    /// The run has no sink, or the answer has all its charts
+    /// (`VizSink::not_drawn` says which).
+    Refused,
     /// No point of the series was a finite number (desktop, D-030: the web
     /// reported this as a delivery failure).
     NoPoints,
@@ -126,7 +126,7 @@ pub fn deliver_premium(
         .emit(TOOL, PREMIUM_VIZ, spec, &chart.title, chart.source)
     {
         true => Delivered::Drawn,
-        false => Delivered::NoSink,
+        false => Delivered::Refused,
     }
 }
 
@@ -220,8 +220,9 @@ pub async fn rolling_atm(
     };
     match deliver_premium(ctx, &chart, &mut notices) {
         Delivered::Drawn => {}
-        Delivered::NoSink => {
-            return Ok(tool_answer(TOOL, &no_sink_message("chart"), &notices, &labels[..1]))
+        Delivered::Refused => {
+            let message = ctx.viz.not_drawn("chart", &base);
+            return Ok(tool_answer(TOOL, &message, &notices, &labels[..1]));
         }
         Delivered::NoPoints => {
             return Ok(tool_answer(
@@ -479,7 +480,10 @@ pub async fn fixed_legs(
     };
     match deliver_premium(ctx, &chart, &mut notices) {
         Delivered::Drawn => {}
-        Delivered::NoSink => return Ok(tool_answer(TOOL, &no_sink_message("chart"), &notices, &[])),
+        Delivered::Refused => {
+            let message = ctx.viz.not_drawn("chart", &chart.title);
+            return Ok(tool_answer(TOOL, &message, &notices, &[]));
+        }
         Delivered::NoPoints => {
             return Ok(tool_answer(
                 TOOL,
