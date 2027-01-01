@@ -555,8 +555,8 @@ async fn books_and_funds_fixtures() {
     let all = env.sb.cancel_all_orders().await.unwrap();
     check_ok("cancelallorder/with_open_orders.json", &all);
     assert!(
-        !all.canceled_orders.contains(&resting.orderid),
-        "only the current session's orders"
+        all.canceled_orders.contains(&resting.orderid),
+        "an order that is still open from the day before (marketcalls/openalgo#2908)"
     );
     env.sb
         .place_order(req("RELIANCE", "NSE", "BUY", 5, "MARKET", "MIS"))
