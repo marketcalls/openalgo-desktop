@@ -216,6 +216,22 @@ position in the Sensex future and leave the Sensex 50 one open.**
   six messages it is one more paid call to your model.
 - API keys are masked before anything is kept.
 
+### Move the Agent to another computer
+
+- **Save your Agent as one file and import it on another computer**, in the
+  Agent settings under Move your agent: every bot with its memory, skills and
+  journal, your uploaded skills, connectors and settings. Files from OpenAlgo web
+  can be imported too.
+- **Your keys are never in the file.** Enter them again on the other computer.
+  Chats are in it only when you tick them.
+- **Everything you import arrives switched off.** You read what a file adds
+  before anything is saved, and a bot that got notes, skills or instructions from
+  a file asks you before every later save.
+- Save one bot as a file from its menu, and bring one in from Create a new bot.
+- Bring in skills from a zip file or a folder, and what another assistant knows
+  about you: OpenAlgo gives you a question to ask it, and you paste its reply.
+- Automations in a file from OpenAlgo web are not imported. The review says so.
+
 ### The Agent's cards and charts
 
 - **The Agent took an option's missing open interest for zero** and added it to
