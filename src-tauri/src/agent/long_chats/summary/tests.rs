@@ -124,21 +124,18 @@ fn an_order_id_only_a_tools_result_names_survives() {
     assert!(funds.ends_with("[cut]") && funds.len() < MAX_TOOL_RESULT_CHARS + 60);
 }
 
-/// The web's `test_over_the_budget_a_reference_section_goes_before_the_summary`.
+/// The web's `test_over_the_budget_a_reference_section_goes_before_the_summary`,
+/// with room for either of the two and not for both.
 #[test]
 fn over_the_budget_a_reference_section_goes_before_the_summary() {
-    use crate::agent::prompts::{build_system_prompt, SystemPrompt};
-    let guide = PromptSection::new("guide", "GUIDE", &"reference ".repeat(2_000), 50);
-    let prompt = |max_chars| {
-        build_system_prompt(&SystemPrompt {
-            extra_sections: vec![guide.clone(), section("Watches NIFTY.")],
-            max_chars: Some(max_chars),
-            ..Default::default()
-        })
-    };
-    let whole = prompt(1_000_000);
-    assert!(whole.contains("reference reference") && whole.contains("Watches NIFTY."));
-    let cut = prompt(whole.chars().count() - 10_000);
-    assert!(!cut.contains("reference reference"), "{}", cut);
-    assert!(cut.contains("Watches NIFTY."));
+    use crate::agent::prompts::render_sections;
+    let sections = [
+        PromptSection::new("reference", "REFERENCE", &"r".repeat(3_000), 50),
+        section("Watches NIFTY."),
+    ];
+    let [reference, summary] = sections.each_ref().map(|s| s.render().chars().count());
+    assert!(reference > summary, "{} {}", reference, summary);
+    let text = render_sections(&sections, Some(reference + 10));
+    assert!(text.contains("Watches NIFTY."), "{}", text);
+    assert!(!text.contains("REFERENCE"), "{}", text);
 }

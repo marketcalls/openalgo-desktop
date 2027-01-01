@@ -611,6 +611,7 @@ mod tests {
                         ("tool_end", "ok") => Value::Bool(true),
                         ("notice", "level") => Value::String("info".into()),
                         ("status", "step") => Value::String("thinking".into()),
+                        ("compaction", "by") => Value::String("auto".into()),
                         ("start", "conversation_id") => Value::from(3),
                         ("question", "questions") => Value::Array(vec![]),
                         _ => Value::String("x".into()),

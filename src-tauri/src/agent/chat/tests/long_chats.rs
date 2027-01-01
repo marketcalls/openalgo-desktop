@@ -181,7 +181,7 @@ async fn a_question_waits_for_the_summary_being_written() {
         go_on.notify_one();
     };
     let (next, ()) = within("the answer", async { tokio::join!(next, let_go) }).await;
-    assert_eq!(next[1]["summary"], SUMMARY);
+    assert_eq!(next[0]["summary"], SUMMARY);
     assert_eq!(told(&h, 9).1, questions(4..9));
 }
 
