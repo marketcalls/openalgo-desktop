@@ -1,5 +1,5 @@
 {
-  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file.",
+  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file. tool_start, tool_end and status were brought to 59a10bb48 by hand with that commit's frames.py: writes and failed are worked out there when not given, and tool_end is without loaded, misnamed and declined, which only an engine sets.",
   "frame_types": [
     "start",
     "token",
@@ -11,6 +11,7 @@
     "chart_command",
     "confirm",
     "notice",
+    "status",
     "usage",
     "compaction",
     "steered",
@@ -67,6 +68,10 @@
       {
         "name": "args",
         "default": {}
+      },
+      {
+        "name": "writes",
+        "default": false
       }
     ],
     "tool_end": [
@@ -94,6 +99,14 @@
       },
       {
         "name": "duration",
+        "default": null
+      },
+      {
+        "name": "failed",
+        "default": false
+      },
+      {
+        "name": "reason",
         "default": null
       }
     ],
@@ -164,6 +177,20 @@
       },
       {
         "name": "message",
+        "default": {
+          "required": true
+        }
+      }
+    ],
+    "status": [
+      {
+        "name": "phrase",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "step",
         "default": {
           "required": true
         }
@@ -280,6 +307,26 @@
       }
     ]
   },
+  "status_steps": [
+    "account",
+    "analysis",
+    "asking",
+    "building",
+    "charts",
+    "connector",
+    "memory",
+    "options",
+    "orders",
+    "planning",
+    "prices",
+    "reading",
+    "symbols",
+    "thinking",
+    "waiting",
+    "web",
+    "working",
+    "writing"
+  ],
   "done_reasons": [
     "stop",
     "cancelled",
@@ -339,18 +386,32 @@
         "args": {
           "symbol": "INFY",
           "exchange": "NSE"
-        }
+        },
+        "writes": false
       },
-      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_1\",\"name\":\"get_quote\",\"args\":{\"symbol\":\"INFY\",\"exchange\":\"NSE\"}}\n\n"
+      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_1\",\"name\":\"get_quote\",\"args\":{\"symbol\":\"INFY\",\"exchange\":\"NSE\"},\"writes\":false}\n\n"
     },
     {
       "dict": {
         "type": "tool_start",
         "id": "call_2",
         "name": "get_funds",
-        "args": {}
+        "args": {},
+        "writes": false
       },
-      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_2\",\"name\":\"get_funds\",\"args\":{}}\n\n"
+      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_2\",\"name\":\"get_funds\",\"args\":{},\"writes\":false}\n\n"
+    },
+    {
+      "dict": {
+        "type": "tool_start",
+        "id": "call_5",
+        "name": "cancel_order",
+        "args": {
+          "order_id": "1"
+        },
+        "writes": true
+      },
+      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_5\",\"name\":\"cancel_order\",\"args\":{\"order_id\":\"1\"},\"writes\":true}\n\n"
     },
     {
       "dict": {
@@ -359,9 +420,11 @@
         "name": "get_quote",
         "ok": true,
         "result": "{\"ltp\":1520.5,\"symbol\":\"INFY\"}",
-        "duration": 0.25
+        "duration": 0.25,
+        "failed": false,
+        "reason": null
       },
-      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_1\",\"name\":\"get_quote\",\"ok\":true,\"result\":\"{\\\"ltp\\\":1520.5,\\\"symbol\\\":\\\"INFY\\\"}\",\"duration\":0.25}\n\n"
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_1\",\"name\":\"get_quote\",\"ok\":true,\"result\":\"{\\\"ltp\\\":1520.5,\\\"symbol\\\":\\\"INFY\\\"}\",\"duration\":0.25,\"failed\":false,\"reason\":null}\n\n"
     },
     {
       "dict": {
@@ -370,9 +433,11 @@
         "name": "get_history",
         "ok": false,
         "result": "refused",
-        "duration": null
+        "duration": null,
+        "failed": true,
+        "reason": null
       },
-      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_3\",\"name\":\"get_history\",\"ok\":false,\"result\":\"refused\",\"duration\":null}\n\n"
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_3\",\"name\":\"get_history\",\"ok\":false,\"result\":\"refused\",\"duration\":null,\"failed\":true,\"reason\":null}\n\n"
     },
     {
       "dict": {
@@ -388,9 +453,40 @@
             null
           ]
         },
-        "duration": null
+        "duration": null,
+        "failed": false,
+        "reason": null
       },
-      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_4\",\"name\":\"x\",\"ok\":true,\"result\":{\"z\":1,\"a\":[1,2.5,null]},\"duration\":null}\n\n"
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_4\",\"name\":\"x\",\"ok\":true,\"result\":{\"z\":1,\"a\":[1,2.5,null]},\"duration\":null,\"failed\":false,\"reason\":null}\n\n"
+    },
+    {
+      "dict": {
+        "type": "tool_end",
+        "id": "call_5",
+        "name": "cancel_order",
+        "ok": true,
+        "result": "r",
+        "duration": 1.5,
+        "failed": true,
+        "reason": "RMS: blocked"
+      },
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_5\",\"name\":\"cancel_order\",\"ok\":true,\"result\":\"r\",\"duration\":1.5,\"failed\":true,\"reason\":\"RMS: blocked\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "status",
+        "phrase": "Checking the NIFTY price",
+        "step": "prices"
+      },
+      "sse": "data: {\"type\":\"status\",\"phrase\":\"Checking the NIFTY price\",\"step\":\"prices\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "status",
+        "phrase": "",
+        "step": "thinking"
+      },
+      "sse": "data: {\"type\":\"status\",\"phrase\":\"\",\"step\":\"thinking\"}\n\n"
     },
     {
       "dict": {

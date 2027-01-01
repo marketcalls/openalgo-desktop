@@ -18,14 +18,13 @@
 //! to send it again and to have the trader check the order book).
 
 use super::plans::{Plan, Unplanned};
-use crate::agent::contract::json::dumps_capped_ordered;
-use crate::agent::contract::tool::{ToolCtx, ToolOutcome, MAX_RESULT_CHARS};
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::redact::redact;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::safety::guard;
 use crate::agent::safety::risk::book::DISPATCH_SECONDS;
 use crate::agent::safety::risk::Verdict;
+use crate::agent::tools::answer::wrapped;
 use crate::agent::tools::service::{extract_detail, unwrap, ServiceReply};
 use crate::mcp::dispatch::Transport;
 use serde_json::{json, Map, Value};
@@ -182,11 +181,7 @@ impl Call<'_> {
             .iter()
             .map(|(k, v)| (*k, Some(v.as_str())))
             .collect();
-        ToolOutcome::Ok(wrap_tool_result(
-            self.tool,
-            &dumps_capped_ordered(&payload, MAX_RESULT_CHARS),
-            &attrs,
-        ))
+        wrapped(self.tool, &payload, &attrs)
     }
 
     fn session(&self) -> String {
@@ -465,6 +460,8 @@ pub fn nothing_to_close(symbol: &str, exchange: &str, product: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::contract::json::dumps_capped_ordered;
+    use crate::agent::contract::tool::MAX_RESULT_CHARS;
 
     /// The model reads a result's keys in the web's order (`ok`, `tool`,
     /// `status` first), not sorted.

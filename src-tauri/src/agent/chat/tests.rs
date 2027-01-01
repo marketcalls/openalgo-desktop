@@ -23,6 +23,7 @@ mod model;
 mod questions;
 mod sent_key;
 mod session_end;
+mod steps;
 mod stream_ends;
 mod web;
 
@@ -64,8 +65,16 @@ pub(crate) async fn harness(script: Vec<Reply>) -> Harness {
     }
 }
 
-/// One frame read off a stream body, or a heartbeat.
+/// The frames of a stream body, less the line under the answer: when that
+/// changes depends on how fast the model is. Its own tests read
+/// [`every_frame`].
 pub(crate) fn frames(body: &str) -> Vec<Value> {
+    let mut all = every_frame(body);
+    all.retain(|f| f["type"] != "status");
+    all
+}
+
+pub(crate) fn every_frame(body: &str) -> Vec<Value> {
     body.split("\n\n")
         .filter_map(|e| e.strip_prefix("data: "))
         .map(|j| serde_json::from_str(j).unwrap())

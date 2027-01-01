@@ -1,8 +1,9 @@
 //! One turn's frames folded into the stored answer (the web's
 //! `_TurnRecorder`).
 //!
-//! The prose is the token deltas; each tool call is one timeline entry;
-//! everything else beside the prose (notices, errors, a confirmation, the
+//! The prose is the token deltas, with a paragraph between what was written
+//! before a tool call and after it; each tool call is one timeline entry that
+//! knows how much of the prose came before it (`at`); everything else beside the prose (notices, errors, a confirmation, the
 //! questions asked, up to four charts, the OpenUI markup, the last usage)
 //! goes in `notices`, in the order it happened, with the run id last so an
 //! edit can forget the run.
@@ -14,9 +15,25 @@ use serde_json::{json, Map, Value};
 /// not a sentence).
 pub const MAX_STORED_VIZ: usize = 4;
 
+/// What to add before the first prose after a tool call (the web's
+/// `prose_after_step`): a paragraph break where neither side has a space, so
+/// an answer never reads "guesses.I've drawn". The page joins it the same way.
+fn break_after_step(before: &str, delta: &str) -> &'static str {
+    let apart = before.is_empty()
+        || before.ends_with(char::is_whitespace)
+        || delta.starts_with(char::is_whitespace);
+    if apart {
+        ""
+    } else {
+        "\n\n"
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct TurnRecorder {
     text: String,
+    /// A tool ran since the last prose.
+    step_since_text: bool,
     tools: Vec<Map<String, Value>>,
     notices: Vec<Value>,
     viz: Vec<Value>,
@@ -30,7 +47,14 @@ pub struct TurnRecorder {
 impl TurnRecorder {
     pub fn observe(&mut self, frame: &Frame) {
         match frame {
-            Frame::Token { delta } => self.text.push_str(delta),
+            Frame::Token { delta } if delta.is_empty() => {}
+            Frame::Token { delta } => {
+                if std::mem::take(&mut self.step_since_text) {
+                    let between = break_after_step(&self.text, delta);
+                    self.text.push_str(between);
+                }
+                self.text.push_str(delta);
+            }
             Frame::Ui { delta } => self.ui.push_str(delta),
             Frame::Start {
                 run_id, session_id, ..
@@ -38,12 +62,23 @@ impl TurnRecorder {
                 self.run_id = run_id.clone();
                 self.session_id = session_id.clone();
             }
-            Frame::ToolStart { id, name, args } => {
+            Frame::ToolStart {
+                id,
+                name,
+                args,
+                writes,
+            } => {
                 let mut e = Map::new();
                 e.insert("id".into(), json!(id));
                 e.insert("name".into(), json!(name));
                 e.insert("args".into(), Value::Object(args.clone()));
+                // As a browser counts it: the page cuts the answer there.
+                e.insert("at".into(), json!(self.text.encode_utf16().count()));
+                if *writes {
+                    e.insert("writes".into(), json!(true));
+                }
                 self.tools.push(e);
+                self.step_since_text = true;
             }
             Frame::ToolEnd {
                 id,
@@ -51,6 +86,9 @@ impl TurnRecorder {
                 ok,
                 result,
                 duration,
+                failed,
+                reason,
+                unclear,
             } => {
                 let open = self
                     .tools
@@ -70,6 +108,14 @@ impl TurnRecorder {
                 entry.insert("ok".into(), json!(ok));
                 entry.insert("result".into(), result.clone());
                 entry.insert("duration".into(), json!(duration));
+                for (field, holds) in [("failed", failed), ("unclear", unclear)] {
+                    if *holds {
+                        entry.insert(field.into(), json!(true));
+                    }
+                }
+                if let Some(reason) = reason {
+                    entry.insert("reason".into(), json!(reason));
+                }
             }
             Frame::Viz { .. } => {
                 if self.viz.len() < MAX_STORED_VIZ {
@@ -88,6 +134,7 @@ impl TurnRecorder {
             | Frame::ChartCommand { .. }
             | Frame::Compaction { .. }
             | Frame::Steered { .. }
+            | Frame::Status { .. }
             | Frame::Done { .. } => {}
         }
     }
@@ -174,6 +221,7 @@ mod tests {
                 id: "c1".into(),
                 name: "get_quote".into(),
                 args: Map::new(),
+                writes: false,
             },
             Frame::ToolEnd {
                 id: "c1".into(),
@@ -181,6 +229,9 @@ mod tests {
                 ok: true,
                 result: json!("{}"),
                 duration: Some(0.5),
+                failed: false,
+                reason: None,
+                unclear: false,
             },
             Frame::Notice {
                 level: NoticeLevel::Info,
@@ -212,8 +263,12 @@ mod tests {
         for f in &frames {
             r.observe(f);
         }
-        assert_eq!(r.content(), "Hello");
-        assert_eq!(r.tools().unwrap()[0]["ok"], true);
+        assert_eq!(r.content(), "Hel\n\nlo");
+        assert_eq!(
+            r.tools().unwrap()[0],
+            json!({"id": "c1", "name": "get_quote", "args": {}, "at": 3,
+                "ok": true, "result": "{}", "duration": 0.5})
+        );
         let side = r.sidecar().unwrap();
         let types: Vec<&str> = side
             .as_array()
@@ -228,6 +283,63 @@ mod tests {
         assert_eq!(side[5]["content"], "ab");
         assert_eq!(side[6]["input_tokens"], 2);
         assert_eq!(side[7]["run_id"], "r1");
+    }
+
+    /// The web's `test_a_stored_tool_call_keeps_where_the_answer_was_when_it_
+    /// started` and `test_the_turn_keeps_it_for_a_reload`.
+    #[test]
+    fn a_step_keeps_its_place_and_what_became_of_it() {
+        let text = |delta: &str| Frame::Token {
+            delta: delta.into(),
+        };
+        let start = |id: &str, writes| Frame::ToolStart {
+            id: id.into(),
+            name: "place_order".into(),
+            args: Map::new(),
+            writes,
+        };
+        let end = |id: &str, failed, reason: Option<&str>, unclear| Frame::ToolEnd {
+            id: id.into(),
+            name: "place_order".into(),
+            ok: true,
+            result: json!("r"),
+            duration: None,
+            failed,
+            reason: reason.map(String::from),
+            unclear,
+        };
+        let mut r = TurnRecorder::default();
+        for frame in [
+            text("Checking \u{1f4c8} funds. "),
+            start("c1", false),
+            end("c1", false, None, false),
+            text("You have enough."),
+            start("c2", true),
+            end("c2", true, Some("RMS: blocked"), false),
+            start("c3", true),
+            end("c3", false, None, true),
+            text("Nothing"),
+            text(" was sent."),
+        ] {
+            r.observe(&frame);
+        }
+        assert_eq!(
+            r.content(),
+            "Checking \u{1f4c8} funds. You have enough.\n\nNothing was sent."
+        );
+        let tools = r.tools().unwrap();
+        let place = |n: usize| tools[n]["at"].as_i64().unwrap();
+        assert_eq!((place(0), place(1), place(2)), (19, 35, 35));
+        let said = |n: usize| {
+            ["writes", "failed", "reason", "unclear"].map(|field| tools[n].get(field).cloned())
+        };
+        assert_eq!(said(0), [None, None, None, None]);
+        let yes = Some(json!(true));
+        assert_eq!(
+            said(1),
+            [yes.clone(), yes.clone(), Some(json!("RMS: blocked")), None]
+        );
+        assert_eq!(said(2), [yes.clone(), None, None, yes]);
     }
 
     /// The web's `_TurnRecorder.steered`: the run's usage stands once, under

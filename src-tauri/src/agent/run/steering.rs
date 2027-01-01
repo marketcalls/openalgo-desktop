@@ -136,6 +136,7 @@ impl Turn<'_> {
         if told.is_empty() {
             return false;
         }
+        self.calls.repeats.clear();
         self.messages.push(ChatMessage::user(told.join("\n\n")));
         true
     }

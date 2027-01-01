@@ -14,11 +14,13 @@
 //! beside one: the answer may change it. The web shows the approval card all
 //! the same and then refuses what the trader approved.
 
+use super::failures::{self, Ended};
 use super::output::FrameOut;
+use super::repeats::Repeats;
 use super::TOOL_CALL_LIMIT;
-use crate::agent::contract::frames::{Frame, Requirement};
+use crate::agent::contract::frames::{Frame, NoticeLevel, Requirement};
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
-use crate::agent::redact::redact;
+use crate::agent::redact::{redact, redact_map};
 use crate::agent::tool_guard::{self, read_arguments};
 use crate::agent::tools::ask;
 use futures_util::FutureExt;
@@ -52,6 +54,8 @@ pub struct Calls<'a> {
     pub tools: &'a [Arc<dyn AgentTool>],
     /// Calls counted so far in this run (paused ones included).
     pub made: usize,
+    /// Calls made again and again since the trader last said something.
+    pub repeats: Repeats,
 }
 
 fn limit_reached(name: &str) -> String {
@@ -123,18 +127,30 @@ impl Calls<'_> {
     /// result redacted for the screen, the run's renderings after a
     /// success. What the model reads of it comes back.
     pub async fn execute(
-        &self,
+        &mut self,
         tool: &Arc<dyn AgentTool>,
         call_id: &str,
         args: Map<String, Value>,
         out: &mut FrameOut,
     ) -> ToolOutcome {
         let spec = tool.spec();
-        out.send(Frame::ToolStart {
-            id: call_id.into(),
-            name: spec.name.into(),
-            args: tool.listed_args(&args),
-        });
+        let doing = tool.at_work(&args);
+        let repeated = self.repeats.saw(spec.name, &args, &doing.phrase);
+        out.send_start(
+            Frame::ToolStart {
+                id: call_id.into(),
+                name: spec.name.into(),
+                args: tool.listed_args(&args),
+                writes: spec.needs_approval,
+            },
+            doing,
+        );
+        if let Some(message) = repeated {
+            out.send(Frame::Notice {
+                level: NoticeLevel::Warning,
+                message,
+            });
+        }
         let started = Instant::now();
         let outcome = match tool_guard::validate(&spec.parameters, &args) {
             Ok(checked) => {
@@ -162,12 +178,20 @@ impl Calls<'_> {
                 ToolOutcome::Retry(tool_guard::correction(spec.name, &refusals, &args))
             }
         };
+        let Ended {
+            failed,
+            reason,
+            unclear,
+        } = failures::ended(&outcome);
         out.send(Frame::ToolEnd {
             id: call_id.into(),
             name: spec.name.into(),
             ok: outcome.is_ok(),
             result: redact(&Value::String(outcome.text().to_string())),
             duration: Some(started.elapsed().as_secs_f64()),
+            failed,
+            reason,
+            unclear,
         });
         if outcome.is_ok() {
             for frame in self.ctx.viz.drain() {
@@ -209,13 +233,13 @@ impl Calls<'_> {
                 Some(true) => {
                     // The run's tools are rebuilt for the resume: a tool the
                     // run no longer has (trading switched off meanwhile) is
-                    // not run.
+                    // not run, and the trader who approved it is told so.
                     let text = match self.find(&p.call.fn_name).cloned() {
                         Some(tool) => self
                             .execute(&tool, &p.call.call_id, p.args, out)
                             .await
                             .into_text(),
-                        None => tool_guard::UNKNOWN_TOOL.to_string(),
+                        None => not_run(&p, out),
                     };
                     outcome
                         .responses
@@ -225,6 +249,29 @@ impl Calls<'_> {
         }
         Ok(outcome)
     }
+}
+
+/// An approved call whose tool is gone: its step says it did not happen.
+/// What the model reads of it comes back.
+fn not_run(p: &PendingCall, out: &mut FrameOut) -> String {
+    let (id, name) = (p.call.call_id.clone(), p.call.fn_name.clone());
+    out.send(Frame::ToolStart {
+        id: id.clone(),
+        name: name.clone(),
+        args: redact_map(&p.args),
+        writes: true,
+    });
+    out.send(Frame::ToolEnd {
+        id,
+        name,
+        ok: false,
+        result: tool_guard::UNKNOWN_TOOL.into(),
+        duration: None,
+        failed: true,
+        reason: Some(failures::SWITCHED_OFF.into()),
+        unclear: false,
+    });
+    tool_guard::UNKNOWN_TOOL.to_string()
 }
 
 fn pending(call: &ToolCall, tool: &Arc<dyn AgentTool>, args: Map<String, Value>) -> PendingCall {

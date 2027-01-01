@@ -8,9 +8,12 @@
 //!
 //! `agent_conversations` `{"conversation_id": int, "running": bool}`: an
 //! answer started or ended in that conversation. `agent_queue`
-//! `{"conversation_id": int}`: what waits there changed. The web's other
-//! events come with the parts they speak of.
+//! `{"conversation_id": int}`: what waits there changed. `agent_status`
+//! `{"conversation_id": int, "step": str}`: the kind of step a running answer
+//! is on, one fixed word ([`Step`]), so it holds no data either. The web's
+//! other events come with the parts they speak of.
 
+use crate::agent::contract::frames::Step;
 use crate::state::AppState;
 use serde_json::json;
 
@@ -30,4 +33,13 @@ pub const QUEUE: &str = "agent_queue";
 pub fn queue_changed(app: &AppState, conversation: i64) {
     let what = json!({"conversation_id": conversation});
     app.ui.emit_signed_in(None, QUEUE, &what);
+}
+
+/// The web's `events.STATUS`.
+pub const STATUS: &str = "agent_status";
+
+/// A running answer went on to another kind of step.
+pub fn status_changed(app: &AppState, conversation: i64, step: Step) {
+    let what = json!({"conversation_id": conversation, "step": step});
+    app.ui.emit_signed_in(None, STATUS, &what);
 }

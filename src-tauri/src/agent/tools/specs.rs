@@ -123,6 +123,13 @@ pub fn web(name: &str) -> Option<ToolSpec> {
     })
 }
 
+/// The name of every tool that has a spec.
+#[cfg(test)]
+pub(super) fn names() -> Vec<String> {
+    let tools = SPECS.get("tools").and_then(Value::as_object);
+    tools.into_iter().flat_map(|t| t.keys().cloned()).collect()
+}
+
 /// [`web`], logging the miss: the form a toolkit's `build` uses.
 pub fn web_or_log(toolkit: &str, name: &str) -> Option<ToolSpec> {
     let spec = web(name);

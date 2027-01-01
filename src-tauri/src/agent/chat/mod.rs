@@ -284,7 +284,7 @@ fn launch(
     let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
         let conversation = turn.conversation;
-        run::drive(spec, client, FrameOut::new(turn)).await;
+        run::drive(spec, client, FrameOut::new(me.clone(), turn)).await;
         // Before the chat is free: what waits in it reads the summary.
         long_chats::after_turn(&me, &caller, conversation, model_id).await;
         drop(held);

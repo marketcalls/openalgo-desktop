@@ -13,6 +13,7 @@
 //! cancellation token.
 
 use super::viz::VizSink;
+use crate::agent::tools::phrases::{self, Working};
 use crate::agent::words::said_by_trader;
 use crate::security::Secret;
 use crate::state::AppState;
@@ -270,6 +271,13 @@ pub trait AgentTool: Send + Sync {
     /// ([`crate::agent::tools::save_card`]).
     fn card(&self, args: &Map<String, Value>) -> Card {
         Card::redacted(args)
+    }
+
+    /// What a call with these arguments is doing, in the trader's words, for
+    /// the line under the answer. A tool added without a row in
+    /// [`crate::agent::tools::phrases`] fails a test there.
+    fn at_work(&self, args: &Map<String, Value>) -> Working {
+        phrases::working(self.spec().name, args)
     }
 
     /// The arguments as the chat's list of tool calls shows and keeps them,

@@ -9,7 +9,9 @@
 //! - [`history`]: earlier turns replayed; [`usage`]: tokens and cost;
 //!   [`errors`]: a failure in the trader's words; [`once`]: one call outside
 //!   an answer.
-//! - [`output`]: frames to the tape and the recorder; [`tape`]: the frames
+//! - [`output`]: frames to the tape, the recorder and the live line
+//!   ([`status`]); [`failures`]: what became of a call; [`repeats`]: a model
+//!   that runs in a circle; [`tape`]: the frames
 //!   pages follow; [`recorder`]: the stored answer; [`registry`]: the
 //!   answers being written now; [`steering`]: messages sent into one;
 //!   [`sent_key`]: the key kept out of all of them and of the log.
@@ -29,12 +31,15 @@
 pub mod calls;
 pub mod client;
 pub mod errors;
+pub mod failures;
 pub mod history;
 pub mod once;
 pub mod output;
 pub mod recorder;
 pub mod registry;
+pub mod repeats;
 pub mod sent_key;
+pub mod status;
 pub mod steering;
 pub mod tape;
 pub mod turn;
@@ -180,18 +185,20 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             ctx: &spec.ctx,
             tools: &spec.tools,
             made: calls_made,
+            repeats: repeats::Repeats::default(),
         },
         meter: usage::UsageMeter::new(&model),
         messages: start_messages,
     };
     let cancel = spec.ctx.cancel.clone();
+    let live = out.live();
     let outcome = tokio::select! {
         // The stop is read first: an answer stopped before it began, or
         // whose chat was deleted meanwhile, asks no model and places
         // nothing the trader approved.
         biased;
         _ = cancel.cancelled() => None,
-        end = go(&mut turn, resume, &mut out) => Some(end),
+        end = live.kept_current(go(&mut turn, resume, &mut out)) => Some(end),
         _ = tokio::time::sleep(turn_limit) => {
             cancel.cancel();
             Some(LoopEnd::Failed(Frame::Error { message: TURN_TOO_LONG_MESSAGE.into(), kind: ErrorKind::Internal }))

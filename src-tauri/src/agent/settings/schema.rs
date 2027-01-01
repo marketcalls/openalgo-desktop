@@ -61,6 +61,9 @@ pub const SHOW_USAGE: &str = "show_usage";
 /// What Enter does while a chat answers: `steer` sends the message into the
 /// answer, `queue` after it.
 pub const FOLLOW_UP_DEFAULT: &str = "follow_up_default";
+/// Whether a chat shows each tool step and the model's reasoning. Off, it says
+/// in plain words what is being done, then shows the answer.
+pub const SHOW_TOOL_CALLS: &str = "show_tool_calls";
 
 /// `off`, `low`, `medium`, `high`: a model's thinking effort.
 pub const REASONING_EFFORTS: &[&str] = &["off", "low", "medium", "high"];
@@ -205,6 +208,7 @@ pub const FIELDS: &[Field] = &[
         max: None,
         choices: &["queue", "steer"],
     },
+    field(SHOW_TOOL_CALLS, Kind::Bool, Shipped::Bool(false)),
 ];
 
 /// The voice block, seeded as rows by migration 098 as the web's
