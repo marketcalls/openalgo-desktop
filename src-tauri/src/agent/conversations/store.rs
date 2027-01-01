@@ -372,6 +372,15 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
     Ok(true)
 }
 
+/// A message to be stored.
+#[derive(Debug, Clone, Copy)]
+pub struct NewMessage<'a> {
+    pub role: &'a str,
+    pub content: &'a str,
+    pub tools: Option<&'a Value>,
+    pub notices: Option<&'a Value>,
+}
+
 /// Append one message and move its conversation to the top, in one
 /// transaction; `None` when the conversation was deleted meanwhile.
 pub fn add_message(
@@ -383,9 +392,27 @@ pub fn add_message(
     notices: Option<&Value>,
     now: DateTime<Utc>,
 ) -> Result<Option<Message>> {
+    let message = NewMessage {
+        role,
+        content,
+        tools,
+        notices,
+    };
+    let tx = crate::db::sqlite::write_transaction(conn)?;
+    let stored = insert_message(&tx, conversation_id, &message, now)?;
+    tx.commit()?;
+    Ok(stored)
+}
+
+/// [`add_message`] inside the caller's own transaction.
+pub fn insert_message(
+    tx: &Connection,
+    conversation_id: i64,
+    message: &NewMessage<'_>,
+    now: DateTime<Utc>,
+) -> Result<Option<Message>> {
     let ts = stamp(now);
     let as_text = |v: Option<&Value>| v.map(Value::to_string);
-    let tx = crate::db::sqlite::write_transaction(conn)?;
     let there = tx.execute(
         "UPDATE ag_conversation SET updated_at = ?2 WHERE id = ?1",
         params![conversation_id, ts],
@@ -398,22 +425,20 @@ pub fn add_message(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             conversation_id,
-            role,
-            content,
-            as_text(tools),
-            as_text(notices),
+            message.role,
+            message.content,
+            as_text(message.tools),
+            as_text(message.notices),
             ts
         ],
     )?;
-    let id = tx.last_insert_rowid();
-    tx.commit()?;
     Ok(Some(Message {
-        id,
+        id: tx.last_insert_rowid(),
         conversation_id,
-        role: role.into(),
-        content: content.into(),
-        tools: tools.cloned().unwrap_or_else(|| json!([])),
-        notices: notices.cloned().unwrap_or_else(|| json!([])),
+        role: message.role.into(),
+        content: message.content.into(),
+        tools: message.tools.cloned().unwrap_or_else(|| json!([])),
+        notices: message.notices.cloned().unwrap_or_else(|| json!([])),
         created_at: ts,
     }))
 }

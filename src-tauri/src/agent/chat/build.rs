@@ -370,7 +370,7 @@ pub async fn run_parts(
         api_key: key.api_key,
         caps,
         analyzer_mode: r.analyzer,
-        operator_message: key.operator_message,
+        operator_message: key.operator_message.into(),
         operator_history: r.operator_history,
         chart_context: key.chart_context,
         viz: VizSink::new(),

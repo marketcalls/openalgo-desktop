@@ -69,7 +69,7 @@ impl AgentTool for Heard {
     }
     async fn call(&self, ctx: &ToolCtx, _: Map<String, Value>) -> ToolOutcome {
         ToolOutcome::json(&json!({
-            "message": ctx.operator_message,
+            "message": ctx.operator_message.text(),
             "history": ctx.operator_history,
         }))
     }

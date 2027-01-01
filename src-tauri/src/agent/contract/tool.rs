@@ -17,6 +17,7 @@ use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -265,6 +266,28 @@ pub trait AgentTool: Send + Sync {
     }
 }
 
+/// What the trader typed for a turn. Its clones are one text.
+#[derive(Debug, Clone, Default)]
+pub struct OperatorWords(Arc<Mutex<String>>);
+
+impl OperatorWords {
+    pub fn text(&self) -> String {
+        self.0.lock().clone()
+    }
+}
+
+impl From<String> for OperatorWords {
+    fn from(typed: String) -> OperatorWords {
+        OperatorWords(Arc::new(Mutex::new(typed)))
+    }
+}
+
+impl From<&str> for OperatorWords {
+    fn from(typed: &str) -> OperatorWords {
+        typed.to_string().into()
+    }
+}
+
 /// Everything a tool knows about the run it serves (the web's
 /// `ToolContext` plus what `tools/base.py` gives a toolkit).
 pub struct ToolCtx {
@@ -292,7 +315,7 @@ pub struct ToolCtx {
     pub analyzer_mode: bool,
     /// The trader's own message for this turn: the web search taint
     /// boundary builds every outbound query from it.
-    pub operator_message: String,
+    pub operator_message: OperatorWords,
     /// The trader's earlier messages in the conversation, redacted and
     /// bounded (`chat::operator_history`): the web tools may take words and
     /// addresses from them too, never from a reply or a file. Empty where

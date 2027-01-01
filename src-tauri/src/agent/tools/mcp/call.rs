@@ -129,7 +129,7 @@ fn bounded(
     schema: Option<&Value>,
     given: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ToolOutcome> {
-    let vocabulary = Vocabulary::new(&ctx.operator_message);
+    let vocabulary = Vocabulary::new(&ctx.operator_message.text());
     construct(given, &vocabulary, schema).map_err(|refused| {
         tracing::info!(
             "call_mcp_tool {}.{} refused at the taint boundary: {}",

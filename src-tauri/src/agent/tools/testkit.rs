@@ -156,7 +156,7 @@ impl Kit {
             api_key: Secret::new(self.key.clone()),
             caps: Capabilities::default(),
             analyzer_mode: false,
-            operator_message: String::new(),
+            operator_message: Default::default(),
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),
