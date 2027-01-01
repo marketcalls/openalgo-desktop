@@ -123,6 +123,7 @@ describe('AgentConfig', () => {
       'connectors',
       'web-search',
       'voice',
+      'move',
     ])
   })
 

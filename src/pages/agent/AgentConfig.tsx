@@ -65,6 +65,7 @@ import { KillSwitchRow, OrderLimitsRow } from '@/components/agent/config/Trading
 import { UsagePanel } from '@/components/agent/config/UsagePanel'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
+import { MoveAgentSection } from '@/components/agent/transfer/MoveAgentSection'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { AppChrome } from '@/components/layout/AppChrome'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -231,6 +232,8 @@ function SectionBody({
       return <WebSearchSection />
     case 'voice':
       return <VoiceSection />
+    case 'move':
+      return <MoveAgentSection />
   }
 }
 

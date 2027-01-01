@@ -8,7 +8,8 @@ const AGENT_API_BASE = '/agent/api'
  * guard refused it, or its answer was lost (`unknown`); or the trader answered
  * its approval, or never did (`unanswered`). Noticing keeps nothing from a chat
  * that has read text from outside (`kept_nothing`), nor for a bot with an
- * uploaded skill on (`kept_nothing_skill`).
+ * uploaded skill on (`kept_nothing_skill`) or with something from a file
+ * (`kept_nothing_file`).
  */
 export type JournalOutcome =
   | 'done'
@@ -21,10 +22,11 @@ export type JournalOutcome =
   | 'unanswered'
   | 'kept_nothing'
   | 'kept_nothing_skill'
+  | 'kept_nothing_file'
 
 /** A tool call that changes something, such as an order, or the trader's answer to one. */
 export interface JournalCall {
-  /** The audit row's id. */
+  /** The audit row's id, or the imported call's own. */
   id: number
   at: string
   tool: string
@@ -38,6 +40,8 @@ export interface JournalCall {
   conversation_id: number | null
   chat: string | null
   chat_deleted: boolean
+  /** It came with a file: the bot did it on another OpenAlgo. */
+  imported: boolean
 }
 
 export interface JournalReply {

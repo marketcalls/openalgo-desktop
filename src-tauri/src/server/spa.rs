@@ -163,6 +163,7 @@ const AGENT_CONFIG_SECTIONS: &[&str] = &[
     "connectors",
     "web-search",
     "voice",
+    "move",
 ];
 
 /// One connector's page: a module's by its slug, or one the trader added by
