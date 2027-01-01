@@ -63,6 +63,7 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
         viz: VizSink::new(),
         results: TurnResults::new(),
         outside: Default::default(),
+        unattended: None,
         cancel: CancellationToken::new(),
     }
 }
