@@ -198,7 +198,7 @@ async fn a_chat_and_a_bot_wait_for_so_many() {
     );
     assert!(add_at(&conn, chat(&conn, Some(5)), Some(5), soon).is_ok());
     assert_eq!(
-        add_at(&conn, 9999, None, soon).unwrap_err(),
+        add_at(&conn, 9999, Some(5), soon).unwrap_err(),
         store::CHAT_DELETED
     );
 }
