@@ -441,7 +441,9 @@ fn deleting_a_bot_deletes_its_skills_for_good() {
     for bot in [&gone, &stays] {
         write(&conn, bot, Actor::Bot, "plan", Some(&text), 0);
     }
-    assert!(bots::delete(&conn, gone.bot.unwrap(), USER, now()).unwrap());
+    assert!(bots::delete(&conn, gone.bot.unwrap(), USER, now())
+        .unwrap()
+        .is_some());
     let late = write(&conn, &gone, Actor::Bot, "plan", Some(&text), 0);
     assert_eq!(late, Outcome::NoBot);
     for table in ["ag_skill", "ag_skill_change"] {

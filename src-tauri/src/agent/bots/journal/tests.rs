@@ -300,7 +300,9 @@ async fn a_deleted_bots_day_is_the_builtin_bots() {
     }
     {
         let conn = t.ctx.sqlite.conn().unwrap();
-        assert!(bots::delete(&conn, desk, USER, t.ctx.now()).unwrap());
+        assert!(bots::delete(&conn, desk, USER, t.ctx.now())
+            .unwrap()
+            .is_some());
     }
 
     let builtin = shown(&t, None);

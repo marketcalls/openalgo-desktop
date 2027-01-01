@@ -310,8 +310,9 @@ async fn the_trader_clears_the_list_of_changes_and_the_memory_stays() {
     assert_eq!(held(&h), ["another bot's"]);
     assert_eq!(memory_of(&h, "builtin").await["notes"], "Swing trader");
     let body = Some(json!({"revision": 2}));
-    let undo = h.json("POST", &format!("{}/{}/undo", path, latest), body);
-    assert_eq!(undo.await.0, StatusCode::NOT_FOUND);
+    let undo = format!("{}/{}/undo", path, latest);
+    let (s, _) = h.json("POST", &undo, body).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _) = h
         .json("DELETE", "/agent/api/bots/999/memory/changes", None)
         .await;

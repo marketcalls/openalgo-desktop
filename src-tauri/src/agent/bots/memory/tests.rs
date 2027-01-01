@@ -491,7 +491,9 @@ fn deleting_a_bot_deletes_its_memory_for_good() {
     let (gone, stays) = (a_bot(&conn), a_bot(&conn));
     keep(&conn, &gone, notes_of(&["x"]), "s");
     keep(&conn, &stays, notes_of(&["y"]), "s");
-    assert!(bots::delete(&conn, gone.bot.unwrap(), USER, now()).unwrap());
+    assert!(bots::delete(&conn, gone.bot.unwrap(), USER, now())
+        .unwrap()
+        .is_some());
     let late = store::write(&conn, &gone, &State::default(), &change("s"), now()).unwrap();
     assert_eq!(late, Outcome::NoBot);
     let left: Vec<i64> = ["ag_memory", "ag_memory_change"]

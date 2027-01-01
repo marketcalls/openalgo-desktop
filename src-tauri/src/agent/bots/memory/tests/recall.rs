@@ -216,7 +216,9 @@ fn what_a_deleted_bot_forgot_is_not_found_by_the_built_in_one() {
     keep(&conn, &builtin, forgets(&own), "s");
     let asked = ["Ravi Kumar".to_string(), "PHRASE 7".to_string()];
     keep(&conn, &desk, forgets(&asked), "s");
-    assert!(bots::delete(&conn, desk.bot.unwrap(), USER, now()).unwrap());
+    assert!(bots::delete(&conn, desk.bot.unwrap(), USER, now())
+        .unwrap()
+        .is_some());
 
     let found = find(&conn, &builtin, "BANKNIFTY strangle");
     assert!(found.starts_with("Found 1 passage"), "{}", found);

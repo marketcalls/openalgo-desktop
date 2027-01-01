@@ -67,12 +67,12 @@ async fn an_answer_that_read_a_page_counts_before_it_is_stored() {
 async fn nothing_is_kept_when_the_chat_reads_a_page_meanwhile() {
     let h = noticing(vec![]).await;
     let chat = chat_with(&h, None, &SAID);
-    let Found::Unread(read) = unread(h.ctx(), &chat).unwrap() else {
+    let stop = CancellationToken::new();
+    let Found::Unread(read) = unread(h.ctx(), &chat, &stop).unwrap() else {
         panic!("a pass is due");
     };
     chat.outside.note();
     let items = parse(&json!([uses_zerodha()]).to_string());
-    let stop = CancellationToken::new();
     assert_eq!(keep(h.ctx(), &chat, &read, &items, &stop).unwrap(), 0);
     assert_eq!(notes(&h), "");
     assert_eq!(told(&h).await[0]["outcome"], "kept_nothing");
