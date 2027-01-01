@@ -1,7 +1,8 @@
 //! Noticing (the web's `services/agent/memory_notice.py`): after every few
-//! messages of the trader's in a chat, a model reads them and lists the
-//! lasting facts they stated about themselves, such as how they trade, and
-//! the chat's bot keeps those in its memory, marked as noticed.
+//! messages of the trader's in a chat, a model reads them and points at the
+//! sentences in which they said something lasting about themselves, such as
+//! how they trade, and the chat's bot keeps those sentences in its memory,
+//! marked as noticed.
 //!
 //! It is off until the trader switches it on: it is a model call they did not
 //! ask for. Like every other it is booked ([`ledger::MEMORY`]) and held to
@@ -10,13 +11,16 @@
 //! SECURITY: what a pass keeps is in every later chat with the bot, and no
 //! trader is there to approve it. So
 //!
-//! - a fact is kept only when its quote stands word for word in a message of
-//!   the trader's ([`read::verified`]), never on what the assistant said;
+//! - a note is the trader's own sentence, whole, never the model's wording of
+//!   it ([`words::sentence_of`]); the web stores the wording. What the
+//!   assistant said is not sent to the model of a pass;
+//! - a message that reads as pasted is neither sent nor kept from
+//!   ([`words::looks_pasted`]);
 //! - a chat that has read text from outside OpenAlgo is not read at all: a
 //!   page repeated in an answer could tell the model what to list. The
 //!   journal says so. Should it read one meanwhile, the write refuses
 //!   ([`lasting`](super::lasting));
-//! - a noticed fact is information, as every note is, and the trader sees it
+//! - a noticed note is information, as every note is, and the trader sees it
 //!   in the bot's memory and in its journal, and can undo it.
 //!
 //! A pass begins once the answer is stored and the chat is free, so it holds
@@ -28,6 +32,7 @@ pub mod running;
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 use super::memory::TOOLKIT;
 use super::store::Owner;
@@ -118,7 +123,7 @@ async fn keep(
     let kept = app
         .blocking(move |ctx| store::keep(ctx, &chat, &unread, &read::parse(&answer), &stop))
         .await?;
-    tracing::info!("Noticing kept {} fact(s) of conversation {}", kept, id);
+    tracing::info!("Noticing kept {} sentence(s) of conversation {}", kept, id);
     Ok(())
 }
 

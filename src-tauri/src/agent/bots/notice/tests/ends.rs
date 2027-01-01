@@ -102,7 +102,7 @@ async fn it_ends_when_its_chat_is_edited_and_what_follows_is_read() {
     says(&h, chat.id, &SAID);
     h.fake.push(lists(json!([uses_zerodha()])));
     pass(&h, &chat).await;
-    assert!(notes(&h).ends_with("Uses Zerodha"));
+    assert!(notes(&h).ends_with(ZERODHA));
 }
 
 /// Its bot is deleted, or the trader switches noticing off, while the model
@@ -137,5 +137,5 @@ async fn a_chat_has_one_pass_at_a_time() {
     assert_eq!(asked(&h), 1);
     held.go_on.notify_one();
     within("the pass to end", held.pass).await.unwrap();
-    assert!(notes(&h).ends_with("Uses Zerodha"));
+    assert!(notes(&h).ends_with(ZERODHA));
 }

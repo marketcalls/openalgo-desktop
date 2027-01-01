@@ -1,8 +1,8 @@
 /**
- * The noticing switch. After every few messages the trader sends in a chat, a
- * model reads them and keeps the lasting facts they stated about themselves in
- * that bot's memory, each only on their own words. Off by default: it is a
- * model call they did not ask for.
+ * The noticing switch. After every few messages the trader types in a chat, a
+ * model points at the sentences in which they say something lasting about
+ * themselves, and that bot's memory keeps those sentences as they wrote them.
+ * Off by default: it is a model call they did not ask for.
  */
 
 import { SettingSwitchRow } from './SettingSwitchRow'
@@ -12,11 +12,11 @@ export const MEMORY_NOTICE_TITLE = 'Notice lasting facts in chats'
 export function MemoryNoticeRow() {
   return (
     <SettingSwitchRow setting="memory_notice" title={MEMORY_NOTICE_TITLE} noun="noticing setting">
-      After every six messages you send in a chat, a model reads them and keeps the lasting facts
-      you stated about yourself, such as how you trade, in that bot's memory, marked noticed. It
-      keeps a fact only when your own words state it, and nothing from a chat that has read a web
-      page, a file, an uploaded skill or a connector's answer. Each read is a model call billed like
-      an answer.
+      After every six messages you type in a chat, a model looks for sentences in which you say
+      something lasting about yourself, such as how you trade, and that bot's memory keeps them word
+      for word, marked noticed. A message that looks pasted is left out, and so is a chat that has
+      read a web page, a file, an uploaded skill or a connector's answer. Each read is a model call
+      billed like an answer.
     </SettingSwitchRow>
   )
 }

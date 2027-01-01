@@ -1,12 +1,12 @@
 //! What a noticing pass reads of a chat, and the one write it ends with
 //! (migration `131_agent_noticed_through`).
 
-use super::read::{verified, Item, Message};
-use super::Chat;
+use super::read::Item;
+use super::{words, Chat};
 use crate::agent::bots::lasting::Asker;
-use crate::agent::bots::memory::notes::{Action, Forgotten, Request};
+use crate::agent::bots::memory::notes::{Action, Request};
 use crate::agent::bots::memory::text::mask;
-use crate::agent::bots::memory::{self, service::update_in};
+use crate::agent::bots::memory::{self, service};
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::settings::{schema::MEMORY_NOTICE, Snapshot};
@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 /// The trader's messages a pass waits for.
 pub const NOTICE_EVERY: usize = 6;
-/// The messages one pass reads, the newest.
+/// The messages one pass looks at, the newest.
 const NOTICE_ROWS: i64 = 200;
 
 /// What a bot's journal calls a pass.
@@ -37,16 +37,11 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// What one pass reads.
 #[derive(Debug)]
 pub struct Unread {
-    /// The messages since the last pass, oldest first.
-    pub messages: Vec<Message>,
-    /// The last of them.
+    /// What the trader wrote since the last pass, oldest first, keys masked
+    /// and without what they pasted ([`words::looks_pasted`]).
+    pub messages: Vec<String>,
+    /// The last message looked at.
     through: i64,
-}
-
-impl Unread {
-    fn from_trader(&self) -> usize {
-        self.messages.iter().filter(|m| m.trader).count()
-    }
 }
 
 /// What there is for a pass.
@@ -66,7 +61,7 @@ pub fn unread(app: &AppState, chat: &Chat) -> Result<Found> {
     if !is_there(&conn, chat)? {
         return Ok(Found::Nothing);
     }
-    let Some(unread) = since_last(&conn, chat.id)?.filter(|u| u.from_trader() >= NOTICE_EVERY)
+    let Some(unread) = since_last(&conn, chat.id)?.filter(|u| u.messages.len() >= NOTICE_EVERY)
     else {
         return Ok(Found::Nothing);
     };
@@ -79,9 +74,10 @@ pub fn unread(app: &AppState, chat: &Chat) -> Result<Found> {
     Ok(Found::Nothing)
 }
 
-/// Keep what holds of `items` and mark the chat read, both or neither. The
-/// number of facts kept: none once the pass was stopped, noticing switched
-/// off or the chat deleted, or when the chat has read outside text meanwhile.
+/// Keep the sentences `items` point at and mark the chat read, both or
+/// neither. The number of sentences kept: none once the pass was stopped,
+/// noticing switched off or the chat deleted, or when the chat has read
+/// outside text meanwhile.
 pub fn keep(
     app: &AppState,
     chat: &Chat,
@@ -99,18 +95,24 @@ pub fn keep(
     }
     let asker = asker(chat);
     let outside = asker.waits(&tx);
-    let forgotten = Forgotten::of(&memory::store::read(&tx, &chat.owner)?);
     let mut kept = 0;
-    for item in verified(items, &unread.messages, &forgotten) {
+    for item in items {
+        let Some(sentence) = words::sentence_of(&item.quote, &unread.messages) else {
+            continue;
+        };
+        let memory = memory::store::read(&tx, &chat.owner)?;
+        if !words::is_new(&sentence, &memory, service::today(app)) {
+            continue;
+        }
         let request = Request {
             action: Action::Append,
-            text: item.fact.clone(),
+            text: words::note(&sentence),
             old_text: String::new(),
             until: item.until.clone(),
             noticed: true,
         };
-        // One the memory refuses, or has already, is left out.
-        let told = update_in(app, &tx, &asker, &request)?;
+        // One the memory refuses is left out.
+        let told = service::update_in(app, &tx, &asker, &request)?;
         kept += usize::from(told.is_ok_and(|told| told.notice.is_some()));
     }
     set_noticed_through(&tx, chat.id, unread.through)?;
@@ -147,7 +149,7 @@ fn is_there(conn: &Connection, chat: &Chat) -> Result<bool> {
 }
 
 fn passed_over(app: &AppState, chat: &Chat, unread: &Unread) {
-    let messages = json!({"messages": unread.from_trader()});
+    let messages = json!({"messages": unread.messages.len()});
     in_journal(app, chat, messages, false, OUTSIDE_TEXT);
 }
 
@@ -162,22 +164,18 @@ fn in_journal(app: &AppState, chat: &Chat, args: serde_json::Value, ok: bool, st
     audit::write(app, row);
 }
 
-/// The questions and answers of a chat after the last pass.
+/// What the trader wrote in a chat after the last pass.
 fn since_last(conn: &Connection, chat: i64) -> Result<Option<Unread>> {
     let mut rows = conn.prepare(
-        "SELECT m.id, m.role = 'user', m.content
+        "SELECT m.id, m.content
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
-         WHERE c.id = ?1 AND m.role IN ('user', 'assistant')
+         WHERE c.id = ?1 AND m.role = 'user'
            AND m.id > COALESCE(c.noticed_through, 0)
          ORDER BY m.id DESC LIMIT ?2",
     )?;
     let mut newest_first = rows
         .query_map(params![chat, NOTICE_ROWS], |r| {
-            let message = Message {
-                trader: r.get(1)?,
-                text: mask(&r.get::<_, String>(2)?),
-            };
-            Ok((r.get::<_, i64>(0)?, message))
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let Some((through, _)) = newest_first.first() else {
@@ -185,8 +183,11 @@ fn since_last(conn: &Connection, chat: i64) -> Result<Option<Unread>> {
     };
     let through = *through;
     newest_first.reverse();
+    let typed = newest_first
+        .iter()
+        .filter(|(_, message)| !words::looks_pasted(message));
     Ok(Some(Unread {
-        messages: newest_first.into_iter().map(|(_, m)| m).collect(),
+        messages: typed.map(|(_, message)| mask(message)).collect(),
         through,
     }))
 }

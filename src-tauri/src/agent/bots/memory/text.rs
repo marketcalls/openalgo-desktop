@@ -92,8 +92,17 @@ impl Phrase {
 
     /// Where the phrase first stands as words of its own.
     pub fn find(&self, text: &str) -> Option<Range<usize>> {
+        self.find_from(text, 0)
+    }
+
+    /// Every place the phrase stands as words of its own.
+    pub fn find_all(&self, text: &str) -> Vec<Range<usize>> {
+        let first = self.find(text);
+        std::iter::successors(first, |last| self.find_from(text, last.end)).collect()
+    }
+
+    fn find_from(&self, text: &str, mut from: usize) -> Option<Range<usize>> {
         let word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut from = 0;
         while let Some(found) = self.0.find_at(text, from) {
             let before = text[..found.start()].chars().next_back();
             let after = text[found.end()..].chars().next();
