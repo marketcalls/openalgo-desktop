@@ -241,7 +241,7 @@ fn load(
         let cells = row
             .iter()
             .zip(columns)
-            .map(|(value, (_, t))| Cell(value, *t));
+            .map(|(value, (_, t))| Cell(value, t));
         insert.execute(params_from_iter(cells))?;
     }
     Ok(())
