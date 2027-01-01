@@ -59,6 +59,16 @@ pub(super) fn messages_stored(h: &Harness) -> i64 {
         .unwrap()
 }
 
+/// The answers the chats hold, oldest first.
+fn answers_stored(h: &Harness) -> Vec<String> {
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let mut st = conn
+        .prepare("SELECT content FROM ag_message WHERE role = 'assistant' ORDER BY id")
+        .unwrap();
+    let rows = st.query_map([], |r| r.get(0)).unwrap();
+    rows.collect::<rusqlite::Result<_>>().unwrap()
+}
+
 #[tokio::test]
 async fn an_answer_goes_on_when_the_page_is_left() {
     let (reply, go_on) = held("Hel", Reply::Text(vec!["lo"]));
@@ -442,13 +452,20 @@ async fn a_quit_stores_what_the_answer_had() {
     within("the quit", h.ctx().shutdown()).await;
     let f = rest(body).await;
     assert_eq!(f[0]["message"], crate::agent::run::CLOSING_MESSAGE);
-    let conn = h.ctx().sqlite.conn().unwrap();
-    let kept: String = conn
-        .query_row(
-            "SELECT content FROM ag_message WHERE role = 'assistant'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(kept, "Half an answer");
+    assert_eq!(answers_stored(&h), ["Half an answer"]);
+}
+
+/// The Agent's own part of the quit waits for it: nothing else of the
+/// shutdown, which happens to take longer, is left to do so. Nothing is
+/// awaited between the wait and the look.
+#[tokio::test]
+async fn the_agent_is_finished_once_its_answer_is_stored() {
+    let (reply, _go_on) = held("Half an answer", Reply::Text(vec!["."]));
+    let h = harness(vec![reply]).await;
+    let (_, _page) = asked_until_words(&h, json!({"message": "hi"})).await;
+    let agent = &h.ctx().agent;
+    assert_eq!(agent.stop_all(), 1);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    agent.finish(deadline).await;
+    assert_eq!(answers_stored(&h), ["Half an answer"]);
 }
