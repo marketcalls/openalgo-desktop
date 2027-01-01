@@ -58,6 +58,9 @@ pub const MCP_ENABLED: &str = "mcp_enabled";
 pub const MONTHLY_SPEND_LIMIT_USD: &str = "monthly_spend_limit_usd";
 /// Whether a chat shows each answer's tokens and cost.
 pub const SHOW_USAGE: &str = "show_usage";
+/// What Enter does while a chat answers: `steer` sends the message into the
+/// answer, `queue` after it.
+pub const FOLLOW_UP_DEFAULT: &str = "follow_up_default";
 
 /// `off`, `low`, `medium`, `high`: a model's thinking effort.
 pub const REASONING_EFFORTS: &[&str] = &["off", "low", "medium", "high"];
@@ -194,6 +197,14 @@ pub const FIELDS: &[Field] = &[
         None,
     ),
     field(SHOW_USAGE, Kind::Bool, Shipped::Bool(false)),
+    Field {
+        key: FOLLOW_UP_DEFAULT,
+        kind: Kind::Enum,
+        default: Shipped::Text("steer"),
+        min: None,
+        max: None,
+        choices: &["queue", "steer"],
+    },
 ];
 
 /// The voice block, seeded as rows by migration 098 as the web's

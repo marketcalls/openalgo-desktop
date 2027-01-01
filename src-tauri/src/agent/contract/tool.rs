@@ -266,13 +266,21 @@ pub trait AgentTool: Send + Sync {
     }
 }
 
-/// What the trader typed for a turn. Its clones are one text.
+/// What the trader typed for a turn, with what they sent into it since. Its
+/// clones are one text: a tool built before a message came knows its words.
 #[derive(Debug, Clone, Default)]
 pub struct OperatorWords(Arc<Mutex<String>>);
 
 impl OperatorWords {
     pub fn text(&self) -> String {
         self.0.lock().clone()
+    }
+
+    /// The trader sent more while the answer was written.
+    pub fn add(&self, typed: &str) {
+        let mut text = self.0.lock();
+        text.push_str("\n\n");
+        text.push_str(typed);
     }
 }
 

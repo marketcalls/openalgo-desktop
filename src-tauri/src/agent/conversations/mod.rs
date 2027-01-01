@@ -13,6 +13,7 @@ pub mod store;
 
 use crate::agent::chat::{self, Caller};
 use crate::agent::contract::tool::Surface;
+use crate::agent::follow_ups;
 use crate::agent::models;
 use crate::agent::reply::{Refusal, NOT_FOUND};
 use crate::state::AppState;
@@ -76,20 +77,26 @@ pub async fn list(
     let surfaces = surfaces_of(surface)?;
     let limit = limit_of(limit, 100, 200)?;
     let user = user.to_string();
-    let rows = app
+    let (rows, waiting) = app
         .blocking(move |ctx| {
-            store::list_conversations(&*ctx.sqlite.conn()?, &user, &surfaces, limit)
+            let conn = ctx.sqlite.conn()?;
+            let rows = store::list_conversations(&conn, &user, &surfaces, limit)?;
+            Ok((rows, follow_ups::store::counts(&conn)?))
         })
         .await
         // The web answers an empty list when the read fails.
         .unwrap_or_else(|e| {
             tracing::error!("Could not list agent conversations: {}", e);
-            Vec::new()
+            Default::default()
         });
     let running = app.agent.runs().running_ids();
     let rows: Vec<Value> = rows
         .iter()
-        .map(|c| shown(c, running.contains(&c.id)))
+        .map(|c| {
+            let mut row = shown(c, running.contains(&c.id));
+            row["queued"] = json!(waiting.get(&c.id).copied().unwrap_or(0));
+            row
+        })
         .collect();
     Ok(json!({"status": "success", "data": rows}))
 }
@@ -283,6 +290,7 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
     if !removed {
         return Err(Refusal::new(404, NOT_FOUND, None));
     }
+    app.agent.follow_ups().forget_chat(id);
     Ok(json!({"status": "success", "message": "Conversation deleted"}))
 }
 

@@ -4,14 +4,16 @@
 //! Database reads run on the blocking pool; every failure answers with the
 //! web's status and sentence before the stream opens.
 
-use super::{operator_history, paused_state, Caller, Refusal, NOT_FOUND};
+use super::{operator_history, paused_state, still_answering, Caller, Refusal, NOT_FOUND};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
 use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx};
 use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations::store::{self, Claim, Conversation};
+use crate::agent::follow_ups::{self, store::Asked};
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::run::client::{effective_effort, ModelClient};
+use crate::agent::run::steering::Switches;
 use crate::agent::run::{history, PausedState};
 use crate::agent::tools::build_tools;
 use crate::agent::usage::spend_cap;
@@ -235,6 +237,9 @@ pub struct RunParts {
     pub client: Arc<ModelClient>,
     /// Shown before the answer: the spend limit is close.
     pub notice: Option<String>,
+    /// What the question was sent with: a message goes into its answer only
+    /// when it was sent with the same.
+    pub switches: Switches,
 }
 
 fn model_refusal(e: ModelError) -> Refusal {
@@ -407,6 +412,10 @@ pub async fn run_parts(
         tools,
         client,
         notice,
+        switches: Switches {
+            trading: key.trading_asked,
+            web_search: key.web_search,
+        },
     })
 }
 
@@ -477,22 +486,74 @@ pub async fn store_user_message(
     }
 }
 
-/// The trader's last question in a conversation (the resume rebuilds the
-/// run from it); empty when there is none.
-pub async fn last_user_row(app: &Arc<AppState>, conversation: i64) -> store::Message {
-    app.blocking(move |ctx| store::last_message_of_role(&*ctx.sqlite.conn()?, conversation, "user"))
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(store::Message {
-            id: 0,
-            conversation_id: conversation,
-            role: "user".into(),
-            content: String::new(),
-            tools: json!([]),
-            notices: json!([]),
-            created_at: String::new(),
+/// Store waiting messages as the chat's next question and take them off its
+/// list, in one step; the question's id. Refused when an approval came up in
+/// the chat meanwhile, or the list no longer has them, and when it could not
+/// be stored: they would be asked again.
+pub async fn ask_waiting(
+    app: &Arc<AppState>,
+    conversation: i64,
+    ids: &[i64],
+    message: &str,
+    notices: Option<Value>,
+) -> Result<i64, Refusal> {
+    let (ids, message, now) = (ids.to_vec(), message.to_string(), app.now());
+    let asked = app
+        .blocking(move |ctx| {
+            follow_ups::store::ask(
+                &*ctx.sqlite.conn()?,
+                conversation,
+                &ids,
+                &message,
+                notices.as_ref(),
+                now,
+            )
         })
+        .await
+        .map_err(|e| internal("Agent waiting question", e))?;
+    match asked {
+        Asked::Stored(id) => Ok(id),
+        Asked::WaitsForApproval => Err(still_answering()),
+        Asked::NotWaiting => Err(Refusal::new(404, follow_ups::NO_LONGER_WAITING, None)),
+        Asked::NoChat => Err(Refusal::new(404, CONVERSATION_GONE, None)),
+    }
+}
+
+/// What a paused run was asked.
+#[derive(Default)]
+pub struct AskedOfRun {
+    /// Its question, and what the trader sent into its answer.
+    pub words: String,
+    /// The run options its question recorded.
+    pub options: Value,
+}
+
+/// What a paused run was asked (the resume rebuilds the run from it); empty
+/// when that cannot be read, which gives the web tools no words to send.
+pub async fn words_of_run(app: &Arc<AppState>, conversation: i64, run_id: &str) -> AskedOfRun {
+    let run = run_id.to_string();
+    let rows = app
+        .blocking(move |ctx| store::words_of_run(&*ctx.sqlite.conn()?, conversation, &run))
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(
+                "The question of a paused Agent run could not be read: {}",
+                e
+            );
+            Vec::new()
+        });
+    AskedOfRun {
+        words: rows
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        options: rows
+            .into_iter()
+            .next()
+            .map(|m| m.notices)
+            .unwrap_or_default(),
+    }
 }
 
 /// The answer when a resume finds the approval gone.

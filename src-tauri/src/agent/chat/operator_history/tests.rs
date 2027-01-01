@@ -14,6 +14,7 @@ fn row(role: &str, content: &str) -> Message {
         content: content.into(),
         tools: json!([]),
         notices: json!([]),
+        sent_mid_turn: false,
         created_at: String::new(),
     }
 }

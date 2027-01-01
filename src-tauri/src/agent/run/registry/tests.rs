@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::contract::frames::Frame;
+use crate::agent::run::steering::Switches;
 
 fn reg() -> Arc<LiveTurns> {
     Arc::new(LiveTurns::default())
@@ -51,7 +52,8 @@ async fn only_a_session_that_reads_an_answer_can_stop_it() {
     assert!(token.is_cancelled());
 }
 
-/// The web queues the second question, which comes with the queue.
+/// The web's `live_turns.begin`; a question for a chat that answers goes the
+/// way of `crate::agent::follow_ups`.
 #[tokio::test]
 async fn a_chat_answers_one_question_at_a_time_and_another_chat_is_free() {
     let reg = reg();
@@ -276,4 +278,92 @@ async fn a_chat_only_held_for_an_edit_is_told_to_nobody() {
     let told = told_by(&reg);
     drop(ask(&reg, 1, "", true).await.unwrap());
     assert!(told.lock().is_empty());
+}
+
+/// The web's `test_a_turn_that_ends_beside_a_newer_one_leaves_the_queue_to_it`:
+/// told once the chat can take its next question, so the next one is never
+/// begun beside the answer that just ended.
+#[tokio::test]
+async fn a_chat_is_told_free_when_its_answer_is_over_and_not_after_an_edit() {
+    let reg = reg();
+    let free = Arc::new(Mutex::new(Vec::new()));
+    reg.on_free({
+        let (free, reg) = (free.clone(), Arc::downgrade(&reg));
+        move |conversation| {
+            let running = reg.upgrade().map(|r| r.is_running(conversation));
+            free.lock().push((conversation, running));
+        }
+    });
+    let a = ask(&reg, 1, "r1", true).await.unwrap();
+    reg.stored(a.turn());
+    assert!(free.lock().is_empty(), "its last frames still go out");
+    drop(a);
+    assert_eq!(*free.lock(), [(1, Some(false))]);
+    drop(ask(&reg, 2, "", true).await.unwrap());
+    assert_eq!(free.lock().len(), 1, "an edit's own question follows");
+}
+
+fn message(session: &str) -> Steered {
+    Steered {
+        ids: vec![1],
+        words: "and?".into(),
+        told: "and?".into(),
+        session: session.into(),
+    }
+}
+
+const ON: Switches = Switches {
+    trading: false,
+    web_search: true,
+};
+
+#[tokio::test]
+async fn a_message_goes_only_into_an_answer_that_is_written_on() {
+    let reg = reg();
+    let steer = |to: i64| reg.steer(to, message("a"), &|| true);
+    assert!(!steer(1), "nothing is answered");
+    let a = ask(&reg, 1, "r1", true).await.unwrap();
+    assert!(!steer(1), "the run has not begun");
+    a.turn().steering().open(ON);
+    assert!(steer(1));
+    assert!(!steer(2), "another chat");
+    assert!(!reg.steer(1, message("a"), &|| false), "signed out");
+    a.turn().stop();
+    assert!(!steer(1), "it was told to stop");
+    assert_eq!(a.turn().steering().take().len(), 1);
+
+    let b = ask(&reg, 3, "r2", true).await.unwrap();
+    b.turn().steering().open(ON);
+    b.turn().ending();
+    assert!(!steer(3), "it is being stored");
+}
+
+/// A message sent at the very moment its session ends is refused or taken
+/// out again, never read by the answer another session started.
+#[test]
+fn a_message_and_the_end_of_its_session_never_miss_each_other() {
+    use crate::session::web::WebSessionStore;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (sessions, turns) = (Arc::new(WebSessionStore::new()), reg());
+    let told = turns.clone();
+    sessions.on_ended(move |ids| told.sessions_ended(ids));
+    let answering = runtime.block_on(ask(&turns, 1, "r1", true)).unwrap();
+    answering.turn().steering().open(ON);
+    let now = chrono::Utc::now();
+    for i in 0..500 {
+        let s = sessions.create(now);
+        sessions.update(&s.id, |x| x.user = Some("trader".into()));
+        let start = Arc::new(std::sync::Barrier::new(2));
+        let ends = std::thread::spawn({
+            let (sessions, start, id) = (sessions.clone(), start.clone(), s.id.clone());
+            move || {
+                start.wait();
+                sessions.remove(&id);
+            }
+        });
+        start.wait();
+        turns.steer(1, message(&s.id), &|| sessions.is_signed_in(&s.id, now));
+        ends.join().unwrap();
+        assert!(answering.turn().steering().take().is_empty(), "round {}", i);
+    }
 }

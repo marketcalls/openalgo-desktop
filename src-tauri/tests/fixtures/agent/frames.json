@@ -12,6 +12,7 @@
     "confirm",
     "notice",
     "usage",
+    "steered",
     "error",
     "done"
   ],
@@ -202,6 +203,22 @@
       {
         "name": "ttft_ms",
         "default": null
+      }
+    ],
+    "steered": [
+      {
+        "name": "content",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "message_id",
+        "default": ""
+      },
+      {
+        "name": "answer_id",
+        "default": ""
       }
     ],
     "error": [
@@ -477,6 +494,24 @@
         "ttft_ms": null
       },
       "sse": "data: {\"type\":\"usage\",\"input_tokens\":5,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"subscription\",\"model\":\"chatgpt/gpt-5.4\",\"ttft_ms\":null}\n\n"
+    },
+    {
+      "dict": {
+        "type": "steered",
+        "content": "",
+        "message_id": "",
+        "answer_id": ""
+      },
+      "sse": "data: {\"type\":\"steered\",\"content\":\"\",\"message_id\":\"\",\"answer_id\":\"\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "steered",
+        "content": "only the June expiry",
+        "message_id": 12,
+        "answer_id": 11
+      },
+      "sse": "data: {\"type\":\"steered\",\"content\":\"only the June expiry\",\"message_id\":12,\"answer_id\":11}\n\n"
     },
     {
       "dict": {

@@ -11,6 +11,7 @@
 //! dropped and followers are told to wait for the stored answer; the answer
 //! itself goes on.
 
+use super::steering::Steering;
 use crate::agent::contract::frames::{sse, DoneReason, ErrorKind, Frame};
 use axum::body::Bytes;
 use parking_lot::Mutex;
@@ -72,6 +73,8 @@ pub struct LiveTurn {
     cancel: CancellationToken,
     /// Whether the pages were last told that it is being written.
     told_running: AtomicBool,
+    /// What the trader sends into it.
+    steering: Steering,
     tape: Mutex<Tape>,
     /// Moves on every change of the tape.
     news: watch::Sender<()>,
@@ -97,6 +100,7 @@ impl LiveTurn {
             goes_on,
             cancel: CancellationToken::new(),
             told_running: AtomicBool::new(false),
+            steering: Steering::default(),
             tape: Mutex::new(Tape {
                 frames: Vec::new(),
                 bytes: 0,
@@ -113,6 +117,11 @@ impl LiveTurn {
 
     pub fn run_id(&self) -> &str {
         &self.run_id
+    }
+
+    /// The messages sent into it.
+    pub fn steering(&self) -> &Steering {
+        &self.steering
     }
 
     pub fn goes_on(&self) -> bool {
@@ -141,6 +150,7 @@ impl LiveTurn {
     /// Their pages read nothing more of it, and it is forgotten once nobody
     /// signed in has read it. Whether it stopped.
     pub(super) fn sessions_ended(&self, ended: &[String]) -> bool {
+        self.steering.sessions_ended(ended);
         let stops = ended.contains(&self.started_by);
         if stops {
             self.cancel.cancel();
@@ -225,8 +235,10 @@ impl LiveTurn {
         self.news.send_replace(());
     }
 
-    /// The run is done and only stores its answer from here.
+    /// The run is done and only stores its answer from here: it takes no
+    /// message any more.
     pub fn ending(&self) {
+        self.steering.close();
         self.move_to(Phase::Ending);
     }
 

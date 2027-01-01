@@ -48,14 +48,24 @@ pub struct Streaming {
     pub slot: Option<Slot>,
 }
 
-/// What a chat that is still answering tells the next question or approval
-/// (409, kind `busy`). The web queues the question; the desktop has no
-/// queue yet.
+/// What a chat that is still answering tells an approval, an edit and a
+/// spoken question (409, kind `busy`). Any other message goes into the
+/// answer or waits for its end ([`crate::agent::follow_ups`]).
 pub const STILL_ANSWERING: &str = "A reply is still running in this conversation. Wait for it to finish, or stop it, then send this again.";
+
+/// Whether a question was refused only because its chat answers, or waits
+/// for an approval.
+pub(crate) fn is_still_answering(r: &Refusal) -> bool {
+    r.status == 409 && r.body["kind"] == "busy"
+}
+
+pub(crate) fn still_answering() -> Refusal {
+    Refusal::new(409, STILL_ANSWERING, Some(json!({"kind": "busy"})))
+}
 
 /// A request whose session ended while it was being checked, answered as
 /// every route answers a signed-out browser.
-fn signed_out() -> Refusal {
+pub(crate) fn signed_out() -> Refusal {
     Refusal::new(401, "Not authenticated", None)
 }
 
@@ -79,7 +89,7 @@ pub(crate) async fn hold(
         goes_on: surface != Surface::Voice,
     };
     app.agent.runs().begin(ask).await.map_err(|e| match e {
-        NotBegun::Busy => Refusal::new(409, STILL_ANSWERING, Some(json!({"kind": "busy"}))),
+        NotBegun::Busy => still_answering(),
         NotBegun::SignedOut => signed_out(),
     })
 }
@@ -106,24 +116,27 @@ async fn hold_and_build(
     Ok((answering, parts?))
 }
 
-/// `POST /agent/api/chat/stream`: one turn of a conversation.
+/// One turn of a conversation: a question typed now, or the messages
+/// `waiting` of its list as one (`POST /agent/api/chat/stream` and
+/// [`crate::agent::follow_ups`]).
 pub async fn start(
     app: &Arc<AppState>,
     caller: &Caller,
-    body: Map<String, Value>,
+    body: &Map<String, Value>,
+    waiting: &[i64],
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
     let api_key = build::preconditions(app).await?;
-    let message = request::message_of(&body)?;
-    let surface = request::surface_of(&body)?;
-    let effort = request::effort_of(&body)?;
+    let message = request::message_of(body)?;
+    let surface = request::surface_of(body)?;
+    let effort = request::effort_of(body)?;
     let files = attachments::parse_attachments(body.get("attachments"))
         .map_err(|e| Refusal::new(400, e.0, Some(json!({"kind": "input"}))))?;
-    let web_search = request::web_search_of(&body);
-    let model_id = build::model_id_of(&body)?;
+    let web_search = request::web_search_of(body);
+    let model_id = build::model_id_of(body)?;
     let (conversation, opened_here) =
-        build::conversation_for(app, caller, &body, &message, surface).await?;
+        build::conversation_for(app, caller, body, &message, surface).await?;
     let lines = request::runtime_lines(body.get("chart_context"));
     let key = Turnkey {
         caller: caller.clone(),
@@ -132,7 +145,7 @@ pub async fn start(
         surface,
         api_key,
         operator_message: message.clone(),
-        trading_asked: request::trading_asked(&body),
+        trading_asked: request::trading_asked(body),
         web_search,
         chart_context: body
             .get("chart_context")
@@ -161,7 +174,10 @@ pub async fn start(
         attachments::stored_metadata(&files),
     );
     build::keep_first_model(app, conversation.id, model_id).await;
-    let user_row = build::store_user_message(app, conversation.id, &message, notices).await?;
+    let user_row = match waiting {
+        [] => build::store_user_message(app, conversation.id, &message, notices).await?,
+        ids => Some(build::ask_waiting(app, conversation.id, ids, &message, notices).await?),
+    };
     let input = model_input(&message, &files);
     Ok(launch(
         app,
@@ -224,7 +240,9 @@ fn launch(
         history,
         client,
         notice,
+        switches,
     } = parts;
+    let surface = ctx.surface;
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
@@ -238,6 +256,9 @@ fn launch(
         user_message_id,
         start,
     };
+    if surface != Surface::Voice {
+        turn.steering().open(switches);
+    }
     held.answering.started();
     if let Some(message) = notice {
         turn.push(&Frame::Notice {
@@ -323,8 +344,8 @@ pub async fn resume(
     .filter(|n| !n.is_empty());
     let surface = request::surface_of(&body)?;
     let effort = request::effort_of(&body)?;
-    let last_user = build::last_user_row(app, conversation.id).await;
-    let (stored_effort, stored_lines, stored_web) = request::run_options_of(&last_user.notices);
+    let asked = build::words_of_run(app, conversation.id, &run_id).await;
+    let (stored_effort, stored_lines, stored_web) = request::run_options_of(&asked.options);
     let lines = Some(request::runtime_lines(body.get("chart_context")))
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
@@ -337,7 +358,7 @@ pub async fn resume(
         conversation,
         surface,
         api_key,
-        operator_message: last_user.content.clone(),
+        operator_message: asked.words,
         trading_asked: request::trading_asked(&body),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),

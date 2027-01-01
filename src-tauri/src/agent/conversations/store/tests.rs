@@ -6,6 +6,7 @@ fn db() -> Connection {
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
+    crate::agent::follow_ups::store::migrate(&c).unwrap();
     c
 }
 
@@ -216,6 +217,7 @@ fn from_before_the_floor(named: &str) -> Connection {
     .unwrap();
     c.execute_batch(named).unwrap();
     migrate_identity(&c).unwrap();
+    crate::agent::follow_ups::store::migrate(&c).unwrap();
     c
 }
 
@@ -289,4 +291,74 @@ fn only_an_approval_that_still_waits_is_open() {
     assert!(open(t0() + Duration::minutes(10)).is_empty(), "expired");
     claim_paused(&c, "r1", "trader", t0()).unwrap();
     assert!(open(t0()).is_empty(), "answered");
+}
+
+/// The web's `_question_row` (D-004): a resume takes its run options from
+/// the question that opened the run, never from a message sent into its
+/// answer, and not from a later question either.
+#[test]
+fn a_paused_run_was_asked_its_question_and_what_was_sent_into_it() {
+    let c = db();
+    let conv = create_conversation(&c, "trader", None, "chat", t0())
+        .unwrap()
+        .id;
+    let add = |role: &str, content: &str, sent_mid_turn: bool| {
+        let message = NewMessage {
+            role,
+            content,
+            tools: None,
+            notices: None,
+            sent_mid_turn,
+        };
+        insert_message(&c, conv, &message, t0())
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let asked = |run: &str| -> Vec<String> {
+        words_of_run(&c, conv, run)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.content)
+            .collect()
+    };
+    assert!(asked("r1").is_empty());
+    add("user", "earlier", false);
+    add("assistant", "yes", false);
+    let question = add("user", "buy 1 SBIN", false);
+    add("assistant", "Looking", false);
+    let sent_in = add("user", "make it 2", true);
+    add("user", "as CNC", true);
+    add("assistant", "", false);
+    let pause = |pending: Value| {
+        save_paused(
+            &c,
+            &PausedRow {
+                run_id: "r1".into(),
+                conversation_id: conv,
+                session_id: "s".into(),
+                user_id: "trader".into(),
+                pending: pending.to_string(),
+                paused_at: stamp(t0()),
+                expires_at: stamp(t0() + Duration::minutes(10)),
+            },
+        )
+        .unwrap();
+    };
+    let whole = ["buy 1 SBIN", "make it 2", "as CNC"];
+    pause(json!({"user_message_id": question}));
+    assert_eq!(asked("r1"), whole);
+    add("user", "and why?", false);
+    assert_eq!(asked("r1"), whole, "a later question is not this run's");
+    assert_eq!(asked("another run"), ["and why?"]);
+    // A run kept before its question was named, or one that names a message
+    // sent into an answer.
+    for pending in [
+        json!({"user_message_id": ""}),
+        json!({"user_message_id": sent_in}),
+        json!({}),
+    ] {
+        pause(pending);
+        assert_eq!(asked("r1"), ["and why?"]);
+    }
 }

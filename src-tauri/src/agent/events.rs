@@ -7,8 +7,9 @@
 //! time the socket connects). Only signed-in connections are pushed to.
 //!
 //! `agent_conversations` `{"conversation_id": int, "running": bool}`: an
-//! answer started or ended in that conversation. The web's other events come
-//! with the parts they speak of.
+//! answer started or ended in that conversation. `agent_queue`
+//! `{"conversation_id": int}`: what waits there changed. The web's other
+//! events come with the parts they speak of.
 
 use crate::state::AppState;
 use serde_json::json;
@@ -20,4 +21,13 @@ pub const CONVERSATIONS: &str = "agent_conversations";
 pub fn turn_changed(app: &AppState, conversation: i64, running: bool) {
     let what = json!({"conversation_id": conversation, "running": running});
     app.ui.emit_signed_in(None, CONVERSATIONS, &what);
+}
+
+/// The web's `events.QUEUE`.
+pub const QUEUE: &str = "agent_queue";
+
+/// A message was sent to a conversation that answers, or left its list.
+pub fn queue_changed(app: &AppState, conversation: i64) {
+    let what = json!({"conversation_id": conversation});
+    app.ui.emit_signed_in(None, QUEUE, &what);
 }

@@ -81,8 +81,30 @@ impl TurnRecorder {
                 self.paused = true;
                 self.notices.push(frame.to_value());
             }
-            Frame::Reasoning { .. } | Frame::ChartCommand { .. } | Frame::Done { .. } => {}
+            Frame::Reasoning { .. }
+            | Frame::ChartCommand { .. }
+            | Frame::Steered { .. }
+            | Frame::Done { .. } => {}
         }
+    }
+
+    /// What was written up to here, as an answer of its own; what follows is
+    /// another answer of the same run. The usage counts for the whole run,
+    /// so it stays with the last one.
+    pub fn split(&mut self) -> TurnRecorder {
+        let next = TurnRecorder {
+            run_id: self.run_id.clone(),
+            session_id: self.session_id.clone(),
+            usage: self.usage.take(),
+            ..TurnRecorder::default()
+        };
+        std::mem::replace(self, next)
+    }
+
+    /// Undo a [`TurnRecorder::split`] nothing was written after.
+    pub fn rejoin(&mut self, mut before: TurnRecorder) {
+        before.usage = self.usage.take();
+        *self = before;
     }
 
     pub fn content(&self) -> &str {
@@ -202,5 +224,44 @@ mod tests {
         assert_eq!(side[5]["content"], "ab");
         assert_eq!(side[6]["input_tokens"], 2);
         assert_eq!(side[7]["run_id"], "r1");
+    }
+
+    /// The web's `_TurnRecorder.steered`: the run's usage stands once, under
+    /// its last answer, and each answer names the run an edit forgets.
+    #[test]
+    fn a_message_taken_in_ends_one_answer_and_begins_the_next() {
+        let kinds = |r: &TurnRecorder| -> Vec<String> {
+            let side = r.sidecar().unwrap_or_default();
+            side.as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| e["type"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let text = |delta: &str| Frame::Token {
+            delta: delta.into(),
+        };
+        let mut r = TurnRecorder::default();
+        r.observe(&Frame::Start {
+            run_id: "r1".into(),
+            session_id: "s1".into(),
+            conversation_id: WireId::Number(1),
+            user_message_id: WireId::Number(2),
+        });
+        r.observe(&text("One."));
+        r.observe(&Frame::Usage(Usage::default()));
+        let before = r.split();
+        assert_eq!(before.content(), "One.");
+        assert_eq!(kinds(&before), ["run"]);
+        assert!(!r.split().has_content(), "a second message right after it");
+        r.observe(&text("Two."));
+        assert_eq!(r.content(), "Two.");
+        assert_eq!(kinds(&r), ["usage", "run"]);
+
+        // Not stored: the answer goes on as if it was never taken apart.
+        let before = r.split();
+        r.rejoin(before);
+        assert_eq!(r.content(), "Two.");
+        assert_eq!(kinds(&r), ["usage", "run"]);
     }
 }

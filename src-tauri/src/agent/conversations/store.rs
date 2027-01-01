@@ -10,6 +10,8 @@
 //! - `ag_run`: each run's own messages as the model saw them (the user's
 //!   input, the answers, the tool calls and results), replayed into later
 //!   turns (agno's session store on the web).
+//! - `ag_queued_message`: what the trader sent while a chat answered
+//!   ([`crate::agent::follow_ups::store`]).
 //! - `ag_paused_run`: a run waiting for the trader's approval: its pending
 //!   calls, its expiry, and the state a resume claims under one statement.
 //!
@@ -21,6 +23,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
+/// How a time is stored: UTC, in an order that sorts.
 pub(crate) const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
 
 pub(crate) fn stamp(now: DateTime<Utc>) -> String {
@@ -195,6 +198,9 @@ pub struct Message {
     pub content: String,
     pub tools: Value,
     pub notices: Value,
+    /// Sent into an answer while it was written, so it began no run and
+    /// carries no run options.
+    pub sent_mid_turn: bool,
     pub created_at: String,
 }
 
@@ -212,7 +218,8 @@ impl Message {
             content: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
             tools: json_list(r.get(4)?),
             notices: json_list(r.get(5)?),
-            created_at: r.get(6)?,
+            sent_mid_turn: r.get(6)?,
+            created_at: r.get(7)?,
         })
     }
 
@@ -225,12 +232,14 @@ impl Message {
             "content": self.content,
             "tools": self.tools,
             "notices": self.notices,
+            "sent_mid_turn": self.sent_mid_turn,
             "created_at": iso(&self.created_at),
         })
     }
 }
 
-const MESSAGE_COLUMNS: &str = "id, conversation_id, role, content, tools, notices, created_at";
+const MESSAGE_COLUMNS: &str =
+    "id, conversation_id, role, content, tools, notices, sent_mid_turn, created_at";
 
 /// Open a conversation, numbered above every one there ever was.
 pub fn create_conversation(
@@ -350,8 +359,8 @@ pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()>
     Ok(())
 }
 
-/// Delete a conversation with its messages, runs and paused runs; false
-/// when it is not the user's.
+/// Delete a conversation with its messages, waiting ones included, its runs
+/// and paused runs; false when it is not the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let owned: Option<i64> = tx
@@ -367,6 +376,10 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
     tx.execute("DELETE FROM ag_message WHERE conversation_id = ?1", [id])?;
     tx.execute("DELETE FROM ag_run WHERE conversation_id = ?1", [id])?;
     tx.execute("DELETE FROM ag_paused_run WHERE conversation_id = ?1", [id])?;
+    tx.execute(
+        "DELETE FROM ag_queued_message WHERE conversation_id = ?1",
+        [id],
+    )?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(true)
@@ -379,6 +392,7 @@ pub struct NewMessage<'a> {
     pub content: &'a str,
     pub tools: Option<&'a Value>,
     pub notices: Option<&'a Value>,
+    pub sent_mid_turn: bool,
 }
 
 /// Append one message and move its conversation to the top, in one
@@ -397,6 +411,7 @@ pub fn add_message(
         content,
         tools,
         notices,
+        sent_mid_turn: false,
     };
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let stored = insert_message(&tx, conversation_id, &message, now)?;
@@ -421,14 +436,16 @@ pub fn insert_message(
         return Ok(None);
     }
     tx.execute(
-        "INSERT INTO ag_message (conversation_id, role, content, tools, notices, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO ag_message
+            (conversation_id, role, content, tools, notices, sent_mid_turn, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             conversation_id,
             message.role,
             message.content,
             as_text(message.tools),
             as_text(message.notices),
+            message.sent_mid_turn,
             ts
         ],
     )?;
@@ -439,6 +456,7 @@ pub fn insert_message(
         content: message.content.into(),
         tools: message.tools.cloned().unwrap_or_else(|| json!([])),
         notices: message.notices.cloned().unwrap_or_else(|| json!([])),
+        sent_mid_turn: message.sent_mid_turn,
         created_at: ts,
     }))
 }
@@ -476,20 +494,33 @@ pub fn rows_back_to(
     Ok(since.max(usual).min(most))
 }
 
-/// The newest message of a role (the resume's original question).
-pub fn last_message_of_role(
-    conn: &Connection,
-    conversation_id: i64,
-    role: &str,
-) -> Result<Option<Message>> {
+/// What the trader asked a paused run: the question that opened it, then
+/// what they sent into its answer. The question is the one the run kept,
+/// else the newest of the chat; empty when there is none.
+///
+/// SECURITY: only a question that opened a run comes first, for its run
+/// options are the resumed run's. A message sent into an answer has none,
+/// which reads as every switch on (the web's `_question_row`).
+pub fn words_of_run(conn: &Connection, conversation_id: i64, run_id: &str) -> Result<Vec<Message>> {
     let sql = format!(
-        "SELECT {} FROM ag_message WHERE conversation_id = ?1 AND role = ?2
-         ORDER BY id DESC LIMIT 1",
+        "SELECT {} FROM ag_message
+         WHERE conversation_id = ?1 AND role = 'user' AND id >= COALESCE(
+            (SELECT m.id FROM ag_message m JOIN ag_paused_run p
+                ON p.run_id = ?2 AND p.conversation_id = ?1
+                AND m.id = CASE WHEN json_valid(p.pending)
+                    THEN json_extract(p.pending, '$.user_message_id') END
+             WHERE m.conversation_id = ?1 AND m.role = 'user' AND m.sent_mid_turn = 0),
+            (SELECT MAX(id) FROM ag_message
+             WHERE conversation_id = ?1 AND role = 'user' AND sent_mid_turn = 0))
+         ORDER BY id",
         MESSAGE_COLUMNS
     );
-    Ok(conn
-        .query_row(&sql, params![conversation_id, role], Message::from_row)
-        .optional()?)
+    let mut st = conn.prepare(&sql)?;
+    let rows = st
+        .query_map(params![conversation_id, run_id], Message::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let sent_in = rows.iter().skip(1).take_while(|m| m.sent_mid_turn).count();
+    Ok(rows.into_iter().take(1 + sent_in).collect())
 }
 
 /// Remove one message and everything after it (by id), returning the

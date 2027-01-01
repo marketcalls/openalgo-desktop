@@ -205,6 +205,16 @@ pub enum Frame {
     Notice { level: NoticeLevel, message: String },
     /// The turn's running usage.
     Usage(Usage),
+    /// A message the trader sent while the answer was written, taken in: it
+    /// is stored as `message_id`, the answer before it as `answer_id` (`""`
+    /// when nothing was written yet), and what follows is a new answer.
+    Steered {
+        content: String,
+        #[serde(default)]
+        message_id: WireId,
+        #[serde(default)]
+        answer_id: WireId,
+    },
     /// The run failed; only a done frame follows.
     Error {
         message: String,
@@ -233,6 +243,7 @@ impl Frame {
             Frame::Confirm { .. } => "confirm",
             Frame::Notice { .. } => "notice",
             Frame::Usage(_) => "usage",
+            Frame::Steered { .. } => "steered",
             Frame::Error { .. } => "error",
             Frame::Done { .. } => "done",
         }
@@ -409,6 +420,11 @@ mod tests {
                 message: String::new(),
             },
             Frame::Usage(Usage::default()),
+            Frame::Steered {
+                content: String::new(),
+                message_id: WireId::default(),
+                answer_id: WireId::default(),
+            },
             Frame::Error {
                 message: String::new(),
                 kind: ErrorKind::Internal,

@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod follow_ups;
 mod live;
 mod model;
 mod sent_key;
@@ -873,19 +874,23 @@ async fn a_hundred_turns_leave_nothing_behind() {
         h.fake.wait_all_closed(),
     )
     .await;
-    // A spawn reaps the finished tasks; the no-op itself is the +1.
-    h.ctx().spawn(async {});
     assert_eq!(h.ctx().agent.slots().open(), 0, "stream slots left open");
     let tapes = h.ctx().agent.runs().tapes();
     assert!((1..=12).contains(&tapes), "{} tapes kept", tapes);
     h.ctx().agent.stop_all();
     assert_eq!(h.ctx().agent.runs().tapes(), 0, "tapes after a sign-out");
-    assert!(
-        h.ctx().task_count() <= tasks_before + 1,
-        "tasks left behind: {} (from {})",
-        h.ctx().task_count(),
-        tasks_before
-    );
+    // Each answer's end looks for what waits in its chat, in a task. A spawn
+    // reaps the finished ones; the no-op itself is the +1.
+    within("the tasks to end", async {
+        loop {
+            h.ctx().spawn(async {});
+            if h.ctx().task_count() <= tasks_before + 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     assert_eq!(h.fake.sent().len(), 100, "one model request a turn");
 }
 

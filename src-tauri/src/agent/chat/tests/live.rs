@@ -7,7 +7,7 @@ use crate::agent::contract::model::{ModelError, ModelResolver, ResolvedModel};
 use crate::agent::conversations::store;
 use tokio::sync::Notify;
 
-fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
+pub(super) fn held(first: &'static str, rest: Reply) -> (Reply, Arc<Notify>) {
     let go_on = Arc::new(Notify::new());
     (Reply::Held(first, go_on.clone(), Box::new(rest)), go_on)
 }
@@ -22,7 +22,7 @@ pub(super) fn order() -> Reply {
 
 /// Ask, and read until the model's first words: the conversation and the
 /// rest of the body.
-async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
+pub(super) async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
     let resp = crate::server::app(h.ctx().clone())
         .oneshot(h.request("POST", "/agent/api/chat/stream", Some(body)))
         .await
@@ -40,7 +40,7 @@ async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
     }
 }
 
-async fn chat_of(h: &Harness, conv: i64) -> Value {
+pub(super) async fn chat_of(h: &Harness, conv: i64) -> Value {
     let (s, v) = h
         .json("GET", &format!("/agent/api/conversations/{}", conv), None)
         .await;
@@ -118,25 +118,17 @@ async fn following_starts_nothing_and_says_when_there_is_nothing_to_follow() {
 }
 
 #[tokio::test]
-async fn a_chat_that_answers_refuses_a_second_question_and_an_edit() {
+async fn a_chat_that_answers_refuses_an_edit_and_leaves_the_others_free() {
     let (reply, go_on) = held("One", Reply::Text(vec!["."]));
     let h = harness(vec![reply, Reply::Text(vec!["Other."])]).await;
     let (conv, body) = asked_until_words(&h, json!({"message": "first"})).await;
-    let again = json!({"message": "second", "conversation_id": conv});
-    let (s, v) = h
-        .json("POST", "/agent/api/chat/stream", Some(again.clone()))
-        .await;
+    let first = chat_of(&h, conv).await["messages"][0]["id"].clone();
+    let edit = format!("/agent/api/conversations/{}/messages/{}", conv, first);
+    let (s, v) = h.json("DELETE", &edit, None).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(
         (v["kind"].as_str(), v["message"].as_str()),
         (Some("busy"), Some(crate::agent::chat::STILL_ANSWERING))
-    );
-    let first = chat_of(&h, conv).await["messages"][0]["id"].clone();
-    let edit = format!("/agent/api/conversations/{}/messages/{}", conv, first);
-    let (s, v) = h.json("DELETE", &edit, None).await;
-    assert_eq!(
-        (s, v["kind"].as_str()),
-        (StatusCode::CONFLICT, Some("busy"))
     );
     // Another chat is free meanwhile.
     let (s, f, _) = h
@@ -299,7 +291,7 @@ async fn an_answer_gives_its_place_back_however_it_ends() {
 
     let (start, body) = open_until_start(&h, json!({"message": "think"})).await;
     let chat = start["conversation_id"].clone();
-    let second = json!({"message": "and?", "conversation_id": chat});
+    let second = json!({"message": "and?", "conversation_id": chat, "surface": "voice"});
     let (s, _) = h.json("POST", ask, Some(second)).await;
     assert_eq!(s, StatusCode::CONFLICT);
     drop(body);

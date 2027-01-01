@@ -10,8 +10,8 @@
 //!   [`errors`]: a failure in the trader's words.
 //! - [`output`]: frames to the tape and the recorder; [`tape`]: the frames
 //!   pages follow; [`recorder`]: the stored answer; [`registry`]: the
-//!   answers being written now; [`sent_key`]: the key kept out of all of
-//!   them and of the log.
+//!   answers being written now; [`steering`]: messages sent into one;
+//!   [`sent_key`]: the key kept out of all of them and of the log.
 //!
 //! [`drive`] runs one turn as a task the app owns. A turn ends one way:
 //! `done` (stop, cancelled, incomplete), or a `confirm` with no `done` when
@@ -33,6 +33,7 @@ pub mod output;
 pub mod recorder;
 pub mod registry;
 pub mod sent_key;
+pub mod steering;
 pub mod tape;
 pub mod turn;
 pub mod usage;

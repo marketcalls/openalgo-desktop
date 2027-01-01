@@ -53,9 +53,12 @@ pub struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    /// Ask the model until the turn ends.
+    /// Ask the model until the turn ends. What the trader sends meanwhile is
+    /// taken in before each round, and once more when the model is done.
     pub async fn run(&mut self, out: &mut FrameOut) -> LoopEnd {
         loop {
+            let sent_in = out.turn().steering().take();
+            self.take_in(sent_in, out).await;
             let end = match self.ask(out).await {
                 Ok(end) => end,
                 Err(frame) => return LoopEnd::Failed(frame),
@@ -74,7 +77,13 @@ impl Turn<'_> {
                 self.messages.push(ChatMessage::assistant(content));
             }
             if calls.is_empty() {
-                return LoopEnd::Completed;
+                let sent_in = out.turn().steering().settle();
+                if !self.take_in(sent_in, out).await {
+                    return LoopEnd::Completed;
+                }
+                // A question of its own, as far as its tool calls go.
+                self.calls.made = 0;
+                continue;
             }
             let batch = self.calls.batch(calls, out).await;
             if let Some(end) = self.settle(batch) {

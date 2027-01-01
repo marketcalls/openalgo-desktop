@@ -84,7 +84,7 @@ fn heard(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     }))]
 }
 
-const HEARD: &[ToolGroup] = &[ToolGroup {
+pub(super) const HEARD: &[ToolGroup] = &[ToolGroup {
     key: "heard",
     surfaces: Surfaces::ALL,
     requires: &[],
@@ -94,7 +94,7 @@ const HEARD: &[ToolGroup] = &[ToolGroup {
 }];
 
 /// What the `heard` tool answered in the run that request `n` continued.
-fn heard_in(h: &Harness, n: usize) -> Value {
+pub(super) fn heard_in(h: &Harness, n: usize) -> Value {
     let messages = h.fake.sent()[n]["messages"].clone();
     let text = messages
         .as_array()
