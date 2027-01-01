@@ -798,7 +798,7 @@ async fn an_order_is_not_watched_without_the_account_tools() {
     let script = vec![page::calls("watch_order", order_watch()), says("Ok.")];
     let d = desk(script).await;
     d.book("open");
-    change(&d.h, "builtin", json!({"toolkits": ["page"]})).await;
+    change(&d.h, "builtin", json!({"toolkits": ["watch"]})).await;
     let chat = d.ask(None, "watch it").await;
     assert_eq!(
         told(&d.h, 1),
@@ -812,7 +812,7 @@ async fn an_order_is_not_watched_without_the_account_tools() {
 #[tokio::test]
 async fn an_order_watched_before_the_account_tools_went_tells_no_outcome() {
     let (d, chat) = with_order_watch(vec![says("It has ended.")]).await;
-    change(&d.h, "builtin", json!({"toolkits": ["page"]})).await;
+    change(&d.h, "builtin", json!({"toolkits": ["watch"]})).await;
     d.update(|_| {});
     d.asked(3).await;
     assert_eq!(
