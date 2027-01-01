@@ -37,14 +37,19 @@ async fn an_answer_is_announced_to_every_page_when_it_starts_and_ends() {
     let s = serve(&h).await;
     let mut ws = live_updates(&s, &elsewhere).await.expect("connected");
 
+    // Asked of the server the page is connected to: `H::send` builds another
+    // one, and pushes go to the newest.
+    let client = reqwest::Client::new();
+    let url = format!("http://{}/agent/api/chat/stream", s.addr);
     let ask = |body: Value| {
-        let req = post_json("/agent/api/chat/stream", body);
-        h.send(with_session(req, &cookie, Some(&csrf)))
+        let req = client.post(&url).header("cookie", &cookie);
+        req.header("x-csrftoken", &csrf).json(&body).send()
     };
-    let (status, _, _) = ask(json!({"message": ""})).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _, body) = ask(json!({"message": "How is SBIN?"})).await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let refused = ask(json!({"message": ""})).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let answer = ask(json!({"message": "How is SBIN?"})).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert!(answer.text().await.unwrap().contains("Up 1%."));
 
     let started = next_news(&mut ws).await;
     let chat = started["conversation_id"].as_i64().expect("which chat");
