@@ -9,7 +9,7 @@ use crate::agent::conversations::store::{
 };
 use crate::agent::tools::testkit::{map, Kit};
 use crate::brokers::types::{Candle, Quote, Trade, Traded};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// A conversation of `user`'s.
 fn chat(kit: &Kit, user: &str) -> Option<i64> {
@@ -312,7 +312,7 @@ async fn the_choices_of_a_view_are_read_like_its_figures() {
 }
 
 /// Every entry names a tool its toolkit has, and none of them is a tool that
-/// waits for the trader's approval.
+/// changes something or waits for the trader's approval, not even sometimes.
 #[tokio::test]
 async fn every_read_names_a_tool_that_only_reads() {
     let kit = Kit::new();
@@ -321,7 +321,8 @@ async fn every_read_names_a_tool_that_only_reads() {
         let tools = (view.group.build)(&ctx);
         let tool = tools.iter().find(|t| t.spec().name == view.tool);
         let tool = tool.unwrap_or_else(|| panic!("{} names no tool", view.name));
-        assert!(!tool.spec().needs_approval, "{}", view.name);
+        let asks = tool.spec().needs_approval || tool.may_ask();
+        assert!(!asks && !tool.changes(&Map::new()), "{}", view.name);
     }
 }
 
