@@ -168,18 +168,16 @@ async fn ask(
         user: pairing.user.clone(),
         session,
     };
-    if account.is_private() {
-        let answers = (pairing.tie(), pairing.bot, pairing.trading);
-        match questions::answer(app, &turn.caller(), answers, words).await? {
-            Answered::Nothing => {}
-            Answered::NotOpen => return Ok(Some(questions::NOT_OPEN.into())),
-            Answered::Given(given) => {
-                let Some(frames) = given.frames else {
-                    return Ok(Some(queued(account)));
-                };
-                turn.follow(app, frames);
-                return Ok(None);
-            }
+    let answers = (pairing.tie(), pairing.bot, pairing.trading);
+    match questions::answer(app, &turn.caller(), answers, words).await? {
+        Answered::Nothing => {}
+        Answered::NotOpen => return Ok(Some(questions::NOT_OPEN.into())),
+        Answered::Given(given) => {
+            let Some(frames) = given.frames else {
+                return Ok(Some(queued(account)));
+            };
+            turn.follow(app, frames);
+            return Ok(None);
         }
     }
     let (sender, title, now) = (account.clone(), title_of(words), app.now());
@@ -294,7 +292,7 @@ pub(crate) async fn may_start(
     };
     match reached(app, account).await.map_err(failed)? {
         Reached::Bots(pairing, _) if pairing.user == caller.user => {
-            if !pairing.trading || !account.is_private() {
+            if !pairing.trading {
                 body.insert("trading_enabled".into(), json!(false));
             }
             Ok(())

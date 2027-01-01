@@ -2,8 +2,8 @@
 //! the trader writes there answers it, in the chat the report is in (the
 //! web's `channel_approvals.hold_question` and `chat_bridge._answering`).
 //!
-//! SECURITY: it is answered only from the account it was sent to, in the
-//! pairing and the session it was sent in, and only while that talks to the
+//! SECURITY: it is answered only from the account it was sent to, in its own
+//! chat with the bot, in the pairing and the session it was sent in, and only while that talks to the
 //! bot that asks. The answer is settled by the Inbox's own one claim, as one
 //! given there is, and trades only where the pairing and the answer that asked
 //! both may.
@@ -68,7 +68,8 @@ impl Questions {
         let mut held = self.0.lock();
         held.retain(|_, h| h.until > now);
         let asked = &held.get(&account.app)?.asked;
-        if !asked.account.is(account) || asked.tie != tie || asked.session != session {
+        let same = asked.account.is(account) && asked.tie == tie && asked.session == session;
+        if !same || !account.is_private() {
             return None;
         }
         held.remove(&account.app)
@@ -187,3 +188,6 @@ pub(super) async fn answer(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

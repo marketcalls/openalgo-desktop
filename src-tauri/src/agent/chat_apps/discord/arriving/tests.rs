@@ -2,6 +2,7 @@
 //! becomes of a pressed message.
 
 use super::*;
+use crate::agent::chat_apps::messenger;
 use crate::agent::chat_apps::tests::own_bots::{
     discord_says, discord_token, OwnBots, ANOTHER_CHANNEL, BOT, DIRECT, PICKED, SERVER, TRADER,
 };
@@ -123,8 +124,11 @@ async fn a_message_to_the_bot_before_is_nobodys() {
     let app = b.h.ctx().clone();
     let connections = app.agent.chat_apps().connections();
     let before = connections.live(ChannelName::Discord).unwrap();
+    let account = b.account(ChannelName::Discord);
+    assert!(messenger::to(&app, &account).await.is_some());
     let another = json!({"tokens": {"bot_token": discord_token("OTHER")}});
     b.put("discord", another).await;
+    assert!(messenger::to(&app, &account).await.is_none());
     for text in ["Sell everything", "new", "unpair"] {
         message(app.clone(), before.clone(), said(text)).await;
     }

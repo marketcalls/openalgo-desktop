@@ -323,6 +323,7 @@ async fn an_answer_goes_where_it_was_asked() {
     let sent = b.h.fake.sent()[0].to_string();
     assert!(sent.contains("How is NIFTY?"));
     assert!(!sent.contains("SELL") && !sent.contains(BOT), "{}", sent);
+    assert!(outside(&b).await, "opened from there");
 
     b.fake.sends(&typed(TRADER, DIRECT, "And BANKNIFTY?"));
     assert_eq!(told(&b, DIRECT, 2).await, "@everyone look");
@@ -338,6 +339,24 @@ async fn an_answer_goes_where_it_was_asked() {
         .fake
         .of(&format!("POST /discord/channels/{}/typing", DIRECT))
         .is_empty());
+}
+
+/// One that Discord sends again, as it may after a new connection, is read
+/// once.
+#[tokio::test]
+async fn a_message_that_comes_again_is_answered_once() {
+    let b = paired(vec![says("It is up."), says("Again.")]).await;
+    let said = typed(TRADER, DIRECT, "NIFTY?");
+    b.fake.sends(&said);
+    told(&b, DIRECT, 2).await;
+    b.settled(DISCORD).await;
+    b.fake.sends(&said);
+    pick(&b, json!(PICKED)).await;
+    b.fake.sends(&said);
+    b.a_moment().await;
+    b.settled(DISCORD).await;
+    assert_eq!(written(&b, DIRECT).len(), 2);
+    assert_eq!(b.h.fake.sent().len(), 1);
 }
 
 /// An answer begun in the channel goes to the direct message once the trader
@@ -365,22 +384,29 @@ async fn a_channel_that_is_not_picked_any_more_gets_nothing() {
 /// has read text from outside.
 #[tokio::test]
 async fn nothing_trades_from_a_server_channel() {
-    let b = with_a_channel(vec![says("No."), says("Yes.")]).await;
+    let b = with_a_channel(vec![says("Hello."), says("No."), says("Yes.")]).await;
     b.h.ctx().agent.set_policy(Arc::new(Trades));
     b.switch("discord", json!({"trading": true})).await;
     let offered = |n: usize| asked_with(&b.h, n).1.contains(&"place_order".to_string());
+    b.fake.sends(&typed(TRADER, DIRECT, "Hello"));
+    told(&b, DIRECT, 2).await;
+    b.settled(DISCORD).await;
+    assert!(!outside(&b).await);
     b.fake.sends(&in_the_server(TRADER, PICKED, "Buy 1 SBIN"));
     told(&b, PICKED, 1).await;
     b.settled(DISCORD).await;
-    assert!(!offered(0));
-    let chat = chats(&b.h).await[0]["id"].as_i64().unwrap();
-    {
-        let conn = b.h.ctx().sqlite.conn().unwrap();
-        assert!(lasting::has_read_outside(&conn, chat).unwrap());
-    }
+    assert!(offered(0) && !offered(1));
+    assert!(outside(&b).await);
     b.fake.sends(&typed(TRADER, DIRECT, "Buy 1 SBIN"));
-    told(&b, DIRECT, 2).await;
-    assert!(offered(1), "from the direct message it may");
+    told(&b, DIRECT, 3).await;
+    assert!(offered(2), "from the direct message it may");
+}
+
+/// Whether the one chat there is counts as one that has read text from outside.
+async fn outside(b: &OwnBots) -> bool {
+    let chat = chats(&b.h).await[0]["id"].as_i64().unwrap();
+    let conn = b.h.ctx().sqlite.conn().unwrap();
+    lasting::has_read_outside(&conn, chat).unwrap()
 }
 
 /// The web's `test_each_command_answers_the_paired_user`,

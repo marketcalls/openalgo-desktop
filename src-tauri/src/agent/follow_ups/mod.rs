@@ -579,7 +579,7 @@ struct Next {
 
 /// What a chat's list holds for its next question.
 enum Found {
-    Question(Next),
+    Question(Box<Next>),
     Nothing,
     /// A card waits for the trader; whether the list says so only now.
     WaitsForTrader(bool),
@@ -609,7 +609,7 @@ async fn next(app: &Arc<AppState>, conversation: i64) -> Option<Next> {
             .agent
             .follow_ups()
             .take(conversation, &next.ids, &next.caller.session)
-            .then_some(next),
+            .then_some(*next),
         Found::Nothing => None,
         Found::WaitsForTrader(news) => {
             if news {
@@ -644,7 +644,7 @@ fn question(conn: &Connection, conversation: i64, senders: &HashMap<i64, String>
     }
     body.insert("message".into(), json!(admission::as_one(&group)));
     body.insert("conversation_id".into(), json!(conversation));
-    Ok(Found::Question(Next {
+    Ok(Found::Question(Box::new(Next {
         caller: Caller {
             user: first.user_id,
             session,
@@ -652,7 +652,7 @@ fn question(conn: &Connection, conversation: i64, senders: &HashMap<i64, String>
         },
         ids: group.iter().map(|m| m.id).collect(),
         body,
-    }))
+    })))
 }
 
 /// A waiting question was refused: it stays, with the reason.

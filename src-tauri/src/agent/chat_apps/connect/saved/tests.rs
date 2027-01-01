@@ -54,6 +54,18 @@ async fn what_is_kept_is_all_of_it_or_none() {
     assert_eq!(state(&t, SLACK), "missing");
 }
 
+/// A fresh start and an account reset take them along.
+#[tokio::test]
+async fn a_fresh_start_leaves_nothing_of_them() {
+    let t = app();
+    keep(&t, SLACK, of_the_bot("UBOT"));
+    keep(&t, DISCORD, of_the_bot("1"));
+    secrets::wipe(&t.ctx.sqlite.conn().unwrap()).unwrap();
+    for app in [SLACK, DISCORD] {
+        assert_eq!(state(&t, app), "missing");
+    }
+}
+
 /// With nobody signed in there is no key to seal them with: nothing is kept,
 /// and nothing of what was kept is read.
 #[tokio::test]
