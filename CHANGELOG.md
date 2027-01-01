@@ -149,6 +149,16 @@ position in the Sensex future and leave the Sensex 50 one open.**
   equity leverage, which crypto does not use.
 - An order refused for its quantity says what a quantity has to be.
 
+### When your internet drops
+
+- **A button no longer waits for the internet and then acts by itself.** While
+  the computer was offline, some buttons did nothing when pressed, and acted
+  once the connection was back. **A strategy could start Live that way, long
+  after you pressed Start.** It was so for Start, Stop, closing a leg and the
+  kill switch of a strategy, for running a Flow workflow, and for the Agent's
+  settings with its kill switch. Each now reaches OpenAlgo at once. Order forms
+  and the buttons of the Positions page were never affected.
+
 ### macOS
 
 - **What you export in the OpenAlgo window on a Mac is now saved.** Until now it

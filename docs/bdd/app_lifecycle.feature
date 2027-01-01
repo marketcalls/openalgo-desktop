@@ -385,3 +385,13 @@ Feature: Starting, quitting, sleeping and updating
     Given a broker's sign-in page open in the OpenAlgo window on a Mac
     When that page starts a download
     Then no file is saved
+
+  # Source: src/app/providers.tsx
+  # Test: src/app/providers.test.tsx "a button acts at once, and not again when the internet is back"
+  @FR-APP-41 @desktop
+  Scenario: A button pressed without internet
+    Given the computer has no internet
+    When the trader presses Start on a strategy
+    Then OpenAlgo gets the request at once
+    When the internet is back
+    Then nothing starts by itself
