@@ -102,6 +102,23 @@ web draws the chart with `@openuidev/dashboard-library`; until that library is
 decided on, the card shows the rows of every view and says that the chart is
 not drawn.
 
+## The libraries that draw a view
+
+`@openuidev/intelligent-ui-library`, `@openuidev/dashboard-library`,
+`@openuidev/react-components` and `@openuidev/react-lang` in the web's exact
+versions replace `react-ui`, `react-headless` and `react-lang` 0.2. They are
+loaded when a view or a card is drawn, and on no other page.
+
+- **Cards of 1.0.4 to 1.0.16** were written for the old library, whose parts
+  have other names and arguments. The web has no such cards; the desktop draws
+  them itself (`StoredCardViz.tsx`, `storedCards.ts`), the charts with the
+  dashboard library. Every component the old version taught is in
+  `fixtures/stored-cards.json`, and a part that cannot be drawn is shown as its
+  words under a sentence that says so.
+- **The library's developer panel** is left out of the build
+  (`openuiDevtoolsStub.ts`), and its map data is served by the app, so a map
+  asks no other address.
+
 ## What a view may read (marketcalls/openalgo#2746, #2888)
 
 `agent::views`, the web's `services/agent/views.py`, `view_reads.py` and

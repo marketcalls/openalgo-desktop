@@ -1723,3 +1723,23 @@ Feature: The Agent and the chart Assistant
     When the Agent draws open interest by strike
     Then that option has no bar
     And the answer has no total, no put-call ratio and no highest strike
+
+  # Source: src/components/agent/viz/StoredCardViz.tsx
+  # Test: src/components/agent/viz/StoredCardViz.test.tsx "shows all it showed then"
+  # Test: src/lib/agent/storedCards.test.ts "has a stored card of every component"
+  @FR-AI-145
+  Scenario: A chat of an earlier version is opened
+    Given an answer that version 1.0.16 drew as a card with a table and a chart
+    When the trader opens that chat in this version
+    Then the card shows the same table and the same chart
+    And the figures are the stored ones
+
+  # Source: src/components/agent/viz/StoredCardViz.tsx
+  # Test: src/components/agent/viz/StoredCardViz.test.tsx "shows a part no version ever had as its words, under a sentence"
+  # Test: src/components/agent/viz/StoredCardViz.test.tsx "shows a card that fails while it is drawn as text"
+  @FR-AI-145
+  Scenario: A part of an old card cannot be drawn
+    Given an answer with a card of which one part cannot be drawn
+    When the trader opens that chat
+    Then the words of that part are shown as text
+    And a sentence says that it is shown as text

@@ -22,6 +22,7 @@ WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY index.html openscript-runner.html vite.config.ts vite.runner-embedded.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
+COPY vite ./vite
 COPY public ./public
 COPY src ./src
 COPY src-tauri/tests/fixtures/agent/base_url_cases.json ./src-tauri/tests/fixtures/agent/

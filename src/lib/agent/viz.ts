@@ -18,8 +18,8 @@
  *   series travels on the frame, which is what makes charting five hundred
  *   candles almost free.
  * - **`openui` is markup the model composed**, so its numbers are whatever it
- *   typed. That tier carries the provenance rule in its prompt instead. See
- *   `openuiLibrary.ts`.
+ *   typed. That tier carries the provenance rule in its prompt instead, and the
+ *   card says which numbers were typed. See `StoredCardViz.tsx`.
  *
  * **`spec` is carried through unvalidated and unwrapped, on purpose.** Each
  * renderer parses the payload it knows, in one place, and reports its own

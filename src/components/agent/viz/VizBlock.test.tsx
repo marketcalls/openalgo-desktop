@@ -66,7 +66,7 @@ describe('VizBlock', () => {
     // The OpenUI branch is a lazy import, and resolving it for the first time
     // pulls in the whole component library. Warming the module cache here
     // keeps that cost out of a per-test timeout.
-    await import('./OpenUiViz')
+    await import('./StoredCardViz')
   }, 30000)
 
   it('renders nothing, and says nothing, for a kind it does not know', () => {

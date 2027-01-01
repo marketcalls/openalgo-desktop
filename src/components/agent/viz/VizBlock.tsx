@@ -52,23 +52,17 @@ import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
- * The OpenUI runtime, fetched only once a turn actually composes markup.
- *
- * It is by far the heaviest of the three: the component library, its
- * stylesheet and Recharts together are about 1.6MB of the agent page's bundle,
- * and most conversations never render a single block. Imported statically it
- * would be downloaded before the first message could be typed.
- *
- * `CandleViz` and `PlotlyViz` reach the same result their own way, by importing
- * their engines inside an effect, so no chart engine is in the page's first
- * load either. This one cannot: the library object is needed to render, not
- * after it.
+ * The OpenUI parser and the parts a card is drawn with, fetched only once a turn
+ * holds a card: most conversations never draw one. The chart library is a chunk
+ * of its own again, which only a card with a chart asks for.
  *
  * The fallback is deliberately empty. A spinner where a figure is about to
  * appear reads as a slower answer, and the chunk is served from the same origin
  * as the page that asked for it.
  */
-const OpenUiViz = lazy(async () => ({ default: (await import('./OpenUiViz')).OpenUiViz }))
+const StoredCardViz = lazy(async () => ({
+  default: (await import('./StoredCardViz')).StoredCardViz,
+}))
 
 export interface VizBlockProps {
   /**
@@ -106,7 +100,7 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   )
   if (item.kind === SETTING_OFF_VIZ)
     return <SettingOffCard spec={item.spec} className={className} />
-  const drawn = drawCard(item, streaming, className)
+  const drawn = drawCard(item, className)
   if (drawn === null) return null
   const card = (
     <SavableCard name={item.title || item.kind} writing={streaming}>
@@ -116,7 +110,7 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   return host ? <ViewHostContext.Provider value={host}>{card}</ViewHostContext.Provider> : card
 }
 
-function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): ReactNode {
+function drawCard(item: AgentVizItem, className?: string): ReactNode {
   switch (item.kind) {
     case 'candles':
       return (
@@ -178,7 +172,7 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case OPENUI_VIZ:
       return (
         <Suspense fallback={null}>
-          <OpenUiViz markup={openUiMarkup(item.spec)} streaming={streaming} className={className} />
+          <StoredCardViz markup={openUiMarkup(item.spec)} className={className} />
         </Suspense>
       )
     default:
