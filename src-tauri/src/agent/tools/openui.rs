@@ -122,7 +122,7 @@ fn render(ctx: &ToolCtx, markup: Option<&Value>) -> ToolOutcome {
         pages,
     };
     if !ctx.viz.emit_frame(TOOL, frame) {
-        return ToolOutcome::Ok(wrap_tool_result(TOOL, NO_SINK));
+        return ToolOutcome::Ok(wrap_tool_result(TOOL, NO_SINK, &[]));
     }
     tracing::debug!("Agent rendered {length} characters of OpenUI markup");
     let mut said = RENDERED.to_string();
@@ -133,7 +133,7 @@ fn render(ctx: &ToolCtx, markup: Option<&Value>) -> ToolOutcome {
             shown.join(", ")
         ));
     }
-    ToolOutcome::Ok(wrap_tool_result(TOOL, &said))
+    ToolOutcome::Ok(wrap_tool_result(TOOL, &said, &[]))
 }
 
 /// A view's own id, twelve hex digits: what the trader picks in the view is
