@@ -25,7 +25,7 @@ pub fn ist_label(at: DateTime<Utc>) -> String {
 pub fn of_a_call(routine: &Routine, run: &WaitingRun) -> Result<String> {
     let (fields, source) = (&routine.fields, run.source.as_str());
     let block = wrap_outside_event(source, &run.said.text, &[("routine", Some(&fields.name))]);
-    let block = block.map_err(|e| AppError::Internal(format!("an opening: {}", e)))?;
+    let block = block.map_err(|e| AppError::Internal(format!("an opening names {:?}", e.0)))?;
     let why = match run.source {
         Source::Webhook => "called by its webhook".into(),
         _ => format!("started because {}", run.said.happened),
@@ -91,7 +91,7 @@ pub fn of_a_change(
     );
     let labels = [("routine", Some(routine.fields.name.as_str()))];
     let block = wrap_outside_event("check", &said, &labels);
-    let block = block.map_err(|e| AppError::Internal(format!("an opening: {}", e)))?;
+    let block = block.map_err(|e| AppError::Internal(format!("an opening names {:?}", e.0)))?;
     Ok(format!(
         "{}\n\n{}\n\n{}",
         due(routine, at, now),
