@@ -336,11 +336,12 @@ fn bot_deleted_it_off(conn: &Connection, owner: &Owner, name: &str, made: &Rules
         })
     };
     let names: BTreeSet<&str> = past.iter().filter(same).map(|c| c.name.as_str()).collect();
-    Ok(names.into_iter().any(|name| {
+    let deleted = names.into_iter().any(|name| {
         let last = past.iter().find(|change| change.name == name);
         last.and_then(Past::bot_deleted)
             .is_some_and(|deleted| !deleted.enabled)
-    }))
+    });
+    Ok(deleted)
 }
 
 /// `trade-plans` and `tradeplan` read alike.
