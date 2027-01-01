@@ -1,0 +1,310 @@
+/**
+ * Following an answer the server writes to its end whether or not a page is
+ * open (web #2604): what a page draws when it comes back, what Stop does
+ * before the run has a name, and what a turn left behind may still touch.
+ */
+
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentFrame, AgentStreamRequest } from './stream'
+import { createAgentMessage, useAgentStream } from './useAgentStream'
+
+/** A frame to deliver, or a wait the stream holds open on before the next one. */
+type Step = AgentFrame | ((signal?: AbortSignal) => Promise<void>)
+
+let replies: Step[] = []
+
+/** What each stream was asked for, in order. */
+const requests: Array<{ path: string; body: unknown }> = []
+
+const cancelRun = vi.hoisted(() => vi.fn(async (_runId: string) => ({})))
+vi.mock('@/api/agent', () => ({ cancelRun }))
+
+vi.mock('./stream', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./stream')>()),
+  streamAgentFrames: async ({ path, body, signal, onFrame }: AgentStreamRequest) => {
+    requests.push({ path, body })
+    for (const step of replies) {
+      if (typeof step === 'function') await step(signal)
+      // The reader itself does not know that nobody listens any more.
+      else onFrame(step)
+    }
+  },
+}))
+
+function untilAborted(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) resolve()
+    signal?.addEventListener('abort', () => resolve(), { once: true })
+  })
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** A wait the test ends itself. */
+function gate() {
+  let open = () => {}
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { step: () => opened, open: () => open() }
+}
+
+beforeEach(() => {
+  replies = []
+  requests.length = 0
+  cancelRun.mockClear()
+  window.sessionStorage.clear()
+})
+
+const question = () => createAgentMessage('user', 'How is NIFTY?', { id: 'stored-31' })
+const liveStart: AgentFrame = {
+  type: 'start',
+  run_id: 'run-9',
+  session_id: 'session-9',
+  conversation_id: 7,
+  user_message_id: 31,
+}
+
+describe('useAgentStream rejoin', () => {
+  it('replays the running answer after the stored question', async () => {
+    replies = [liveStart, { type: 'token', delta: 'Still ' }, { type: 'token', delta: 'working' }]
+    const { result } = renderHook(() => useAgentStream())
+
+    let followed = false
+    await act(async () => {
+      result.current.setConversation(7, [question()])
+      followed = await result.current.rejoin()
+    })
+
+    expect(followed).toBe(true)
+    expect(requests).toEqual([{ path: '/conversations/7/live', body: { after: 0 } }])
+    expect(result.current.messages.map((item) => [item.id, item.content])).toEqual([
+      ['stored-31', 'How is NIFTY?'],
+      [expect.stringMatching(/^assistant-/), 'Still working'],
+    ])
+    expect(result.current.messages[1].runId).toBe('run-9')
+    expect(result.current.running).toBe(false)
+  })
+
+  it('leaves an earlier question alone when a resumed run names the one it answers', async () => {
+    replies = [liveStart, { type: 'token', delta: 'Order placed.' }]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      result.current.setConversation(7, [
+        question(),
+        createAgentMessage('assistant', 'Shall I?', { id: 'stored-32' }),
+        createAgentMessage('user', 'Typed by voice', { id: 'user-local' }),
+      ])
+      await result.current.rejoin()
+    })
+
+    expect(result.current.messages.map((item) => item.id).slice(0, 3)).toEqual([
+      'stored-31',
+      'stored-32',
+      'user-local',
+    ])
+  })
+
+  it('adds nothing when no answer is left to follow', async () => {
+    const { result } = renderHook(() => useAgentStream())
+
+    let followed = true
+    await act(async () => {
+      result.current.setConversation(7, [question()])
+      followed = await result.current.rejoin()
+    })
+
+    expect(followed).toBe(false)
+    expect(result.current.messages.map((item) => item.id)).toEqual(['stored-31'])
+  })
+
+  it('follows nothing in a chat that has no id yet', async () => {
+    const { result } = renderHook(() => useAgentStream())
+
+    let followed = true
+    await act(async () => {
+      followed = await result.current.rejoin()
+    })
+
+    expect(followed).toBe(false)
+    expect(requests).toEqual([])
+  })
+
+  it('keeps following a chat opened while another was answering', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-5', session_id: 'session-5', conversation_id: 5 },
+      { type: 'token', delta: 'Old answer' },
+      untilAborted,
+      { type: 'token', delta: ' said to nobody' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+    let first: Promise<void> = Promise.resolve()
+    act(() => {
+      first = result.current.send('first question')
+    })
+    await waitFor(() => expect(result.current.running).toBe(true))
+
+    replies = [liveStart, nextTask, { type: 'token', delta: 'Live answer' }]
+    let followed = false
+    await act(async () => {
+      result.current.setConversation(7, [question()])
+      followed = await result.current.rejoin()
+      await first
+    })
+
+    expect(followed).toBe(true)
+    expect(result.current.messages.map((item) => item.content)).toEqual([
+      'How is NIFTY?',
+      'Live answer',
+    ])
+    expect(result.current.running).toBe(false)
+    expect(cancelRun).not.toHaveBeenCalled()
+  })
+
+  it('can ask in a new chat at once after leaving one that was answering', async () => {
+    const held = gate()
+    replies = [liveStart, held.step]
+    const { result } = renderHook(() => useAgentStream())
+    let first: Promise<void> = Promise.resolve()
+    act(() => {
+      first = result.current.send('first question')
+    })
+    await waitFor(() => expect(result.current.running).toBe(true))
+
+    act(() => result.current.reset())
+    expect(result.current.running).toBe(false)
+    replies = [{ type: 'token', delta: 'Second answer' }]
+    await act(async () => {
+      await result.current.send('second question')
+      held.open()
+      await first
+    })
+
+    expect(requests.map((request) => request.path)).toEqual(['/chat/stream', '/chat/stream'])
+    expect(result.current.messages.map((item) => item.content)).toEqual([
+      'second question',
+      'Second answer',
+    ])
+  })
+})
+
+describe('useAgentStream stop', () => {
+  it('cancels a run stopped before it had a name, as soon as it has one', async () => {
+    const held = gate()
+    replies = [held.step, liveStart, untilAborted]
+    const { result } = renderHook(() => useAgentStream())
+    let turn: Promise<void> = Promise.resolve()
+    act(() => {
+      turn = result.current.send('sell everything')
+    })
+    await waitFor(() => expect(result.current.running).toBe(true))
+
+    await act(async () => {
+      await result.current.stop()
+    })
+    expect(cancelRun).not.toHaveBeenCalled()
+    await act(async () => {
+      held.open()
+      await turn
+    })
+
+    expect(cancelRun).toHaveBeenCalledExactlyOnceWith('run-9')
+    expect(result.current.running).toBe(false)
+  })
+
+  it('stops waiting for a name on a second press', async () => {
+    replies = [untilAborted]
+    const { result } = renderHook(() => useAgentStream())
+    let turn: Promise<void> = Promise.resolve()
+    act(() => {
+      turn = result.current.send('hello')
+    })
+    await waitFor(() => expect(result.current.running).toBe(true))
+
+    await act(async () => {
+      await result.current.stop()
+      await result.current.stop()
+      await turn
+    })
+
+    expect(result.current.running).toBe(false)
+    expect(cancelRun).not.toHaveBeenCalled()
+  })
+})
+
+describe('useAgentStream approval', () => {
+  const pending = { runId: 'run-9', sessionId: 'session-9', requirements: [] }
+  const waiting = () => createAgentMessage('assistant', '', { id: 'stored-32', pending })
+
+  it.each([
+    ['busy', pending],
+    ['input', null],
+  ] as const)(
+    'refused as %s, offers the order again only if nothing was decided',
+    async (kind, left) => {
+      replies = [{ type: 'error', message: 'Not now.', kind }]
+      const { result } = renderHook(() => useAgentStream())
+
+      await act(async () => {
+        result.current.setConversation(7, [question(), waiting()])
+      })
+      await act(async () => {
+        await result.current.confirm({ 'req-1': true })
+      })
+
+      expect(result.current.messages.find((item) => item.id === 'stored-32')?.pending).toEqual(left)
+      expect(result.current.error).toBe('Not now.')
+    }
+  )
+})
+
+describe('useAgentStream chart commands', () => {
+  const draw = (price: number): AgentFrame => ({
+    type: 'chart_command',
+    commands: [{ op: 'draw', price }],
+  })
+
+  it('draws a followed answer once, however often it is followed', async () => {
+    const onChartCommand = vi.fn()
+    replies = [liveStart, draw(1), draw(2)]
+    const first = renderHook(() => useAgentStream({ onChartCommand }))
+    await act(async () => {
+      await first.result.current.send('draw the levels')
+    })
+    first.unmount()
+
+    // The panel opens again while the same answer goes on.
+    replies = [liveStart, draw(1), draw(2), draw(3)]
+    const second = renderHook(() => useAgentStream({ onChartCommand }))
+    await act(async () => {
+      second.result.current.setConversation(7, [question()])
+      await second.result.current.rejoin()
+    })
+
+    expect(onChartCommand.mock.calls.map(([commands]) => commands[0].price)).toEqual([1, 2, 3])
+  })
+
+  it('draws all of a run resumed by an approval, which keeps its name', async () => {
+    const onChartCommand = vi.fn()
+    replies = [
+      liveStart,
+      draw(1),
+      { type: 'confirm', run_id: 'run-9', session_id: 's', requirements: [] },
+    ]
+    const { result } = renderHook(() => useAgentStream({ onChartCommand }))
+    await act(async () => {
+      await result.current.send('draw, then buy')
+    })
+
+    replies = [liveStart, draw(4)]
+    await act(async () => {
+      await result.current.confirm({ 'req-1': true })
+    })
+
+    expect(onChartCommand.mock.calls.map(([commands]) => commands[0].price)).toEqual([1, 4])
+  })
+})

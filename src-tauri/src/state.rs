@@ -724,6 +724,7 @@ impl AppState {
             self.reconciler.finish(deadline),
             self.trading.runner.finish(deadline),
             self.chartink.finish(deadline),
+            self.agent.finish(deadline),
         );
         // The scalping stops protect until here; now the exits on their way
         // are sent and recorded, and none begins any more.

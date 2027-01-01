@@ -23,6 +23,9 @@
  * - **Aborting the fetch does not stop the run.** `stop()` aborts locally for
  *   an immediate stop to the UI, and posts the cancel route so the model stops
  *   being billed.
+ * - **Leaving does not stop the run either.** The server writes an answer to
+ *   its end and stores it, so leaving a chat, or reloading, only stops
+ *   following it, and `rejoin()` picks it up again from its first frame.
  *
  * Visualizations fold into **one ordered list**, `AgentMessage.viz`, whatever
  * engine draws them: a `viz` frame appends an item, and `ui` deltas accumulate
@@ -36,6 +39,7 @@ import {
   type AgentSurface,
   type ConfirmRequirement,
   cancelRun,
+  type ErrorKind,
   type ReasoningEffort,
   type ToolCall,
 } from '@/api/agent'
@@ -45,6 +49,7 @@ import {
   attachmentMeta,
   attachmentPayload,
 } from './attachments'
+import { shouldDraw, startDrawing } from './chartReplay'
 import {
   type AgentChartCommand,
   type AgentFrame,
@@ -131,6 +136,8 @@ export interface AgentMessage {
   streaming: boolean
   runId: string | null
   sessionId: string | null
+  /** When it was written, in epoch milliseconds; null when a stored row did not say. */
+  at: number | null
 }
 
 let messageSeq = 0
@@ -167,6 +174,7 @@ export function createAgentMessage(
     streaming: false,
     runId: null,
     sessionId: null,
+    at: Date.now(),
     ...overrides,
   }
 }
@@ -239,8 +247,23 @@ export interface UseAgentStreamResult {
   error: string | null
   /** Send a message and stream the answer. Ignored while a turn is running. */
   send: (text: string, turn?: AgentTurnOptions) => Promise<void>
-  /** Abort locally and cancel the run server side. */
+  /**
+   * Abort locally and cancel the run server side. Pressed before the run has
+   * said its name, it takes effect as soon as it does; a second press then
+   * only stops following.
+   */
   stop: () => Promise<void>
+  /**
+   * Follow the answer the server is still writing in this conversation, from
+   * its first frame. Resolves false when there was none left to follow, so the
+   * stored chat is the whole of it.
+   */
+  rejoin: () => Promise<boolean>
+  /**
+   * Whether that conversation is the one on screen with nothing being asked in
+   * it, as of now rather than as of the last render.
+   */
+  isIdleIn: (id: number) => boolean
   /** Resume the paused run. Decisions are keyed by requirement or tool call id. */
   confirm: (decisions: Record<string, boolean>, note?: string) => Promise<void>
   /** Drop the conversation and start a new one on the next send. */
@@ -283,6 +306,12 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
   const draftRef = useRef<AgentMessage | null>(null)
   const dirtyRef = useRef(false)
   const frameHandleRef = useRef<number | null>(null)
+  /** The message whose run is to be cancelled once it has said its name. */
+  const stopWantedRef = useRef<AgentMessage | null>(null)
+  /** Chart commands seen in the run on screen, replayed ones included. */
+  const commandsRef = useRef(0)
+  /** Why the server would not begin the last turn, or null when it did. */
+  const refusedAsRef = useRef<ErrorKind | null>(null)
 
   /** Commit the draft now, cancelling any flush already scheduled. */
   const flushNow = useCallback(() => {
@@ -355,7 +384,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                   break
                 }
               }
-              if (index < 0 || prev[index].id === `stored-${storedUser}`) return prev
+              if (index < 0 || prev.some((item) => item.id === `stored-${storedUser}`)) return prev
               const next = [...prev]
               next[index] = { ...next[index], id: `stored-${storedUser}` }
               return next
@@ -430,7 +459,13 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           break
         }
         case 'chart_command':
-          optionsRef.current.onChartCommand?.(frame.commands ?? [])
+          commandsRef.current += 1
+          if (
+            optionsRef.current.onChartCommand &&
+            shouldDraw(draft.runId ?? '', commandsRef.current)
+          ) {
+            optionsRef.current.onChartCommand(frame.commands ?? [])
+          }
           break
         case 'confirm':
           // The stream ends here with no done frame. Not a failure: the run is
@@ -464,6 +499,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'error':
+          // Only a turn refused before it began has no run id.
+          refusedAsRef.current = draft.runId ? null : frame.kind
           setError(frame.message)
           draft.streaming = false
           scheduleFlush()
@@ -477,6 +514,18 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     [scheduleFlush]
   )
 
+  /** Stop following, and cancel the run server side. */
+  const stopRun = useCallback(async (runId: string) => {
+    stopWantedRef.current = null
+    abortRef.current?.abort()
+    try {
+      await cancelRun(runId)
+    } catch {
+      // Best effort, and deliberately silent: an error about a turn the
+      // operator has already stopped is noise on top of what they asked for.
+    }
+  }, [])
+
   /**
    * Open an assistant message, stream one turn into it and close it.
    *
@@ -484,12 +533,24 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
    * @param body - The request body for that route.
    * @param prelude - Messages to append ahead of the assistant one, which is
    *   the user's message on a send and nothing on a resume.
+   * @param following - True to follow an answer already being written. When no
+   *   frame comes there was none, and the assistant message goes again.
+   * @returns Whether any frame came.
    */
   const runTurn = useCallback(
-    async (path: AgentStreamPath, body: Record<string, unknown>, prelude: AgentMessage[]) => {
+    async (
+      path: AgentStreamPath,
+      body: Record<string, unknown>,
+      prelude: AgentMessage[],
+      following = false
+    ): Promise<boolean> => {
       const draft = createAgentMessage('assistant', '', { streaming: true })
       draftRef.current = draft
       dirtyRef.current = false
+      commandsRef.current = 0
+      refusedAsRef.current = null
+      // A turn asked for here draws all it says, also when it resumes a run.
+      if (!following) startDrawing()
 
       // The empty assistant message goes in with the user's, in one commit.
       // That empty bubble is what renders the thinking state.
@@ -500,25 +561,43 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       runningRef.current = true
       setRunning(true)
 
+      let delivered = false
+      const onFrame = (frame: AgentFrame) => {
+        // A run left for another conversation has nothing to write to, and must
+        // not write to what that conversation started.
+        if (draftRef.current !== draft) return
+        delivered = true
+        handleFrame(frame)
+        if (stopWantedRef.current === draft && draft.runId) void stopRun(draft.runId)
+      }
       try {
-        await streamAgentFrames({ path, body, signal: controller.signal, onFrame: handleFrame })
+        await streamAgentFrames({ path, body, signal: controller.signal, onFrame })
       } catch (cause) {
         // A stream failure arrives as an error frame, so anything thrown here
         // came out of a frame handler and is a client side bug worth showing.
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
-        dirtyRef.current = true
-        // Synchronous, not scheduled: an animation frame does not fire in a
-        // background tab, and the tail of the answer must not wait for one.
-        flushNow()
-        draftRef.current = null
-        if (abortRef.current === controller) abortRef.current = null
-        runningRef.current = false
-        setRunning(false)
+        if (stopWantedRef.current === draft) stopWantedRef.current = null
+        // A run left for another conversation no longer owns the refs: the run
+        // that conversation started may already be using them.
+        if (draftRef.current === draft) {
+          dirtyRef.current = true
+          // Synchronous, not scheduled: an animation frame does not fire in a
+          // background tab, and the tail of the answer must not wait for one.
+          flushNow()
+          if (following && !delivered) {
+            setMessages((prev) => prev.filter((item) => item.id !== draft.id))
+          }
+          draftRef.current = null
+          abortRef.current = null
+          runningRef.current = false
+          setRunning(false)
+        }
       }
+      return delivered
     },
-    [flushNow, handleFrame]
+    [flushNow, handleFrame, stopRun]
   )
 
   const send = useCallback(
@@ -590,29 +669,49 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       if (note) body.note = note
 
       await runTurn('/chat/confirm', body, [])
+      // Refused only because the chat, or OpenAlgo, was busy: nothing was
+      // decided and the server still holds the request, so it can be answered
+      // again.
+      if (refusedAsRef.current === 'busy' && conversationIdRef.current === conversation) {
+        setMessages((prev) =>
+          prev.map((item) => (item.id === paused.id ? { ...item, pending } : item))
+        )
+      }
     },
     [runTurn]
   )
 
   const stop = useCallback(async () => {
-    const runId = draftRef.current?.runId ?? null
-    abortRef.current?.abort()
-    if (!runId) return
-    try {
-      await cancelRun(runId)
-    } catch {
-      // Best effort, and deliberately silent. The server also cancels a run
-      // when the client hangs up, and an error about a turn the operator has
-      // already stopped is noise on top of what they asked for.
-    }
-  }, [])
+    const draft = draftRef.current
+    if (!draft) return
+    if (draft.runId) await stopRun(draft.runId)
+    // Leaving would let the run go on unseen, so it is followed until it says
+    // its name (the first frame), then cancelled.
+    else if (stopWantedRef.current !== draft) stopWantedRef.current = draft
+    else abortRef.current?.abort()
+  }, [stopRun])
 
-  /** Forget the live run without touching the server. */
+  const rejoin = useCallback(async () => {
+    const id = conversationIdRef.current
+    if (id === null || runningRef.current) return false
+    setError(null)
+    return runTurn(`/conversations/${id}/live`, { after: 0 }, [], true)
+  }, [runTurn])
+
+  const isIdleIn = useCallback(
+    (id: number) => conversationIdRef.current === id && !runningRef.current,
+    []
+  )
+
+  /** Stop following the live run without touching the server. */
   const discardRun = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
     draftRef.current = null
+    stopWantedRef.current = null
     dirtyRef.current = false
+    runningRef.current = false
+    setRunning(false)
     if (frameHandleRef.current !== null) {
       cancelFrame(frameHandleRef.current)
       frameHandleRef.current = null
@@ -638,9 +737,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     [discardRun]
   )
 
-  // Abort whatever is in flight on unmount. No cancel is posted: the route
-  // cancels the run itself when the client hangs up, and a fetch from a
-  // component that is going away has nowhere to deliver the answer.
+  // Stop following on unmount. No cancel is posted: an answer goes on and is
+  // stored, and a spoken one the server stops itself once nobody follows it.
   useEffect(
     () => () => {
       abortRef.current?.abort()
@@ -656,6 +754,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     error,
     send,
     stop,
+    rejoin,
+    isIdleIn,
     confirm,
     reset,
     setConversation,

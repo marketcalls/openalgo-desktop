@@ -36,6 +36,7 @@ vi.mock('@/stores/authStore', () => ({
 vi.mock('@/components/layout/AppChrome', () => ({
   AppChrome: ({ children }: { children: ReactNode }) => children,
 }))
+vi.mock('@/components/agent/AgentEvents', () => ({ AgentEvents: () => null }))
 vi.mock('@/components/desktop/UpdateNotice', () => ({ UpdateNotice: () => null }))
 
 function serverMode(analyze: boolean) {

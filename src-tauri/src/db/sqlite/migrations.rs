@@ -148,6 +148,11 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         super::symbol::forget_cut_bse_names,
     ),
     (
+        "117_agent_chat_identity",
+        crate::agent::conversations::store::migrate_identity,
+    ),
+    ("118_agent_usage", crate::agent::usage::ledger::migrate),
+    (
         "122_chatgpt_plan_sign_in",
         crate::agent::chatgpt::record::migrate,
     ),

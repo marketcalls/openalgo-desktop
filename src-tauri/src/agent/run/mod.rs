@@ -8,14 +8,22 @@
 //!   trader's decisions on a paused one.
 //! - [`history`]: earlier turns replayed; [`usage`]: tokens and cost;
 //!   [`errors`]: a failure in the trader's words.
-//! - [`output`]: frames to the client and the recorder; [`recorder`]: the
-//!   stored answer; [`registry`]: the turns running now.
+//! - [`output`]: frames to the tape and the recorder; [`tape`]: the frames
+//!   pages follow; [`recorder`]: the stored answer; [`registry`]: the
+//!   answers being written now; [`sent_key`]: the key kept out of all of
+//!   them and of the log.
 //!
 //! [`drive`] runs one turn as a task the app owns. A turn ends one way:
 //! `done` (stop, cancelled, incomplete), or a `confirm` with no `done` when
 //! it pauses for approval. It is cut off after [`MAX_TURN`] (always on the
-//! desktop, D-016), stopped by the trader, by the client going away, or by
-//! a sign-out, lock, reset or quit.
+//! desktop, D-016), stopped by the trader, by deleting its chat, or by a
+//! sign-out, lock, reset, quit or the daily boundary. It does not need a
+//! page: an answer goes on when the page is left (openalgo#2604), except a
+//! spoken one, which stops with its last listener.
+//!
+//! A turn that needs an approval never waits for it: it ends, and the
+//! approval starts a new turn from the stored pause. So nothing is placed
+//! while nobody is there to approve it.
 
 pub mod calls;
 pub mod client;
@@ -24,6 +32,8 @@ pub mod history;
 pub mod output;
 pub mod recorder;
 pub mod registry;
+pub mod sent_key;
+pub mod tape;
 pub mod turn;
 pub mod usage;
 
@@ -31,6 +41,7 @@ use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
+use crate::agent::usage::ledger::{self, Origin, Source};
 use calls::{Calls, PendingCall};
 use genai::chat::ChatMessage;
 use output::FrameOut;
@@ -125,6 +136,10 @@ enum Ending {
 pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: FrameOut) {
     let app = spec.ctx.app.clone();
     let turn_limit = app.agent.turn_limit();
+    let origin = match &spec.start {
+        Start::Fresh(_) => Origin::Asked(Source::You),
+        Start::Resume(_) => Origin::Resumed,
+    };
     if matches!(spec.start, Start::Fresh(_)) {
         open_run(&spec.ctx).await;
     }
@@ -137,8 +152,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             .map(WireId::Number)
             .unwrap_or_default(),
         user_message_id: spec.user_message_id.clone(),
-    })
-    .await;
+    });
     let (start_messages, resume, calls_made) = match spec.start {
         Start::Fresh(input) => (vec![input], None, 0),
         Start::Resume(r) => {
@@ -150,9 +164,11 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             )
         }
     };
+    let (model, sent) = sent_key::SentKey::watch(spec.model);
     let mut turn = Turn {
         client: &client,
-        model: &spec.model,
+        model: &model,
+        sent: &sent,
         effort: spec.effort,
         system: &spec.system_prompt,
         history: &spec.history,
@@ -162,24 +178,23 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             tools: &spec.tools,
             made: calls_made,
         },
-        meter: usage::UsageMeter::new(&spec.model),
+        meter: usage::UsageMeter::new(&model),
         messages: start_messages,
     };
     let cancel = spec.ctx.cancel.clone();
-    let gone = out.gone();
     let outcome = tokio::select! {
-        end = go(&mut turn, resume, &mut out) => Some(end),
+        // The stop is read first: an answer stopped before it began, or
+        // whose chat was deleted meanwhile, asks no model and places
+        // nothing the trader approved.
+        biased;
         _ = cancel.cancelled() => None,
-        _ = gone => {
-            tracing::info!("Agent stream client disconnected; cancelling run {}", spec.ctx.run_id);
-            cancel.cancel();
-            None
-        }
+        end = go(&mut turn, resume, &mut out) => Some(end),
         _ = tokio::time::sleep(turn_limit) => {
             cancel.cancel();
             Some(LoopEnd::Failed(Frame::Error { message: TURN_TOO_LONG_MESSAGE.into(), kind: ErrorKind::Internal }))
         }
     };
+    out.turn().ending();
     let calls_made = turn.calls.made;
     let mut messages = std::mem::take(&mut turn.messages);
     drop(turn);
@@ -196,7 +211,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             messages.push(answer);
         }
     }
-    persist(&spec.ctx, &messages, ending, out).await;
+    persist(&spec.ctx, &messages, ending, origin, out).await;
 }
 
 async fn go(turn: &mut Turn<'_>, resume: Option<Answered>, out: &mut FrameOut) -> LoopEnd {
@@ -249,8 +264,7 @@ async fn finish(
         Some(LoopEnd::Completed) => {
             out.send(Frame::Done {
                 reason: DoneReason::Stop,
-            })
-            .await;
+            });
             Ending::Done(DoneReason::Stop)
         }
         Some(LoopEnd::Paused(calls)) => {
@@ -262,40 +276,34 @@ async fn finish(
             out.send(Frame::Error {
                 message: no_decision_matched(&ctx.run_id),
                 kind: ErrorKind::Input,
-            })
-            .await;
+            });
             out.send(Frame::Done {
                 reason: DoneReason::Incomplete,
-            })
-            .await;
+            });
             Ending::StillPaused(paused(calls))
         }
         Some(LoopEnd::Failed(frame)) => {
-            out.send(frame).await;
+            out.send(frame);
             out.send(Frame::Done {
                 reason: DoneReason::Incomplete,
-            })
-            .await;
+            });
             Ending::Done(DoneReason::Incomplete)
         }
         None if ctx.app.shutdown.is_cancelled() => {
             out.send(Frame::Error {
                 message: CLOSING_MESSAGE.into(),
                 kind: ErrorKind::Internal,
-            })
-            .await;
+            });
             out.send(Frame::Done {
                 reason: DoneReason::Incomplete,
-            })
-            .await;
+            });
             Ending::Done(DoneReason::Cancelled)
         }
         None => {
             tracing::info!("Agent run was cancelled");
             out.send(Frame::Done {
                 reason: DoneReason::Cancelled,
-            })
-            .await;
+            });
             Ending::Done(DoneReason::Cancelled)
         }
     }
@@ -303,7 +311,13 @@ async fn finish(
 
 /// Store the run's messages and status, a pause, and the answer; never
 /// fails the turn (a lost transcript is logged).
-async fn persist(ctx: &ToolCtx, messages: &[ChatMessage], ending: Ending, mut out: FrameOut) {
+async fn persist(
+    ctx: &ToolCtx,
+    messages: &[ChatMessage],
+    ending: Ending,
+    origin: Origin,
+    mut out: FrameOut,
+) {
     let app = ctx.app.clone();
     let now = app.now();
     let run_id = ctx.run_id.clone();
@@ -343,6 +357,7 @@ async fn persist(ctx: &ToolCtx, messages: &[ChatMessage], ending: Ending, mut ou
         },
     )
     .await;
+    let mut last = Vec::new();
     if let Some((_, requirements)) = paused.filter(|_| confirm) {
         if saved {
             // D-017: only a run started on the voice surface can be
@@ -353,27 +368,47 @@ async fn persist(ctx: &ToolCtx, messages: &[ChatMessage], ending: Ending, mut ou
                     .windows
                     .note_pause(&run_id, std::time::Instant::now());
             }
-            out.send(Frame::Confirm {
+            last.push(Frame::Confirm {
                 run_id: run_id.clone(),
                 session_id: session_id.clone(),
                 requirements,
-            })
-            .await;
+            });
         } else {
-            out.send(Frame::Error {
+            last.push(Frame::Error {
                 message:
                     "The approval could not be saved, so this order was not placed. Ask again."
                         .into(),
                 kind: ErrorKind::Internal,
-            })
-            .await;
-            out.send(Frame::Done {
+            });
+            last.push(Frame::Done {
                 reason: DoneReason::Incomplete,
-            })
-            .await;
+            });
         }
     }
-    store_answer(&app, conversation, &user, out.recorder).await;
+    for frame in &last {
+        out.recorder.observe(frame);
+    }
+    let used = out.recorder.usage().cloned();
+    store_answer(&app, conversation, &user, std::mem::take(&mut out.recorder)).await;
+    if let (Some(conversation_id), Some(usage)) = (conversation, used) {
+        ledger::book_answer(
+            &app,
+            ledger::Answer {
+                conversation_id,
+                run_id,
+                user,
+                origin,
+                usage,
+            },
+        )
+        .await;
+    }
+    // The answer is in the chat before its card is on screen: an approval
+    // given at once finds the chat free (web openalgo#2604).
+    app.agent.runs().stored(out.turn());
+    for frame in &last {
+        out.turn().push(frame);
+    }
 }
 
 /// One run's stored state.
@@ -449,16 +484,23 @@ async fn store_answer(
                     now,
                 )?;
             }
-            if recorder.has_content() {
-                store::add_message(
-                    &conn,
-                    conversation_id,
-                    "assistant",
-                    recorder.content(),
-                    recorder.tools().as_ref(),
-                    recorder.sidecar().as_ref(),
-                    now,
-                )?;
+            if !recorder.has_content() {
+                return Ok(());
+            }
+            let kept = store::add_message(
+                &conn,
+                conversation_id,
+                "assistant",
+                recorder.content(),
+                recorder.tools().as_ref(),
+                recorder.sidecar().as_ref(),
+                now,
+            )?;
+            if kept.is_none() {
+                tracing::info!(
+                    "Conversation {} was deleted while it answered; its answer is not kept",
+                    conversation_id
+                );
             }
             Ok(())
         })

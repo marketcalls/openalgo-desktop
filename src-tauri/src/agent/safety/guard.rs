@@ -172,7 +172,93 @@ async fn on_claim(
 
 #[cfg(test)]
 mod tests {
+    use super::super::risk::book::DISPATCH_SECONDS;
+    use super::super::risk::RiskCode;
     use super::*;
+    use crate::agent::settings;
+    use crate::agent::tools::testkit::friday_morning;
+    use crate::state::testing::{build, TestCtx};
+    use serde_json::json;
+
+    /// The shipped duplicate window, in seconds.
+    const WINDOW: i64 = 10;
+
+    /// An app whose trader has switched trading on.
+    fn desk() -> TestCtx {
+        let t = build(crate::brokers::BrokerRegistry::new(), friday_morning());
+        set(&t, json!({"trading_enabled": true}));
+        t
+    }
+
+    fn set(t: &TestCtx, values: Value) {
+        settings::update(&t.ctx, values.as_object().unwrap()).unwrap();
+    }
+
+    /// The same order from `chat`, approved now.
+    async fn order(app: &Arc<AppState>, chat: &str) -> Verdict {
+        let args = json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1,
+                          "product": "MIS"});
+        let args = args.as_object().unwrap().clone();
+        check_order(app, chat, args, Some(false), app.now())
+            .await
+            .unwrap()
+    }
+
+    fn repeats_another_chat(v: &Verdict) -> bool {
+        !v.allowed && v.code == RiskCode::DuplicateOrder && v.details["other_chat"] == true
+    }
+
+    /// The web's `test_racing_chats_send_it_once` (openalgo#2621).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn chats_racing_with_the_same_order_send_it_once() {
+        let t = desk();
+        let racing: Vec<_> = (0..16)
+            .map(|n| {
+                let app = t.ctx.clone();
+                tokio::spawn(async move { order(&app, &format!("chat-{}", n)).await })
+            })
+            .collect();
+        let mut allowed = 0;
+        for one in racing {
+            let v = one.await.unwrap();
+            assert!(v.allowed || repeats_another_chat(&v), "{:?}", v);
+            allowed += usize::from(v.allowed);
+        }
+        assert_eq!(allowed, 1);
+    }
+
+    /// The web's `test_once_the_window_has_passed_another_chat_may_send_it`
+    /// and `test_with_the_window_off_another_chat_may_repeat_it`.
+    #[tokio::test]
+    async fn another_chat_waits_for_the_window_and_only_for_it() {
+        let t = desk();
+        let first = order(&t.ctx, "a").await;
+        assert!(settle(&t.ctx, "a", &first, true).await.unwrap());
+        t.clock.advance(chrono::Duration::seconds(WINDOW - 1));
+        let v = order(&t.ctx, "b").await;
+        assert!(repeats_another_chat(&v), "{:?}", v);
+        t.clock.advance(chrono::Duration::seconds(1));
+        assert!(order(&t.ctx, "b").await.allowed);
+        set(&t, json!({"duplicate_order_window_seconds": 0}));
+        assert!(order(&t.ctx, "c").await.allowed);
+    }
+
+    /// The web's `test_a_released_claim_frees_the_order_for_other_chats` and
+    /// `test_releasing_an_old_claim_keeps_the_newer_one_of_another_chat`.
+    #[tokio::test]
+    async fn a_claim_given_back_frees_its_own_order_only() {
+        let t = desk();
+        let never_sent = order(&t.ctx, "a").await;
+        assert!(release(&t.ctx, "a", &never_sent).await.unwrap());
+        let old = order(&t.ctx, "b").await;
+        assert!(old.allowed, "{:?}", old);
+        let forgotten = DISPATCH_SECONDS as i64 + WINDOW;
+        t.clock.advance(chrono::Duration::seconds(forgotten));
+        assert!(order(&t.ctx, "c").await.allowed);
+        assert!(release(&t.ctx, "b", &old).await.unwrap());
+        let v = order(&t.ctx, "d").await;
+        assert!(repeats_another_chat(&v), "{:?}", v);
+    }
 
     #[test]
     fn a_run_without_a_session_shares_its_conversations_book() {

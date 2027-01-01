@@ -1,0 +1,23 @@
+//! What the Agent's pages update on, pushed on the app's Socket.IO
+//! connection (the web's `services/agent/events.py`, openalgo#2633).
+//!
+//! An event names what changed and never carries the data: the page asks its
+//! route again, so no event holds a secret, an account or a message, and one
+//! that is missed costs only freshness (the page asks every route again each
+//! time the socket connects). Only signed-in connections are pushed to.
+//!
+//! `agent_conversations` `{"conversation_id": int, "running": bool}`: an
+//! answer started or ended in that conversation. The web's other events come
+//! with the parts they speak of.
+
+use crate::state::AppState;
+use serde_json::json;
+
+/// The web's `events.CONVERSATIONS`.
+pub const CONVERSATIONS: &str = "agent_conversations";
+
+/// An answer started (`running`) or ended in a conversation.
+pub fn turn_changed(app: &AppState, conversation: i64, running: bool) {
+    let what = json!({"conversation_id": conversation, "running": running});
+    app.ui.emit_signed_in(None, CONVERSATIONS, &what);
+}

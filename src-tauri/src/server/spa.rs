@@ -44,6 +44,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/admin/remote-mcp",
     "/admin/timings",
     "/agent",
+    "/agent/c/:conversationId",
     "/agent/config/:section?",
     "/agent/config/connectors/:kind/:name",
     "/alerts",
@@ -145,7 +146,7 @@ pub const SPA_ROUTES: &[&str] = &[
 
 /// Routes whose `:x` the web declares `<int:...>`: any other segment
 /// there is the app's 404 page, as on the web (`/flow/editor/abc`).
-const WHOLE_NUMBER_ROUTES: &[&str] = &["/flow/editor/:id"];
+const WHOLE_NUMBER_ROUTES: &[&str] = &["/agent/c/:conversationId", "/flow/editor/:id"];
 
 /// The Agent's settings page, each section at its own address.
 const AGENT_CONFIG: &str = "/agent/config/:section?";
@@ -301,6 +302,12 @@ mod tests {
         assert!(!is_spa_route("/python"));
         assert!(is_spa_route("/agent"));
         assert!(is_spa_route("/agent/config"));
+        // Each chat has its own address (web openalgo#2604), a whole number.
+        assert!(is_spa_route("/agent/c/12"));
+        assert!(is_spa_route("/agent/c/12/"));
+        assert!(!is_spa_route("/agent/c"));
+        assert!(!is_spa_route("/agent/c/abc"));
+        assert!(!is_spa_route("/agent/c/-1"));
         assert!(is_spa_route("/flow"));
         assert!(is_spa_route("/flow/shortcuts"));
         assert!(is_spa_route("/flow/editor/7"));

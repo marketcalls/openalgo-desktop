@@ -2,8 +2,8 @@
 //! ([`chat`]), the conversation routes ([`conversations`]), the
 //! configuration routes ([`config`]: status, catalogue, models, settings),
 //! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
-//! routes ([`voice`]), the external data routes ([`external`]), and two
-//! desktop additions: the audit trail's read route ([`audit`], D-006) and
+//! routes ([`voice`]), the external data routes ([`external`]), what the
+//! answers used ([`usage`]), and two desktop additions: the audit trail's read route ([`audit`], D-006) and
 //! what a paused smart order will send ([`orders`], for the approval card).
 //! Every route needs the signed-in user and carries the session's CSRF token
 //! on writes, like every page route; none is public.
@@ -20,6 +20,7 @@ pub mod config;
 pub mod conversations;
 pub mod external;
 pub mod orders;
+pub mod usage;
 pub mod voice;
 pub mod websearch;
 
@@ -35,7 +36,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request},
     http::{header, request::Parts, HeaderValue, Method, StatusCode},
     response::Response,
-    routing::{delete, get, post, MethodRouter},
+    routing::{delete, get, post, put, MethodRouter},
 };
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -53,6 +54,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(websearch::table());
     routes.extend(voice::table());
     routes.extend(external::table());
+    routes.extend(usage::table());
     routes
 }
 
@@ -72,11 +74,20 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/conversations", Method::POST, || {
             post(conversations::create).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
+        spec("/agent/api/conversations/search", Method::GET, || {
+            get(conversations::search)
+        }),
         spec("/agent/api/conversations/{id}", Method::GET, || {
             get(conversations::get_one)
         }),
         spec("/agent/api/conversations/{id}", Method::DELETE, || {
             delete(conversations::delete_one)
+        }),
+        spec("/agent/api/conversations/{id}/model", Method::PUT, || {
+            put(conversations::set_model).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        }),
+        spec("/agent/api/conversations/{id}/live", Method::POST, || {
+            post(chat::live).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
         spec(
             "/agent/api/conversations/{id}/messages/{message_id}",

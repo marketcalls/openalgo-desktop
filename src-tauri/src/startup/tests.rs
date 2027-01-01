@@ -54,3 +54,27 @@ fn the_server_opens_without_a_keychain() {
 fn the_desktop_opens_with_the_os_keychain() {
     assert_eq!(super::open_options().keystore.kind(), "keychain");
 }
+
+/// genai logs a refused request with the provider's whole answer, at error,
+/// and that answer may quote the API key. No line of its own is kept.
+#[test]
+fn the_model_clients_own_lines_are_not_kept() {
+    for development in [true, false] {
+        let filter = tracing_subscriber::EnvFilter::new(super::log_filter(development));
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::sink)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(
+                !tracing::enabled!(target: "genai::adapter::adapters::openai::streamer", tracing::Level::ERROR),
+                "development={}",
+                development
+            );
+            assert!(
+                tracing::enabled!(target: "openalgo_desktop_lib::agent", tracing::Level::WARN),
+                "the run's own line is kept"
+            );
+        });
+    }
+}

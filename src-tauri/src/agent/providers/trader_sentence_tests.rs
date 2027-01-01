@@ -40,6 +40,7 @@ fn said(names: Vec<&'static str>, text: &str, provider: &str) -> String {
             text: text.into(),
         },
         provider,
+        &crate::agent::run::sent_key::SentKey::unsent(),
     );
     readable(&message);
     message

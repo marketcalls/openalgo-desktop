@@ -59,6 +59,25 @@ Feature: The Agent and the chart Assistant
       | web search |
       | voice      |
 
+  # Source: src-tauri/src/agent/run/sent_key.rs
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "a_refusal_that_quotes_the_key_is_logged_without_it"
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "an_error_in_the_middle_of_an_answer_is_logged_without_the_key"
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "an_answer_that_quotes_the_key_is_shown_and_stored_without_it"
+  # Test: src-tauri/src/agent/chat/tests/sent_key.rs "a_call_that_quotes_the_key_runs_and_asks_without_it"
+  # Test: src-tauri/src/startup/tests.rs "the_model_clients_own_lines_are_not_kept"
+  @FR-AI-03
+  Scenario Outline: A provider that quotes the key it was sent
+    Given the trader has saved a key for a model
+    When its provider quotes that key in <where>
+    Then the key is in neither the log, the stored conversation nor the page
+
+    Examples:
+      | where                  |
+      | a refusal              |
+      | an error in mid-answer |
+      | its answer             |
+      | an order it proposes   |
+
   # Source: src-tauri/src/agent/chatgpt/mod.rs
   # Test: src-tauri/src/agent/chatgpt/tests/request.rs "a_plan_turn_is_billed_by_its_rows_prefix_alone"
   # Test: src/components/agent/UsageBadge.test.tsx "says a plan turn is covered, and shows neither a dash nor a zero"
@@ -172,9 +191,12 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/run/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "stop_ends_the_turn_server_side"
-  # Test: src-tauri/src/agent/chat/tests.rs "a_client_that_leaves_stops_its_turn"
+  # Test: src-tauri/src/agent/chat/tests.rs "a_listener_that_leaves_stops_a_spoken_answer"
   # Test: src-tauri/src/agent/chat/tests.rs "signing_out_stops_every_turn"
   # Test: src-tauri/src/agent/chat/tests.rs "a_long_turn_is_cut_off"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "deleting_a_chat_stops_its_answer_and_stores_it_nowhere"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "the_daily_boundary_ends_an_answer_from_before_it"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "a_quit_stores_what_the_answer_had"
   @FR-AI-06
   Scenario Outline: What ends an answer
     Given the Agent is working on an answer
@@ -182,11 +204,96 @@ Feature: The Agent and the chart Assistant
     Then the answer ends and the request to the model is closed
 
     Examples:
-      | event                                |
-      | the trader presses Stop              |
-      | the trader closes the page           |
-      | the trader signs out                 |
-      | the answer has taken 15 minutes      |
+      | event                                            |
+      | the trader presses Stop                          |
+      | the trader leaves the page of a spoken answer    |
+      | the trader deletes the conversation              |
+      | the trader signs out                             |
+      | the day ends at 03:00 IST                        |
+      | OpenAlgo quits                                   |
+      | the answer has taken 15 minutes                  |
+
+  # Source: src-tauri/src/agent/run/registry.rs
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_answer_goes_on_when_the_page_is_left"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "follows the answer a chat opened by its address is still writing"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "reads the chat again when its answer ended before the page could follow it"
+  @FR-AI-06
+  Scenario: The trader leaves a conversation that is answering
+    Given the Agent is working on an answer
+    When the trader opens another page and comes back
+    Then the answer is shown from its start and goes on
+    And the model was asked once
+    And the finished answer is stored in the conversation
+
+  # Source: src/components/agent/ConversationSidebar.tsx
+  # Test: src/components/agent/ConversationSidebar.test.tsx "leaves every chat to use while the one on screen answers, and marks those answering"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "opens another chat, or a new one, while an answer is being written"
+  @FR-AI-63
+  Scenario: Another conversation while one is answering
+    Given the Agent is working on an answer
+    When the trader opens or starts another conversation
+    Then that conversation is shown
+    And the list marks the first one with "Answering"
+
+  # Source: src/components/trading/AgentPanel.tsx
+  # Test: src/components/trading/AgentPanel.test.tsx "comes back to its chat and follows the answer still being written"
+  # Test: src/lib/agent/useAgentStream.test.ts "draws a followed answer once, however often it is followed"
+  @FR-AI-63
+  Scenario: The chart Assistant closed while it is answering
+    Given the chart Assistant is working on an answer that draws on the chart
+    When the trader closes the Assistant and opens it again
+    Then it shows the same conversation, and the answer goes on
+    And nothing is drawn on the chart twice
+
+  # Source: src-tauri/src/agent/events.rs
+  # Test: src-tauri/src/server/tests/agent_events.rs "an_answer_is_announced_to_every_page_when_it_starts_and_ends"
+  # Test: src/lib/agent/pageEvents.test.tsx "reads the chat lists again when a turn starts or ends, leaving the open chat alone"
+  @FR-AI-64
+  Scenario: Two windows show the list of conversations
+    Given the trader has the Agent open in two windows
+    When they ask a question in one of them
+    Then the list in the other marks that conversation with "Answering"
+    And the mark goes when the answer ends
+
+  # Source: src-tauri/src/session/web.rs
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_answer_ends_with_its_session_whatever_ends_it"
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "a_question_of_a_session_that_ended_meanwhile_asks_no_model"
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_approval_of_a_session_that_ended_meanwhile_is_not_taken_up"
+  # Test: src-tauri/src/agent/chat/tests/session_end.rs "an_approved_order_is_not_sent_once_its_session_has_ended"
+  @FR-AI-62
+  Scenario Outline: The browser that asked is signed out
+    Given a browser asked the Agent a question and approved its order
+    And the order is still being checked
+    When <the browser is signed out>
+    Then the answer ends, also when another browser follows it
+    And the order is not sent
+    And nothing that browser still asks or approves is taken up
+
+    Examples:
+      | the browser is signed out                        |
+      | the trader signs out                             |
+      | the trader changes the password                  |
+      | that browser gives five wrong passwords or codes |
+      | a sixth browser signs in                         |
+      | the trader starts fresh with a new password      |
+      | the account is reset                             |
+      | the day ends at 03:00 IST                        |
+
+  # Source: src-tauri/src/agent/chat/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_a_second_question_and_an_edit"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"
+  @FR-AI-61
+  Scenario Outline: A conversation that is still answering
+    Given the Agent is working on an answer in a conversation
+    When the trader <does this> in the same conversation from another window
+    Then it is refused with "A reply is still running in this conversation"
+    And it works once the answer has ended
+
+    Examples:
+      | does this                |
+      | asks another question    |
+      | changes a question       |
+      | approves a waiting order |
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
@@ -376,6 +483,30 @@ Feature: The Agent and the chart Assistant
     Then the model is told the first question, its answer and the new question
     And nothing of the second question
 
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.address.test.tsx "opens the chat a link or a reload names"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "goes back to the chat before, and to a new chat before that"
+  # Test: src-tauri/src/server/spa.rs "route_matching"
+  @FR-AI-60
+  Scenario Outline: Opening a conversation by its address
+    Given two conversations, and the second one is on screen
+    When the trader <does this>
+    Then <this> is shown, and the address names it
+
+    Examples:
+      | does this                              | this                    |
+      | reloads the page                       | the second conversation |
+      | goes back                              | the first conversation  |
+      | opens a link to the first conversation | the first conversation  |
+
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.address.test.tsx "says so when a linked chat cannot be opened, and leaves the address on what is shown"
+  @FR-AI-60
+  Scenario: A link to a conversation that is gone
+    When the trader opens a link to a conversation that was deleted
+    Then the page says "Conversation not found"
+    And the address goes back to what is on screen
+
   # Source: src-tauri/src/agent/run/usage.rs
   # Test: src/components/agent/UsageBadge.test.tsx "renders a known price as money"
   # Test: src/components/agent/UsageBadge.test.tsx "renders an unpublished price as unknown, never as zero"
@@ -389,6 +520,156 @@ Feature: The Agent and the chart Assistant
       | price     | shown                 |
       | known     | the amount            |
       | not known | "-" and not "$0.00"   |
+
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "is not shown until it is switched on"
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "shows under each answer and as the total of the chat once it is on"
+  # Test: src/components/trading/AgentPanel.test.tsx "is shown under an answer only when it is switched on"
+  @FR-AI-08
+  Scenario Outline: Whether an answer says what it used
+    Given showing token usage is <switched> in the Agent's settings
+    When the Agent has answered
+    Then its tokens and cost are <shown>, there and in the chart Assistant
+
+    Examples:
+      | switched | shown     |
+      | on       | shown     |
+      | off      | not shown |
+
+  # Source: src-tauri/src/agent/conversations/search.rs
+  # Test: src-tauri/src/agent/conversations/search/tests.rs "questions_and_answers_are_found_newest_first_whatever_their_case"
+  # Test: src-tauri/src/agent/conversations/search/tests.rs "a_chat_opened_through_an_older_message_includes_it"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "opens another chat far enough back to show the message found"
+  # Test: src/pages/agent/AgentChat.address.test.tsx "opens its chat, at its address, with the message in view"
+  @FR-AI-69
+  Scenario: Find an old answer
+    Given the trader asked about "BANKNIFTY" in a conversation last month
+    When they type "banknifty" in the search above the conversations
+    Then the question and its answer are listed, each with its conversation, who wrote it and when
+    And choosing one opens that conversation with the message in view
+
+  # Source: src-tauri/src/agent/conversations/search.rs
+  # Test: src-tauri/src/agent/conversations/search/tests.rs "a_search_that_could_not_be_made_says_so"
+  # Test: src/components/agent/ChatSearch.test.tsx "says when nothing contains the text"
+  # Test: src/components/agent/ChatSearch.test.tsx "says when the search failed, and not that nothing was found"
+  @FR-AI-69
+  Scenario Outline: A search that lists nothing
+    Given the trader searches their conversations for "straddle"
+    When <what happened>
+    Then the list says <shown>
+
+    Examples:
+      | what happened                         | shown                                                |
+      | no message contains it                | "No messages contain "straddle""                     |
+      | the conversations could not be read   | "Could not search your chats. Try again in a moment." |
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/model.rs "a_new_chat_keeps_the_model_its_first_message_named"
+  # Test: src-tauri/src/agent/chat/tests/model.rs "an_approval_runs_on_the_chats_model"
+  # Test: src/pages/agent/AgentChat.model.test.tsx "keeps the model picked for a new chat in that chat only"
+  # Test: src/components/trading/AgentPanel.test.tsx "comes back to its chat on the model of that chat"
+  @FR-AI-70
+  Scenario: A model picked in one conversation stays there
+    Given "Luna" is the default model
+    When the trader picks "Sol" in a new conversation and asks two questions
+    Then both are answered by "Sol", and so is an order they approve there
+    And the next new conversation starts on "Luna"
+
+  # Source: src-tauri/src/agent/conversations/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/model.rs "a_chat_moves_to_another_model_and_back"
+  # Test: src-tauri/src/agent/models/tests.rs "deleting_a_model_takes_its_own_key_and_hands_the_default_on"
+  # Test: src/pages/agent/AgentChat.model.test.tsx "moves a stored chat to another model, and back to the default"
+  @FR-AI-70
+  Scenario Outline: A conversation goes back to the default model
+    Given "Luna" is the default model
+    And the trader moved a conversation to "Sol"
+    When <what happens>
+    Then its next question is answered by "Luna"
+
+    Examples:
+      | what happens                                          |
+      | they choose "Use the default model" in its model menu |
+      | "Sol" is deleted in the Agent settings                |
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/model.rs "a_chat_on_a_model_switched_off_is_refused"
+  @FR-AI-70
+  Scenario: The model of a conversation was switched off
+    Given a conversation runs on "Sol"
+    And "Sol" was switched off in the Agent settings
+    When the trader asks a question there
+    Then it is refused with the reason, and no other model answers it
+
+  # Source: src/components/agent/Composer.tsx
+  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a text file when the model cannot see"
+  # Test: src-tauri/src/agent/chat/tests.rs "bodies_are_bounded_and_images_need_a_model_that_sees"
+  @FR-AI-67
+  Scenario Outline: A file for a model that reads no images
+    Given the conversation's model reads no images
+    When the trader attaches <file>
+    Then it is <outcome>
+
+    Examples:
+      | file              | outcome                          |
+      | a CSV of trades   | attached and sent                |
+      | a chart image     | refused, with the model's name   |
+
+  # Source: src/lib/agent/timeStamps.ts
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "has a time line above its first message and after a quiet spell"
+  # Test: src/components/trading/AgentPanel.test.tsx "has one time line above a question and the answer that follows it"
+  # Test: src/components/agent/Message.time.test.tsx "shows on hover and on a long press"
+  @FR-AI-68
+  Scenario: When a conversation was written
+    Given a question asked at 3:19 PM and another at 3:39 PM on the same day
+    When the trader opens the conversation
+    Then a time line stands above each of the two
+    And pointing at a message shows its time to the second
+
+  # Source: src-tauri/src/agent/usage/ledger.rs
+  # Test: src-tauri/src/agent/usage/tests.rs "the_month_is_the_ist_calendar_month"
+  # Test: src-tauri/src/agent/usage/tests.rs "deleting_a_chat_leaves_what_it_spent_in_the_month"
+  # Test: src-tauri/src/agent/usage/tests.rs "a_week_starts_on_monday_at_midnight_ist"
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "an_answer_books_its_last_usage_frame_once"
+  @FR-AI-65
+  Scenario: What was spent stays counted
+    Given the Agent answered at a cost of 0.02 dollars this month
+    When the trader deletes that conversation
+    Then this month's usage still counts the 0.02 dollars
+    And so does the week it was asked in
+
+  # Source: src-tauri/src/agent/usage/spend_cap.rs
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "a_question_at_the_limit_is_refused_before_anything_is_stored"
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "an_unreadable_ledger_refuses_only_when_there_is_a_limit"
+  @FR-AI-66
+  Scenario: A question at the monthly spend limit
+    Given a monthly spend limit of 10 dollars
+    And API models have cost 10 dollars this month
+    When the trader asks an API model something
+    Then nothing is sent, and the refusal names both amounts and the day the limit starts again
+
+  # Source: src-tauri/src/agent/usage/spend_cap.rs
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "a_question_near_the_limit_is_answered_after_one_warning_a_month"
+  @FR-AI-66
+  Scenario: Near the monthly spend limit
+    Given a monthly spend limit of 5 dollars
+    And API models have cost 4.50 dollars this month
+    When the trader asks two questions
+    Then both are answered
+    And only the first answer starts with a warning about the limit
+
+  # Source: src-tauri/src/agent/usage/spend_cap.rs
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "only_this_months_money_counts_toward_the_limit"
+  # Test: src-tauri/src/agent/usage/tests/turns.rs "an_approval_is_taken_up_past_the_limit"
+  @FR-AI-66
+  Scenario Outline: What the monthly spend limit does not stop
+    Given the monthly spend limit is reached
+    When the trader <does>
+    Then it is not refused because of the limit
+
+    Examples:
+      | does                                            |
+      | asks a model of their ChatGPT plan              |
+      | approves an order the Agent is waiting to place |
 
   # Source: src/components/agent/Message.tsx
   # Test: src/components/agent/Message.security.test.tsx "renders no img element for a markdown image"
@@ -485,6 +766,20 @@ Feature: The Agent and the chart Assistant
     Given a card that appeared at 10:00 IST
     When the trader approves it at 10:10 IST
     Then nothing is sent and they are told to ask again
+
+  # Source: src-tauri/src/agent/run/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_order_asked_for_with_nobody_there_is_never_placed"
+  # Test: src-tauri/src/agent/chat/tests/live.rs "an_approved_order_is_finished_and_stored_without_its_page"
+  @FR-AI-12
+  Scenario Outline: The trader leaves a conversation about an order
+    Given the trader <did this> and left the page
+    When the Agent goes on
+    Then <what happens>
+
+    Examples:
+      | did this             | what happens                                                             |
+      | asked for an order   | the answer ends, nothing is placed and the card waits for ten minutes    |
+      | approved the order   | that order is placed once and what became of it is in the conversation   |
 
   # Source: src/components/agent/OrderApproval.tsx
   # Test: src/components/trading/AgentPanel.test.tsx "refuses to approve an order whose details never arrived"

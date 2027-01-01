@@ -50,7 +50,14 @@ export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
 export type NoticeLevel = 'info' | 'warning' | 'error'
 
 /** Which layer failed, so the client can suggest the right fix. */
-export type ErrorKind = 'config' | 'input' | 'provider' | 'tool' | 'internal'
+export type ErrorKind =
+  | 'config'
+  | 'input'
+  | 'provider'
+  | 'tool'
+  | 'internal'
+  /** Desktop only: refused because too many answers, or this chat's own, are running. */
+  | 'busy'
 
 /** What a paused tool call is waiting for. */
 export type RequirementKind = 'confirmation' | 'user_input' | 'external_execution'
@@ -273,6 +280,10 @@ export interface AgentSettings {
   kill_switch_file: string
   /** The connectors (MCP) switch. On by default: the servers that ship are read-only. */
   mcp_enabled: boolean
+  /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
+  monthly_spend_limit_usd: string
+  /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
+  show_usage: boolean
 }
 
 /**
@@ -284,11 +295,18 @@ export interface AgentSettings {
  * a string; send an empty string to clear `system_prompt`.
  */
 export type AgentSettingsUpdate = Partial<
-  Omit<AgentSettings, 'max_order_value' | 'max_price_deviation_pct' | 'max_funds_utilization_pct'>
+  Omit<
+    AgentSettings,
+    | 'max_order_value'
+    | 'max_price_deviation_pct'
+    | 'max_funds_utilization_pct'
+    | 'monthly_spend_limit_usd'
+  >
 > & {
   max_order_value?: string | number
   max_price_deviation_pct?: string | number
   max_funds_utilization_pct?: string | number
+  monthly_spend_limit_usd?: string | number
 }
 
 export interface AgentSettingsResponse {
@@ -674,6 +692,22 @@ export interface Conversation {
   agno_session_id: string | null
   created_at: string
   updated_at: string
+  /** The bot the chat belongs to; null for the built-in one. */
+  bot_id?: number | null
+  /** The model this chat was given; null follows the default. */
+  model_id?: number | null
+  /** True while the server is writing an answer in this chat. */
+  running?: boolean
+}
+
+/** A request in a chat that still waits on the trader. */
+export interface OpenRequest {
+  conversation_id: number
+  kind: 'approval'
+  run_id: string
+  state: 'open'
+  created_at: string
+  expires_at: string | null
 }
 
 /**
@@ -823,6 +857,8 @@ export interface ChatMessage {
 export interface ConversationDetail {
   conversation: Conversation
   messages: ChatMessage[]
+  /** What waits on the trader in this chat: a stored card offers its answer only while open. */
+  openRequests: OpenRequest[]
 }
 
 /** A route that reports what it did rather than returning a row. */
@@ -1327,19 +1363,82 @@ export async function createConversation(
 }
 
 /**
- * One conversation and its messages, oldest first.
+ * One conversation and its newest messages, oldest first.
  *
  * A conversation belonging to somebody else answers 404, not 403, so a rejected
  * id says nothing about whether the row exists.
+ *
+ * @param through - An older message to reach back to, as a search result
+ *   opens the chat on it.
  */
-export async function getConversation(id: number): Promise<ConversationDetail> {
-  const response = await webClient.get<{ data: Conversation; messages: ChatMessage[] }>(
-    `${AGENT_API_BASE}/conversations/${id}`
+export async function getConversation(id: number, through?: number): Promise<ConversationDetail> {
+  const response = await webClient.get<{
+    data: Conversation
+    messages: ChatMessage[]
+    open_requests?: OpenRequest[]
+  }>(
+    `${AGENT_API_BASE}/conversations/${id}`,
+    through === undefined ? undefined : { params: { through } }
   )
   return {
     conversation: response.data.data,
     messages: response.data.messages ?? [],
+    openRequests: response.data.open_requests ?? [],
   }
+}
+
+/** Move a chat to another model, or back to the default with null. */
+export async function setConversationModel(
+  id: number,
+  modelId: number | null
+): Promise<Conversation> {
+  const response = await webClient.put<{ data: Conversation }>(
+    `${AGENT_API_BASE}/conversations/${id}/model`,
+    { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** A question or answer in a past chat that contains the text searched for. */
+export interface MessageHit {
+  conversation_id: number
+  message_id: number
+  role: 'user' | 'assistant'
+  created_at: string
+  /** A line of the message around the match. */
+  snippet: string
+  /** Where the match is in `snippet`; a length of 0 marks none. */
+  match_start: number
+  match_length: number
+  title: string | null
+  bot_id: number | null
+  surface: AgentSurface
+}
+
+/** The fewest characters a search looks for; the server finds nothing for fewer. */
+export const SEARCH_MIN_CHARS = 2
+
+export interface SearchMessagesParams {
+  q: string
+  surface?: AgentSurface | readonly AgentSurface[]
+  /** Clamped server side to between 1 and 100. Defaults to 40. */
+  limit?: number
+}
+
+/** Questions and answers in the signed-in user's chats that contain `q`, newest first. */
+export async function searchMessages(
+  params: SearchMessagesParams,
+  signal?: AbortSignal
+): Promise<MessageHit[]> {
+  const query = {
+    ...params,
+    ...(Array.isArray(params.surface) ? { surface: params.surface.join(',') } : {}),
+  }
+  const response = await webClient.get<{ data: MessageHit[] }>(
+    `${AGENT_API_BASE}/conversations/search`,
+    { params: query, signal }
+  )
+  return response.data.data ?? []
 }
 
 export interface TruncateResult {
@@ -1447,6 +1546,7 @@ export const agentQueryKeys = {
   conversations: (params: ListConversationsParams = {}) =>
     [...agentQueryKeys.all, 'conversations', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
+  search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
 }
 
 /**

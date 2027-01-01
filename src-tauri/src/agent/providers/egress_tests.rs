@@ -127,7 +127,11 @@ async fn a_name_resolving_to_the_metadata_service_is_refused_at_connect() {
         };
         assert!(refused(&genai_err), "{}", name);
         assert_eq!(
-            provider_message(&read_genai_error(&genai_err), "openai_compatible"),
+            provider_message(
+                &read_genai_error(&genai_err),
+                "openai_compatible",
+                &crate::agent::run::sent_key::SentKey::unsent()
+            ),
             super::base_url::METADATA
         );
     }

@@ -27,7 +27,7 @@ change decide what is sent.
 
 - **FR-AI-01** The Agent answers only once a model has passed its test; the first model that passes becomes the default. (`src-tauri/src/agent/models/store/mod.rs`)
 - **FR-AI-02** A model can come from OpenAI, Anthropic, Ollama, any address that speaks the OpenAI protocol, or another provider by its name; one the app cannot reach is refused by name. (`src-tauri/src/agent/providers/mod.rs`)
-- **FR-AI-03** Keys for models, web search and voice are stored encrypted and never shown again; the pages show a fingerprint. (`src-tauri/src/agent/models/secrets.rs`)
+- **FR-AI-03** Keys for models, web search and voice are stored encrypted and never shown again; the pages show a fingerprint. A model provider that quotes the key it was sent does not bring it into the log, the stored answer or the page. (`src-tauri/src/agent/models/secrets.rs`)
 - **FR-AI-04** With a ChatGPT Plus or Pro sign-in the Agent runs on that plan, and shows such a turn as covered by it, without a price. (`src-tauri/src/agent/chatgpt/mod.rs`)
 - **FR-AI-71** The trader signs in with ChatGPT on OpenAI's own page in the browser; OpenAlgo checks that OpenAI signed the answer for this install, keeps the sign-in encrypted, and shows no part of it. (`src-tauri/src/agent/chatgpt/signin.rs`)
 - **FR-AI-72** Disconnecting deletes OpenAlgo's copy and asks OpenAI to withdraw the access; the account is remembered, and another one is refused until the trader removes it. (`src-tauri/src/agent/chatgpt/custody.rs`)
@@ -51,16 +51,27 @@ change decide what is sent.
 
 ### A turn
 
-- **FR-AI-06** An answer ends when the trader stops it, leaves the page or signs out, and after 15 minutes at the latest. (`src-tauri/src/agent/run/mod.rs`)
+- **FR-AI-06** An answer goes on when its page is left and is stored in its conversation; a page that comes back shows it from the start and goes on with it. It ends when the trader stops it, deletes the conversation or signs out, at the end of the day, when the app quits, and after 15 minutes at the latest. A spoken answer also ends when its page is left. (`src-tauri/src/agent/run/registry.rs`)
+- **FR-AI-62** An answer ends when the browser that asked for it, or approved its order, is signed out, whatever signs it out and although another browser follows it. From then on it sends no order, and a question or an approval of that browser that is still being checked is refused; the approval card stays for the next sign-in. A browser that only follows an answer takes nothing with it but its own view. (`src-tauri/src/session/web.rs`)
+- **FR-AI-63** While one conversation answers, others can be opened, started and deleted, and the list marks each one that is answering. The chart Assistant opens again on the conversation it had. (`src/components/agent/ConversationSidebar.tsx`)
+- **FR-AI-64** Every open window learns at once that a conversation started or finished answering, without asking again and again. What it is told names the conversation and nothing that was said in it. (`src-tauri/src/agent/events.rs`)
+- **FR-AI-61** A conversation answers one question at a time. While it answers, another question, an approval or an edit there is refused and can be sent again; other conversations are free. (`src-tauri/src/agent/chat/mod.rs`)
 - **FR-AI-07** Conversations are kept; changing or deleting a question also removes what followed it, for the model too. (`src-tauri/src/agent/conversations/store.rs`)
-- **FR-AI-08** Each answer shows its tokens and cost; a price that is not known is shown as unknown, never as zero. (`src-tauri/src/agent/run/usage.rs`)
+- **FR-AI-08** Once the trader has switched it on, each answer shows its tokens and cost, and a conversation its total; a price that is not known is shown as unknown, never as zero. It is off until then. (`src-tauri/src/agent/run/usage.rs`)
+- **FR-AI-65** What every answer used is kept, whether it is shown or not: this month's total and any of the last 53 weeks, by day, by who asked and by bot. A month and a week are counted in Indian time, and deleting a conversation takes nothing out of them. (`src-tauri/src/agent/usage/ledger.rs`)
+- **FR-AI-66** The trader can set what API models may cost in a month. At the limit a new question is refused before anything is sent, with the amounts and the way out; from 80% on there is one warning a month. A model of a ChatGPT plan is never held back, and an order waiting for approval can still be decided. There is no limit until one is set. (`src-tauri/src/agent/usage/spend_cap.rs`)
+- **FR-AI-60** Each conversation has its own address, `/agent/c/<number>`: a link, a reload and Back open it. (`src/pages/agent/AgentChat.tsx`)
+- **FR-AI-69** The trader can search the questions and answers of all their conversations. What is found names its conversation and opens it on that message, however old it is; a search that could not be made says so, and never that nothing was found. (`src-tauri/src/agent/conversations/search.rs`)
+- **FR-AI-70** A conversation keeps the model it started on or was moved to; picking another in one conversation changes no other. A new one follows the default model, or the model last picked while none is the default. A conversation whose model was switched off is refused with the reason, and never answered by another model. (`src/lib/agent/useChatModel.ts`)
+- **FR-AI-67** A question can carry images and text files. A text file goes to any model; an image only to one that reads images, and the refusal names the model. (`src/components/agent/Composer.tsx`)
+- **FR-AI-68** A conversation shows when it was written, in Indian time: a time line above its first message, on each new day and after a quiet quarter of an hour, and the exact time of each message on hover or after a long press. (`src/lib/agent/timeStamps.ts`)
 - **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
 
 ### Orders by the Agent
 
 - **FR-AI-10** Trading is off until the trader switches it on; while it is off the model is offered no order tool. (`src-tauri/src/agent/settings/schema.rs`)
 - **FR-AI-11** Every order, change, cancellation and square-off waits for the trader's approval on a card that says in words what will be sent. The card for a close also names every running strategy that holds the position, or says that this could not be read. (`src-tauri/src/agent/tools/orders/mod.rs`)
-- **FR-AI-12** An approval counts once, and only within ten minutes. (`src-tauri/src/agent/safety/approval.rs`)
+- **FR-AI-12** An approval counts once, and only within ten minutes. An answer ends when it asks for one, also with nobody there: nothing is placed, and the card waits in the conversation until its time is over. (`src-tauri/src/agent/safety/approval.rs`)
 - **FR-AI-13** A card whose order details did not arrive cannot be approved. (`src/components/agent/OrderApproval.tsx`)
 - **FR-AI-14** After the approval the app still checks the trader's own limits, and an order over a limit is not sent. (`src-tauri/src/agent/safety/risk/mod.rs`)
 - **FR-AI-15** The value and price limits need a current price: when none can be read, those two checks are skipped and the other limits still apply. (`src-tauri/src/agent/safety/risk/mod.rs`)
