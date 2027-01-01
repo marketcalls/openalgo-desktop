@@ -23,6 +23,10 @@ const MAX_COMPILED_BYTES: usize = 64 << 20;
 /// What the trader is told when the saved values cannot be read.
 pub const UNREADABLE: &str = "OpenAlgo could not read its saved keys, so it cannot make sure that none of them is in the file. Nothing was exported or imported. Restart OpenAlgo and try again.";
 
+/// What stands for a key in the head of a `SKILL.md`. The head is YAML, where
+/// a value that starts with `[` is a list and no text.
+const REDACTED_IN_A_HEAD: &str = "(redacted)";
+
 /// Hides every key in a text.
 pub struct Masker {
     /// The saved values, and how each is written inside JSON or an address.
@@ -63,6 +67,18 @@ impl Masker {
             Some(saved) => mask(&saved.replace_all(text, NoExpand(REDACTED))),
             None => mask(text),
         }
+    }
+
+    /// A page of a skill without a key. Its head can be read again, also when
+    /// all that describes the skill was a key.
+    pub fn page(&self, text: &str) -> String {
+        let masked = self.text(text);
+        let after = masked.strip_prefix("---");
+        let Some(end) = after.and_then(|rest| rest.find("\n---")) else {
+            return masked;
+        };
+        let (head, rest) = masked.split_at("---".len() + end);
+        format!("{}{}", head.replace(REDACTED, REDACTED_IN_A_HEAD), rest)
     }
 
     pub fn optional(&self, text: Option<&str>) -> Option<String> {
@@ -126,6 +142,21 @@ pub(super) mod tests {
     fn a_shape_is_hidden_with_no_value_saved() {
         let key = ["sk-", "abcdefghijklmnop0123"].concat();
         assert_eq!(knowing(&[]).text(&key), "[redacted]");
+    }
+
+    #[test]
+    fn the_head_of_a_skill_stays_one_that_can_be_read() {
+        let masker = knowing(&["quiet-river"]);
+        let page = |key: &str, said: &str| {
+            format!(
+                "---\nname: plan\ndescription: {}\n---\n\nUse {}.\n",
+                key, said
+            )
+        };
+        let kept = masker.page(&page("quiet-river", "quiet-river"));
+        assert_eq!(kept, page("(redacted)", "[redacted]"));
+        assert_eq!(masker.page(&kept), kept, "masked twice");
+        assert_eq!(masker.page("Use quiet-river."), "Use [redacted].");
     }
 
     #[test]

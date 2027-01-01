@@ -166,6 +166,13 @@ async fn no_key_comes_in_or_is_repeated() {
                 "url": format!("https://a.example.com/{}/mcp", key), "description": key}]}),
             ),
             ("settings.json", json!({"settings": {"system_prompt": key}})),
+            (
+                "skills/plan/SKILL.md",
+                json!(format!(
+                    "---\nname: plan\ndescription: {}\n---\n\n{}\n",
+                    key, key
+                )),
+            ),
         ]);
         let package = package_of(Upload::File("a.zip".into(), good), &masker, day).unwrap();
         none_of(

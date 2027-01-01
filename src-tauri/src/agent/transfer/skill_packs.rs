@@ -41,7 +41,7 @@ pub fn pack_of(files: Parts, folder: &str, masker: &Masker) -> Checked<Pack> {
             "The name of a file in a skill reads like a key or a password. Rename the file.",
         ));
     }
-    checked_files(files, |text| masker.text(text)).map_err(|why| {
+    checked_files(files, |text| masker.page(text)).map_err(|why| {
         let folder = match folder {
             "" => "the top folder",
             folder => folder,

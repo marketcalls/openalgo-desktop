@@ -316,7 +316,7 @@ impl Writer<'_> {
                     true => format!("page-{}.md", i + 1),
                     false => path,
                 };
-                (path, self.masker.text(&text))
+                (path, self.masker.page(&text))
             })
             .collect())
     }

@@ -274,6 +274,16 @@ fn told(mut skills: Value) -> Value {
     skills
 }
 
+/// A journal with the arguments of each call as sorted words.
+fn in_words(mut journal: Value) -> Value {
+    for call in journal["calls"].as_array_mut().unwrap() {
+        let mut words: Vec<&str> = call["line"].as_str().unwrap().split(' ').collect();
+        words.sort_unstable();
+        call["line"] = json!(words);
+    }
+    journal
+}
+
 #[tokio::test]
 async fn a_file_is_written_as_the_web_writes_it() {
     let h = desk().await;
@@ -341,6 +351,13 @@ fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
         path if path.ends_with("/skills.json") => {
             let (ours, webs) = values();
             (told(ours), told(webs))
+        }
+        // The fields of a step and the further arguments of a call are sorted
+        // here, and in the order they were sent in on the web.
+        path if path.ends_with("/chats.json") => values(),
+        path if path.ends_with("/journal.json") => {
+            let (ours, webs) = values();
+            (in_words(ours), in_words(webs))
         }
         // What looks like a key is written as one word here, and with its
         // length on the web.
