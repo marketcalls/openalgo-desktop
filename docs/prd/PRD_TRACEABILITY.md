@@ -141,6 +141,20 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-107 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-108 | `src/components/agent/bot-panel/BotSidePanel.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-109 | `src/components/trading/AgentPanel.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-110 | `src-tauri/src/agent/bots/memory/service.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-111 | `src-tauri/src/agent/bots/memory/notes.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-112 | `src-tauri/src/agent/bots/memory/text.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-113 | `src-tauri/src/agent/bots/lasting.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-114 | `src-tauri/src/agent/bots/learned_skills/service.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-115 | `src-tauri/src/agent/bots/kept.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-116 | `src-tauri/src/agent/skills/service.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-117 | `src-tauri/src/agent/skills/uploads.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-118 | `src-tauri/src/agent/bots/journal/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-119 | `src-tauri/src/agent/bots/notice/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-120 | `src-tauri/src/agent/bots/notice/words.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-121 | `src-tauri/src/agent/bots/levels/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-122 | `src-tauri/src/agent/run/calls.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-123 | `src-tauri/src/agent/bots/memory/search.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

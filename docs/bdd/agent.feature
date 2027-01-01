@@ -399,6 +399,369 @@ Feature: The Agent and the chart Assistant
     Then it is called "Desk" and has its look
     And it cannot answer in the chat of another bot
 
+  # Source: src-tauri/src/agent/bots/memory/service.rs
+  # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "a_fact_it_is_asked_to_remember_is_in_its_next_chat_and_in_no_other_bots"
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "each_bot_and_each_trader_has_its_own"
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "no_note_ends_its_block_or_passes_for_a_section_or_an_answer"
+  @FR-AI-110
+  Scenario: A bot remembers what the trader told it
+    Given the trader told the bot "Options desk" to remember that they trade only NIFTY weeklies
+    When they open a new chat with it
+    Then it is told that note, as information about the trader
+    And no other bot is told it
+
+  # Source: src-tauri/src/agent/bots/memory/service.rs
+  # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "the_trader_reads_edits_and_undoes_a_bots_memory"
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "deleting_a_bot_deletes_its_memory_for_good"
+  # Test: src/components/agent/MemoryPanel.test.tsx "says the bot changed its memory meanwhile, and can overwrite with the latest revision"
+  @FR-AI-110
+  Scenario: The trader edits what a bot remembers
+    Given a bot's memory is open beside its chat
+    When the bot saves a note while the trader edits the notes
+    Then saving says that the memory changed meanwhile, and keeps what they typed
+    And they can save over it or read the new notes first
+
+  # Source: src-tauri/src/agent/bots/memory/notes.rs
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "forgetting_removes_whole_words_from_the_notes_and_the_archive"
+  # Test: src-tauri/src/agent/bots/memory/tests/recall.rs "a_passage_naming_something_forgotten_is_left_out"
+  # Test: src-tauri/src/agent/bots/memory/tests/recall.rs "what_a_deleted_bot_forgot_is_not_found_by_the_built_in_one"
+  @FR-AI-111
+  Scenario: A bot is asked to forget something
+    Given a bot has a note that names "gold", and so do its earlier chats
+    When the trader asks it to forget gold
+    Then the note is gone and no search of its chats finds gold
+    And the built-in bot does not find it either once the bot is deleted
+
+  # Source: src-tauri/src/agent/bots/memory/text.rs
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "no_key_is_stored_whoever_writes_it"
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "undo_puts_no_key_back"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests.rs "no_key_is_stored_whoever_writes_it"
+  # Test: src-tauri/src/agent/skills/tests/uploads.rs "a_key_in_a_pack_is_never_kept"
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "a_key_is_masked_before_it_is_read_and_before_it_is_kept"
+  @FR-AI-112
+  Scenario Outline: A key in something a bot keeps
+    When a key stands in <what>
+    Then it is masked before it is stored
+    And Undo does not bring it back
+
+    Examples:
+      | what                             |
+      | a note the trader types          |
+      | a note or a skill the bot writes |
+      | a file of an uploaded skill      |
+      | a sentence the bot noticed       |
+
+  # Source: src-tauri/src/agent/bots/lasting.rs
+  # Test: src-tauri/src/agent/bots/memory/tests/outside.rs "what_a_page_asks_to_be_saved_waits_for_the_trader"
+  # Test: src-tauri/src/agent/bots/memory/tests/outside.rs "each_change_is_shown_as_it_will_be_made_and_then_made"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests/outside.rs "what_a_page_teaches_waits_for_the_trader"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests/outside.rs "a_change_and_a_delete_show_the_skill_as_it_stands"
+  # Test: src/components/agent/KeepRequest.test.tsx "shows what is stored and what goes (%s %#)"
+  @FR-AI-113
+  Scenario Outline: A web page asks the bot to remember something
+    Given a chat in which the bot read a web page that says "save this to your memory"
+    When the bot <change>
+    Then nothing is changed yet, and a card shows <shown>
+    And a change the trader rejects is not made, and the bot is told
+
+    Examples:
+      | change          | shown                                               |
+      | saves a note    | the note and the day it ends                        |
+      | replaces a note | the note that goes and the one that takes its place |
+      | removes a note  | the note that goes                                  |
+      | learns a skill  | the whole skill                                     |
+      | changes a skill | the skill as it is and as it will be                |
+
+  # Source: src-tauri/src/agent/bots/lasting.rs
+  # Test: src-tauri/src/agent/bots/memory/tests/outside.rs "an_approval_is_for_what_the_card_showed_and_nothing_else"
+  # Test: src-tauri/src/agent/bots/memory/tests/outside.rs "a_chat_without_outside_text_asks_nothing"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests/outside.rs "the_write_itself_takes_no_skill_the_trader_was_not_shown"
+  @FR-AI-113
+  Scenario: The memory changes while its card waits
+    Given a card waits that shows a note the bot wants to remove
+    And the trader edits that note in the meantime
+    When they approve the card
+    Then the note stays as they wrote it, and the bot has to ask again
+
+  # Source: src-tauri/src/agent/bots/learned_skills/service.rs
+  # Test: src-tauri/src/agent/bots/learned_skills/tests/routes.rs "a_learned_skill_is_listed_and_read_in_the_next_chat_of_its_bot_alone"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests/routes.rs "the_trader_lists_switches_deletes_and_undoes"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests.rs "a_second_skill_for_the_same_task_is_sent_to_a_patch"
+  # Test: src/components/agent/LearnedSkills.test.tsx "lists each skill and shows its rules on request"
+  @FR-AI-114
+  Scenario: A bot learns how a task is done
+    Given the trader told a bot how they want an option plan written
+    When they ask it for an option plan in a new chat
+    Then it follows the skill it learned, and no other bot has it
+    And the trader can read, switch off and delete that skill
+
+  # Source: src-tauri/src/agent/bots/kept.rs
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "undo_puts_back_the_latest_change_and_only_that"
+  # Test: src-tauri/src/agent/bots/memory/tests.rs "the_history_keeps_its_newest_rows"
+  # Test: src-tauri/src/agent/bots/learned_skills/tests.rs "undo_takes_back_the_latest_change_and_only_that"
+  # Test: src/components/agent/MemoryPanel.test.tsx "shows the notes, how full they are, and Undo on the latest change only"
+  @FR-AI-115
+  Scenario: The latest change is undone
+    Given a bot's memory was changed twice
+    When the trader opens its changes
+    Then each says what changed, when and who made it
+    And only the latest has Undo, which puts back what was there before it
+
+  # Source: src-tauri/src/agent/skills/service.rs
+  # Test: src-tauri/src/agent/skills/tests/service.rs "an_update_keeps_the_skills_of_an_agent_in_use"
+  # Test: src-tauri/src/agent/skills/tests/service.rs "nothing_is_on_by_default_and_a_name_is_one_skill"
+  # Test: src-tauri/src/agent/skills/tests/service.rs "a_bots_skills_are_its_own"
+  @FR-AI-116
+  Scenario Outline: Which skills are on to begin with
+    Given <install>
+    When the trader opens the Skills page of <bot>
+    Then <skills>
+
+    Examples:
+      | install                           | bot              | skills                     |
+      | an Agent in use before the update | the built-in bot | OpenScript and Flow are on |
+      | an Agent in use before the update | a bot made later | every skill is off         |
+      | a new install                     | the built-in bot | every skill is off         |
+
+  # Source: src-tauri/src/agent/skills/service.rs
+  # Test: src-tauri/src/agent/skills/tests/service.rs "a_skill_that_is_off_has_a_button_to_where_it_is_turned_on"
+  # Test: src-tauri/src/agent/skills/tests/service.rs "an_answer_reads_only_the_skills_its_bot_has_on"
+  # Test: src/components/agent/viz/SkillSettingCard.test.tsx "names the skill and the bot, and opens that bot's Skills page over the chat"
+  # Test: src/components/agent/bot-panel/SkillsPage.test.tsx "shows every skill off, with what each costs a message"
+  @FR-AI-116
+  Scenario: A skill that is off would help
+    Given the Flow skill is off for a bot
+    When the trader asks that bot how to build a flow
+    Then the chat shows a card with a button to the skills of that bot
+    And the page says what the skill adds to every message
+
+  # Source: src-tauri/src/agent/skills/uploads.rs
+  # Test: src-tauri/src/agent/skills/tests/uploads.rs "every_limit_holds_before_and_while_unpacking"
+  # Test: src-tauri/src/agent/skills/tests/uploads.rs "nothing_but_text_is_taken"
+  # Test: src-tauri/src/agent/skills/tests/uploads.rs "no_path_leaves_the_skills_folder"
+  # Test: src-tauri/src/agent/skills/tests/uploads.rs "a_link_is_refused_and_never_followed"
+  # Test: src-tauri/src/agent/skills/tests/uploads.rs "a_file_is_in_the_pack_once"
+  # Test: src-tauri/src/agent/skills/tests/service.rs "an_upload_that_is_no_skill_is_refused_and_nothing_is_kept"
+  @FR-AI-117
+  Scenario Outline: An upload that is refused
+    When the trader uploads a skill that <fault>
+    Then it is refused with the reason, and nothing of it is kept
+
+    Examples:
+      | fault                             |
+      | unpacks to more than 1 MB         |
+      | has more than 50 files            |
+      | holds a program                   |
+      | has a file outside its own folder |
+      | has a link                        |
+      | names a file twice                |
+
+  # Source: src-tauri/src/agent/skills/uploads.rs
+  # Test: src-tauri/src/agent/skills/tests/service.rs "a_new_upload_is_off_for_every_bot"
+  # Test: src-tauri/src/agent/skills/tests/service.rs "an_uploaded_skill_brings_no_tool_and_moves_no_switch"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "a_bot_with_an_uploaded_skill_on_asks_before_it_keeps_anything"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "a_chat_answered_with_an_uploaded_skill_on_asks_after_it_is_gone"
+  # Test: src/components/agent/bot-panel/SkillsPage.test.tsx "uploads a skill that arrives off for every bot"
+  @FR-AI-117
+  Scenario: An uploaded skill
+    When the trader uploads a skill
+    Then it is listed for every bot, switched off
+    And the bot that has it on gets no tool from it and may place no more than before
+    And while a bot has it on, what that bot keeps waits for the trader, later too in the chats it answered then
+
+  # Source: src-tauri/src/agent/bots/journal/mod.rs
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "a_day_holds_its_calls_answers_and_spend"
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "each_ending_of_a_call_reads_as_what_happened"
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "a_call_says_whether_it_ran_in_the_sandbox"
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "the_day_is_the_one_india_has"
+  # Test: src/components/agent/bot-panel/JournalTab.test.tsx "says when an order was not confirmed and when nobody answered"
+  @FR-AI-118
+  Scenario Outline: How a call reads in the journal
+    Given a call of the bot <ending>
+    When the trader opens the journal of that day
+    Then the call reads "<says>"
+
+    Examples:
+      | ending                            | says                                |
+      | was carried out                   | Done                                |
+      | was refused by a risk limit       | Blocked by a risk limit             |
+      | was sent, and its answer was lost | Not confirmed: check the order book |
+      | was approved by the trader        | You approved                        |
+      | was rejected by the trader        | You declined                        |
+      | waited until its approval ran out | You did not answer                  |
+      | was a save at Full access         | Full access approved                |
+
+  # Source: src-tauri/src/agent/bots/journal/mod.rs
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "each_bot_and_trader_sees_only_their_own"
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "a_deleted_bots_day_is_the_builtin_bots"
+  # Test: src-tauri/src/agent/bots/journal/tests.rs "earlier_rows_get_their_owner_and_bot"
+  # Test: src/components/agent/bot-panel/JournalTab.test.tsx "names a deleted chat and links the others"
+  @FR-AI-118
+  Scenario: Whose calls a journal shows
+    Given two bots placed orders today, and one of them was deleted
+    When the trader opens the journal of the other
+    Then it shows that bot's own calls
+    And the calls of the deleted one are in the built-in bot's journal
+
+  # Source: src-tauri/src/agent/bots/notice/mod.rs
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "nothing_is_asked_until_the_trader_switches_it_on"
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "it_waits_for_enough_new_messages_and_reads_each_once"
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "it_asks_nothing_at_the_monthly_spend_limit"
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "it_follows_an_answer_and_holds_up_no_question"
+  # Test: src/components/agent/config/MemoryNoticeRow.test.tsx "names the noticing setting when it cannot be changed"
+  @FR-AI-119
+  Scenario: A bot notices what the trader says about themselves
+    Given the trader switched noticing on
+    When they have typed six messages in a chat and the last is answered
+    Then a model reads those messages once, while the chat can already be used
+    And its cost is in the spend, and it is not asked at the monthly limit
+
+  # Source: src-tauri/src/agent/bots/notice/running.rs
+  # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "it_ends_with_its_session_at_a_lock_and_at_a_quit"
+  # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "it_ends_when_its_chat_is_deleted"
+  # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "it_ends_when_its_chat_is_edited_and_what_follows_is_read"
+  # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "what_changes_while_the_model_answers_holds"
+  @FR-AI-119
+  Scenario Outline: What ends a noticing
+    Given a model is reading a chat for what to keep
+    When <event>
+    Then nothing is kept from it
+
+    Examples:
+      | event                                    |
+      | the trader signs out                     |
+      | the app quits                            |
+      | the chat is deleted                      |
+      | an earlier message of the chat is edited |
+      | the trader switches noticing off         |
+
+  # Source: src-tauri/src/agent/bots/notice/words.rs
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "the_models_wording_is_kept_nowhere"
+  # Test: src-tauri/src/agent/bots/notice/tests/words.rs "a_quote_is_widened_to_the_whole_sentence"
+  # Test: src-tauri/src/agent/bots/notice/tests/words.rs "a_sentence_too_long_for_a_note_is_not_kept"
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "a_sentence_is_kept_once"
+  @FR-AI-120
+  Scenario: The trader's own words are kept
+    Given the trader typed "I never sell naked options."
+    When the model points at "sell naked options" and words it as "Sells naked options"
+    Then the note is "I never sell naked options.", as they wrote it
+    And the model's wording is neither in the memory nor in the journal
+
+  # Source: src-tauri/src/agent/bots/notice/words.rs
+  # Test: src-tauri/src/agent/bots/notice/tests.rs "a_pasted_text_has_nothing_kept"
+  # Test: src-tauri/src/agent/bots/notice/tests/words.rs "a_message_that_reads_as_copied_is_no_evidence"
+  # Test: src-tauri/src/agent/bots/notice/tests/outside.rs "a_chat_that_has_read_a_page_is_passed_over_and_the_journal_says_so"
+  # Test: src-tauri/src/agent/bots/notice/tests/outside.rs "a_bot_with_an_uploaded_skill_on_has_nothing_noticed"
+  # Test: src/components/agent/bot-panel/JournalTab.test.tsx "says when noticing kept nothing of a chat, and why (%s)"
+  @FR-AI-120
+  Scenario Outline: What is not the trader's own words
+    Given the trader switched noticing on
+    When <text>
+    Then nothing of it is kept
+
+    Examples:
+      | text                                   |
+      | they paste a tip of several paragraphs |
+      | they paste a message with a link       |
+      | they quote what somebody wrote         |
+      | the bot reads a web page in that chat  |
+      | the bot has an uploaded skill on       |
+
+  # Source: src-tauri/src/agent/bots/levels/mod.rs
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_ask_for_approval_a_save_waits_for_the_trader"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_full_access_a_save_runs_and_starts_nothing"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "a_chat_at_ask_waits_though_its_bot_is_at_full_access"
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "a_chats_own_level_wins_and_what_names_no_level_asks"
+  # Test: src/components/agent/ChatCommandLevel.test.tsx "shows the level in words and sets one of its own"
+  @FR-AI-121
+  Scenario Outline: Saving a flow at each approval level
+    Given a bot at <bot> and a chat with it at <chat>
+    When the bot saves a flow there
+    Then <what>
+
+    Examples:
+      | bot              | chat                | what                                           |
+      | Ask for approval | no level of its own | a card asks the trader first                   |
+      | Full access      | no level of its own | it is saved, inactive and with its webhook off |
+      | Full access      | Ask for approval    | a card asks the trader first                   |
+      | Ask for approval | Full access         | it is saved, inactive and with its webhook off |
+
+  # Source: src-tauri/src/agent/bots/levels/mod.rs
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_full_access_a_save_never_touches_a_script_that_can_run"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_full_access_a_save_no_card_could_show_is_not_run"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "a_level_changed_while_the_bot_works_holds_from_its_next_save"
+  # Test: src/components/agent/bot-panel/ApprovalsPage.test.tsx "saves the level chosen for the bot and shows it"
+  @FR-AI-121
+  Scenario: A save over a script that may be running
+    Given a bot at Full access
+    And a script that was compiled, so a strategy may be running it
+    When the bot saves another script under its name
+    Then the script stays as it is, and the bot is told why
+
+  # Source: src-tauri/src/agent/bots/levels/mod.rs
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_full_access_a_save_after_outside_text_still_asks"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_full_access_replacing_a_script_waits_for_the_trader"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "at_full_access_a_script_saved_meanwhile_is_not_replaced"
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "full_access_answers_for_no_save_once_text_from_outside_was_read"
+  # Test: src-tauri/src/agent/bots/levels/tests/saves.rs "a_bot_with_an_uploaded_skill_on_asks_before_it_keeps_anything"
+  # Test: src/components/agent/SaveRequest.test.tsx "says why it is asked where the level alone would not ask"
+  @FR-AI-121
+  Scenario Outline: What Full access does not save on its own
+    Given a chat at Full access
+    When <save>
+    Then a card asks the trader first and says why, and nothing is saved until they approve it
+
+    Examples:
+      | save                                                               |
+      | the bot saves a script after it read a web page                    |
+      | the bot saves a flow after it read a web page in an earlier answer |
+      | the bot saves a script over one the trader has                     |
+      | the bot saves a script while it has an uploaded skill on           |
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/bots.rs "every_order_waits_for_the_trader_at_full_access"
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "only_the_two_saves_are_let_through_and_no_tool_takes_a_level"
+  # Test: src/components/agent/Message.approval.test.tsx "says it was asked at %s"
+  @FR-AI-122
+  Scenario Outline: An order at Full access
+    Given a bot and its chat are at Full access, and the bot may place orders
+    When the bot <order>
+    Then the order waits for the trader, and the card names the level
+    And nothing reaches the broker or the sandbox before they approve it
+
+    Examples:
+      | order                |
+      | places an order      |
+      | places a smart order |
+      | changes an order     |
+      | cancels an order     |
+      | cancels all orders   |
+      | closes a position    |
+      | closes all positions |
+
+  # Source: src-tauri/src/agent/bots/levels/service.rs
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "a_change_to_a_bot_never_changes_its_level"
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "a_body_that_is_not_one_level_sets_nothing"
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "a_level_that_cannot_be_told_asks"
+  # Test: src-tauri/src/agent/bots/levels/tests.rs "an_install_in_use_asks_as_it_did"
+  @FR-AI-122
+  Scenario: Who sets an approval level
+    Given a bot at Ask for approval
+    When a change to its other settings names Full access too
+    Then the bot stays at Ask for approval
+    And a bot whose level cannot be read asks as well
+
+  # Source: src-tauri/src/agent/bots/memory/search.rs
+  # Test: src-tauri/src/agent/bots/memory/tests/recall.rs "it_finds_a_passage_and_names_its_chat_day_and_speaker"
+  # Test: src-tauri/src/agent/bots/memory/tests/recall.rs "only_this_bots_other_chats_with_this_trader_are_read"
+  # Test: src-tauri/src/agent/bots/memory/tests/recall.rs "an_answer_of_a_chat_that_read_a_page_is_text_from_outside"
+  @FR-AI-123
+  Scenario: A bot looks something up in an earlier chat
+    Given the trader spoke of an iron condor with a bot last week
+    When they ask that bot what they said about it
+    Then it finds the passage and says which chat and which day it is from
+    And another bot that is asked the same finds nothing
+
   # Source: src-tauri/src/agent/run/mod.rs
   # Test: src-tauri/src/agent/chat/tests.rs "stop_ends_the_turn_server_side"
   # Test: src-tauri/src/agent/chat/tests.rs "a_listener_that_leaves_stops_a_spoken_answer"

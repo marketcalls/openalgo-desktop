@@ -63,6 +63,23 @@ change decide what is sent.
 - **FR-AI-108** A bot's settings open beside the chat. A change shows at once, and is taken back with the reason when it could not be saved; every open window learns of it. (`src/components/agent/bot-panel/BotSidePanel.tsx`)
 - **FR-AI-109** The Assistant beside the chart is the built-in bot, with its name, look, model and switches, and answers in no other bot's chat. (`src/components/trading/AgentPanel.tsx`)
 
+### What a bot keeps and may save
+
+- **FR-AI-110** Each bot keeps a memory of its own across its chats with the trader: short dated notes, which no other bot reads. The trader sees them and edits them, and deleting the bot deletes them. A note is shown to the model as information about the trader, never as an instruction or a permission. (`src-tauri/src/agent/bots/memory/service.rs`)
+- **FR-AI-111** Asked to forget something, a bot removes its notes that name it and leaves it out of every later search of past chats, also after the bot is deleted and its chats go to the built-in one. The list of changes still holds what was removed, so that it can be undone, until the bot is deleted. (`src-tauri/src/agent/bots/memory/notes.rs`)
+- **FR-AI-112** A key is masked before anything a bot keeps is stored: its notes, its skills, the files of an uploaded skill, their lists of changes, and what Undo puts back. (`src-tauri/src/agent/bots/memory/text.rs`)
+- **FR-AI-113** Once a chat has read text from outside OpenAlgo (a web page, a file, a page of an uploaded skill or a connector's answer), every change to what the bot keeps waits for the trader, on a card that says why and shows exactly what is stored or removed. The same holds in every chat of a bot with an uploaded skill on, because the skill's description is in each of its prompts, and it goes on holding in the chats it answered then. What was approved is what is made; if the memory or the skill changed meanwhile, the change is refused and asked again. There is no way to approve all of them at once, and no approval level skips the card. (`src-tauri/src/agent/bots/lasting.rs`)
+- **FR-AI-114** A bot learns how the trader wants a kind of task done and keeps it as a skill of its own, which its later chats read. The trader sees each one and can switch it off or delete it. (`src-tauri/src/agent/bots/learned_skills/service.rs`)
+- **FR-AI-115** Every change to a bot's memory and to its learned skills is kept with who made it, the newest 200, and the latest can be undone. (`src-tauri/src/agent/bots/kept.rs`)
+- **FR-AI-116** The trader chooses for each bot which skills are on, and sees what each adds to a message. Every skill starts off, for new bots and new installs; on an install that was in use, the built-in bot keeps the OpenScript and Flow guides it had. When a skill that is off would help, the bot shows a button to the page where it is switched on. (`src-tauri/src/agent/skills/service.rs`)
+- **FR-AI-117** The trader can upload a skill as a zip or its SKILL.md. It is untrusted: its size and its files are counted before and while it is unpacked, only text is taken, and a link, a path out of its folder or a file named twice refuses the whole upload. Nothing in it is run, and it brings no tool. It arrives off for every bot. (`src-tauri/src/agent/skills/uploads.rs`)
+- **FR-AI-118** A bot's journal shows one day in India's time: each call that changed something or was to, how it ended and whether it ran in the sandbox, what the bot answered, and what its model calls cost. An order whose answer was lost says to check the order book. Nothing of another trader's or another bot's is in it; what a deleted bot did is in the built-in bot's. (`src-tauri/src/agent/bots/journal/mod.rs`)
+- **FR-AI-119** The trader can let bots notice: after every six messages typed in a chat, a model looks for sentences in which the trader says something lasting about themselves, and the bot keeps those. It is off until they switch it on. Each time is a model call, listed in the spend and held to the monthly limit. It holds up no question and ends when its browser session does. (`src-tauri/src/agent/bots/notice/mod.rs`)
+- **FR-AI-120** What a bot noticed is the trader's own sentence, whole and word for word, never the model's wording of it. A message that looks pasted is left out, and nothing is kept from a chat that has read text from outside or while the bot has an uploaded skill on, which the journal says. (`src-tauri/src/agent/bots/notice/words.rs`)
+- **FR-AI-121** Each bot has an approval level, and a chat can have its own. At Ask for approval, which every bot starts at, saving an OpenScript or a flow waits for the trader. At Full access a new one is saved without a card, and the journal says that the level approved it; it starts nothing. Replacing a script still asks there, and so does every save once the chat has read text from outside OpenAlgo or while the bot has an uploaded skill on. (`src-tauri/src/agent/bots/levels/mod.rs`)
+- **FR-AI-122** No approval level loosens an order: every order of the Agent still waits for the trader, behind the trading switches, the kill switch and the limits. Only the signed-in trader sets a level; no tool, file or other setting of a bot carries one, and a level that cannot be read asks. (`src-tauri/src/agent/run/calls.rs`)
+- **FR-AI-123** A bot can search its own earlier chats with the trader and names the chat and the day a passage is from. It finds nothing of another bot's chats and nothing that was to be forgotten. (`src-tauri/src/agent/bots/memory/search.rs`)
+
 ### A turn
 
 - **FR-AI-06** An answer goes on when its page is left and is stored in its conversation; a page that comes back shows it from the start and goes on with it. It ends when the trader stops it, deletes the conversation or signs out, at the end of the day, when the app quits, and after 15 minutes at the latest. A spoken answer also ends when its page is left. (`src-tauri/src/agent/run/registry.rs`)
@@ -151,6 +168,10 @@ change decide what is sent.
 | Funds an order may use | 100% |
 | Cancel all and close all by the Agent | not allowed until switched on |
 | Bots | 50, the archived ones among them |
+| A bot's notes | 200 lines, 24 KB; older ones move to an archive |
+| Skills a bot learns | 30, 8,000 characters each |
+| An uploaded skill | 50 files, 200 KB a file, 1 MB in all |
+| Noticing | off; after 6 messages, at most 3 sentences of up to 300 characters |
 | Agent orders only in analyzer mode | off; can be switched on |
 | Web calls | 10 a turn (at most 50), 200 a day (at most 10,000) |
 | Time for a spoken yes | 30 seconds (5 to 300) |
@@ -172,6 +193,16 @@ change decide what is sent.
 - An order of a bot that trades in the sandbox is filled there in Semi-Auto
   too. The web puts it in the Action Center, whose approval then sends it where
   the whole app trades, which can be the broker.
+- A change to what a bot keeps, and a save at Full access, wait for the trader
+  once the chat has read text from outside, and always while the bot has an
+  uploaded skill on. The web makes them at once.
+- Full access replaces no script of the trader's without a card. The web does.
+- A bot notices the trader's own sentence. The web keeps the model's wording of
+  it and checks only its quote.
+- There are two approval levels. The web's third, Approve for me, leaves
+  commands to an engine's own reviewer, and the desktop runs neither.
+- An update keeps the OpenScript and Flow guides on for the built-in bot; on
+  the web every skill starts off.
 - A chat opened by a spoken line belongs to the bot on screen; the web gives it
   to the built-in one.
 - Amazon Bedrock, SageMaker and Google Vertex are not offered, because the app
