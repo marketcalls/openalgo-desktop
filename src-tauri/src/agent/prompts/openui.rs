@@ -29,9 +29,6 @@ const GUIDES: [(&str, &str); 2] = [
     ),
 ];
 
-/// The key of the section on views.
-pub(super) const KEY: &str = "openui_lang";
-
 /// A generated document as the model reads it: without the banner that says
 /// it is generated, trimmed, with line feeds only (a Windows checkout holds
 /// the file with CRLF).

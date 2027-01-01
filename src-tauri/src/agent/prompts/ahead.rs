@@ -77,7 +77,7 @@ pub(super) fn carried_prompt(older: &str, recorded: &super::Recorded) -> String 
 
     let view = super::openui::section().map(|section| section.render());
     let view = view.unwrap_or_default();
-    let guide = rendered(&recorded.chat, super::openui::KEY);
+    let guide = rendered(&recorded.chat, "openui_lang");
     assert!(!view.is_empty() && !guide.is_empty());
     if prompt.contains(&guide) {
         return prompt.replace(&guide, &view);
