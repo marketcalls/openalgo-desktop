@@ -29,8 +29,8 @@ fn found(held: &Held) -> BTreeMap<String, Kind> {
 
 /// The ChatGPT plan's tokens sit inside the saved sign-in; its scopes and
 /// the account's email are not secrets.
-#[test]
-fn a_chatgpt_sign_ins_tokens_are_found_inside_its_record() {
+#[tokio::test]
+async fn a_chatgpt_sign_ins_tokens_are_found_inside_its_record() {
     use crate::agent::chatgpt::record::{save, Record, Tokens};
     let t = ctx();
     let record = Record {
@@ -68,8 +68,8 @@ fn a_chatgpt_sign_ins_tokens_are_found_inside_its_record() {
 
 /// A connector's header value is searched for whole and without its scheme:
 /// a trader pastes the key alone into an indicator.
-#[test]
-fn a_connectors_key_is_found_with_and_without_its_scheme() {
+#[tokio::test]
+async fn a_connectors_key_is_found_with_and_without_its_scheme() {
     use crate::agent::mcp::headers::secret_name;
     let t = ctx();
     let (key, header) = (value("connector"), secret_name("acme", "Authorization"));

@@ -164,6 +164,7 @@ pub fn all_capabilities() -> Capabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::mcp::testing as mcp;
     use crate::agent::tools::{build_tools, testing};
 
     #[test]
@@ -183,6 +184,14 @@ mod tests {
     async fn every_registered_toolkit_matches_the_web() {
         let t =
             crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        // The capture has no connector: with one on, its tools' descriptions
+        // name it (`mcp::tests::toolkit` holds those words).
+        mcp::install(
+            t.ctx.agent.mcp(),
+            Vec::new(),
+            &Arc::default(),
+            &Arc::default(),
+        );
         for group in TOOLKITS {
             let surface = SURFACES
                 .into_iter()
