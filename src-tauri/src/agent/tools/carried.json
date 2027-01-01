@@ -35,13 +35,6 @@
       "why": "The charting page is Charts, at /charts (openalgo#2962).",
       "from": "edit it in the /trading OpenScript editor",
       "to": "edit it in the /charts OpenScript editor"
-    },
-    {
-      "tool": "list_mcp_tools",
-      "web_commit": "1bd41268d",
-      "why": "A tool that needs the trader's approval is listed and marked (openalgo#2567).",
-      "from": "calling this costs little.",
-      "to": "calling this costs little. A tool marked ``approval_required`` runs\nonly through request_mcp_action."
     }
   ]
 }

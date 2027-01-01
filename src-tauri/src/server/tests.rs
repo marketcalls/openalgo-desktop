@@ -726,7 +726,13 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         .map(|r| format!("{} {}", r.method, r.path))
         .collect();
     take_sign_in_upload(&mut open);
-    assert!(open.is_empty(), "no signed-in user needed: {:?}", open);
+    // The one exception: a browser that comes back from a connector's sign-in
+    // has no session here. The sign-in's state is its credential, for one use,
+    // five minutes, and the computer or the session it began in. A forged and a
+    // used one are refused in
+    // `agent_connector_sign_in::a_connector_is_signed_in_to_over_http`, another
+    // session in `proxy::a_connector_sign_in_from_elsewhere_comes_back_with_its_session`.
+    assert_eq!(open, ["GET /agent/mcp/oauth/callback"]);
     for (method, path) in [
         (Method::GET, "/agent/api/x"),
         (Method::GET, "/agent/api"),

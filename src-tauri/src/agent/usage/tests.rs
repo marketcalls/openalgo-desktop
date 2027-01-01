@@ -25,6 +25,7 @@ fn db() -> Connection {
     ledger::migrate(&c).unwrap();
     crate::agent::bots::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
+    crate::agent::media::store::migrate(&c).unwrap();
     c
 }
 

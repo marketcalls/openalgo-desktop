@@ -104,6 +104,12 @@ const LEFT_OUT: [LeftOut; 1] = [LeftOut {
     to: "across chats, and forget it on request.",
 }];
 
+/// The web's tool that only a run with a connector that asks first is given.
+/// The recorded toolkit `mcp` (`specs_ahead.json`: `list_mcp_tools`,
+/// `call_mcp_tool`, `show_media` and this one) had such a connector and these
+/// tests have none; `mcp::tests::action` holds where it is offered.
+const WITH_A_CONNECTOR: &str = "request_mcp_action";
+
 /// The web's description of toolkit `key`, with what is carried onto it.
 fn toolkit_description(key: &str) -> String {
     let mut text = toolkit(key)["description"]
@@ -218,7 +224,7 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
     }
     let web_names: Vec<&str> = web_names
         .into_iter()
-        .filter(|name| !left_out.contains(name))
+        .filter(|name| !left_out.contains(name) && *name != WITH_A_CONNECTOR)
         .collect();
     assert_eq!(names, web_names, "tools of {}", group.key);
     for t in &tools {

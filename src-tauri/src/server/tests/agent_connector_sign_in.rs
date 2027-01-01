@@ -141,7 +141,11 @@ async fn a_connector_is_signed_in_to_over_http() {
     let host = "openalgo.example.com".parse().unwrap();
     elsewhere.headers_mut().insert(header::HOST, host);
     assert_eq!(h.send(elsewhere).await.0, StatusCode::BAD_REQUEST);
+    let forged = browser(&format!("{}x", query));
+    assert_eq!(h.send(forged).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(h.send(browser(&query)).await.0, StatusCode::OK);
+    let used = h.send(browser(&query)).await.0;
+    assert_eq!(used, StatusCode::BAD_REQUEST, "a state is taken once");
     let (_, now) = h.json(call(Method::GET, &flow, json!({}), me)).await;
     assert_eq!(now["data"]["state"], "returned");
 

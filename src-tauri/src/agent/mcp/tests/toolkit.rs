@@ -327,10 +327,13 @@ async fn a_long_result_is_paged_and_page_two_needs_no_second_call() {
     assert_eq!(s.server.count("tools/call"), calls + 1);
 }
 
+/// Every row is reached by reading page after page, and a query reads them
+/// all at once. The list goes as a table, which names each key once, so a
+/// second page takes more rows than it did: the web's two years of candles.
 #[tokio::test]
 async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
     let s = setup();
-    let candles: Vec<Value> = (0..168).map(|i| json!({"date": format!("2026-{:03}", i), "open": 812.5, "high": 820.0, "low": 800.25, "close": 815.0, "volume": 1234567})).collect();
+    let candles: Vec<Value> = (0..672).map(|i| json!({"date": format!("2026-{:03}", i), "open": 812.5, "high": 820.0, "low": 800.25, "close": 815.0, "volume": 1234567})).collect();
     let answer = json!({"symbol": "SBIN", "next_end_date": "2026-01-01", "data": candles});
     *s.server.call_result.lock() =
         json!({"content": [{"type": "text", "text": answer.to_string()}]});
@@ -346,7 +349,7 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
     assert!(pages >= 2);
     assert!(
         first["rows"].as_str().unwrap().starts_with("rows 1-")
-            && first["rows"].as_str().unwrap().ends_with("of 168 in data")
+            && first["rows"].as_str().unwrap().ends_with("of 672 in data")
     );
     let mut joined: Vec<Value> = Vec::new();
     for p in 1..=pages {
@@ -371,7 +374,7 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
         }
         let note = page["note"].as_str().unwrap();
         assert!(note.starts_with("data is given as columns and rows"));
-        assert!(note.contains("all 168 rows at once"), "{}", note);
+        assert!(note.contains("all 672 rows at once"), "{}", note);
     }
     assert_eq!(Value::Array(joined), answer["data"]);
 }
@@ -444,7 +447,9 @@ async fn a_tool_error_keeps_the_server_words_inside_the_wrapper() {
 #[tokio::test]
 async fn the_tool_descriptions_name_every_registered_server() {
     let s = setup();
-    for t in s.tools(&s.ctx(Surface::Chat, "")) {
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    // The web's: `show_media` takes an address, never a server.
+    for t in tools.iter().filter(|t| t.spec().name != "show_media") {
         let d = t.spec().description.to_string();
         assert!(
             d.contains("demo_eod (Demo end-of-day data)")
@@ -874,8 +879,9 @@ async fn a_bot_reaches_only_the_connectors_it_was_given() {
     c.scope = reaching(&["demo_eod"]);
     let tools = s.tools(&c);
     for t in &tools {
-        let told = &t.spec().description;
-        assert!(told.contains("demo_eod") && !told.contains("demo_live"));
+        let (name, told) = (t.spec().name, &t.spec().description);
+        assert_eq!(told.contains("demo_eod"), name != "show_media", "{}", name);
+        assert!(!told.contains("demo_live"), "{}", name);
     }
     let section = ExternalDataSection.sections(&c.app, c.surface, &c.caps, &c.scope);
     assert!(section[0].body.contains("demo_eod") && !section[0].body.contains("demo_live"));

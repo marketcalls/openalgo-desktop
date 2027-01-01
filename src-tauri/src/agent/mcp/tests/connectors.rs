@@ -618,7 +618,8 @@ async fn a_turn_stops_using_a_connector_that_changed() {
             }
         }
         let sent = d.server.seen.lock().len();
-        for tool in &tools {
+        // `show_media` asks no connector.
+        for tool in tools.iter().filter(|t| t.spec().name != "show_media") {
             let args =
                 json!({"server": "acme", "tool": "search_notes", "arguments": {"query": "SBIN"}});
             let out = tool.call(&c, object(args)).await;
