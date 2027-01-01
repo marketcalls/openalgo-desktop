@@ -107,6 +107,13 @@ export class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
 }
 
 /**
+ * Desktop: picks not kept yet, by view. A message taken into the answer ends
+ * the part that drew the view, which the page then draws anew under the
+ * stored answer; the picks go over with it.
+ */
+const unkept = new Map<string, Record<string, unknown>>()
+
+/**
  * Keep the values the trader picks, with the message that drew the view.
  *
  * A pick made while the answer is still being written, or before the chat is
@@ -114,7 +121,8 @@ export class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
  * sent then. A refusal is said under the view rather than dropped.
  */
 function useKeptState(conversationId: number | null, view: string, writing: boolean) {
-  const pending = useRef<Record<string, unknown> | null>(null)
+  const [carried] = useState(() => unkept.get(view))
+  const pending = useRef<Record<string, unknown> | null>(carried ?? null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [problem, setProblem] = useState('')
 
@@ -125,9 +133,11 @@ function useKeptState(conversationId: number | null, view: string, writing: bool
       if (pending.current !== state) return
       if (outcome.kept) {
         pending.current = null
+        unkept.delete(view)
         setProblem('')
       } else if (!outcome.retry) {
         pending.current = null
+        unkept.delete(view)
         setProblem(outcome.message ?? 'These picks could not be kept.')
       }
     })
@@ -147,18 +157,22 @@ function useKeptState(conversationId: number | null, view: string, writing: bool
     []
   )
 
-  const keep = useCallback((state: Record<string, unknown>) => {
-    const kept = keptState(state)
-    if (Object.keys(kept).length === 0) return
-    if (Object.keys(kept).length > MAX_KEPT_PICKS) {
-      setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
-      return
-    }
-    pending.current = kept
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
-  }, [])
-  return { keep, problem }
+  const keep = useCallback(
+    (state: Record<string, unknown>) => {
+      const kept = keptState(state)
+      if (Object.keys(kept).length === 0) return
+      if (Object.keys(kept).length > MAX_KEPT_PICKS) {
+        setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
+        return
+      }
+      pending.current = kept
+      if (view) unkept.set(view, kept)
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
+    },
+    [view]
+  )
+  return { keep, problem, carried }
 }
 
 function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVisibility) {
@@ -217,7 +231,7 @@ export const OpenUiViz = memo(function OpenUiViz({
     [conversationId, sources, visibility]
   )
   const dashboard = useMemo(() => isDashboardProgram(markup), [markup])
-  const { keep, problem } = useKeptState(conversationId, view, writing)
+  const { keep, problem, carried } = useKeptState(conversationId, view, writing)
   const frame = useRef<HTMLDivElement>(null)
   useOnScreen(frame, visibility)
 
@@ -229,7 +243,7 @@ export const OpenUiViz = memo(function OpenUiViz({
 
   if (!drawn) return null
 
-  const stage = { markup, streaming, provider, state, onStateUpdate: keep }
+  const stage = { markup, streaming, provider, state: carried ?? state, onStateUpdate: keep }
 
   return (
     <ThemeProvider mode={mode} lightTheme={VIEW_SURFACE} darkTheme={VIEW_SURFACE}>
