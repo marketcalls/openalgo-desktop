@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotSkillChange, LearnedSkill } from '@/api/agent'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { LearnedSkills } from './LearnedSkills'
@@ -52,6 +52,8 @@ function renderSkills() {
 }
 
 describe('the learned skills', () => {
+  afterEach(() => onlineManager.setOnline(true))
+
   beforeEach(() => {
     state.skills = []
     state.changes = []
@@ -96,5 +98,17 @@ describe('the learned skills', () => {
     await user.click(undo[0])
 
     await waitFor(() => expect(state.undone).toEqual([9]))
+  })
+
+  it('deletes a skill at once though the browser is offline', async () => {
+    state.skills = [PLAN]
+    const user = userEvent.setup()
+    renderSkills()
+    const remove = await screen.findByRole('button', { name: 'Delete option-trade-plan' })
+    onlineManager.setOnline(false)
+
+    await user.click(remove)
+
+    await waitFor(() => expect(state.deleted).toEqual([[7, 'option-trade-plan', 2]]))
   })
 })

@@ -47,6 +47,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { tokenCost } from '@/lib/agent/skills'
 import { cn } from '@/lib/utils'
@@ -62,17 +63,19 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
     queryFn: () => getSkillSwitches(owner),
   })
   const [notice, setNotice] = useState<string | null>(null)
-  const store = (next: SkillListing) => client.setQueryData(skillQueryKeys.switches(owner), next)
   const refreshEveryBot = () =>
     client.invalidateQueries({ queryKey: [...agentQueryKeys.bots(), 'skills-on'] })
   const switches = useMutation({
-    mutationFn: (names: string[]) => setSkillsOn(owner, names),
-    onSuccess: (next) => {
-      store(next)
+    ...SENT_AT_ONCE,
+    mutationFn: ({ owner, names }: { owner: MemoryOwner; names: string[] }) =>
+      setSkillsOn(owner, names),
+    onSuccess: (next, { owner }) => {
+      client.setQueryData<SkillListing>(skillQueryKeys.switches(owner), next)
       void client.invalidateQueries({ queryKey: agentQueryKeys.bots() })
     },
   })
   const upload = useMutation({
+    ...SENT_AT_ONCE,
     mutationFn: ({ file, replacing }: { file: File; replacing: string | null }) =>
       replacing ? replaceSkill(replacing, file) : uploadSkill(file),
     onSuccess: (stored, { replacing }) => {
@@ -81,6 +84,7 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
     },
   })
   const remove = useMutation({
+    ...SENT_AT_ONCE,
     mutationFn: (name: string) => deleteUploadedSkill(name),
     onSuccess: (_done, name) => {
       setNotice(`Deleted ${name}. It is off for every bot.`)
@@ -90,7 +94,8 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
 
   const toggle = (skill: SkillSwitch, on: boolean) => {
     const current = (listing.data?.skills ?? []).filter((item) => item.on).map((item) => item.name)
-    switches.mutate(on ? [...current, skill.name] : current.filter((name) => name !== skill.name))
+    const names = on ? [...current, skill.name] : current.filter((name) => name !== skill.name)
+    switches.mutate({ owner, names })
   }
   const failure = switches.error ?? upload.error ?? remove.error
 
@@ -98,7 +103,8 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
     <div className="space-y-1">
       <p className="mx-1 text-[13px] text-muted-foreground">
         Each skill on adds its guidance to every message this bot gets. Skills start off; turn on
-        the ones you use.
+        the ones you use. While one you uploaded is on, the bot asks before it saves or remembers
+        anything. It goes on asking in the chats it answered meanwhile.
       </p>
       <UploadButton
         busy={upload.isPending}
@@ -415,6 +421,12 @@ function DeleteSkillDialog({
   )
 }
 
+interface LearnedSwitch {
+  owner: MemoryOwner
+  skill: LearnedSkill
+  enabled: boolean
+}
+
 function LearnedSkillSwitches({ owner, color }: { owner: MemoryOwner; color: string | null }) {
   const client = useQueryClient()
   const learned = useQuery({
@@ -422,9 +434,10 @@ function LearnedSkillSwitches({ owner, color }: { owner: MemoryOwner; color: str
     queryFn: () => getBotSkills(owner),
   })
   const toggle = useMutation({
-    mutationFn: ({ skill, enabled }: { skill: LearnedSkill; enabled: boolean }) =>
+    ...SENT_AT_ONCE,
+    mutationFn: ({ owner, skill, enabled }: LearnedSwitch) =>
       switchLearnedSkill(owner, skill.name, enabled),
-    onSuccess: (next) => client.setQueryData(agentQueryKeys.botSkills(owner), next),
+    onSuccess: (next, { owner }) => client.setQueryData(agentQueryKeys.botSkills(owner), next),
   })
   if (learned.isPending) {
     return (
@@ -458,7 +471,7 @@ function LearnedSkillSwitches({ owner, color }: { owner: MemoryOwner; color: str
               checked={skill.enabled}
               disabled={toggle.isPending}
               aria-label={`${skill.name} learned skill`}
-              onCheckedChange={(enabled) => toggle.mutate({ skill, enabled })}
+              onCheckedChange={(enabled) => toggle.mutate({ owner, skill, enabled })}
               className="mt-0.5 shrink-0 disabled:cursor-not-allowed"
             />
           </div>

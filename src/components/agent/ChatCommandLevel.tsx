@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { COMMAND_LEVELS, type CommandLevel, isCommandLevel, levelLabel } from '@/lib/agent/commands'
+import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { showToast } from '@/utils/toast'
 
 const FOLLOWS = 'bot'
@@ -26,29 +27,48 @@ interface ChatCommandLevelProps {
 }
 
 /** This chat's approval level; it follows the bot until changed, and a change
- *  while the bot works applies to its next save. */
+ *  while the bot works applies to its next save. Keyed, so a change still on
+ *  its way for one chat is never another's; a chat not stored yet has none. */
 export function ChatCommandLevel({ conversationId }: ChatCommandLevelProps) {
+  if (conversationId === null) return null
+  return <LevelOfChat key={conversationId} conversationId={conversationId} />
+}
+
+interface LevelChange {
+  /** The chat the level was chosen in, which may no longer be on screen. */
+  conversationId: number
+  level: CommandLevel | null
+}
+
+function LevelOfChat({ conversationId }: { conversationId: number }) {
   const client = useQueryClient()
-  const key = commandQueryKeys.chat(conversationId ?? 0)
   const level = useQuery({
-    queryKey: key,
-    queryFn: () => getChatCommandLevel(conversationId ?? 0),
-    enabled: conversationId !== null,
+    queryKey: commandQueryKeys.chat(conversationId),
+    queryFn: () => getChatCommandLevel(conversationId),
     staleTime: 15_000,
   })
   const save = useMutation({
-    mutationFn: (next: CommandLevel | null) => putChatCommandLevel(conversationId ?? 0, next),
-    onSuccess: (_done, next) => {
-      client.setQueryData<ChatLevel>(key, (was) =>
-        was ? { ...was, level: next, label: next === null ? was.bot_label : levelLabel(next) } : was
-      )
-      void client.invalidateQueries({ queryKey: key })
-    },
+    ...SENT_AT_ONCE,
+    mutationFn: (change: LevelChange) => putChatCommandLevel(change.conversationId, change.level),
+    onSuccess: (_done, change) =>
+      client.setQueryData<ChatLevel>(commandQueryKeys.chat(change.conversationId), (was) =>
+        was
+          ? {
+              ...was,
+              level: change.level,
+              label: change.level === null ? was.bot_label : levelLabel(change.level),
+            }
+          : was
+      ),
     onError: (error) =>
-      showToast.error(agentErrorMessage(error, "Could not change this chat's approval level")),
+      showToast.error(
+        agentErrorMessage(error, 'Could not change the approval level of the chat you chose it in')
+      ),
+    onSettled: (_done, _error, change) =>
+      void client.invalidateQueries({ queryKey: commandQueryKeys.chat(change.conversationId) }),
   })
   const shown = level.data
-  if (conversationId === null || !shown) return null
+  if (!shown) return null
   const current = shown.label || levelLabel(shown.level ?? shown.bot_level)
   return (
     <DropdownMenu>
@@ -71,7 +91,9 @@ export function ChatCommandLevel({ conversationId }: ChatCommandLevelProps) {
         </DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={shown.level ?? FOLLOWS}
-          onValueChange={(next) => save.mutate(isCommandLevel(next) ? next : null)}
+          onValueChange={(next) =>
+            save.mutate({ conversationId, level: isCommandLevel(next) ? next : null })
+          }
         >
           <DropdownMenuRadioItem value={FOLLOWS} className="items-start">
             <span className="flex flex-col">

@@ -4,9 +4,9 @@
  * on the latest change only.
  */
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AxiosError, type AxiosResponse } from 'axios'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotMemory, BotMemoryChange, MemoryOwner } from '@/api/agent'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
@@ -104,6 +104,8 @@ function renderPanel(bot: MemoryBot = { id: 7, name: 'Options desk', color: 'amb
 const notesBox = () => screen.findByLabelText('Notes')
 
 describe('MemoryPanel', () => {
+  afterEach(() => onlineManager.setOnline(true))
+
   it('shows the notes, how full they are, and Undo on the latest change only', async () => {
     renderPanel()
 
@@ -177,5 +179,19 @@ describe('MemoryPanel', () => {
     await user.type(await notesBox(), ' edited')
 
     expect(screen.getByRole('button', { name: 'Stop forgetting Ravi' })).toBeDisabled()
+  })
+
+  it('saves and undoes at once though the browser is offline', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    onlineManager.setOnline(false)
+
+    await user.click(undo)
+    await waitFor(() => expect(state.undone).toEqual([[7, 11, 2]]))
+    await user.type(await notesBox(), ', and GOLD')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(state.saved).toEqual([[7, 'before, and GOLD', 3, undefined]]))
   })
 })

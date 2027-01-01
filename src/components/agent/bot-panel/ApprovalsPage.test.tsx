@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalsPage } from './ApprovalsPage'
 
 const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
@@ -47,6 +47,8 @@ function renderPage(level: string) {
 }
 
 describe("a bot's approval level page", () => {
+  afterEach(() => onlineManager.setOnline(true))
+
   beforeEach(() => {
     client.get.mockReset()
     client.put.mockReset()
@@ -84,5 +86,15 @@ describe("a bot's approval level page", () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save that change')
     expect(screen.getByRole('radio', { name: 'Ask for approval' })).toBeChecked()
+  })
+
+  it('is sent at once though the browser is offline', async () => {
+    renderPage('full')
+    const ask = await screen.findByRole('radio', { name: 'Ask for approval' })
+    onlineManager.setOnline(false)
+
+    await userEvent.click(ask)
+
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith(ROUTE, { level: 'ask' }))
   })
 })

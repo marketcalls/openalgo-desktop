@@ -9,6 +9,7 @@ import {
   putCommandSettings,
 } from '@/api/agentCommands'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { LevelPicker } from './LevelPicker'
 
 interface ApprovalsPageProps {
@@ -23,8 +24,10 @@ export function ApprovalsPage({ bot }: ApprovalsPageProps) {
     queryFn: () => getCommandSettings(bot),
   })
   const save = useMutation({
-    mutationFn: (change: CommandSettingsChange) => putCommandSettings(bot, change),
-    onSuccess: (next) => {
+    ...SENT_AT_ONCE,
+    mutationFn: ({ bot, change }: { bot: CommandBotRef; change: CommandSettingsChange }) =>
+      putCommandSettings(bot, change),
+    onSuccess: (next, { bot }) => {
       client.setQueryData(commandQueryKeys.settings(bot), next)
       void client.invalidateQueries({ queryKey: commandQueryKeys.chats() })
     },
@@ -50,7 +53,7 @@ export function ApprovalsPage({ bot }: ApprovalsPageProps) {
         title="Approval level"
         note="Every chat with this bot follows this level. A chat can have its own, chosen beside its message box, even while the bot works."
         disabled={save.isPending}
-        onPick={(change) => save.mutate(change)}
+        onPick={(change) => save.mutate({ bot, change })}
       />
       <Alert role="note" className="mt-3" data-orders-kept>
         <ShieldCheck aria-hidden />

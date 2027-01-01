@@ -20,6 +20,7 @@ import {
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { changeActor } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 
@@ -36,12 +37,18 @@ export function LearnedSkills({ owner }: { owner: MemoryOwner }) {
     staleTime: 0,
   })
   const remove = useMutation({
-    mutationFn: (skill: LearnedSkill) => deleteBotSkill(owner, skill.name, skill.revision),
-    onSuccess: () => client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
+    ...SENT_AT_ONCE,
+    mutationFn: ({ owner, skill }: { owner: MemoryOwner; skill: LearnedSkill }) =>
+      deleteBotSkill(owner, skill.name, skill.revision),
+    onSuccess: (_done, { owner }) =>
+      client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
   })
   const undo = useMutation({
-    mutationFn: (change: BotSkillChange) => undoBotSkillChange(owner, change.id),
-    onSuccess: () => client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
+    ...SENT_AT_ONCE,
+    mutationFn: ({ owner, change }: { owner: MemoryOwner; change: BotSkillChange }) =>
+      undoBotSkillChange(owner, change.id),
+    onSuccess: (_done, { owner }) =>
+      client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
   })
   const busy = remove.isPending || undo.isPending
   const failure = failureOf(skills.error ?? changes.error, remove.error, undo.error)
@@ -53,12 +60,16 @@ export function LearnedSkills({ owner }: { owner: MemoryOwner }) {
         How you want each kind of task done, kept by the bot in your words when you tell it. It
         reads a skill before the task it covers.
       </p>
-      <SkillList skills={skills.data} busy={busy} onDelete={(skill) => remove.mutate(skill)} />
+      <SkillList
+        skills={skills.data}
+        busy={busy}
+        onDelete={(skill) => remove.mutate({ owner, skill })}
+      />
       {(changes.data?.length ?? 0) > 0 && (
         <SkillChanges
           changes={changes.data ?? []}
           busy={busy}
-          onUndo={(change) => undo.mutate(change)}
+          onUndo={(change) => undo.mutate({ owner, change })}
         />
       )}
       {failure && (

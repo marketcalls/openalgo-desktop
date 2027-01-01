@@ -13,6 +13,7 @@ import {
   type BotMemoryChange,
   getBotMemory,
   getBotMemoryChanges,
+  type MemoryOwner,
   saveBotMemory,
   undoBotMemoryChange,
 } from '@/api/agent'
@@ -28,6 +29,7 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import {
   changeActor,
   isMemoryConflict,
@@ -58,6 +60,12 @@ export function MemoryPanel({ open, bot, onOpenChange }: MemoryPanelProps) {
   )
 }
 
+/** A change, with the bot whose memory it is for and the revision it was made on. */
+interface Edit {
+  owner: MemoryOwner
+  revision: number
+}
+
 function MemoryForm({ bot }: { bot: MemoryBot }) {
   const owner = memoryOwner(bot)
   const client = useQueryClient()
@@ -74,29 +82,36 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
 
-  const stored = (saved: BotMemory) => {
+  const revision = memory.data?.revision ?? 0
+  const stored = (saved: BotMemory, { owner }: Edit) => {
     client.setQueryData(agentQueryKeys.botMemory(owner), saved)
     void client.invalidateQueries({ queryKey: agentQueryKeys.botMemoryChanges(owner) })
     setDraft(null)
     setConflict(false)
   }
   const save = useMutation({
-    mutationFn: async ({ latest }: { latest: boolean }) => {
-      const revision = latest ? (await getBotMemory(owner)).revision : (memory.data?.revision ?? 0)
-      return saveBotMemory(owner, draft ?? '', revision)
-    },
+    ...SENT_AT_ONCE,
+    mutationFn: async ({
+      owner,
+      revision,
+      notes,
+      latest,
+    }: Edit & { notes: string; latest: boolean }) =>
+      saveBotMemory(owner, notes, latest ? (await getBotMemory(owner)).revision : revision),
     onSuccess: stored,
     onError: (error) => setConflict(isMemoryConflict(error)),
   })
   const undo = useMutation({
-    mutationFn: (change: BotMemoryChange) =>
-      undoBotMemoryChange(owner, change.id, memory.data?.revision ?? 0),
+    ...SENT_AT_ONCE,
+    mutationFn: ({ owner, revision, change }: Edit & { change: BotMemoryChange }) =>
+      undoBotMemoryChange(owner, change.id, revision),
     onSuccess: stored,
     onError: () => void memory.refetch(),
   })
   const unforget = useMutation({
-    mutationFn: (kept: string[]) =>
-      saveBotMemory(owner, memory.data?.notes ?? '', memory.data?.revision ?? 0, kept),
+    ...SENT_AT_ONCE,
+    mutationFn: ({ owner, revision, notes, kept }: Edit & { notes: string; kept: string[] }) =>
+      saveBotMemory(owner, notes, revision, kept),
     onSuccess: stored,
     onError: () => void memory.refetch(),
   })
@@ -123,7 +138,7 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {
         event.preventDefault()
-        if (dirty) save.mutate({ latest: false })
+        if (dirty) save.mutate({ owner, revision, notes: shown, latest: false })
       }}
     >
       <SheetHeader className="flex-row items-center gap-3 border-b border-border px-5 py-4">
@@ -145,7 +160,10 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
         <ForgottenList
           phrases={forgottenList}
           disabled={dirty || unforget.isPending}
-          onDrop={(phrase) => unforget.mutate(forgottenList.filter((kept) => kept !== phrase))}
+          onDrop={(phrase) => {
+            const kept = forgottenList.filter((other) => other !== phrase)
+            unforget.mutate({ owner, revision, notes, kept })
+          }}
         />
 
         <ConflictNotice
@@ -153,7 +171,7 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
           name={bot.name}
           saving={save.isPending}
           onReload={reload}
-          onOverwrite={() => save.mutate({ latest: true })}
+          onOverwrite={() => save.mutate({ owner, revision, notes: shown, latest: true })}
         />
         <FailureLine message={failure} />
 
@@ -164,7 +182,7 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
             revision={memory.data?.revision}
             dirty={dirty}
             undoing={undo.isPending}
-            onUndo={(change) => undo.mutate(change)}
+            onUndo={(change) => undo.mutate({ owner, revision, change })}
           />
         </section>
 
