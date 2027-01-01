@@ -268,6 +268,9 @@ async fn serve(fake: Arc<Fake>, tcp: TcpStream) {
         }
     };
     let _ = to_send.send(Message::Text(first.to_string()));
+    // A newer socket takes its place as the one the app sends over, and this
+    // one stays open.
+    let _stays_open = to_send.clone();
     *fake.newest.lock() = Some(to_send);
     fake.opened.send_modify(|n| *n += 1);
     loop {

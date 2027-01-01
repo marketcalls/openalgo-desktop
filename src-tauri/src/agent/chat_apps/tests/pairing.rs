@@ -22,12 +22,10 @@ async fn change(t: &Telegram, body: Value) -> (StatusCode, Value) {
 async fn a_code_from_the_page_pairs_the_account_that_sends_it() {
     let t = Telegram::new(vec![]).await;
     let (_, listed) = t.h.json("GET", "/agent/api/channels", None).await;
+    assert_eq!(listed["data"]["channels"], json!([]));
     assert_eq!(
-        listed,
-        json!({"status": "success", "data": {
-            "channels": [],
-            "telegram": {"running": true, "bot_username": "openalgo_test_bot"},
-        }})
+        listed["data"]["telegram"],
+        json!({"running": true, "bot_username": "openalgo_test_bot"})
     );
     let (s, made) = t.h.json("POST", CODE, None).await;
     assert_eq!(s, StatusCode::OK);

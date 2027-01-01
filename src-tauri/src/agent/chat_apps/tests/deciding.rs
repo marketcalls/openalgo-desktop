@@ -6,10 +6,10 @@ use super::telegram_kit::{button, press, Telegram, ANOTHER_BOT, GROUP, ONE, STRA
 use crate::agent::chat::approval::{Only, SentTo, ONLY_THERE, SENT_BEFORE};
 use crate::agent::chat::tests::live::order;
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
-use crate::agent::chat::tests::Harness;
+use crate::agent::chat::tests::{within, Harness};
 use crate::agent::chat::{self, Caller};
 use crate::agent::chat_apps::store::{self, Account, Pairing};
-use crate::agent::inbox::answering;
+use crate::agent::inbox::{answering, WROTE_PAST};
 use crate::agent::testing::Reply;
 use crate::messaging::channels::ChannelName;
 use crate::security::Secret;
@@ -167,7 +167,8 @@ async fn a_press_of_deny_sends_nothing() {
     assert_eq!(a.orders_sent(), 0);
 }
 
-/// Pressed twice before the first was taken, it is given once.
+/// Pressed twice before the first was taken, it is given once. The other press
+/// is told that it was, or that the chat is at work on it.
 #[tokio::test]
 async fn two_presses_at_once_send_one_order() {
     let a = asked(vec![Reply::Text(vec!["Placed."])]).await;
@@ -176,7 +177,14 @@ async fn two_presses_at_once_send_one_order() {
         a.pressed_by(TRADER, TRADER, "Approve"),
     );
     tokio::join!(a.t.gets(one), a.t.gets(two));
-    a.t.fake.asked("editMessageText", 2).await;
+    // What each press came to, and the answer's own words.
+    let told = || a.t.fake.of("editMessageText").len() + a.t.fake.texts().len() - 2;
+    let both = async {
+        while told() < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    within("both presses to be answered", both).await;
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 1);
     assert_eq!(a.t.h.fake.sent().len(), 2);
@@ -469,5 +477,8 @@ async fn words_do_not_approve_on_telegram() {
         a.t.says(words).await;
     }
     a.t.settled().await;
+    assert_eq!(a.orders_sent(), 0);
+    // They were the trader's next messages, which ended the request.
+    assert_eq!(a.says_after("Approve").await, WROTE_PAST);
     assert_eq!(a.orders_sent(), 0);
 }

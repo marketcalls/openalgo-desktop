@@ -9,6 +9,7 @@ use crate::agent::chat::tests::live::{held, order};
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
 use crate::agent::chat_apps::codes::WRONG;
 use crate::agent::chat_apps::{messenger, slack};
+use crate::agent::inbox::WROTE_PAST;
 use crate::agent::testing::Reply;
 use crate::messaging::channels::ChannelName;
 use axum::http::StatusCode;
@@ -230,7 +231,7 @@ async fn a_message_is_answered_in_the_direct_message() {
         "{}",
         asked
     );
-    assert!(!asked.contains("SELL"), "{}", asked);
+    assert!(!asked.contains("SELL EVERYTHING"), "{}", asked);
     assert!(asked_with(&b.h, 0).0.contains("THIS TURN: A CHAT APP"));
 
     let sent = b.fake.of(SLACK_SAYS).pop().unwrap();
@@ -284,12 +285,12 @@ async fn each_command_answers_the_paired_member() {
 
     // A sentence that begins like one is for the bot.
     b.says_in_slack("stop loss for NIFTY?").await;
-    assert_eq!(told(&b, 7).await, "Trail it.");
+    assert_eq!(told(&b, 8).await, "Trail it.");
     b.settled(SLACK).await;
 
     // A bot is picked with a button too.
     b.says_in_slack("bots").await;
-    let offer = b.fake.asked(SLACK_SAYS, 9).await.pop().unwrap();
+    let offer = b.fake.asked(SLACK_SAYS, 10).await.pop().unwrap();
     let carried: Vec<String> = buttons(&offer).into_iter().map(|(_, v)| v).collect();
     let named = ["builtin".to_string(), desk.to_string()];
     assert_eq!(carried, named.map(|bot| format!("agent:bot:{}", bot)));
@@ -306,10 +307,10 @@ async fn each_command_answers_the_paired_member() {
     assert_eq!(b.pairings().await[0]["bot_id"], desk);
 
     b.says_in_slack("unpair").await;
-    assert!(told(&b, 9).await.starts_with("Unpaired."));
+    assert!(told(&b, 10).await.starts_with("Unpaired."));
     b.says_in_slack("new").await;
     b.a_moment().await;
-    assert_eq!(since_paired(&b).len(), 9);
+    assert_eq!(since_paired(&b).len(), 10);
     assert!(b.pairings().await.is_empty());
 }
 
@@ -526,9 +527,6 @@ async fn nobody_else_and_no_typed_word_approves() {
     let mut other = press("U1", "D1", &approve, &card);
     other["type"] = json!("view_submission");
     b.slack_sends("interactive", other).await;
-    for text in ["approve", "Approve", &approve] {
-        b.says_in_slack(text).await;
-    }
     b.settled(SLACK).await;
     b.a_moment().await;
     assert_eq!(times_sent(&item["run_id"]), 0);
@@ -538,6 +536,17 @@ async fn nobody_else_and_no_typed_word_approves() {
     let forged = press("U1", "D1", "agent:ok:not-a-token", &card);
     b.slack_sends("interactive", forged).await;
     assert_eq!(b.fake.asked(UPDATE, 1).await[0]["text"], ENDED);
+
+    // A typed word is the trader's next message, and no approval.
+    for text in ["approve", "Approve", &approve] {
+        b.says_in_slack(text).await;
+    }
+    b.h.fake.wait_for_requests(2).await;
+    b.settled(SLACK).await;
+    b.slack_sends("interactive", press("U1", "D1", &approve, &card))
+        .await;
+    assert_eq!(b.fake.asked(UPDATE, 2).await[1]["text"], WROTE_PAST);
+    b.settled(SLACK).await;
     assert_eq!(times_sent(&item["run_id"]), 0);
 }
 

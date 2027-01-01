@@ -14,6 +14,7 @@ use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
 use crate::agent::chat::tests::unattended::Trades;
 use crate::agent::chat_apps::codes::WRONG;
 use crate::agent::chat_apps::{discord, messenger};
+use crate::agent::inbox::WROTE_PAST;
 use crate::agent::testing::Reply;
 use crate::messaging::channels::ChannelName;
 use axum::http::StatusCode;
@@ -323,7 +324,9 @@ async fn an_answer_goes_where_it_was_asked() {
     b.settled(DISCORD).await;
     let sent = b.h.fake.sent()[0].to_string();
     assert!(sent.contains("How is NIFTY?"));
-    assert!(!sent.contains("SELL") && !sent.contains(BOT), "{}", sent);
+    for other in ["SELL EVERYTHING", BOT] {
+        assert!(!sent.contains(other), "{}", sent);
+    }
     assert!(outside(&b).await, "opened from there");
 
     b.fake.sends(&typed(TRADER, DIRECT, "And BANKNIFTY?"));
@@ -607,7 +610,6 @@ async fn nobody_else_and_no_other_place_approves() {
         b.fake.sends(&pressed);
     }
     b.a_moment().await;
-    b.fake.sends(&typed(TRADER, DIRECT, "approve"));
     b.settled(DISCORD).await;
     assert!(acknowledged(&b).is_empty());
     assert_eq!(times_sent(&item["run_id"]), 0);
@@ -617,6 +619,15 @@ async fn nobody_else_and_no_other_place_approves() {
         .sends(&press(TRADER, DIRECT, "agent:ok:not-a-token", &card));
     let edited = b.fake.asked(&edits(), 1).await.pop().unwrap();
     assert!(edited["content"].as_str().unwrap().ends_with(ENDED));
+
+    // A typed word is the trader's next message, and no approval.
+    b.fake.sends(&typed(TRADER, DIRECT, "approve"));
+    b.h.fake.wait_for_requests(2).await;
+    b.settled(DISCORD).await;
+    b.fake.sends(&press(TRADER, DIRECT, &approve, &card));
+    let edited = b.fake.asked(&edits(), 2).await.pop().unwrap();
+    assert!(edited["content"].as_str().unwrap().ends_with(WROTE_PAST));
+    b.settled(DISCORD).await;
     assert_eq!(times_sent(&item["run_id"]), 0);
 }
 

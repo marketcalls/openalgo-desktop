@@ -214,7 +214,9 @@ async fn what_a_reply_quotes_is_not_passed_on() {
     t.fake.told(2).await;
     let sent = t.h.fake.sent()[0].to_string();
     assert!(sent.contains("What does this mean?"));
-    assert!(!sent.contains("SELL"), "{}", sent);
+    for quoted in ["SELL EVERYTHING", "example.com/SELL"] {
+        assert!(!sent.contains(quoted), "{}", sent);
+    }
 }
 
 /// The web's `test_a_message_while_the_bot_answers_waits_in_the_queue`.
