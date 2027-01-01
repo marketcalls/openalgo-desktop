@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Watch } from '@/api/agent'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
+import { axe } from '@/test/a11y-utils'
 import { Message } from './Message'
 import { Watches } from './Watches'
 
@@ -128,6 +129,25 @@ describe('Watches', () => {
     expect(strip).toHaveTextContent(
       'Order 250408000989443 was still open at Mon 14 Dec, 10:00 IST: Trail it'
     )
+  })
+
+  it('has no accessibility findings', async () => {
+    const { container } = render(
+      <Watches
+        items={[
+          watch(1, { status: 'paused' }),
+          watch(2, { send_to: ['telegram'] }),
+          watch(3, { status: 'expired' }),
+        ]}
+        error="Could not read the watches"
+        botName="Desk"
+        onCancel={vi.fn()}
+        channels={['telegram']}
+        onSendTo={vi.fn()}
+      />
+    )
+
+    expect(await axe(container)).toHaveNoViolations()
   })
 
   it('shows nothing when there is nothing to show', () => {

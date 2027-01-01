@@ -80,7 +80,11 @@ pub(super) fn told(h: &Harness, n: usize) -> String {
     let sent = h.fake.sent();
     let last = sent[n]["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(last["role"], "tool", "{}", last);
-    let said = tool_result_body(last["content"].as_str().unwrap());
+    let said = last["content"].as_str().unwrap();
+    // A refusal is followed by how its tool is reached.
+    let end = "</tool_result>";
+    let marked = said.find(end).map_or(said, |at| &said[..at + end.len()]);
+    let said = tool_result_body(marked);
     said.expect("marked as a tool's").to_string()
 }
 

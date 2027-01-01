@@ -949,7 +949,6 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/agent/chat/mod.rs
   # Test: src-tauri/src/agent/chat/tests/live.rs "a_chat_that_answers_refuses_an_edit_and_leaves_the_others_free"
   # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_spoken_question_never_waits_and_is_never_sent_in"
-  # Test: src-tauri/src/agent/chat/tests/live.rs "an_approval_given_while_the_chat_answers_can_be_given_again"
   @FR-AI-61
   Scenario Outline: A conversation that is still answering
     Given the Agent is working on an answer in a conversation
@@ -958,10 +957,9 @@ Feature: The Agent and the chart Assistant
     And it works once the answer has ended
 
     Examples:
-      | does this                |
-      | asks a question aloud    |
-      | changes a question       |
-      | approves a waiting order |
+      | does this             |
+      | asks a question aloud |
+      | changes a question    |
 
   # Source: src-tauri/src/agent/follow_ups/mod.rs
   # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "messages_sent_during_a_tool_round_are_taken_in_after_it"

@@ -129,7 +129,8 @@ fn an_approval_is_open_only_while_its_run_waits() {
             conversation_id: chat,
             session_id: "s".into(),
             user_id: USER.into(),
-            pending: r#"{"calls": [], "calls_made": 1, "trading": true}"#.into(),
+            pending: r#"{"calls": [], "calls_made": 1, "user_message_id": 1, "trading": true}"#
+                .into(),
             paused_at: stamp(now()),
             expires_at: stamp(until),
         },

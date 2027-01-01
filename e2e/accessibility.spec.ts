@@ -445,6 +445,63 @@ async function stubAlertChannels(page: Page) {
   )
 }
 
+/** A set-up Agent whose Inbox holds an order, a question and a start that failed. */
+async function stubInbox(page: Page) {
+  const row = (id: number, kind: string, subject: string, text: string, card: unknown) => ({
+    id,
+    bot_id: null,
+    conversation_id: 40 + id,
+    kind,
+    origin: 'check_back',
+    subject,
+    text,
+    link: null,
+    card,
+    run_id: `run-${id}`,
+    request_id: null,
+    routine_id: null,
+    state: 'open',
+    expires_at: null,
+    settled_at: null,
+    outcome: null,
+    created_at: '2026-12-07T03:51:00+00:00',
+  })
+  const order = {
+    id: 'call-1',
+    tool_call_id: 'call-1',
+    tool_name: 'place_order',
+    args: { symbol: 'INFY', quantity: 10 },
+    missing: [],
+    kind: 'order',
+    summary: 'Buy 10 INFY at market.',
+  }
+  const question = {
+    header: 'Exit',
+    question: 'Hold or exit?',
+    multi_select: false,
+    options: [{ label: 'Hold' }, { label: 'Exit' }],
+  }
+  const rows = [
+    row(1, 'approval', 'Look at INFY', 'Buy 10 INFY at market.', {
+      source: 'api',
+      requirements: [order],
+    }),
+    row(2, 'question', 'Check the straddle', 'Hold or exit?', { questions: [question] }),
+    row(3, 'failed', 'Look at NIFTY', 'No model is set up.', null),
+  ]
+  const answers = {
+    status: { configured: true, default_model_id: 1, model_count: 1 },
+    inbox: { status: 'success', data: { rows, count: rows.length } },
+  }
+  // The preview answers a path it does not know with the page itself.
+  await page.route('**/agent/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  for (const [path, body] of Object.entries(answers)) {
+    await page.route(`**/agent/api/${path}`, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    )
+  }
+}
+
 /**
  * The sandbox charges pages with a plan, a priced trade and a report, as the
  * server answers an Indian broker (the fixture the page tests use).
@@ -559,6 +616,27 @@ test.describe('Accessibility - signed in', () => {
         expect(await scan(page, wcag)).toEqual([])
       })
     }
+  }
+
+  // What waits on the trader in the Agent's Inbox: the list, and each item open.
+  for (const theme of ['light', 'dark'] as const) {
+    test(`/agent/inbox with an item of each kind${theme === 'dark' ? ' (dark)' : ''}`, async ({
+      page,
+    }) => {
+      await signedIn(page, theme)
+      await stubInbox(page)
+      await page.goto('/agent/inbox')
+      const inbox = page.getByRole('dialog', { name: 'Inbox' })
+      const open = (axe: AxeBuilder) => wcag(axe).include('[role="dialog"]')
+      await expect(inbox.getByRole('button', { name: /Look at INFY/ })).toBeVisible()
+      expect(await scan(page, open)).toEqual([])
+      for (const subject of [/Look at INFY/, /Check the straddle/, /Look at NIFTY/]) {
+        await inbox.getByRole('button', { name: subject }).click()
+        await expect(inbox.getByRole('button', { name: 'All items' })).toBeVisible()
+        expect(await scan(page, open)).toEqual([])
+        await inbox.getByRole('button', { name: 'All items' }).click()
+      }
+    })
   }
 
   // The sandbox charges pages (marketcalls/openalgo#2496) with what they show
