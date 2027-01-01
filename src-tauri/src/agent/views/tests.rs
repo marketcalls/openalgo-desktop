@@ -76,17 +76,18 @@ fn bar(timestamp: i64, close: f64) -> Candle {
 #[tokio::test]
 async fn a_trend_line_knows_the_previous_close() {
     let kit = Kit::new();
-    let mut answers = kit.mock.history_by_interval.lock();
-    answers.insert(
-        "5m".into(),
-        vec![
-            bar(1_791_431_100, 1504.0),
-            bar(1_791_517_500, 1510.0),
-            bar(1_791_517_800, 1512.0),
-        ],
-    );
-    answers.insert("D".into(), vec![bar(1_791_397_800, 1499.5)]);
-    drop(answers);
+    {
+        let mut answers = kit.mock.history_by_interval.lock();
+        answers.insert(
+            "5m".into(),
+            vec![
+                bar(1_791_431_100, 1504.0),
+                bar(1_791_517_500, 1510.0),
+                bar(1_791_517_800, 1512.0),
+            ],
+        );
+        answers.insert("D".into(), vec![bar(1_791_397_800, 1499.5)]);
+    }
     let args = json!({"symbol": "INFY", "exchange": "NSE", "interval": "5m", "start_date": "2026-10-02", "end_date": "2026-10-09", "sessions": 1});
     let answer = ask(&kit, "history", args).await;
     let answer = answer.unwrap_or_else(|r| panic!("{:?}", r));
@@ -155,16 +156,17 @@ async fn open_interest_by_strike_keeps_a_gap_apart_from_a_zero() {
 async fn a_combined_premium_is_its_legs_added_where_both_traded() {
     let kit = Kit::new();
     let (first, second, third) = (1_791_517_500, 1_791_517_800, 1_791_518_100);
-    let mut answers = kit.mock.history_by_symbol.lock();
-    answers.insert(
-        "NIFTY27OCT2624500CE".into(),
-        vec![bar(first, 120.0), bar(second, 125.0), bar(third, 130.0)],
-    );
-    answers.insert(
-        "NIFTY27OCT2624500PE".into(),
-        vec![bar(first, 80.0), bar(second, 70.0)],
-    );
-    drop(answers);
+    {
+        let mut answers = kit.mock.history_by_symbol.lock();
+        answers.insert(
+            "NIFTY27OCT2624500CE".into(),
+            vec![bar(first, 120.0), bar(second, 125.0), bar(third, 130.0)],
+        );
+        answers.insert(
+            "NIFTY27OCT2624500PE".into(),
+            vec![bar(first, 80.0), bar(second, 70.0)],
+        );
+    }
     let leg = |symbol: &str| json!({"symbol": symbol, "exchange": "NFO", "side": "BUY", "lots": 1});
     let args = json!({
         "underlying": "NIFTY",
