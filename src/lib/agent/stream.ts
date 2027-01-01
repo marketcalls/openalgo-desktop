@@ -198,6 +198,8 @@ export interface ConfirmFrame {
   requirements: ConfirmRequirement[]
   /** Desktop: the run is bound to the sandbox, and so are the orders it asks for. */
   paper?: boolean
+  /** The chat's approval level, in words. */
+  level?: string
 }
 
 /** An out-of-band message about the run rather than from the model. */

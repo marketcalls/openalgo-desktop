@@ -18,15 +18,17 @@ use tower::ServiceExt;
 
 mod attachments;
 mod bots;
+mod cards;
 mod directory;
 mod drawn_views;
 mod follow_ups;
-mod live;
+mod kept;
+pub(crate) mod live;
 mod long_chats;
 mod model;
 mod own_bot;
 mod questions;
-mod quick_model;
+pub(crate) mod quick_model;
 mod sent_key;
 mod session_end;
 mod steps;
@@ -841,7 +843,7 @@ async fn bodies_are_bounded_and_images_need_a_model_that_sees() {
 
 /// Each step of a long test must finish in time, or the test says where
 /// it stopped instead of hanging.
-async fn within<T>(step: &str, fut: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn within<T>(step: &str, fut: impl std::future::Future<Output = T>) -> T {
     match tokio::time::timeout(std::time::Duration::from_secs(20), fut).await {
         Ok(v) => v,
         Err(_) => panic!("{} did not finish", step),
@@ -931,8 +933,14 @@ async fn a_hundred_turns_leave_nothing_behind() {
     assert!((1..=12).contains(&tapes), "{} tapes kept", tapes);
     h.ctx().agent.stop_all();
     assert_eq!(h.ctx().agent.runs().tapes(), 0, "tapes after a sign-out");
-    // Each answer's end looks for what waits in its chat, in a task. A spawn
-    // reaps the finished ones; the no-op itself is the +1.
+    // The last turn's task still looks for what there is to notice: it is
+    // over once the Agent is finished, and has asked no model, since noticing
+    // is off.
+    let most = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    h.ctx().agent.finish(most).await;
+    assert!(h.ctx().agent.folds().is_idle(), "a pass left behind");
+    // Each answer's end looks for what waits in its chat too, in a task of
+    // its own. A spawn reaps the finished ones; the no-op itself is the +1.
     within("the tasks to end", async {
         loop {
             h.ctx().spawn(async {});

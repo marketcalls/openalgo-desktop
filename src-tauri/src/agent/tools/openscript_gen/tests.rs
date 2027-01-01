@@ -571,7 +571,8 @@ async fn it_lists_names_and_whether_each_is_compiled() {
 
 #[test]
 fn offered_on_chat_and_chart_not_voice() {
-    for group in [&GROUP, &crate::agent::tools::skills::GROUP] {
+    use crate::agent::tools::{skill_card, skills};
+    for group in [&GROUP, &skills::GROUP, &skill_card::GROUP] {
         assert!(group.surfaces.contains(Surface::Chat) && group.surfaces.contains(Surface::Chart));
         assert!(!group.surfaces.contains(Surface::Voice), "{}", group.key);
         assert!(group.requires.is_empty(), "offered with trading off");

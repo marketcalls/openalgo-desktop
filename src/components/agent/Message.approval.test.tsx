@@ -52,6 +52,20 @@ describe('the approval card', () => {
     expect(screen.queryAllByText(sandbox)).toHaveLength(said ? 1 : 0)
   })
 
+  it.each([['Ask for approval'], ['Full access']])('says it was asked at %s', (level) => {
+    const message = pausedFor(false)
+    if (message.pending) message.pending.level = level
+    renderWithQuery(<Message message={message} onConfirm={vi.fn()} />)
+
+    expect(screen.getByText(`Approval level: ${level}`)).toBeInTheDocument()
+  })
+
+  it('names no level on a card from before there were levels', () => {
+    renderWithQuery(<Message message={paused} onConfirm={vi.fn()} />)
+
+    expect(screen.queryByText(/Approval level/)).toBeNull()
+  })
+
   it('cannot be decided while the turn is still running', () => {
     const onConfirm = vi.fn()
     renderWithQuery(<Message message={paused} onConfirm={onConfirm} busy />)

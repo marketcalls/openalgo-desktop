@@ -11,11 +11,12 @@ use super::db::{self, Bar};
 use super::interval;
 use super::time::ist_date_time;
 use crate::error::Result;
+use crate::zip::ZipWriter;
 use duckdb::types::Value as Dv;
 use duckdb::{params, params_from_iter, Connection};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::io::{self, BufWriter, Write};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 /// Exports kept waiting for their download, across sessions.
@@ -48,165 +49,6 @@ pub fn sanitize_filename(name: &str) -> String {
 /// SQL string literal.
 pub fn sql_str(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
-}
-
-// ------------------------------------------------------------------ zip
-
-/// A minimal ZIP writer (deflate, no ZIP64): what Python's `zipfile`
-/// produces for a handful of CSVs.
-pub struct ZipWriter<W: Write> {
-    w: W,
-    offset: u64,
-    central: Vec<u8>,
-    count: u16,
-}
-
-impl<W: Write> ZipWriter<W> {
-    pub fn new(w: W) -> Self {
-        Self {
-            w,
-            offset: 0,
-            central: Vec::new(),
-            count: 0,
-        }
-    }
-
-    pub fn add(&mut self, name: &str, data: &[u8]) -> io::Result<()> {
-        let mut crc = flate2::Crc::new();
-        crc.update(data);
-        let crc = crc.sum();
-        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
-        enc.write_all(data)?;
-        let packed = enc.finish()?;
-        let too_big = |n: usize| {
-            u32::try_from(n)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "file too large"))
-        };
-        let (csize, usize_) = (too_big(packed.len())?, too_big(data.len())?);
-        let name_b = name.as_bytes();
-        let name_len = u16::try_from(name_b.len())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name too long"))?;
-        let local_offset = u32::try_from(self.offset)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "archive too large"))?;
-        // DOS date 1980-01-01, time 00:00.
-        let (time, date) = (0u16, 33u16);
-        let mut h = Vec::with_capacity(30 + name_b.len());
-        h.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        h.extend_from_slice(&20u16.to_le_bytes());
-        h.extend_from_slice(&0u16.to_le_bytes());
-        h.extend_from_slice(&8u16.to_le_bytes());
-        h.extend_from_slice(&time.to_le_bytes());
-        h.extend_from_slice(&date.to_le_bytes());
-        h.extend_from_slice(&crc.to_le_bytes());
-        h.extend_from_slice(&csize.to_le_bytes());
-        h.extend_from_slice(&usize_.to_le_bytes());
-        h.extend_from_slice(&name_len.to_le_bytes());
-        h.extend_from_slice(&0u16.to_le_bytes());
-        h.extend_from_slice(name_b);
-        self.w.write_all(&h)?;
-        self.w.write_all(&packed)?;
-        self.offset += (h.len() + packed.len()) as u64;
-
-        let c = &mut self.central;
-        c.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        c.extend_from_slice(&20u16.to_le_bytes());
-        c.extend_from_slice(&20u16.to_le_bytes());
-        c.extend_from_slice(&0u16.to_le_bytes());
-        c.extend_from_slice(&8u16.to_le_bytes());
-        c.extend_from_slice(&time.to_le_bytes());
-        c.extend_from_slice(&date.to_le_bytes());
-        c.extend_from_slice(&crc.to_le_bytes());
-        c.extend_from_slice(&csize.to_le_bytes());
-        c.extend_from_slice(&usize_.to_le_bytes());
-        c.extend_from_slice(&name_len.to_le_bytes());
-        c.extend_from_slice(&[0u8; 12]);
-        c.extend_from_slice(&local_offset.to_le_bytes());
-        c.extend_from_slice(name_b);
-        self.count = self
-            .count
-            .checked_add(1)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "too many files"))?;
-        Ok(())
-    }
-
-    pub fn finish(mut self) -> io::Result<W> {
-        let cd_offset = u32::try_from(self.offset)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "archive too large"))?;
-        self.w.write_all(&self.central)?;
-        let mut e = Vec::with_capacity(22);
-        e.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-        e.extend_from_slice(&0u16.to_le_bytes());
-        e.extend_from_slice(&0u16.to_le_bytes());
-        e.extend_from_slice(&self.count.to_le_bytes());
-        e.extend_from_slice(&self.count.to_le_bytes());
-        e.extend_from_slice(&(self.central.len() as u32).to_le_bytes());
-        e.extend_from_slice(&cd_offset.to_le_bytes());
-        e.extend_from_slice(&0u16.to_le_bytes());
-        self.w.write_all(&e)?;
-        self.w.flush()?;
-        Ok(self.w)
-    }
-}
-
-/// Read back the entries of an archive written by [`ZipWriter`] (or any
-/// deflate/stored ZIP without ZIP64). Used by tests and import checks.
-pub fn read_zip(bytes: &[u8]) -> io::Result<Vec<(String, Vec<u8>)>> {
-    use std::io::Read;
-    let bad = || io::Error::new(io::ErrorKind::InvalidData, "not a zip archive");
-    let u16_at = |i: usize| -> io::Result<u16> {
-        Ok(u16::from_le_bytes(
-            bytes
-                .get(i..i + 2)
-                .ok_or_else(bad)?
-                .try_into()
-                .map_err(|_| bad())?,
-        ))
-    };
-    let u32_at = |i: usize| -> io::Result<u32> {
-        Ok(u32::from_le_bytes(
-            bytes
-                .get(i..i + 4)
-                .ok_or_else(bad)?
-                .try_into()
-                .map_err(|_| bad())?,
-        ))
-    };
-    let eocd = (0..bytes.len().saturating_sub(21))
-        .rev()
-        .find(|&i| u32_at(i).ok() == Some(0x0605_4b50))
-        .ok_or_else(bad)?;
-    let n = u16_at(eocd + 10)? as usize;
-    let mut p = u32_at(eocd + 16)? as usize;
-    let mut out = Vec::with_capacity(n);
-    for _ in 0..n {
-        if u32_at(p)? != 0x0201_4b50 {
-            return Err(bad());
-        }
-        let method = u16_at(p + 10)?;
-        let csize = u32_at(p + 20)? as usize;
-        let name_len = u16_at(p + 28)? as usize;
-        let extra = u16_at(p + 30)? as usize;
-        let comment = u16_at(p + 32)? as usize;
-        let local = u32_at(p + 42)? as usize;
-        let name = String::from_utf8_lossy(bytes.get(p + 46..p + 46 + name_len).ok_or_else(bad)?)
-            .to_string();
-        p += 46 + name_len + extra + comment;
-        let lname = u16_at(local + 26)? as usize;
-        let lextra = u16_at(local + 28)? as usize;
-        let start = local + 30 + lname + lextra;
-        let data = bytes.get(start..start + csize).ok_or_else(bad)?;
-        let content = match method {
-            0 => data.to_vec(),
-            8 => {
-                let mut v = Vec::new();
-                flate2::read::DeflateDecoder::new(data).read_to_end(&mut v)?;
-                v
-            }
-            _ => return Err(bad()),
-        };
-        out.push((name, content));
-    }
-    Ok(out)
 }
 
 // --------------------------------------------------------------- export
@@ -724,20 +566,6 @@ impl ExportSlots {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn zip_round_trip() {
-        let mut z = ZipWriter::new(Vec::new());
-        z.add("A_NSE_D.csv", b"date,time\n2024-01-01,00:00:00\n")
-            .unwrap();
-        z.add("B_NSE_5m.csv", &vec![b'x'; 10_000]).unwrap();
-        let bytes = z.finish().unwrap();
-        let files = read_zip(&bytes).unwrap();
-        assert_eq!(files.len(), 2);
-        assert_eq!(files[0].0, "A_NSE_D.csv");
-        assert_eq!(files[0].1, b"date,time\n2024-01-01,00:00:00\n");
-        assert_eq!(files[1].1.len(), 10_000);
-    }
 
     #[test]
     fn python_formatting() {

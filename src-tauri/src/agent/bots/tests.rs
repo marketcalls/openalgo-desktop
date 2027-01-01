@@ -13,6 +13,8 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+/// Shared with the tests of what a bot keeps.
+pub(in crate::agent) mod page;
 mod routes;
 
 const USER: &str = "trader";
@@ -80,7 +82,7 @@ fn chat_of(conn: &Connection, bot_id: Option<i64>) -> i64 {
 }
 
 /// Every row of a table as text, in order.
-fn rows(conn: &Connection, table: &str) -> Vec<String> {
+pub(super) fn rows(conn: &Connection, table: &str) -> Vec<String> {
     let mut st = conn
         .prepare(&format!("SELECT * FROM {} ORDER BY 1", table))
         .unwrap();
@@ -322,6 +324,18 @@ fn what_a_request_may_not_set_is_refused_and_nothing_else_changes() {
             json!({"connectors": ["gone"]}),
             "connectors names what does not exist: gone",
         ),
+        (
+            json!({"skills": "openscript"}),
+            "skills must be a list of skill names",
+        ),
+        (
+            json!({"skills": ["openscript", 1]}),
+            "skills must be a list of skill names",
+        ),
+        (
+            json!({"skills": ["x", "openscript", "a"]}),
+            "skills names what does not exist: a, x",
+        ),
         (json!({"may_trade": 1}), "may_trade must be true or false"),
         (json!({"may_trade": "true"}), "may_trade must be true or false"),
         (json!({"paper": null}), "paper must be true or false"),
@@ -342,7 +356,7 @@ fn what_a_request_may_not_set_is_refused_and_nothing_else_changes() {
     let set = with(
         &conn,
         &desk,
-        json!({"name": long, "id": 7, "skills": ["x"], "automations_on": false, "user_id": "other"}),
+        json!({"name": long, "id": 7, "automations_on": false, "user_id": "other"}),
     );
     assert_eq!(set, Ok(Bot { name: long, ..desk }));
 }

@@ -23,7 +23,8 @@
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
 //! - `bots/`: the trader's bots and the built-in one: what each answers with
-//!   and may use, and its history (migration `127_agent_bots`).
+//!   and may use, and its history (migration `127_agent_bots`); what it
+//!   keeps of the chats: memory, learned skills, noticing and its journal.
 //! - `attachments`: files on a turn, the vision check's input.
 //! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
@@ -138,7 +139,7 @@ pub struct AgentModule {
     runs: Arc<LiveTurns>,
     /// Who sent the messages that wait in the chats.
     follow_ups: Arc<Owners>,
-    /// The chats a summary is being written of.
+    /// The model calls made for the chats outside their answers.
     folds: Arc<Folds>,
     /// The answers streaming now.
     slots: StreamSlots,
@@ -210,7 +211,8 @@ impl AgentModule {
         self.follow_ups.clone()
     }
 
-    /// The chats a summary is being written of.
+    /// The model calls made for the chats outside their answers: summaries
+    /// and noticing passes.
     pub fn folds(&self) -> Arc<Folds> {
         self.folds.clone()
     }
@@ -262,14 +264,16 @@ impl AgentModule {
         n
     }
 
-    /// Wait until the stopped turns have stored what they had, at most
-    /// until `deadline` (the quit, after [`AgentModule::stop_all`]).
+    /// Wait until the stopped turns have stored what they had and the
+    /// summaries and noticing after them are over, at most until `deadline`
+    /// (the quit, after [`AgentModule::stop_all`]).
     pub async fn finish(&self, deadline: tokio::time::Instant) {
-        if tokio::time::timeout_at(deadline, self.runs.wait_idle())
-            .await
-            .is_err()
-        {
-            tracing::warn!("An Agent answer was not stored before the quit");
+        let over = async {
+            self.runs.wait_idle().await;
+            self.folds.wait_idle().await;
+        };
+        if tokio::time::timeout_at(deadline, over).await.is_err() {
+            tracing::warn!("The Agent was still storing something at the quit");
         }
     }
 
@@ -338,13 +342,14 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: from now on a browser session's answers, the summaries
-/// written for it and its right to have waiting messages asked end with it;
-/// tell the pages when an answer starts or ends, and ask what waits in a chat
-/// when it is free; close runs a quit left `running` (they never finished, so
-/// they are not history) and put what they were handed back to wait; then
-/// sweep expired approvals once a minute, telling the approval hook each one
-/// will never resume. The task is owned by the app and ends with it.
+/// At startup: from now on a browser session's answers, the summaries and
+/// noticing passes made for it and its right to have waiting messages asked
+/// end with it; tell the pages when an answer starts or ends, and ask what
+/// waits in a chat when it is free; close runs a quit left `running` (they
+/// never finished, so they are not history) and put what they were handed
+/// back to wait; then sweep expired approvals once a minute, telling the
+/// approval hook each one will never resume. The task is owned by the app and
+/// ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -389,6 +394,12 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                     "Agent runs left open by the last quit could not be closed: {}",
                     e
                 );
+            }
+            if let Err(e) = app.blocking(safety::audit::own_earlier_rows).await {
+                tracing::warn!("Earlier Agent calls keep no bot of theirs: {}", e);
+            }
+            if let Err(e) = app.blocking(skills::service::settle_names).await {
+                tracing::warn!("The uploaded skills could not be renamed: {}", e);
             }
         }
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -512,5 +523,39 @@ mod tests {
             conversations::store::create_conversation(&conn, "trader", None, "chat", t.ctx.now())
                 .unwrap();
         assert_eq!(new.id, 41);
+    }
+
+    /// The app quit while a message was being handed to an answer: after the
+    /// next start it is in the list again, for the trader to send.
+    #[tokio::test]
+    async fn a_start_lets_what_the_last_answer_was_handed_wait_again() {
+        use follow_ups::store::{keep, list, mark_steering, NewWaiting};
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let conn = t.ctx.sqlite.conn().unwrap();
+        let now = t.ctx.now();
+        let chat = conversations::store::create_conversation(&conn, "trader", None, "chat", now)
+            .unwrap()
+            .id;
+        let message = NewWaiting {
+            conversation_id: chat,
+            user_id: "trader",
+            content: "And INFY?",
+            options: &serde_json::Map::new(),
+            files: &[],
+            attachments: None,
+        };
+        keep(&conn, &message, now).unwrap();
+        let id = list(&conn, chat).unwrap()[0].id;
+        assert!(mark_steering(&conn, chat, &[id]).unwrap());
+        start(&t.ctx);
+        let waits = async {
+            while list(&conn, chat).unwrap()[0].steering {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), waits)
+            .await
+            .expect("the start puts it back");
     }
 }

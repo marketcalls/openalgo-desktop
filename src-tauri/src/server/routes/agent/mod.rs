@@ -1,6 +1,8 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
-//! ([`bots`]), messages sent while a conversation answers ([`follow_ups`]),
+//! ([`bots`]) and what each of them keeps ([`bot_memory`],
+//! [`bot_skills`]) and did ([`bot_journal`]), when it asks first
+//! ([`levels`]), messages sent while a conversation answers ([`follow_ups`]),
 //! its summary and fresh start ([`long_chats`]), the configuration routes
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
 //! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
@@ -18,6 +20,9 @@
 //! 12 MB body.
 
 pub mod audit;
+pub mod bot_journal;
+pub mod bot_memory;
+pub mod bot_skills;
 pub mod bots;
 pub mod chat;
 pub mod chatgpt;
@@ -25,8 +30,10 @@ pub mod config;
 pub mod conversations;
 pub mod external;
 pub mod follow_ups;
+pub mod levels;
 pub mod long_chats;
 pub mod orders;
+pub mod skills;
 pub mod usage;
 pub mod views;
 pub mod voice;
@@ -58,6 +65,11 @@ pub const MAX_REQUEST_BYTES: usize = 12_000_000;
 pub fn table() -> Vec<RouteSpec> {
     let mut routes = chat_table();
     routes.extend(bots::table());
+    routes.extend(bot_memory::table());
+    routes.extend(bot_skills::table());
+    routes.extend(bot_journal::table());
+    routes.extend(levels::table());
+    routes.extend(skills::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());

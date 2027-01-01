@@ -63,6 +63,7 @@ import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { sectionPath } from '@/components/agent/config/sections'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -73,6 +74,7 @@ import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
+import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
@@ -189,6 +191,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   // Effort belongs to the question, so it is per turn and not remembered.
   const { listing, builtin: bot, modelId: botModelId } = useChatBot()
   const [view, setView] = useState<PanelView | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const model = useChatModel(botModelId)
   const [effort, setEffort] = useState<ReasoningEffort>('off')
 
@@ -555,11 +558,19 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           view={view}
           onViewChange={setView}
           onClose={() => setView(null)}
+          onOpenMemory={setMemoryOf}
           onSelectChat={(id) => void openChat(id, true)}
           onNewChat={startChat}
           onDeleted={() => setView(null)}
         />
       )}
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
+      />
     </PanelShell>
   )
 }

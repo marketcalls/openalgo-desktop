@@ -11,7 +11,10 @@
 //! Nothing that needs an approval is ever behind the directory, whatever its
 //! toolkit, so `call_tool` cannot reach an order: it finds only the tools kept
 //! here, and the chat shows, counts and checks the one it ran
-//! (`run::calls`). A model that calls one of them by its own name reaches it
+//! (`run::calls`). Nor is a tool that asks only sometimes
+//! ([`AgentTool::may_ask`]), such as the one that changes a bot's memory: the
+//! model reads all of what it does before it calls it, as the trader may have
+//! to answer for the call. A model that calls one of them by its own name reaches it
 //! too, as an older answer in the chat shows it; the web says there is no
 //! such tool.
 //!
@@ -141,6 +144,7 @@ impl Directory {
             let name = t.spec().name;
             surface != Surface::Voice
                 && !t.spec().needs_approval
+                && !t.may_ask()
                 && !t.ends_answer()
                 && !SENT_WHOLE.contains(&name)
                 && !NAMED_BY_SKILLS.contains(&name)

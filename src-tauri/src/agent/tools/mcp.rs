@@ -33,6 +33,7 @@ use crate::agent::contract::tool::{
 use crate::agent::mcp::client::{tool_name, ToolList};
 use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::registry::McpServerSpec;
+use crate::agent::prompts::untrusted::THIRD_PARTY;
 use crate::agent::tools::answer::wrapped;
 use crate::agent::tools::phrases::{self, Working};
 use crate::agent::tools::service::py_repr;
@@ -46,8 +47,6 @@ use std::sync::Arc;
 /// Ceiling on the arguments the model may send, serialised as the web
 /// measures them.
 pub const MAX_ARGUMENT_CHARS: usize = 4000;
-
-const TRUST: &str = "third-party";
 
 /// What the model is told to do after a server failed.
 const UNAVAILABLE: &str = "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.";
@@ -240,7 +239,7 @@ fn tool_failed(spec: &McpServerSpec, name: &str, e: &McpError, text: &str) -> To
         &[
             ("server", Some(spec.key.as_str())),
             ("mcp_tool", Some(name)),
-            ("trust", Some(TRUST)),
+            ("trust", Some(THIRD_PARTY)),
         ],
     )
 }
@@ -325,7 +324,10 @@ impl McpTool {
             Ok(t) => t,
             Err(r) => return r,
         };
-        let labels = [("server", Some(spec.key.as_str())), ("trust", Some(TRUST))];
+        let labels = [
+            ("server", Some(spec.key.as_str())),
+            ("trust", Some(THIRD_PARTY)),
+        ];
         if wanted.is_empty() {
             let rows: Vec<Row> = tools
                 .iter()

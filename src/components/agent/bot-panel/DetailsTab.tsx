@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  BookOpen,
+  Brain,
   ChevronDown,
   FileText,
   FlaskConical,
@@ -21,6 +23,8 @@ import {
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { commandQueryKeys, getCommandSettings } from '@/api/agentCommands'
+import { getSkillSwitches, skillQueryKeys } from '@/api/agentSkills'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,6 +55,7 @@ interface DetailsTabProps {
   locked: boolean
   onPatch: (values: BotValues) => void
   onOpen: (page: PanelPage) => void
+  onOpenMemory: () => void
   onSelectChat: (id: number) => void
   onNewChat: () => void
 }
@@ -62,6 +67,7 @@ export function DetailsTab({
   locked,
   onPatch,
   onOpen,
+  onOpenMemory,
   onSelectChat,
   onNewChat,
 }: DetailsTabProps) {
@@ -69,7 +75,14 @@ export function DetailsTab({
     <div data-panel-tab="details">
       <ModelSection bot={bot} locked={locked} onPatch={onPatch} />
 
-      <SectionLabel>What it is told</SectionLabel>
+      <SectionLabel>What it keeps</SectionLabel>
+      <NavRow
+        flat
+        icon={Brain}
+        title="Memory"
+        hint="Notes and skills every chat with it reads"
+        onClick={onOpenMemory}
+      />
       <NavRow
         flat
         icon={FileText}
@@ -77,6 +90,7 @@ export function DetailsTab({
         hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
         onClick={() => onOpen('instructions')}
       />
+      <SkillsRow owner={botRef(bot)} onOpen={() => onOpen('skills')} />
 
       <SectionLabel>What it may do</SectionLabel>
       <NavRow
@@ -93,6 +107,7 @@ export function DetailsTab({
         value={scopeValue(bot.connectors)}
         onClick={() => onOpen('connectors')}
       />
+      <ApprovalsRow owner={botRef(bot)} onOpen={() => onOpen('approvals')} />
       <SwitchRow
         flat
         icon={ShieldCheck}
@@ -120,6 +135,42 @@ export function DetailsTab({
         onNewChat={onNewChat}
       />
     </div>
+  )
+}
+
+function ApprovalsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const settings = useQuery({
+    queryKey: commandQueryKeys.settings(owner),
+    queryFn: () => getCommandSettings(owner),
+    staleTime: 30_000,
+  })
+  return (
+    <NavRow
+      flat
+      icon={ShieldCheck}
+      title="Approval level"
+      hint="What it may do without asking you"
+      value={settings.data?.approval_label}
+      onClick={onOpen}
+    />
+  )
+}
+
+function SkillsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const listing = useQuery({
+    queryKey: skillQueryKeys.switches(owner),
+    queryFn: () => getSkillSwitches(owner),
+  })
+  const on = listing.data?.skills.filter((skill) => skill.on).length
+  return (
+    <NavRow
+      flat
+      icon={BookOpen}
+      title="Skills"
+      hint="Guides it reads for a kind of task"
+      value={on === undefined ? undefined : on > 0 ? `${on} on` : 'None on'}
+      onClick={onOpen}
+    />
   )
 }
 

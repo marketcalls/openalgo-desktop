@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   AgentModel,
   Bot,
+  BotRef,
   BotValues,
   ChatMessage,
   Conversation,
@@ -149,6 +150,17 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     api.bots = api.bots.filter((bot) => bot.id !== id)
     return { status: 'success' }
   },
+  getBotMemory: async (owner: BotRef) => ({
+    notes: `kept by ${owner}`,
+    revision: 1,
+    lines: 1,
+    bytes: 9,
+    archived: 0,
+    forgotten: [],
+    max_lines: 200,
+    max_bytes: 24000,
+  }),
+  getBotMemoryChanges: async () => [],
   listConversations: async (params?: ListConversationsParams) =>
     params?.bot_id === DESK.id ? [deskChat] : [builtinChat],
   getConversation: async (id: number) => {
@@ -165,6 +177,39 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     api.moved.push([id, modelId])
     return { ...stored[id], model_id: modelId }
   },
+}))
+
+vi.mock('@/api/agentCommands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentCommands')>()),
+  getChatCommandLevel: async (id: number) => ({
+    level: id === deskChat.id ? 'full' : null,
+    label: id === deskChat.id ? 'Full access' : 'Ask for approval',
+    bot_level: 'ask',
+    bot_label: 'Ask for approval',
+  }),
+}))
+
+vi.mock('@/api/agentJournal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentJournal')>()),
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: deskChat.id,
+        chat: deskChat.title,
+        text: 'The straddle is up 4 percent.',
+        tools: [],
+      },
+    ],
+    more_replies: false,
+    spend: [],
+  }),
 }))
 
 vi.mock('@/components/agent/VoiceButton', () => ({
@@ -315,6 +360,7 @@ describe('AgentChat with bots', () => {
         type: 'confirm',
         run_id: 'run-1',
         session_id: 'session-1',
+        level: 'Full access',
         requirements: [
           {
             id: 'req-1',
@@ -333,6 +379,7 @@ describe('AgentChat with bots', () => {
     await user.type(screen.getByLabelText('Message the agent'), 'cancel them{Enter}')
 
     expect(await screen.findByText(/^This bot trades in the sandbox\./)).toBeInTheDocument()
+    expect(screen.getByText('Approval level: Full access')).toBeInTheDocument()
   })
 
   it('opens a chat from a link with its bot and its own model', async () => {
@@ -343,6 +390,20 @@ describe('AgentChat with bots', () => {
     expect(heading()).toHaveTextContent('Options desk')
     const trigger = await screen.findByRole('button', { name: /^Model GPT-6\.1 Sol/ })
     expect(trigger).toHaveAttribute('title', "This chat's own model")
+  })
+
+  it("shows the open chat's approval level beside its model, and none before there is a chat", async () => {
+    renderAt('/agent/c/42')
+    expect(
+      await screen.findByRole('button', {
+        name: 'Approval level in this chat: Full access. Change',
+      })
+    ).toBeVisible()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'New chat' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Approval level in this chat/ })).toBeNull()
+    )
   })
 
   it("keeps an open chat's model on the chat, and following the bot again clears it", async () => {
@@ -542,6 +603,60 @@ describe('AgentChat with bots', () => {
 
     await user.click(about)
     expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+  })
+
+  it("opens what a bot remembers from its panel and from its row's menu", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    await user.click(screen.getByRole('button', { name: /^Memory/ }))
+    const sheet = await screen.findByRole('dialog', { name: "Options desk's memory" })
+    expect(await within(sheet).findByLabelText('Notes')).toHaveValue('kept by 7')
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }))
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Memory' }))
+    const builtin = await screen.findByRole('dialog', { name: "OpenAlgo's memory" })
+    expect(await within(builtin).findByLabelText('Notes')).toHaveValue('kept by builtin')
+  })
+
+  it("opens a bot's journal on its panel's Journal tab, and a chat named there opens beside it", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(await within(panel).findByRole('link', { name: 'Weekly straddle' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent/c/42'))
+    await waitFor(() => expect(api.opened).toContain(42))
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+  })
+
+  it("shows the journal from the menu even when the bot's panel is on a page", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    const panel = screen.getByRole('complementary', { name: 'Options desk' })
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+    expect(within(panel).queryByRole('tab', { name: 'Journal' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(await within(panel).findByText('The straddle is up 4 percent.')).toBeInTheDocument()
   })
 
   it('says so when a linked chat cannot be opened, and leaves the address on what is shown', async () => {

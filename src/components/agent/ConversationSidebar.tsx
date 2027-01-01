@@ -178,6 +178,8 @@ export function ConversationSidebar({
   onFocusMessage,
   onCreateBot,
   onEditBot,
+  onOpenMemory,
+  onOpenJournal,
   onArchiveBot,
   onDeleteBot,
   className,
@@ -219,8 +221,8 @@ export function ConversationSidebar({
     [builtin, listing.data]
   )
   const actions = useMemo<BotActions>(
-    () => ({ onEditBot, onArchiveBot, onDeleteBot }),
-    [onArchiveBot, onDeleteBot, onEditBot]
+    () => ({ onEditBot, onOpenMemory, onOpenJournal, onArchiveBot, onDeleteBot }),
+    [onArchiveBot, onDeleteBot, onEditBot, onOpenJournal, onOpenMemory]
   )
 
   useRefreshOn(`${answering}:${activeId}:${busy}`)

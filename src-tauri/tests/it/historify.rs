@@ -28,6 +28,7 @@ use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
 use openalgo_desktop_lib::services::auth_service::AuthService;
 use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
 use openalgo_desktop_lib::state::{AppState, BrokerSession, OpenOptions};
+use openalgo_desktop_lib::zip;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -1518,7 +1519,7 @@ fn csv_zip_and_parquet_exports_import_back_unchanged() {
         .unwrap();
     assert!(msg.starts_with("Exported 38 records ("), "{}", msg);
     assert_eq!(n, 30 + 6 + 2);
-    let files = export::read_zip(&std::fs::read(&zip_path).unwrap()).unwrap();
+    let files = zip::read_all(&std::fs::read(&zip_path).unwrap(), u64::MAX).unwrap();
     let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(
         names,
@@ -2277,7 +2278,7 @@ async fn upload_sample_and_export_download_routes() {
         ))
         .await;
     assert_eq!(h[header::CONTENT_TYPE], "application/zip");
-    assert_eq!(export::read_zip(&b).unwrap().len(), 2);
+    assert_eq!(zip::read_all(&b, u64::MAX).unwrap().len(), 2);
     let (_, v) = app
         .post(
             "/historify/api/export/bulk",

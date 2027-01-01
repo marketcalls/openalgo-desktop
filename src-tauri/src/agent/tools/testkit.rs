@@ -230,6 +230,7 @@ impl Kit {
             viz: VizSink::new(),
             results: TurnResults::tagged("kqd".into()),
             pages: Default::default(),
+            outside: Default::default(),
             cancel: CancellationToken::new(),
         }
     }

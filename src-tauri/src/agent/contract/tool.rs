@@ -12,9 +12,11 @@
 //! mode, the chart the trader has open, the viz side channel and the
 //! cancellation token.
 
+use super::outside::OutsideText;
 use super::viz::VizSink;
 pub use crate::agent::data::results::TurnResults;
 pub use crate::agent::openui::web_pages::WebPages;
+use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
 use crate::agent::tools::phrases::{self, Working};
 use crate::agent::words::said_by_trader;
@@ -140,6 +142,8 @@ pub struct BotScope {
     /// mode says (`services::sandbox_only`). Decided when the run is built
     /// and never widened while it goes on.
     pub sandbox_only: bool,
+    /// The skills it has on, and the ones it could have.
+    pub skills: RunSkills,
 }
 
 impl BotScope {
@@ -279,6 +283,19 @@ impl Card {
     }
 }
 
+/// A change the trader is asked about before one call makes it, though its
+/// tool needs no approval by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    /// The change as it will be made, not the model's words for it.
+    pub card: Card,
+    /// Names that change. The approved call is run with it, and makes no
+    /// other.
+    pub mark: String,
+    /// Why the trader is asked, as the card tells them.
+    pub reason: &'static str,
+}
+
 /// One Agent tool.
 #[async_trait]
 pub trait AgentTool: Send + Sync {
@@ -288,6 +305,51 @@ pub trait AgentTool: Send + Sync {
     /// against the schema (`agent::tool_guard`): a call missing a required
     /// argument never reaches here. Long work watches `ctx.cancel`.
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome;
+
+    /// What the trader is asked before this call, of a tool whose spec asks
+    /// for nothing. Read when the call gets its turn, after what the calls
+    /// before it in the same step have read.
+    ///
+    /// It adds an approval and never takes one away
+    /// ([`ToolSpec::needs_approval`]). Where it cannot tell, it asks; a call
+    /// that changes nothing, or is refused anyway, needs no question.
+    async fn asks(&self, _ctx: &ToolCtx, _args: &Map<String, Value>) -> Option<Asked> {
+        None
+    }
+
+    /// Run a call the trader approved on the card of [`AgentTool::asks`].
+    /// `mark` is that card's: what it does not name any more is refused.
+    async fn call_approved(
+        &self,
+        ctx: &ToolCtx,
+        args: Map<String, Value>,
+        _mark: &str,
+    ) -> ToolOutcome {
+        self.call(ctx, args).await
+    }
+
+    /// Whether [`AgentTool::asks`] may hold a call of this tool for the
+    /// trader. The model is then sent the tool whole, as one that always asks
+    /// (`agent::tools::directory`).
+    fn may_ask(&self) -> bool {
+        false
+    }
+
+    /// Whether a call with these arguments changes something the trader owns
+    /// or their bot keeps (the web's `write_actions.writes`). The chat says
+    /// when such a call did not go through, also while it hides its steps.
+    fn changes(&self, _args: &Map<String, Value>) -> bool {
+        self.spec().needs_approval
+    }
+
+    /// Whether all this call does is add something that runs nothing and
+    /// replaces nothing there is, so that a chat at Full access may let it
+    /// through with no card (`agent::bots::levels`). `args` are as the model
+    /// sent them; what they do not say clearly is a no. Asked only of a tool
+    /// whose spec needs approval; an order never says so.
+    fn only_saves(&self, _args: &Map<String, Value>) -> bool {
+        false
+    }
 
     /// The answer ends once this tool has run: what comes next is the
     /// trader's. A call that needs approval beside it is not asked for,
@@ -400,6 +462,8 @@ pub struct ToolCtx {
     /// The web pages this turn's web steps returned or opened, the only
     /// ones a view may cite.
     pub pages: WebPages,
+    /// Whether a tool of this run has answered with text from outside.
+    pub outside: OutsideText,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
@@ -428,6 +492,7 @@ impl ToolCtx {
             viz: VizSink::none(),
             results: TurnResults::none(),
             pages: WebPages::default(),
+            outside: OutsideText::default(),
             cancel: CancellationToken::new(),
         }
     }

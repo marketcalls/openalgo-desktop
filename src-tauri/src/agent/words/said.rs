@@ -31,15 +31,29 @@ const ANSWER: &str = "A: ";
 /// The redactors of the boundaries the trader's words are read at.
 const REDACTORS: [fn(&str) -> String; 2] = [taint::redact, redact_secrets];
 
+/// The question at line `at`, and its answer's first line.
+fn pair<'a>(lines: &[&'a str], at: usize) -> Option<(&'a str, &'a str)> {
+    let question = lines.get(at)?.strip_prefix(QUESTION)?;
+    let answer = lines.get(at + 1)?.strip_prefix(ANSWER)?;
+    Some((question, answer))
+}
+
+/// Whether `message` answers a question card. Then it holds the model's
+/// question, and an option picked there is in the model's wording too: the
+/// trader agreed to it, which is enough to search for it, but not for a
+/// sentence of theirs that is kept with nobody asked
+/// ([`crate::agent::bots::notice`]).
+pub fn answers_a_card(message: &str) -> bool {
+    let message = reordering::seen(message);
+    let lines: Vec<&str> = message.lines().collect();
+    (0..lines.len()).any(|at| pair(&lines, at).is_some())
+}
+
 /// The trader's own words in `message`, the model's questions left out.
 pub fn said_by_trader(message: &str) -> String {
     let message = reordering::seen(message);
     let lines: Vec<&str> = message.lines().collect();
-    let asked = |at: usize| {
-        let question = lines.get(at)?.strip_prefix(QUESTION)?;
-        let answer = lines.get(at + 1)?.strip_prefix(ANSWER)?;
-        Some((question, answer))
-    };
+    let asked = |at: usize| pair(&lines, at);
     let mut said: Vec<String> = Vec::new();
     let mut at = 0;
     while at < lines.len() {
@@ -130,6 +144,11 @@ mod tests {
         );
         let after_words = "One more thing\nQ: Which share?\nA: INFY";
         assert_eq!(said_by_trader(after_words), "One more thing\nINFY");
+        // An unseen character before the question does not hide the card.
+        let unseen = "\u{200b}Q: Which share?\nA: INFY";
+        for card in [answer, after_words, unseen] {
+            assert!(answers_a_card(card), "{}", card);
+        }
         for typed in [
             "reliance ratios",
             "Q: what is a straddle?",
@@ -138,6 +157,7 @@ mod tests {
             "",
         ] {
             assert_eq!(said_by_trader(typed), typed);
+            assert!(!answers_a_card(typed), "{}", typed);
         }
     }
 

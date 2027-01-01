@@ -701,6 +701,12 @@ impl AppState {
         self.blocking_work.spawn_blocking(move || work(&ctx)).await
     }
 
+    /// How many pieces of work the blocking pool has.
+    #[cfg(test)]
+    pub(crate) fn blocking_count(&self) -> usize {
+        self.blocking_work.len()
+    }
+
     /// The context as an `Arc` (for work that outlives a call).
     pub fn arc(&self) -> Option<Arc<Self>> {
         self.me.upgrade()

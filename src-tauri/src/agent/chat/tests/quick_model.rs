@@ -1,22 +1,26 @@
 //! The quick model through the routes the page uses (the web's
 //! `TestQuickModel` in `test/test_agent_compaction.py`): which questions it
-//! answers, that it can ask for no order and change nothing, and that the
-//! chat's own model answers whenever it cannot.
+//! answers, that it can ask for no order, that what it keeps for its bot asks
+//! the trader as in any answer, and that the chat's own model answers whenever
+//! it cannot.
 
 use super::bots::{change, made, prompt_of, tools_of};
 use super::drawn_views::WITH_DIRECTORY;
 use super::follow_ups::asked;
 use super::live::{asked_until_words, chat_of, held, idle, order};
 use super::*;
+use crate::agent::bots::tests::page::{answer, cards};
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::quick_model;
 use crate::agent::settings;
+use crate::agent::skills::tests::service::{turn_on, upload};
 use crate::agent::testing::FakeModels;
+use crate::agent::tools::memory;
 use genai::adapter::AdapterKind;
 
 const CHAT: &str = "/agent/api/chat/stream";
 const CHOSEN: &str = "gpt-fake";
-const QUICK: &str = "gpt-fake-mini";
+pub(crate) const QUICK: &str = "gpt-fake-mini";
 
 /// The fake model, and a smaller one of the same provider. Both can reason.
 fn models(h: &Harness) -> [ResolvedModel; 2] {
@@ -42,7 +46,7 @@ fn switch(h: &Harness, on: bool) {
 }
 
 /// A trader who added both models and switched the quick one on.
-async fn with_quick(script: Vec<Reply>) -> Harness {
+pub(crate) async fn with_quick(script: Vec<Reply>) -> Harness {
     let h = harness(script).await;
     let now = "2026-01-02T04:30:00";
     for (id, name) in [(7, CHOSEN), (8, QUICK)] {
@@ -311,6 +315,60 @@ async fn a_bots_simple_message_is_answered_by_its_models_quick_one_within_its_li
     // Named with the message, so that model's.
     let (model, n) = asks(&h, json!({"bot_id": bot, "model_id": 7})).await;
     assert_eq!((model, orders(n)), (json!(QUICK), false));
+}
+
+const KEEPS: &[ToolGroup] = &[
+    ToolGroup {
+        key: "test",
+        surfaces: Surfaces::ALL,
+        requires: &[],
+        order: 10,
+        description: "",
+        build: test_tools,
+    },
+    memory::GROUP,
+];
+
+/// "I prefer answers in two lines" is a short message, so the quick model has what the
+/// bot keeps in front of it and may add to it. Its change asks where any
+/// answer's does, and the approval goes on with the model that asked, still
+/// without an order tool. Gone by then, the chosen one goes on.
+#[tokio::test]
+async fn it_remembers_for_its_bot_and_asks_the_trader_where_any_answer_does() {
+    for (gone, goes_on) in [(false, (QUICK, false)), (true, (CHOSEN, true))] {
+        let h = with_quick(vec![]).await;
+        h.ctx().agent.set_toolkits(KEEPS);
+        let memory = "/agent/api/bots/builtin/memory";
+        let notes = json!({"notes": "Trades only weeklies", "revision": 0});
+        assert_eq!(h.json("PUT", memory, Some(notes)).await.0, StatusCode::OK);
+        upload(&h, "Risk half a percent.").await;
+        turn_on(&h, "builtin", json!(["trade-plan"])).await;
+
+        let silver = json!({"action": "append", "text": "Trades silver"}).to_string();
+        let keep = Reply::Calls(vec![("c1", "memory_update", silver)]);
+        let f = ask(&h, None, "What is a covered call?", keep).await;
+        assert_eq!(f[0]["type"], "quick_model");
+        let asked = &f[1..];
+        assert_eq!(cards(asked).len(), 1);
+        assert_eq!(cards(asked)[0]["tool_name"], "memory_update");
+        assert_eq!(last_sent(&h), (QUICK.into(), false, Value::Null));
+        let prompt = prompt_of(&h, 0);
+        for kept in ["Trades only weeklies", "Plans a trade."] {
+            assert!(prompt.contains(kept), "{}: {}", kept, prompt);
+        }
+
+        if gone {
+            let [chosen, _] = models(&h);
+            let left = Arc::new(FakeModels(vec![chosen]));
+            h.ctx().agent.set_resolver(left);
+        }
+        h.fake.push(Reply::Text(vec!["Noted."]));
+        answer(&h, asked, true).await;
+        let (model, orders, _) = last_sent(&h);
+        assert_eq!((model.as_str(), orders), goes_on, "gone: {}", gone);
+        let (_, kept) = h.json("GET", memory, None).await;
+        assert!(kept.to_string().contains("Trades silver"), "{}", kept);
+    }
 }
 
 /// The web reads only the last of the rows a message splits an answer into,

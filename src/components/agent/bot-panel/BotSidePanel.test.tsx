@@ -102,6 +102,61 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
 }))
 
+vi.mock('@/api/agentSkills', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentSkills')>()),
+  getSkillSwitches: async (owner: BotRef) => ({
+    skills: ['OpenScript', 'Flow'].map((title) => ({
+      name: title.toLowerCase(),
+      title,
+      description: `Writes ${title}.`,
+      source: 'builtin',
+      on: owner === 7 && title === 'Flow',
+      tokens: 200,
+      readable: true,
+      surfaces: ['chat'],
+      toolkits: [],
+    })),
+    base_tokens: 300,
+    tokens_on: owner === 7 ? 500 : 0,
+  }),
+}))
+
+vi.mock('@/api/agentCommands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentCommands')>()),
+  getCommandSettings: async (owner: BotRef) => ({
+    approval_level: owner === 7 ? 'full' : 'ask',
+    approval_label: owner === 7 ? 'Full access' : 'Ask for approval',
+    orders_kept: 'Orders keep their own approval at every level.',
+    levels: [
+      { level: 'ask', label: 'Ask for approval', approval_hint: 'Asks you first.' },
+      { level: 'full', label: 'Full access', approval_hint: 'Saves run without a card.' },
+    ],
+  }),
+}))
+
+vi.mock('@/api/agentJournal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentJournal')>()),
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: 12,
+        chat: 'Morning plan',
+        text: 'Bought 50.',
+        tools: [],
+      },
+    ],
+    more_replies: false,
+    spend: [],
+  }),
+}))
+
 vi.mock('@/api/agentMcp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentMcp')>()),
   getMcpConnectors: async () => ({ enabled: true, servers: [], max_custom: 10 }),
@@ -121,7 +176,10 @@ beforeEach(() => {
   server.listed = []
 })
 
-type Handlers = Pick<BotSidePanelProps, 'onClose' | 'onSelectChat' | 'onNewChat' | 'onDeleted'>
+type Handlers = Pick<
+  BotSidePanelProps,
+  'onClose' | 'onOpenMemory' | 'onSelectChat' | 'onNewChat' | 'onDeleted'
+>
 
 /** The panel as the chat page mounts it: the bot comes from the shared listing. */
 function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: number | null }) {
@@ -131,6 +189,7 @@ function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: numb
   if (!listing.data || bot === null) return null
   const handlers: Handlers = {
     onClose: vi.fn(),
+    onOpenMemory: vi.fn(),
     onSelectChat: vi.fn(),
     onNewChat: vi.fn(),
     onDeleted: vi.fn(),
@@ -156,6 +215,7 @@ function renderPanel(props: Partial<BotSidePanelProps> & { botId?: number | null
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const handlers: Handlers = {
     onClose: vi.fn(),
+    onOpenMemory: vi.fn(),
     onSelectChat: vi.fn(),
     onNewChat: vi.fn(),
     onDeleted: vi.fn(),
@@ -187,6 +247,17 @@ afterEach(() => {
 })
 
 describe('BotSidePanel', () => {
+  it('opens what the bot remembers, the built-in one under its own name', async () => {
+    const user = userEvent.setup()
+    const { handlers } = renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: /^Memory/ }))
+
+    expect(handlers.onOpenMemory).toHaveBeenCalledWith(
+      expect.objectContaining({ id: null, name: 'OpenAlgo' })
+    )
+  })
+
   it.each([
     [true, 1],
     [false, 0],
@@ -219,6 +290,41 @@ describe('BotSidePanel', () => {
       expect(handlers.onNewChat).toHaveBeenCalledWith(7)
     }
   )
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])(
+    'opening a chat from the journal closes the panel only where it covers the chat (phone %s)',
+    async (phone, closes) => {
+      screenIs(phone)
+      const user = userEvent.setup()
+      const { handlers } = renderPanel()
+
+      await user.click(await screen.findByRole('tab', { name: 'Journal' }))
+      await user.click(await screen.findByRole('link', { name: 'Morning plan' }))
+
+      expect(handlers.onClose).toHaveBeenCalledTimes(closes)
+    }
+  )
+
+  it('shows the journal on its tab, and the arrow keys move between the tabs', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const details = await screen.findByRole('tab', { name: 'Details' })
+    expect(details).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Details')
+
+    await user.click(screen.getByRole('tab', { name: 'Journal' }))
+    expect(await screen.findByText('No orders or other changes.')).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Journal')
+    expect(screen.queryByRole('button', { name: 'Name: Options desk. Edit' })).toBeInTheDocument()
+
+    await user.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
+  })
 
   it('renames the bot in place: Enter saves, Escape keeps the old name', async () => {
     const user = userEvent.setup()
@@ -460,14 +566,44 @@ describe('BotSidePanel', () => {
     expect(screen.getByRole('button', { name: /^Job: Every chat without a bot/ })).toBeVisible()
   })
 
+  it('says how many skills this bot has on and opens the switches', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const row = await screen.findByRole('button', { name: /^Skills/ })
+    await waitFor(() => expect(row).toHaveTextContent('1 on'))
+    await user.click(row)
+
+    expect(await screen.findByRole('switch', { name: 'Flow skill' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'OpenScript skill' })).not.toBeChecked()
+  })
+
+  it("shows the built-in bot's own skills, none on", async () => {
+    renderPanel({ botId: null })
+
+    const row = await screen.findByRole('button', { name: /^Skills/ })
+    await waitFor(() => expect(row).toHaveTextContent('None on'))
+  })
+
+  it("shows this bot's approval level and opens its page", async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const row = await screen.findByRole('button', { name: /^Approval level/ })
+    await waitFor(() => expect(row).toHaveTextContent('Full access'))
+    await user.click(row)
+
+    expect(await screen.findByRole('radio', { name: 'Full access' })).toBeChecked()
+    expect(screen.getByText('Orders keep their own approval at every level.')).toBeVisible()
+  })
+
   it('shows no row for what the desktop does not have', async () => {
     renderPanel({ botId: null })
 
     await screen.findByRole('switch', { name: 'May place orders' })
-    for (const gone of ['Memory', 'Skills', 'Automations', 'Commands', 'Approval level']) {
+    for (const gone of ['Automations', 'Commands']) {
       expect(screen.queryByText(gone)).toBeNull()
     }
-    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('edits every field of the built-in bot as it does another bot', async () => {

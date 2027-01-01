@@ -6,6 +6,7 @@ use super::Bot;
 use crate::agent::chat::request::text_of;
 use crate::agent::models;
 use crate::agent::settings::schema::REASONING_EFFORTS;
+use crate::agent::skills::service::known_names;
 use crate::error::Result;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
@@ -51,23 +52,43 @@ fn one_of(value: &Value, field: &str, choices: &[&str]) -> Checked<Option<String
     }
 }
 
-/// A list of known names, sorted and each once; null is all of them.
+/// The names of a list, sorted and each once; none for anything else.
+fn listed(value: &Value) -> Option<Vec<String>> {
+    let names = value.as_array()?.iter();
+    let mut names: Vec<String> = names
+        .map(|n| n.as_str().map(str::to_string))
+        .collect::<Option<_>>()?;
+    names.sort();
+    names.dedup();
+    Some(names)
+}
+
+/// A list of known names; null is all of them.
 fn names(value: &Value, field: &str, known: &[String]) -> Checked<Option<Vec<String>>> {
     if value.is_null() {
         return Ok(None);
     }
-    let mut names = value
-        .as_array()
-        .and_then(|list| {
-            let all: Option<Vec<String>> = list
-                .iter()
-                .map(|n| n.as_str().map(str::to_string))
-                .collect();
-            all
-        })
+    let names = listed(value)
         .ok_or_else(|| format!("{} must be a list of names, or null for all of them", field))?;
-    names.sort();
-    names.dedup();
+    existing(names, field, known).map(Some)
+}
+
+/// The skills to turn on, every other one off; null is none of them.
+fn skills(conn: &Connection, value: &Value) -> Result<Checked<Option<Vec<String>>>> {
+    let names = if value.is_null() {
+        Some(Vec::new())
+    } else {
+        listed(value)
+    };
+    let Some(names) = names else {
+        return Ok(Err("skills must be a list of skill names".into()));
+    };
+    let known = known_names(conn)?;
+    Ok(existing(names, "skills", &known).map(Some))
+}
+
+/// `names`, once every one of them is known.
+fn existing(names: Vec<String>, field: &str, known: &[String]) -> Checked<Vec<String>> {
     let unknown: Vec<&str> = names
         .iter()
         .filter(|n| !known.contains(n))
@@ -80,7 +101,7 @@ fn names(value: &Value, field: &str, known: &[String]) -> Checked<Option<Vec<Str
             unknown.join(", ")
         ));
     }
-    Ok(Some(names))
+    Ok(names)
 }
 
 fn flag(value: &Value, field: &str) -> Checked<bool> {
@@ -120,8 +141,13 @@ pub fn set(
         Some(named) => model(conn, named)?,
         None => Ok(bot.model_id),
     };
+    let skills = match values.get("skills") {
+        Some(named) => skills(conn, named)?,
+        None => Ok(bot.skills.clone()),
+    };
     Ok(words(bot, values)
         .and_then(|()| model_id.map(|id| bot.model_id = id))
+        .and_then(|()| skills.map(|on| bot.skills = on))
         .and_then(|()| reach(bot, values, known)))
 }
 

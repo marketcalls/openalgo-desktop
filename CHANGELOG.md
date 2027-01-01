@@ -187,6 +187,34 @@ position in the Sensex future and leave the Sensex 50 one open.**
   OpenAlgo, and orders that wait for approval there are not placed.
 - Each bot keeps a history of its settings, and you can put earlier instructions
   back.
+- **Choose the skills of each bot**, and upload your own. A new bot starts with
+  every skill off, and a skill you upload arrives switched off and runs nothing.
+  The Agent you have keeps its OpenScript and Flow guides; there is nothing to
+  do after the update.
+- **A journal for each bot:** what it did on a day, what you approved and what it
+  cost.
+- **An approval level for each bot and each chat.** At Full access a new
+  OpenScript or flow is saved without asking you, and starts nothing. Every bot
+  begins at Ask for approval. **Orders wait for your approval at every level.**
+
+### What the Agent remembers
+
+- **Bots remember.** Tell one "remember that I trade only NIFTY weeklies" and it
+  knows that in its next chat. No other bot reads it. You can read, edit and undo
+  what it keeps.
+- **Bots learn how you want a task done** and keep it as a skill that you can
+  read, switch off or delete.
+- **Ask a bot to forget something** and it is gone from its notes and from every
+  search of its chats. The list of changes still shows it, so that you can undo;
+  clear that list to remove it there too. The chats themselves, and the summary
+  of a long one, stay until you delete the chat.
+- **What a web page, a file, a connector or an uploaded skill may have asked for is
+  kept only after you approve it.** A card shows exactly what is stored or
+  removed, at every approval level.
+- Optional: let bots notice what you say about how you trade, and keep your own
+  sentence. It is off until you switch it on in the Agent settings, because every
+  six messages it is one more paid call to your model.
+- API keys are masked before anything is kept.
 
 ### The Agent's cards and charts
 
@@ -252,7 +280,7 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - One model menu lists the models of every AI you have connected.
 - Let a smaller, cheaper model of the same provider answer short questions. It is
   off at first: add that model, then switch on "Quick model for simple questions"
-  in the Agent settings. It only reads and never prepares an order.
+  in the Agent settings. It never prepares an order.
 - Each question sends less text, so it costs less.
 - Copy a table from an answer, or save it as a CSV file.
 - Each conversation has its own address: reload, Back and a link open it.

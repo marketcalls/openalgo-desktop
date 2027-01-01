@@ -190,7 +190,8 @@ async fn a_typed_chat_lists_the_core_and_names_the_rest() {
         }
         let sent = names(&offered);
         for tool in &tools {
-            let (name, asks) = (tool.spec().name, tool.spec().needs_approval);
+            let name = tool.spec().name;
+            let asks = tool.spec().needs_approval || tool.may_ask();
             let listed = sent.contains(&name);
             assert!(listed || !(asks || tool.ends_answer()), "{}", name);
             let own_line = offered[offered.len() - 2]
@@ -216,15 +217,60 @@ async fn nothing_that_asks_the_trader_first_can_be_called_through_it() {
         let directory = Directory::of(surface, &tools);
         let gated: Vec<&str> = tools
             .iter()
-            .filter(|t| t.spec().needs_approval || t.ends_answer())
+            .filter(|t| t.spec().needs_approval || t.may_ask() || t.ends_answer())
             .map(|t| t.spec().name)
             .collect();
-        assert!(gated.contains(&"place_order") && gated.contains(&"ask_trader"));
+        for asks in ["place_order", "ask_trader", "memory_update", "skill_manage"] {
+            assert!(gated.contains(&asks), "{}", asks);
+        }
         for name in gated.into_iter().chain([CALL_TOOL, DESCRIBE_TOOL]) {
             let call = called(CALL_TOOL, json!({"name": name, "arguments": {}}));
             let why = refusal(directory.meant(&call));
             assert!(why.starts_with(&format!("There is no tool named {} ", name)));
         }
+    }
+}
+
+/// A tool that stops for the trader: it asks them only sometimes, or its
+/// question ends the answer. Under a name the web keeps behind its directory.
+struct Stops {
+    spec: ToolSpec,
+    may_ask: bool,
+    ends_answer: bool,
+}
+
+#[async_trait]
+impl AgentTool for Stops {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+    fn may_ask(&self) -> bool {
+        self.may_ask
+    }
+    fn ends_answer(&self) -> bool {
+        self.ends_answer
+    }
+    async fn call(&self, _: &ToolCtx, _: Map<String, Value>) -> ToolOutcome {
+        ToolOutcome::Ok("It ran.".into())
+    }
+}
+
+/// What stops for the trader is sent whole by what it is, not for its name
+/// alone: behind the directory it would be run as a step among others.
+#[test]
+fn a_tool_that_stops_for_the_trader_is_sent_whole_whatever_its_name() {
+    for (may_ask, ends_answer, offered) in [
+        (true, false, vec!["get_depth"]),
+        (false, true, vec!["get_depth"]),
+        (false, false, vec![DESCRIBE_TOOL, CALL_TOOL]),
+    ] {
+        let tools: [Arc<dyn AgentTool>; 1] = [Arc::new(Stops {
+            spec: specs::web("get_depth").unwrap(),
+            may_ask,
+            ends_answer,
+        })];
+        let directory = Directory::of(Surface::Chat, &tools);
+        assert_eq!(names(&directory.offered(&tools)), offered);
     }
 }
 

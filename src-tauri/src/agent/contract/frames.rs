@@ -121,6 +121,10 @@ pub struct Requirement {
     pub missing: Vec<String>,
     /// `confirmation` (the only kind the desktop's tools pause for).
     pub kind: String,
+    /// Why the trader is asked about a call that would run without a card
+    /// elsewhere ([`crate::agent::bots::lasting`]). The web has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Running token and cost totals for the turn (each usage frame carries the
@@ -303,6 +307,11 @@ pub enum Frame {
         session_id: String,
         #[serde(default)]
         requirements: Vec<Requirement>,
+        /// The chat's approval level in words (`bots::levels`), as it was
+        /// when the card was made. Left out of one from before there were
+        /// levels, as the web leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
         /// Its orders go to the sandbox for its bot's sake, whatever
         /// analyzer mode says. Left out when they do not: the web's frame
         /// has no such field (it says this on an engine's request).
@@ -563,6 +572,7 @@ mod tests {
                 run_id: String::new(),
                 session_id: String::new(),
                 requirements: vec![],
+                level: None,
                 paper: false,
             },
             Frame::Notice {

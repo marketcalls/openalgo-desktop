@@ -341,10 +341,7 @@ fn taken(name: &str, compiled: bool) -> ToolOutcome {
 /// and result): the file name, the size and the replace flag, never the
 /// source text.
 fn audit_entry(ctx: &ToolCtx, phase: Phase) -> Entry {
-    let mut e = Entry::new(phase, "save_openscript");
-    e.conversation_id = ctx.conversation_id;
-    e.run_id = Some(ctx.run_id.clone());
-    e
+    Entry::of_run(phase, "save_openscript", ctx)
 }
 
 /// The attempt row, before the store is touched; its id for the result row.
@@ -456,6 +453,16 @@ async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
 impl AgentTool for ScriptTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    /// A save under a free name writes a source without a program, which
+    /// nothing can run. One that may replace a script is not only a save: it
+    /// writes over what the trader wrote, and one `.bak` is all that is kept
+    /// of it. Whether the name is free is the store's check, under the lock
+    /// it writes with ([`Replace::source`]).
+    fn only_saves(&self, args: &Map<String, Value>) -> bool {
+        let keeps = matches!(args.get("replace"), None | Some(Value::Bool(false)));
+        matches!(self.kind, Kind::Save) && keeps
     }
 
     fn card(&self, args: &Map<String, Value>) -> Card {

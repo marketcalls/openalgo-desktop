@@ -560,6 +560,31 @@ fn a_message_reads_back_as_the_web_writes_it() {
     assert_eq!(m, waiting(&c, id)[0]);
 }
 
+/// Two browsers of the trader sent one each, close together: each question is
+/// asked for the browser that sent it, or it would outlive that one's
+/// sign-out in the other's.
+#[test]
+fn messages_of_two_browsers_are_not_one_question() {
+    let c = db();
+    let id = chat(&c);
+    let (first, second) = (queue(&c, id, "one").id, queue(&c, id, "two").id);
+    let asked = |senders: [(i64, &str); 2]| {
+        let senders = senders.map(|(id, s)| (id, s.to_string()));
+        match super::question(&c, id, &HashMap::from(senders)).unwrap() {
+            super::Found::Question(next) => (next.caller.session, next.ids),
+            _ => panic!("nothing is asked"),
+        }
+    };
+    assert_eq!(
+        asked([(first, "a"), (second, "a")]),
+        ("a".to_string(), vec![first, second])
+    );
+    assert_eq!(
+        asked([(first, "a"), (second, "b")]),
+        ("a".to_string(), vec![first])
+    );
+}
+
 #[test]
 fn only_the_session_that_sent_a_message_has_it_asked_and_once() {
     let o = Owners::default();

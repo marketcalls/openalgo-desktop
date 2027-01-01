@@ -50,7 +50,7 @@ pub(super) async fn chat_of(h: &Harness, conv: i64) -> Value {
     v
 }
 
-pub(super) async fn idle(h: &Harness) {
+pub(crate) async fn idle(h: &Harness) {
     within("the answer to end", h.ctx().agent.runs().wait_idle()).await;
 }
 

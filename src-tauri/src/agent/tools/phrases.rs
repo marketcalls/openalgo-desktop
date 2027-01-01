@@ -205,6 +205,14 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Step::Prices,
         Plain("Checking the chart intervals"),
     ),
+    // Memory and skills
+    ("memory_update", Step::Memory, Plain("Noting that down")),
+    (
+        "memory_search",
+        Step::Memory,
+        Plain("Looking through its notes"),
+    ),
+    ("skill_manage", Step::Memory, Plain("Updating a skill")),
     // Reading up
     (
         "get_skill_instructions",
@@ -223,6 +231,11 @@ const PHRASES: &[(&str, Step, Say)] = &[
     ),
     (
         "show_setting",
+        Step::Reading,
+        Plain("Finding the setting for that"),
+    ),
+    (
+        "show_skill_setting",
         Step::Reading,
         Plain("Finding the setting for that"),
     ),
