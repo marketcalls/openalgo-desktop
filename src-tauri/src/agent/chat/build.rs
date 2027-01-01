@@ -6,9 +6,11 @@
 
 use super::approval::{approval_expired, nothing_waiting};
 use super::{operator_history, paused_state, still_answering, Caller, Refusal, NOT_FOUND};
+use crate::agent::also_send;
 use crate::agent::attachments::Carried;
 use crate::agent::bots::service::{of_turn, unreadable};
 use crate::agent::bots::{self, Bot};
+use crate::agent::check_backs;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
 use crate::agent::contract::outside::OutsideText;
@@ -43,6 +45,7 @@ use crate::services::apikey_service::ApiKeyService;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use genai::chat::ChatMessage;
+use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -324,7 +327,7 @@ struct Before {
 /// asked for that was deleted since is not approved: its chat is the
 /// built-in bot's now, which may trade where that one may not.
 fn bot_of(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     groups: &[ToolGroup],
     key: &Turnkey,
 ) -> Result<(Bot, BotScope, Before), Refusal> {
@@ -362,7 +365,7 @@ fn bound_to_sandbox(pending: &str) -> bool {
 /// for its bot's sake, as [`run_parts`] will decide when it is approved (the
 /// approval card reads the position it shows from there).
 pub(crate) fn pause_goes_to_sandbox(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     run_id: &str,
     user: &str,
 ) -> crate::error::Result<bool> {
@@ -405,7 +408,8 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         } else {
             (Vec::new(), String::new())
         };
-        let kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
+        let mut kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
+        kept.extend(coming_back(&conn, &key, &scope, before.started_for)?);
         Ok(Ok(Reads {
             bot,
             scope,
@@ -420,6 +424,23 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     })
     .await
     .map_err(|e| internal("Agent run reads", e))?
+}
+
+/// What the chat's bot set to come back to, and whether this answer is also
+/// sent out of the app.
+fn coming_back(
+    conn: &Connection,
+    key: &Turnkey,
+    scope: &BotScope,
+    before: Option<StartedFor>,
+) -> crate::error::Result<Vec<PromptSection>> {
+    let mut found = Vec::new();
+    found.extend(also_send::section(conn, key.started_for.or(before))?);
+    let (chat, user) = (key.conversation.id, &key.caller.user);
+    if scope.may_use(check_backs::TOOLKIT) && key.surface != Surface::Voice {
+        found.extend(check_backs::section(conn, chat, user)?);
+    }
+    Ok(found)
 }
 
 /// Mark the chat of a run whose prompt holds text from outside, before the

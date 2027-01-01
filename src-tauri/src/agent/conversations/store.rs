@@ -21,6 +21,7 @@
 //! shown with an explicit offset (D-039).
 
 use crate::agent::bots::store::Owner;
+use crate::agent::check_backs;
 use crate::agent::inbox::{self, WrotePast};
 use crate::agent::unattended::TurnOrigin;
 use crate::error::Result;
@@ -439,8 +440,8 @@ pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()>
 }
 
 /// Delete a conversation with its messages, waiting ones included, its runs,
-/// paused runs and what waits on the trader in it; false when it is not the
-/// user's.
+/// paused runs, what waits on the trader in it and when its bot comes back to
+/// it; false when it is not the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let owned: Option<i64> = tx
@@ -461,6 +462,7 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         [id],
     )?;
     inbox::store::forget_chat(&tx, id)?;
+    check_backs::store::forget_chat(&tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(true)

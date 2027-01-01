@@ -69,6 +69,7 @@
 //! [`AgentModule::stop_all`] ends every turn at sign-out, lock, reset and
 //! quit.
 
+pub mod also_send;
 pub mod attachments;
 pub mod bots;
 pub mod catalog;
@@ -77,6 +78,7 @@ pub mod chart_contract;
 pub mod chart_geometry;
 pub mod chat;
 pub mod chatgpt;
+pub mod check_backs;
 pub mod contract;
 pub mod conversations;
 pub(crate) mod data;
@@ -160,6 +162,8 @@ pub struct AgentModule {
     previous_closes: tools::price_reference::PreviousCloses,
     /// The clock of what the app starts itself, and its waiting line.
     unattended: unattended::clock::Clock,
+    /// The answers on their way to the alert channels.
+    also_send: also_send::deliver::Lanes,
 }
 
 impl Default for AgentModule {
@@ -188,6 +192,7 @@ impl AgentModule {
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
             unattended: unattended::clock::Clock::default(),
+            also_send: Default::default(),
         }
     }
 
@@ -199,6 +204,11 @@ impl AgentModule {
     /// The clock of the answers OpenAlgo starts itself, and their line.
     pub fn unattended(&self) -> &unattended::clock::Clock {
         &self.unattended
+    }
+
+    /// The queues of what goes out to the alert channels.
+    pub fn also_send(&self) -> &also_send::deliver::Lanes {
+        &self.also_send
     }
 
     /// The toolkits a run is built from.

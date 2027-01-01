@@ -36,6 +36,7 @@ mod tests;
 pub mod ties;
 
 use crate::agent::chat::{self, Caller, Refusal};
+use crate::agent::check_backs::source::CHECK_BACKS;
 use crate::agent::usage::ledger::Source as UsedBy;
 use crate::error::Result;
 use crate::state::AppState;
@@ -246,7 +247,7 @@ pub async fn standing(app: &Arc<AppState>, run_id: &str) -> Result<Standing> {
 }
 
 /// Every kind of work OpenAlgo starts itself, one line each.
-pub static SOURCES: &[&dyn Source] = &[];
+pub static SOURCES: &[&dyn Source] = &[&CHECK_BACKS];
 
 /// Tell every source that an answer has ended.
 pub async fn ended(app: &Arc<AppState>, end: &TurnEnd) {

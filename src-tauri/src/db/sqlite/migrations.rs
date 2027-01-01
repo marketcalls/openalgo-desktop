@@ -205,6 +205,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         crate::agent::unattended::store::migrate,
     ),
     ("151_agent_inbox", crate::agent::inbox::store::migrate),
+    (
+        "152_agent_check_backs",
+        crate::agent::check_backs::store::migrate,
+    ),
 ];
 
 /// Run all database migrations

@@ -19,6 +19,7 @@ use tower::ServiceExt;
 mod attachments;
 mod bots;
 mod cards;
+mod check_backs;
 mod directory;
 mod follow_ups;
 mod inbox;

@@ -611,7 +611,7 @@ impl TelegramService {
     /// The linked Telegram account an alert goes to: only while the bot is
     /// started (web issue #1577), and only to the account's linked user
     /// with notifications on.
-    fn alert_recipient(ctx: &AppState) -> Option<i64> {
+    pub(crate) fn alert_recipient(ctx: &AppState) -> Option<i64> {
         if !Self::is_bot_active(ctx) {
             tracing::debug!("Telegram bot is stopped; skipping alert");
             return None;

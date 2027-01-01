@@ -20,6 +20,7 @@ pub mod answer;
 pub mod ask;
 pub mod candles_card;
 pub mod chart;
+pub mod check_back;
 pub mod directory;
 pub mod flow_gen;
 pub mod indicators;
@@ -90,6 +91,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     flow_gen::GROUP,
     // Order 75, chat and chart.
     memory::GROUP,
+    // Order 76, chat and chart.
+    check_back::GROUP,
     // Order 80, every surface, requires WebSearch.
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.

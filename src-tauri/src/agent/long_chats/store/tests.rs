@@ -25,6 +25,7 @@ fn db() -> (Connection, i64) {
     waiting::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
+    crate::agent::check_backs::store::migrate(&c).unwrap();
     let chat = create_conversation(&c, "trader", None, "chat", now()).unwrap();
     (c, chat.id)
 }

@@ -166,6 +166,7 @@
     "memory_update": "Change your memory, the notes under YOUR MEMORY.",
     "memory_search": "Search your past chats with this trader and your memory archive.",
     "skill_manage": "Read, create, patch or delete one of your skills under YOUR SKILLS.",
+    "check_back": "Come back to this chat later as a new turn, to look again at what the trader wants checked then, such as a level or an order.",
     "show_setting": "Show a card naming a switch that keeps what was asked for off, with a button to its page."
   },
   "described": "{\"tools\": [{\"name\": \"get_depth\", \"description\": \"Fetch the order book depth for one instrument.\\nDepth is the resting bid and ask ladder, normally five levels a side,\\nwith the total buy and sell quantity behind them. Use it to judge\\nliquidity and the spread before sizing an order. An index has no order\\nbook; quote it instead.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"symbol\": {\"type\": \"string\", \"description\": \"OpenAlgo symbol, in capitals, exactly as the instrument is\\nlisted. For example ``SBIN`` or ``NIFTY28MAR2420800CE``. A bare\\nMCX, NFO, BFO or CDS underlying reads its near-month future.\"}, \"exchange\": {\"type\": \"string\", \"description\": \"Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,\\nCDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index\\nexchange is normally unavailable.\"}, \"display\": {\"type\": \"boolean\", \"description\": \"No card when false.\"}}, \"required\": [\"symbol\", \"exchange\"]}}], \"unknown\": [\"buy_everything\"]}",
