@@ -149,6 +149,7 @@ fn traffic_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<i64> {
 #[tokio::test]
 async fn traffic_is_logged_while_latency_reports_run() {
     let (h, c, _) = signed_in();
+    agent_started(&h).await;
     seed_latency(&h);
     let app = app(&h);
     let stop = Arc::new(AtomicBool::new(false));
@@ -240,11 +241,11 @@ fn logs_in_use_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<u3
 }
 
 /// Wait until the Agent's own reads of the logs database are over, which the
-/// app begins when it opens: on a busy runner one overlapped the refreshes
-/// and was counted as a second one of theirs. The last of them gives the
-/// orders logged before the trail kept whose they are the owner of their
-/// chat, so one such order is put in and its owner waited for. Called before
-/// the test's first await, so the reads have not begun.
+/// app begins when it opens: on a busy runner one overlapped the reports and
+/// was counted as one of theirs. The last of them gives the orders logged
+/// before the trail kept whose they are the owner of their chat, so one such
+/// order is put in and its owner waited for. Called before the test's first
+/// await, so the reads have not begun.
 async fn agent_started(h: &H) {
     let chat = "INSERT INTO ag_conversation (id, user_id, created_at, updated_at)
          VALUES (1, 'trader', 't', 't')";
