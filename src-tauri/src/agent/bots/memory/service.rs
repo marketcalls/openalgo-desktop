@@ -6,7 +6,7 @@ use super::search::{self, Recalled, MAX_CHARS};
 use super::store::{self, Actor, Change, Outcome};
 use super::text::{filled_lines, mask, quoted};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
-use crate::agent::bots::lasting::{mark, Asker};
+use crate::agent::bots::lasting::{self, mark, Asker, Told};
 use crate::agent::bots::service::{of_bot, Kept};
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::reply::Refusal;
@@ -25,15 +25,6 @@ const MOVED: &str = "The memory changed since it was read";
 const NOT_LATEST: &str = "Only the latest change can be undone";
 const NO_CHANGE: &str = "That change is not in this memory's history";
 
-/// What a write came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Told {
-    /// The line the model is told.
-    pub reply: String,
-    /// The line the trader reads in the chat; none when nothing was stored.
-    pub notice: Option<String>,
-}
-
 /// The day the notes are read and written for.
 pub fn today(app: &AppState) -> NaiveDate {
     app.now()
@@ -41,26 +32,15 @@ pub fn today(app: &AppState) -> NaiveDate {
         .date_naive()
 }
 
-/// What the trader is asked before `request` is carried out; none when it is
-/// carried out as it comes, or changes nothing. A request that cannot be
-/// carried out is not asked about either: the call itself says why.
+/// What the trader is asked before `request` is carried out
+/// ([`lasting::question`]).
 pub async fn asks(app: &Arc<AppState>, asker: Asker, request: Request) -> Option<Effect> {
-    app.blocking(move |ctx| {
-        let conn = ctx.sqlite.conn()?;
-        if !asker.waits(&conn) {
-            return Ok(None);
-        }
-        let memory = store::read(&conn, &asker.owner)?;
-        let written = made_of(ctx, &conn, &asker, &memory, &request)?;
+    lasting::question(app, asker, move |ctx, conn, asker| {
+        let memory = store::read(conn, &asker.owner)?;
+        let written = made_of(ctx, conn, asker, &memory, &request)?;
         Ok(written.ok().filter(|w| w.state.is_some()).map(|w| w.effect))
     })
     .await
-    .unwrap_or_else(|e| {
-        // Nothing to show, and nothing is stored: the write asks for the
-        // approval itself (`Asker::may_store`).
-        tracing::error!("A change to an agent bot's memory could not be read: {}", e);
-        None
-    })
 }
 
 /// What `request` makes of `memory`, in the chat it is asked in.
@@ -203,11 +183,11 @@ fn answered(outcome: Outcome) -> Kept<Value> {
     }
 }
 
-/// The revision a request was made from.
-pub(crate) fn revision(body: &Map<String, Value>, what: &str) -> Kept<i64> {
+/// The revision a request was made from, `least` or more.
+pub(crate) fn revision(body: &Map<String, Value>, what: &str, least: i64) -> Kept<i64> {
     body.get("revision")
         .and_then(Value::as_i64)
-        .filter(|n| *n >= 0)
+        .filter(|n| *n >= least)
         .ok_or_else(|| {
             Refusal::bad_request(format!(
                 "revision must be the revision the {} was read at",
@@ -237,7 +217,7 @@ pub async fn edit(
     bot: &str,
     body: Map<String, Value>,
 ) -> Kept<Value> {
-    let from = revision(&body, "memory")?;
+    let from = revision(&body, "memory", 0)?;
     let typed = body
         .get("notes")
         .and_then(Value::as_str)
@@ -317,7 +297,7 @@ pub async fn undo(
     change: i64,
     body: Map<String, Value>,
 ) -> Kept<Value> {
-    let from = revision(&body, "memory")?;
+    let from = revision(&body, "memory", 0)?;
     of_bot(
         app,
         user,

@@ -25,10 +25,13 @@ use super::store::Owner;
 use crate::agent::chat::request::ATTACHMENTS_NOTICE;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::prompts::untrusted::THIRD_PARTY_LABEL;
+use crate::agent::reordering;
 use crate::error::Result;
+use crate::state::AppState;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 const ASK_FIRST: &str = "This chat has read text from outside OpenAlgo, such as a web page, a file or a connector's answer, so the trader approves each change first. Make the call again and they are asked.";
 
@@ -80,6 +83,56 @@ impl Asker {
             None if self.waits(conn) => Err(Refused(ASK_FIRST.into())),
             None => Ok(()),
         }
+    }
+}
+
+/// What a change came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    /// The line the model is told.
+    pub reply: String,
+    /// The line the trader reads in the chat; none when nothing was stored.
+    pub notice: Option<String>,
+}
+
+/// The change `read` finds a request to come to, where the trader is asked
+/// about it first; none where it is made as it comes, changes nothing or
+/// cannot be made (the call itself says why).
+pub async fn question<T: Send + 'static>(
+    app: &Arc<AppState>,
+    asker: Asker,
+    read: impl FnOnce(&AppState, &Connection, &Asker) -> Result<Option<T>> + Send + 'static,
+) -> Option<T> {
+    app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        if !asker.waits(&conn) {
+            return Ok(None);
+        }
+        read(ctx, &conn, &asker)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        // Nothing to show, and nothing is stored: the write asks for the
+        // approval itself ([`Asker::may_store`]).
+        tracing::error!(
+            "A change to what an agent bot keeps could not be read: {}",
+            e
+        );
+        None
+    })
+}
+
+/// Whether the trader can read all of `texts` on a card: no character of
+/// them goes unseen.
+pub fn legible<'a>(
+    texts: impl IntoIterator<Item = &'a String>,
+) -> std::result::Result<(), Refused> {
+    match texts.into_iter().find_map(|text| reordering::first(text)) {
+        None => Ok(()),
+        Some(place) => Err(Refused(format!(
+            "text holds an invisible character ({}), so the trader could not read what is kept. Write it without.",
+            place
+        ))),
     }
 }
 

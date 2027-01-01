@@ -13,6 +13,8 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+/// Shared with the tests of what a bot keeps.
+pub(in crate::agent::bots) mod page;
 mod routes;
 
 const USER: &str = "trader";

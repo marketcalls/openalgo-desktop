@@ -13,12 +13,12 @@ import { Message } from './Message'
 const GOLD = '- 2026-10-01 · Likes gold'
 
 /** The card of one change, in a chat whose bot trades in the sandbox. */
-function renderCard(args: Record<string, unknown>) {
+function renderCard(args: Record<string, unknown>, tool = 'memory_update') {
   const onConfirm = vi.fn()
   const requirement: ConfirmRequirement = {
     id: 'req-1',
     tool_call_id: 'call-1',
-    tool_name: 'memory_update',
+    tool_name: tool,
     args,
     kind: 'confirmation',
     missing: [],
@@ -32,30 +32,56 @@ function renderCard(args: Record<string, unknown>) {
 
 const approve = () => screen.getByRole('button', { name: 'Approve' })
 
-describe("the approval card for a change to a bot's memory", () => {
+const SKILL = { description: 'Use when planning options', body: '- Show the spread' }
+const WHOLE = 'Use when planning options\n\n- Show the spread'
+
+describe('the approval card for a change to what a bot keeps', () => {
   it.each([
+    ['memory_update', { keeps: 'Trades silver' }, 'Save to its memory', ['Trades silver'], []],
     [
-      { keeps: 'Trades silver', goes: [], more: 0 },
-      'Save to its memory',
-      ['Saves:', 'Trades silver'],
-    ],
-    [
+      'memory_update',
       { keeps: 'Trades silver', until: '2026-12-31', goes: [GOLD], more: 0 },
       'Replace an entry in its memory',
-      ['Saves, until 2026-12-31:', 'Trades silver', 'Goes:', GOLD],
+      ['Trades silver', GOLD],
+      [/new note, kept until 2026-12-31/, /text that goes/],
     ],
-    [{ goes: [GOLD], more: 0 }, 'Remove an entry from its memory', ['Goes:', GOLD]],
+    ['memory_update', { goes: [GOLD] }, 'Remove an entry from its memory', [GOLD], []],
     [
+      'memory_update',
       { forgets: 'gold', goes: [GOLD], more: 51 },
       'Forget "gold", in its memory and in searches of past chats',
-      [GOLD, 'and 51 more'],
+      [GOLD],
+      ['and 51 more'],
     ],
-  ])('shows what is stored and what goes (%#)', async (args, headline, shown) => {
+    [
+      'skill_manage',
+      { name: 'option-plan', after: SKILL },
+      'Teach it the skill option-plan',
+      [WHOLE],
+      [/whole new skill, 3 lines/],
+    ],
+    [
+      'skill_manage',
+      { name: 'option-plan', before: SKILL, after: { ...SKILL, body: '- Show depth' } },
+      'Change its skill option-plan',
+      ['Use when planning options\n\n- Show depth', WHOLE],
+      [/skill as it is now/],
+    ],
+    [
+      'skill_manage',
+      { name: 'option-plan', before: SKILL },
+      'Delete its skill option-plan',
+      [WHOLE],
+      [/skill as it is now/],
+    ],
+  ])('shows what is stored and what goes (%s %#)', async (tool, args, headline, texts, says) => {
     const user = userEvent.setup()
-    const onConfirm = renderCard(args)
+    const onConfirm = renderCard(args, tool)
 
     const card = screen.getByText(headline).closest('li') as HTMLElement
-    for (const text of shown) expect(within(card).getByText(text)).toBeInTheDocument()
+    const shown = [...card.querySelectorAll('pre')].map((block) => block.textContent)
+    expect(shown).toEqual(texts)
+    for (const line of says) expect(within(card).getByText(line)).toBeInTheDocument()
     expect(within(card).getByText(/which may have asked for this/)).toBeInTheDocument()
     expect(screen.queryByText(/trades in the sandbox/)).toBeNull()
 
@@ -63,8 +89,12 @@ describe("the approval card for a change to a bot's memory", () => {
     expect(onConfirm).toHaveBeenCalledWith({ 'req-1': true })
   })
 
-  it('cannot be approved when what would change did not arrive', () => {
-    renderCard({})
+  it.each([
+    ['memory_update', {}],
+    ['skill_manage', { name: 'option-plan' }],
+    ['skill_manage', { name: 'option-plan', before: SKILL, after: { body: '- x' } }],
+  ])('cannot be approved when what would change did not arrive (%s %#)', (tool, args) => {
+    renderCard(args, tool)
     expect(screen.getByText(/did not arrive, so it cannot be approved/)).toBeInTheDocument()
     expect(approve()).toBeDisabled()
   })

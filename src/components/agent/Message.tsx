@@ -376,7 +376,7 @@ function PendingConfirm({
     pending.requirements.some(
       ({ tool_name, args, missing }) =>
         (isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])) ||
-        (isKeepTool(tool_name) && keepChange(args ?? {}) === null)
+        (isKeepTool(tool_name) && keepChange(tool_name, args ?? {}) === null)
     )
 
   // The run was bound to the sandbox, or its bot was moved there since: the
@@ -408,6 +408,7 @@ function PendingConfirm({
           ) : isKeepTool(requirement.tool_name) ? (
             <KeepRequest
               key={requirement.id || requirement.tool_call_id}
+              tool={requirement.tool_name}
               args={requirement.args ?? {}}
             />
           ) : (

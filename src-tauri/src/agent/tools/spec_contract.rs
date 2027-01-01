@@ -93,7 +93,7 @@ struct LeftOut {
 /// settings (`tools/memory.rs`).
 const LEFT_OUT: [LeftOut; 1] = [LeftOut {
     toolkit: "memory",
-    tools: &["skill_manage", "profile_update"],
+    tools: &["profile_update"],
     from: "across chats, forget it on request, and change its own name when asked.",
     to: "across chats, and forget it on request.",
 }];

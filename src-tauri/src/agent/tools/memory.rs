@@ -1,10 +1,11 @@
 //! The bot's own memory (the web's `services/agent/tools/memory.py`):
 //! written when the trader asks it to remember or forget, and searched, with
-//! its past chats, when the trader refers back to something.
+//! its past chats, when the trader refers back to something; and its learned
+//! skills ([`skill_manage`]).
 //!
 //! No argument names a bot, a trader or a chat: each tool works on those of
 //! the run it serves (`BotScope::bot_id`), so a call reaches no other bot's
-//! memory or chats.
+//! memory, skills or chats.
 //!
 //! In a chat that has read text from outside OpenAlgo every change waits for
 //! the trader (`bots::lasting`).
@@ -13,8 +14,10 @@
 //! changes its own name and job, is not here: its job stands in the prompt as
 //! the trader's instruction, and the trader changes it in the bot's settings.
 
+mod skill_manage;
+
 use super::specs::web_or_log;
-use crate::agent::bots::lasting::{mark, Asker};
+use crate::agent::bots::lasting::{mark, Asker, Told};
 use crate::agent::bots::memory::notes::{Action, Effect, Request};
 use crate::agent::bots::memory::search::Recalled;
 use crate::agent::bots::memory::service;
@@ -41,16 +44,23 @@ pub const GROUP: ToolGroup = ToolGroup {
 };
 
 fn build(_ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    [
-        ("memory_update", Kind::Update),
-        ("memory_search", Kind::Search),
-    ]
-    .into_iter()
-    .filter_map(|(name, kind)| {
-        let spec = web_or_log(GROUP.key, name)?;
-        Some(Arc::new(MemoryTool { spec, kind }) as Arc<dyn AgentTool>)
-    })
-    .collect()
+    type Make = fn(ToolSpec) -> Arc<dyn AgentTool>;
+    let all: [(&str, Make); 3] = [
+        ("memory_update", |spec| {
+            let kind = Kind::Update;
+            Arc::new(MemoryTool { spec, kind })
+        }),
+        ("memory_search", |spec| {
+            let kind = Kind::Search;
+            Arc::new(MemoryTool { spec, kind })
+        }),
+        ("skill_manage", |spec| {
+            Arc::new(skill_manage::SkillManage { spec })
+        }),
+    ];
+    all.into_iter()
+        .filter_map(|(name, make)| Some(make(web_or_log(GROUP.key, name)?)))
+        .collect()
 }
 
 /// The entries a card lists; of more it says how many.
@@ -71,6 +81,30 @@ struct MemoryTool {
 fn text(args: &Map<String, Value>, name: &str) -> String {
     let given = args.get(name).and_then(Value::as_str);
     given.unwrap_or_default().to_string()
+}
+
+/// The answer to a change, made or refused (`refused` starts the reason).
+/// Each one made is said in the chat, so nothing is kept for later chats
+/// without the trader seeing it.
+fn changed(
+    ctx: &ToolCtx,
+    tool: &'static str,
+    refused: &str,
+    done: Result<Told, Refused>,
+) -> ToolOutcome {
+    match done {
+        Ok(told) => {
+            if let Some(message) = told.notice {
+                let level = NoticeLevel::Info;
+                ctx.viz.emit_frame(tool, Frame::Notice { level, message });
+            }
+            ToolOutcome::Ok(wrap_tool_result(tool, &told.reply, &[]))
+        }
+        Err(Refused(why)) => {
+            let why = format!("{} {}", refused, why);
+            ToolOutcome::Retry(wrap_tool_result(tool, &why, &[]))
+        }
+    }
 }
 
 /// What a call asks of the memory; an action there is none of is named back.
@@ -128,23 +162,8 @@ impl MemoryTool {
                 )
             }
         };
-        match service::update(&ctx.app, Asker::of(ctx, approved), request).await {
-            Ok(told) => {
-                // Said in the chat each time, so nothing is kept for later
-                // chats without the trader seeing it.
-                if let Some(message) = told.notice {
-                    let level = NoticeLevel::Info;
-                    let line = Frame::Notice { level, message };
-                    ctx.viz.emit_frame(self.spec.name, line);
-                }
-                ToolOutcome::Ok(wrap_tool_result(self.spec.name, &told.reply, &[]))
-            }
-            Err(Refused(why)) => ToolOutcome::Retry(wrap_tool_result(
-                self.spec.name,
-                &format!("Not saved. {}", why),
-                &[],
-            )),
-        }
+        let done = service::update(&ctx.app, Asker::of(ctx, approved), request).await;
+        changed(ctx, self.spec.name, "Not saved.", done)
     }
 
     async fn search(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {

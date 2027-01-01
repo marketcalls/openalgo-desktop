@@ -77,7 +77,7 @@ export function DetailsTab({
         flat
         icon={Brain}
         title="Memory"
-        hint="Notes every chat with it reads"
+        hint="Notes and skills every chat with it reads"
         onClick={onOpenMemory}
       />
       <NavRow

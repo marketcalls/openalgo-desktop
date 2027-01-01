@@ -37,7 +37,7 @@ function afterSaving(tool: string, replace: boolean): string {
 }
 
 /** The whole document a save writes, folded to its first lines until the trader opens it. */
-function WholeText({ value, what }: { value: string; what: string }) {
+export function WholeText({ value, what }: { value: string; what: string }) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const lines = value.replace(/\n$/, '').split('\n').length

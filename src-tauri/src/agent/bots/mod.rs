@@ -15,14 +15,16 @@
 //! - [`store`]: the tables (migration `127_agent_bots`) and their SQL.
 //! - [`checks`]: what a request may set. [`history`]: what changed, in
 //!   words. [`service`]: what the routes call.
-//! - [`memory`]: what it keeps across chats. [`lasting`]: when a change to it
-//!   waits for the trader. [`kept`]: what an answer is told of it.
+//! - [`memory`]: the facts it keeps across chats. [`learned_skills`]: how
+//!   the trader wants a kind of task done. [`lasting`]: when a change to
+//!   either waits for the trader. [`kept`]: what an answer is told of them.
 //! - `chat/build.rs` reads the bot of a turn, once, when the turn starts.
 
 pub mod checks;
 pub mod history;
 pub mod kept;
 pub mod lasting;
+pub mod learned_skills;
 pub mod memory;
 pub mod service;
 pub mod store;

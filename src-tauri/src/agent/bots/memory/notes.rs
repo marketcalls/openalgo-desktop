@@ -3,7 +3,7 @@
 
 use super::text::{clean, filled_lines, first_chars, lines, one_spaced, quoted, Phrase};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
-use crate::agent::reordering;
+use crate::agent::bots::lasting;
 use chrono::NaiveDate;
 use serde::Serialize;
 
@@ -99,18 +99,7 @@ impl Effect {
     /// Whether the trader can read what is kept: no character of it goes
     /// unseen.
     pub fn legible(&self) -> Result<(), Refused> {
-        let texts = [&self.keeps, &self.forgets];
-        let unseen = texts
-            .into_iter()
-            .flatten()
-            .find_map(|t| reordering::first(t));
-        match unseen {
-            None => Ok(()),
-            Some(place) => Err(Refused::new(format!(
-                "text holds an invisible character ({}), so the trader could not read what is kept. Write it without.",
-                place
-            ))),
-        }
+        lasting::legible([&self.keeps, &self.forgets].into_iter().flatten())
     }
 }
 

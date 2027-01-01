@@ -1,6 +1,7 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
-//! ([`bots`]) and what each of them keeps ([`bot_memory`]), the
+//! ([`bots`]) and what each of them keeps ([`bot_memory`],
+//! [`bot_skills`]), the
 //! configuration routes ([`config`]: status, catalogue, models, settings),
 //! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
 //! routes ([`voice`]), the external data routes ([`external`]), what the
@@ -16,6 +17,7 @@
 
 pub mod audit;
 pub mod bot_memory;
+pub mod bot_skills;
 pub mod bots;
 pub mod chat;
 pub mod chatgpt;
@@ -54,6 +56,7 @@ pub fn table() -> Vec<RouteSpec> {
     let mut routes = chat_table();
     routes.extend(bots::table());
     routes.extend(bot_memory::table());
+    routes.extend(bot_skills::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());
