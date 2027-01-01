@@ -153,6 +153,8 @@ async fn a_new_connector_arrives_off_and_without_a_key() {
         named("good", "https://good.example.com/mcp"),
         named("tokened", "https://tokened.example.com/s/OTc4ZGM2YjEtNzQ4Ny00YzBk/mcp?key=abcd"),
         named("plain", "http://plain.example.com/mcp"),
+        // The trader may add this one themselves; a file may not.
+        named("beside", "http://127.0.0.1:9/mcp"),
         named("inside", &own),
         {"key": "teleport", "source": "builtin", "title": "Teleport", "url": ""},
     ]);
@@ -162,6 +164,7 @@ async fn a_new_connector_arrives_off_and_without_a_key() {
     let said = review["notes"].to_string();
     for left in [
         "plain was left out",
+        "beside was left out",
         "inside was left out",
         "Teleport comes with a module",
         "tokened comes off",
