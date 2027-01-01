@@ -15,6 +15,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
@@ -214,6 +215,17 @@ describe('VizBlock', () => {
       />
     )
     expect(container).not.toBeEmptyDOMElement()
+  })
+
+  it('hands a switch that is off to its card', () => {
+    const spec = {
+      ability: 'The Flow skill',
+      name: 'Flow',
+      where: "Desk's Skills settings",
+      path: '/agent?bot=7&settings=skills',
+    }
+    render(<VizBlock item={item('setting_off', spec)} />, { wrapper: MemoryRouter })
+    expect(screen.getByTestId('setting-off-card')).toBeInTheDocument()
   })
 
   it('hands a payoff frame to the payoff card (desktop: the web has no test here)', () => {

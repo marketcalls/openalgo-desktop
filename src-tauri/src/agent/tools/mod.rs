@@ -27,6 +27,7 @@ pub mod instrument;
 pub mod live;
 pub mod market;
 pub mod mcp;
+pub mod memory;
 pub mod near_month;
 pub mod numbers;
 pub mod openscript_gen;
@@ -42,6 +43,7 @@ pub mod save_card;
 pub mod service;
 pub mod settings_card;
 pub mod show_data;
+pub mod skill_card;
 pub mod skills;
 pub mod snapshot_cards;
 #[cfg(test)]
@@ -78,12 +80,16 @@ pub const TOOLKITS: &[ToolGroup] = &[
     ask::GROUP,
     // Order 50, every surface, requires Trading.
     orders::GROUP,
-    // Order 58, chat and chart.
+    // Order 58, chat and chart, with a skill on for the bot.
     skills::GROUP,
+    // Order 59, chat and chart, with one that is off.
+    skill_card::GROUP,
     // Order 65, chat and chart.
     openscript_gen::GROUP,
     // Order 70, chat only.
     flow_gen::GROUP,
+    // Order 75, chat and chart.
+    memory::GROUP,
     // Order 80, every surface, requires WebSearch.
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.
@@ -169,6 +175,7 @@ pub(crate) mod testing {
             chart_context: None,
             viz: VizSink::new(),
             results: TurnResults::tagged("kqd".into()),
+            outside: Default::default(),
             cancel: CancellationToken::new(),
         }
     }

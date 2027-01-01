@@ -45,6 +45,7 @@ pub mod tape;
 pub mod turn;
 pub mod usage;
 
+use crate::agent::bots::levels;
 use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, WireId};
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
@@ -124,6 +125,9 @@ pub struct PausedState {
     /// approved in another's chat.
     #[serde(default)]
     pub bot_id: Option<i64>,
+    /// The quick model, when it asks: the approval goes on with it.
+    #[serde(default)]
+    pub quick_model: Option<i64>,
 }
 
 /// Everything one turn needs, built by the chat service before the stream
@@ -131,6 +135,8 @@ pub struct PausedState {
 pub struct RunSpec {
     pub ctx: ToolCtx,
     pub model: ResolvedModel,
+    /// That model is the quick one, for this message alone.
+    pub quick: bool,
     pub effort: Option<&'static str>,
     pub system_prompt: String,
     pub tools: Vec<Arc<dyn AgentTool>>,
@@ -181,6 +187,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             )
         }
     };
+    let quick_model = spec.quick.then_some(spec.model.id);
     let (model, sent) = sent_key::SentKey::watch(spec.model);
     let directory = Directory::of(spec.ctx.surface, &spec.tools);
     let mut turn = Turn {
@@ -219,14 +226,15 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
     let calls_made = turn.calls.made;
     let mut messages = std::mem::take(&mut turn.messages);
     drop(turn);
-    let ending = finish(
-        outcome,
-        &spec.ctx,
+    let unfinished = PausedState {
+        calls: Vec::new(),
         calls_made,
-        &spec.user_message_id,
-        &mut out,
-    )
-    .await;
+        user_message_id: spec.user_message_id.clone(),
+        sandbox_only: spec.ctx.scope.sandbox_only,
+        bot_id: spec.ctx.scope.bot_id,
+        quick_model,
+    };
+    let ending = finish(outcome, &spec.ctx, unfinished, &mut out).await;
     if let Some(answer) = turn::unanswered(&messages) {
         if matches!(ending, Ending::Done(_)) {
             messages.push(answer);
@@ -268,20 +276,17 @@ async fn open_run(ctx: &ToolCtx) {
     }
 }
 
-/// Send the turn's last frames and say how it ended.
+/// Send the turn's last frames and say how it ended. `unfinished` is what the
+/// run keeps besides its calls when it pauses.
 async fn finish(
     outcome: Option<LoopEnd>,
     ctx: &ToolCtx,
-    calls_made: usize,
-    user_message_id: &WireId,
+    unfinished: PausedState,
     out: &mut FrameOut,
 ) -> Ending {
     let paused = |calls| PausedState {
         calls,
-        calls_made,
-        user_message_id: user_message_id.clone(),
-        sandbox_only: ctx.scope.sandbox_only,
-        bot_id: ctx.scope.bot_id,
+        ..unfinished
     };
     match outcome {
         Some(LoopEnd::Completed) => {
@@ -409,6 +414,7 @@ async fn persist(
                 run_id: run_id.clone(),
                 session_id: session_id.clone(),
                 requirements,
+                level: Some(levels::of_run(ctx).await.label().into()),
                 paper: ctx.scope.sandbox_only,
             });
         } else {

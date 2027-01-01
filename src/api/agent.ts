@@ -288,6 +288,8 @@ export interface AgentSettings {
   quick_model: boolean
   /** US dollars API models may cost in an IST month, as a decimal string; '0' is no limit. */
   monthly_spend_limit_usd: string
+  /** Whether a model reads chats for lasting facts to keep in the bot's memory. Off by default. */
+  memory_notice: boolean
   /** Whether a chat shows each answer's tokens and cost, and the conversation's total. */
   show_usage: boolean
   /**
@@ -946,6 +948,8 @@ export interface ConfirmRequirement {
    */
   missing?: string[]
   kind: RequirementKind
+  /** Desktop: why the trader is asked, where the call would run without a card elsewhere. */
+  reason?: string
 }
 
 /** Approve or reject one pending call, in the list form `/chat/confirm` takes. */
@@ -997,6 +1001,7 @@ export type MessageNotice =
       session_id: string
       requirements: ConfirmRequirement[]
       paper?: boolean
+      level?: string
     }
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
@@ -1729,6 +1734,148 @@ export async function getBotChanges(botId: BotRef): Promise<BotChange[]> {
   return response.data.data
 }
 
+/** A bot's id, or `builtin` for the built-in bot, in a memory route. */
+export type MemoryOwner = BotRef
+
+/** A bot's memory: the notes every chat turn of that bot reads, as stored. */
+export interface BotMemory {
+  notes: string
+  /** Named in a write, so a write made from an older copy is refused with 409. */
+  revision: number
+  lines: number
+  bytes: number
+  /** Entries moved out of the notes to make room. Only a search of its memory reads them. */
+  archived: number
+  /** What the trader asked the bot to forget. A search of past chats leaves these out. */
+  forgotten: string[]
+  max_lines: number
+  max_bytes: number
+}
+
+/** One write to a bot's memory. Only the latest can be undone. */
+export interface BotMemoryChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  summary: string
+  /** The memory's revision once this write was stored. */
+  revision: number
+}
+
+export async function getBotMemory(owner: MemoryOwner): Promise<BotMemory> {
+  const response = await webClient.get<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`
+  )
+  return response.data.data
+}
+
+/**
+ * Store a bot's notes as the trader wrote them; 409 when they changed since
+ * `revision`. `forgotten`, when given, is the forgotten list with some phrases
+ * dropped; the server refuses any it does not hold.
+ */
+export async function saveBotMemory(
+  owner: MemoryOwner,
+  notes: string,
+  revision: number,
+  forgotten?: string[]
+): Promise<BotMemory> {
+  const response = await webClient.put<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`,
+    forgotten === undefined ? { notes, revision } : { notes, revision, forgotten }
+  )
+  return response.data.data
+}
+
+export async function getBotMemoryChanges(owner: MemoryOwner): Promise<BotMemoryChange[]> {
+  const response = await webClient.get<{ data: BotMemoryChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes`
+  )
+  return response.data.data
+}
+
+/**
+ * Desktop: remove the list of changes. It holds the text of every note that was
+ * ever changed, forgotten ones included. The memory itself stays.
+ */
+export async function clearBotMemoryChanges(owner: MemoryOwner): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/bots/${owner}/memory/changes`)
+}
+
+/** Put the memory back as it was before its latest change. */
+export async function undoBotMemoryChange(
+  owner: MemoryOwner,
+  changeId: number,
+  revision: number
+): Promise<BotMemory> {
+  const response = await webClient.post<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes/${changeId}/undo`,
+    { revision }
+  )
+  return response.data.data
+}
+
+/** A skill a bot learned: the trader's rules for one kind of task. */
+export interface LearnedSkill {
+  name: string
+  description: string
+  body: string
+  /** Its write count, named when the trader deletes it. */
+  revision: number
+  /** Off keeps it out of the bot's prompt; it can still be changed or deleted. */
+  enabled: boolean
+}
+
+/** One write to a bot's skills. Only the latest can be undone. */
+export interface BotSkillChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  name: string
+  summary: string
+}
+
+export async function getBotSkills(owner: MemoryOwner): Promise<LearnedSkill[]> {
+  const response = await webClient.get<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills`
+  )
+  return response.data.data
+}
+
+/** Delete a skill at the revision the trader saw. Returns the skills left. */
+export async function deleteBotSkill(
+  owner: MemoryOwner,
+  name: string,
+  revision: number
+): Promise<LearnedSkill[]> {
+  const response = await webClient.delete<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/${encodeURIComponent(name)}`,
+    { data: { revision } }
+  )
+  return response.data.data
+}
+
+export async function getBotSkillChanges(owner: MemoryOwner): Promise<BotSkillChange[]> {
+  const response = await webClient.get<{ data: BotSkillChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/changes`
+  )
+  return response.data.data
+}
+
+/** Take back the bot's latest skill write. Returns the skills as they now are. */
+export async function undoBotSkillChange(
+  owner: MemoryOwner,
+  changeId: number
+): Promise<LearnedSkill[]> {
+  const response = await webClient.post<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/changes/${changeId}/undo`,
+    {}
+  )
+  return response.data.data
+}
+
 /** A question or answer in a past chat that contains the text searched for. */
 export interface MessageHit {
   conversation_id: number
@@ -1917,7 +2064,12 @@ export const agentQueryKeys = {
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
   queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
+  botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
   botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+  botMemoryChanges: (owner: MemoryOwner) =>
+    [...agentQueryKeys.botMemory(owner), 'changes'] as const,
+  botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,
+  botSkillChanges: (owner: MemoryOwner) => [...agentQueryKeys.botSkills(owner), 'changes'] as const,
 }
 
 /** The questions waiting in a chat, oldest first. */

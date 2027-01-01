@@ -4,13 +4,13 @@
 //! word before it is compared, and a message splits as Python's
 //! `str.split()` splits it. One list, so the two boundaries cannot drift
 //! apart on what a word is. [`said_by_trader`] says which words are the
-//! trader's. Python's `str.isprintable` lives here too, for the chart
+//! trader's, and [`answers_a_card`] which messages answer the model's question. Python's `str.isprintable` lives here too, for the chart
 //! contract's bounded text and a page's address.
 
 use crate::flow::contract::pyfmt;
 
 mod said;
-pub use said::said_by_trader;
+pub use said::{answers_a_card, said_by_trader};
 
 /// Stripped from a word's ends before it is compared (the web's
 /// `_EDGE_PUNCTUATION`).

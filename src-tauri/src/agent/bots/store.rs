@@ -12,7 +12,7 @@
 //! have every tool and trade.
 
 use super::history::Change;
-use super::Bot;
+use super::{learned_skills, memory, Bot};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::follow_ups::store::{bot_deleted, Left};
 use crate::db::sqlite::write_transaction;
@@ -279,10 +279,11 @@ pub fn save(conn: &Connection, user: &str, bot: Bot, now: DateTime<Utc>) -> Resu
     })
 }
 
-/// Remove a bot with its history. Its chats and what they spent stay, under
-/// the built-in bot. None when there is no such bot, else what it left
-/// waiting: those messages were written to it, and are not asked as the
-/// built-in bot unless the trader sends them again.
+/// Remove a bot with its history and all it kept: its memory and its skills.
+/// Its chats and what they spent stay, under the built-in bot, which forgets
+/// from then on what this one was asked to. None when there is no such bot,
+/// else what it left waiting: those messages were written to it, and are not
+/// asked as the built-in bot unless the trader sends them again.
 ///
 /// An approval that waits in one of them ends here: it was asked for with
 /// this bot's switches, and the built-in bot may trade where this one may
@@ -320,6 +321,13 @@ pub fn delete(
         "DELETE FROM ag_bot_change WHERE bot_id = ?1 AND user_id = ?2",
         params![id, user],
     )?;
+    let owner = Owner {
+        user: user.to_string(),
+        bot: Some(id),
+    };
+    memory::store::hand_over_forgotten(&tx, &owner, now)?;
+    memory::store::delete(&tx, &owner)?;
+    learned_skills::store::delete(&tx, &owner)?;
     tx.commit()?;
     Ok(Some(waiting))
 }
@@ -348,6 +356,41 @@ pub fn forget_model(conn: &Connection, model: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+macro_rules! skill_moved {
+    ($bots:literal) => {
+        concat!(
+            "UPDATE ",
+            $bots,
+            " SET updated_at = ?3, skills =
+                 (SELECT json_group_array(name) FROM
+                     (SELECT CASE value WHEN ?1 THEN ?2 ELSE value END AS name
+                      FROM json_each(",
+            $bots,
+            ".skills) ORDER BY name)
+                  WHERE name IS NOT NULL)
+             WHERE skills IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM json_each(",
+            $bots,
+            ".skills) WHERE value = ?1)"
+        )
+    };
+}
+
+/// Move every bot's switch for the skill `name` to its `new` name, or turn it
+/// off for all of them. The caller's own write to the skill is in the same
+/// transaction.
+pub fn move_skill(
+    conn: &Connection,
+    name: &str,
+    new: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let at = stamp(now);
+    conn.execute(skill_moved!("ag_builtin_bot"), params![name, new, at])?;
+    conn.execute(skill_moved!("ag_bot"), params![name, new, at])?;
+    Ok(())
+}
+
 /// Whether any bot, the built-in one among them, trades in the sandbox.
 pub fn any_in_sandbox(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
@@ -358,9 +401,39 @@ pub fn any_in_sandbox(conn: &Connection) -> Result<bool> {
     )?)
 }
 
-/// The built-in bot in `ag_bot_change` (the web's `BUILTIN_BOT_KEY`).
+/// The built-in bot in the tables that keep something for a bot (the web's
+/// `BUILTIN_BOT_KEY`).
 fn key(id: Option<i64>) -> i64 {
     id.unwrap_or(0)
+}
+
+/// One bot of one trader, as what it keeps is stored under it: its memory
+/// and its skills.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub user: String,
+    /// None for the built-in bot.
+    pub bot: Option<i64>,
+}
+
+impl Owner {
+    pub fn key(&self) -> i64 {
+        key(self.bot)
+    }
+}
+
+/// Whether the trader still has the bot. What a bot keeps is written in the
+/// transaction that asks this, so an answer that runs on after its bot was
+/// deleted leaves nothing behind under its id.
+pub fn exists(conn: &Connection, owner: &Owner) -> Result<bool> {
+    let Some(id) = owner.bot else {
+        return Ok(true);
+    };
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ag_bot WHERE id = ?1 AND user_id = ?2)",
+        params![id, owner.user],
+        |r| r.get(0),
+    )?)
 }
 
 /// Keep what one save of the trader's changed.

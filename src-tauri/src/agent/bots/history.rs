@@ -30,6 +30,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
     ("reasoning_effort", "Reasoning", "the model's own"),
     ("toolkits", "Tools", "all"),
     ("connectors", "External data", "all"),
+    ("skills", "Skills", "none"),
     ("may_trade", "Trading", "off"),
     ("paper", "Trade in the sandbox", "off"),
     ("archived", "Archived", "off"),
@@ -92,7 +93,9 @@ pub fn changes(conn: &Connection, before: &Bot, after: &Bot) -> Vec<Change> {
     let mut found = Vec::new();
     for &(field, label, unset) in FIELDS {
         let (old, new) = (&before[field], &after[field]);
-        if old == new {
+        // No skills chosen and none left on read the same.
+        let nothing = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty);
+        if old == new || (field == "skills" && nothing(old) && nothing(new)) {
             continue;
         }
         found.push(match field {

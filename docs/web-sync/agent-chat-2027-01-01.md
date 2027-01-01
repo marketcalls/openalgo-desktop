@@ -113,7 +113,7 @@ web's, with its cases as tests. What the desktop does otherwise:
 
 | What | The web | The desktop | Why |
 | --- | --- | --- | --- |
-| Tools of a quick answer | None that orders; one that saves a Flow or a script, or acts in a connector, still asks | None that asks for an approval first | The quick model reads and explains; it changes nothing of the trader's |
+| Tools of a quick answer | None that orders; one that saves a Flow or a script, or acts in a connector, still asks | None that always asks for an approval first. It remembers for its bot, and asks where any answer would ([bots-2](bots-2-2027-01-01.md)) | The quick model reads and explains; it changes none of the trader's orders, scripts or flows |
 | A message sent into a quick answer | Goes into it, so "Buy 10 SBIN" is read by a model with no order tools | Waits for an answer of its own | It was written for the model the trader chose |
 | A quick model that cannot be used (its key is gone) | The message is refused | The chosen model answers | The trader never chose the quick one for this message |
 | A question in another script | Simple, whatever it asks: the word lists are English | Stays on the chosen model | "Buy" and "write" are not seen in it |

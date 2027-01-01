@@ -7,11 +7,17 @@
 //! - It is another model the trader added themselves: of the same provider at
 //!   the same address, switched on, its last test passed ([`route`]).
 //! - **It cannot order.** An answer it gives is built without the order tools
-//!   and without any other tool that asks for an approval first
+//!   and without any other tool that always asks for an approval first
 //!   (`chat::build::run_parts`), and takes no messages in: what is sent
 //!   meanwhile is a question of its own, with a model of its own. A message
 //!   that could lead to an order is never given to it, but nothing depends on
 //!   that reading.
+//! - **It remembers for its bot**, as on the web: "I prefer answers in two
+//!   lines" is a short message, and an answer that could not keep it would only
+//!   say so. It has the bot's notes and skills in its prompt and the tools that change
+//!   them, which ask the trader where they ask in any answer of the chat
+//!   (`bots::lasting`). The approval goes on with the quick model that asked
+//!   ([`resolved`]), still without an order tool.
 //! - The chat keeps the model the trader chose. When the quick one cannot be
 //!   used, the chosen one answers (the web refuses the message).
 
@@ -109,9 +115,9 @@ async fn read<T: Send + 'static>(
     })
 }
 
-/// The model `id` as a request uses it. One that cannot be used (its key is
-/// gone, say) is logged, and the chosen model answers.
-async fn resolved(app: &Arc<AppState>, id: i64) -> Option<ResolvedModel> {
+/// The quick model `id` as a request uses it. One that cannot be used (its key
+/// is gone, say) is logged, and the chosen model answers.
+pub async fn resolved(app: &Arc<AppState>, id: i64) -> Option<ResolvedModel> {
     app.agent
         .resolver()
         .resolve(app, Some(id))

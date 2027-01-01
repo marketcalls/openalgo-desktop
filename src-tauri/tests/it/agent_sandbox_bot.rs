@@ -2,7 +2,9 @@
 //! and each account read reaches the sandbox, in Auto and in Semi-Auto, and
 //! the account's own safety rules still hold.
 
-use crate::agent_orders::{buy, call, held, modify, run, sbin_ltp, settings, target};
+use crate::agent_orders::{
+    buy, call, held, modify, ran_in_the_sandbox, run, sbin_ltp, settings, target,
+};
 use crate::api_v1_support::H;
 use openalgo_desktop_lib::agent::contract::tool::ToolCtx;
 use openalgo_desktop_lib::agent::safety::kill_switch;
@@ -99,6 +101,12 @@ async fn every_order_tool_reaches_the_sandbox_and_never_the_broker() {
         in_sandbox(&ctx, "close_all_positions", json!({})).await;
 
         assert_eq!(account_calls(&h), [], "{}", order_mode);
+        let said = ran_in_the_sandbox(&h);
+        assert!(
+            said.len() >= 20 && said.iter().all(|paper| *paper == Some(true)),
+            "{:?}",
+            said
+        );
         h.shutdown().await;
     }
 }

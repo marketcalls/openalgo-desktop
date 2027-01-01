@@ -87,6 +87,15 @@ describe('an action nothing is known of', () => {
       'your saved scripts'
     )
   })
+
+  it('sends the trader to the memory for what a bot may have kept, not to the order book', () => {
+    expect(failedActions([{ ...lost, name: 'memory_update' }])[0].text).toBe(
+      "Update its memory may or may not have gone through. Look in this bot's memory before you ask for it again."
+    )
+    expect(failedActions([{ ...lost, name: 'skill_manage' }])[0].text).toBe(
+      "Update its skills may or may not have gone through. Look at the skills in this bot's memory before you ask for it again."
+    )
+  })
 })
 
 describe('the failure a frame or a stored call carries', () => {

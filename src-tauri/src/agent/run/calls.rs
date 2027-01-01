@@ -3,25 +3,35 @@
 //! (agno's `continue_run`).
 //!
 //! In order, each call is counted against the run's limit, found among
-//! the run's tools, its arguments read, and then either run (a tool that
-//! needs no approval) or set aside for approval. A call over the limit, to
+//! the run's tools, its arguments read, and then either run or set aside for
+//! approval ([`Fate`]): every call of a tool that needs one, and one whose
+//! tool asks for it just then (`AgentTool::asks`), which the run's earlier
+//! calls can be the reason for. Only a call that does nothing but save may run
+//! without one, where the chat is at Full access and nothing from outside may
+//! have asked for it (`bots::levels`). A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
 //! once the batch is done. A call that goes through the tool directory is the
-//! tool it names from here on ([`Directory::meant`]).
+//! tool it names from here on ([`Directory::meant`]): that tool is what asks,
+//! saves, is counted, and answers with text from outside.
 //!
 //! A question to the trader ends the answer with its batch
 //! ([`AgentTool::ends_answer`]). Nothing that needs approval is asked for
-//! beside one: the answer may change it. The web shows the approval card all
-//! the same and then refuses what the trader approved.
+//! beside one, nor saved there at Full access: the answer may change it. The
+//! web shows the approval card all the same and then refuses what the trader
+//! approved.
 
 use super::failures::{self, Ended};
 use super::output::FrameOut;
 use super::repeats::Repeats;
 use super::TOOL_CALL_LIMIT;
+use crate::agent::bots::lasting::Why;
+use crate::agent::bots::levels::{self, Verdict};
 use crate::agent::contract::frames::{Frame, NoticeLevel, Requirement};
-use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{AgentTool, Asked, Card, ToolCtx, ToolOutcome};
+use crate::agent::prompts::untrusted::is_from_outside;
 use crate::agent::redact::{redact, redact_map};
+use crate::agent::safety::approval;
 use crate::agent::tool_guard::{self, read_arguments};
 use crate::agent::tools::ask;
 use crate::agent::tools::directory::{Directory, Meant};
@@ -39,6 +49,20 @@ pub struct PendingCall {
     pub call: ToolCall,
     pub args: Map<String, Value>,
     pub requirement: Requirement,
+    /// The change the card shows, where the call asked for the approval
+    /// itself (`Asked::mark`).
+    #[serde(default)]
+    pub mark: Option<String>,
+}
+
+/// What becomes of a call that has come up.
+enum Fate {
+    Runs,
+    /// It saves, and the chat's approval level answers for its card.
+    Saves,
+    /// The trader is asked first, by the card the call asked for itself or by
+    /// its tool's.
+    Waits(Option<Asked>, Option<Why>),
 }
 
 /// What a batch left behind.
@@ -111,18 +135,19 @@ impl Calls<'_> {
                     continue;
                 }
             };
-            if tool.spec().needs_approval {
-                if asks_trader {
-                    let text = ask::alongside(&call.fn_name);
-                    outcome
-                        .responses
-                        .push(ToolResponse::new(&call.call_id, text));
-                } else {
-                    outcome.pending.push(pending(&call, &tool, args));
+            let ran = match self.fate_of(&tool, &args).await {
+                Fate::Saves | Fate::Waits(..) if asks_trader => {
+                    ToolOutcome::Retry(ask::alongside(tool.spec().name))
                 }
-                continue;
-            }
-            let ran = self.execute(&tool, &call.call_id, args, out).await;
+                Fate::Waits(asked, why) => {
+                    outcome
+                        .pending
+                        .push(pending(&call, &tool, args, asked, why));
+                    continue;
+                }
+                Fate::Saves => self.save_by_level(&tool, &call.call_id, args, out).await,
+                Fate::Runs => self.execute(&tool, &call.call_id, args, None, out).await,
+            };
             outcome.ended |= tool.ends_answer() && ran.is_ok();
             outcome
                 .responses
@@ -131,14 +156,79 @@ impl Calls<'_> {
         outcome
     }
 
+    /// What becomes of a call, as the chat stands at this moment. The level
+    /// answers for a save alone.
+    async fn fate_of(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> Fate {
+        if let Some(asked) = self.asked(tool, args).await {
+            return Fate::Waits(Some(asked), None);
+        }
+        if !tool.spec().needs_approval {
+            return Fate::Runs;
+        }
+        if !tool.only_saves(args) {
+            return Fate::Waits(None, None);
+        }
+        match levels::of_a_save(self.ctx).await {
+            Verdict::Runs => Fate::Saves,
+            Verdict::Asks(why) => Fate::Waits(None, why),
+        }
+    }
+
+    /// What the trader is asked before this call. Arguments the schema
+    /// refuses ask nothing: the call is answered with the correction.
+    async fn asked(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> Option<Asked> {
+        let checked = tool_guard::validate(&tool.spec().parameters, args).ok()?;
+        tool.asks(self.ctx, &checked).await
+    }
+
+    /// Run a save the chat's level answered for. What a card could not have
+    /// shown whole is not run, and the level's decision is in the audit trail
+    /// before the save is made.
+    async fn save_by_level(
+        &mut self,
+        tool: &Arc<dyn AgentTool>,
+        call_id: &str,
+        args: Map<String, Value>,
+        out: &mut FrameOut,
+    ) -> ToolOutcome {
+        let name = tool.spec().name;
+        let card = tool.card(&args);
+        let missing = missing(tool, &args, &card);
+        if missing.is_empty() {
+            approval::by_level(self.ctx, call_id, name, &card.args).await;
+            return self.execute(tool, call_id, args, None, out).await;
+        }
+        let refusal = levels::unshown(name, &missing);
+        out.send(Frame::ToolStart {
+            id: call_id.into(),
+            name: name.into(),
+            args: tool.listed_args(&args),
+            writes: true,
+        });
+        out.send(Frame::ToolEnd {
+            id: call_id.into(),
+            name: name.into(),
+            ok: false,
+            result: Value::String(refusal.clone()),
+            duration: None,
+            loaded: false,
+            failed: true,
+            reason: Some(levels::NOT_SHOWN_WHOLE.into()),
+            unclear: false,
+        });
+        ToolOutcome::Retry(refusal)
+    }
+
     /// Run one tool with its frames: the arguments checked first, the
     /// result redacted for the screen, the run's renderings after a
-    /// success. What the model reads of it comes back.
+    /// success. `mark` is the change the trader approved, where the call
+    /// asked for that itself. What the model reads of it comes back.
     pub async fn execute(
         &mut self,
         tool: &Arc<dyn AgentTool>,
         call_id: &str,
         args: Map<String, Value>,
+        mark: Option<&str>,
         out: &mut FrameOut,
     ) -> ToolOutcome {
         let spec = tool.spec();
@@ -149,7 +239,7 @@ impl Calls<'_> {
                 id: call_id.into(),
                 name: spec.name.into(),
                 args: tool.listed_args(&args),
-                writes: spec.needs_approval,
+                writes: tool.changes(&args),
             },
             doing,
         );
@@ -160,7 +250,10 @@ impl Calls<'_> {
             });
         }
         let started = Instant::now();
-        let (outcome, loaded) = self.answer(tool, &args).await;
+        let (outcome, loaded) = self.answer(tool, &args, mark).await;
+        if is_from_outside(outcome.text()) {
+            self.ctx.outside.note();
+        }
         let Ended {
             failed,
             reason,
@@ -172,7 +265,7 @@ impl Calls<'_> {
         };
         // A read is labelled for `show_data`; what changes something is not one.
         let outcome = match outcome {
-            ToolOutcome::Ok(text) if !spec.needs_approval => {
+            ToolOutcome::Ok(text) if !tool.changes(&args) => {
                 ToolOutcome::Ok(self.ctx.results.stamp(spec.name, text, &args))
             }
             other => other,
@@ -205,6 +298,7 @@ impl Calls<'_> {
         &self,
         tool: &Arc<dyn AgentTool>,
         args: &Map<String, Value>,
+        mark: Option<&str>,
     ) -> (ToolOutcome, bool) {
         let spec = tool.spec();
         let checked = match tool_guard::validate(&spec.parameters, args) {
@@ -223,9 +317,11 @@ impl Calls<'_> {
                 return (ToolOutcome::Retry(why), false);
             }
         };
-        let ran = std::panic::AssertUnwindSafe(tool.call(self.ctx, checked))
-            .catch_unwind()
-            .await;
+        let running = match mark {
+            Some(mark) => tool.call_approved(self.ctx, checked, mark),
+            None => tool.call(self.ctx, checked),
+        };
+        let ran = std::panic::AssertUnwindSafe(running).catch_unwind().await;
         let outcome = ran.unwrap_or_else(|_| {
             tracing::error!("Agent tool {} failed unexpectedly", spec.name);
             ToolOutcome::Retry(format!(
@@ -270,10 +366,12 @@ impl Calls<'_> {
                     // run no longer has (trading switched off meanwhile) is
                     // not run, and the trader who approved it is told so.
                     let text = match self.find(&p.call.fn_name).cloned() {
-                        Some(tool) => self
-                            .execute(&tool, &p.call.call_id, p.args, out)
-                            .await
-                            .into_text(),
+                        Some(tool) => {
+                            let mark = p.mark.as_deref();
+                            self.execute(&tool, &p.call.call_id, p.args, mark, out)
+                                .await
+                                .into_text()
+                        }
                         None => not_run(&p, out),
                     };
                     outcome
@@ -310,17 +408,31 @@ fn not_run(p: &PendingCall, out: &mut FrameOut) -> String {
     tool_guard::UNKNOWN_TOOL.to_string()
 }
 
-fn pending(call: &ToolCall, tool: &Arc<dyn AgentTool>, args: Map<String, Value>) -> PendingCall {
-    let spec = tool.spec();
-    let card = tool.card(&args);
-    // Approve stays off for what did not arrive and for what the card could
-    // not show as it is.
-    let mut missing = tool_guard::missing_arguments(&spec.parameters, &args);
-    for field in card.unshown {
-        if !missing.contains(&field) {
-            missing.push(field);
+/// What of a call keeps Approve off: what did not arrive, and what the card
+/// could not show as it is.
+fn missing(tool: &Arc<dyn AgentTool>, args: &Map<String, Value>, card: &Card) -> Vec<String> {
+    let mut missing = tool_guard::missing_arguments(&tool.spec().parameters, args);
+    for field in &card.unshown {
+        if !missing.contains(field) {
+            missing.push(field.clone());
         }
     }
+    missing
+}
+
+fn pending(
+    call: &ToolCall,
+    tool: &Arc<dyn AgentTool>,
+    args: Map<String, Value>,
+    asked: Option<Asked>,
+    why: Option<Why>,
+) -> PendingCall {
+    let spec = tool.spec();
+    let (card, mark, reason) = match asked {
+        Some(asked) => (asked.card, Some(asked.mark), Some(asked.reason)),
+        None => (tool.card(&args), None, why.map(Why::reason)),
+    };
+    let missing = missing(tool, &args, &card);
     PendingCall {
         requirement: Requirement {
             id: format!("req-{}", uuid::Uuid::new_v4()),
@@ -329,8 +441,10 @@ fn pending(call: &ToolCall, tool: &Arc<dyn AgentTool>, args: Map<String, Value>)
             args: card.args,
             missing,
             kind: "confirmation".into(),
+            reason: reason.map(str::to_string),
         },
         call: call.clone(),
         args,
+        mark,
     }
 }

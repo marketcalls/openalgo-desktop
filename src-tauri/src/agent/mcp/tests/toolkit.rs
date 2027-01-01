@@ -805,6 +805,9 @@ async fn the_toolkit_and_its_section_reach_a_real_run() {
             &Arc::new(FakeServer::default()),
             &Arc::new(FakeClock::default()),
         );
+        let skills = json!({"skills": ["openscript"]});
+        h.json("PATCH", "/agent/api/bots/builtin", Some(skills))
+            .await;
         let (_, _, raw) = h
             .chat(
                 "/agent/api/chat/stream",

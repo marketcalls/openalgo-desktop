@@ -15,6 +15,10 @@
 //! a test pins that every surface named here is one that toolkit is offered
 //! on, so a skill is never listed in a prompt whose tools cannot read it.
 //!
+//! A skill is off for every bot until the trader turns it on in that bot's
+//! Skills settings (`Bot::skills`): one that is off is not in the prompt and
+//! cannot be read ([`super::run`]).
+//!
 //! Voice is deliberately absent. Authoring a script or a workflow is a
 //! typing job.
 
@@ -35,6 +39,8 @@ pub struct SkillSpec {
     /// The name the model passes to the skill tools. The spec wins over the
     /// `name` in the skill's frontmatter if they differ.
     pub name: &'static str,
+    /// What the Skills settings call it.
+    pub title: &'static str,
     /// The skill folder, relative to the repository root.
     pub folder: &'static str,
     pub surfaces: Surfaces,
@@ -59,6 +65,7 @@ impl SkillSpec {
 /// 2026-10-27).
 pub const OPENSCRIPT: SkillSpec = SkillSpec {
     name: "openscript",
+    title: "OpenScript",
     folder: ".claude/skills/openscript",
     // Chat and the chart panel: a study is written beside the chart it plots
     // on as often as on the conversation page.
@@ -83,6 +90,7 @@ saving it there stores the compiled program a strategy needs to run.",
 /// points the model at that file and serves it nothing).
 pub const FLOW_BUILDER: SkillSpec = SkillSpec {
     name: "flow-builder",
+    title: "Flow",
     folder: ".claude/skills/flow-builder",
     // Chat only, matching the Flow toolkit it hands off to.
     surfaces: Surfaces::CHAT_ONLY,
@@ -98,20 +106,23 @@ reference/nodes.md exactly.",
 /// Every skill the Agent may read, in the order the prompt lists them.
 pub const SKILLS: &[SkillSpec] = &[OPENSCRIPT, FLOW_BUILDER];
 
-/// The skills of `specs` offered on one surface, in registry order.
-pub fn skills_for_surface(specs: &[SkillSpec], surface: Surface) -> Vec<&SkillSpec> {
-    specs.iter().filter(|s| s.offered_on(surface)).collect()
+/// Whether a skill of this name ships with OpenAlgo. No uploaded skill shares
+/// a name with one that does.
+pub fn is_shipped(name: &str) -> bool {
+    SKILLS.iter().any(|s| s.name == name)
 }
 
-/// A skill by name (case and surrounding spaces ignored) among those
-/// offered on the run's surface; one not offered there is not found.
-pub fn find_skill<'a>(
-    specs: &'a [SkillSpec],
-    name: &str,
-    surface: Surface,
-) -> Option<&'a SkillSpec> {
-    let wanted = name.trim().to_lowercase();
-    skills_for_surface(specs, surface)
-        .into_iter()
-        .find(|s| s.name.to_lowercase() == wanted)
+/// Most characters of a skill's name.
+pub const MAX_NAME_CHARS: usize = 64;
+
+/// Whether `name` is spelled as every skill's is, learned, uploaded or
+/// shipped: lowercase words and digits joined by single hyphens.
+pub fn is_name(name: &str) -> bool {
+    let word = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    name.len() <= MAX_NAME_CHARS && name.split('-').all(word)
 }

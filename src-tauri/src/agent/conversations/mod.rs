@@ -334,6 +334,7 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
             let removed = store::delete_conversation(&conn, id, &user)?;
             // One that began between the stop and the delete.
             runs.stop(id);
+            folds.stop(id);
             Ok(removed)
         })
         .await
@@ -365,9 +366,12 @@ pub async fn truncate(
             if store::get_conversation(&conn, id, &user)?.is_none() {
                 return Ok(None);
             }
+            bots::notice::store::unread_from(&conn, id, message_id)?;
             // A summary being written may hold what is being removed.
             folds.stop(id);
             let removed = store::truncate_from(&conn, id, message_id)?;
+            // One that began between the stop and the removal.
+            folds.stop(id);
             let runs: Vec<String> = removed
                 .iter()
                 .filter_map(|m| m.notices.as_array())

@@ -5,9 +5,10 @@
 //! to plain, quoted or block scalars, with flow and nested collections
 //! recognised (and checked for balance) but not read, since only `name` and
 //! `description` matter here. Anything outside that subset is refused as
-//! not valid YAML, which skips the skill; the shipped skills are parsed by a
-//! test, so a frontmatter this reader cannot take fails the build's tests,
-//! never a trader's run.
+//! not valid YAML: an uploaded skill is then not taken, and the shipped ones
+//! are parsed by a test, so a frontmatter this reader cannot take fails the
+//! build's tests, never a trader's run. An upload is untrusted, so no line of
+//! one may be sliced where a character does not start.
 
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -25,7 +26,8 @@ pub enum Value {
     Other,
 }
 
-/// Why a `SKILL.md` was refused, in the web's words (logged, never shown).
+/// Why a `SKILL.md` was refused, in the web's words: logged for a shipped
+/// skill, told to the trader for one they upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Malformed {
     NoFrontmatter,
@@ -99,6 +101,11 @@ fn is_blank_or_comment(line: &str) -> bool {
     t.is_empty() || t.starts_with('#')
 }
 
+/// A line of a list (`- one`).
+fn is_item(line: &str) -> bool {
+    line == "-" || line.starts_with("- ")
+}
+
 /// The top-level mapping of a frontmatter block.
 fn mapping(block: &str) -> Result<BTreeMap<String, Value>, Malformed> {
     let lines: Vec<&str> = block.split('\n').collect();
@@ -113,7 +120,7 @@ fn mapping(block: &str) -> Result<BTreeMap<String, Value>, Malformed> {
         if is_indented(line) {
             return Err(not_yaml("an indented line belongs to no key"));
         }
-        if line == "-" || line.starts_with("- ") {
+        if is_item(line) {
             return Err(if out.is_empty() {
                 Malformed::NotAMapping
             } else {
@@ -128,7 +135,11 @@ fn mapping(block: &str) -> Result<BTreeMap<String, Value>, Malformed> {
             });
         };
         let start = i;
-        while i < lines.len() && (lines[i].trim().is_empty() || is_indented(lines[i])) {
+        // The list of a key may stand as far left as the key itself.
+        let listed = |line: &str| rest.trim().is_empty() && is_item(line);
+        while i < lines.len()
+            && (lines[i].trim().is_empty() || is_indented(lines[i]) || listed(lines[i]))
+        {
             i += 1;
         }
         let value = value(rest.trim(), &lines[start..i])?;
@@ -170,7 +181,7 @@ fn next_line_value(more: &[&str]) -> Result<Value, Malformed> {
         return Ok(Value::Other);
     };
     let head = more[at].trim();
-    if head == "-" || head.starts_with("- ") || split_key(head).is_some() {
+    if is_item(head) || split_key(head).is_some() {
         return Ok(Value::Other);
     }
     value(head, &more[at + 1..])
@@ -296,14 +307,19 @@ fn block_scalar(header: &str, more: &[&str]) -> Result<String, Malformed> {
     {
         return Err(not_yaml("a block header this reader does not take"));
     }
+    const INDENT: [char; 2] = [' ', '\t'];
     let indent = more
         .iter()
         .find(|l| !l.trim().is_empty())
-        .map_or(0, |l| l.len() - l.trim_start().len());
-    let lines: Vec<&str> = more
+        .map_or(0, |l| l.len() - l.trim_start_matches(INDENT).len());
+    let lines = more
         .iter()
-        .map(|l| if l.len() >= indent { &l[indent..] } else { "" })
-        .collect();
+        .map(|l| match (l.get(..indent), l.get(indent..)) {
+            (Some(left), Some(text)) if left.trim_matches(INDENT).is_empty() => Ok(text),
+            _ if l.trim().is_empty() => Ok(""),
+            _ => Err(not_yaml("a line further left than the text it belongs to")),
+        })
+        .collect::<Result<Vec<&str>, _>>()?;
     let mut text = if literal {
         lines.join("\n")
     } else {

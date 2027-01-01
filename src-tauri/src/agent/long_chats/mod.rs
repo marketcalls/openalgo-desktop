@@ -16,7 +16,7 @@
 //!   Every message stays in the chat.
 //!
 //! [`store`]: the dividers and what a turn reads; [`summary`]: the texts and
-//! when one is due; [`folds`]: the summaries being written now.
+//! when one is due; [`folds`]: the model calls made beside the answers now.
 //!
 //! What holds on these paths:
 //!
@@ -52,7 +52,7 @@ use crate::agent::usage::ledger::{self, Booking, Origin, Source};
 use crate::agent::usage::spend_cap;
 use crate::error::Result as Stored;
 use crate::state::AppState;
-use folds::{Folding, NotClaimed};
+use folds::{Call, Folding, NotClaimed};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -85,9 +85,10 @@ async fn owned(
 }
 
 fn claim(app: &AppState, caller: &Caller, conversation: i64) -> Result<Folding, NotClaimed> {
-    app.agent.folds().claim(conversation, &caller.session, &|| {
-        crate::session::is_signed_in(app, &caller.session)
-    })
+    let signed_in = || crate::session::is_signed_in(app, &caller.session);
+    app.agent
+        .folds()
+        .claim(conversation, Call::Summary, &caller.session, &signed_in)
 }
 
 /// The refusal of a chat that could not be claimed.

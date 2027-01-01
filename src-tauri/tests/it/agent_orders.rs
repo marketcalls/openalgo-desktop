@@ -62,6 +62,7 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
         chart_context: None,
         viz: VizSink::new(),
         results: TurnResults::new(),
+        outside: Default::default(),
         cancel: CancellationToken::new(),
     }
 }
@@ -153,7 +154,18 @@ async fn an_approved_order_in_analyzer_mode_goes_to_the_sandbox() {
     assert_eq!(result["order_ids"], json!(ids));
     assert_eq!(attempt["args"]["symbol"], "SBIN");
     assert!(!serde_json::to_string(&rows).unwrap().contains(&h.key));
+    assert_eq!(ran_in_the_sandbox(&h), [Some(true), Some(true)]);
     h.shutdown().await;
+}
+
+/// What each row of the trail says of where its call ran, oldest first.
+pub(crate) fn ran_in_the_sandbox(h: &H) -> Vec<Option<bool>> {
+    let logs = h.ctx.logs.conn().unwrap();
+    let mut rows = logs
+        .prepare("SELECT paper FROM ag_audit ORDER BY id")
+        .unwrap();
+    let said = rows.query_map([], |r| r.get(0)).unwrap();
+    said.collect::<Result<_, _>>().unwrap()
 }
 
 /// X-035, X-036 (decision 14): in Semi-Auto an approved new order waits in
@@ -368,6 +380,8 @@ async fn a_sandbox_order_does_not_hold_back_a_live_one_from_another_chat() {
     h.analyze(false);
     let live = call(&run(&h, "b"), "place_order", buy("SBIN")).await;
     assert_eq!(live["ok"], true, "{}", live);
+    let (sandbox, live) = (Some(true), Some(false));
+    assert_eq!(ran_in_the_sandbox(&h), [sandbox, sandbox, live, live]);
     h.analyze(true);
     let from_a_third = call(&run(&h, "c"), "place_order", buy("SBIN")).await;
     refused_from_another_chat(&from_a_third);

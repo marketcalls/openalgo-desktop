@@ -91,6 +91,7 @@ pub mod trading;
 #[cfg(feature = "desktop")]
 pub mod updater;
 pub mod websocket;
+pub mod zip;
 
 #[cfg(feature = "desktop")]
 pub use desktop::run;

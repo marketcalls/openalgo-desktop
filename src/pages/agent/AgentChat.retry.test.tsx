@@ -70,6 +70,7 @@ vi.mock('@/components/agent/ConversationSidebar', () => ({
   ConversationSidebar: () => <aside />,
 }))
 vi.mock('@/components/agent/ModelPicker', () => ({ ModelPicker: () => <div /> }))
+vi.mock('@/components/agent/ChatCommandLevel', () => ({ ChatCommandLevel: () => null }))
 
 function wrap(node: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

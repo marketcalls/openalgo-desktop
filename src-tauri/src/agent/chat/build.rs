@@ -11,6 +11,7 @@ use crate::agent::bots::{self, Bot};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
+use crate::agent::contract::outside::OutsideText;
 use crate::agent::contract::policy::RunSettings;
 use crate::agent::contract::tool::{
     AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup, TurnResults,
@@ -26,6 +27,7 @@ use crate::agent::quick_model;
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::steering::Switches;
 use crate::agent::run::{history, PausedState};
+use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
 use crate::agent::tools::build_tools;
 use crate::agent::usage::spend_cap;
@@ -247,6 +249,8 @@ pub struct Turnkey {
 pub struct RunParts {
     pub ctx: ToolCtx,
     pub model: ResolvedModel,
+    /// That model is the quick one.
+    pub quick: bool,
     pub effort: Option<&'static str>,
     pub system_prompt: String,
     pub tools: Vec<Arc<dyn AgentTool>>,
@@ -256,8 +260,8 @@ pub struct RunParts {
     pub bot_model: Option<i64>,
     /// What the trader is told before the answer.
     pub told_first: Vec<Frame>,
-    /// The model the question, its chat or its bot names, for the chat's next
-    /// summary.
+    /// The model the question, its chat or its bot names, for what follows
+    /// the answer: the chat's next summary and noticing.
     pub model_id: Option<i64>,
     /// What the question was sent with, for an answer that takes messages in:
     /// only one sent with the same goes into it. None for a spoken answer and
@@ -275,6 +279,10 @@ struct Reads {
     bot: Bot,
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
+    /// The quick model that asked for the approval being given.
+    asked_by: Option<i64>,
+    /// What the bot is told of what it keeps.
+    kept: Vec<PromptSection>,
     settings: RunSettings,
     analyzer: bool,
     past: Past,
@@ -285,8 +293,8 @@ struct Reads {
     operator_history: String,
 }
 
-/// The bot of a turn (the one place it is read) and what it narrows the run
-/// to.
+/// The bot of a turn (the one place it is read), what it narrows the run
+/// to, and the quick model that asked for what is approved now.
 ///
 /// The chart's Assistant is the built-in bot, so it answers in no other's
 /// chat; a spoken question in a bot's chat is answered by that bot. An
@@ -298,13 +306,13 @@ fn bot_of(
     conn: &rusqlite::Connection,
     groups: &[ToolGroup],
     key: &Turnkey,
-) -> Result<(Bot, BotScope), Refusal> {
+) -> Result<(Bot, BotScope, Option<i64>), Refusal> {
     let bot = of_turn(conn, key.conversation.bot_id, &key.caller.user)?;
     if key.surface == Surface::Chart && bot.id.is_some() {
         return Err(Refusal::bad_request(TRADING_PANEL_BOT));
     }
     bot.refuse_archived()?;
-    let mut bound = false;
+    let (mut bound, mut asked_by) = (false, None);
     if key.resuming {
         let paused = store::paused_of(conn, &key.run_id, &key.caller.user)
             .map_err(unreadable)?
@@ -314,9 +322,11 @@ fn bot_of(
             return Err(approval_expired());
         }
         bound = paused.sandbox_only;
+        asked_by = paused.quick_model;
     }
-    let scope = bot.scope(groups, bound);
-    Ok((bot, scope))
+    let mut scope = bot.scope(groups, bound);
+    scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
+    Ok((bot, scope, asked_by))
 }
 
 /// Whether a paused run was bound to the sandbox when it paused.
@@ -348,7 +358,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     let policy = app.agent.policy();
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
-        let (bot, scope) = match bot_of(&conn, ctx.agent.toolkits(), &key) {
+        let (bot, scope, asked_by) = match bot_of(&conn, ctx.agent.toolkits(), &key) {
             Ok(found) => found,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -371,9 +381,12 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         } else {
             (Vec::new(), String::new())
         };
+        let kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
         Ok(Ok(Reads {
             bot,
             scope,
+            asked_by,
+            kept,
             settings,
             analyzer,
             past,
@@ -383,6 +396,16 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     })
     .await
     .map_err(|e| internal("Agent run reads", e))?
+}
+
+/// Mark the chat of a run whose prompt holds text from outside, before the
+/// model is asked. A chat that cannot be marked is not answered: its later
+/// answers would trust what this one was told.
+async fn remember_outside(app: &Arc<AppState>, key: &Turnkey) -> Result<(), Refusal> {
+    let chat = key.conversation.id;
+    app.blocking(move |ctx| bots::lasting::remember_outside(&*ctx.sqlite.conn()?, chat))
+        .await
+        .map_err(|e| internal("Agent chat mark", e))
 }
 
 /// Every switch that keeps an ability of the run off: the platform's, and the
@@ -420,11 +443,11 @@ struct Answerer {
 /// while the trader has that switched on, whoever chose the first (the web's
 /// order): the setting is the account's, and it holds for one message, so a
 /// bot's own model is neither changed nor left for another provider's.
-async fn model_for(app: &Arc<AppState>, key: &Turnkey, bot: &Bot) -> Result<Answerer, Refusal> {
+async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answerer, Refusal> {
     let model = app
         .agent
         .resolver()
-        .resolve(app, model_of_turn(&key.conversation, bot, key.model_id))
+        .resolve(app, model_of_turn(&key.conversation, &r.bot, key.model_id))
         .await
         .map_err(model_refusal)?;
     if let Some(why) = unread_file(key, &model) {
@@ -437,11 +460,16 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, bot: &Bot) -> Result<Answ
         );
     }
     // An approval finishes what the trader has already started, with the
-    // model that asked for it.
+    // model that asked for it. A quick one that is gone by now leaves it to
+    // the chosen one.
     if key.resuming {
+        let quick = match r.asked_by {
+            Some(id) => quick_model::resolved(app, id).await,
+            None => None,
+        };
         return Ok(Answerer {
-            model,
-            quick: false,
+            quick: quick.is_some(),
+            model: quick.unwrap_or(model),
             notice: None,
         });
     }
@@ -497,9 +525,10 @@ fn told_first(summary: Option<Summary>, answerer: &Answerer) -> Vec<Frame> {
     [summary, quick, warning].into_iter().flatten().collect()
 }
 
-/// A run's tools. The quick model is given none that asks for an approval
-/// first, whatever toolkit it is from: it reads and explains, and changes
-/// nothing of the trader's.
+/// A run's tools. The quick model is given none that always asks for an
+/// approval first, whatever toolkit it is from: it orders and saves nothing of
+/// the trader's. What its bot keeps of a message it changes as any model
+/// does, and asks first where that one would (`AgentTool::asks`).
 fn tools_for(app: &AppState, ctx: &ToolCtx, quick: bool) -> Vec<Arc<dyn AgentTool>> {
     let mut tools = build_tools(app.agent.toolkits(), ctx);
     if quick {
@@ -542,6 +571,14 @@ fn system_prompt(
     })
 }
 
+/// Whether every switch in front of an order is on for this turn.
+fn may_trade(key: &Turnkey, r: &Reads) -> bool {
+    key.trading_asked
+        && r.bot.may_trade
+        && r.settings.trading_enabled
+        && (key.surface != Surface::Voice || r.settings.voice_trading_enabled)
+}
+
 /// Read the turn's bot and the Agent's settings, once, and build the run
 /// from them: the model, the context, the tools, the prompt and the
 /// history. `cancel` is the answer's stop signal.
@@ -559,16 +596,16 @@ pub async fn run_parts(
         }
     };
     let r = reads(app, &key).await.map_err(failed)?;
-    let answerer = model_for(app, &key, &r.bot).await?;
+    let answerer = model_for(app, &key, &r).await?;
     let client = app
         .agent
         .client()
         .map_err(|e| failed(internal("Agent model client", e)))?;
+    if r.scope.skills.any_uploaded_on() {
+        remember_outside(app, &key).await.map_err(failed)?;
+    }
     let quick = answerer.quick;
-    let may_trade = key.trading_asked
-        && r.bot.may_trade
-        && r.settings.trading_enabled
-        && (key.surface != Surface::Voice || r.settings.voice_trading_enabled);
+    let may_trade = may_trade(&key, &r);
     let caps = Capabilities {
         trading_enabled: may_trade && !quick,
         web_search_enabled: key.web_search && r.scope.may_use("websearch"),
@@ -600,6 +637,8 @@ pub async fn run_parts(
         chart_context: key.chart_context,
         viz: VizSink::new(),
         results: TurnResults::new(),
+        // Also when the question could not be stored with its files.
+        outside: OutsideText::from_the_start(key.files.count > 0),
         cancel,
     };
     let tools = tools_for(app, &ctx, quick);
@@ -624,11 +663,13 @@ pub async fn run_parts(
         history: history::replay(&r.past.runs),
         ctx,
         // An approval goes on with its answer: the next question tells.
-        told_first: told_first(
-            r.past.summary.filter(|s| s.unseen && !key.resuming),
-            &answerer,
-        ),
+        told_first: if resuming {
+            Vec::new()
+        } else {
+            told_first(r.past.summary.filter(|s| s.unseen), &answerer)
+        },
         model: answerer.model,
+        quick,
         system_prompt,
         tools,
         client,
@@ -642,9 +683,9 @@ pub async fn run_parts(
 }
 
 /// The sections other parts add to a run's prompt (skills, external data),
-/// its bot's own and, on a run offered the web tools, where company figures
-/// are looked for first (the web's `_web_section`; the sources are empty
-/// otherwise).
+/// its bot's own, what the bot keeps and, on a run offered the web tools,
+/// where company figures are looked for first (the web's `_web_section`; the
+/// sources are empty otherwise).
 fn extra_sections(
     app: &AppState,
     surface: Surface,
@@ -658,6 +699,7 @@ fn extra_sections(
         .flat_map(|s| s.sections(app, surface, caps, &r.scope))
         .collect();
     extra.extend(r.bot.section());
+    extra.extend(r.kept.iter().cloned());
     extra.extend(web_sources_section(&r.web_sources));
     extra
 }
@@ -864,7 +906,12 @@ pub async fn record_decisions(
                     .map(|c| c.requirement.tool_name.clone())
                     .or_else(|| names.get(id).cloned())
                     .unwrap_or_else(|| "pending_tool".into()),
-                args: call.map(|c| c.requirement.args.clone()).unwrap_or_default(),
+                // What a bot keeps is told in its own history, which goes
+                // with the bot; the trail is kept (`bots::lasting`).
+                args: call
+                    .filter(|c| c.mark.is_none())
+                    .map(|c| c.requirement.args.clone())
+                    .unwrap_or_default(),
                 approved: *approved,
             }
         })

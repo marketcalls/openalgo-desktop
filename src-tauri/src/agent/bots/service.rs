@@ -4,6 +4,7 @@
 //! follow.
 
 use super::checks::{self, Known};
+use super::store::Owner;
 use super::{choices, history, of_ref, store, Bot, BUILTIN_STAYS, NOT_FOUND};
 use crate::agent::conversations::store::Conversation;
 use crate::agent::events;
@@ -13,6 +14,7 @@ use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::services::analyzer_service::AnalyzerService;
 use crate::state::AppState;
+use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -23,7 +25,8 @@ pub const MAX_BOTS: i64 = 50;
 /// so nothing runs, and never as the built-in bot.
 pub const UNREADABLE: &str = "Could not read this chat's bot. Try again.";
 
-fn failed(what: &'static str) -> impl Fn(AppError) -> Refusal {
+/// A failure of the trader's request, as `what`; why it failed goes to the log.
+pub(crate) fn failed(what: &'static str) -> impl Fn(AppError) -> Refusal {
     move |e| {
         tracing::error!("Agent bots: {}: {}", what, e);
         Refusal::new(500, what, None)
@@ -35,8 +38,36 @@ pub fn unreadable(e: impl std::fmt::Display) -> Refusal {
     Refusal::new(503, UNREADABLE, None)
 }
 
-fn not_found() -> Refusal {
+pub(crate) fn not_found() -> Refusal {
     Refusal::new(404, NOT_FOUND, None)
+}
+
+/// What a request about something a bot keeps comes to.
+pub(crate) type Kept<T> = std::result::Result<T, Refusal>;
+
+/// Do one piece of work on something one of the trader's bots keeps, on the
+/// blocking pool; 404 when they have no such bot. `what` is the sentence for
+/// a failure.
+pub(crate) async fn of_bot<T: Send + 'static>(
+    app: &Arc<AppState>,
+    user: &str,
+    bot: &str,
+    what: &'static str,
+    work: impl FnOnce(&AppState, &Connection, &Owner) -> Result<Kept<T>> + Send + 'static,
+) -> Kept<T> {
+    let owner = Owner {
+        user: user.to_string(),
+        bot: of_ref(bot)?,
+    };
+    app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        if !store::exists(&conn, &owner)? {
+            return Ok(Err(not_found()));
+        }
+        work(ctx, &conn, &owner)
+    })
+    .await
+    .map_err(failed(what))?
 }
 
 fn known(app: &AppState) -> Known {
@@ -223,7 +254,7 @@ pub fn needs_sandbox(app: &AppState) -> bool {
 /// The bot of a turn, read once when it starts: the chat's own. `Err` when
 /// it cannot be read or is gone; never the built-in one in its place.
 pub fn of_turn(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     id: Option<i64>,
     user: &str,
 ) -> std::result::Result<Bot, Refusal> {
@@ -249,7 +280,7 @@ pub async fn of_chat(
 /// The bot a new chat is opened with (`bot_id` in the request), which has to
 /// exist and answer.
 pub fn for_new_chat(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     id: Option<i64>,
     user: &str,
 ) -> Result<std::result::Result<(), Refusal>> {

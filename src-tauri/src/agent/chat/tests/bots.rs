@@ -307,6 +307,75 @@ async fn an_approved_order_goes_to_the_sandbox_when_its_bot_trades_there_or_did(
     }
 }
 
+/// No approval level loosens an order: with the bot and the chat at Full
+/// access every order tool still waits for the trader, and says so.
+#[tokio::test]
+async fn every_order_waits_for_the_trader_at_full_access() {
+    const OF_SBIN: &str = r#"{"symbol":"SBIN","exchange":"NSE","action":"BUY","quantity":1,"position_size":1,"product":"MIS","price_type":"LIMIT","price":1,"order_id":"1"}"#;
+    for (tool, fields) in [
+        (
+            "place_order",
+            vec!["symbol", "exchange", "action", "quantity", "product"],
+        ),
+        (
+            "place_smart_order",
+            vec![
+                "symbol",
+                "exchange",
+                "action",
+                "quantity",
+                "position_size",
+                "product",
+            ],
+        ),
+        (
+            "modify_order",
+            vec![
+                "order_id",
+                "symbol",
+                "exchange",
+                "action",
+                "product",
+                "price_type",
+                "price",
+                "quantity",
+            ],
+        ),
+        ("cancel_order", vec!["order_id"]),
+        ("cancel_all_orders", vec![]),
+        ("close_position", vec!["symbol", "exchange", "product"]),
+        ("close_all_positions", vec![]),
+    ] {
+        let mut args: Map<String, Value> = serde_json::from_str(OF_SBIN).unwrap();
+        args.retain(|name, _| fields.contains(&name.as_str()));
+        let order = Reply::Calls(vec![("c9", tool, Value::Object(args).to_string())]);
+        let live = live(vec![said("Hi."), order]).await;
+        let h = &live.h;
+        let bot = made(h, json!({"name": "Desk", "may_trade": true})).await;
+        let (chat, _) = ask(h, json!({"bot_id": bot})).await;
+        for path in [
+            format!("bots/{}", bot),
+            format!("conversations/{}/level", chat),
+        ] {
+            let path = format!("/agent/api/commands/{}", path);
+            let (s, v) = h.json("PUT", &path, Some(json!({"level": "full"}))).await;
+            assert_eq!(s, StatusCode::OK, "{}", v);
+        }
+        let (_, waiting) = ask(h, json!({"conversation_id": chat})).await;
+        let card = waiting.last().unwrap();
+        assert_eq!(
+            (&card["type"], &card["level"]),
+            (&json!("confirm"), &json!("Full access")),
+            "{}: {:?}",
+            tool,
+            waiting
+        );
+        assert_eq!(card["requirements"][0]["tool_name"], tool);
+        assert_eq!(live.at_the_broker(), [], "{}", tool);
+        assert_eq!(in_the_sandbox(h).await, 0, "{}", tool);
+    }
+}
+
 /// What the tests above would show if the switch did nothing: a Live bot's
 /// approved order goes to the broker.
 #[tokio::test]

@@ -79,10 +79,12 @@ import {
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { sectionPath } from '@/components/agent/config/sections'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -95,6 +97,7 @@ import { botOf } from '@/lib/agent/builtinBot'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
@@ -156,6 +159,7 @@ export default function AgentChat() {
   /** The bot whose panel is open beside the chat, and where in it. */
   const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [question, setQuestion] = useState<BotQuestion | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const model = useChatModel(botModelId)
   // Per turn, not persisted: effort belongs to the question being asked.
   const [effort, setEffort] = useState<ReasoningEffort>('off')
@@ -700,6 +704,8 @@ export default function AgentChat() {
         onFocusMessage={handleFocusMessage}
         onCreateBot={() => setQuestion({ ask: 'create' })}
         onEditBot={(bot) => openPanel(bot.id)}
+        onOpenMemory={setMemoryOf}
+        onOpenJournal={(bot) => openPanel(bot.id, { tab: 'journal', pages: [] })}
         onArchiveBot={(bot) => setQuestion({ ask: 'archive', bot })}
         onDeleteBot={(bot) => setQuestion({ ask: 'delete', bot })}
       />
@@ -710,6 +716,13 @@ export default function AgentChat() {
         onCreated={handleBotCreated}
         onArchived={handleBotArchived}
         onDeleted={handleBotDeleted}
+      />
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -895,6 +908,7 @@ export default function AgentChat() {
                     onManage={() => navigate(sectionPath('models'))}
                     disabled={running || model.moving}
                   />
+                  <ChatCommandLevel conversationId={conversationId} />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character
@@ -930,6 +944,7 @@ export default function AgentChat() {
           view={panel}
           onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
           onClose={() => setPanel(null)}
+          onOpenMemory={setMemoryOf}
           onSelectChat={(id) => navigate(`/agent/c/${id}`)}
           onNewChat={handleNewChat}
           onDeleted={handleBotDeleted}

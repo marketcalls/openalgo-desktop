@@ -33,6 +33,18 @@ describe('toolStepLabel', () => {
     ).toBe('Place order')
   })
 
+  it("says what a bot's own tools do", () => {
+    const labels = ['memory_update', 'memory_search', 'skill_manage', 'show_skill_setting'].map(
+      (name) => toolStepLabel({ name, args: {} })
+    )
+    expect(labels).toEqual([
+      'Update its memory',
+      'Search its memory',
+      'Update its skills',
+      'Show a skill that is off',
+    ])
+  })
+
   it('reads the web tools as what they do, under any engine name', () => {
     for (const name of ['web_search', 'WebSearch', 'mcp__codex__web_search']) {
       expect(toolStepLabel({ name, args: {} })).toBe('Search the web')

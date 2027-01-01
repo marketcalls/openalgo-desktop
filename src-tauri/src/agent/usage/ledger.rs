@@ -25,6 +25,9 @@ pub const TURN: &str = "turn";
 /// ([`crate::agent::long_chats`]).
 pub const COMPACTION: &str = "compaction";
 
+/// The kind of the row of a noticing pass ([`crate::agent::bots::notice`]).
+pub const MEMORY: &str = "memory";
+
 /// Migration `118_agent_usage`. No foreign key: a deleted chat keeps its
 /// rows.
 pub fn migrate(conn: &Connection) -> Result<()> {

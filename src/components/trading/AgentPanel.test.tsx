@@ -91,6 +91,17 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     builtin = { ...builtin, ...values } as Partial<BuiltinBot>
     return builtinBot(builtin)
   },
+  getBotMemory: async (owner: BotRef) => ({
+    notes: `kept by ${owner}`,
+    revision: 1,
+    lines: 1,
+    bytes: 9,
+    archived: 0,
+    forgotten: [],
+    max_lines: 200,
+    max_bytes: 24000,
+  }),
+  getBotMemoryChanges: async () => [],
   listConversations: async (params: unknown) => {
     listed.push(params)
     return [{ ...storedChat(7).conversation, title: 'Levels on RELIANCE' }]
@@ -812,6 +823,18 @@ describe('AgentPanel draws and edits the built-in bot', () => {
 
     await waitFor(() => expect(saved).toEqual([['builtin', { paper: true }]]))
     expect(within(about).queryByRole('button', { name: /^Delete/ })).toBeNull()
+  })
+
+  it('opens what it remembers from its panel', async () => {
+    const user = userEvent.setup()
+    wrap(panel())
+
+    await user.click(await screen.findByRole('button', { name: 'OpenAlgo' }))
+    const about = await screen.findByRole('complementary', { name: 'OpenAlgo' })
+    await user.click(within(about).getByRole('button', { name: /^Memory/ }))
+
+    const sheet = await screen.findByRole('dialog', { name: "OpenAlgo's memory" })
+    expect(await within(sheet).findByLabelText('Notes')).toHaveValue('kept by builtin')
   })
 
   it('follows its model, which the server reads, until another is picked here', async () => {

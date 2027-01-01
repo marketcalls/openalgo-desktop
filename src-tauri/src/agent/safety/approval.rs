@@ -16,6 +16,7 @@
 
 use super::audit::{self, Entry, Phase};
 use crate::agent::contract::approval::{ApprovalHook, Decision, DecisionScope};
+use crate::agent::contract::tool::ToolCtx;
 use crate::state::AppState;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
@@ -26,6 +27,9 @@ pub const UNNAMED_TOOL: &str = "pending_tool";
 
 /// The note a trader typed with a decision, cut as the web cuts it.
 const MAX_NOTE_CHARS: usize = 500;
+
+/// The verdict of a decision the chat's approval level made.
+pub const BY_LEVEL: &str = "decision:level";
 
 /// Records every decision, and every paused run that will never resume.
 pub struct AuditTrail;
@@ -69,6 +73,34 @@ pub fn decision_entry(scope: &DecisionScope, d: &Decision) -> Entry {
     }
     entry.response = Some(Value::Object(response));
     entry
+}
+
+/// Record that the chat's Full access let a save run without asking
+/// (`bots::levels`; the web's `_run_by_level`), before it runs. `shown` is
+/// what its card would have shown.
+pub async fn by_level(ctx: &ToolCtx, call_id: &str, tool: &str, shown: &Map<String, Value>) {
+    let scope = DecisionScope {
+        conversation_id: ctx.conversation_id,
+        run_id: ctx.run_id.clone(),
+        actor: "level".into(),
+        note: Some("Approved by the chat's Full access level.".into()),
+    };
+    let decision = Decision {
+        tool_call_id: call_id.into(),
+        tool_name: tool.into(),
+        args: shown.clone(),
+        approved: true,
+    };
+    let entry = Entry {
+        risk_verdict: Some(BY_LEVEL.into()),
+        ..decision_entry(&scope, &decision)
+    };
+    if audit::append(&ctx.app, entry).await.is_none() {
+        tracing::warn!(
+            "That {} ran by the chat's approval level is not in the audit trail",
+            tool
+        );
+    }
 }
 
 /// The row of a paused run that ended without a decision (it expired, was

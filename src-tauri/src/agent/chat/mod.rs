@@ -18,6 +18,7 @@ pub mod operator_history;
 pub mod request;
 
 use crate::agent::attachments;
+use crate::agent::bots;
 use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
 use crate::agent::long_chats;
@@ -239,6 +240,7 @@ fn launch(
     let RunParts {
         ctx,
         model,
+        quick,
         effort,
         system_prompt,
         tools,
@@ -249,6 +251,7 @@ fn launch(
         model_id,
         switches,
     } = parts;
+    let noticed = bots::notice::Chat::of(&ctx, model_id);
     let turn = held.answering.turn().clone();
     // Followed before it runs: a spoken answer nobody follows stops.
     let frames = turn.follow(0, &caller.session);
@@ -256,6 +259,7 @@ fn launch(
     let spec = RunSpec {
         ctx,
         model,
+        quick,
         effort,
         system_prompt,
         tools,
@@ -277,7 +281,12 @@ fn launch(
         run::drive(spec, client, out).await;
         // Before the chat is free: what waits in it reads the summary.
         long_chats::after_turn(&me, &caller, conversation, model_id).await;
+        let pass = noticed.and_then(|chat| bots::notice::begin(&me, &caller, chat));
         drop(held);
+        // The chat is free: noticing holds up no question.
+        if let Some(pass) = pass {
+            pass.run().await;
+        }
     });
     Streaming { frames, slot: None }
 }

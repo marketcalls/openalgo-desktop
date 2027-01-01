@@ -25,10 +25,14 @@ pub const SWITCHED_OFF: &str =
     "The Agent may no longer do this: it was switched off after you were asked.";
 
 /// How a sentence that only tells the model what to do begins.
-const TO_THE_MODEL: [&str; 7] = [
+const TO_THE_MODEL: [&str; 11] = [
     "Tell the operator",
     "Tell the trader",
     "Tell the user",
+    "Tell them",
+    "Quote a few words",
+    "Make the call again",
+    "Write it without",
     "Report it to the",
     "Do not ",
     "Do NOT ",
@@ -179,5 +183,9 @@ mod tests {
             Some("The position service reported no open quantity for SBIN, so no order was sent. That does not prove the position is closed: some brokers report positions as flat when they are not.")
         );
         assert_eq!(why("Do not call the tool again."), None);
+        assert_eq!(
+            why("Not saved. No entry in your memory contains 'tin'. Quote a few words of the entry exactly as it is written in YOUR MEMORY.").as_deref(),
+            Some("Not saved. No entry in your memory contains 'tin'.")
+        );
     }
 }

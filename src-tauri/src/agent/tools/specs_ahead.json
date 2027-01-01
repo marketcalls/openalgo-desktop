@@ -473,6 +473,147 @@
       },
       "needs_approval": false
     },
+    "get_skill_instructions": {
+      "description": "Read a skill's instructions before writing anything a skill in the\nSKILLS section covers. Long ones come in pages: while next_offset is not null,\ncall again with offset set to it. agent_notes says how to do each step with\nyour own tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "skill_name": {
+            "type": "string",
+            "description": "A name exactly as the SKILLS section lists it, such as\nopenscript."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "0, then the next_offset the last page returned."
+          }
+        },
+        "required": [
+          "skill_name"
+        ]
+      },
+      "needs_approval": false
+    },
+    "get_skill_reference": {
+      "description": "Read one reference page of a skill, by a path get_skill_instructions\nlisted or named. Long pages come in parts: while next_offset is not null, call\nagain with offset set to it, and read to the end before relying on a table.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "skill_name": {
+            "type": "string",
+            "description": "A name exactly as the SKILLS section lists it."
+          },
+          "reference_path": {
+            "type": "string",
+            "description": "The page's path, such as reference/library.md; a file\nname alone works when it is unique."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "0, then the next_offset the last page returned."
+          }
+        },
+        "required": [
+          "skill_name",
+          "reference_path"
+        ]
+      },
+      "needs_approval": false
+    },
+    "show_skill_setting": {
+      "description": "Show a button to your Skills settings for a skill that is off. Changes nothing.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "skill_name": {
+            "type": "string",
+            "description": "A skill off for you, such as ``openscript``."
+          }
+        },
+        "required": [
+          "skill_name"
+        ]
+      },
+      "needs_approval": false
+    },
+    "memory_update": {
+      "description": "Change your memory, the notes under YOUR MEMORY. One fact per call. A rule\nfor how to do a kind of task goes in its skill instead.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "append, supersede, remove or forget."
+          },
+          "text": {
+            "type": "string",
+            "description": "For append and supersede, the fact as a plain statement; for\nforget, words that name what to forget."
+          },
+          "old_text": {
+            "type": "string",
+            "description": "For supersede and remove, a few words of that entry as written."
+          },
+          "until": {
+            "type": "string",
+            "description": "YYYY-MM-DD, for a fact that ends on a known day."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "needs_approval": false
+    },
+    "memory_search": {
+      "description": "Search your past chats with this trader and your memory archive.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "A few distinctive words, such as a symbol, a strategy or a name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "needs_approval": false
+    },
+    "skill_manage": {
+      "description": "Read, create, patch or delete one of your skills under YOUR SKILLS.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "read, create, patch or delete."
+          },
+          "name": {
+            "type": "string",
+            "description": "The skill, lowercase words joined by hyphens, such as option-trade-plan."
+          },
+          "description": {
+            "type": "string",
+            "description": "For create, one line starting Use when."
+          },
+          "body": {
+            "type": "string",
+            "description": "For create, the rules as a short checklist in the trader's words."
+          },
+          "old_text": {
+            "type": "string",
+            "description": "For patch, exact text from the skill, found once."
+          },
+          "new_text": {
+            "type": "string",
+            "description": "For patch, what replaces old_text."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "needs_approval": false
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {
@@ -520,6 +661,41 @@
       "description": "Ask the trader questions with their likely answers as buttons. The turn ends with the questions and their answer is their next message.",
       "tools": [
         "ask_trader"
+      ]
+    },
+    {
+      "key": "skill_card",
+      "class": "SkillCardToolkit",
+      "module": "services.agent.tools.skill_card",
+      "order": 59,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [
+        "skills_off"
+      ],
+      "description": "Show a button to a bot's Skills settings when a skill it needs is off.",
+      "tools": [
+        "show_skill_setting"
+      ]
+    },
+    {
+      "key": "memory",
+      "class": "MemoryToolkit",
+      "module": "services.agent.tools.memory",
+      "order": 75,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Remember what the trader asks it to keep across chats, forget it on request, and change its own name when asked.",
+      "tools": [
+        "memory_update",
+        "memory_search",
+        "skill_manage",
+        "profile_update"
       ]
     },
     {
