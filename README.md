@@ -1,24 +1,24 @@
 # OpenAlgo Desktop downloads
 
-How many times the files of each [OpenAlgo Desktop](https://github.com/marketcalls/openalgo-desktop) release were downloaded from GitHub, read on 2026-12-31 (UTC). Updated every 6 hours.
+How many times the files of each [OpenAlgo Desktop](https://github.com/marketcalls/openalgo-desktop) release were downloaded from GitHub, read on 2027-01-01 (UTC). Updated every 6 hours.
 
 ## Totals
 
 | | Downloads |
 | --- | ---: |
-| All time | 11,549 |
-| Last 30 days | 5,164 |
-| Windows | 8,345 |
-| macOS | 2,033 |
-| Linux | 1,171 |
+| All time | 11,600 |
+| Last 30 days | 5,037 |
+| Windows | 8,393 |
+| macOS | 2,035 |
+| Linux | 1,172 |
 
-Update checks, which are not downloads and are in no total: 45,213.
+Update checks, which are not downloads and are in no total: 45,565.
 
 ## By release
 
 | Release | Published | Windows | macOS installer | macOS update | Linux AppImage | Linux .deb | Total | Update checks |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v1.0.16 | 2026-12-31 | 112 | 21 | 10 | 15 | 20 | 178 | 527 |
+| v1.0.16 | 2026-12-31 | 160 | 22 | 11 | 16 | 20 | 229 | 879 |
 | v1.0.15 | 2026-12-26 | 649 | 110 | 34 | 31 | 76 | 900 | 3,951 |
 | v1.0.14 | 2026-12-23 | 406 | 68 | 27 | 19 | 41 | 561 | 2,384 |
 | v1.0.13 | 2026-12-17 | 680 | 130 | 26 | 28 | 49 | 913 | 3,912 |
@@ -40,17 +40,17 @@ Update checks, which are not downloads and are in no total: 45,213.
 
 | Release | File | Downloaded by | Downloads |
 | --- | --- | --- | ---: |
-| v1.0.16 | `OpenAlgo.Desktop_1.0.16_aarch64.AppImage` | a person or the in-app update | 7 |
-| v1.0.16 | `OpenAlgo.Desktop_1.0.16_aarch64.app.tar.gz` | the in-app update | 6 |
-| v1.0.16 | `OpenAlgo.Desktop_1.0.16_aarch64.dmg` | a person (release page) | 14 |
+| v1.0.16 | `OpenAlgo.Desktop_1.0.16_aarch64.AppImage` | a person or the in-app update | 8 |
+| v1.0.16 | `OpenAlgo.Desktop_1.0.16_aarch64.app.tar.gz` | the in-app update | 7 |
+| v1.0.16 | `OpenAlgo.Desktop_1.0.16_aarch64.dmg` | a person (release page) | 15 |
 | v1.0.16 | `OpenAlgo.Desktop_1.0.16_amd64.AppImage` | a person or the in-app update | 8 |
 | v1.0.16 | `OpenAlgo.Desktop_1.0.16_amd64.deb` | a person (release page) | 6 |
-| v1.0.16 | `OpenAlgo.Desktop_1.0.16_arm64-setup.exe` | a person or the in-app update | 14 |
+| v1.0.16 | `OpenAlgo.Desktop_1.0.16_arm64-setup.exe` | a person or the in-app update | 18 |
 | v1.0.16 | `OpenAlgo.Desktop_1.0.16_arm64.deb` | a person (release page) | 5 |
-| v1.0.16 | `OpenAlgo.Desktop_1.0.16_x64-setup.exe` | a person or the in-app update | 98 |
+| v1.0.16 | `OpenAlgo.Desktop_1.0.16_x64-setup.exe` | a person or the in-app update | 142 |
 | v1.0.16 | `OpenAlgo.Desktop_1.0.16_x64.app.tar.gz` | the in-app update | 4 |
 | v1.0.16 | `OpenAlgo.Desktop_1.0.16_x64.dmg` | a person (release page) | 7 |
-| v1.0.16 | `latest.json` | update checks (not a download) | 527 |
+| v1.0.16 | `latest.json` | update checks (not a download) | 879 |
 | v1.0.16 | `openalgo-server_1.0.16_amd64.deb` | a person (release page) | 5 |
 | v1.0.16 | `openalgo-server_1.0.16_arm64.deb` | a person (release page) | 4 |
 | v1.0.15 | `OpenAlgo.Desktop_1.0.15_aarch64.AppImage` | a person or the in-app update | 13 |
