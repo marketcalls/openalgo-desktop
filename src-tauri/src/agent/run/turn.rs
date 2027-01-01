@@ -5,7 +5,7 @@
 
 use super::calls::{BatchOutcome, Calls, PendingCall};
 use super::client::{ModelClient, StreamOpenError};
-use super::errors::{provider_message, read_genai_error};
+use super::errors::{cut_off_message, provider_message, read_genai_error};
 use super::output::FrameOut;
 use super::sent_key::{Cover, SentKey};
 use super::usage::{Totals, UsageMeter};
@@ -16,6 +16,10 @@ use futures_util::StreamExt;
 use genai::chat::{
     ChatMessage, ChatStreamEvent, MessageContent, StreamEnd, Tool, ToolCall, ToolResponse,
 };
+
+/// Finish reasons that say the provider broke off: what came before one is
+/// as unfinished as in a stream that just stops (LiteLLM fails on `abort`).
+const BROKEN_OFF: [&str; 3] = ["abort", "error", "insufficient_system_resource"];
 
 /// How a turn's loop ended.
 #[derive(Debug)]
@@ -60,6 +64,9 @@ impl Turn<'_> {
                 if let Some(f) = self.meter.record(Totals::from_genai(usage), self.model) {
                     out.send(f);
                 }
+            }
+            if broke_off(&end) {
+                return LoopEnd::Failed(self.cut_off("It broke off the answer."));
             }
             let content = end.captured_content.unwrap_or_default();
             let calls: Vec<ToolCall> = content.tool_calls().into_iter().cloned().collect();
@@ -118,7 +125,10 @@ impl Turn<'_> {
     }
 
     /// One model request, streamed: prose and reasoning go out as they
-    /// arrive; the captured answer, tool calls and usage come back.
+    /// arrive; the captured answer, tool calls and usage come back. An
+    /// answer that was cut off comes back as a failure: what was shown
+    /// stays, and no tool call is taken from it, since its arguments may be
+    /// incomplete.
     async fn ask(&mut self, out: &mut FrameOut) -> Result<StreamEnd, Frame> {
         let mut messages = self.history.to_vec();
         messages.extend(self.messages.iter().cloned());
@@ -141,8 +151,10 @@ impl Turn<'_> {
             Err(StreamOpenError::Provider(e)) => return Err(self.provider_error(&e)),
         };
         let mut words = Words::new(self.sent.cover());
-        let mut end = StreamEnd::default();
+        let mut end = None;
+        let mut begun = false;
         while let Some(event) = stream.next().await {
+            begun |= event.as_ref().is_ok_and(is_answer);
             match event {
                 Ok(ChatStreamEvent::Chunk(c)) if !c.content.is_empty() => {
                     self.meter.first_output();
@@ -152,19 +164,35 @@ impl Turn<'_> {
                     self.meter.first_output();
                     words.say(Kind::Reasoning, &c.content, out);
                 }
-                Ok(ChatStreamEvent::End(e)) => end = e,
+                Ok(ChatStreamEvent::End(e)) => end = Some(e),
                 Ok(_) => {}
                 Err(e) => {
                     words.end(out);
-                    return Err(self.provider_error(&e));
+                    return Err(if begun && broken(&e) {
+                        self.cut_off(&e.to_string())
+                    } else {
+                        self.provider_error(&e)
+                    });
                 }
             }
         }
         words.end(out);
+        // Only an answer the provider finished has an end
+        // (vendor/genai-0.7.1/VENDORED.md, 5).
+        let Some(mut end) = end else {
+            return Err(self.cut_off("The stream ended before the answer did."));
+        };
         end.captured_content = end
             .captured_content
             .map(|answer| self.sent.cover_answer(answer));
         Ok(end)
+    }
+
+    fn cut_off(&self, cause: &str) -> Frame {
+        Frame::Error {
+            message: cut_off_message(cause, &self.model.provider_kind, self.sent),
+            kind: ErrorKind::Provider,
+        }
     }
 
     fn provider_error(&self, error: &genai::Error) -> Frame {
@@ -177,6 +205,29 @@ impl Turn<'_> {
             kind: ErrorKind::Provider,
         }
     }
+}
+
+/// Whether an event is part of the answer.
+fn is_answer(event: &ChatStreamEvent) -> bool {
+    !matches!(event, ChatStreamEvent::Start | ChatStreamEvent::Heartbeat)
+}
+
+/// Whether the stream itself broke: its connection dropped, or it closed in
+/// the middle of an event. Anything else is a failure the provider reports.
+fn broken(error: &genai::Error) -> bool {
+    match error {
+        genai::Error::WebStream { .. } => true,
+        genai::Error::StreamParse { serde_error, .. } => serde_error.is_eof(),
+        _ => false,
+    }
+}
+
+fn broke_off(end: &StreamEnd) -> bool {
+    end.captured_stop_reason.as_ref().is_some_and(|reason| {
+        BROKEN_OFF
+            .iter()
+            .any(|broken| reason.raw().eq_ignore_ascii_case(broken))
+    })
 }
 
 /// Which of a model's two texts a piece belongs to.

@@ -242,9 +242,9 @@ where
 					})));
 				}
 				Poll::Ready(None) => {
-					// The inner stream ended without a done event; synthesize a final End.
+					// Closed without a done line: the answer was cut off.
 					self.done = true;
-					return Poll::Ready(Some(Ok(InterStreamEvent::End(self.build_inter_stream_end()))));
+					return Poll::Ready(None);
 				}
 				Poll::Pending => return Poll::Pending,
 			}
@@ -359,7 +359,6 @@ mod tests {
 				"chunk:Checking the weather now.",
 				"tool:call_a:get_weather",
 				"tool:call_b:get_time",
-				"end",
 			]
 		);
 		let InterStreamEvent::ToolCallChunk(tc_a) = &events[1] else {
@@ -389,7 +388,7 @@ mod tests {
 		// -- Check
 		assert_eq!(
 			support_event_labels(&events),
-			vec!["reasoning:thinking part", "chunk:content part", "end",]
+			vec!["reasoning:thinking part", "chunk:content part"]
 		);
 
 		Ok(())
@@ -460,7 +459,7 @@ mod tests {
 		// -- Check
 		assert_eq!(
 			support_event_labels(&events),
-			vec!["reasoning:reasoning", "chunk:answer", "end",]
+			vec!["reasoning:reasoning", "chunk:answer"]
 		);
 
 		Ok(())

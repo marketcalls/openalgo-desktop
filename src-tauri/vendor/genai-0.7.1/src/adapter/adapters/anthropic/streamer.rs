@@ -308,49 +308,7 @@ impl futures::Stream for AnthropicStreamer {
 						}
 						// -- END MESSAGE
 						"message_stop" => {
-							// Ensure we do not poll the EventSource anymore on the next poll.
-							// NOTE: This way, the last MessageStop event is still sent,
-							//       but then, on the next poll, it will be stopped.
-							self.done = true;
-
-							// A `tool_use` block cut short (e.g., by `max_tokens`) gets no
-							// `content_block_stop`, so its call is captured here, with its
-							// input as far as it got.
-							if let InProgressBlock::ToolUse { id, name, input } =
-								std::mem::replace(&mut self.in_progress_block, InProgressBlock::Text)
-							{
-								self.capture_tool_call(id, name, input, true);
-							}
-
-							// Capture the usage
-							let captured_usage = if self.options.capture_usage {
-								self.captured_data.usage.take().map(|mut usage| {
-									// Compute the total if any of input/output are not null
-									if usage.prompt_tokens.is_some() || usage.completion_tokens.is_some() {
-										usage.total_tokens = Some(
-											usage.prompt_tokens.unwrap_or(0) + usage.completion_tokens.unwrap_or(0),
-										);
-									}
-									usage
-								})
-							} else {
-								None
-							};
-
-							let inter_stream_end = InterStreamEnd {
-								captured_usage,
-								captured_stop_reason: self.captured_data.stop_reason.take().map(StopReason::from),
-								captured_text_content: self.captured_data.content.take(),
-								captured_reasoning_content: self.captured_data.reasoning_content.take(),
-								captured_tool_calls: self.captured_data.tool_calls.take(),
-								captured_thought_signatures: None,
-								captured_thought_blocks: (!self.captured_thought_blocks.is_empty())
-									.then(|| std::mem::take(&mut self.captured_thought_blocks)),
-								captured_response_id: None,
-							};
-
-							// TODO: Need to capture the data as needed
-							return Poll::Ready(Some(Ok(InterStreamEvent::End(inter_stream_end))));
+							return Poll::Ready(Some(Ok(self.end())));
 						}
 
 						"ping" => {
@@ -374,6 +332,10 @@ impl futures::Stream for AnthropicStreamer {
 					}
 				}
 				Some(Err(err)) => {
+					// The connection dropped after the answer was finished.
+					if let Some(end) = self.end_if_finished() {
+						return Poll::Ready(Some(Ok(end)));
+					}
 					tracing::error!("Error: {}", err);
 					return Poll::Ready(Some(Err(Error::WebStream {
 						model_iden: self.options.model_iden.clone(),
@@ -381,7 +343,7 @@ impl futures::Stream for AnthropicStreamer {
 						error: err,
 					})));
 				}
-				None => return Poll::Ready(None),
+				None => return Poll::Ready(self.end_if_finished().map(Ok)),
 			}
 		}
 		Poll::Pending
@@ -390,6 +352,57 @@ impl futures::Stream for AnthropicStreamer {
 
 // Support
 impl AnthropicStreamer {
+	/// The `End` event of a finished answer.
+	fn end(&mut self) -> InterStreamEvent {
+		// Ensure we do not poll the EventSource anymore on the next poll.
+		// NOTE: This way, the last MessageStop event is still sent,
+		//       but then, on the next poll, it will be stopped.
+		self.done = true;
+
+		// A `tool_use` block cut short (e.g., by `max_tokens`) gets no
+		// `content_block_stop`, so its call is captured here, with its
+		// input as far as it got.
+		if let InProgressBlock::ToolUse { id, name, input } =
+			std::mem::replace(&mut self.in_progress_block, InProgressBlock::Text)
+		{
+			self.capture_tool_call(id, name, input, true);
+		}
+
+		// Capture the usage
+		let captured_usage = if self.options.capture_usage {
+			self.captured_data.usage.take().map(|mut usage| {
+				// Compute the total if any of input/output are not null
+				if usage.prompt_tokens.is_some() || usage.completion_tokens.is_some() {
+					usage.total_tokens = Some(usage.prompt_tokens.unwrap_or(0) + usage.completion_tokens.unwrap_or(0));
+				}
+				usage
+			})
+		} else {
+			None
+		};
+
+		let inter_stream_end = InterStreamEnd {
+			captured_usage,
+			captured_stop_reason: self.captured_data.stop_reason.take().map(StopReason::from),
+			captured_text_content: self.captured_data.content.take(),
+			captured_reasoning_content: self.captured_data.reasoning_content.take(),
+			captured_tool_calls: self.captured_data.tool_calls.take(),
+			captured_thought_signatures: None,
+			captured_thought_blocks: (!self.captured_thought_blocks.is_empty())
+				.then(|| std::mem::take(&mut self.captured_thought_blocks)),
+			captured_response_id: None,
+		};
+
+		InterStreamEvent::End(inter_stream_end)
+	}
+
+	/// The stream is over without a `message_stop`. The answer is whole once its `stop_reason`
+	/// came, which follows its last content block; before that it was cut off.
+	fn end_if_finished(&mut self) -> Option<InterStreamEvent> {
+		self.done = true;
+		self.captured_data.has_stop_reason().then(|| self.end())
+	}
+
 	fn capture_usage(&mut self, message_type: &str, message_data: &str) -> Result<()> {
 		if self.options.capture_usage {
 			let mut data = self.parse_message_data(message_data)?;

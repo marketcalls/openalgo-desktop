@@ -1,7 +1,7 @@
 # genai 0.7.1, vendored
 
 This is the crates.io source of genai 0.7.1 (the Agent's provider layer),
-with four local changes. `src-tauri/Cargo.toml` points `genai` here with
+with five local changes. `src-tauri/Cargo.toml` points `genai` here with
 `[patch.crates-io]`; drop the patch and this folder when a genai release
 needs none of them.
 
@@ -50,3 +50,23 @@ needs none of them.
    adapters (`src/adapter/adapters/anthropic/adapter_shared.rs`). Pinned
    by `agent::chat::prompt_cache_tests` on the request body OpenRouter
    receives.
+
+5. Only an answer the provider finished has an `End` event. A stream that
+   just ended was told apart nowhere: the OpenAI and Anthropic adapters gave
+   no `End`, also when the finish reason had come and only `[DONE]` or
+   `message_stop` was missing, so a whole answer was lost; the Responses,
+   Gemini and Ollama adapters made one up, with the tool calls received so
+   far. Now a stream with its finish reason ends with `End`, without the end
+   mark and also when the connection drops after it, and a stream that ends
+   before its answer did ends without one. `[DONE]` with no finish reason is
+   enough for text and not for a tool call, whose arguments may be
+   incomplete; an empty finish reason is none. The rule is the web's
+   LiteLLM 1.112.2 (`_should_fail_on_clean_eof` in
+   `litellm_core_utils/streaming_handler.py`), which applies it to
+   OpenAI-format streams only and takes any other stream that ends for a
+   finished answer; here it holds for every provider, since an order could
+   come from half an answer. Files: `streamer.rs` of `openai`, `anthropic`,
+   `openai_resp`, `gemini` and `ollama`, and `support.rs`, all in
+   `src/adapter/adapters`. genai's three Ollama tests of a stream without
+   its `done` line follow the new rule. Pinned by
+   `agent::chat::tests::stream_ends`.

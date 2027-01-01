@@ -57,4 +57,12 @@ pub struct StreamerCapturedData {
 	pub thought_signatures: Option<Vec<String>>,
 }
 
+impl StreamerCapturedData {
+	/// Whether the provider said why the answer ended. Some gateways send an empty reason with
+	/// every chunk, which says nothing.
+	pub fn has_stop_reason(&self) -> bool {
+		self.stop_reason.as_deref().is_some_and(|reason| !reason.is_empty())
+	}
+}
+
 // endregion: --- Streamer Captured Data
