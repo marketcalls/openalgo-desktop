@@ -379,7 +379,7 @@ Feature: Starting, quitting, sleeping and updating
     Then OpenAlgo says that the file could not be saved and where to allow it
 
   # Source: src-tauri/src/commands/downloads.rs
-  # Test: src-tauri/src/commands/downloads.rs "only_the_apps_own_pages_save_a_file"
+  # Test: src-tauri/src/commands/downloads.rs "no_other_page_in_the_window_saves_anything"
   @FR-APP-40 @desktop
   Scenario: A broker's sign-in page saves nothing
     Given a broker's sign-in page open in the OpenAlgo window on a Mac

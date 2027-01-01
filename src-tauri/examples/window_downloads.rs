@@ -2,8 +2,8 @@
 //! three ways the pages save (an export made on the page and let go at once,
 //! a chart's picture, an export of the server).
 //!
-//! On macOS through the window's own download handler, and then a file no
-//! page of the app makes, which is refused without a word, and an export the
+//! On macOS through the window's own download handler, and then two files no
+//! page of the app makes, which are refused without a word, and an export the
 //! folder does not take, which the trader is told about. On Linux the web
 //! view saves by itself, as in the app. No app data, no server of the app's.
 //!
@@ -56,6 +56,7 @@ const rest = setInterval(async () => {
   if ((await (await fetch('/saved')).text()) !== 'yes') return
   clearInterval(rest)
   save('data:application/octet-stream;base64,AAAA', 'refused.bin')
+  save('data:image/png;base64,AAAA', 'refused.command')
   setTimeout(() => save('/export?closed', ''), 1000)
 }, 300)
 </script>"#;
@@ -169,9 +170,11 @@ const rest = setInterval(async () => {
             std::thread::sleep(Duration::from_millis(200));
         }
         let missing = missing(folder);
-        let refused = !folder.join("refused.bin").exists();
+        let refused = ["refused.bin", "refused.command"]
+            .iter()
+            .all(|name| !folder.join(name).exists());
         let told = told.load(Ordering::SeqCst);
-        println!("Not saved: {missing:?}; the other file refused: {refused}; told: {told}");
+        println!("Not saved: {missing:?}; the other files refused: {refused}; told: {told}");
         missing.is_empty() && (!asks || (refused && told == 1))
     }
 

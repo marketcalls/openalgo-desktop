@@ -17,17 +17,37 @@ use tauri::{Manager, Runtime, Url, Webview};
 /// once whether the app may use Downloads, and a no is kept.
 const NOT_SAVED: &str = "The file could not be saved to your Downloads folder. Check that the disk has room. Then open System Settings, Privacy & Security, Files and Folders, allow OpenAlgo Desktop to use the Downloads folder, and save the file again.";
 
-/// Whether the main window may save what is at `from`, while the server is
-/// bound to `live` (0: not bound): what an app page made itself, or a file of
-/// the app's own server. A broker's sign-in page opens in this window too
-/// and saves nothing. A chart is saved from its picture's own address, which
-/// names no page, so that one kind of it is let through.
-pub fn may_save(from: &Url, live: u16, development: bool) -> bool {
-    match from.scheme() {
-        "blob" => Url::parse(from.path()).is_ok_and(|page| app_page(&page, live, development)),
-        "data" => from.path().starts_with("image/png;"),
-        _ => app_page(from, live, development),
+/// A page that saves a file, and the server it has to belong to.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    /// The page the window shows.
+    page: &'a Url,
+    /// Where the file comes from.
+    from: &'a Url,
+    /// The port the app's server is bound to, 0 while it is not.
+    live: u16,
+    development: bool,
+}
+
+impl Asked<'_> {
+    /// Whether the window may save the file: only while it shows a page of
+    /// the app's own, and then what that page made itself or a file of the
+    /// app's server. A broker's sign-in page opens in this window too and
+    /// saves nothing. A chart is saved from its picture's own address, which
+    /// names no page, so the page shown is what decides for it.
+    fn may_save(self) -> bool {
+        let own = |url: &Url| app_page(url, self.live, self.development);
+        own(self.page)
+            && match self.from.scheme() {
+                "blob" => Url::parse(self.from.path()).is_ok_and(|page| own(&page)),
+                "data" => picture(self.from),
+                _ => own(self.from),
+            }
     }
+}
+
+fn picture(from: &Url) -> bool {
+    from.scheme() == "data" && from.path().starts_with("image/png;")
 }
 
 /// The main window's download handler. `live` answers the server's port.
@@ -35,10 +55,22 @@ pub fn handler<R: Runtime>(
     live: impl Fn() -> u16 + Send + Sync + 'static,
     not_saved: impl Fn(&Webview<R>) + Send + Sync + 'static,
 ) -> impl Fn(Webview<R>, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
-    let own = move |from: &Url| may_save(from, live(), cfg!(debug_assertions));
+    let may_save = move |view: &Webview<R>, from: &Url| {
+        view.url().is_ok_and(|page| {
+            let asked = Asked {
+                page: &page,
+                from,
+                live: live(),
+                development: cfg!(debug_assertions),
+            };
+            asked.may_save()
+        })
+    };
     move |view, event| match event {
-        DownloadEvent::Requested { url, .. } => {
-            let ok = own(&url);
+        DownloadEvent::Requested { url, destination } => {
+            // A picture is saved as one, whatever name the page gave it.
+            let named = !picture(&url) || destination.extension().is_some_and(|e| e == "png");
+            let ok = named && may_save(&view, &url);
             if !ok {
                 tracing::warn!("Kept the OpenAlgo window from saving a file of another page");
             }
@@ -49,7 +81,7 @@ pub fn handler<R: Runtime>(
             url,
             success: false,
             ..
-        } if own(&url) => {
+        } if may_save(&view, &url) => {
             tracing::warn!("A file could not be saved to the Downloads folder");
             not_saved(&view);
             true
@@ -74,16 +106,30 @@ pub fn say_not_saved<R: Runtime>(view: &Webview<R>) {
 mod tests {
     use super::*;
 
+    const PAGE: &str = "http://127.0.0.1:5000/orderbook";
+    const CHART: &str = "data:image/png;base64,iVBORw0KGgo=";
+    const EXPORT: &str = "http://127.0.0.1:5000/logs/export?start_date=2026-10-05";
+    const MADE: &str = "blob:http://127.0.0.1:5000/0b3e8ea7-54e7-4326-85a3-27e80ceed71c";
+
+    fn may(page: &str, from: &str, live: u16) -> bool {
+        let asked = Asked {
+            page: &Url::parse(page).unwrap(),
+            from: &Url::parse(from).unwrap(),
+            live,
+            development: false,
+        };
+        asked.may_save()
+    }
+
     #[test]
-    fn only_the_apps_own_pages_save_a_file() {
-        let may = |from: &str, live: u16| may_save(&Url::parse(from).unwrap(), live, false);
+    fn a_page_of_the_app_saves_its_own_files_only() {
         for own in [
-            "blob:http://127.0.0.1:5000/0b3e8ea7-54e7-4326-85a3-27e80ceed71c",
+            MADE,
+            EXPORT,
+            CHART,
             "blob:http://localhost:5000/0b3e8ea7-54e7-4326-85a3-27e80ceed71c",
-            "http://127.0.0.1:5000/logs/export?start_date=2026-10-05",
-            "data:image/png;base64,iVBORw0KGgo=",
         ] {
-            assert!(may(own, 5000), "{} is refused", own);
+            assert!(may(PAGE, own, 5000), "{} is refused", own);
         }
         for other in [
             "blob:https://kite.example.com/0b3e8ea7-54e7-4326-85a3-27e80ceed71c",
@@ -95,10 +141,26 @@ mod tests {
             "data:application/octet-stream;base64,AAAA",
             "file:///etc/hosts",
         ] {
-            assert!(!may(other, 5000), "{} is let through", other);
+            assert!(!may(PAGE, other, 5000), "{} is let through", other);
+        }
+    }
+
+    /// A picture's address names no page, so a sign-in page could save one.
+    #[test]
+    fn no_other_page_in_the_window_saves_anything() {
+        for page in [
+            "https://kite.example.com/connect/login",
+            "http://127.0.0.1:8080/",
+            "about:blank",
+        ] {
+            for from in [MADE, EXPORT, CHART] {
+                assert!(!may(page, from, 5000), "{} saves {}", page, from);
+            }
         }
         // No server of the app's: nothing on this computer is its page.
-        assert!(!may("http://127.0.0.1:5000/logs/export", 0));
+        for from in [MADE, EXPORT, CHART] {
+            assert!(!may(PAGE, from, 0), "{}", from);
+        }
     }
 
     /// macOS asks the trader once whether the app may use the folder, in the
