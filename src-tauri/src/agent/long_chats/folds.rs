@@ -8,7 +8,9 @@
 //! call, and nothing of theirs is kept. It also ends when its chat is deleted
 //! or edited, and with every other at a sign-out, a lock, an account reset and
 //! a quit. Both kinds are in one registry, so neither can be forgotten there.
-//! An entry lives as long as its [`Folding`] guard.
+//! An entry lives as long as its [`Folding`] guard, which is let go only once
+//! nothing of its call is on its way to the database, so a quit can wait for
+//! it ([`Folds::wait_idle`]).
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -123,6 +125,18 @@ impl Folds {
         self.stop_where(|_, w| ended.contains(&w.session));
     }
 
+    /// Wait until no call is being made and none is being stored.
+    pub async fn wait_idle(&self) {
+        while let Some(done) = self.first() {
+            done.cancelled().await;
+        }
+    }
+
+    /// The end of one of the calls made now.
+    fn first(&self) -> Option<CancellationToken> {
+        self.0.lock().values().next().map(|w| w.done.clone())
+    }
+
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.0.lock().is_empty()
@@ -194,6 +208,25 @@ mod tests {
         assert!(!second.stop().is_cancelled());
         folds.stop_all();
         assert!(second.stop().is_cancelled());
+    }
+
+    /// A stop only marks a call. The wait is over when the last of them has
+    /// let go, which is after what it stores.
+    #[tokio::test]
+    async fn the_wait_goes_on_until_every_call_has_let_go() {
+        let folds = Arc::new(Folds::default());
+        folds.wait_idle().await;
+        let calls = [Call::Summary, Call::Noticing].map(|call| held_for(call, &folds, 1, "a"));
+        let waiting = folds.clone();
+        let wait = tokio::spawn(async move { waiting.wait_idle().await });
+        folds.stop_all();
+        for call in calls {
+            tokio::task::yield_now().await;
+            assert!(!wait.is_finished());
+            drop(call);
+        }
+        let most = std::time::Duration::from_secs(20);
+        tokio::time::timeout(most, wait).await.unwrap().unwrap();
     }
 
     /// A noticing pass neither waits for a summary nor is one, and ends with

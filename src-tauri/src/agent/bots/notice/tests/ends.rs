@@ -1,10 +1,14 @@
 //! What ends a pass, and that nothing is kept after it: the end of its
 //! session, its chat's end or edit, the switch, a lock and a quit.
 
+use super::super::store::{keep, unread, Found};
 use super::*;
 use crate::state::AppState;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Notify;
+use tokio::time::{sleep, Instant};
+use tokio_util::sync::CancellationToken;
 
 /// A pass whose model has begun to answer and is held there.
 struct Held {
@@ -20,8 +24,8 @@ async fn held(h: &Harness, bot: Option<i64>) -> Held {
         .push(Reply::Held("One moment. ", go_on.clone(), rest));
     let chat = chat_with(h, bot, &SAID);
     let before = asked(h);
-    let (app, caller, of) = (h.ctx().clone(), caller(h), chat.clone());
-    let pass = tokio::spawn(async move { after_turn(&app, &caller, of).await });
+    let begun = begin(h.ctx(), &caller(h), chat.clone()).expect("a pass");
+    let pass = tokio::spawn(begun.run());
     within(
         "the model to be asked",
         h.fake.wait_for_requests(before + 1),
@@ -61,6 +65,67 @@ async fn none_begins_for_a_session_that_has_ended() {
     h.ctx().sessions.clear();
     pass(&h, &chat).await;
     assert_eq!(asked(&h), 0);
+}
+
+/// Nothing is marked read or kept once the pass is stopped, however far it had
+/// come. The messages are there for the next one.
+#[tokio::test]
+async fn a_pass_that_was_stopped_writes_nothing() {
+    let h = noticing(vec![]).await;
+    let (app, chat) = (h.ctx(), chat_with(&h, None, &SAID));
+    let (goes_on, stopped) = (CancellationToken::new(), CancellationToken::new());
+    stopped.cancel();
+    let none = unread(app, &chat, &stopped).unwrap();
+    assert!(matches!(none, Found::Nothing));
+    let items = super::super::read::parse(&json!([uses_zerodha()]).to_string());
+    for (stop, kept) in [(&stopped, 0), (&goes_on, 1)] {
+        let Found::Unread(found) = unread(app, &chat, &goes_on).unwrap() else {
+            panic!("there is something to read");
+        };
+        assert_eq!(keep(app, &chat, &found, &items, stop).unwrap(), kept);
+        assert_eq!(notes(&h).is_empty(), kept == 0);
+    }
+}
+
+/// The app quits while a pass stores what its model call cost: the Agent is
+/// finished once that is stored, and not before. Nothing is kept after it.
+#[tokio::test]
+async fn a_quit_waits_for_what_a_pass_is_storing_and_nothing_is_kept() {
+    let h = noticing(vec![lists(json!([uses_zerodha()]))]).await;
+    let (app, chat) = (h.ctx().clone(), chat_with(&h, None, &SAID));
+    within("the app's own work", async {
+        while app.blocking_count() > 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    // Every write waits for this one.
+    let writer = app.sqlite.conn().unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let pass = tokio::spawn(begin(&app, &caller(&h), chat).expect("a pass").run());
+    within("the model to be asked", h.fake.wait_for_requests(1)).await;
+    within("its answer to be booked", async {
+        while app.blocking_count() == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+
+    app.agent.stop_all();
+    let quitting = app.clone();
+    let quit = tokio::spawn(async move {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        quitting.agent.finish(deadline).await
+    });
+    sleep(Duration::from_millis(100)).await;
+    assert!(!quit.is_finished(), "its write is on the way");
+    writer.execute_batch("ROLLBACK").unwrap();
+    within("the quit", quit).await.unwrap();
+    assert!(app.agent.folds().is_idle());
+    assert_eq!(app.blocking_count(), 0, "nothing goes on after it");
+    within("the pass", pass).await.unwrap();
+    assert_eq!(notes(&h), "");
+    assert_eq!(journal(&h, "spend").await[0]["kind"], "memory");
 }
 
 #[tokio::test]

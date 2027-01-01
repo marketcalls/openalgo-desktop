@@ -57,8 +57,8 @@ pub enum Found {
 
 /// The messages a pass is due on. A chat in which the trader would be asked
 /// about each note is passed over, and its bot's journal says why.
-pub fn unread(app: &AppState, chat: &Chat) -> Result<Found> {
-    if !switched_on(app) {
+pub fn unread(app: &AppState, chat: &Chat, stop: &CancellationToken) -> Result<Found> {
+    if stop.is_cancelled() || !switched_on(app) {
         return Ok(Found::Nothing);
     }
     let conn = app.sqlite.conn()?;
@@ -94,7 +94,7 @@ pub fn keep(
     }
     let conn = app.sqlite.conn()?;
     let tx = write_transaction(&conn)?;
-    if stop.is_cancelled() || !is_there(&tx, chat)? {
+    if !is_there(&tx, chat)? {
         return Ok(0);
     }
     let asker = asker(chat);
@@ -120,6 +120,9 @@ pub fn keep(
         kept += usize::from(told.is_ok_and(|told| told.notice.is_some()));
     }
     set_noticed_through(&tx, chat.id, unread.through)?;
+    if stop.is_cancelled() {
+        return Ok(0);
+    }
     tx.commit()?;
     drop(conn);
     if let Some(why) = why {

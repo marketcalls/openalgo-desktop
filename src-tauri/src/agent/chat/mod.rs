@@ -281,10 +281,11 @@ fn launch(
         run::drive(spec, client, out).await;
         // Before the chat is free: what waits in it reads the summary.
         long_chats::after_turn(&me, &caller, conversation, model_id).await;
+        let pass = noticed.and_then(|chat| bots::notice::begin(&me, &caller, chat));
         drop(held);
         // The chat is free: noticing holds up no question.
-        if let Some(chat) = noticed {
-            bots::notice::after_turn(&me, &caller, chat).await;
+        if let Some(pass) = pass {
+            pass.run().await;
         }
     });
     Streaming { frames, slot: None }

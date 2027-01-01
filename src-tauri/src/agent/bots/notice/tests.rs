@@ -5,7 +5,7 @@ mod ends;
 mod outside;
 mod words;
 
-use super::{after_turn, Chat};
+use super::{begin, Chat};
 use crate::agent::bots::memory::{self, State};
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::tests::page::{said, say};
@@ -134,7 +134,9 @@ fn caller(h: &Harness) -> Caller {
 
 /// What follows an answer in `chat`, to its end.
 async fn pass(h: &Harness, chat: &Chat) {
-    after_turn(h.ctx(), &caller(h), chat.clone()).await;
+    if let Some(pass) = begin(h.ctx(), &caller(h), chat.clone()) {
+        pass.run().await;
+    }
 }
 
 fn memory_of(h: &Harness, bot: Option<i64>) -> State {

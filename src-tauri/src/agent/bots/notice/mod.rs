@@ -28,7 +28,8 @@
 //! A pass begins once the answer is stored and the chat is free, so it holds
 //! up no question. It is offered no tool. It belongs to the browser session
 //! whose question it follows and ends with it
-//! ([`folds`](crate::agent::long_chats::folds)).
+//! ([`folds`](crate::agent::long_chats::folds)): after that nothing is asked,
+//! marked or kept, and a quit waits for what it is storing.
 
 pub mod read;
 pub mod store;
@@ -42,7 +43,7 @@ use crate::agent::chat::Caller;
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::outside::OutsideText;
 use crate::agent::contract::tool::ToolCtx;
-use crate::agent::long_chats::folds::Call;
+use crate::agent::long_chats::folds::{Call, Folding};
 use crate::agent::quick_model;
 use crate::agent::run::once::ask_once;
 use crate::agent::usage::ledger::{self, Booking, Origin};
@@ -86,35 +87,56 @@ impl Chat {
     }
 }
 
-/// After an answer: one pass over its chat, when noticing is on and the
-/// trader has said enough there since the last.
-pub async fn after_turn(app: &Arc<AppState>, caller: &Caller, chat: Chat) {
+/// The pass over one chat.
+pub struct Pass {
+    app: Arc<AppState>,
+    chat: Chat,
+    held: Folding,
+}
+
+/// Hold an answer's chat for its pass; none once the session has ended, and
+/// while another pass reads the chat. Asked before the chat is free, so that
+/// whoever waits for the Agent finds the answer or its pass, and no gap.
+pub fn begin(app: &Arc<AppState>, caller: &Caller, chat: Chat) -> Option<Pass> {
     let signed_in = || crate::session::is_signed_in(app, &caller.session);
     let folds = app.agent.folds();
-    let Ok(pass) = folds.claim(chat.id, Call::Noticing, &caller.session, &signed_in) else {
-        return;
-    };
-    tokio::select! {
-        biased;
-        _ = pass.stop().cancelled() => {}
-        _ = notice(app, &chat, pass.stop()) => {}
+    let held = folds.claim(chat.id, Call::Noticing, &caller.session, &signed_in);
+    Some(Pass {
+        app: app.clone(),
+        chat,
+        held: held.ok()?,
+    })
+}
+
+impl Pass {
+    /// Read the chat once, when noticing is on and the trader has said enough
+    /// there since the last pass. A stop cuts only its model call short: work
+    /// on the database would go on without the pass, and nobody would know
+    /// when it ends. That work looks for the stop itself and then writes
+    /// nothing.
+    pub async fn run(self) {
+        if let Err(e) = notice(&self.app, &self.chat, self.held.stop()).await {
+            failed(&self.chat, &e);
+        }
     }
 }
 
-async fn notice(app: &Arc<AppState>, chat: &Chat, stop: &CancellationToken) {
-    let asked = chat.clone();
-    let found = app.blocking(move |ctx| store::unread(ctx, &asked)).await;
-    let unread = match found {
-        Ok(Found::Unread(unread)) => unread,
-        Ok(Found::Nothing) => return,
-        Err(e) => return failed(chat, &e),
+async fn notice(
+    app: &Arc<AppState>,
+    chat: &Chat,
+    stop: &CancellationToken,
+) -> crate::error::Result<()> {
+    let (asked, ended) = (chat.clone(), stop.clone());
+    let found = app
+        .blocking(move |ctx| store::unread(ctx, &asked, &ended))
+        .await?;
+    let Found::Unread(unread) = found else {
+        return Ok(());
     };
     let source = read::transcript(&unread.messages, read::MAX_SOURCE_CHARS);
-    let Some(answer) = ask(app, chat, source).await else {
-        return;
-    };
-    if let Err(e) = keep(app, chat, unread, answer, stop.clone()).await {
-        failed(chat, &e);
+    match ask(app, chat, source, stop).await {
+        Some(answer) => keep(app, chat, unread, answer, stop.clone()).await,
+        None => Ok(()),
     }
 }
 
@@ -161,16 +183,23 @@ fn skipped(chat: &Chat, why: &str) {
 /// What the model answers, and its call booked. None when it could not be
 /// asked, and the next answer asks again. One that took too long or gave no
 /// words has answered with nothing: asking about the same messages after
-/// every answer would cost the same each time.
-async fn ask(app: &Arc<AppState>, chat: &Chat, source: String) -> Option<String> {
-    let model = model_of(app, chat).await?;
+/// every answer would cost the same each time. One that was stopped has not
+/// answered, and its call is not booked.
+async fn ask(
+    app: &Arc<AppState>,
+    chat: &Chat,
+    source: String,
+    stop: &CancellationToken,
+) -> Option<String> {
+    let model = stop.run_until_cancelled(model_of(app, chat)).await??;
     let client = app.agent.client().map_err(|e| failed(chat, &e)).ok()?;
     let chars = read::INSTRUCTIONS.chars().count() + source.chars().count();
     let model = quick_model::for_summary(app, &model, chars)
         .await
         .unwrap_or(model);
     let asked = ask_once(&client, model, read::INSTRUCTIONS, source);
-    let Ok(said) = tokio::time::timeout(NOTICE_TIMEOUT, asked).await else {
+    let asked = tokio::time::timeout(NOTICE_TIMEOUT, asked);
+    let Ok(said) = stop.run_until_cancelled(asked).await? else {
         skipped(chat, "the model took too long");
         return Some(String::new());
     };

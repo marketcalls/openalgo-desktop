@@ -260,14 +260,16 @@ impl AgentModule {
         n
     }
 
-    /// Wait until the stopped turns have stored what they had, at most
-    /// until `deadline` (the quit, after [`AgentModule::stop_all`]).
+    /// Wait until the stopped turns have stored what they had and the
+    /// summaries and noticing after them are over, at most until `deadline`
+    /// (the quit, after [`AgentModule::stop_all`]).
     pub async fn finish(&self, deadline: tokio::time::Instant) {
-        if tokio::time::timeout_at(deadline, self.runs.wait_idle())
-            .await
-            .is_err()
-        {
-            tracing::warn!("An Agent answer was not stored before the quit");
+        let over = async {
+            self.runs.wait_idle().await;
+            self.folds.wait_idle().await;
+        };
+        if tokio::time::timeout_at(deadline, over).await.is_err() {
+            tracing::warn!("The Agent was still storing something at the quit");
         }
     }
 

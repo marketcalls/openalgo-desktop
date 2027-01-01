@@ -675,6 +675,7 @@ Feature: The Agent and the chart Assistant
   # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "it_ends_when_its_chat_is_deleted"
   # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "it_ends_when_its_chat_is_edited_and_what_follows_is_read"
   # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "what_changes_while_the_model_answers_holds"
+  # Test: src-tauri/src/agent/bots/notice/tests/ends.rs "a_quit_waits_for_what_a_pass_is_storing_and_nothing_is_kept"
   @FR-AI-119
   Scenario Outline: What ends a noticing
     Given a model is reading a chat for what to keep
