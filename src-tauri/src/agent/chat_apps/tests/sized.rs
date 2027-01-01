@@ -24,7 +24,7 @@ const NOT_READ: &str = "The position held now could not be read";
 
 /// A trader who may trade from Telegram, whose bot asks for an order that is
 /// sized from what they hold of SBIN at their broker.
-struct Sized {
+struct Asking {
     t: Telegram,
     broker: Arc<MockBroker>,
 }
@@ -55,15 +55,15 @@ fn cannot_be_read(broker: &MockBroker) {
     broker.positions.lock().replace(refused);
 }
 
-impl Sized {
+impl Asking {
     /// `tool` is what the bot will ask for.
-    async fn new(tool: &'static str, args: &'static str) -> Sized {
+    async fn new(tool: &'static str, args: &'static str) -> Asking {
         let asks = Reply::Calls(vec![("c9", tool, args.into())]);
         let live = live(vec![asks, Reply::Text(vec!["Done."])]).await;
         let t = Telegram::over(live.h).await;
         t.pair().await;
         t.switch(json!({"trading": true})).await;
-        Sized {
+        Asking {
             t,
             broker: live.mock,
         }
@@ -123,7 +123,7 @@ fn text(request: &Value) -> &str {
 
 #[tokio::test]
 async fn a_smart_order_is_approved_as_the_order_it_sends() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     let request = s.asks().await;
     let says = "You hold 10. This sends: Sell 6.";
@@ -136,7 +136,7 @@ async fn a_smart_order_is_approved_as_the_order_it_sends() {
 /// The position moves between the message and the press.
 #[tokio::test]
 async fn a_smart_order_whose_position_moved_is_not_sent() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     let request = s.asks().await;
     holds(&s.broker, 15);
@@ -149,7 +149,7 @@ async fn a_smart_order_whose_position_moved_is_not_sent() {
 /// press on the phone is still for the one the phone named.
 #[tokio::test]
 async fn what_the_page_shows_later_is_not_what_the_phone_approves() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     let request = s.asks().await;
     holds(&s.broker, 15);
@@ -161,7 +161,7 @@ async fn what_the_page_shows_later_is_not_what_the_phone_approves() {
 /// approved one as it is.
 #[tokio::test]
 async fn a_page_does_not_replace_the_position_that_was_approved() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     s.asks().await;
     let run = s.run().await;
@@ -192,7 +192,7 @@ async fn a_smart_order_that_cannot_be_sized_is_not_approved_from_a_phone() {
         (|b| holds(b, 4), "You hold 4. Nothing would be sent."),
     ];
     for (before, why) in cases {
-        let s = Sized::new("place_smart_order", SMART).await;
+        let s = Asking::new("place_smart_order", SMART).await;
         before(&s.broker);
         let request = s.asks().await;
         assert!(text(&request).contains(why), "{}", text(&request));
@@ -212,7 +212,7 @@ async fn a_smart_order_that_cannot_be_sized_is_not_approved_from_a_phone() {
 /// whatever its request looked like.
 #[tokio::test]
 async fn the_claim_asks_for_the_position_of_a_smart_order() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     s.asks().await;
     let app = s.t.h.ctx();
@@ -239,7 +239,7 @@ async fn the_claim_asks_for_the_position_of_a_smart_order() {
 /// approval is not taken.
 #[tokio::test]
 async fn an_approval_whose_position_cannot_be_kept_is_not_taken() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     let request = s.asks().await;
     let conn = s.t.h.ctx().sqlite.conn().unwrap();
@@ -260,7 +260,7 @@ async fn an_approval_whose_position_cannot_be_kept_is_not_taken() {
 /// the order leaves.
 #[tokio::test]
 async fn a_pairing_that_changed_while_the_position_was_read_is_shown_nothing() {
-    let s = Sized::new("place_smart_order", SMART).await;
+    let s = Asking::new("place_smart_order", SMART).await;
     holds(&s.broker, 10);
     let gate = Arc::new(PlaceGate::default());
     s.broker.positions_gate.lock().replace(gate.clone());
@@ -300,7 +300,7 @@ async fn a_close_brings_one_position_to_zero() {
         (cannot_be_read, NOT_READ, 10, ("SELL", 10)),
     ];
     for (before, says, then, sends) in cases {
-        let s = Sized::new("close_position", CLOSE).await;
+        let s = Asking::new("close_position", CLOSE).await;
         before(&s.broker);
         let request = s.asks().await;
         assert!(text(&request).contains(says), "{}", text(&request));
