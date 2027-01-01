@@ -901,6 +901,31 @@ Feature: The Agent and the chart Assistant
     When the trader opens the model menu
     Then only the models the trader added are offered for it
 
+  # Source: src/components/agent/AnswerTable.tsx
+  # Test: src/components/agent/AnswerTable.test.tsx "stacks the rows into labelled blocks at 400 px rather than scrolling sideways"
+  @FR-AI-183
+  Scenario: A wide table in a narrow panel
+    Given an answer has a table of five columns
+    When the trader reads it in the chart's Assistant panel
+    Then each row is a block with every figure beside its column's name
+
+  # Source: src/components/agent/AnswerTable.tsx
+  # Test: src/components/agent/AnswerTable.test.tsx "downloads the table as CSV, cells as written"
+  # Test: src/components/agent/AnswerTable.test.tsx "names the CSV by its first column and the day in India"
+  @FR-AI-183
+  Scenario: Saving a table
+    When the trader chooses CSV under a table
+    Then a file with the table's figures as written is saved under today's date in India
+
+  # Source: src/lib/agent/answerTable.ts
+  # Test: src/lib/agent/answerTable.test.ts "opens a cell a spreadsheet would run as a formula as text, and keeps every figure"
+  # Test: src/lib/agent/answerTable.test.ts "opens a formula behind leading spaces, tabs or line breaks as text too"
+  @FR-AI-183
+  Scenario: A formula in an answer
+    Given a cell of the answer's table begins with an equals sign
+    When the trader copies or saves the table and opens it in a spreadsheet
+    Then the cell shows its text and nothing runs
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"

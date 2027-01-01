@@ -147,3 +147,15 @@ otherwise:
 | The provider's name | Made from the prefix ("Together ai") | The name the settings page shows ("Together AI") | One name for one provider |
 | Two picks of one model at once | The second one is refused by the store and then finds the first one's row | Both read and add in one transaction | The same result |
 | Where it stands | In the chat's header, below 768 pixels in the message box | In the message box | The header belongs to the bots' part of this port |
+
+## Tables in an answer (#2746)
+
+Carried over whole: what counts as a figure or a change, when a table stacks,
+its sources, Copy and CSV. What the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| A cell that starts with a full-width `=`, `+`, `-` or `@` | Written as it is | Led by an apostrophe like the plain signs | Some spreadsheets read the full-width signs as the plain ones |
+| The CSV's name | The browser's date and time | The day in India, as every other export here | One way to name an export |
+| Green and red | The chart theme's | The ones of the cards in the same answer | They come from one constant; the views part of this port changes it for both |
+| Copy when the browser refuses the clipboard | Nothing happens | The older way is tried | `src/lib/clipboard.ts`, shared with the settings |
