@@ -184,11 +184,12 @@ async fn a_start_goes_on_to_its_last_leg_when_its_page_is_closed() {
         "a leg was left without its answer: {:?}",
         m.store.list_orders(run).unwrap()
     );
-    let entries = m.state.snapshot(run).unwrap();
+    // The run in memory follows its rows a moment later.
+    let legs = || m.state.snapshot(run).unwrap().legs;
     assert!(
-        entries.legs.values().all(|l| l.entry_status == "open"),
+        soon(|| legs().values().all(|l| l.entry_status == "open")).await,
         "{:?}",
-        entries.legs
+        legs()
     );
 }
 
