@@ -1,0 +1,220 @@
+//! The check of a view against the web's own, program by program, and what a
+//! program made to be slow or deep costs.
+
+use super::figure_text::is_figure_text;
+use super::labels::names_market_figures;
+use super::web_pages::{refusal, WebPages};
+use super::{check, Checked};
+use crate::agent::tools::openui::MAX_MARKUP_CHARS;
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+#[derive(Deserialize)]
+struct Golden {
+    cases: Vec<Case>,
+}
+
+/// A program, the pages its turn had seen, and the web's answer to it.
+#[derive(Deserialize)]
+struct Case {
+    markup: String,
+    noted: Vec<String>,
+    #[serde(default)]
+    refused: Option<String>,
+    #[serde(default)]
+    pages: Vec<String>,
+    #[serde(default)]
+    orphans: Vec<String>,
+}
+
+const GOLDEN: &str = include_str!("../../../tests/fixtures/agent/openui_checks.json");
+const FIGURES: &str = include_str!("../../../tests/fixtures/agent/typed_figures.json");
+
+/// What the web adds to its list of reads: a view there may read a
+/// connector's tool. The desktop's may not.
+const WEB_CONNECTORS: &str = ", or mcp:<connector>/<tool> for a connector tool set to Allow";
+
+/// The answer as one line, the refusal as the model reads it.
+fn said(markup: &str, pages: &WebPages) -> String {
+    match check(markup, pages) {
+        Ok(Checked { pages, orphans }) => format!("drawn {pages:?} {orphans:?}"),
+        Err(refused) => format!("refused {} {}", refused.reason, refused.fix),
+    }
+}
+
+fn seen(pages: &[&str]) -> WebPages {
+    let seen = WebPages::default();
+    for page in pages {
+        seen.note(page);
+    }
+    seen
+}
+
+#[test]
+fn every_view_is_answered_as_the_web_answers_it() {
+    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+    assert!(golden.cases.len() >= 800, "{}", golden.cases.len());
+    let mut wrong = Vec::new();
+    for case in &golden.cases {
+        if case.markup.contains("Query(\"mcp:") {
+            // A connector's tool is not among the reads of a view here.
+            let answered = said(&case.markup, &WebPages::default());
+            assert!(answered.contains("which a view cannot read"), "{answered}");
+            continue;
+        }
+        let noted: Vec<&str> = case.noted.iter().map(String::as_str).collect();
+        let ours = said(&case.markup, &seen(&noted));
+        let web = match &case.refused {
+            Some(refused) => format!("refused {}", refused.replace(WEB_CONNECTORS, "")),
+            None => format!("drawn {:?} {:?}", case.pages, case.orphans),
+        };
+        if ours != web {
+            wrong.push(format!("{}\n  ours: {ours}\n  web:  {web}", case.markup));
+        }
+    }
+    let count = wrong.len();
+    wrong.truncate(20);
+    assert!(wrong.is_empty(), "{count} differ:\n{}", wrong.join("\n\n"));
+}
+
+/// A number the model wrote as text is a figure, and a date, a time or a
+/// name with a number in it is not, as the browser reads them too.
+#[test]
+fn a_figure_written_as_text_is_told_from_a_name() {
+    let figures: Value = serde_json::from_str(FIGURES).unwrap();
+    for (list, is_figure) in [("figure", true), ("notFigure", false)] {
+        let texts = figures["texts"][list].as_array().unwrap();
+        assert!(!texts.is_empty());
+        for text in texts {
+            let text = text.as_str().unwrap();
+            assert_eq!(is_figure_text(text), is_figure, "{text}");
+        }
+    }
+    for name in ["360 ONE", "52-week high", "24000 CE", "5PAISA"] {
+        assert!(!is_figure_text(name), "{name}");
+    }
+}
+
+#[test]
+fn a_list_of_labels_is_read_together() {
+    let named = |labels: &[&str]| {
+        let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
+        names_market_figures(&labels)
+    };
+    assert_eq!(named(&["Open", "High", "Low", "Close"]), [true; 4]);
+    assert_eq!(named(&["Open", "Closed"]), [false; 2]);
+    assert_eq!(named(&["High", "Medium", "Low"]), [false; 3]);
+    assert_eq!(named(&["Revenue", "LTP", "High"]), [false, true, false]);
+}
+
+/// The program as the model may send it, padded to the longest one allowed.
+fn longest(program: String) -> String {
+    assert!(
+        program.chars().count() <= MAX_MARKUP_CHARS,
+        "{}",
+        program.len()
+    );
+    program
+}
+
+/// Programs written to be slow: each is answered, drawn or refused, in well
+/// under a second in a release build. The limit here is for a debug build on
+/// a loaded machine.
+#[test]
+fn a_program_made_to_be_slow_or_deep_is_answered_quickly() {
+    let joined = |part: &str, count: usize| vec![part; count].join(", ");
+    let chain = |from: &str, count: usize| {
+        let steps: Vec<String> = (0..count)
+            .map(|at| format!("{from}{at} = {from}{}", at + 1))
+            .collect();
+        steps.join("\n")
+    };
+    let doubled: Vec<String> = (0..60)
+        .map(|at| format!("n{at} = [n{0}, n{0}]", at + 1))
+        .collect();
+    let card = |parts: &str| format!("root = Dashboard([Section(\"\", [Kpis([{parts}])])])");
+    let programs = [
+        longest(format!(
+            "root = Dashboard(all)\nk = [{}]\nall = [{}]",
+            joined("Kpi(\"LTP\", q.a)", 400),
+            joined("Section(\"LTP\", [Kpis(k)])", 300)
+        )),
+        longest(format!(
+            "{}\nl = [{}]",
+            card(&joined("Kpi(\"a\", l + 1)", 180)),
+            joined("1", 4000)
+        )),
+        longest(format!("{}\n{}", card("Kpi(\"a\", $n0)"), chain("$n", 900))),
+        longest(format!("root = Col([n0])\n{}", chain("n", 1000))),
+        longest(format!("root = Col([n0])\n{}\nn60 = 5", doubled.join("\n"))),
+        longest(format!(
+            "root = Col({}1{})",
+            "[".repeat(9_000),
+            "]".repeat(9_000)
+        )),
+        longest(format!("root = Col([Text({}1)])", "-".repeat(19_000))),
+        longest(format!(
+            "root = Col([Text({}1{})])",
+            "(".repeat(9_000),
+            ")".repeat(9_000)
+        )),
+        longest(format!("root = Col([Text(q{})])", ".a".repeat(9_900))),
+        longest(format!("root = Col([Text(1{})])", " + 1".repeat(4_900))),
+        longest(format!(
+            "root = Col([Text({}1)])",
+            "true ? 1 : ".repeat(1_700)
+        )),
+        longest(format!("root = Col([{}])", joined("Text(\"x\")", 1_700))),
+        longest("\"".repeat(MAX_MARKUP_CHARS)),
+        longest("root = ".repeat(2_800)),
+        longest(format!(
+            "root = Col([Text(\"{}\")])",
+            "\\u202e".repeat(3_000)
+        )),
+    ];
+    for program in &programs {
+        let started = Instant::now();
+        let answered = said(program, &WebPages::default());
+        let took = started.elapsed();
+        let begins: String = program.chars().take(60).collect();
+        assert!(took < Duration::from_secs(20), "{begins}: {took:?}");
+        assert!(!answered.is_empty());
+    }
+}
+
+/// Only a page this turn's web steps returned or opened may be cited, on the
+/// public web, at the same address.
+#[test]
+fn a_view_cites_only_pages_the_turn_has_seen() {
+    let view = |url: &str| {
+        format!(
+            "root = Dashboard([Section(\"\", [Row([Card(\"Holders\", [Donut([\"A\", \"B\"], [1, 2])])])]), src])\nsrc = WebSources([{{url: \"{url}\", title: \"T\"}}])"
+        )
+    };
+    let page = "https://www.nseindia.com/a?symbol=INFY";
+    let pages = seen(&["https://www.nseindia.com/a?symbol=INFY#top"]);
+    assert_eq!(said(&view(page), &pages), format!("drawn [{page:?}] []"));
+    for other in [
+        "https://www.nseindia.com/a?symbol=SBIN",
+        "https://www.nseindia.com/a",
+        "http://www.nseindia.com/a?symbol=INFY",
+        "https://nseindia.com/a?symbol=INFY",
+    ] {
+        assert!(said(&view(other), &pages).starts_with("refused"), "{other}");
+    }
+    for private in [
+        "http://localhost:5000/",
+        "http://192.168.1.10/",
+        "http://printer.local/",
+        "file:///etc/passwd",
+        "https://user:secret@www.nseindia.com/",
+    ] {
+        assert!(refusal(private).is_some(), "{private}");
+        let noted = seen(&[private]);
+        assert!(
+            said(&view(private), &noted).starts_with("refused"),
+            "{private}"
+        );
+    }
+}

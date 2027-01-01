@@ -15,6 +15,9 @@
 //!   compute, on `oa_core`, with the web's registry and refusals.
 //! - `data/`: what a turn's tools read, kept by name, and the views
 //!   `show_data` draws of it.
+//! - `openui/`: what a view the model wrote may hold, read and checked
+//!   before `render_ui` draws it; `views/`: the reads such a view makes, and
+//!   what the trader picked in it.
 //! - `prompts/`: the system prompt, its sections and the untrusted-text
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
@@ -77,6 +80,7 @@ pub mod events;
 pub mod indicators;
 pub mod mcp;
 pub mod models;
+pub mod openui;
 pub mod outbound;
 pub mod plan;
 pub mod prompts;

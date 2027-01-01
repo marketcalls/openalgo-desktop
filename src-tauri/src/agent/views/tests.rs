@@ -316,6 +316,40 @@ async fn every_read_names_a_tool_that_only_reads() {
     }
 }
 
+/// A market component of a view gets the card its tool draws in an answer.
+#[tokio::test]
+async fn a_market_component_gets_the_card_its_tool_draws() {
+    let kit = Kit::new();
+    kit.mock.set_quote(Quote {
+        symbol: "INFY".into(),
+        exchange: "NSE".into(),
+        ltp: 1520.5,
+        close: 1510.0,
+        ..Default::default()
+    });
+    let args = json!({"symbols": [{"symbol": "INFY", "exchange": "NSE"}], "mode": "Quote"});
+    let card = ask(&kit, "live_quotes", args).await;
+    let card = card.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(card.data["kind"], "live_quotes");
+    assert!(card.data["spec"].to_string().contains("INFY"));
+    assert!(card.data["title"].is_string() && card.data["source"].is_string());
+}
+
+/// The payoff of the trader's own legs reads the position book, which a bot
+/// without the account tools may not; legs that are named do not.
+#[tokio::test]
+async fn a_payoff_of_open_positions_needs_the_account_tools() {
+    let kit = Kit::new();
+    let bot = json!({"name": "Desk", "toolkits": ["option_viz"]});
+    let refused = refusal(ask_in(&kit, bot, "payoff").await);
+    assert_eq!((refused.status, refused.state.as_str()), (403, "off"));
+    assert_eq!(
+        refused.message,
+        "Desk has its account tools off, so this view cannot read payoff from the account."
+    );
+    assert!(kit.account_calls().is_empty());
+}
+
 /// Nothing that writes can be named, nobody else's chat can be read, and a
 /// broker's failure is told in the trader's words.
 #[tokio::test]
