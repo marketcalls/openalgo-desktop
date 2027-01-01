@@ -3,9 +3,11 @@ import { join } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useState } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpConnector } from '@/api/agentMcp'
+import { subscribeComposerPrefill } from '@/lib/agent/composer'
 import { FakeMcpServer, wireMcpApi } from '@/test/mcpFakeServer'
 import {
   builtinConnector,
@@ -56,6 +58,12 @@ function PageAt() {
   return <McpConnectorPage kind={kind} name={name} />
 }
 
+function Chat() {
+  const [text, setText] = useState('')
+  useEffect(() => subscribeComposerPrefill(setText), [])
+  return <p>Chat with {text}</p>
+}
+
 function Where() {
   const location = useLocation()
   return <output aria-label="Address">{`${location.pathname}${location.search}`}</output>
@@ -69,6 +77,7 @@ function renderAt(path = '/agent/config/connectors') {
         <Routes>
           <Route path="/agent/config/connectors" element={<McpPanel />} />
           <Route path="/agent/config/connectors/:kind/:name" element={<PageAt />} />
+          <Route path="/agent" element={<Chat />} />
         </Routes>
         <Where />
       </MemoryRouter>
@@ -148,11 +157,15 @@ describe('the connectors page', () => {
     expect(await screen.findByRole('link', { name: /NSE India/ })).toBeInTheDocument()
   })
 
-  it("marks a connector whose service failed the agent's last call or test", async () => {
-    serve([customConnector({ enabled: true, status: 'unavailable', test_current: true })])
+  it('tells a connector that is paused from one whose last test failed', async () => {
+    serve([
+      customConnector({ enabled: true, status: 'unavailable', test_current: true }),
+      customConnector({ key: 'other', title: 'Other', enabled: true, last_test_ok: false }),
+    ])
     renderAt()
 
-    expect(await screen.findByRole('link', { name: /Acme research/ })).toHaveTextContent('Failing')
+    expect(await screen.findByRole('link', { name: /Acme research/ })).toHaveTextContent('Paused')
+    expect(screen.getByRole('link', { name: /Other/ })).toHaveTextContent('Failing')
   })
 
   it("switches the agent's connectors off", async () => {
@@ -240,6 +253,34 @@ describe("a connector's page", () => {
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: 'Turn off' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
+  })
+
+  it('opens the chat with a sentence started, and sends nothing', async () => {
+    const user = userEvent.setup()
+    renderAt(page('module', 'nse'))
+
+    await user.click(await screen.findByRole('button', { name: 'Try in chat' }))
+    expect(await screen.findByText('Chat with What can you do with NSE India?')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['is off', {}, 'Switch it on first.'],
+    [
+      'is paused',
+      { enabled: true, test_current: true, status: 'unavailable' as const },
+      'It is paused after not answering. Try again in a minute.',
+    ],
+    [
+      'failed its last test',
+      { enabled: true, test_current: true, last_test_ok: false },
+      'Its last test failed. Test it again first.',
+    ],
+  ])('offers no Try in chat while the connector %s', async (_name, state, why) => {
+    serve([customConnector(state)])
+    renderAt(page('custom', 'acme'))
+
+    expect(await screen.findByRole('button', { name: 'Try in chat' })).toBeDisabled()
+    expect(screen.getByText(why)).toBeVisible()
   })
 
   it('says when there is no connector at that address', async () => {
