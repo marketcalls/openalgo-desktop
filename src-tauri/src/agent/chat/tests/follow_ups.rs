@@ -699,6 +699,76 @@ async fn a_message_that_arrives_after_its_session_ended_only_waits() {
     assert!(left.iter().all(|m| m["waits_for_you"] == true), "{left:?}");
 }
 
+/// A message waits behind another browser's answer, and its own browser is
+/// signed out: it has no sender from then on, not only once it is its turn.
+#[tokio::test]
+async fn a_waiting_message_loses_its_sender_with_its_session() {
+    let h = harness(vec![Reply::Hang, Reply::Text(vec!["Two."])]).await;
+    let (run, conv, body) = hanging(&h).await;
+    let caller = another_browser(&h);
+    let message = json!({"message": "second"});
+    follow_ups::add(h.ctx(), &caller, conv, message.as_object().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(senders(&h), 1);
+    h.ctx().sessions.remove(&caller.session);
+    assert_eq!(senders(&h), 0);
+    assert_eq!(waiting(&h, conv).await[0]["waits_for_you"], true);
+    stop(&h, &run);
+    within("the stopped answer", rest(body)).await;
+    settled(&h).await;
+    assert_eq!(h.fake.sent().len(), 1, "no question was asked");
+}
+
+/// Stop and send, pressed while the chat's next question is being started,
+/// waits for that start: the question may be the very message it is for.
+#[tokio::test]
+async fn a_button_pressed_beside_a_start_waits_for_it() {
+    let h = harness(vec![Reply::Hang, Reply::Text(vec!["Two."])]).await;
+    let (run, conv, body) = hanging(&h).await;
+    queue(&h, conv, "second").await;
+    h.ctx()
+        .agent
+        .follow_ups()
+        .sessions_ended(&[h.browser_session().to_string()]);
+    stop(&h, &run);
+    within("the stopped answer", rest(body)).await;
+    settled(&h).await;
+    let id = rows(&h, conv)[0].id;
+    let starting = h.ctx().agent.follow_ups().one_start(conv).await;
+    let caller = Caller {
+        user: USER.into(),
+        session: h.browser_session().to_string(),
+    };
+    let (app, pressed) = (h.ctx().clone(), Map::new());
+    let pressed =
+        tokio::spawn(async move { follow_ups::restart(&app, &caller, conv, id, &pressed).await });
+    settled(&h).await;
+    assert!(!pressed.is_finished());
+    assert_eq!(senders(&h), 0, "it takes nothing before the start is over");
+    drop(starting);
+    let v = within("the press", pressed).await.unwrap().unwrap();
+    assert_eq!(v["started"], true, "{}", v);
+    answered(&h, conv, 2).await;
+}
+
+/// The chat is free because the app quits: the next question is not begun.
+#[tokio::test]
+async fn nothing_waiting_is_asked_while_the_app_quits() {
+    let h = harness(vec![Reply::Hang, Reply::Text(vec!["Two."])]).await;
+    let (_, conv, body) = hanging(&h).await;
+    queue(&h, conv, "second").await;
+    h.ctx().shutdown.cancel();
+    h.ctx().agent.runs().stop_all();
+    within("the stopped answer", rest(body)).await;
+    settled(&h).await;
+    follow_ups::chat_is_free(h.ctx(), conv);
+    settled(&h).await;
+    assert_eq!(h.fake.sent().len(), 1);
+    assert_eq!(asked(&h, conv), ["first"]);
+    assert_eq!(rows(&h, conv).len(), 1, "it is there after the next start");
+}
+
 /// The browser is signed out after its message was taken for its own and
 /// before the answer another browser started has it: it does not go in.
 #[tokio::test]
