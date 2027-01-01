@@ -4,9 +4,11 @@
 
 use super::bridge::a_bot;
 use super::telegram_kit::{Telegram, STRANGER, TRADER};
+use super::whatsapp_kit::WhatsApp;
 use crate::agent::also_send::deliver::{deliver, Keeper, Outgoing};
 use crate::agent::also_send::SetWith;
 use crate::agent::chat::tests::unattended::Trades;
+use crate::agent::chat::tests::Harness;
 use crate::agent::chat_apps::questions::{ANSWER_HERE, NOT_OPEN};
 use crate::agent::inbox::store::{self as items, Kind, NewItem};
 use crate::agent::testing::Reply;
@@ -63,8 +65,8 @@ async fn paired(script: Vec<Reply>) -> Telegram {
 }
 
 /// A chat with `bot` and the question of a report in it.
-fn a_question(t: &Telegram, bot: Option<i64>, trading: bool) -> i64 {
-    let ctx = t.h.ctx();
+fn a_question(h: &Harness, bot: Option<i64>, trading: bool) -> i64 {
+    let ctx = h.ctx();
     let conn = ctx.sqlite.conn().unwrap();
     let chat = conn
         .query_row(
@@ -92,19 +94,21 @@ fn a_question(t: &Telegram, bot: Option<i64>, trading: bool) -> i64 {
     chat
 }
 
-/// The report is sent; what Telegram got.
-async fn sent(t: &Telegram, row: i64) -> String {
-    let before = t.fake.texts().len();
-    let to = SetWith::read(r#"{"send_to": ["telegram"]}"#).to;
-    let out = Outgoing {
+fn report(to: &str, row: i64) -> Outgoing {
+    Outgoing {
         heading: "Morning".into(),
         text: "NIFTY is flat. Shall I look on?".into(),
-        to,
+        to: SetWith::read(&json!({"send_to": [to]}).to_string()).to,
         keeper: &Reports,
         row,
         question: Some(NAME.into()),
-    };
-    deliver(t.h.ctx(), out).await;
+    }
+}
+
+/// The report is sent; what Telegram got.
+async fn sent(t: &Telegram, row: i64) -> String {
+    let before = t.fake.texts().len();
+    deliver(t.h.ctx(), report("telegram", row)).await;
     let text = t.fake.told(before + 1).await.swap_remove(before);
     // It is held once Telegram has answered.
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -112,8 +116,8 @@ async fn sent(t: &Telegram, row: i64) -> String {
 }
 
 /// The chat the trader's words are in.
-fn chat_with(t: &Telegram, words: &str) -> Option<i64> {
-    let conn = t.h.ctx().sqlite.conn().unwrap();
+fn chat_with(h: &Harness, words: &str) -> Option<i64> {
+    let conn = h.ctx().sqlite.conn().unwrap();
     conn.query_row(
         "SELECT conversation_id FROM ag_message WHERE role = 'user' AND content = ?1",
         [words],
@@ -122,8 +126,8 @@ fn chat_with(t: &Telegram, words: &str) -> Option<i64> {
     .ok()
 }
 
-fn outcome(t: &Telegram) -> Option<String> {
-    let conn = t.h.ctx().sqlite.conn().unwrap();
+fn outcome(h: &Harness) -> Option<String> {
+    let conn = h.ctx().sqlite.conn().unwrap();
     let sql = "SELECT outcome FROM ag_inbox WHERE request_id = ?1";
     conn.query_row(sql, [NAME], |r| r.get(0)).unwrap()
 }
@@ -138,19 +142,19 @@ fn offered_orders(t: &Telegram, request: usize) -> bool {
 #[tokio::test]
 async fn the_next_message_answers_it_in_the_reports_chat() {
     let t = paired(vec![says("Looking on."), says("Hello.")]).await;
-    let chat = a_question(&t, None, false);
+    let chat = a_question(&t.h, None, false);
     let text = sent(&t, 7).await;
     assert!(text.ends_with(ANSWER_HERE), "{}", text);
     t.says("Yes, look on").await;
     assert_eq!(t.fake.told(3).await[2], "Looking on.");
     t.settled().await;
-    assert_eq!(chat_with(&t, "Yes, look on"), Some(chat));
-    assert_eq!(outcome(&t).as_deref(), Some("Answered."));
+    assert_eq!(chat_with(&t.h, "Yes, look on"), Some(chat));
+    assert_eq!(outcome(&t.h).as_deref(), Some("Answered."));
 
     // It was answered once: the next one is a message like any other.
     t.says("Good morning").await;
     assert_eq!(t.fake.told(4).await[3], "Hello.");
-    assert_ne!(chat_with(&t, "Good morning").unwrap(), chat);
+    assert_ne!(chat_with(&t.h, "Good morning").unwrap(), chat);
 }
 
 /// The answer trades only where the app and the report's run both may.
@@ -158,7 +162,7 @@ async fn the_next_message_answers_it_in_the_reports_chat() {
 async fn it_is_offered_orders_where_both_may_trade() {
     for (app, report) in [(true, true), (true, false), (false, true)] {
         let t = paired(vec![says("Fine.")]).await;
-        a_question(&t, None, report);
+        a_question(&t.h, None, report);
         t.switch(json!({"trading": app})).await;
         sent(&t, 7).await;
         t.says("Yes").await;
@@ -187,15 +191,15 @@ async fn it_waits_for_the_account_the_pairing_and_the_bot_it_was_sent_to() {
 
 async fn not_answered_after(of_another_bot: bool, change: impl AsyncFn(&Telegram)) {
     let t = paired(vec![says("Hello.")]).await;
-    let bot = of_another_bot.then(|| a_bot(&t, "Scout"));
-    let chat = a_question(&t, bot, false);
+    let bot = of_another_bot.then(|| a_bot(&t.h, "Scout"));
+    let chat = a_question(&t.h, bot, false);
     sent(&t, 7).await;
     change(&t).await;
     t.says("Yes, look on").await;
     t.settled().await;
-    let asked = chat_with(&t, "Yes, look on");
+    let asked = chat_with(&t.h, "Yes, look on");
     assert!(asked.is_some_and(|there| there != chat), "{:?}", asked);
-    assert_eq!(outcome(&t), None, "it waits in OpenAlgo");
+    assert_eq!(outcome(&t.h), None, "it waits in OpenAlgo");
 }
 
 /// An alert account that is not the paired one gets the report, and nobody is
@@ -205,13 +209,13 @@ async fn a_report_to_another_account_asks_nobody() {
     let t = Telegram::new(vec![says("Hello.")]).await;
     t.pair().await;
     linked(&t, STRANGER);
-    let chat = a_question(&t, None, false);
+    let chat = a_question(&t.h, None, false);
     let text = sent(&t, 7).await;
     assert!(!text.contains(ANSWER_HERE), "{}", text);
     t.says("Yes, look on").await;
     t.settled().await;
-    assert_ne!(chat_with(&t, "Yes, look on").unwrap(), chat);
-    assert_eq!(outcome(&t), None);
+    assert_ne!(chat_with(&t.h, "Yes, look on").unwrap(), chat);
+    assert_eq!(outcome(&t.h), None);
 }
 
 /// The web's `QUESTION_NOT_OPEN`.
@@ -222,8 +226,40 @@ async fn a_report_that_waits_for_its_chat_is_answered_once_it_is_there() {
     t.says("Yes").await;
     assert_eq!(t.fake.told(3).await[2], NOT_OPEN);
     assert!(t.h.fake.sent().is_empty());
-    let chat = a_question(&t, None, false);
+    let chat = a_question(&t.h, None, false);
     t.says("Yes, look on").await;
     t.settled().await;
-    assert_eq!(chat_with(&t, "Yes, look on"), Some(chat));
+    assert_eq!(chat_with(&t.h, "Yes, look on"), Some(chat));
+}
+
+/// An alert in WhatsApp goes to the trader's chat with themselves, which is
+/// where a question is answered once it is turned on.
+#[tokio::test]
+async fn a_report_in_whatsapp_is_answered_there() {
+    let w = WhatsApp::on(vec![says("I look on.")]).await;
+    w.h.ctx().agent.set_policy(Arc::new(Trades));
+    let chat = a_question(&w.h, None, false);
+    deliver(w.h.ctx(), report("whatsapp", 7)).await;
+    let got = w.phone.told(1).await;
+    assert!(got[0].ends_with(ANSWER_HERE), "{}", got[0]);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    w.says("Yes, until ten").await;
+    assert_eq!(w.phone.told(2).await[1], "I look on.");
+    w.settled().await;
+    assert_eq!(chat_with(&w.h, "Yes, until ten"), Some(chat));
+    assert!(outcome(&w.h).is_some());
+}
+
+/// Not turned on, the chat with oneself is a notebook: nobody is asked there.
+#[tokio::test]
+async fn a_report_in_whatsapp_asks_nobody_while_it_is_off() {
+    let w = WhatsApp::linked(vec![]).await;
+    a_question(&w.h, None, false);
+    deliver(w.h.ctx(), report("whatsapp", 7)).await;
+    let got = w.phone.told(1).await;
+    assert!(!got[0].contains(ANSWER_HERE), "{}", got[0]);
+    w.says("Yes, until ten").await;
+    w.settled().await;
+    assert_eq!(chat_with(&w.h, "Yes, until ten"), None);
 }

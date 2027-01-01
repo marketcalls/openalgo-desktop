@@ -30,14 +30,7 @@ pub(super) fn command(name: &str, args: &[String]) -> Option<Command> {
     match name {
         "pair" => Some(Command::Pair(args.join(" "))),
         "unpair" => Some(Command::Unpair),
-        "new" => Some(Command::New),
-        "stop" => Some(Command::Stop),
-        "bots" => Some(Command::Bots),
-        "bot" => match args {
-            [number] => Some(number.parse().map_or(Command::Bots, Command::Bot)),
-            _ => Some(Command::Bots),
-        },
-        _ => None,
+        _ => Command::of_the_bots(name, args),
     }
 }
 

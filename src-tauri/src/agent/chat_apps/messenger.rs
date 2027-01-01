@@ -1,9 +1,11 @@
 //! How a chat app is written to: a text in its own marks and in messages as
 //! long as it takes, and the sign that a bot is at work.
 
+use super::held::Button;
 use super::store::Account;
 use super::telegram::{self, Telegram};
-use crate::agent::also_send::inline::PLAIN;
+use super::whatsapp::{self, WhatsApp};
+use crate::agent::also_send::inline::{PLAIN, SLACK};
 use crate::agent::also_send::markdown::messages;
 use crate::agent::leaving::masked;
 use crate::messaging::channels::ChannelName;
@@ -16,9 +18,9 @@ pub(super) trait Messenger: Send + Sync {
     /// Send one of the messages [`laid_out`] made; whether the app took it.
     async fn send(&self, message: &str) -> bool;
 
-    /// Send a request with its buttons, which carry `token`: Deny, and Approve
+    /// Send a request and how to answer it, by `button`: Deny, and Approve
     /// when it may be approved here. Whether the app took it.
-    async fn ask(&self, text: &str, token: &str, can_approve: bool) -> bool;
+    async fn ask(&self, text: &str, button: &Button, can_approve: bool) -> bool;
 
     /// Show for the next few seconds that the bot is at work.
     async fn working(&self);
@@ -28,7 +30,18 @@ pub(super) trait Messenger: Send + Sync {
 pub(super) fn laid_out(app: ChannelName, text: &str) -> Vec<String> {
     match app {
         ChannelName::Telegram => messages(text, telegram::MESSAGE_CHARS, &PLAIN),
+        // WhatsApp draws the same signs as Slack.
+        ChannelName::WhatsApp => messages(text, whatsapp::MESSAGE_CHARS, &SLACK),
         _ => Vec::new(),
+    }
+}
+
+/// Whether `app` shows `text` letter for letter, as [`Messenger::ask`] sends
+/// it: where a sign in it draws something, what stands there was not read.
+pub(super) fn shows_whole(app: ChannelName, text: &str) -> bool {
+    match app {
+        ChannelName::WhatsApp => whatsapp::as_written(text).is_some(),
+        _ => true,
     }
 }
 
@@ -39,6 +52,10 @@ pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Box<dyn
         ChannelName::Telegram => {
             let telegram = Telegram::to(app, account).await?;
             Some(Box::new(telegram))
+        }
+        ChannelName::WhatsApp => {
+            let whatsapp = WhatsApp::to(app, account).await?;
+            Some(Box::new(whatsapp))
         }
         _ => None,
     }

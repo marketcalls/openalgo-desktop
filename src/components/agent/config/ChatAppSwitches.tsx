@@ -40,7 +40,8 @@ const ANSWER_LABEL: Record<Kind, string> = {
 
 const HOW_TO_APPROVE: Record<Kind, string> = {
   telegram: 'press Approve, in Telegram or here',
-  whatsapp: 'reply approve, in WhatsApp or here',
+  // Desktop: with the request's number, so that it answers the one that was read.
+  whatsapp: 'reply approve with its number in WhatsApp, or to approve it here',
   slack: 'press Approve, in Slack or here',
   discord: 'press Approve, in Discord or here',
 }

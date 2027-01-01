@@ -8,6 +8,7 @@ use crate::agent::bots::store as bots;
 use crate::agent::chat::tests::live::{held, order};
 use crate::agent::chat::tests::session_end::ORDERS;
 use crate::agent::chat::tests::unattended::Trades;
+use crate::agent::chat::tests::Harness;
 use crate::agent::testing::Reply;
 use crate::security::Secret;
 use crate::state::BrokerSession;
@@ -64,8 +65,8 @@ fn asked_with(t: &Telegram, request: usize) -> (String, Vec<String>) {
 }
 
 /// Make a bot of the trader's.
-pub(super) fn a_bot(t: &Telegram, name: &str) -> i64 {
-    let conn = t.h.ctx().sqlite.conn().unwrap();
+pub(super) fn a_bot(h: &Harness, name: &str) -> i64 {
+    let conn = h.ctx().sqlite.conn().unwrap();
     conn.query_row(
         "INSERT INTO ag_bot (user_id, name, position, created_at, updated_at)
          VALUES ('trader', ?1, 0, '2026-10-02 10:00:00', '2026-10-02 10:00:00') RETURNING id",
@@ -417,8 +418,8 @@ async fn a_request_waits_in_openalgo_without_its_details() {
 #[tokio::test]
 async fn the_trader_picks_who_answers() {
     let t = paired(vec![says("One."), says("Two."), says("Three.")]).await;
-    let scout = a_bot(&t, "Scout");
-    let away = a_bot(&t, "Away");
+    let scout = a_bot(&t.h, "Scout");
+    let away = a_bot(&t.h, "Away");
     let conn = t.h.ctx().sqlite.conn().unwrap();
     conn.execute("UPDATE ag_bot SET archived = 1 WHERE id = ?1", [away])
         .unwrap();
@@ -492,7 +493,7 @@ async fn the_trader_picks_who_answers() {
 #[tokio::test]
 async fn a_deleted_bot_leaves_the_app_with_the_built_in_one() {
     let t = paired(vec![says("One."), says("Two.")]).await;
-    let scout = a_bot(&t, "Scout");
+    let scout = a_bot(&t.h, "Scout");
     t.told("/bot 2").await;
     t.says("hi").await;
     t.fake.told(3).await;

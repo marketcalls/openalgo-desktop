@@ -9,6 +9,7 @@
 //! both may.
 
 use super::store::{self, Account, Tie};
+use super::whatsapp;
 use crate::agent::also_send::deliver::Keeper;
 use crate::agent::chat::{Caller, Refusal};
 use crate::agent::inbox::answering::{self, Given};
@@ -16,6 +17,7 @@ use crate::agent::inbox::store as items;
 use crate::error::Result;
 use crate::messaging::channels::ChannelName;
 use crate::messaging::telegram::TelegramService;
+use crate::messaging::whatsapp::WhatsAppService;
 use crate::session::of_the_app;
 use crate::state::AppState;
 use chrono::{DateTime, Duration, Utc};
@@ -113,6 +115,8 @@ fn reaches(app: &AppState, account: &Account) -> bool {
             let to = TelegramService::alert_recipient(app);
             to.is_some_and(|id| id.to_string() == account.chat)
         }
+        // An alert goes to the device itself: its owner's chat with themselves.
+        ChannelName::WhatsApp => whatsapp::is_linked(&WhatsAppService::config(app), account),
         _ => false,
     }
 }

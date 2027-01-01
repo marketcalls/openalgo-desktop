@@ -30,7 +30,8 @@ const WAITS_IN_OPENALGO: &str =
     "Your bot asks for your approval. The request waits for you in OpenAlgo.";
 const APPROVED: &str = "Approved. Your bot goes on.";
 const DENIED: &str = "Denied. Your bot is told.";
-const ENDED: &str = "That request has ended, or was answered already.";
+pub(in crate::agent::chat_apps) const ENDED: &str =
+    "That request has ended, or was answered already.";
 const ONLY_THERE: &str = "This request can only be approved in OpenAlgo.";
 const NOT_DECIDED: &str = "OpenAlgo could not take that answer. Answer it in OpenAlgo.";
 
@@ -89,10 +90,10 @@ impl Turn {
             item,
             can_approve: shown.can_approve,
         };
-        let token = cards.hold(sent_to, app.now());
-        let sent = way.ask(&shown.text, &token, shown.can_approve).await;
+        let button = cards.hold(sent_to, app.now());
+        let sent = way.ask(&shown.text, &button, shown.can_approve).await;
         if !sent {
-            cards.drop_one(&token);
+            cards.drop_one(&button.token);
         }
         sent
     }
@@ -108,9 +109,10 @@ impl Turn {
         let asked = answering::approval_of(app, &self.caller(), run_id).await;
         let item = asked.ok().flatten()?;
         let (paused, _) = item.paused?;
-        let level = level.map(str::to_string);
+        let (level, kind) = (level.map(str::to_string), self.account.app);
         let shown = app.blocking(move |ctx| {
-            let mut shown = card::of(&paused, level.as_deref(), |text| masked(ctx, text));
+            let whole = |text: &str| messenger::shows_whole(kind, text);
+            let mut shown = card::of(&paused, level.as_deref(), |t| masked(ctx, t), whole);
             shown.text = masked(ctx, &shown.text);
             Ok(shown)
         });

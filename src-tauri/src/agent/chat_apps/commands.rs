@@ -37,6 +37,23 @@ pub(crate) enum Command {
     TalkTo(String),
 }
 
+impl Command {
+    /// The command `name` with `args` is, of those about the bots a paired
+    /// account talks to. "bot" without a number that can be read lists them.
+    pub(crate) fn of_the_bots(name: &str, args: &[String]) -> Option<Command> {
+        match name {
+            "new" => Some(Command::New),
+            "stop" => Some(Command::Stop),
+            "bots" => Some(Command::Bots),
+            "bot" => match args {
+                [number] => Some(number.parse().map_or(Command::Bots, Command::Bot)),
+                _ => Some(Command::Bots),
+            },
+            _ => None,
+        }
+    }
+}
+
 /// What a command came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Said {
@@ -149,6 +166,14 @@ async fn with_the_bots(
     Ok(bot.map_or(Said::BotGone, Said::TalksTo))
 }
 
+/// What the commands of `app` begin with.
+fn slash(app: ChannelName) -> &'static str {
+    match app {
+        ChannelName::Telegram | ChannelName::WhatsApp => "/",
+        _ => "",
+    }
+}
+
 impl Said {
     /// The reply, in the words of `app`.
     pub(crate) fn text(&self, app: ChannelName) -> String {
@@ -191,17 +216,19 @@ impl Said {
             Said::NewChat(bot) => format!("Your next message starts a new chat with {bot}."),
             Said::Stopped => "Stopped.".into(),
             Said::NothingRuns => "Nothing is running.".into(),
-            Said::PickOne(choices) => pick_one(choices, telegram),
+            Said::PickOne(choices) => pick_one(choices, app),
             Said::TalksTo(bot) => {
                 format!("Now talking to {bot}. Your next message starts a new chat with it.")
             }
             Said::NoBot(number) => {
-                let list = if telegram { "/bots" } else { "bots" };
-                format!("There is no bot {number}. Send {list} for the list.")
+                format!(
+                    "There is no bot {number}. Send {}bots for the list.",
+                    slash(app)
+                )
             }
             Said::BotGone => {
-                let list = if telegram { "/bots" } else { "bots" };
-                format!("That bot is not there any more. Send {list} to pick again.")
+                let slash = slash(app);
+                format!("That bot is not there any more. Send {slash}bots to pick again.")
             }
             Said::NotRead => "OpenAlgo could not read this pairing. Try again in a moment.".into(),
         }
@@ -209,23 +236,27 @@ impl Said {
 }
 
 /// The bots to pick from. Telegram shows them as buttons, and lists them only
-/// when there are more than it shows; the other apps list them always.
-fn pick_one(choices: &[Choice], telegram: bool) -> String {
+/// when there are more than it shows; the other apps list them always, and
+/// WhatsApp has no buttons at all.
+fn pick_one(choices: &[Choice], app: ChannelName) -> String {
     let ask = "Which bot do you want to talk to? Your next message starts a new chat with it.";
     let more = choices.len() > MOST_BUTTONS;
-    if telegram && !more {
+    if app == ChannelName::Telegram && !more {
         return ask.into();
     }
     let named = choices.iter().enumerate();
     let list: Vec<String> = named
         .map(|(i, choice)| format!("{}. {}", i + 1, choice.name))
         .collect();
-    let mut text = format!("{}\n\n{}", ask, list.join("\n"));
-    if more {
-        let bot = if telegram { "/bot" } else { "bot" };
-        text += &format!(
-            "\n\nSend {bot} and a number to pick one not shown as a button, such as {bot} 2."
+    let list = list.join("\n");
+    if app == ChannelName::WhatsApp {
+        return format!(
+            "{list}\n\nSend /bot and a number to talk to that bot. Your next message starts a \
+             new chat with it."
         );
     }
-    text
+    let bot = format!("{}bot", slash(app));
+    let typed =
+        format!("\n\nSend {bot} and a number to pick one not shown as a button, such as {bot} 2.");
+    format!("{ask}\n\n{list}{}", if more { &typed } else { "" })
 }

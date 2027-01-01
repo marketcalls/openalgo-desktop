@@ -109,6 +109,24 @@ pub(crate) fn press(from: i64, chat: i64, id: i64, data: &str) -> Value {
     }})
 }
 
+/// Nothing from `kind` waits to be read and no answer is being written or
+/// followed.
+pub(crate) async fn settled(h: &Harness, kind: ChannelName) {
+    let app = h.ctx();
+    let lane = app.agent.chat_apps().arrived().of(app, kind);
+    let quiet = async {
+        loop {
+            app.agent.runs().wait_idle().await;
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            if lane.pending() == 0 && app.agent.runs().running_ids().is_empty() {
+                return;
+            }
+        }
+    };
+    within("the chats to be quiet", quiet).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+}
+
 pub(crate) struct Telegram {
     pub h: Harness,
     pub fake: Arc<Fake>,
@@ -204,25 +222,8 @@ impl Telegram {
         assert_eq!(s, StatusCode::OK, "{}", v);
     }
 
-    /// Nothing waits to be read and no answer is being written or followed.
     pub async fn settled(&self) {
-        let app = self.h.ctx();
-        let lane = app
-            .agent
-            .chat_apps()
-            .arrived()
-            .of(app, ChannelName::Telegram);
-        let quiet = async {
-            loop {
-                app.agent.runs().wait_idle().await;
-                tokio::time::sleep(Duration::from_millis(30)).await;
-                if lane.pending() == 0 && app.agent.runs().running_ids().is_empty() {
-                    return;
-                }
-            }
-        };
-        within("the chats to be quiet", quiet).await;
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        settled(&self.h, ChannelName::Telegram).await;
     }
 
     /// The trader pairs their account.

@@ -3,6 +3,7 @@
 //! (`services/agent/channels.py`).
 
 use super::store::{self, Account, Pairing, Switches};
+use super::whatsapp;
 use crate::agent::chat::signed_out;
 use crate::agent::check_backs::page::{input, on_rows};
 use crate::agent::events;
@@ -10,6 +11,7 @@ use crate::agent::reply::Refusal;
 use crate::error::Result as Stored;
 use crate::messaging::channels::ChannelName;
 use crate::messaging::telegram::db as telegram;
+use crate::messaging::whatsapp::db as linked;
 use crate::session::of_the_app;
 use crate::state::AppState;
 use rusqlite::Connection;
@@ -25,6 +27,10 @@ const NOT_CHANGED: &str = "Could not change the chat app";
 const NOT_UNPAIRED: &str = "Could not unpair the chat app";
 const NO_CODE: &str = "Could not make a code. Try again.";
 const SEND_ONE: &str = "Send trading or enabled, true or false";
+const NEEDS_A_CODE: &str = "That chat app pairs with a code";
+const LINK_FIRST: &str = "Link WhatsApp on the WhatsApp page first.";
+const LINKED_BY_ANOTHER: &str = "WhatsApp is linked to OpenAlgo by another user.";
+const NOT_TURNED_ON: &str = "Could not turn on WhatsApp";
 const NOT_STORED: &str = "OpenAlgo could not save the pairing. Try again in a moment.";
 
 /// The bot of an app, which a code is sent to.
@@ -53,6 +59,22 @@ impl AppBot {
     }
 }
 
+/// The linked WhatsApp device: whether there is one, whether `user` linked it,
+/// and whether it is connected (the web's `_whatsapp_device`).
+fn device_json(device: &linked::WaConfig, user: &str) -> Value {
+    json!({
+        "linked": device.is_paired,
+        "yours": whatsapp::linked_to(device, user).is_some(),
+        "running": device.is_active,
+    })
+}
+
+/// Whether the account of a pairing is still there. A phone that is linked
+/// again is not the one that was turned on.
+fn is_there(pairing: &Pairing, device: &linked::WaConfig) -> bool {
+    pairing.account.app != ChannelName::WhatsApp || whatsapp::is_linked(device, &pairing.account)
+}
+
 /// What to do first where an app has no bot running.
 fn no_bot(app: ChannelName) -> Refusal {
     let why = match app {
@@ -77,10 +99,13 @@ fn known(app: &str) -> Reply<ChannelName> {
 pub async fn list(app: &Arc<AppState>, user: &str) -> Reply<Value> {
     let user = user.to_string();
     let data = on_rows(app, UNREADABLE, move |ctx, conn| {
-        let paired = store::of_user(conn, &user)?;
+        let device = linked::get_config(conn)?;
+        let mut paired = store::of_user(conn, &user)?;
+        paired.retain(|pairing| is_there(pairing, &device));
         Ok(Ok(json!({
             "channels": paired.iter().map(Pairing::to_json).collect::<Vec<_>>(),
             "telegram": AppBot::of(ctx, conn, ChannelName::Telegram)?.to_json(),
+            "whatsapp": device_json(&device, &user),
         })))
     });
     Ok(json!({"status": "success", "data": data.await?}))
@@ -108,6 +133,29 @@ pub async fn make_code(app: &Arc<AppState>, user: &str, named: &str) -> Reply<Va
             "bot_username": bot.name,
         },
     }))
+}
+
+/// `POST /agent/api/channels/{app}`: turn on WhatsApp for the trader who linked
+/// it to OpenAlgo; it needs no code.
+pub async fn turn_on(app: &Arc<AppState>, user: &str, named: &str) -> Reply<Value> {
+    if known(named)? != ChannelName::WhatsApp {
+        return Err(Refusal::new(404, NEEDS_A_CODE, None));
+    }
+    let (user, now) = (user.to_string(), app.now());
+    let made = on_rows(app, NOT_TURNED_ON, move |_, conn| {
+        let device = linked::get_config(conn)?;
+        let Some(account) = whatsapp::linked_to(&device, &user) else {
+            let why = match device.is_paired {
+                true => LINKED_BY_ANOTHER,
+                false => LINK_FIRST,
+            };
+            return Ok(Err(Refusal::new(409, why, Some(json!({"kind": "config"})))));
+        };
+        Ok(Ok(store::pair(conn, &user, &account, now)?))
+    });
+    let made = made.await?;
+    events::channels_changed(app);
+    Ok(json!({"status": "success", "data": made.to_json()}))
 }
 
 /// `PATCH /agent/api/channels/{app}` `{trading, enabled}`: whether orders can

@@ -14,7 +14,8 @@
 //! after each login, every five minutes when it changed, and at stop. A
 //! logout by WhatsApp clears the stored session (unless a newer pairing
 //! replaced it) and every surface then says to pair again. Slash commands
-//! from the paired owner run on a worker task owned by the same run.
+//! from the paired owner, and what they write to their Agent bots in the chat
+//! with themselves (`incoming`), run on a worker task owned by the same run.
 //!
 //! Both tasks are `tasks`; this module keeps the service that owns them.
 //! Messages about a scalping stop wait for the connection in `stop_notices`.
@@ -22,7 +23,9 @@
 pub mod commands;
 pub mod db;
 pub mod http;
+mod incoming;
 pub mod page;
+mod sent;
 mod stop_notices;
 pub mod store;
 mod tasks;
@@ -36,6 +39,7 @@ use crate::messaging::channels::formatting::{build_message, AlertMessage};
 use crate::messaging::channels::notice;
 use crate::messaging::format::redact_phone;
 use crate::state::AppState;
+use incoming::Incoming;
 use parking_lot::RwLock;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -49,7 +53,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use whatsapp_rust::bot::Bot;
 use whatsapp_rust::pair_code::PairCodeOptions;
-use whatsapp_rust::prelude::{Event, EventKind, MessageExt};
+use whatsapp_rust::prelude::{Event, EventKind};
 use whatsapp_rust::transport::TokioWebSocketTransportFactory;
 use whatsapp_rust::{Client, Jid, TokioRuntime};
 
@@ -192,13 +196,7 @@ enum Raw {
     Code(String),
     Connected,
     LoggedOut,
-    Message {
-        is_from_me: bool,
-        is_group: bool,
-        sender: String,
-        chat: String,
-        text: String,
-    },
+    Message(Incoming),
 }
 
 /// What a sender of a slash command is told when it is not the owner.
@@ -380,6 +378,7 @@ pub struct WhatsAppService {
     /// Clients built so far (pairing and bot), for tests.
     builds: AtomicU64,
     stop_notices: stop_notices::StopNotices,
+    sent: sent::SentTexts,
     /// The device, when a test plays it.
     #[cfg(test)]
     pub(crate) phone: RwLock<Option<Arc<testkit::Phone>>>,
@@ -403,6 +402,7 @@ impl WhatsAppService {
             settings: RwLock::new(ConnSettings::default()),
             builds: AtomicU64::new(0),
             stop_notices: stop_notices::StopNotices::default(),
+            sent: sent::SentTexts::default(),
             #[cfg(test)]
             phone: RwLock::new(None),
         }
@@ -567,13 +567,7 @@ impl WhatsAppService {
                     Event::PairingCode { code, .. } => Some(Raw::Code(code.clone())),
                     Event::Connected(_) => Some(Raw::Connected),
                     Event::LoggedOut(_) => Some(Raw::LoggedOut),
-                    Event::Message(m, info) => Some(Raw::Message {
-                        is_from_me: info.source.is_from_me,
-                        is_group: info.source.is_group,
-                        sender: info.source.sender.to_non_ad_string(),
-                        chat: info.source.chat.to_non_ad_string(),
-                        text: m.text_content().unwrap_or("").to_string(),
-                    }),
+                    Event::Message(m, info) => Some(Raw::Message(Incoming::of(m, info))),
                     _ => None,
                 };
                 let tx = tx.clone();
@@ -797,6 +791,7 @@ impl WhatsAppService {
 
     /// Web `send_sync`. `to` empty means the paired device itself.
     pub async fn send(&self, ctx: &AppState, to: &[String], text: &str) -> Report {
+        self.sent.add(text, ctx.now());
         #[cfg(test)]
         if let Some(phone) = &*self.phone.read() {
             return phone.send(to, text);

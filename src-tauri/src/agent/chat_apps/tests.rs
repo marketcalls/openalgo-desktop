@@ -6,3 +6,5 @@ mod deciding;
 mod pairing;
 mod questions;
 pub(crate) mod telegram_kit;
+mod whatsapp;
+pub(crate) mod whatsapp_kit;

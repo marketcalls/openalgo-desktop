@@ -118,11 +118,12 @@ fn not_here(paused: &PausedState, what: &str) -> Option<String> {
 }
 
 /// The request of a paused run, as it may leave OpenAlgo: `masked` is how a
-/// text does.
+/// text does, and `shows_whole` whether the app shows it letter for letter.
 pub(super) fn of(
     paused: &PausedState,
     level: Option<&str>,
     masked: impl Fn(&str) -> String,
+    shows_whole: impl Fn(&str) -> bool,
 ) -> Shown {
     let calls = paused.calls.iter();
     let mut what = calls.map(lines).collect::<Vec<_>>().join("\n\n");
@@ -146,7 +147,7 @@ pub(super) fn of(
     };
     if not_here.is_none() {
         let text = with("Approve it?");
-        if masked(&text) == text {
+        if masked(&text) == text && shows_whole(&text) {
             return Shown {
                 text,
                 can_approve: true,

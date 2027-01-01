@@ -1,19 +1,22 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type ChannelListing,
   type ChatChannel,
   listChannels,
   makePairingCode,
   type PairingCode,
+  turnOnChannel,
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { AnswerSwitch, EndButton, type Kind, TradingSwitch } from './ChatAppSwitches'
 import { CopyButton } from './CopyButton'
+import { CHANNELS } from './chatAppNames'
 import { SettingsGroup, SettingsItem } from './SettingsList'
-import { telegramStatus } from './settingsStatus'
+import { telegramStatus, whatsappStatus } from './settingsStatus'
 import { useSecondsLeft } from './useSecondsLeft'
 
 export {
@@ -29,7 +32,7 @@ export {
 
 /**
  * The chat apps the trader talks to their bots from: Telegram, paired with a
- * one-time code.
+ * one-time code, and WhatsApp, turned on by the trader who linked it.
  *
  * Desktop: the web's other apps join as they are built.
  */
@@ -39,12 +42,13 @@ export function ChatAppsGroup() {
   const pairedOf = (kind: Kind) =>
     listing.data?.channels.find((channel) => channel.kind === kind) ?? null
   const telegram = pairedOf('telegram')
+  const whatsapp = listing.data?.whatsapp.yours ? pairedOf('whatsapp') : null
   const toggle = (kind: Kind) => setOpen((was) => (was === kind ? null : kind))
 
   return (
     <SettingsGroup
       label="Chat apps"
-      footnote="Only the account you pair reaches your bots; messages and button presses from anyone else are ignored. A new OpenAlgo password unpairs every app."
+      footnote="Only the account you pair reaches your bots, and on WhatsApp only your chat with yourself; messages and button presses from anyone else are ignored. A new OpenAlgo password unpairs every app."
     >
       <SettingsItem
         title="Telegram"
@@ -57,6 +61,19 @@ export function ChatAppsGroup() {
           <PairedTelegram channel={telegram} />
         ) : (
           <PairTelegram running={listing.data?.telegram.running ?? false} />
+        )}
+      </SettingsItem>
+      <SettingsItem
+        title="WhatsApp"
+        status={whatsappStatus(listing.data, listing.isError)}
+        action={whatsapp ? 'Manage' : 'Turn on'}
+        open={open === 'whatsapp'}
+        onToggle={() => toggle('whatsapp')}
+      >
+        {whatsapp ? (
+          <WhatsAppOn channel={whatsapp} running={listing.data?.whatsapp.running ?? false} />
+        ) : (
+          <TurnOnWhatsApp device={listing.data?.whatsapp ?? null} />
         )}
       </SettingsItem>
     </SettingsGroup>
@@ -130,6 +147,72 @@ function PairedTelegram({ channel }: { channel: ChatChannel }) {
       <AnswerSwitch kind="telegram" enabled={channel.enabled} />
       <TradingSwitch kind="telegram" trading={channel.trading} />
       <EndButton kind="telegram" label="Unpair" />
+    </div>
+  )
+}
+
+function TurnOnWhatsApp({ device }: { device: ChannelListing['whatsapp'] | null }) {
+  const queryClient = useQueryClient()
+  const turnOn = useMutation({
+    mutationFn: () => turnOnChannel('whatsapp'),
+    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
+  })
+
+  if (!device?.linked) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Link your WhatsApp on the{' '}
+        <Link to="/whatsapp" className="underline underline-offset-2">
+          WhatsApp page
+        </Link>{' '}
+        first. Your bots then answer in your chat with yourself.
+      </p>
+    )
+  }
+  if (!device.yours) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        WhatsApp is linked to OpenAlgo by another user. Only the user who linked it can turn it on.
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Every message you send yourself in WhatsApp (Message yourself) goes to your bot, and its
+        answer comes back there. Your chats with anyone else never reach your bots.
+      </p>
+      <Button type="button" size="sm" onClick={() => turnOn.mutate()} disabled={turnOn.isPending}>
+        Turn on WhatsApp
+      </Button>
+      {turnOn.isError ? (
+        <p role="alert" className="text-sm text-loss">
+          {agentErrorMessage(turnOn.error, 'Could not turn on WhatsApp')}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function WhatsAppOn({ channel, running }: { channel: ChatChannel; running: boolean }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Messages {channel.label} sends itself go to your bots, and their answers come back there.
+        Send /bots there to pick a bot, /new for a new chat and /stop to stop an answer.
+      </p>
+      {running ? null : (
+        <p className="text-sm text-muted-foreground">
+          OpenAlgo's WhatsApp bot is stopped, so nothing arrives. Start it on the{' '}
+          <Link to="/whatsapp" className="underline underline-offset-2">
+            WhatsApp page
+          </Link>
+          .
+        </p>
+      )}
+      <AnswerSwitch kind="whatsapp" enabled={channel.enabled} />
+      <TradingSwitch kind="whatsapp" trading={channel.trading} />
+      <EndButton kind="whatsapp" label="Turn off" />
     </div>
   )
 }

@@ -2,11 +2,11 @@
 //! run (restore the sealed session, stay connected, save the session back,
 //! and hand owner commands to its worker).
 
+use super::db;
+use super::incoming::{on_message, Job, Own};
 use super::store::SnapshotStore;
-use super::{commands, db};
 use super::{
-    jid_to_phone, route_command, ConnSettings, PairEvent, Raw, WaRoute, LOGGED_OUT_MESSAGE,
-    PAIR_TIMEOUT_MESSAGE, STOP_JOIN,
+    jid_to_phone, ConnSettings, PairEvent, Raw, LOGGED_OUT_MESSAGE, PAIR_TIMEOUT_MESSAGE, STOP_JOIN,
 };
 use crate::messaging::format::redact_phone;
 use crate::state::AppState;
@@ -335,16 +335,14 @@ async fn mark_running(c: &AppState, client: &Arc<Client>) {
     svc.emit_status(c).await;
 }
 
-type Command = (String, String, String);
-
-/// Slash commands run one at a time on a worker owned by this run.
-fn command_worker(ctx: &Weak<AppState>) -> (mpsc::Sender<Command>, JoinHandle<()>) {
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(32);
+/// What the owner sends is done one at a time on a worker owned by this run.
+fn command_worker(ctx: &Weak<AppState>) -> (mpsc::Sender<Job>, JoinHandle<()>) {
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Job>(32);
     let wctx = ctx.clone();
     let worker: JoinHandle<()> = tokio::spawn(async move {
-        while let Some((chat, sender, text)) = cmd_rx.recv().await {
+        while let Some(job) = cmd_rx.recv().await {
             let Some(c) = wctx.upgrade() else { return };
-            commands::dispatch(&c, &chat, &sender, &text).await;
+            job.run(&c).await;
         }
     });
     (cmd_tx, worker)
@@ -358,7 +356,7 @@ async fn until_end(
     cancel: &CancellationToken,
     handle: &mut BotHandle,
     rx: &mut mpsc::Receiver<Raw>,
-    cmd_tx: &mpsc::Sender<Command>,
+    cmd_tx: &mpsc::Sender<Job>,
     saver: &mut Saver,
     s: &ConnSettings,
 ) -> (RunEnd, bool) {
@@ -379,7 +377,7 @@ async fn until_end(
                         mark_connected(&c, &client).await;
                     }
                     Raw::LoggedOut => break RunEnd::LoggedOut,
-                    ev @ Raw::Message { .. } => on_message(ctx, &c, &client, cmd_tx, ev),
+                    Raw::Message(message) => on_message(&c, &Own::of(&client), cmd_tx, message),
                     _ => {}
                 }
             }
@@ -409,62 +407,6 @@ async fn mark_connected(c: &AppState, client: &Client) {
         let _ = c.sqlite.conn().and_then(|cn| db::set_active(&cn, true));
         tracing::info!("WhatsApp connection is back");
         c.messaging.whatsapp.emit_status(c).await;
-    }
-}
-
-/// A message: a slash command `route_command` lets through goes to the
-/// command worker, and one it refuses is answered.
-fn on_message(
-    ctx: &Weak<AppState>,
-    c: &AppState,
-    client: &Client,
-    cmd_tx: &mpsc::Sender<Command>,
-    ev: Raw,
-) {
-    let Raw::Message {
-        is_from_me,
-        is_group,
-        sender,
-        chat,
-        text,
-    } = ev
-    else {
-        return;
-    };
-    let text = text.trim().to_string();
-    if !text.starts_with('/') {
-        return;
-    }
-    let own: Vec<String> = [client.get_pn(), client.get_lid()]
-        .into_iter()
-        .flatten()
-        .map(|j| j.to_non_ad_string())
-        .collect();
-    match route_command(
-        is_from_me,
-        is_group,
-        &chat,
-        &own,
-        &c.messaging.whatsapp_replies,
-        c.now(),
-    ) {
-        WaRoute::Dispatch => {}
-        WaRoute::Drop => return,
-        WaRoute::Reply(m) => {
-            tracing::debug!("WhatsApp command from someone other than the owner refused");
-            let to = vec![chat.clone()];
-            let text = m.to_string();
-            let weak = ctx.clone();
-            c.spawn(async move {
-                if let Some(c) = weak.upgrade() {
-                    c.messaging.whatsapp.send(&c, &to, &text).await;
-                }
-            });
-            return;
-        }
-    }
-    if cmd_tx.try_send((chat, sender, text)).is_err() {
-        tracing::warn!("WhatsApp command dropped: too many waiting");
     }
 }
 

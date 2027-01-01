@@ -38,7 +38,7 @@ fn an_order() -> Value {
 }
 
 fn shown(paused: &PausedState) -> Shown {
-    of(paused, None, str::to_string)
+    of(paused, None, str::to_string, |_| true)
 }
 
 #[test]
@@ -47,6 +47,7 @@ fn an_order_is_shown_with_every_argument() {
         &one("place_order", an_order()),
         Some("Ask first"),
         str::to_string,
+        |_| true,
     );
     assert!(asked.can_approve, "{}", asked.text);
     let lines: Vec<&str> = asked.text.lines().collect();
@@ -106,9 +107,13 @@ fn what_is_not_shown_whole_is_not_approved_there() {
     assert!(!asked.can_approve, "what runs is not what is shown");
 
     let masks = |text: &str| text.replace("SBIN", "***");
-    let asked = of(&whole, None, masks);
+    let asked = of(&whole, None, masks, |_| true);
     assert!(!asked.can_approve);
     assert!(!asked.text.contains("SBIN"), "{}", asked.text);
+
+    let asked = of(&whole, None, str::to_string, |text| !text.contains("SBIN"));
+    assert!(!asked.can_approve, "the app draws something else");
+    assert!(asked.text.contains(PART_HIDDEN), "{}", asked.text);
 
     let mut long = an_order();
     long["strategy"] = json!("x".repeat(MOST));

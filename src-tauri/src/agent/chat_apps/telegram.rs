@@ -4,6 +4,7 @@
 //! stops when that is stopped.
 
 use super::bridge;
+use super::held::Button;
 use super::messenger::{leaves, Messenger};
 use super::store::Account;
 use crate::messaging::telegram::api::BotApi;
@@ -124,11 +125,11 @@ impl Messenger for Telegram {
         self.send_message(self.message(message)).await
     }
 
-    async fn ask(&self, text: &str, token: &str, can_approve: bool) -> bool {
-        let button = |label: &str, answer: &str| json!({"text": label, "callback_data": format!("{}{}", answer, token)});
-        let mut row = vec![button("Deny", DENY)];
+    async fn ask(&self, text: &str, button: &Button, can_approve: bool) -> bool {
+        let one = |label: &str, answer: &str| json!({"text": label, "callback_data": format!("{}{}", answer, button.token)});
+        let mut row = vec![one("Deny", DENY)];
         if can_approve {
-            row.insert(0, button("Approve", APPROVE));
+            row.insert(0, one("Approve", APPROVE));
         }
         let mut message = self.message(text);
         message["reply_markup"] = json!({"inline_keyboard": [row]});

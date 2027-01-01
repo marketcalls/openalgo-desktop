@@ -15,7 +15,7 @@
 //!   the ones that were sent, under the tokens of their buttons.
 //! - `questions`: the question of a report that was sent to an app, which the
 //!   next message from there answers.
-//! - `messenger`: how an app is written to; `telegram`: that one.
+//! - `messenger`: how an app is written to; `telegram`, `whatsapp`: these two.
 //!
 //! Nothing is answered while nobody is signed in to OpenAlgo: a code is taken,
 //! and a bot answers, in the app's own session
@@ -33,6 +33,7 @@ pub mod pairing;
 pub(crate) mod questions;
 pub mod store;
 pub(crate) mod telegram;
+pub(crate) mod whatsapp;
 
 use crate::agent::also_send::deliver::Lanes;
 use crate::agent::prompts::PromptSection;
@@ -47,7 +48,7 @@ pub struct ChatApps {
     /// How often the paired accounts are answered: apart from the strangers,
     /// who could spend a limit they shared.
     replies: ReplyLimiter,
-    /// The requests sent with buttons.
+    /// The requests that were sent for the trader's approval.
     cards: held::Cards,
     /// The questions of the reports that were sent.
     questions: questions::Questions,

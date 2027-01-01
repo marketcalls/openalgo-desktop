@@ -86,8 +86,8 @@ fn a_button_answers_its_request_for_a_day() {
     let conn = store();
     let card = card_for(&paired(&conn));
     let cards = Cards::default();
-    let token = cards.hold(card.clone(), now());
-    let other = cards.hold(card, now());
+    let token = cards.hold(card.clone(), now()).token;
+    let other = cards.hold(card, now()).token;
     assert_ne!(token, other);
     assert_eq!(token.len(), 12);
     assert_eq!(cards.of(&token, now()).unwrap().item, 3);
@@ -103,13 +103,42 @@ fn a_button_answers_its_request_for_a_day() {
     assert!(cards.of(&other, now()).is_none());
 }
 
+/// Where the answer is typed, its number says which request it is for.
+#[test]
+fn a_number_names_one_request_of_the_account_it_was_sent_to() {
+    let conn = store();
+    let card = card_for(&paired(&conn));
+    let cards = Cards::default();
+    let me = card.account.clone();
+    assert!(!cards.any_of(&me, now()));
+    let sent: Vec<Button> = (0..MOST).map(|_| cards.hold(card.clone(), now())).collect();
+    let mut numbers: Vec<u16> = sent.iter().map(|b| b.number).collect();
+    assert!(numbers.iter().all(|n| NUMBERS.contains(n)));
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), MOST, "no two have the same");
+
+    let day = Duration::hours(24);
+    for button in &sent {
+        let named = cards.numbered(&me, button.number, now());
+        assert_eq!(named.as_ref(), Some(&button.token));
+        for other in [account("8", "7"), account("7", "-100")] {
+            assert!(cards.numbered(&other, button.number, now()).is_none());
+        }
+        assert!(cards.numbered(&me, button.number, now() + day).is_none());
+    }
+    assert!(cards.any_of(&me, now()));
+    assert!(!cards.any_of(&account("8", "7"), now()));
+    assert!(!cards.any_of(&me, now() + day));
+}
+
 #[test]
 fn the_oldest_requests_go_first() {
     let conn = store();
     let card = card_for(&paired(&conn));
     let cards = Cards::default();
     let tokens: Vec<String> = (0..MOST + 2)
-        .map(|_| cards.hold(card.clone(), now()))
+        .map(|_| cards.hold(card.clone(), now()).token)
         .collect();
     let kept = tokens.iter().filter(|t| cards.of(t, now()).is_some());
     assert_eq!(kept.count(), MOST);

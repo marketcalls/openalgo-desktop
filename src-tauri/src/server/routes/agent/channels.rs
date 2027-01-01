@@ -26,6 +26,7 @@ pub fn table() -> Vec<RouteSpec> {
     let one = "/agent/api/channels/{kind}";
     vec![
         spec("/agent/api/channels", Method::GET, || get(list)),
+        spec(one, Method::POST, || post(turn_on)),
         spec(one, Method::PATCH, || {
             patch(change).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
@@ -39,6 +40,11 @@ pub fn table() -> Vec<RouteSpec> {
 /// `GET`: the paired apps, and whether each app's bot can be reached.
 pub async fn list(State(ctx): Ctx, Caller(c): ApiCaller) -> Response {
     answer(pairing::list(&ctx, &c.user).await, StatusCode::OK)
+}
+
+/// `POST /{kind}`: turn on the app the trader linked to OpenAlgo.
+pub async fn turn_on(State(ctx): Ctx, Caller(c): ApiCaller, Path(kind): Path<String>) -> Response {
+    answer(pairing::turn_on(&ctx, &c.user, &kind).await, StatusCode::OK)
 }
 
 /// `POST /{kind}/code`: a one-time code that pairs the trader's account.

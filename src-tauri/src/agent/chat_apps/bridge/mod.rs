@@ -21,6 +21,7 @@
 mod deciding;
 mod reading;
 
+pub(super) use deciding::ENDED;
 pub(crate) use deciding::{press, Pressed};
 
 use super::messenger::{self, leaves, tell};
