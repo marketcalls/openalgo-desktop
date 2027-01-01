@@ -97,6 +97,8 @@ export interface AgentPendingConfirm {
   runId: string
   sessionId: string
   requirements: ConfirmRequirement[]
+  /** The orders it asks for go to the sandbox, as its bot trades there. */
+  paper: boolean
 }
 
 export interface AgentMessage {
@@ -188,8 +190,10 @@ export interface UseAgentStreamOptions {
    * send open a new conversation in the same round trip.
    */
   conversationId?: number | null
-  /** The model row to run. Omitted means the configured default. */
+  /** The model row to run. Omitted means the chat's own, its bot's, or the configured default. */
   modelId?: number | null
+  /** The bot a new conversation is opened with; null is the built-in bot. */
+  botId?: number | null
   reasoningEffort?: ReasoningEffort | null
   /**
    * Whether this session is asking for order tools. The backend ANDs this with
@@ -474,6 +478,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             runId: frame.run_id,
             sessionId: frame.session_id,
             requirements: frame.requirements ?? [],
+            paper: frame.paper === true,
           }
           draft.streaming = false
           scheduleFlush()
@@ -609,6 +614,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       const {
         surface: hookSurface = 'chat',
         modelId,
+        botId,
         reasoningEffort,
         tradingEnabled,
         getChartContext,
@@ -624,6 +630,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         trading_enabled: Boolean(tradingEnabled),
       }
       if (modelId != null) body.model_id = modelId
+      // An open conversation has its bot, which the server reads.
+      if (botId != null && conversationIdRef.current === null) body.bot_id = botId
       if (reasoningEffort) body.reasoning_effort = reasoningEffort
       if (chartContext) body.chart_context = chartContext
 

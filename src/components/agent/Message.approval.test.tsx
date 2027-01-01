@@ -18,24 +18,40 @@ vi.mock('@/api/client', () => ({ webClient: client }))
 
 import { Message } from './Message'
 
-const paused = createAgentMessage('assistant', '', {
-  pending: {
-    runId: 'run-1',
-    sessionId: 'session-1',
-    requirements: [
-      {
-        id: 'req-1',
-        tool_call_id: 'call-1',
-        tool_name: 'cancel_all_orders',
-        args: {},
-        missing: [],
-        kind: 'confirmation',
-      },
-    ],
-  },
-})
+const pausedFor = (paper: boolean, tool = 'cancel_all_orders') =>
+  createAgentMessage('assistant', '', {
+    pending: {
+      runId: 'run-1',
+      sessionId: 'session-1',
+      paper,
+      requirements: [
+        {
+          id: 'req-1',
+          tool_call_id: 'call-1',
+          tool_name: tool,
+          args: {},
+          missing: [],
+          kind: 'confirmation',
+        },
+      ],
+    },
+  })
+const paused = pausedFor(false)
 
 describe('the approval card', () => {
+  const sandbox = 'This bot trades in the sandbox. What you approve goes there, not to your broker.'
+
+  it.each([
+    ['its run was bound to the sandbox', pausedFor(true), false, true],
+    ['its bot was moved to the sandbox since', pausedFor(false), true, true],
+    ['neither', pausedFor(false), false, false],
+    ['it saves a flow, which places nothing', pausedFor(true, 'save_flow'), true, false],
+  ])('says an order goes to the sandbox when %s', (_case, message, sandboxBot, said) => {
+    renderWithQuery(<Message message={message} onConfirm={vi.fn()} sandboxBot={sandboxBot} />)
+
+    expect(screen.queryAllByText(sandbox)).toHaveLength(said ? 1 : 0)
+  })
+
   it('cannot be decided while the turn is still running', () => {
     const onConfirm = vi.fn()
     renderWithQuery(<Message message={paused} onConfirm={onConfirm} busy />)

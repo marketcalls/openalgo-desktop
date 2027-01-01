@@ -55,9 +55,12 @@ function SmartOrderSends({ args, runId }: { args: Record<string, unknown>; runId
 export function OrderApproval({
   requirement,
   runId,
+  toSandbox = false,
 }: {
   requirement: ApprovalRequest
   runId?: string
+  /** The order goes to the sandbox for its bot's sake, whatever mode the app is in. */
+  toSandbox?: boolean
 }) {
   const { sentence, details } = describeApproval(requirement)
   const closing = closedBy(requirement)
@@ -70,7 +73,11 @@ export function OrderApproval({
       {smart && <SmartOrderSends args={requirement.args ?? {}} runId={runId} />}
       {closing !== undefined && (
         <div className="mt-1">
-          <RunningStrategies mode={shownMode(appMode)} closing={closing} className="text-xs" />
+          <RunningStrategies
+            mode={toSandbox ? 'sandbox' : shownMode(appMode)}
+            closing={closing}
+            className="text-xs"
+          />
         </div>
       )}
       {details.length > 0 && (

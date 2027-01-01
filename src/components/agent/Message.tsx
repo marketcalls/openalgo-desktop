@@ -342,10 +342,12 @@ function PendingConfirm({
   pending,
   onConfirm,
   busy,
+  sandboxBot,
 }: {
   pending: NonNullable<AgentMessage['pending']>
   onConfirm: (decisions: Record<string, boolean>) => void
   busy: boolean
+  sandboxBot: boolean
 }) {
   const decide = useCallback(
     (approved: boolean) => {
@@ -374,11 +376,21 @@ function PendingConfirm({
         isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])
     )
 
+  // The run was bound to the sandbox, or its bot was moved there since: the
+  // server sends the order there either way.
+  const toSandbox = pending.paper || sandboxBot
+  const placesOrders = pending.requirements.some(({ tool_name }) => !isSaveTool(tool_name))
+
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/60 bg-amber-50 p-3 dark:border-amber-600/60 dark:bg-amber-950/40">
       <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
         This turn is waiting for your approval.
       </p>
+      {toSandbox && placesOrders && (
+        <p className="text-xs text-amber-900 dark:text-amber-200">
+          This bot trades in the sandbox. What you approve goes there, not to your broker.
+        </p>
+      )}
       <ul className="space-y-1">
         {pending.requirements.map((requirement: ConfirmRequirement) =>
           isSaveTool(requirement.tool_name) ? (
@@ -394,7 +406,11 @@ function PendingConfirm({
               className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
             >
               {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
-              <OrderApproval requirement={requirement} runId={pending.runId} />
+              <OrderApproval
+                requirement={requirement}
+                runId={pending.runId}
+                toSandbox={toSandbox}
+              />
             </li>
           )
         )}
@@ -446,6 +462,8 @@ export interface MessageProps {
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
   showUsage?: boolean
+  /** The chat's bot trades in the sandbox, so an order waiting here goes there. */
+  sandboxBot?: boolean
   className?: string
 }
 
@@ -461,6 +479,7 @@ export const Message = memo(function Message({
   onRetry,
   busy = false,
   showUsage = false,
+  sandboxBot = false,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -548,7 +567,12 @@ export const Message = memo(function Message({
       {message.streaming && empty && <ThinkingIndicator />}
       <Notices notices={message.notices} />
       {message.pending && onConfirm && (
-        <PendingConfirm pending={message.pending} onConfirm={onConfirm} busy={busy} />
+        <PendingConfirm
+          pending={message.pending}
+          onConfirm={onConfirm}
+          busy={busy}
+          sandboxBot={sandboxBot}
+        />
       )}
       {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not

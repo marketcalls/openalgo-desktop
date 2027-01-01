@@ -377,6 +377,7 @@ async fn persist(
                 run_id: run_id.clone(),
                 session_id: session_id.clone(),
                 requirements,
+                paper: ctx.scope.sandbox_only,
             });
         } else {
             last.push(Frame::Error {

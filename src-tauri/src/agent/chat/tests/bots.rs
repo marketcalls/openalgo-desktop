@@ -1,7 +1,7 @@
 //! Each answer is its own bot's, on every way into a chat: what it is told,
 //! the model, the tools, whether it may place orders and where they go.
 
-use super::live::idle;
+use super::live::{chat_of, idle};
 use super::model::{asked, own_model, registered};
 use super::*;
 use crate::agent::bots::service::UNREADABLE;
@@ -276,10 +276,17 @@ async fn an_approved_order_goes_to_the_sandbox_when_its_bot_trades_there_or_did(
             json!({"name": "Desk", "may_trade": true, "paper": asked_there}),
         )
         .await;
-        let (_, waiting) = ask(h, json!({"bot_id": bot})).await;
+        let (chat, waiting) = ask(h, json!({"bot_id": bot})).await;
+        let case = (asked_there, answered_there);
+        // The card says where the order goes, in the stream and when the
+        // chat is opened again.
+        let kept = chat_of(h, chat).await["messages"][1]["notices"].clone();
+        let card = |c: &Value| c["type"] == "confirm" && c["paper"] == json!(true);
+        assert_eq!(card(waiting.last().unwrap()), asked_there, "{:?}", case);
+        let stored = kept.as_array().unwrap().iter().any(card);
+        assert_eq!(stored, asked_there, "{:?}: {}", case, kept);
         change(h, bot, json!({"paper": answered_there})).await;
         let after = approve(h, &waiting).await;
-        let case = (asked_there, answered_there);
         assert_eq!(live.at_the_broker(), [], "{:?}", case);
         assert_eq!(in_the_sandbox(h).await, 1, "{:?}: {:?}", case, after);
     }
