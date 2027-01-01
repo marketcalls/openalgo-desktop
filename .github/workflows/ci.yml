@@ -403,7 +403,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: OpenScript runner bundle
         run: npm run build:runner-embedded
       - name: Pinned OpenScript engine version
@@ -484,7 +484,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Release and install-smoke gate tests
         # scripts/ci/smoke_gate.py decides which install smoke runs a
         # release may rely on, and release_bundles.py which CI bundles it
@@ -523,6 +523,10 @@ jobs:
         # Every action pinned to a commit with its version beside it, and no
         # checkout but download-stats.yml's leaves its token in the job.
         run: python3 scripts/ci/test_action_pins.py
+      - name: npm install script tests
+        # Every npm install in a workflow and the Dockerfile runs no
+        # package's own install script.
+        run: python3 scripts/ci/test_npm_scripts.py
       - name: CI runner retry and apt retry tests
         # .github/workflows/ci-runner-retry.yml holds a write token: it runs
         # nothing from the branch and re-runs only jobs no runner took; and
@@ -604,7 +608,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             tools/react-doctor/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm ci --prefix tools/react-doctor --ignore-scripts
       - name: React Doctor (errors, Bugs and Security block)
         run: npm run doctor -- --blocking warning --verbose
@@ -628,7 +632,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Vitest with coverage
         # Fails below the coverage thresholds in vitest.config.ts, measured
         # over every file in src/ (not only the ones tests import).
@@ -673,7 +677,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Bound apt network waits
         # A stalled Ubuntu mirror otherwise holds apt-get (run by
         # --with-deps) until the job timeout; fail the request and retry.
@@ -882,7 +886,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Tauri environment report
         # Informational: prints Rust/JS Tauri versions so a mismatch between
         # the tauri crate and @tauri-apps/api is visible in the log.
