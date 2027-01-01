@@ -16,12 +16,23 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod attachments;
 mod bots;
+mod directory;
+mod follow_ups;
+mod kept;
 pub(crate) mod live;
+mod long_chats;
 mod model;
+mod own_bot;
+mod questions;
+pub(crate) mod quick_model;
 mod sent_key;
 mod session_end;
+mod steps;
 mod stream_ends;
+mod switches;
+mod views;
 mod web;
 
 const USER: &str = "trader";
@@ -67,8 +78,16 @@ pub(crate) async fn signed_in(t: TestCtx, script: Vec<Reply>) -> Harness {
     }
 }
 
-/// One frame read off a stream body, or a heartbeat.
+/// The frames of a stream body, less the line under the answer: when that
+/// changes depends on how fast the model is. Its own tests read
+/// [`every_frame`].
 pub(crate) fn frames(body: &str) -> Vec<Value> {
+    let mut all = every_frame(body);
+    all.retain(|f| f["type"] != "status");
+    all
+}
+
+pub(crate) fn every_frame(body: &str) -> Vec<Value> {
     body.split("\n\n")
         .filter_map(|e| e.strip_prefix("data: "))
         .map(|j| serde_json::from_str(j).unwrap())
@@ -365,7 +384,11 @@ async fn tools_run_in_turn_and_their_renderings_follow_them() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
-    assert_eq!(tools, ["get_quote", "draw", "place_order"]);
+    // "draw" has a line in the directory, and ran by its own name all the same.
+    assert_eq!(
+        tools,
+        ["get_quote", "place_order", "describe_tools", "call_tool"]
+    );
     let answers: Vec<&Value> = sent[1]["messages"]
         .as_array()
         .unwrap()
@@ -903,19 +926,23 @@ async fn a_hundred_turns_leave_nothing_behind() {
         h.fake.wait_all_closed(),
     )
     .await;
-    // A spawn reaps the finished tasks; the no-op itself is the +1.
-    h.ctx().spawn(async {});
     assert_eq!(h.ctx().agent.slots().open(), 0, "stream slots left open");
     let tapes = h.ctx().agent.runs().tapes();
     assert!((1..=12).contains(&tapes), "{} tapes kept", tapes);
     h.ctx().agent.stop_all();
     assert_eq!(h.ctx().agent.runs().tapes(), 0, "tapes after a sign-out");
-    assert!(
-        h.ctx().task_count() <= tasks_before + 1,
-        "tasks left behind: {} (from {})",
-        h.ctx().task_count(),
-        tasks_before
-    );
+    // Each answer's end looks for what waits in its chat, in a task. A spawn
+    // reaps the finished ones; the no-op itself is the +1.
+    within("the tasks to end", async {
+        loop {
+            h.ctx().spawn(async {});
+            if h.ctx().task_count() <= tasks_before + 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     assert_eq!(h.fake.sent().len(), 100, "one model request a turn");
 }
 

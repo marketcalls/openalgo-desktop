@@ -6,7 +6,9 @@
 use super::checks::{self, Known};
 use super::store::Owner;
 use super::{choices, history, of_ref, store, Bot, BUILTIN_STAYS, NOT_FOUND};
+use crate::agent::conversations::store::Conversation;
 use crate::agent::events;
+use crate::agent::follow_ups;
 use crate::agent::reply::Refusal;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
@@ -219,9 +221,10 @@ pub async fn delete(
         .blocking(move |ctx| store::delete(&*ctx.sqlite.conn()?, id, &user, now))
         .await
         .map_err(failed("Could not delete the bot"))?;
-    if !removed {
+    let Some(waiting) = removed else {
         return Err(not_found());
-    }
+    };
+    follow_ups::bot_deleted(app, &waiting);
     changed(app, true).await;
     Ok(json!({"status": "success", "message": "Bot deleted"}))
 }
@@ -260,6 +263,18 @@ pub fn of_turn(
         Ok(None) => Err(unreadable(format!("bot {:?} of a chat is gone", id))),
         Err(e) => Err(unreadable(e)),
     }
+}
+
+/// The bot of a chat, for what is done in it without a turn; refused as a
+/// turn is when it cannot be read.
+pub async fn of_chat(
+    app: &Arc<AppState>,
+    chat: &Conversation,
+) -> std::result::Result<Bot, Refusal> {
+    let (id, user) = (chat.bot_id, chat.user_id.clone());
+    app.blocking(move |ctx| Ok(of_turn(&*ctx.sqlite.conn()?, id, &user)))
+        .await
+        .map_err(unreadable)?
 }
 
 /// The bot a new chat is opened with (`bot_id` in the request), which has to

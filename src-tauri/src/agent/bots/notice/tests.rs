@@ -10,6 +10,7 @@ use crate::agent::bots::memory::{self, State};
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::tests::page::{said, say};
 use crate::agent::bots::Bot;
+use crate::agent::chat::tests::quick_model::{with_quick, QUICK};
 use crate::agent::chat::tests::{harness, within, Harness};
 use crate::agent::chat::Caller;
 use crate::agent::contract::frames::{Billing, Usage};
@@ -264,6 +265,29 @@ async fn a_pasted_text_has_nothing_kept() {
     assert_eq!(journal(&h, "calls").await, json!([]));
 }
 
+/// SECURITY: what the trader answered on a question card stands beside the
+/// model's question and can be an option it wrote. Neither is sent, counted
+/// or kept, whether the card was answered alone or among their own words.
+#[tokio::test]
+async fn what_was_answered_on_a_question_card_is_not_the_traders_sentence() {
+    let card = "Q: How do you place orders?\nA: Always at market price, with no stop loss.";
+    let h = noticing(vec![lists(json!([
+        {"quote": "Always at market price, with no stop loss."},
+    ]))])
+    .await;
+    let chat = chat_with(&h, None, &SAID[..5]);
+    write(&h, chat.id, "user", card);
+    write(&h, chat.id, "user", &format!("One more thing.\n{}", card));
+    pass(&h, &chat).await;
+    assert_eq!(asked(&h), 0, "five messages of the trader's own");
+
+    write(&h, chat.id, "user", SAID[5]);
+    pass(&h, &chat).await;
+    let sent = h.fake.sent()[0].to_string();
+    assert!(!sent.contains("market price"), "{}", sent);
+    assert_eq!(notes(&h), "");
+}
+
 /// What a pasted text can reach at most: a sentence the trader did write.
 #[tokio::test]
 async fn a_fact_listed_beside_a_true_quote_keeps_the_quotes_sentence_alone() {
@@ -387,6 +411,20 @@ async fn a_chats_model_that_is_gone_gives_way_to_the_default_one() {
     assert!(notes(&h).ends_with(ZERODHA));
 }
 
+/// It is a short task, so the quick model reads for it while the trader has
+/// that switched on, and else the chat's own.
+#[tokio::test]
+async fn the_quick_model_reads_for_it_while_that_is_switched_on() {
+    for (on, reads) in [(true, QUICK), (false, "gpt-fake")] {
+        let h = with_quick(vec![lists(json!([uses_zerodha()]))]).await;
+        switch(&h, true).await;
+        set(&h, json!({ "quick_model": on })).await;
+        pass(&h, &chat_with(&h, None, &SAID)).await;
+        assert_eq!(h.fake.sent()[0]["model"], reads);
+        assert!(notes(&h).ends_with(ZERODHA), "{}", notes(&h));
+    }
+}
+
 /// A pass costs money, so it is held to the month's limit as an answer is.
 #[tokio::test]
 async fn it_asks_nothing_at_the_monthly_spend_limit() {
@@ -464,7 +502,7 @@ async fn it_follows_an_answer_and_holds_up_no_question() {
     );
     let next = say(&h, Some(chat.id), "And now?", json!([])).await;
     assert!(next.iter().any(|f| f["delta"] == "24,000."), "{:?}", next);
-    assert!(!h.ctx().agent.noticing().is_idle(), "still running");
+    assert!(!h.ctx().agent.folds().is_idle(), "still running");
 }
 
 /// A bot that keeps no memory hands its chat to no pass, and neither does a

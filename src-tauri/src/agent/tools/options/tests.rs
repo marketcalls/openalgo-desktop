@@ -289,6 +289,50 @@ async fn the_chain_tool_sends_the_corrected_exchange_and_expiry() {
     assert_eq!(b["underlying"], "NIFTY");
 }
 
+/// A leg the broker sent nothing for is null to the Agent, with a sentence
+/// saying so, while a client of `/api/v1/optionchain` keeps the web's zero.
+#[tokio::test]
+async fn the_agent_reads_a_missing_open_interest_as_missing() {
+    let kit = Kit::new();
+    let quote = |symbol: &str, exchange: &str, ltp: f64, oi: i64| Quote {
+        symbol: symbol.into(),
+        exchange: exchange.into(),
+        ltp,
+        oi,
+        ..Default::default()
+    };
+    kit.mock.set_quote(quote("NIFTY", "NSE_INDEX", 24510.0, 0));
+    for (symbol, oi) in [
+        ("NIFTY27OCT2624400CE", 1200),
+        ("NIFTY27OCT2624400PE", 3000),
+        ("NIFTY27OCT2624500CE", 0),
+        ("NIFTY27OCT2624600CE", 900),
+        ("NIFTY27OCT2624600PE", 750),
+    ] {
+        kit.mock.set_quote(quote(symbol, "NFO", 100.0, oi));
+    }
+    let args = json!({"underlying": "NIFTY", "exchange": "NSE_INDEX", "expiry_date": "27OCT26", "strike_count": 1});
+    let read = body(&kit.call(&GROUP, "get_option_chain", args.clone()).await);
+    // The 24500 call was read, and is zero; the put of that strike was not.
+    assert_eq!(read["chain"][1]["ce"]["oi"], 0);
+    assert_eq!(read["chain"][1]["pe"]["oi"], Value::Null);
+    assert_eq!(read["chain"][1]["pe"]["ltp"], Value::Null);
+    assert_eq!(read["chain"][2]["pe"]["oi"], 750);
+    assert_eq!(
+        read["notices"],
+        json!(["The broker sent no open interest for 1 of 6 options. A missing value is not zero: no total, put-call ratio or highest strike can be worked out over this chain."])
+    );
+
+    let ctx = kit.ctx(crate::agent::contract::tool::Surface::Chat);
+    let sent = crate::agent::tools::testkit::map(args);
+    let public = ctx
+        .service_read("optionchain", "optionchain", sent)
+        .await
+        .unwrap_or_else(|r| panic!("{}", r.text()));
+    assert_eq!(public["chain"][1]["pe"]["oi"], 0);
+    assert_eq!(public["chain"][1]["pe"]["ltp"], 0);
+}
+
 #[tokio::test]
 async fn the_synthetic_future_refuses_an_embedded_expiry() {
     let kit = Kit::new();

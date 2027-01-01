@@ -196,6 +196,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "133_agent_chat_read_outside",
         crate::agent::bots::lasting::migrate,
     ),
+    (
+        "144_agent_follow_ups",
+        crate::agent::follow_ups::store::migrate,
+    ),
 ];
 
 /// Run all database migrations

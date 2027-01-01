@@ -275,6 +275,49 @@ async fn the_trader_stops_forgetting_a_phrase_and_cannot_add_one() {
     assert_eq!(v["data"][0]["summary"], "Stopped forgetting 'Ravi'");
 }
 
+/// A forgotten text is still in the notes each change keeps. The trader can
+/// have the whole list gone: that bot's, and the memory as it is stays.
+#[tokio::test]
+async fn the_trader_clears_the_list_of_changes_and_the_memory_stays() {
+    let h = harness(vec![]).await;
+    {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        for notes in ["Ravi trades with me", "Swing trader"] {
+            let revision = store::read(&conn, &owner(None)).unwrap().revision;
+            let state = State {
+                notes: notes.into(),
+                revision,
+                ..State::default()
+            };
+            keep(&conn, &owner(None), state, "s");
+        }
+        keep(&conn, &owner(Some(7)), State::default(), "another bot's");
+    }
+    let held = |h: &Harness| -> Vec<String> {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        let mut rows = conn
+            .prepare("SELECT notes_before || notes_after || summary FROM ag_memory_change")
+            .unwrap();
+        let all = rows.query_map([], |r| r.get(0)).unwrap();
+        all.map(Result::unwrap).collect()
+    };
+    assert!(held(&h).concat().contains("Ravi"));
+    let path = "/agent/api/bots/builtin/memory/changes";
+    let (_, v) = h.json("GET", path, None).await;
+    let latest = v["data"][0]["id"].as_i64().unwrap();
+    let (s, v) = h.json("DELETE", path, None).await;
+    assert_eq!((s, &v["data"]), (StatusCode::OK, &json!([])));
+    assert_eq!(held(&h), ["another bot's"]);
+    assert_eq!(memory_of(&h, "builtin").await["notes"], "Swing trader");
+    let body = Some(json!({"revision": 2}));
+    let undo = h.json("POST", &format!("{}/{}/undo", path, latest), body);
+    assert_eq!(undo.await.0, StatusCode::NOT_FOUND);
+    let (s, _) = h
+        .json("DELETE", "/agent/api/bots/999/memory/changes", None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn a_wrong_request_and_a_bot_that_is_not_the_traders_are_refused() {
     let h = harness(vec![]).await;

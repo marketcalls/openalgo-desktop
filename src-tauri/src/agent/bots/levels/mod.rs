@@ -46,7 +46,7 @@
 pub mod service;
 pub mod store;
 #[cfg(test)]
-mod tests;
+pub(in crate::agent) mod tests;
 
 use super::lasting::{Asker, Why};
 use super::store::Owner;
@@ -162,6 +162,10 @@ pub async fn of_a_save(ctx: &ToolCtx) -> Verdict {
             Verdict::Asks(None)
         })
 }
+
+/// Why such a save did not go through, as the chat tells the trader.
+pub const NOT_SHOWN_WHOLE: &str =
+    "Part of it could not have been shown to you as it is, so it was not saved without asking.";
 
 /// What the model is told of a save Full access did not run, because a card
 /// could not have shown the trader all of it.

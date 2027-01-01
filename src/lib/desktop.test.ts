@@ -20,6 +20,7 @@ import {
   isExternalHttpUrl,
   layoutRedirect,
   resetWindowProofForTests,
+  saveCardFile,
   signInWithSavedKeys,
   WINDOW_PROOF_HEADER,
 } from './desktop'
@@ -52,6 +53,49 @@ describe('isExternalHttpUrl', () => {
     expect(isExternalHttpUrl('mailto:support@openalgo.in', base)).toBe(false)
     expect(isExternalHttpUrl('blob:http://127.0.0.1:5000/abc', base)).toBe(false)
     expect(isExternalHttpUrl('javascript:void(0)', base)).toBe(false)
+  })
+})
+
+describe('saveCardFile', () => {
+  const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click')
+
+  beforeEach(() => {
+    tauri.invoke.mockClear()
+    click.mockReset().mockImplementation(() => {})
+    Object.assign(URL, { createObjectURL: () => 'blob:card', revokeObjectURL: () => {} })
+  })
+  afterEach(() => {
+    tauri.inShell = false
+  })
+
+  it('asks the app window for its save window, and downloads nothing', async () => {
+    tauri.inShell = true
+    tauri.invoke.mockResolvedValueOnce('saved')
+
+    await saveCardFile(png, 'openalgo-nifty.png')
+
+    expect(tauri.invoke).toHaveBeenCalledExactlyOnceWith('save_card', {
+      name: 'openalgo-nifty.png',
+      data: 'iVBORw==',
+    })
+    expect(click).not.toHaveBeenCalled()
+  })
+
+  it('takes a closed save window as an answer, and passes a failure on', async () => {
+    tauri.inShell = true
+    tauri.invoke.mockResolvedValueOnce('cancelled')
+    await expect(saveCardFile(png, 'card.png')).resolves.toBeUndefined()
+
+    tauri.invoke.mockRejectedValueOnce({ message: 'This card could not be saved there.' })
+    await expect(saveCardFile(png, 'card.png')).rejects.toBeTruthy()
+  })
+
+  it('downloads the file in a browser', async () => {
+    await saveCardFile(png, 'card.png')
+
+    expect(click).toHaveBeenCalledOnce()
+    expect(tauri.invoke).not.toHaveBeenCalled()
   })
 })
 

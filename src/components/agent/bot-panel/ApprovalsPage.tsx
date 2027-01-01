@@ -9,7 +9,6 @@ import {
   putCommandSettings,
 } from '@/api/agentCommands'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { LevelPicker } from './LevelPicker'
 
 interface ApprovalsPageProps {
@@ -24,7 +23,6 @@ export function ApprovalsPage({ bot }: ApprovalsPageProps) {
     queryFn: () => getCommandSettings(bot),
   })
   const save = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ bot, change }: { bot: CommandBotRef; change: CommandSettingsChange }) =>
       putCommandSettings(bot, change),
     onSuccess: (next, { bot }) => {

@@ -1,7 +1,7 @@
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatCommandLevel } from './ChatCommandLevel'
 
 const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
@@ -43,8 +43,6 @@ async function choose(name: string | RegExp) {
 }
 
 describe("a chat's approval level", () => {
-  afterEach(() => onlineManager.setOnline(true))
-
   beforeEach(() => {
     client.get.mockReset()
     client.put.mockReset()
@@ -163,15 +161,5 @@ describe("a chat's approval level", () => {
     expect(
       screen.getByRole('button', { name: 'Approval level in this chat: Full access. Change' })
     ).toBeEnabled()
-  })
-
-  it('is sent at once though the browser is offline', async () => {
-    renderLevel()
-    await screen.findByRole('button', { name: /^Approval level in this chat/ })
-    onlineManager.setOnline(false)
-
-    await choose('Full access')
-
-    expect(client.put).toHaveBeenCalledWith(LEVEL, { level: 'full' })
   })
 })

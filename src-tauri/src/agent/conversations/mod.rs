@@ -14,6 +14,7 @@ pub mod store;
 use crate::agent::bots;
 use crate::agent::chat::{self, Caller};
 use crate::agent::contract::tool::Surface;
+use crate::agent::follow_ups;
 use crate::agent::models;
 use crate::agent::reply::{Refusal, NOT_FOUND};
 use crate::db::sqlite::write_transaction;
@@ -93,20 +94,26 @@ pub async fn list(
     let bot = bot_of(bot)?;
     let limit = limit_of(limit, 100, 200)?;
     let user = user.to_string();
-    let rows = app
+    let (rows, waiting) = app
         .blocking(move |ctx| {
-            store::list_conversations(&*ctx.sqlite.conn()?, &user, &surfaces, bot, limit)
+            let conn = ctx.sqlite.conn()?;
+            let rows = store::list_conversations(&conn, &user, &surfaces, bot, limit)?;
+            Ok((rows, follow_ups::store::counts(&conn)?))
         })
         .await
         // The web answers an empty list when the read fails.
         .unwrap_or_else(|e| {
             tracing::error!("Could not list agent conversations: {}", e);
-            Vec::new()
+            Default::default()
         });
     let running = app.agent.runs().running_ids();
     let rows: Vec<Value> = rows
         .iter()
-        .map(|c| shown(c, running.contains(&c.id)))
+        .map(|c| {
+            let mut row = shown(c, running.contains(&c.id));
+            row["queued"] = json!(waiting.get(&c.id).copied().unwrap_or(0));
+            row
+        })
         .collect();
     Ok(json!({"status": "success", "data": rows}))
 }
@@ -315,7 +322,7 @@ pub async fn set_model(
 /// go on, and bill, for a chat that is gone (web openalgo#2749).
 pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refusal> {
     let user = user.to_string();
-    let (runs, noticing) = (app.agent.runs(), app.agent.noticing());
+    let (runs, folds) = (app.agent.runs(), app.agent.folds());
     let removed = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
@@ -323,10 +330,11 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
                 return Ok(false);
             }
             runs.stop(id);
+            folds.stop(id);
             let removed = store::delete_conversation(&conn, id, &user)?;
             // One that began between the stop and the delete.
             runs.stop(id);
-            noticing.stop(id);
+            folds.stop(id);
             Ok(removed)
         })
         .await
@@ -334,6 +342,7 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
     if !removed {
         return Err(Refusal::new(404, NOT_FOUND, None));
     }
+    app.agent.follow_ups().forget_chat(id);
     Ok(json!({"status": "success", "message": "Conversation deleted"}))
 }
 
@@ -349,8 +358,8 @@ pub async fn truncate(
     message_id: i64,
 ) -> Result<Value, Refusal> {
     let user = caller.user.clone();
-    let noticing = app.agent.noticing();
     let _held = chat::hold(app, caller, id, "", Surface::Chat).await?;
+    let folds = app.agent.folds();
     let done = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
@@ -358,8 +367,11 @@ pub async fn truncate(
                 return Ok(None);
             }
             bots::notice::store::unread_from(&conn, id, message_id)?;
+            // A summary being written may hold what is being removed.
+            folds.stop(id);
             let removed = store::truncate_from(&conn, id, message_id)?;
-            noticing.stop(id);
+            // One that began between the stop and the removal.
+            folds.stop(id);
             let runs: Vec<String> = removed
                 .iter()
                 .filter_map(|m| m.notices.as_array())

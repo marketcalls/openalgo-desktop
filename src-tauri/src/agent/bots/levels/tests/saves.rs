@@ -12,7 +12,7 @@ use crate::agent::contract::tool::{
 use crate::agent::safety::audit::{list, Filter, Listing};
 use crate::agent::skills::tests::service::{turn_on, upload};
 use crate::agent::testing::Reply;
-use crate::agent::tools::{flow_gen, memory, openscript_gen, skills};
+use crate::agent::tools::{ask, flow_gen, memory, openscript_gen, skills};
 use crate::flow::store::workflows;
 use crate::state::AppState;
 use crate::trading::scripts::{source_hash, Replace};
@@ -71,6 +71,7 @@ const TOOLS: &[ToolGroup] = &[
     flow_gen::GROUP,
     openscript_gen::GROUP,
     skills::GROUP,
+    ask::GROUP,
 ];
 
 /// The save tool, with a script of that name saved by the trader just before
@@ -105,7 +106,7 @@ fn overtaken(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
 const OVERTAKEN: &[ToolGroup] = &[with("overtaken", overtaken)];
 
 /// The built-in bot at `level`, and a model that answers `script`.
-async fn at(level: &str, script: Vec<Reply>) -> Harness {
+pub(in crate::agent) async fn at(level: &str, script: Vec<Reply>) -> Harness {
     let h = harness(script).await;
     h.ctx().agent.set_toolkits(TOOLS);
     choose(&h, &of_bot("builtin"), json!(level)).await;
@@ -127,7 +128,7 @@ fn workflow() -> Value {
     })
 }
 
-fn flow() -> Value {
+pub(in crate::agent) fn flow() -> Value {
     json!({"workflow_json": workflow().to_string(), "name": "Daily"})
 }
 
@@ -156,7 +157,7 @@ fn own_script(app: &AppState) {
 
 /// Every stored flow: its name, whether it is active and whether its webhook
 /// is on.
-fn flows(h: &Harness) -> Vec<(String, bool, bool)> {
+pub(in crate::agent) fn flows(h: &Harness) -> Vec<(String, bool, bool)> {
     let conn = h.ctx().sqlite.conn().unwrap();
     workflows::list(&conn)
         .unwrap()
@@ -426,6 +427,41 @@ async fn kept(h: &Harness) -> usize {
     flows(h).len()
         + usize::from(source(h, "range.oscript").is_some())
         + usize::from(memory.to_string().contains("silver"))
+}
+
+/// Beside a question to the trader nothing is saved and no card comes up,
+/// also of a change that asks only here: their answer may change what they
+/// want kept. A note that asks nobody is kept.
+#[tokio::test]
+async fn beside_a_question_nothing_is_saved_and_nothing_asks() {
+    let question = json!({"questions": [{"question": "Keep it?", "options": ["Yes", "No"]}]});
+    for (tool, args) in [
+        ("memory_update", silver()),
+        ("save_flow", flow()),
+        ("save_openscript", script()),
+    ] {
+        for read_first in [true, false] {
+            let mut batch = vec![
+                ("q1", "ask_trader", question.to_string()),
+                ("c1", tool, args.to_string()),
+            ];
+            if read_first {
+                batch.insert(0, ("p", "read_page", "{}".into()));
+            }
+            let h = at("full", vec![Reply::Calls(batch), said("Yes.")]).await;
+            let asked = say(&h, None, "Keep it.", json!([])).await;
+            let runs = tool == "memory_update" && !read_first;
+            assert!(cards(&asked).is_empty(), "{} {}", tool, read_first);
+            assert_eq!(asked.last().unwrap()["type"], "done");
+            assert_eq!(kept(&h).await, usize::from(runs), "{} {}", tool, read_first);
+            assert!(decisions(&h).await.is_empty(), "{}", tool);
+
+            say(&h, Some(chat_of(&asked)), "Yes", json!([])).await;
+            let told = h.fake.sent()[1]["messages"].to_string();
+            let why = told.contains(&ask::alongside(tool));
+            assert_eq!(why, !runs, "{} {}", tool, read_first);
+        }
+    }
 }
 
 /// What an uploaded skill says of itself is in every prompt of a bot that has

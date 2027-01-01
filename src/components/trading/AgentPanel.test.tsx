@@ -13,8 +13,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotRef, BotValues, BuiltinBot } from '@/api/agent'
+import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
+import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { builtinBot } from '@/test/botFixtures'
+import { modelInMenu, modelOfThisAi } from '@/test/modelMenu'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
@@ -32,9 +35,24 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
     onFrame: (frame: unknown) => void
   }) => {
     streams.push({ path: request.path, body: request.body })
-    if (request.path.endsWith('/live') && replies.length === 0) return
+    if (request.path.endsWith('/live') && replies.length === 0) return false
     for (const frame of replies) request.onFrame(frame)
+    await open
     request.onFrame({ type: 'done', reason: 'stop' })
+    return false
+  },
+}))
+
+/** Holds a stream open once its frames are out. */
+let open: Promise<void> | null = null
+
+/** Every message sent while the chat answered. */
+const followUps: unknown[] = []
+
+vi.mock('@/api/agentFollowUps', () => ({
+  sendFollowUp: async (_id: number, payload: unknown) => {
+    followUps.push(payload)
+    return { queue: [], action: 'steer', held: null, started: false }
   },
 }))
 
@@ -46,22 +64,26 @@ let tradingOn = false
 
 /** Whether the operator has asked to see what each answer used. */
 let usageOn = false
+/** And each step an answer took. */
+let stepsOn = false
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => [],
   getStatus: async () => ({ configured, default_model_id: 1, model_count: 1 }),
   // The composer asks which model the turn will run on so it knows whether a
   // file may be attached, and the picker lists them. Most tests configure
   // none, and no model means the question cannot be answered, which is not a
   // reason to refuse a file.
   listModels: async () => models,
+  listModelCatalog: async () => [],
   listBots: async () => ({
     bots: [],
     builtin: builtinBot(builtin),
     toolkits: [],
   }),
   getSettings: async () => ({
-    data: { trading_enabled: tradingOn, show_usage: usageOn },
+    data: { trading_enabled: tradingOn, show_usage: usageOn, show_tool_calls: stepsOn },
     defaults: { trading_enabled: false },
   }),
   updateBot: async (bot: BotRef, values: BotValues) => {
@@ -90,8 +112,33 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return read()
   },
   setConversationModel: (id: number, modelId: number | null) => move(id, modelId),
+  compactConversation: async (conversationId: number, modelId: unknown) => {
+    contextCalls.push(['compact', conversationId, modelId])
+    return divider(conversationId, 'manual')
+  },
+  startFresh: async (conversationId: number) => {
+    contextCalls.push(['fresh', conversationId, null])
+    return divider(conversationId, 'fresh')
+  },
+  undoFreshStart: async (conversationId: number, messageId: number) => {
+    contextCalls.push(['undo', conversationId, messageId])
+  },
 }))
 
+/** Every compact and fresh start the panel asked for. */
+const contextCalls: Array<[string, number, unknown]> = []
+
+function divider(conversationId: number, by: string) {
+  return {
+    id: 90,
+    conversation_id: conversationId,
+    role: 'compaction',
+    content: by === 'fresh' ? '' : 'Levels drawn on RELIANCE.',
+    tools: [],
+    notices: [{ type: 'compaction', by }],
+    created_at: '2026-12-11T09:01:00Z',
+  }
+}
 /** What the trader changed of the built-in bot. */
 let builtin: Partial<BuiltinBot> = {}
 
@@ -162,10 +209,14 @@ function box(): HTMLTextAreaElement {
 
 beforeEach(() => {
   streams.length = 0
+  followUps.length = 0
+  contextCalls.length = 0
+  open = null
   replies = []
   configured = true
   tradingOn = false
   usageOn = false
+  stepsOn = false
   models = []
   builtin = {}
   saved.length = 0
@@ -266,6 +317,64 @@ describe('AgentPanel closed and opened again', () => {
   })
 })
 
+describe('AgentPanel context', () => {
+  /** Put the chat of `storedChat(61)` beside the chart. */
+  async function opened() {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await screen.findByText('It broke out.')
+  }
+
+  it('starts fresh beside the chart and takes it back', async () => {
+    chats[61] = async () => storedChat(61, { answer: 'It broke out.' })
+    await opened()
+
+    await userEvent.type(box(), '{Control>}{Shift>}K{/Shift}{/Control}')
+    const line = await screen.findByTestId('fresh-start-divider')
+    await userEvent.click(within(line).getByRole('button', { name: UNDO_FRESH_START }))
+
+    await waitFor(() => expect(screen.queryByTestId('fresh-start-divider')).toBeNull())
+    expect(contextCalls).toEqual([
+      ['fresh', 61, null],
+      ['undo', 61, 90],
+    ])
+  })
+
+  it("rings the window of the bot's own model, not the default's", async () => {
+    models = [
+      model(1, 'default-one', { is_default: true, context_window: 200_000 }),
+      model(2, 'own-one', { context_window: 300_000 }),
+    ]
+    builtin = { model_id: 2 }
+    replies = [
+      { type: 'token', delta: 'Support holds.' },
+      { type: 'usage', input_tokens: 1, output_tokens: 1, context_tokens: 150_000 },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await userEvent.type(box(), 'read this chart{Enter}')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('context-ring')).toHaveAccessibleName('Context: 50% used')
+    )
+  })
+
+  it('compacts with the model the chat runs on', async () => {
+    models = [model(1, 'default-one', { is_default: true }), model(2, 'other-one')]
+    chats[61] = async () => {
+      const chat = storedChat(61, { answer: 'It broke out.' })
+      return { ...chat, conversation: { ...chat.conversation, model_id: 2 } }
+    }
+    await opened()
+
+    await userEvent.click(await screen.findByTestId('context-ring'))
+    await userEvent.click(await screen.findByRole('button', { name: COMPACT_CONTEXT }))
+
+    expect(await screen.findByTestId('compaction-divider')).toBeInTheDocument()
+    expect(contextCalls).toEqual([['compact', 61, 2]])
+  })
+})
+
 describe('AgentPanel token usage', () => {
   it.each([
     [false, 0],
@@ -281,6 +390,25 @@ describe('AgentPanel token usage', () => {
     await screen.findByText('Support holds.')
 
     expect(screen.queryAllByText('1,024 in')).toHaveLength(shown)
+  })
+})
+
+describe('the steps of an answer beside the chart', () => {
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])('show only when they are switched on: %s', async (on, shown) => {
+    stepsOn = on
+    replies = [
+      { type: 'tool_start', id: 'a', name: 'get_quotes', args: {} },
+      { type: 'tool_end', id: 'a', name: 'get_quotes', ok: true, result: 'x', duration: 1 },
+      { type: 'token', delta: 'Support holds.' },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+
+    expect(screen.queryAllByTestId('tool-step')).toHaveLength(shown)
   })
 })
 
@@ -452,6 +580,61 @@ describe('AgentPanel chart context', () => {
   })
 })
 
+describe('AgentPanel while the chat answers', () => {
+  it('sends a message with the chart as it is now, for the running answer', async () => {
+    replies = [{ type: 'token', delta: 'Still looking' }]
+    let end = () => {}
+    open = new Promise((resolve) => {
+      end = resolve
+    })
+    chats[7] = async () => storedChat(7, { running: true })
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    let charted = context()
+    wrap(<AgentPanel getChartContext={() => charted} onChartCommand={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Stop the running turn' })
+    expect(box()).toHaveAttribute('placeholder', expect.stringMatching(/^OpenAlgo is working/))
+
+    charted = context({ symbol: 'INFY' })
+    await userEvent.type(box(), 'And now?{Enter}')
+
+    await waitFor(() => expect(followUps).toHaveLength(1))
+    expect(followUps[0]).toMatchObject({
+      message: 'And now?',
+      follow_up: 'steer',
+      surface: 'chart',
+      chart_context: { symbol: 'INFY' },
+    })
+    act(() => end())
+  })
+})
+
+describe('AgentPanel questions', () => {
+  it('sends the picked answer about the chart, with web search as it was', async () => {
+    const options = [{ label: 'Weekly' }, { label: 'Monthly' }]
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 's-1', conversation_id: 7 },
+      { type: 'question', id: 'q_1', questions: [{ question: 'Which expiry?', options }] },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Add to this message' }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Web search' }))
+    await userEvent.type(box(), 'Sell a straddle{Enter}')
+    const weekly = await screen.findByRole('button', { name: 'Weekly' })
+    replies = [{ type: 'token', delta: 'Weekly it is.' }]
+    await userEvent.click(weekly)
+
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body).toMatchObject({
+      message: 'Q: Which expiry?\nA: Weekly',
+      conversation_id: 7,
+      web_search: false,
+      chart_context: { symbol: 'RELIANCE' },
+    })
+    expect(await screen.findByRole('region', { name: 'Questions asked' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Weekly' })).toBeNull()
+  })
+})
+
 describe('AgentPanel suggestion chips', () => {
   it('fills the composer and sends nothing', async () => {
     wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
@@ -614,6 +797,22 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     expect(streams[0].body).not.toHaveProperty('bot_id')
   })
 
+  it('works in its colour under the answer it is writing', async () => {
+    builtin = { name: 'Desk', color: '#12ab34' }
+    let end = () => {}
+    open = new Promise((resolve) => {
+      end = resolve
+    })
+    wrap(panel())
+    await screen.findByRole('button', { name: 'Desk' })
+
+    await userEvent.type(box(), 'read this chart{Enter}')
+
+    const dots = await screen.findByTestId('working-dots')
+    expect(dots.firstElementChild).toHaveStyle({ backgroundColor: '#12ab34' })
+    await act(async () => end())
+  })
+
   it('opens its panel over the column, and a change there is saved to it', async () => {
     const user = userEvent.setup()
     wrap(panel())
@@ -651,7 +850,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
 
     await user.click(picker)
     expect(await screen.findByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
-    await user.click(screen.getByRole('menuitemradio', { name: /gpt-4\.1/ }))
+    await user.click(await modelOfThisAi(/gpt-4\.1/))
     await user.type(box(), 'and now{Enter}')
     await waitFor(() => expect(streams).toHaveLength(2))
     expect(streams[1].body.model_id).toBe(1)
@@ -766,7 +965,7 @@ describe('AgentPanel model choice', () => {
     await screen.findByText('It broke out.')
     const pickSonnet = async () => {
       await userEvent.click(await screen.findByRole('button', { name: /^Model gpt-4\.1/ }))
-      await userEvent.click(await screen.findByRole('menuitemradio', { name: /^claude-sonnet/ }))
+      await userEvent.click(await modelInMenu('Anthropic', /^claude-sonnet/))
     }
 
     move = async () => {

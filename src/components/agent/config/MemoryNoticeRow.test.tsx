@@ -1,5 +1,5 @@
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { MEMORY_NOTICE_TITLE, MemoryNoticeRow } from './MemoryNoticeRow'
 
@@ -23,8 +23,6 @@ function renderRow() {
 }
 
 describe('the noticing switch', () => {
-  afterEach(() => onlineManager.setOnline(true))
-
   beforeEach(() => {
     settingsApi.getSettings.mockReset()
     settingsApi.updateSettings.mockReset()
@@ -69,14 +67,13 @@ describe('the noticing switch', () => {
     )
   })
 
-  it('switches off at once though the browser is offline', async () => {
+  it('switches off', async () => {
     settingsApi.getSettings.mockResolvedValue({ status: 'success', data: { memory_notice: true } })
     settingsApi.updateSettings.mockResolvedValue({ memory_notice: false })
     const user = userEvent.setup()
     renderRow()
     const control = await screen.findByRole('switch', { name: MEMORY_NOTICE_TITLE })
     await waitFor(() => expect(control).toBeChecked())
-    onlineManager.setOnline(false)
 
     await user.click(control)
 

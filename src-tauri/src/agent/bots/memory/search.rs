@@ -11,7 +11,8 @@
 //! bot the chat belongs to and not by anything the call names. An answer of a
 //! chat that had read a web page, a file or a connector's answer may repeat
 //! it, so a find that shows one counts as text from outside itself
-//! ([`Recalled::outside`]).
+//! ([`Recalled::outside`]). So does what the trader answered on a question
+//! card there: the question and its options are the bot's wording.
 
 use super::notes::{chat_name, hidden, without_forgotten_name, Forgotten};
 use super::text::{mask, one_spaced, quoted, Phrase};
@@ -19,6 +20,7 @@ use super::{Refused, State};
 use crate::agent::bots::lasting::has_read_outside;
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::search::as_typed;
+use crate::agent::words::answers_a_card;
 use crate::error::Result;
 use chrono::NaiveDate;
 use rusqlite::{params, Connection};
@@ -77,7 +79,7 @@ pub struct Recalled {
 
 /// One passage found.
 struct Hit {
-    /// The chat a bot's answer is from.
+    /// The chat of a passage in the bot's wording.
     answered_in: Option<i64>,
     source: String,
     day: String,
@@ -207,7 +209,7 @@ fn chat_hits(rows: &[Said], words: &Words, forgotten: &Forgotten) -> Vec<Hit> {
         let title = chat_name(row.title.as_deref().unwrap_or_default(), forgotten);
         let trader = row.role == "user";
         let hit = Hit {
-            answered_in: (!trader).then_some(row.conversation),
+            answered_in: (!trader || answers_a_card(&row.content)).then_some(row.conversation),
             source: format!("chat \"{}\"", title),
             day: row.at.get(..10).unwrap_or_default().to_string(),
             who: if trader { "trader" } else { "bot" },

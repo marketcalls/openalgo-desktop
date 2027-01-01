@@ -2,7 +2,7 @@
 //! `test/test_agent_approval_levels.py`, as far as the desktop has its parts).
 //! That an order waits at every level is in `chat/tests/bots.rs`.
 
-mod saves;
+pub(in crate::agent) mod saves;
 
 use super::{current, of_a_save, of_run, store, Level, Verdict};
 use crate::agent::bots::lasting::Why;
@@ -55,11 +55,11 @@ fn stored_as(conn: &Connection, table: &str, id: i64, level: Option<&str>) {
     assert_eq!(conn.execute(&sql, rusqlite::params![level, id]).unwrap(), 1);
 }
 
-fn of_bot(bot: impl std::fmt::Display) -> String {
+pub(in crate::agent) fn of_bot(bot: impl std::fmt::Display) -> String {
     format!("/agent/api/commands/bots/{}", bot)
 }
 
-fn of_chat(chat: impl std::fmt::Display) -> String {
+pub(in crate::agent) fn of_chat(chat: impl std::fmt::Display) -> String {
     format!("/agent/api/commands/conversations/{}/level", chat)
 }
 
@@ -74,7 +74,7 @@ async fn get(h: &Harness, path: &str) -> Value {
 }
 
 /// The trader sets a level, for a bot or a chat.
-async fn choose(h: &Harness, path: &str, level: Value) {
+pub(in crate::agent) async fn choose(h: &Harness, path: &str, level: Value) {
     let (s, v) = put(h, path, json!({ "level": level })).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
 }

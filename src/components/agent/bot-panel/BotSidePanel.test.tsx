@@ -17,6 +17,7 @@ import {
 import { botOf } from '@/lib/agent/builtinBot'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { builtinBot, ownBot, refusal } from '@/test/botFixtures'
+import { modelOfThisAi } from '@/test/modelMenu'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { BotSidePanel, type BotSidePanelProps } from './BotSidePanel'
 
@@ -72,6 +73,7 @@ const server = vi.hoisted(() => ({
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => server.models,
+  listModelCatalog: async () => [],
   listBots: async () => ({
     bots: server.bot ? [server.bot] : [],
     builtin: server.builtin ?? builtinBot(),
@@ -638,10 +640,10 @@ describe('BotSidePanel', () => {
     expect(picker).toHaveTextContent('(default)')
     expect(picker).toHaveAttribute('title', 'Follows the default model set in Agent settings')
     await user.click(picker)
-    await user.click(await screen.findByRole('menuitemradio', { name: /Fast model/ }))
+    await user.click(await modelOfThisAi(/Fast model/))
     await waitFor(() => expect(server.updated).toEqual([['builtin', { model_id: 2 }]]))
 
-    await user.click(await screen.findByRole('button', { name: /^Model Fast model/ }))
+    await user.click(await screen.findByRole('button', { name: 'Model Fast model. Change it.' }))
     await user.click(screen.getByRole('menuitemradio', { name: /Use the default model/ }))
     await waitFor(() => expect(server.updated.at(-1)).toEqual(['builtin', { model_id: null }]))
   })

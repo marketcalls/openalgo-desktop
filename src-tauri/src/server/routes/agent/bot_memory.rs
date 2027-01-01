@@ -9,7 +9,7 @@ use axum::{
     extract::{DefaultBodyLimit, OriginalUri, Path, State},
     http::{Method, StatusCode},
     response::Response,
-    routing::{get, post, put, MethodRouter},
+    routing::{delete, get, post, put, MethodRouter},
 };
 use std::sync::Arc;
 
@@ -36,6 +36,18 @@ pub async fn edit(
 /// `GET changes`: who changed the memory, when and what.
 pub async fn changes(State(ctx): Ctx, Caller(c): ApiCaller, Path(bot): Path<String>) -> Response {
     answer(service::changes(&ctx, &c.user, &bot).await, StatusCode::OK)
+}
+
+/// `DELETE changes`: the list of changes goes, the memory stays.
+pub async fn clear_changes(
+    State(ctx): Ctx,
+    Caller(c): ApiCaller,
+    Path(bot): Path<String>,
+) -> Response {
+    answer(
+        service::clear_changes(&ctx, &c.user, &bot).await,
+        StatusCode::OK,
+    )
 }
 
 /// `POST changes/{change}/undo`: the memory as it was before its latest
@@ -73,6 +85,11 @@ pub fn table() -> Vec<RouteSpec> {
         spec("/agent/api/bots/{bot}/memory/changes", Method::GET, || {
             get(changes)
         }),
+        spec(
+            "/agent/api/bots/{bot}/memory/changes",
+            Method::DELETE,
+            || delete(clear_changes),
+        ),
         spec(
             "/agent/api/bots/{bot}/memory/changes/{change}/undo",
             Method::POST,

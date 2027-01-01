@@ -1,7 +1,7 @@
 //! The model loop of one turn (agno's run loop): ask the model, stream its
 //! prose and reasoning, run the tools it asked for, and ask again until it
-//! answers without a tool call, a tool waits for approval, or the turn is
-//! stopped.
+//! answers without a tool call, asks the trader something, a tool waits for
+//! approval, or the turn is stopped.
 
 use super::calls::{BatchOutcome, Calls, PendingCall};
 use super::client::{ModelClient, StreamOpenError};
@@ -11,6 +11,7 @@ use super::sent_key::{Cover, SentKey};
 use super::usage::{Totals, UsageMeter};
 use crate::agent::contract::frames::{ErrorKind, Frame};
 use crate::agent::contract::model::ResolvedModel;
+use crate::agent::contract::tool::ToolSpec;
 use crate::agent::providers::prompt_cache;
 use futures_util::StreamExt;
 use genai::chat::{
@@ -24,7 +25,7 @@ const BROKEN_OFF: [&str; 3] = ["abort", "error", "insufficient_system_resource"]
 /// How a turn's loop ended.
 #[derive(Debug)]
 pub enum LoopEnd {
-    /// The model answered without asking for a tool.
+    /// The model answered without asking for a tool, or asked the trader.
     Completed,
     /// Calls wait for the trader's approval.
     Paused(Vec<PendingCall>),
@@ -53,12 +54,15 @@ pub struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    /// Ask the model until the turn ends.
+    /// Ask the model until the turn ends. What the trader sends meanwhile is
+    /// taken in before each round, and once more when the model is done.
     pub async fn run(&mut self, out: &mut FrameOut) -> LoopEnd {
         loop {
+            let sent_in = out.turn().steering().take();
+            self.take_in(sent_in, out).await;
             let end = match self.ask(out).await {
                 Ok(end) => end,
-                Err(frame) => return LoopEnd::Failed(frame),
+                Err(frame) => return LoopEnd::Failed(*frame),
             };
             if let Some(usage) = end.captured_usage.as_ref() {
                 if let Some(f) = self.meter.record(Totals::from_genai(usage), self.model) {
@@ -74,7 +78,13 @@ impl Turn<'_> {
                 self.messages.push(ChatMessage::assistant(content));
             }
             if calls.is_empty() {
-                return LoopEnd::Completed;
+                let sent_in = out.turn().steering().settle();
+                if !self.take_in(sent_in, out).await {
+                    return LoopEnd::Completed;
+                }
+                // A question of its own, as far as its tool calls go.
+                self.calls.made = 0;
+                continue;
             }
             let batch = self.calls.batch(calls, out).await;
             if let Some(end) = self.settle(batch) {
@@ -101,8 +111,9 @@ impl Turn<'_> {
         self.run(out).await
     }
 
-    /// Record a batch's answers; a batch that left calls pending ends the
-    /// loop there.
+    /// Record a batch's answers; a batch that left calls pending or asked
+    /// the trader something ends the loop there. What the trader sent in
+    /// meanwhile was not written for the question, so it waits in the chat.
     fn settle(&mut self, batch: BatchOutcome) -> Option<LoopEnd> {
         if !batch.responses.is_empty() {
             // A resumed batch answers the same assistant turn as the calls
@@ -121,7 +132,10 @@ impl Turn<'_> {
                     ))),
             }
         }
-        (!batch.pending.is_empty()).then_some(LoopEnd::Paused(batch.pending))
+        if batch.pending.is_empty() {
+            return batch.ended.then_some(LoopEnd::Completed);
+        }
+        Some(LoopEnd::Paused(batch.pending))
     }
 
     /// One model request, streamed: prose and reasoning go out as they
@@ -129,7 +143,7 @@ impl Turn<'_> {
     /// answer that was cut off comes back as a failure: what was shown
     /// stays, and no tool call is taken from it, since its arguments may be
     /// incomplete.
-    async fn ask(&mut self, out: &mut FrameOut) -> Result<StreamEnd, Frame> {
+    async fn ask(&mut self, out: &mut FrameOut) -> Result<StreamEnd, Box<Frame>> {
         let mut messages = self.history.to_vec();
         messages.extend(self.messages.iter().cloned());
         // Marked on this request only: the stored run keeps no breakpoint.
@@ -143,12 +157,12 @@ impl Turn<'_> {
         let mut stream = match opened {
             Ok(r) => r.stream,
             Err(StreamOpenError::Credentials(e)) => {
-                return Err(Frame::Error {
+                return Err(Box::new(Frame::Error {
                     message: e.message().to_string(),
                     kind: e.kind(),
-                })
+                }))
             }
-            Err(StreamOpenError::Provider(e)) => return Err(self.provider_error(&e)),
+            Err(StreamOpenError::Provider(e)) => return Err(Box::new(self.provider_error(&e))),
         };
         let mut words = Words::new(self.sent.cover());
         let mut end = None;
@@ -168,11 +182,11 @@ impl Turn<'_> {
                 Ok(_) => {}
                 Err(e) => {
                     words.end(out);
-                    return Err(if begun && broken(&e) {
+                    return Err(Box::new(if begun && broken(&e) {
                         self.cut_off(&e.to_string())
                     } else {
                         self.provider_error(&e)
-                    });
+                    }));
                 }
             }
         }
@@ -180,7 +194,8 @@ impl Turn<'_> {
         // Only an answer the provider finished has an end
         // (vendor/genai-0.7.1/VENDORED.md, 5).
         let Some(mut end) = end else {
-            return Err(self.cut_off("The stream ended before the answer did."));
+            let cut_off = self.cut_off("The stream ended before the answer did.");
+            return Err(Box::new(cut_off));
         };
         end.captured_content = end
             .captured_content
@@ -278,11 +293,10 @@ impl Words {
 }
 
 /// The tools as genai declares them to the provider.
-pub fn declare(tools: &[std::sync::Arc<dyn crate::agent::contract::tool::AgentTool>]) -> Vec<Tool> {
-    tools
+pub fn declare(specs: &[&ToolSpec]) -> Vec<Tool> {
+    specs
         .iter()
-        .map(|t| {
-            let s = t.spec();
+        .map(|s| {
             Tool::new(s.name)
                 .with_description(s.description.to_string())
                 .with_schema(s.parameters.clone())

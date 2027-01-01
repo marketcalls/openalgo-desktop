@@ -37,6 +37,9 @@ pub enum Reply {
     Hang,
     /// Say this, wait until the test lets it go on, then answer the rest.
     Held(&'static str, Arc<Notify>, Box<Reply>),
+    /// Read the request, then answer: for arguments only it holds, such as
+    /// a result's label.
+    Reading(fn(&Value) -> Reply),
 }
 
 pub struct FakeProvider {
@@ -176,12 +179,13 @@ async fn serve(
         buf.extend_from_slice(&chunk[..n]);
     }
     let body: Value = serde_json::from_slice(&buf[body_start..]).unwrap_or(Value::Null);
-    requests.lock().push(body);
+    requests.lock().push(body.clone());
     paths.lock().push(path);
-    let reply = script
-        .lock()
-        .pop_front()
-        .unwrap_or(Reply::Text(vec!["(no script)"]));
+    let scripted = script.lock().pop_front();
+    let reply = match scripted.unwrap_or(Reply::Text(vec!["(no script)"])) {
+        Reply::Reading(answer) => answer(&body),
+        reply => reply,
+    };
     open.0.seen.send_modify(|c| *c += 1);
     // What the head promises beyond the body that is sent.
     let missing = usize::from(matches!(reply, Reply::Dropped(_)));
@@ -298,6 +302,31 @@ pub fn fake_model(endpoint: &str, adapter: genai::adapter::AdapterKind) -> Resol
             output: Some(0.000_002),
             cache_read: Some(0.000_000_5),
         })),
+    }
+}
+
+/// A resolver that knows these models; the first is the default.
+pub struct FakeModels(pub Vec<ResolvedModel>);
+
+#[async_trait]
+impl ModelResolver for FakeModels {
+    fn is_configured(&self, _app: &AppState) -> bool {
+        true
+    }
+
+    async fn resolve(
+        &self,
+        _app: &Arc<AppState>,
+        requested: Option<i64>,
+    ) -> Result<ResolvedModel, ModelError> {
+        let id = requested.unwrap_or(self.0[0].id);
+        let known = self.0.iter().find(|m| m.id == id);
+        known.cloned().ok_or_else(|| {
+            ModelError::NotFound(format!(
+                "Model {} is not registered. Choose one of the configured models.",
+                id
+            ))
+        })
     }
 }
 

@@ -29,6 +29,7 @@
 //! dropped. The session bullets are rendered by `chat::request`; the lists
 //! reach only the chart tools.
 
+use crate::agent::reordering::can_hide;
 use crate::agent::tools::numbers::{as_number, py_round};
 use crate::agent::tools::values::py_str;
 use crate::agent::words::printable;
@@ -369,7 +370,8 @@ pub fn groups_after(groups: &[Group], commands: &[Command]) -> Vec<Group> {
 
 /// One bounded scalar (`_text`): at most `limit` characters on one line,
 /// control characters and line breaks folded to spaces, because the value
-/// is about to be rendered as a prompt bullet.
+/// is about to be rendered as a prompt bullet. So is what cannot be seen
+/// (desktop; the web keeps the selectors and fillers Python calls printable).
 fn text(value: Option<&Value>, limit: usize, upper: bool) -> String {
     let raw = match value {
         None | Some(Value::Null) => String::new(),
@@ -377,7 +379,7 @@ fn text(value: Option<&Value>, limit: usize, upper: bool) -> String {
     };
     let folded: String = raw
         .chars()
-        .map(|c| if printable(c) { c } else { ' ' })
+        .map(|c| if printable(c) && !can_hide(c) { c } else { ' ' })
         .collect();
     let cut: String = collapse_spaces(&folded).chars().take(limit).collect();
     if upper {

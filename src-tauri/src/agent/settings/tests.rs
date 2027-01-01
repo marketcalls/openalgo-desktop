@@ -23,7 +23,7 @@ fn data_dir() -> &'static Path {
 fn every_key_default_and_bound_is_the_webs() {
     let f = fixture();
     let keys = f["keys"].as_array().unwrap();
-    assert_eq!(keys.len(), 29);
+    assert_eq!(keys.len(), 32);
     assert_eq!(FIELDS.len(), keys.len());
     for (ours, web) in FIELDS.iter().zip(keys) {
         assert_eq!(ours.key, web["key"], "order");
@@ -269,6 +269,23 @@ async fn a_run_reads_the_switches_and_voice_trades_only_under_the_master() {
         installed.trading_enabled,
         "the app runs with this policy installed"
     );
+}
+
+/// The switches a run names: the spoken surface's own only there, and none
+/// once they are on. The connectors' switch is with the connectors' tests.
+#[tokio::test]
+async fn a_run_is_told_the_switches_that_are_off_on_its_surface() {
+    use crate::agent::contract::tool::Surface;
+    use crate::agent::switches::Switch;
+    let t = ctx();
+    let off = |surface| t.ctx.agent.policy().settings(&t.ctx, surface).switches_off;
+    assert_eq!(off(Surface::Chat), [Switch::Trading]);
+    assert_eq!(off(Surface::Voice), [Switch::Trading, Switch::VoiceTrading]);
+    update(&t.ctx, &body(json!({"trading_enabled": true}))).unwrap();
+    assert!(off(Surface::Chart).is_empty());
+    assert_eq!(off(Surface::Voice), [Switch::VoiceTrading]);
+    update(&t.ctx, &body(json!({"voice_trading_enabled": true}))).unwrap();
+    assert!(off(Surface::Voice).is_empty());
 }
 
 #[tokio::test]

@@ -331,13 +331,22 @@ pub fn hand_over_forgotten(tx: &Transaction<'_>, left: &Owner, now: DateTime<Utc
     }
 }
 
+/// Remove the list of a bot's changes, which then cannot be undone. Each holds
+/// the whole notes before and after it, so a text the trader had forgotten
+/// stays in the others when only one of them goes.
+pub fn clear_changes(conn: &Connection, owner: &Owner) -> Result<()> {
+    conn.execute(
+        "DELETE FROM ag_memory_change WHERE user_id = ?1 AND bot_id = ?2",
+        params![owner.user, owner.key()],
+    )?;
+    Ok(())
+}
+
 /// Remove a deleted bot's memory with its history.
 pub fn delete(conn: &Connection, owner: &Owner) -> Result<()> {
-    for sql in [
+    conn.execute(
         "DELETE FROM ag_memory WHERE user_id = ?1 AND bot_id = ?2",
-        "DELETE FROM ag_memory_change WHERE user_id = ?1 AND bot_id = ?2",
-    ] {
-        conn.execute(sql, params![owner.user, owner.key()])?;
-    }
-    Ok(())
+        params![owner.user, owner.key()],
+    )?;
+    clear_changes(conn, owner)
 }

@@ -9,7 +9,6 @@ use crate::agent::bots;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::contract::viz::no_sink_message;
 use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::skills::run::{Named, Off};
 use async_trait::async_trait;
@@ -89,7 +88,7 @@ impl SkillCard {
         let spec = spec.as_object().cloned().unwrap_or_default();
         let (tool, kind) = (self.spec.name, SETTING_OFF_VIZ);
         if !ctx.viz.emit(tool, kind, spec, &ability, "") {
-            return no_sink_message("settings card");
+            return ctx.viz.not_drawn("settings card", &ability);
         }
         format!(
             "The card is shown: the {} skill is off for {} until the trader turns it on in {}. Nothing was changed.",

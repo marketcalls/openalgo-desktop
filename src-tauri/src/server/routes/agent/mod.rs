@@ -2,11 +2,15 @@
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
 //! ([`bots`]) and what each of them keeps ([`bot_memory`],
 //! [`bot_skills`]) and did ([`bot_journal`]), when it asks first
-//! ([`levels`]), the configuration routes ([`config`]: status, catalogue, models, settings),
-//! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
-//! routes ([`voice`]), the external data routes ([`external`]), what the
-//! answers used ([`usage`]), and two desktop additions: the audit trail's read route ([`audit`], D-006) and
-//! what a paused smart order will send ([`orders`], for the approval card).
+//! ([`levels`]), messages sent while a conversation answers ([`follow_ups`]),
+//! its summary and fresh start ([`long_chats`]), the configuration routes
+//! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
+//! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
+//! the external data routes ([`external`]), what the answers used
+//! ([`usage`]), and two desktop additions: the audit trail's read route
+//! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
+//! for the approval card), and the reads a card in an answer makes
+//! ([`views`]).
 //! Every route needs the signed-in user and carries the session's CSRF token
 //! on writes, like every page route; none is public.
 //!
@@ -25,10 +29,13 @@ pub mod chatgpt;
 pub mod config;
 pub mod conversations;
 pub mod external;
+pub mod follow_ups;
 pub mod levels;
+pub mod long_chats;
 pub mod orders;
 pub mod skills;
 pub mod usage;
+pub mod views;
 pub mod voice;
 pub mod websearch;
 
@@ -69,6 +76,8 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(voice::table());
     routes.extend(external::table());
     routes.extend(usage::table());
+    routes.extend(follow_ups::table());
+    routes.extend(long_chats::table());
     routes
 }
 
@@ -117,6 +126,9 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/chat/{run_id}/cancel", Method::POST, || {
             post(chat::cancel)
         }),
+        spec("/agent/api/view-data", Method::POST, || {
+            post(views::read).layer(DefaultBodyLimit::max(views::MAX_BODY_BYTES))
+        }),
         spec("/agent/api/audit", Method::GET, || get(audit::list)),
         spec("/agent/api/orders/preview", Method::GET, || {
             get(orders::preview)
@@ -154,9 +166,12 @@ pub const API: u8 = 0;
 pub const STREAM: u8 = 1;
 /// The routes that reach a provider to test it.
 pub const TEST: u8 = 2;
+/// The reads a card makes.
+pub const VIEWS: u8 = 3;
 
 /// The signed-in caller of a route, counted against one of the Agent's
-/// rate limits first (`LIMIT`: [`API`], [`STREAM`] or [`TEST`]). Match it as
+/// rate limits first (`LIMIT`: [`API`], [`STREAM`], [`TEST`] or [`VIEWS`]).
+/// Match it as
 /// `Caller(c): ApiCaller`.
 pub struct Caller<const LIMIT: u8>(pub crate::agent::chat::Caller);
 
@@ -166,6 +181,8 @@ pub type ApiCaller = Caller<API>;
 pub type StreamCaller = Caller<STREAM>;
 /// A provider-test route's caller (12 a minute).
 pub type TestCaller = Caller<TEST>;
+/// The caller of a card's read (300 a minute).
+pub type ViewCaller = Caller<VIEWS>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -180,6 +197,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
         let bucket = match LIMIT {
             STREAM => Bucket::AgentStream,
             TEST => Bucket::AgentTest,
+            VIEWS => Bucket::AgentViews,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();

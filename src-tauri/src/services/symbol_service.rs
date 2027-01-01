@@ -306,7 +306,7 @@ pub fn expiry(ctx: &AppState, symbol: &str, exchange: &str, instrumenttype: &str
 // ------------------------------------------------------------------ instruments
 
 /// CSV field with Python `csv` minimal quoting.
-fn csv_field(s: &str) -> String {
+pub(crate) fn csv_field(s: &str) -> String {
     if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {

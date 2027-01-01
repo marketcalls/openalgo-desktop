@@ -20,7 +20,6 @@ import {
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { changeActor } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 
@@ -37,14 +36,12 @@ export function LearnedSkills({ owner }: { owner: MemoryOwner }) {
     staleTime: 0,
   })
   const remove = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ owner, skill }: { owner: MemoryOwner; skill: LearnedSkill }) =>
       deleteBotSkill(owner, skill.name, skill.revision),
     onSuccess: (_done, { owner }) =>
       client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
   })
   const undo = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ owner, change }: { owner: MemoryOwner; change: BotSkillChange }) =>
       undoBotSkillChange(owner, change.id),
     onSuccess: (_done, { owner }) =>

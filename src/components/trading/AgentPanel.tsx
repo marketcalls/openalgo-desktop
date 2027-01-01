@@ -48,9 +48,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, SquarePen } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type ConversationDetail,
   getConversation,
   getSettings,
   type ReasoningEffort,
@@ -59,13 +61,17 @@ import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetu
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
+import { sectionPath } from '@/components/agent/config/sections'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
+import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
@@ -73,8 +79,12 @@ import type { PanelView } from '@/lib/agent/panelPages'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
+import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatBot } from '@/lib/agent/useChatBot'
 import { useChatModel } from '@/lib/agent/useChatModel'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -187,6 +197,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
 
   // The trading switch lives on the config page; the panel only reads it, and
   // shares the cache entry the chat page reads, so both agree.
+  const navigate = useNavigate()
   const settings = useQuery({
     queryKey: agentQueryKeys.settings(),
     queryFn: getSettings,
@@ -195,6 +206,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const canOrder = tradingEnabled && bot.may_trade
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
 
   const {
     messages,
@@ -208,6 +220,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chart',
     modelId: model.modelId,
@@ -222,6 +236,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
 
   const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
   const stamped = useStampedIds(messages)
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId: model.modelId,
+    modelWindow: useModelWindow(model.own ?? model.followed),
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
+  const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
+  const newest = newestTurn(messages)
   usePinNewestQuestion(threadRef, messages)
 
   const [openError, setOpenError] = useState<string | null>(null)
@@ -232,8 +258,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     if (conversationId !== null) writeOpenChat(conversationId)
   }, [conversationId])
 
+  /** Put a stored chat on screen, and follow the answer it is still writing. */
+  const showChat = useCallback(
+    (id: number, { conversation, messages: stored, openRequests }: ConversationDetail) => {
+      openModel(conversation.model_id ?? null)
+      return openStored(id, hydrateMessages(stored, openRequests), conversation.running ?? false)
+    },
+    [openModel, openStored]
+  )
+
   /**
-   * Open a chat of the panel, and follow the answer it is still writing.
+   * Open a chat of the panel.
    *
    * @param chosen - The trader chose it in the list, so its absence is said.
    */
@@ -242,15 +277,14 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
       shown.current += 1
       const mine = shown.current
       try {
-        const { conversation, messages: stored, openRequests } = await getConversation(id)
+        const detail = await getConversation(id)
         if (shown.current !== mine) return
-        if (conversation.surface !== 'chart') {
+        if (detail.conversation.surface !== 'chart') {
           writeOpenChat(null)
           return
         }
         setOpenError(null)
-        openModel(conversation.model_id ?? null)
-        await openStored(id, hydrateMessages(stored, openRequests), conversation.running ?? false)
+        await showChat(id, detail)
       } catch (cause) {
         if (shown.current !== mine) return
         // Deleted since: an empty panel is the right answer. Any other failure
@@ -260,7 +294,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         else setOpenError(agentErrorMessage(cause, OPEN_FAILED))
       }
     },
-    [openModel, openStored]
+    [showChat]
   )
 
   const restored = useRef(false)
@@ -279,15 +313,47 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     reset()
   }, [reset, startNewModel])
 
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: showChat,
+    tradingEnabled,
+    effort,
+    surface: 'chart',
+    getChartContext,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
+  const { queue: waiting, onFollowUp } = followUps
+  const { readAgain } = waiting
+
+  /** The web-search switch as the last sent turn had it, for an answer picked on a card. */
+  const lastWebSearch = useRef(true)
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
+      lastWebSearch.current = turn.webSearch
       shown.current += 1
       setOpenError(null)
       turnAsked()
-      void send(text, turn)
+      void send(text, turn).then((kept) => {
+        if (kept) readAgain()
+      })
     },
-    [send, turnAsked]
+    [readAgain, send, turnAsked]
   )
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
+      setOpenError(null)
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
+  )
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
+  )
+  const handleAnswer = useCardAnswer(running, conversationId, sendAnswer)
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
     (decisions: Record<string, boolean>) => void confirm(decisions),
@@ -339,7 +405,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           size="icon-sm"
           className="shrink-0 text-text-2 hover:text-foreground"
           onClick={startChat}
-          disabled={running || messages.length === 0}
+          disabled={running || compacting || messages.length === 0}
           aria-label="Start a new conversation"
           title="New conversation"
         >
@@ -382,8 +448,15 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                       message={message}
                       busy={running}
                       showUsage={showUsage}
+                      showToolCalls={showToolCalls}
+                      conversationId={conversationId}
                       onConfirm={handleConfirm}
+                      onAnswer={message === newest ? handleAnswer : undefined}
+                      onUndoFreshStart={
+                        message.id === undoable ? context.undoFreshStart : undefined
+                      }
                       sandboxBot={bot.paper}
+                      look={bot}
                     />
                   </Fragment>
                 ))}
@@ -424,10 +497,30 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                 ))}
               </div>
             )}
+            <QueuedMessages
+              items={waiting.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName={bot.name}
+              error={waiting.error}
+              onRemove={waiting.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waiting.steer}
+              onRestart={waiting.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
               running={running}
+              disabled={compacting}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
+              botName={bot.name}
               placeholder={`Ask ${bot.name} about this chart`}
               // The row the picker shows, so the attach control and the turn
               // agree about which model has to read a file or a screenshot.
@@ -439,6 +532,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                   effort={effort}
                   onEffortChange={setEffort}
                   follow={{ botName: bot.name, modelId: model.followed }}
+                  onManage={() => navigate(sectionPath('models'))}
                   disabled={running || model.moving}
                 />
               }

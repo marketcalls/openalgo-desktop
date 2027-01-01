@@ -56,6 +56,7 @@ pub struct Entry {
     pub cache_read_cost: Option<f64>,
     pub supports_function_calling: Option<bool>,
     pub supports_vision: Option<bool>,
+    pub supports_pdf_input: Option<bool>,
     pub supports_reasoning: Option<bool>,
 }
 
@@ -269,6 +270,15 @@ impl Catalog {
             catalog_key: Some(key.clone()),
             entry: Some(entry.clone()),
         })
+    }
+
+    /// How many tokens of a chat a model reads (the web's `input_window`);
+    /// none for one the table does not know.
+    pub fn input_window(&self, model_name: &str) -> Option<u32> {
+        self.model_meta(model_name, None)
+            .and_then(|m| m.entry)
+            .and_then(|e| e.max_input_tokens)
+            .and_then(|n| u32::try_from(n).ok())
     }
 
     /// A turn's cost in US dollars from the table's per-token prices (the

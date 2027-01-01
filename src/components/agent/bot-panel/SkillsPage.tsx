@@ -47,7 +47,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
-import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { tokenCost } from '@/lib/agent/skills'
 import { cn } from '@/lib/utils'
@@ -66,7 +65,6 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
   const refreshEveryBot = () =>
     client.invalidateQueries({ queryKey: [...agentQueryKeys.bots(), 'skills-on'] })
   const switches = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ owner, names }: { owner: MemoryOwner; names: string[] }) =>
       setSkillsOn(owner, names),
     onSuccess: (next, { owner }) => {
@@ -75,7 +73,6 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
     },
   })
   const upload = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ file, replacing }: { file: File; replacing: string | null }) =>
       replacing ? replaceSkill(replacing, file) : uploadSkill(file),
     onSuccess: (stored, { replacing }) => {
@@ -84,7 +81,6 @@ export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string
     },
   })
   const remove = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: (name: string) => deleteUploadedSkill(name),
     onSuccess: (_done, name) => {
       setNotice(`Deleted ${name}. It is off for every bot.`)
@@ -434,7 +430,6 @@ function LearnedSkillSwitches({ owner, color }: { owner: MemoryOwner; color: str
     queryFn: () => getBotSkills(owner),
   })
   const toggle = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ owner, skill, enabled }: LearnedSwitch) =>
       switchLearnedSkill(owner, skill.name, enabled),
     onSuccess: (next, { owner }) => client.setQueryData(agentQueryKeys.botSkills(owner), next),

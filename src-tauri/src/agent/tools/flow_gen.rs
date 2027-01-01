@@ -34,6 +34,7 @@
 //! lead decision 17), and `NaN` or `Infinity`, which Python's decoder takes,
 //! is refused as not JSON (lead decision 15).
 
+use super::answer::wrapped;
 use super::save_card::SaveCard;
 use super::specs::web_or_log;
 use super::values::type_name;
@@ -177,11 +178,7 @@ struct Failed {
 /// A payload as the model reads it: ordered JSON within the shared cap,
 /// labelled as data (the web's `_result`).
 fn result<T: Serialize>(tool: &str, payload: &T) -> ToolOutcome {
-    ToolOutcome::Ok(wrap_tool_result(
-        tool,
-        &dumps_capped_ordered(payload, MAX_RESULT_CHARS),
-        &[],
-    ))
+    wrapped(tool, payload, &[])
 }
 
 /// The parsed workflow (an object) and the migration notes (the web's

@@ -75,6 +75,20 @@ pub async fn create_model(
     .await
 }
 
+/// `GET /agent/api/model-catalog`: what the chat's model menu offers.
+pub async fn model_menu(State(ctx): Ctx, Caller(_): ApiCaller) -> Response {
+    answer(models::menu::answer(&ctx).await, StatusCode::OK)
+}
+
+/// `POST /agent/api/model-catalog/pick` with `{ai, model}`.
+pub async fn pick_model(
+    State(ctx): Ctx,
+    Caller(_): ApiCaller,
+    AgentBody(body): AgentBody,
+) -> Response {
+    answer(models::menu::pick(&ctx, &body).await, StatusCode::OK)
+}
+
 /// `PATCH /agent/api/models/<id>`.
 pub async fn update_model(
     State(ctx): Ctx,
@@ -202,6 +216,10 @@ pub fn table() -> Vec<RouteSpec> {
         spec("/agent/api/models", Method::GET, || get(list_models)),
         spec("/agent/api/models", Method::POST, || {
             post(create_model).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        }),
+        spec("/agent/api/model-catalog", Method::GET, || get(model_menu)),
+        spec("/agent/api/model-catalog/pick", Method::POST, || {
+            post(pick_model).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
         spec("/agent/api/models/{id}", Method::PATCH, || {
             patch(update_model).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))

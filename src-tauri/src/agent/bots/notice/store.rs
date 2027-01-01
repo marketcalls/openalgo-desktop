@@ -10,6 +10,7 @@ use crate::agent::bots::memory::{self, service};
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::settings::{schema::MEMORY_NOTICE, Snapshot};
+use crate::agent::words::answers_a_card;
 use crate::db::sqlite::migrations::add_column;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
@@ -39,8 +40,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// What one pass reads.
 #[derive(Debug)]
 pub struct Unread {
-    /// What the trader wrote since the last pass, oldest first, keys masked
-    /// and without what they pasted ([`words::looks_pasted`]).
+    /// What the trader wrote since the last pass, oldest first, keys masked,
+    /// without what they pasted ([`words::looks_pasted`]) and what they
+    /// answered on a question card ([`answers_a_card`]).
     pub messages: Vec<String>,
     /// The last message looked at.
     through: i64,
@@ -192,7 +194,7 @@ fn since_last(conn: &Connection, chat: i64) -> Result<Option<Unread>> {
     newest_first.reverse();
     let typed = newest_first
         .iter()
-        .filter(|(_, message)| !words::looks_pasted(message));
+        .filter(|(_, message)| !words::looks_pasted(message) && !answers_a_card(message));
     Ok(Some(Unread {
         messages: typed.map(|(_, message)| mask(message)).collect(),
         through,

@@ -68,7 +68,9 @@ fn asked(text: Option<&str>, today: NaiveDate) -> Option<NaiveDate> {
         return Some(today);
     };
     let day = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?;
-    (text.len() == "YYYY-MM-DD".len() && day <= today).then_some(day)
+    // Chrono reads a sign and a missing zero too.
+    let written = day.format("%Y-%m-%d").to_string() == text;
+    (written && day <= today).then_some(day)
 }
 
 /// The day in India as the tables store time.

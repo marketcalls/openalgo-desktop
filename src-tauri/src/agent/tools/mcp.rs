@@ -27,14 +27,15 @@ mod catalogue;
 mod paging;
 
 use super::specs::web_or_log;
-use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
-    AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::mcp::client::{tool_name, ToolList};
 use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::registry::McpServerSpec;
-use crate::agent::prompts::untrusted::{wrap_tool_result, THIRD_PARTY};
+use crate::agent::prompts::untrusted::THIRD_PARTY;
+use crate::agent::tools::answer::wrapped;
+use crate::agent::tools::phrases::{self, Working};
 use crate::agent::tools::service::py_repr;
 use async_trait::async_trait;
 use serde::Serialize;
@@ -193,15 +194,6 @@ struct ToolFailed<'a> {
     message: String,
     server_message: String,
     next_step: &'static str,
-}
-
-/// A payload labelled as data, within the shared cap.
-fn wrapped<T: Serialize>(tool: &str, payload: &T, labels: &[(&str, Option<&str>)]) -> ToolOutcome {
-    ToolOutcome::Ok(wrap_tool_result(
-        tool,
-        &dumps_capped_ordered(payload, MAX_RESULT_CHARS),
-        labels,
-    ))
 }
 
 /// A server that could not be reached or understood: the client's trader
@@ -395,5 +387,12 @@ impl AgentTool for McpTool {
             Which::List => self.list(ctx, &args).await,
             Which::Call => call::call(self, ctx, &args).await,
         }
+    }
+
+    /// The connector by the name the trader knows it by.
+    fn at_work(&self, args: &Map<String, Value>) -> Working {
+        let server = self.server(args.get("server")).ok();
+        let title = server.as_ref().map_or("", |s| s.title.as_str());
+        phrases::in_connector(self.spec.name, title)
     }
 }

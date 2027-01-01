@@ -4,5 +4,7 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>OpenAlgo uses the microphone only while you talk to the Agent by voice, after you press its microphone button.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>OpenAlgo saves the files you export, such as your order book or a chart, to your Downloads folder.</string>
 </dict>
 </plist>

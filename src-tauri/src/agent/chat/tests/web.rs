@@ -3,6 +3,7 @@
 //! the web tools, and the trader's earlier messages (web 5e19ce407's
 //! `_operator_history`).
 
+use super::bots::made;
 use super::*;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
@@ -24,6 +25,7 @@ async fn a_run_offered_the_web_tools_is_taught_where_company_figures_are() {
         Reply::Text(vec!["One."]),
         Reply::Text(vec!["Two."]),
         Reply::Text(vec!["Three."]),
+        Reply::Text(vec!["Four."]),
     ])
     .await;
     h.chat(
@@ -43,6 +45,16 @@ async fn a_run_offered_the_web_tools_is_taught_where_company_figures_are() {
         !system_prompt(&h, 1).contains(SECTION),
         "a surface is never taught a tool it does not have"
     );
+    let bot = made(&h, json!({"name": "Desk", "toolkits": ["market"]})).await;
+    h.chat(
+        "/agent/api/chat/stream",
+        json!({"message": "reliance ratios", "bot_id": bot}),
+    )
+    .await;
+    assert!(
+        !system_prompt(&h, 2).contains(SECTION),
+        "nor is a bot that may not search the web"
+    );
     crate::agent::websearch::settings::update(
         h.ctx(),
         json!({"preferred_sources": []}).as_object().unwrap(),
@@ -54,7 +66,7 @@ async fn a_run_offered_the_web_tools_is_taught_where_company_figures_are() {
     )
     .await;
     assert!(
-        !system_prompt(&h, 2).contains(SECTION),
+        !system_prompt(&h, 3).contains(SECTION),
         "no preferred source, no section"
     );
 }
@@ -69,7 +81,7 @@ impl AgentTool for Heard {
     }
     async fn call(&self, ctx: &ToolCtx, _: Map<String, Value>) -> ToolOutcome {
         ToolOutcome::json(&json!({
-            "message": ctx.operator_message,
+            "message": ctx.operator_message.text(),
             "history": ctx.operator_history,
         }))
     }
@@ -84,7 +96,7 @@ fn heard(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     }))]
 }
 
-const HEARD: &[ToolGroup] = &[ToolGroup {
+pub(super) const HEARD: &[ToolGroup] = &[ToolGroup {
     key: "heard",
     surfaces: Surfaces::ALL,
     requires: &[],
@@ -94,7 +106,7 @@ const HEARD: &[ToolGroup] = &[ToolGroup {
 }];
 
 /// What the `heard` tool answered in the run that request `n` continued.
-fn heard_in(h: &Harness, n: usize) -> Value {
+pub(super) fn heard_in(h: &Harness, n: usize) -> Value {
     let messages = h.fake.sent()[n]["messages"].clone();
     let text = messages
         .as_array()

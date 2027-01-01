@@ -5,7 +5,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +21,7 @@ import type {
 import type { VoiceButtonProps } from '@/components/agent/VoiceButton'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { builtinBot, ownBot, refusal } from '@/test/botFixtures'
+import { modelOfThisAi } from '@/test/modelMenu'
 import AgentChat from './AgentChat'
 
 function modelRow(id: number, name: string, isDefault = false): AgentModel {
@@ -107,6 +108,8 @@ const api = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   paths: [] as string[],
   replies: [] as AgentFrame[],
+  /** Holds a stream open once its frames are out. */
+  open: null as Promise<void> | null,
   bots: [] as Bot[],
   created: [] as BotValues[],
   refuseCreate: null as string | null,
@@ -120,12 +123,14 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
     api.sent.push(request.body as Record<string, unknown>)
     api.paths.push(request.path)
     for (const frame of api.replies) request.onFrame(frame)
+    await api.open
   },
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
+  listModelCatalog: async () => [],
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listBots: async () => ({ bots: api.bots, builtin: builtinBot(), toolkits: [] }),
@@ -221,6 +226,7 @@ beforeEach(() => {
   api.sent.length = 0
   api.paths.length = 0
   api.replies = []
+  api.open = null
   api.bots = [DESK]
   api.created = []
   api.refuseCreate = null
@@ -306,13 +312,30 @@ describe('AgentChat with bots', () => {
     expect(screen.getByText('Straddle premium is rich.')).toBeInTheDocument()
   })
 
+  it('shows the bot that answers under its answer', async () => {
+    let end = () => {}
+    api.open = new Promise((resolve) => {
+      end = resolve
+    })
+    api.bots = [{ ...DESK, shape: 'star' }]
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+    await waitFor(() => expect(heading()).toHaveTextContent('Options desk'))
+
+    await user.type(screen.getByLabelText('Message the agent'), 'Price the straddle{Enter}')
+
+    const line = await screen.findByTestId('turn-status')
+    expect(line.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
+    await act(async () => end())
+  })
+
   it('sends a model picked for a new chat with its first message', async () => {
     api.replies = [{ type: 'done', reason: 'stop' }]
     const user = userEvent.setup()
     renderAt('/agent?bot=7')
 
     await user.click(await screen.findByRole('button', { name: /^Model GPT-6\.1 Mini/ }))
-    await user.click(await screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ }))
+    await user.click(await modelOfThisAi(/^GPT-6\.1 Sol/))
     await user.type(screen.getByLabelText('Message the agent'), 'hello{Enter}')
 
     await waitFor(() => expect(api.sent).toHaveLength(1))
@@ -398,7 +421,7 @@ describe('AgentChat with bots', () => {
     expect(following).toHaveAttribute('title', "Uses Options desk's model")
 
     await user.click(following)
-    await user.click(await screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ }))
+    await user.click(await modelOfThisAi(/^GPT-6\.1 Sol/))
     await waitFor(() =>
       expect(api.moved).toEqual([
         [42, null],

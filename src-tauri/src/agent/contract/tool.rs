@@ -14,11 +14,16 @@
 
 use super::outside::OutsideText;
 use super::viz::VizSink;
+pub use crate::agent::data::results::TurnResults;
 use crate::agent::skills::run::RunSkills;
+use crate::agent::switches::Switch;
+use crate::agent::tools::phrases::{self, Working};
+use crate::agent::words::said_by_trader;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -247,6 +252,12 @@ impl ToolOutcome {
         }
     }
 
+    pub fn into_text(self) -> String {
+        match self {
+            ToolOutcome::Ok(t) | ToolOutcome::Retry(t) => t,
+        }
+    }
+
     pub fn is_ok(&self) -> bool {
         matches!(self, ToolOutcome::Ok(_))
     }
@@ -317,12 +328,33 @@ pub trait AgentTool: Send + Sync {
         self.call(ctx, args).await
     }
 
+    /// Whether [`AgentTool::asks`] may hold a call of this tool for the
+    /// trader. The model is then sent the tool whole, as one that always asks
+    /// (`agent::tools::directory`).
+    fn may_ask(&self) -> bool {
+        false
+    }
+
+    /// Whether a call with these arguments changes something the trader owns
+    /// or their bot keeps (the web's `write_actions.writes`). The chat says
+    /// when such a call did not go through, also while it hides its steps.
+    fn changes(&self, _args: &Map<String, Value>) -> bool {
+        self.spec().needs_approval
+    }
+
     /// Whether all this call does is add something that runs nothing and
     /// replaces nothing there is, so that a chat at Full access may let it
     /// through with no card (`agent::bots::levels`). `args` are as the model
     /// sent them; what they do not say clearly is a no. Asked only of a tool
     /// whose spec needs approval; an order never says so.
     fn only_saves(&self, _args: &Map<String, Value>) -> bool {
+        false
+    }
+
+    /// The answer ends once this tool has run: what comes next is the
+    /// trader's. A call that needs approval beside it is not asked for,
+    /// since what the trader says may change it.
+    fn ends_answer(&self) -> bool {
         false
     }
 
@@ -334,11 +366,50 @@ pub trait AgentTool: Send + Sync {
         Card::redacted(args)
     }
 
+    /// What a call with these arguments is doing, in the trader's words, for
+    /// the line under the answer. A tool added without a row in
+    /// [`crate::agent::tools::phrases`] fails a test there.
+    fn at_work(&self, args: &Map<String, Value>) -> Working {
+        phrases::working(self.spec().name, args)
+    }
+
     /// The arguments as the chat's list of tool calls shows and keeps them,
     /// every secret removed and every size bounded. A tool that knows where
     /// else a secret may stand takes it out first.
     fn listed_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
         crate::agent::redact::redact_map(args)
+    }
+}
+
+/// What the trader typed for a turn, with what they sent into it since. Its
+/// clones are one text: a tool built before a message came knows its words.
+/// The model's questions on an answered card are not among them
+/// ([`crate::agent::words::said_by_trader`]).
+#[derive(Debug, Clone, Default)]
+pub struct OperatorWords(Arc<Mutex<String>>);
+
+impl OperatorWords {
+    pub fn text(&self) -> String {
+        self.0.lock().clone()
+    }
+
+    /// The trader sent more while the answer was written.
+    pub fn add(&self, typed: &str) {
+        let mut text = self.0.lock();
+        text.push_str("\n\n");
+        text.push_str(&said_by_trader(typed));
+    }
+}
+
+impl From<String> for OperatorWords {
+    fn from(typed: String) -> OperatorWords {
+        OperatorWords(Arc::new(Mutex::new(said_by_trader(&typed))))
+    }
+}
+
+impl From<&str> for OperatorWords {
+    fn from(typed: &str) -> OperatorWords {
+        typed.to_string().into()
     }
 }
 
@@ -364,6 +435,9 @@ pub struct ToolCtx {
     /// a result.
     pub api_key: Secret,
     pub caps: Capabilities,
+    /// The trader's switches that keep an ability of this run off, for the
+    /// card that names one (`tools::settings_card`).
+    pub switches_off: Vec<Switch>,
     /// What the run's bot narrows.
     pub scope: BotScope,
     /// Whether the run's orders go to the sandbox, as it stood when the run
@@ -372,7 +446,7 @@ pub struct ToolCtx {
     pub analyzer_mode: bool,
     /// The trader's own message for this turn: the web search taint
     /// boundary builds every outbound query from it.
-    pub operator_message: String,
+    pub operator_message: OperatorWords,
     /// The trader's earlier messages in the conversation, redacted and
     /// bounded (`chat::operator_history`): the web tools may take words and
     /// addresses from them too, never from a reply or a file. Empty where
@@ -383,11 +457,41 @@ pub struct ToolCtx {
     /// Where a rendering tool leaves its frame (charts, cards, OpenUI,
     /// chart commands), so the payload never travels through the model.
     pub viz: VizSink,
+    /// What this turn's tools read, for `show_data`.
+    pub results: TurnResults,
     /// Whether a tool of this run has answered with text from outside.
     pub outside: OutsideText,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
+}
+
+impl ToolCtx {
+    /// The context of a read the page makes itself, outside any answer: it
+    /// can neither trade, search nor draw.
+    pub fn for_page(app: &Arc<AppState>, user: &str, api_key: Secret) -> ToolCtx {
+        ToolCtx {
+            app: app.clone(),
+            surface: Surface::Chat,
+            conversation_id: None,
+            run_id: String::new(),
+            session_id: String::new(),
+            approved_at: app.now(),
+            user_id: user.to_string(),
+            api_key,
+            caps: Capabilities::default(),
+            scope: BotScope::default(),
+            switches_off: Vec::new(),
+            analyzer_mode: false,
+            operator_message: OperatorWords::default(),
+            operator_history: String::new(),
+            chart_context: None,
+            viz: VizSink::none(),
+            results: TurnResults::none(),
+            outside: OutsideText::default(),
+            cancel: CancellationToken::new(),
+        }
+    }
 }
 
 impl std::fmt::Debug for ToolCtx {

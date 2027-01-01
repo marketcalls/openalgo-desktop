@@ -1,5 +1,5 @@
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LearnedSkill } from '@/api/agent'
 import type { SkillListing, SkillSwitch } from '@/api/agentSkills'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
@@ -69,8 +69,6 @@ function renderPage(owner: number | 'builtin' = 7) {
 }
 
 describe("a bot's Skills page", () => {
-  afterEach(() => onlineManager.setOnline(true))
-
   beforeEach(() => {
     state.listing = {
       skills: [
@@ -173,15 +171,5 @@ describe("a bot's Skills page", () => {
 
     await waitFor(() => expect(state.switched).toEqual([['trade-plan', false]]))
     expect(screen.getByText(/An off skill is kept but not read/)).toBeInTheDocument()
-  })
-
-  it('switches a skill at once though the browser is offline', async () => {
-    renderPage(7)
-    const flow = await screen.findByRole('switch', { name: 'Flow skill' })
-    onlineManager.setOnline(false)
-
-    await userEvent.click(flow)
-
-    await waitFor(() => expect(state.setOn).toEqual([[7, ['flow-builder']]]))
   })
 })

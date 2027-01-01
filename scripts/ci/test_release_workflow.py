@@ -292,6 +292,18 @@ class RustTestOnWindowsArm(unittest.TestCase):
         for command, step in arm.items():
             self.assertEqual(step, x64[command], command)
 
+    def test_every_part_of_a_systems_tests_runs(self):
+        job = job_text(self.text, "rust-test")
+        entries = re.findall(r"- \{ os: (\S+), part: (\d+), parts: (\d+) \}", job)
+        systems = {os_name for os_name, _, _ in entries}
+        self.assertEqual(systems, {"ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "windows-latest"})
+        for system in systems:
+            mine = [(int(part), int(parts)) for os_name, part, parts in entries if os_name == system]
+            self.assertEqual(sorted(mine), [(n + 1, len(mine)) for n in range(len(mine))], system)
+        arm = job_text(self.text, "rust-test-windows-arm")
+        self.assertEqual(re.findall(r"- \{ part: .+\}", arm), ["- { part: 1, parts: 1 }"])
+        self.assertIn("--partition count:${{ matrix.part }}/${{ matrix.parts }} ", job)
+
     def test_the_toolchain_and_test_runner_are_rust_tests(self):
         def lines(job, pinned):
             return [line.strip() for line in job_text(self.text, job).splitlines() if pinned in line]

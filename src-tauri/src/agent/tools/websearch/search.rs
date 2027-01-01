@@ -31,7 +31,7 @@ impl WebTool {
         let q = match constrained(
             args,
             "query",
-            &self.shared.operator_message,
+            &self.shared.operator_message(),
             &self.shared.operator_history,
         ) {
             Ok(q) => q,

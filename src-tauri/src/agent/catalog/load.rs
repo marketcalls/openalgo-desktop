@@ -212,6 +212,7 @@ fn entry_of(o: &Map<String, Value>) -> Entry {
         cache_read_cost: as_float(o.get("cache_read_input_token_cost")),
         supports_function_calling: as_bool(o.get("supports_function_calling")),
         supports_vision: as_bool(o.get("supports_vision")),
+        supports_pdf_input: as_bool(o.get("supports_pdf_input")),
         supports_reasoning: as_bool(o.get("supports_reasoning")),
     }
 }

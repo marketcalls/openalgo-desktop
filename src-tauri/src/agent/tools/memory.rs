@@ -194,6 +194,14 @@ impl AgentTool for MemoryTool {
         }
     }
 
+    fn may_ask(&self) -> bool {
+        matches!(self.kind, Kind::Update)
+    }
+
+    fn changes(&self, _args: &Map<String, Value>) -> bool {
+        matches!(self.kind, Kind::Update)
+    }
+
     async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
         let Kind::Update = self.kind else {
             return None;

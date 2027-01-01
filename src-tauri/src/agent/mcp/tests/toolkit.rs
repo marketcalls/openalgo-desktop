@@ -78,6 +78,23 @@ async fn building_it_does_no_network_work() {
     assert!(tools.iter().all(|t| !t.spec().needs_approval));
 }
 
+/// The web's `test_a_connector_call_names_the_connector`.
+#[tokio::test]
+async fn a_call_says_which_connector_it_works_in() {
+    let s = setup();
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    let doing = |n: usize, server: &str| {
+        let args = json!({"server": server, "tool": "get_market_mood"});
+        tools[n].at_work(args.as_object().unwrap()).phrase
+    };
+    assert_eq!(
+        doing(0, "demo_eod"),
+        "Looking at what Demo end-of-day data can do"
+    );
+    assert_eq!(doing(1, " DEMO_EOD"), "Working in Demo end-of-day data");
+    assert_eq!(doing(1, "gone"), "Working in a connector");
+}
+
 #[tokio::test]
 async fn the_catalogue_is_compact_and_wrapped_as_third_party() {
     let s = setup();
@@ -365,7 +382,7 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         )
         .await;
     assert!(out.text().starts_with(
-        "<tool_result tool=\"call_mcp_tool\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
+        "<tool_result tool=\"call_mcp_tool\" outcome=\"failed\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
     ));
     let p = payload(&out);
     assert_eq!(
@@ -456,8 +473,17 @@ fn a_malformed_spec_is_refused() {
 async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     use crate::agent::contract::policy::RunPolicy;
     use crate::agent::settings::{policy::SettingsPolicy, update};
+    use crate::agent::switches::Switch;
     let s = setup();
     let app = &s.t.ctx;
+    // The run names the switch only while it keeps a connector off.
+    let named = || {
+        SettingsPolicy
+            .settings(app, Surface::Chat)
+            .switches_off
+            .contains(&Switch::Connectors)
+    };
+    assert!(!named());
     let caps_on = |surface| Capabilities {
         mcp_enabled: SettingsPolicy.settings(app, surface).mcp_enabled,
         ..Default::default()
@@ -478,6 +504,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     update(app, &off).unwrap();
     let caps = caps_on(Surface::Chat);
     assert!(!caps.mcp_enabled);
+    assert!(named());
     let groups = crate::agent::tools::select(
         crate::agent::tools::TOOLKITS,
         &ctx(app.clone(), Surface::Chat, caps),
@@ -492,6 +519,8 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     let server = Arc::new(FakeServer::default());
     install(app.agent.mcp(), vec![], &server, &s.clock);
     assert!(!SettingsPolicy.settings(app, Surface::Chat).mcp_enabled);
+    update(app, &off).unwrap();
+    assert!(!named(), "there is no connector to turn on");
 }
 
 // --------------------------------------------------------- the prompt

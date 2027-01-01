@@ -13,6 +13,7 @@ import type { AgentModel, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
 import { builtinBot } from '@/test/botFixtures'
+import { modelOfThisAi } from '@/test/modelMenu'
 import AgentChat from './AgentChat'
 
 function modelRow(id: number, name: string, isDefault = false): AgentModel {
@@ -84,7 +85,9 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => [],
   listModels: async () => api.models,
+  listModelCatalog: async () => [],
   listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
@@ -122,7 +125,7 @@ const picker = (name: string) => screen.findByRole('button', { name: new RegExp(
 
 async function pick(shown: string, row: RegExp) {
   await userEvent.click(await picker(shown))
-  await userEvent.click(await screen.findByRole('menuitemradio', { name: row }))
+  await userEvent.click(await modelOfThisAi(row))
 }
 
 async function ask(words: string) {
@@ -183,7 +186,10 @@ describe('AgentChat with a default model', () => {
     await picker('Terra')
     await ask('hello')
 
-    await pick('Terra', /^Use OpenAlgo's model/)
+    await userEvent.click(await picker('Terra'))
+    await userEvent.click(
+      await screen.findByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
+    )
     await picker('Luna')
     await ask('again')
 

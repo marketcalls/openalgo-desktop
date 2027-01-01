@@ -13,7 +13,6 @@ import {
   updateSettings,
 } from '@/api/agent'
 import { Switch } from '@/components/ui/switch'
-import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { SettingsItem } from './SettingsList'
 
 type SwitchSetting = {
@@ -49,7 +48,6 @@ export function SettingSwitchRow({
   })
 
   const save = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: (enabled: boolean) => updateSettings({ [setting]: enabled }),
     onMutate: () => setError(null),
     onSuccess: (data) => {

@@ -4,7 +4,7 @@
 
 use super::security::{live_updates, serve, Ws};
 use super::*;
-use crate::agent::events::{BOTS, CONVERSATIONS};
+use crate::agent::events::{BOTS, CONVERSATIONS, QUEUE};
 use crate::agent::testing::{fake_model, FakeProvider, FakeResolver, Reply};
 
 /// The next push of `event` on a connection, within ten seconds.
@@ -57,6 +57,39 @@ async fn an_answer_is_announced_to_every_page_when_it_starts_and_ends() {
     assert_eq!(started, json!({"conversation_id": chat, "running": true}));
     let ended = next_news(&mut ws, CONVERSATIONS).await;
     assert_eq!(ended, json!({"conversation_id": chat, "running": false}));
+}
+
+/// A message sent in one window shows in the chat's list in another.
+#[tokio::test]
+async fn a_message_that_waits_is_announced_to_every_page_by_its_chat_alone() {
+    let h = H::new();
+    h.setup();
+    let fake = FakeProvider::start(vec![Reply::Hang]).await;
+    let model = fake_model(&fake.endpoint(), genai::adapter::AdapterKind::OpenAI);
+    h.ctx().agent.set_resolver(Arc::new(FakeResolver(model)));
+    let (cookie, csrf) = h.session(true);
+    let (elsewhere, _) = h.session(true);
+    let s = serve(&h).await;
+    let mut ws = live_updates(&s, &elsewhere).await.expect("connected");
+    let client = reqwest::Client::new();
+    let post = |path: String, body: Value| {
+        let req = client.post(format!("http://{}/agent/api/{}", s.addr, path));
+        req.header("cookie", &cookie)
+            .header("x-csrftoken", &csrf)
+            .json(&body)
+            .send()
+    };
+    let question = json!({"message": "How is SBIN?"});
+    let _answer = post("chat/stream".into(), question).await.unwrap();
+    let chat = next_news(&mut ws, CONVERSATIONS).await["conversation_id"]
+        .as_i64()
+        .unwrap();
+    let list = format!("conversations/{}/queue", chat);
+    let message = json!({"message": "And INFY?"});
+    let sent = post(list, message).await.unwrap();
+    assert_eq!(sent.status(), StatusCode::CREATED);
+    let news = next_news(&mut ws, QUEUE).await;
+    assert_eq!(news, json!({"conversation_id": chat}));
 }
 
 /// A bot made, changed or deleted in one window is read again by the others.

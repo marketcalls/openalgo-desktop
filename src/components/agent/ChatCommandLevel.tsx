@@ -16,7 +16,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { COMMAND_LEVELS, type CommandLevel, isCommandLevel, levelLabel } from '@/lib/agent/commands'
-import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import { showToast } from '@/utils/toast'
 
 const FOLLOWS = 'bot'
@@ -48,7 +47,6 @@ function LevelOfChat({ conversationId }: { conversationId: number }) {
     staleTime: 15_000,
   })
   const save = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: (change: LevelChange) => putChatCommandLevel(change.conversationId, change.level),
     onSuccess: (_done, change) =>
       client.setQueryData<ChatLevel>(commandQueryKeys.chat(change.conversationId), (was) =>

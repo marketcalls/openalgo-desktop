@@ -85,6 +85,14 @@ impl AgentTool for SkillManage {
         self.run(ctx, &args, None).await
     }
 
+    fn may_ask(&self) -> bool {
+        true
+    }
+
+    fn changes(&self, args: &Map<String, Value>) -> bool {
+        !request(args).is_ok_and(|asked| asked.action == Action::Read)
+    }
+
     async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
         let (effect, why) =
             service::asks(&ctx.app, Asker::of(ctx, None), request(args).ok()?).await?;

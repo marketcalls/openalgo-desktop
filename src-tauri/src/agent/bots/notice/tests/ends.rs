@@ -50,7 +50,7 @@ async fn it_ends_with_its_session_at_a_lock_and_at_a_quit() {
         within(why, held.pass).await.unwrap();
         within("the call to be dropped", h.fake.wait_all_closed()).await;
         assert_eq!(notes(&h), "", "{}", why);
-        assert!(h.ctx().agent.noticing().is_idle(), "{}", why);
+        assert!(h.ctx().agent.folds().is_idle(), "{}", why);
     }
 }
 

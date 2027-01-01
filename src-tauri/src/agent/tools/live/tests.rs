@@ -463,6 +463,40 @@ async fn named_commodity_legs_and_a_basis_read_the_same_future() {
     }
 }
 
+/// The same for a currency: the November options are 0.10 from the 89 strike
+/// of their own future (89.10), not of the October one (88.40), whose nearest
+/// strike is 88.50.
+#[tokio::test]
+async fn a_currency_straddle_is_measured_against_its_own_months_future() {
+    let kit = Kit::new();
+    let mut rows = master_rows();
+    for (future, expiry, ltp) in [
+        ("USDINR28OCT26FUT", "28-OCT-26", 88.40),
+        ("USDINR26NOV26FUT", "26-NOV-26", 89.10),
+    ] {
+        rows.push(row(future, "CDS", "FUT", expiry, 0.0, 1000));
+        kit.mock.set_quote(quote_of(future, "CDS", ltp));
+    }
+    for quarter in 0..=8 {
+        let strike = 88.0 + f64::from(quarter) * 0.25;
+        for right in ["CE", "PE"] {
+            let symbol = format!("USDINR26NOV26{}{}", strike, right);
+            rows.push(row(&symbol, "CDS", right, "26-NOV-26", strike, 1000));
+            kit.mock.set_quote(quote_of(&symbol, "CDS", 0.45));
+        }
+    }
+    kit.app().symbols.load(rows);
+    let ctx = kit.ctx(Surface::Chat);
+    let args = json!({"underlying": "USDINR", "exchange": "CDS", "expiry": "26NOV26"});
+    let out = kit.call_in(&GROUP, &ctx, "stream_combo", args).await;
+    assert!(out.is_ok(), "{:?}", out);
+    let (spec, _) = card(&ctx.viz, "live_combo");
+    assert_eq!(spec["spot"]["symbol"], "USDINR26NOV26FUT", "{:?}", spec);
+    assert_eq!(spec["atm"]["strike"], 89.0);
+    assert_eq!(spec["legs"][0]["symbol"], "USDINR26NOV2689CE");
+    assert!(out.text().contains("with spot 89.10"), "{}", out.text());
+}
+
 /// Options no listed future outlives are refused: another month's price is
 /// never offered in its place.
 #[tokio::test]

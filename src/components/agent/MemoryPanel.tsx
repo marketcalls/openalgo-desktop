@@ -11,12 +11,24 @@ import {
   agentQueryKeys,
   type BotMemory,
   type BotMemoryChange,
+  clearBotMemoryChanges,
   getBotMemory,
   getBotMemoryChanges,
   type MemoryOwner,
   saveBotMemory,
   undoBotMemoryChange,
 } from '@/api/agent'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import {
@@ -29,7 +41,6 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { SENT_AT_ONCE } from '@/lib/agent/localServer'
 import {
   changeActor,
   isMemoryConflict,
@@ -90,7 +101,6 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
     setConflict(false)
   }
   const save = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: async ({
       owner,
       revision,
@@ -102,18 +112,21 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
     onError: (error) => setConflict(isMemoryConflict(error)),
   })
   const undo = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ owner, revision, change }: Edit & { change: BotMemoryChange }) =>
       undoBotMemoryChange(owner, change.id, revision),
     onSuccess: stored,
     onError: () => void memory.refetch(),
   })
   const unforget = useMutation({
-    ...SENT_AT_ONCE,
     mutationFn: ({ owner, revision, notes, kept }: Edit & { notes: string; kept: string[] }) =>
       saveBotMemory(owner, notes, revision, kept),
     onSuccess: stored,
     onError: () => void memory.refetch(),
+  })
+  const clear = useMutation({
+    mutationFn: ({ owner }: { owner: MemoryOwner }) => clearBotMemoryChanges(owner),
+    onSuccess: (_done, { owner }) =>
+      client.setQueryData(agentQueryKeys.botMemoryChanges(owner), []),
   })
 
   const notes = memory.data?.notes ?? ''
@@ -130,6 +143,7 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
   const failure = failureOf({
     save: conflict ? null : save.error,
     undo: undo.error ?? unforget.error,
+    clear: clear.error,
     load: memory.error,
   })
 
@@ -184,6 +198,9 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
             undoing={undo.isPending}
             onUndo={(change) => undo.mutate({ owner, revision, change })}
           />
+          {changes.data !== undefined && changes.data.length > 0 && (
+            <ClearChanges disabled={clear.isPending} onClear={() => clear.mutate({ owner })} />
+          )}
         </section>
 
         <LearnedSkills owner={owner} />
@@ -204,9 +221,17 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
   )
 }
 
-function failureOf(errors: { save: unknown; undo: unknown; load: unknown }): string | null {
+interface Failures {
+  save: unknown
+  undo: unknown
+  clear: unknown
+  load: unknown
+}
+
+function failureOf(errors: Failures): string | null {
   if (errors.save) return agentErrorMessage(errors.save, 'Could not save the memory')
   if (errors.undo) return agentErrorMessage(errors.undo, 'Could not undo the change')
+  if (errors.clear) return agentErrorMessage(errors.clear, 'Could not clear the list of changes')
   if (errors.load) return agentErrorMessage(errors.load, 'Could not load the memory')
   return null
 }
@@ -264,7 +289,9 @@ function ForgottenList({ phrases, disabled, onDrop }: ForgottenListProps) {
     <section aria-label="Forgotten" className="space-y-1.5">
       <h3 className="text-sm font-medium">Forgotten</h3>
       <p className="text-[11px] text-muted-foreground">
-        A search of past chats leaves out every passage that names one of these.
+        A search of past chats leaves out every passage that names one of these. The chats it was
+        said in still hold it, and so does the summary of a long one: delete a chat to remove it
+        there.
       </p>
       <ul className="flex flex-wrap gap-1.5">
         {phrases.map((phrase) => (
@@ -323,6 +350,37 @@ function ConflictNotice({ open, name, saving, onReload, onOverwrite }: ConflictN
           Overwrite with mine
         </Button>
       </div>
+    </div>
+  )
+}
+
+/** Desktop: on the web a forgotten entry stays in the list of changes for good. */
+function ClearChanges({ disabled, onClear }: { disabled: boolean; onClear: () => void }) {
+  return (
+    <div className="flex items-start gap-2">
+      <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+        Undo needs the text each change had before it, so this list keeps it, forgotten entries
+        included, until you clear it.
+      </p>
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button type="button" size="sm" variant="ghost" disabled={disabled}>
+            Clear this list
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear the list of changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The notes stay as they are. The changes made so far can no longer be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={onClear}>Clear the list</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

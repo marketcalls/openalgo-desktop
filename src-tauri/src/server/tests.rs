@@ -279,6 +279,8 @@ mod agent_audit;
 mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
+// What a card in an answer reads (blueprints/agent_views.py).
+mod agent_views;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).
@@ -700,6 +702,14 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         "DELETE /agent/api/conversations/{id}/messages/{message_id}",
         "PUT /agent/api/conversations/{id}/model",
         "POST /agent/api/conversations/{id}/live",
+        "GET /agent/api/conversations/{id}/queue",
+        "POST /agent/api/conversations/{id}/queue",
+        "DELETE /agent/api/conversations/{id}/queue/{message_id}",
+        "POST /agent/api/conversations/{id}/queue/{message_id}/steer",
+        "POST /agent/api/conversations/{id}/queue/{message_id}/restart",
+        "POST /agent/api/conversations/{id}/compact",
+        "POST /agent/api/conversations/{id}/fresh-start",
+        "POST /agent/api/conversations/{id}/fresh-start/undo",
         "POST /agent/api/chat/stream",
         "POST /agent/api/chat/confirm",
         "POST /agent/api/chat/{run_id}/cancel",

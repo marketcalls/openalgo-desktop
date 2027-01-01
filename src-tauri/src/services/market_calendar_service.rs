@@ -7,6 +7,7 @@ use crate::cache::TtlCache;
 use crate::db::sqlite::market_calendar::{self as cal, Holiday, OpenWindow, SessionWindow};
 use crate::error::Result;
 use crate::sandbox::{SessionWindowFn, TradingDayFn};
+use crate::services::contract_session::{terms_session_window, ContractTerms};
 use crate::state::AppState;
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use chrono_tz::Asia::Kolkata;
@@ -62,6 +63,26 @@ pub fn session_window(ctx: &AppState, date: NaiveDate, exchange: &str) -> Option
         );
         None
     })
+}
+
+/// The window one contract trades in on `date` (web
+/// `contract_session_window`): its exchange's, cut short where its own terms
+/// end it sooner (an index contract on its expiry day). `None` on a day it
+/// does not trade and when the calendar cannot be read, so a caller never
+/// takes `None` for a session that has ended.
+pub(crate) fn contract_window(
+    ctx: &AppState,
+    symbol: &str,
+    exchange: &str,
+    date: NaiveDate,
+) -> Option<SessionWindow> {
+    let contract = ctx.symbols.by_symbol(exchange, symbol);
+    terms_session_window(
+        session_window(ctx, date, exchange),
+        exchange,
+        contract.as_ref().map(ContractTerms::from_row).as_ref(),
+        date,
+    )
 }
 
 /// When `exchange`'s session ends on `date` (web `session_close`): the

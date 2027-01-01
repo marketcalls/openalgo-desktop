@@ -4,21 +4,31 @@
 //! Database reads run on the blocking pool; every failure answers with the
 //! web's status and sentence before the stream opens.
 
-use super::{operator_history, paused_state, Caller, Refusal, NOT_FOUND};
+use super::{operator_history, paused_state, still_answering, Caller, Refusal, NOT_FOUND};
+use crate::agent::attachments::Carried;
 use crate::agent::bots::service::{of_turn, unreadable};
 use crate::agent::bots::{self, Bot};
 use crate::agent::contract::approval::{Decision, DecisionScope};
+use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
+use crate::agent::contract::outside::OutsideText;
+use crate::agent::contract::policy::RunSettings;
 use crate::agent::contract::tool::{
-    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup,
+    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup, TurnResults,
 };
 use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations::store::{self, Claim, Conversation};
 use crate::agent::conversations::{self, TRADING_PANEL_BOT};
+use crate::agent::follow_ups::{self, store::Asked};
+use crate::agent::long_chats::store::{past, Past, Summary};
+use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
+use crate::agent::quick_model;
 use crate::agent::run::client::{effective_effort, ModelClient};
+use crate::agent::run::steering::Switches;
 use crate::agent::run::{history, PausedState};
 use crate::agent::skills::run::RunSkills;
+use crate::agent::switches::Switch;
 use crate::agent::tools::build_tools;
 use crate::agent::usage::spend_cap;
 use crate::agent::websearch::prompt::section as web_sources_section;
@@ -117,7 +127,11 @@ pub fn model_id_of(body: &Map<String, Value>) -> Result<Option<i64>, Refusal> {
 /// the request names, else the chat's own (web openalgo#2683), else its
 /// bot's, else none, the default. A chat or a bot whose model was switched
 /// off is refused, never moved to another one in silence.
-fn model_of_turn(conversation: &Conversation, bot: &Bot, asked: Option<i64>) -> Option<i64> {
+pub(crate) fn model_of_turn(
+    conversation: &Conversation,
+    bot: &Bot,
+    asked: Option<i64>,
+) -> Option<i64> {
     asked.or(conversation.model_id).or(bot.model_id)
 }
 
@@ -223,7 +237,8 @@ pub struct Turnkey {
     /// question did); none leaves them to the chat and its bot.
     pub model_id: Option<i64>,
     pub effort: Option<String>,
-    pub require_vision: bool,
+    /// What rides with the question, which its model must be able to read.
+    pub files: Carried,
     /// A resume: a failure reads "Could not resume the run".
     pub resuming: bool,
     /// When the request came in ([`ToolCtx::approved_at`]).
@@ -234,6 +249,8 @@ pub struct Turnkey {
 pub struct RunParts {
     pub ctx: ToolCtx,
     pub model: ResolvedModel,
+    /// That model is the quick one.
+    pub quick: bool,
     pub effort: Option<&'static str>,
     pub system_prompt: String,
     pub tools: Vec<Arc<dyn AgentTool>>,
@@ -241,13 +258,18 @@ pub struct RunParts {
     pub client: Arc<ModelClient>,
     /// The bot's own model.
     pub bot_model: Option<i64>,
-    /// The model the question, its chat or its bot names.
+    /// What the trader is told before the answer.
+    pub told_first: Vec<Frame>,
+    /// The model the question, its chat or its bot names, for what follows
+    /// the answer: the chat's next summary and noticing.
     pub model_id: Option<i64>,
-    /// Shown before the answer: the spend limit is close.
-    pub notice: Option<String>,
+    /// What the question was sent with, for an answer that takes messages in:
+    /// only one sent with the same goes into it. None for a spoken answer and
+    /// the quick model's.
+    pub switches: Option<Switches>,
 }
 
-fn model_refusal(e: ModelError) -> Refusal {
+pub(crate) fn model_refusal(e: ModelError) -> Refusal {
     let kind = serde_json::to_value(e.kind()).unwrap_or(Value::Null);
     Refusal::new(e.status(), e.message(), Some(json!({"kind": kind})))
 }
@@ -257,11 +279,13 @@ struct Reads {
     bot: Bot,
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
+    /// The quick model that asked for the approval being given.
+    asked_by: Option<i64>,
     /// What the bot is told of what it keeps.
     kept: Vec<PromptSection>,
-    settings: crate::agent::contract::policy::RunSettings,
+    settings: RunSettings,
     analyzer: bool,
-    history: Vec<String>,
+    past: Past,
     /// The trader's preferred sources for company figures, and their
     /// earlier messages in the conversation, read only for a run offered
     /// the web tools.
@@ -269,8 +293,8 @@ struct Reads {
     operator_history: String,
 }
 
-/// The bot of a turn (the one place it is read) and what it narrows the run
-/// to.
+/// The bot of a turn (the one place it is read), what it narrows the run
+/// to, and the quick model that asked for what is approved now.
 ///
 /// The chart's Assistant is the built-in bot, so it answers in no other's
 /// chat; a spoken question in a bot's chat is answered by that bot. An
@@ -282,13 +306,13 @@ fn bot_of(
     conn: &rusqlite::Connection,
     groups: &[ToolGroup],
     key: &Turnkey,
-) -> Result<(Bot, BotScope), Refusal> {
+) -> Result<(Bot, BotScope, Option<i64>), Refusal> {
     let bot = of_turn(conn, key.conversation.bot_id, &key.caller.user)?;
     if key.surface == Surface::Chart && bot.id.is_some() {
         return Err(Refusal::bad_request(TRADING_PANEL_BOT));
     }
     bot.refuse_archived()?;
-    let mut bound = false;
+    let (mut bound, mut asked_by) = (false, None);
     if key.resuming {
         let paused = store::paused_of(conn, &key.run_id, &key.caller.user)
             .map_err(unreadable)?
@@ -298,10 +322,11 @@ fn bot_of(
             return Err(approval_expired());
         }
         bound = paused.sandbox_only;
+        asked_by = paused.quick_model;
     }
     let mut scope = bot.scope(groups, bound);
     scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
-    Ok((bot, scope))
+    Ok((bot, scope, asked_by))
 }
 
 /// Whether a paused run was bound to the sandbox when it paused.
@@ -333,7 +358,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
     let policy = app.agent.policy();
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
-        let (bot, scope) = match bot_of(&conn, ctx.agent.toolkits(), &key) {
+        let (bot, scope, asked_by) = match bot_of(&conn, ctx.agent.toolkits(), &key) {
             Ok(found) => found,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -346,10 +371,8 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         // Live is the safe reading of an unreadable analyzer switch: an
         // order that needs analyzer mode is then refused, never let through.
         let analyzer = ctx.sqlite.get_analyze_mode().unwrap_or(false);
-        let history = match &key.conversation.session_id {
-            Some(s) => store::history(&conn, s, history::HISTORY_RUNS)?,
-            None => Vec::new(),
-        };
+        let session = key.conversation.session_id.as_deref();
+        let past = past(&conn, key.conversation.id, session)?;
         let (web_sources, operator_history) = if key.web_search && scope.may_use("websearch") {
             (
                 WebSearchConfig::read(&conn).preferred_sources,
@@ -362,10 +385,11 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         Ok(Ok(Reads {
             bot,
             scope,
+            asked_by,
             kept,
             settings,
             analyzer,
-            history,
+            past,
             web_sources,
             operator_history,
         }))
@@ -384,24 +408,50 @@ async fn remember_outside(app: &Arc<AppState>, key: &Turnkey) -> Result<(), Refu
         .map_err(|e| internal("Agent chat mark", e))
 }
 
-/// The model the turn runs on, once it may answer it, with the month's
-/// spending notice.
-async fn model_for(
-    app: &Arc<AppState>,
-    key: &Turnkey,
-    model_id: Option<i64>,
-) -> Result<(ResolvedModel, Option<String>), Refusal> {
+/// Every switch that keeps an ability of the run off: the platform's, and the
+/// bot's own (the web's `bots.switches_off`). The bot's connector tools are
+/// named only where the trader has a connector.
+fn switches_of(settings: &RunSettings, bot: &Bot, scope: &BotScope) -> Vec<Switch> {
+    let mut off = settings.switches_off.clone();
+    off.extend(
+        [
+            (Switch::BotTrading, !bot.may_trade),
+            (Switch::BotAccount, !scope.may_use("account")),
+            (
+                Switch::BotConnectors,
+                settings.has_connectors && !scope.may_use("mcp"),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(switch, is_off)| is_off.then_some(switch)),
+    );
+    off.sort();
+    off
+}
+
+/// The model that answers a turn.
+struct Answerer {
+    model: ResolvedModel,
+    /// It is the quick model, for this message alone.
+    quick: bool,
+    /// The month's spending notice.
+    notice: Option<String>,
+}
+
+/// The model the turn runs on, once it may answer it: the chosen one
+/// ([`model_of_turn`]), or its provider's quick one for a short question
+/// while the trader has that switched on, whoever chose the first (the web's
+/// order): the setting is the account's, and it holds for one message, so a
+/// bot's own model is neither changed nor left for another provider's.
+async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answerer, Refusal> {
     let model = app
         .agent
         .resolver()
-        .resolve(app, model_id)
+        .resolve(app, model_of_turn(&key.conversation, &r.bot, key.model_id))
         .await
         .map_err(model_refusal)?;
-    if key.require_vision && !model.capabilities.vision {
-        return Err(model_refusal(ModelError::VisionUnsupported(format!(
-            "{} cannot read images. Remove the image, or choose a model that supports vision.",
-            model.display_name
-        ))));
+    if let Some(why) = unread_file(key, &model) {
+        return Err(model_refusal(ModelError::FileUnsupported(why)));
     }
     if model.capabilities.tools_unreliable {
         tracing::warn!(
@@ -409,13 +459,124 @@ async fn model_for(
             model.display_name
         );
     }
-    // An approval finishes what the trader has already started.
-    let notice = if key.resuming {
-        None
-    } else {
-        spend_cap::check(app, &model).await?
-    };
-    Ok((model, notice))
+    // An approval finishes what the trader has already started, with the
+    // model that asked for it. A quick one that is gone by now leaves it to
+    // the chosen one.
+    if key.resuming {
+        let quick = match r.asked_by {
+            Some(id) => quick_model::resolved(app, id).await,
+            None => None,
+        };
+        return Ok(Answerer {
+            quick: quick.is_some(),
+            model: quick.unwrap_or(model),
+            notice: None,
+        });
+    }
+    let quick = quick_model::for_question(
+        app,
+        &model,
+        key.conversation.id,
+        &key.operator_message,
+        key.files.count,
+    )
+    .await;
+    let is_quick = quick.is_some();
+    let model = quick.unwrap_or(model);
+    let notice = spend_cap::check(app, &model).await?;
+    Ok(Answerer {
+        model,
+        quick: is_quick,
+        notice,
+    })
+}
+
+/// The turn carries a file the model cannot read: what to do about it. A
+/// file is never dropped in silence, or a confident answer would hide that
+/// nobody looked at it.
+fn unread_file(key: &Turnkey, model: &ResolvedModel) -> Option<String> {
+    let name = &model.display_name;
+    if key.files.images && !model.capabilities.vision {
+        return Some(format!(
+            "{name} cannot read images. Remove the image, or choose a model that supports vision."
+        ));
+    }
+    (key.files.pdfs && !model.capabilities.pdf).then(|| {
+        format!("{name} cannot read PDF files. Remove the PDF, or choose a model that reads them.")
+    })
+}
+
+/// What a page is told before the answer, in the web's order: the chat's
+/// summary when no page was told of it yet, the quick model, the warning that
+/// the spend limit is close.
+fn told_first(summary: Option<Summary>, answerer: &Answerer) -> Vec<Frame> {
+    let summary = summary.map(|s| Frame::Compaction {
+        by: s.by,
+        message_id: WireId::Number(s.id),
+        summary: s.text,
+    });
+    let quick = answerer.quick.then(|| Frame::QuickModel {
+        model: answerer.model.display_name.clone(),
+    });
+    let warning = answerer.notice.clone().map(|message| Frame::Notice {
+        level: NoticeLevel::Warning,
+        message,
+    });
+    [summary, quick, warning].into_iter().flatten().collect()
+}
+
+/// A run's tools. The quick model is given none that always asks for an
+/// approval first, whatever toolkit it is from: it orders and saves nothing of
+/// the trader's. What its bot keeps of a message it changes as any model
+/// does, and asks first where that one would (`AgentTool::asks`).
+fn tools_for(app: &AppState, ctx: &ToolCtx, quick: bool) -> Vec<Arc<dyn AgentTool>> {
+    let mut tools = build_tools(app.agent.toolkits(), ctx);
+    if quick {
+        tools.retain(|t| !t.spec().needs_approval);
+    }
+    tools
+}
+
+/// The run's system prompt: the sections of its surface, what the trader
+/// set, its bot's own, the chat's summary and what this message alone adds.
+/// `quick_keeps_out` says that only the quick model keeps the order tools
+/// out: a bot that may not trade is told of its switch instead.
+fn system_prompt(
+    app: &AppState,
+    key: &Turnkey,
+    r: &Reads,
+    caps: &Capabilities,
+    switches_off: &[Switch],
+    quick_keeps_out: bool,
+) -> String {
+    let mut lines = key.runtime_lines.clone();
+    if quick_keeps_out {
+        lines.push(quick_model::TOLD.into());
+    }
+    let mut extra = extra_sections(app, key.surface, caps, r);
+    extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
+    prompts::build_system_prompt(&SystemPrompt {
+        surface: Some(key.surface),
+        trading_enabled: caps.trading_enabled,
+        analyzer_mode: r.analyzer || r.scope.sandbox_only,
+        sandbox_bot: r.scope.sandbox_only,
+        switches_off,
+        now: Some(app.now().with_timezone(&chrono_tz::Asia::Kolkata)),
+        override_text: r.settings.system_prompt_override.as_deref(),
+        extra_sections: extra,
+        extra_runtime_lines: lines,
+        voice_agent_name: r.settings.voice_agent_name.as_deref(),
+        max_chars: Some(prompts::max_prompt_chars()),
+        addresses: Some(addresses(app)),
+    })
+}
+
+/// Whether every switch in front of an order is on for this turn.
+fn may_trade(key: &Turnkey, r: &Reads) -> bool {
+    key.trading_asked
+        && r.bot.may_trade
+        && r.settings.trading_enabled
+        && (key.surface != Surface::Voice || r.settings.voice_trading_enabled)
 }
 
 /// Read the turn's bot and the Agent's settings, once, and build the run
@@ -435,8 +596,7 @@ pub async fn run_parts(
         }
     };
     let r = reads(app, &key).await.map_err(failed)?;
-    let model_id = model_of_turn(&key.conversation, &r.bot, key.model_id);
-    let (model, notice) = model_for(app, &key, model_id).await?;
+    let answerer = model_for(app, &key, &r).await?;
     let client = app
         .agent
         .client()
@@ -444,16 +604,17 @@ pub async fn run_parts(
     if r.scope.skills.any_uploaded_on() {
         remember_outside(app, &key).await.map_err(failed)?;
     }
-    let trading = key.trading_asked
-        && r.bot.may_trade
-        && r.settings.trading_enabled
-        && (key.surface != Surface::Voice || r.settings.voice_trading_enabled);
+    let quick = answerer.quick;
+    let may_trade = may_trade(&key, &r);
     let caps = Capabilities {
-        trading_enabled: trading,
+        trading_enabled: may_trade && !quick,
         web_search_enabled: key.web_search && r.scope.may_use("websearch"),
         mcp_enabled: r.settings.mcp_enabled,
     };
     let to_sandbox = r.analyzer || r.scope.sandbox_only;
+    let switches_off = switches_of(&r.settings, &r.bot, &r.scope);
+    let system_prompt = system_prompt(app, &key, &r, &caps, &switches_off, quick && may_trade);
+    let model_id = model_of_turn(&key.conversation, &r.bot, key.model_id);
     let ctx = ToolCtx {
         app: app.clone(),
         surface: key.surface,
@@ -468,77 +629,78 @@ pub async fn run_parts(
         user_id: key.caller.user.clone(),
         api_key: key.api_key,
         caps,
+        switches_off,
         scope: r.scope,
         analyzer_mode: to_sandbox,
-        operator_message: key.operator_message,
+        operator_message: key.operator_message.into(),
         operator_history: r.operator_history,
         chart_context: key.chart_context,
         viz: VizSink::new(),
-        outside: Default::default(),
+        results: TurnResults::new(),
+        // Also when the question could not be stored with its files.
+        outside: OutsideText::from_the_start(key.files.count > 0),
         cancel,
     };
-    let tools = build_tools(app.agent.toolkits(), &ctx);
-    let extra = extra_sections(&ctx, &r.bot, r.kept, &r.web_sources);
-    let system_prompt = prompts::build_system_prompt(&SystemPrompt {
-        surface: Some(key.surface),
-        trading_enabled: trading,
-        analyzer_mode: to_sandbox,
-        sandbox_bot: ctx.scope.sandbox_only,
-        bot_orders_off: r.settings.trading_enabled && !r.bot.may_trade,
-        now: Some(app.now().with_timezone(&chrono_tz::Asia::Kolkata)),
-        override_text: r.settings.system_prompt_override.as_deref(),
-        extra_sections: extra,
-        extra_runtime_lines: key.runtime_lines,
-        voice_agent_name: r.settings.voice_agent_name.as_deref(),
-        max_chars: Some(prompts::max_prompt_chars()),
-        addresses: Some(addresses(app)),
-    });
+    let tools = tools_for(app, &ctx, quick);
     tracing::info!(
         "Agent built: bot={:?} model={} surface={} trading={} sandbox={} conversation={}",
         r.bot.id,
-        model.display_name,
+        answerer.model.display_name,
         key.surface.as_str(),
-        trading,
+        caps.trading_enabled,
         to_sandbox,
         key.conversation.id
     );
     Ok(RunParts {
         effort: effective_effort(
-            &model,
-            key.effort.as_deref().or(r.bot.reasoning_effort.as_deref()),
+            &answerer.model,
+            if quick {
+                Some("off")
+            } else {
+                key.effort.as_deref().or(r.bot.reasoning_effort.as_deref())
+            },
         ),
-        history: history::replay(&r.history),
+        history: history::replay(&r.past.runs),
         ctx,
-        model,
+        // An approval goes on with its answer: the next question tells.
+        told_first: if resuming {
+            Vec::new()
+        } else {
+            told_first(r.past.summary.filter(|s| s.unseen), &answerer)
+        },
+        model: answerer.model,
+        quick,
         system_prompt,
         tools,
         client,
         bot_model: r.bot.model_id,
         model_id,
-        notice,
+        switches: (key.surface != Surface::Voice && !quick).then_some(Switches {
+            trading: key.trading_asked,
+            web_search: key.web_search,
+        }),
     })
 }
 
 /// The sections other parts add to a run's prompt (skills, external data),
 /// its bot's own, what the bot keeps and, on a run offered the web tools,
-/// where company figures are looked for first (the web's `_web_section`;
-/// `web_sources` is empty otherwise).
+/// where company figures are looked for first (the web's `_web_section`; the
+/// sources are empty otherwise).
 fn extra_sections(
-    ctx: &ToolCtx,
-    bot: &Bot,
-    kept: Vec<PromptSection>,
-    web_sources: &[String],
+    app: &AppState,
+    surface: Surface,
+    caps: &Capabilities,
+    r: &Reads,
 ) -> Vec<PromptSection> {
-    let app = &ctx.app;
     let mut extra: Vec<PromptSection> = app
         .agent
         .section_sources()
         .iter()
-        .flat_map(|s| s.sections(app, ctx.surface, &ctx.caps, &ctx.scope))
+        .flat_map(|s| s.sections(app, surface, caps, &r.scope))
         .collect();
-    extra.extend(bot.section());
-    extra.extend(kept);
-    extra.extend(web_sources_section(web_sources));
+    extra.extend(r.bot.section());
+    extra.extend(r.kept.iter().cloned());
+    extra.extend(web_sources_section(&r.web_sources));
     extra
 }
 
@@ -590,22 +752,74 @@ pub async fn store_user_message(
     }
 }
 
-/// The trader's last question in a conversation (the resume rebuilds the
-/// run from it); empty when there is none.
-pub async fn last_user_row(app: &Arc<AppState>, conversation: i64) -> store::Message {
-    app.blocking(move |ctx| store::last_message_of_role(&*ctx.sqlite.conn()?, conversation, "user"))
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(store::Message {
-            id: 0,
-            conversation_id: conversation,
-            role: "user".into(),
-            content: String::new(),
-            tools: json!([]),
-            notices: json!([]),
-            created_at: String::new(),
+/// Store waiting messages as the chat's next question and take them off its
+/// list, in one step; the question's id. Refused when an approval came up in
+/// the chat meanwhile, or the list no longer has them, and when it could not
+/// be stored: they would be asked again.
+pub async fn ask_waiting(
+    app: &Arc<AppState>,
+    conversation: i64,
+    ids: &[i64],
+    message: &str,
+    notices: Option<Value>,
+) -> Result<i64, Refusal> {
+    let (ids, message, now) = (ids.to_vec(), message.to_string(), app.now());
+    let asked = app
+        .blocking(move |ctx| {
+            follow_ups::store::ask(
+                &*ctx.sqlite.conn()?,
+                conversation,
+                &ids,
+                &message,
+                notices.as_ref(),
+                now,
+            )
         })
+        .await
+        .map_err(|e| internal("Agent waiting question", e))?;
+    match asked {
+        Asked::Stored(id) => Ok(id),
+        Asked::WaitsForTrader => Err(still_answering()),
+        Asked::NotWaiting => Err(Refusal::new(404, follow_ups::NO_LONGER_WAITING, None)),
+        Asked::NoChat => Err(Refusal::new(404, CONVERSATION_GONE, None)),
+    }
+}
+
+/// What a paused run was asked.
+#[derive(Default)]
+pub struct AskedOfRun {
+    /// Its question, and what the trader sent into its answer.
+    pub words: String,
+    /// The run options its question recorded.
+    pub options: Value,
+}
+
+/// What a paused run was asked (the resume rebuilds the run from it); empty
+/// when that cannot be read, which gives the web tools no words to send.
+pub async fn words_of_run(app: &Arc<AppState>, conversation: i64, run_id: &str) -> AskedOfRun {
+    let run = run_id.to_string();
+    let rows = app
+        .blocking(move |ctx| store::words_of_run(&*ctx.sqlite.conn()?, conversation, &run))
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(
+                "The question of a paused Agent run could not be read: {}",
+                e
+            );
+            Vec::new()
+        });
+    AskedOfRun {
+        words: rows
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        options: rows
+            .into_iter()
+            .next()
+            .map(|m| m.notices)
+            .unwrap_or_default(),
+    }
 }
 
 /// The answer when a resume finds the approval gone.

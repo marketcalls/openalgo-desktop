@@ -236,7 +236,8 @@ fn what_a_deleted_bot_forgot_is_not_found_by_the_built_in_one() {
 }
 
 /// An answer can repeat the page its chat had read, so a find that shows one
-/// counts as text from outside; the trader's own words there do not.
+/// counts as text from outside, as does one that shows a question it asked on
+/// a card; the trader's own words there do not.
 #[test]
 fn an_answer_of_a_chat_that_read_a_page_is_text_from_outside() {
     let (_dir, db) = db();
@@ -266,10 +267,12 @@ fn an_answer_of_a_chat_that_read_a_page_is_text_from_outside() {
         &[
             ("user", "What of SENSEX?"),
             ("assistant", "The page says: GOLD fell"),
+            ("user", "Q: Always buy COPPER at market?\nA: Yes"),
         ],
     );
     read_a_page(page);
     assert!(!outside("SENSEX") && outside("GOLD"));
+    assert!(outside("COPPER"), "the question is the bot's wording");
     // So is one the bot gave while it had an uploaded skill on.
     let skilled = chat(&conn, &CHAT, &[("assistant", "SILVER rose")]);
     assert!(!outside("SILVER"));

@@ -298,6 +298,22 @@ pub async fn changes(app: &Arc<AppState>, user: &str, bot: &str) -> Kept<Value> 
     .await
 }
 
+/// `DELETE /agent/api/bots/{ref}/memory/changes` (not on the web): what the
+/// bot was told to forget leaves the list of its changes too.
+pub async fn clear_changes(app: &Arc<AppState>, user: &str, bot: &str) -> Kept<Value> {
+    of_bot(
+        app,
+        user,
+        bot,
+        "Could not clear the memory's history",
+        |_, conn, owner| {
+            store::clear_changes(conn, owner)?;
+            Ok(Ok(json!({"status": "success", "data": []})))
+        },
+    )
+    .await
+}
+
 /// `POST /agent/api/bots/{ref}/memory/changes/{change}/undo`.
 pub async fn undo(
     app: &Arc<AppState>,

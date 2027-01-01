@@ -9,10 +9,12 @@
 //! - [`history`]: earlier turns replayed; [`usage`]: tokens and cost;
 //!   [`errors`]: a failure in the trader's words; [`once`]: one call outside
 //!   an answer.
-//! - [`output`]: frames to the tape and the recorder; [`tape`]: the frames
+//! - [`output`]: frames to the tape, the recorder and the live line
+//!   ([`status`]); [`failures`]: what became of a call; [`repeats`]: a model
+//!   that runs in a circle; [`tape`]: the frames
 //!   pages follow; [`recorder`]: the stored answer; [`registry`]: the
-//!   answers being written now; [`sent_key`]: the key kept out of all of
-//!   them and of the log.
+//!   answers being written now; [`steering`]: messages sent into one;
+//!   [`sent_key`]: the key kept out of all of them and of the log.
 //!
 //! [`drive`] runs one turn as a task the app owns. A turn ends one way:
 //! `done` (stop, cancelled, incomplete), or a `confirm` with no `done` when
@@ -29,12 +31,16 @@
 pub mod calls;
 pub mod client;
 pub mod errors;
+pub mod failures;
 pub mod history;
 pub mod once;
 pub mod output;
 pub mod recorder;
 pub mod registry;
+pub mod repeats;
 pub mod sent_key;
+pub mod status;
+pub mod steering;
 pub mod tape;
 pub mod turn;
 pub mod usage;
@@ -44,6 +50,7 @@ use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
+use crate::agent::tools::directory::Directory;
 use crate::agent::usage::ledger::{self, Origin, Source};
 use calls::{Calls, PendingCall};
 use genai::chat::ChatMessage;
@@ -118,6 +125,9 @@ pub struct PausedState {
     /// approved in another's chat.
     #[serde(default)]
     pub bot_id: Option<i64>,
+    /// The quick model, when it asks: the approval goes on with it.
+    #[serde(default)]
+    pub quick_model: Option<i64>,
 }
 
 /// Everything one turn needs, built by the chat service before the stream
@@ -125,6 +135,8 @@ pub struct PausedState {
 pub struct RunSpec {
     pub ctx: ToolCtx,
     pub model: ResolvedModel,
+    /// That model is the quick one, for this message alone.
+    pub quick: bool,
     pub effort: Option<&'static str>,
     pub system_prompt: String,
     pub tools: Vec<Arc<dyn AgentTool>>,
@@ -175,7 +187,9 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             )
         }
     };
+    let quick_model = spec.quick.then_some(spec.model.id);
     let (model, sent) = sent_key::SentKey::watch(spec.model);
+    let directory = Directory::of(spec.ctx.surface, &spec.tools);
     let mut turn = Turn {
         client: &client,
         model: &model,
@@ -183,23 +197,26 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
         effort: spec.effort,
         system: &spec.system_prompt,
         history: &spec.history,
-        declared: turn::declare(&spec.tools),
+        declared: turn::declare(&directory.offered(&spec.tools)),
         calls: Calls {
             ctx: &spec.ctx,
             tools: &spec.tools,
+            directory: &directory,
             made: calls_made,
+            repeats: repeats::Repeats::default(),
         },
         meter: usage::UsageMeter::new(&model),
         messages: start_messages,
     };
     let cancel = spec.ctx.cancel.clone();
+    let live = out.live();
     let outcome = tokio::select! {
         // The stop is read first: an answer stopped before it began, or
         // whose chat was deleted meanwhile, asks no model and places
         // nothing the trader approved.
         biased;
         _ = cancel.cancelled() => None,
-        end = go(&mut turn, resume, &mut out) => Some(end),
+        end = live.kept_current(go(&mut turn, resume, &mut out)) => Some(end),
         _ = tokio::time::sleep(turn_limit) => {
             cancel.cancel();
             Some(LoopEnd::Failed(Frame::Error { message: TURN_TOO_LONG_MESSAGE.into(), kind: ErrorKind::Internal }))
@@ -209,14 +226,15 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
     let calls_made = turn.calls.made;
     let mut messages = std::mem::take(&mut turn.messages);
     drop(turn);
-    let ending = finish(
-        outcome,
-        &spec.ctx,
+    let unfinished = PausedState {
+        calls: Vec::new(),
         calls_made,
-        &spec.user_message_id,
-        &mut out,
-    )
-    .await;
+        user_message_id: spec.user_message_id.clone(),
+        sandbox_only: spec.ctx.scope.sandbox_only,
+        bot_id: spec.ctx.scope.bot_id,
+        quick_model,
+    };
+    let ending = finish(outcome, &spec.ctx, unfinished, &mut out).await;
     if let Some(answer) = turn::unanswered(&messages) {
         if matches!(ending, Ending::Done(_)) {
             messages.push(answer);
@@ -258,20 +276,17 @@ async fn open_run(ctx: &ToolCtx) {
     }
 }
 
-/// Send the turn's last frames and say how it ended.
+/// Send the turn's last frames and say how it ended. `unfinished` is what the
+/// run keeps besides its calls when it pauses.
 async fn finish(
     outcome: Option<LoopEnd>,
     ctx: &ToolCtx,
-    calls_made: usize,
-    user_message_id: &WireId,
+    unfinished: PausedState,
     out: &mut FrameOut,
 ) -> Ending {
     let paused = |calls| PausedState {
         calls,
-        calls_made,
-        user_message_id: user_message_id.clone(),
-        sandbox_only: ctx.scope.sandbox_only,
-        bot_id: ctx.scope.bot_id,
+        ..unfinished
     };
     match outcome {
         Some(LoopEnd::Completed) => {
@@ -322,8 +337,18 @@ async fn finish(
     }
 }
 
-/// The `ag_run` status of a run that ends this way.
-fn stored_status(ending: &Ending) -> &'static str {
+/// The run's messages as they are stored. One that waits for an approval
+/// keeps its PDFs, because it goes on with the same turn.
+fn stored_as(messages: &[ChatMessage], ending: &Ending) -> String {
+    match ending {
+        Ending::Done(_) => serde_json::to_string(&history::kept(messages)),
+        _ => serde_json::to_string(messages),
+    }
+    .unwrap_or_else(|_| "[]".into())
+}
+
+/// How the run is stored to have ended.
+fn status_of(ending: &Ending) -> &'static str {
     match ending {
         Ending::Paused(..) | Ending::StillPaused(_) => "paused",
         Ending::Done(DoneReason::Stop) => "completed",
@@ -347,7 +372,7 @@ async fn persist(
     let session_id = ctx.session_id.clone();
     let conversation = ctx.conversation_id;
     let user = ctx.user_id.clone();
-    let json = serde_json::to_string(messages).unwrap_or_else(|_| "[]".into());
+    let json = stored_as(messages, &ending);
     let paused = match &ending {
         Ending::Paused(state, requirements) => Some((state.clone(), requirements.clone())),
         Ending::StillPaused(state) => Some((state.clone(), Vec::new())),
@@ -358,7 +383,6 @@ async fn persist(
         // A run that ended is no longer approvable by voice.
         app.agent.voice().windows.forget(&run_id);
     }
-    let status = stored_status(&ending);
     // The confirm frame goes out only once the pause is stored, so an
     // approval can never find it missing.
     let saved = save(
@@ -368,7 +392,7 @@ async fn persist(
             run_id: run_id.clone(),
             session_id: session_id.clone(),
             user: user.clone(),
-            status,
+            status: status_of(&ending),
             messages: json,
             paused: paused.clone().map(|(state, _)| state),
             now,

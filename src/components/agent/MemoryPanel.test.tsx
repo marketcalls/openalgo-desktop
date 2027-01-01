@@ -4,9 +4,9 @@
  * on the latest change only.
  */
 
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AxiosError, type AxiosResponse } from 'axios'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotMemory, BotMemoryChange, MemoryOwner } from '@/api/agent'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   changes: [] as BotMemoryChange[],
   saved: [] as Array<[MemoryOwner, string, number, string[] | undefined]>,
   undone: [] as Array<[MemoryOwner, number, number]>,
+  cleared: [] as MemoryOwner[],
   conflicts: 0,
 }))
 
@@ -61,6 +62,9 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     }
     return memoryAt(revision + 1, notes, forgotten)
   },
+  clearBotMemoryChanges: async (owner: MemoryOwner) => {
+    state.cleared.push(owner)
+  },
   undoBotMemoryChange: async (owner: MemoryOwner, changeId: number, revision: number) => {
     state.undone.push([owner, changeId, revision])
     return memoryAt(revision + 1, 'before')
@@ -89,6 +93,7 @@ beforeEach(() => {
   ]
   state.saved.length = 0
   state.undone.length = 0
+  state.cleared.length = 0
   state.conflicts = 0
 })
 
@@ -104,8 +109,6 @@ function renderPanel(bot: MemoryBot = { id: 7, name: 'Options desk', color: 'amb
 const notesBox = () => screen.findByLabelText('Notes')
 
 describe('MemoryPanel', () => {
-  afterEach(() => onlineManager.setOnline(true))
-
   it('shows the notes, how full they are, and Undo on the latest change only', async () => {
     renderPanel()
 
@@ -181,11 +184,33 @@ describe('MemoryPanel', () => {
     expect(screen.getByRole('button', { name: 'Stop forgetting Ravi' })).toBeDisabled()
   })
 
-  it('saves and undoes at once though the browser is offline', async () => {
+  it('says what the list of changes keeps, and clears it once the trader confirms', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    expect(await screen.findByText(/keeps it, forgotten entries included/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear this list' }))
+    expect(screen.getByText(/can no longer be undone/)).toBeInTheDocument()
+    expect(state.cleared).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Clear the list' }))
+
+    expect(await screen.findByText('No changes yet.')).toBeInTheDocument()
+    expect(state.cleared).toEqual([7])
+    expect(await notesBox()).toHaveValue(NOTES)
+    expect(screen.queryByRole('button', { name: 'Clear this list' })).not.toBeInTheDocument()
+  })
+
+  it('says that a chat still holds what its bot forgot', async () => {
+    state.memory = memoryAt(2, NOTES, ['Ravi'])
+    renderPanel()
+
+    expect(await screen.findByText(/The chats it was said in still hold it/)).toBeInTheDocument()
+  })
+
+  it('saves an edit of what an Undo put back, at the revision it made', async () => {
     const user = userEvent.setup()
     renderPanel()
     const undo = await screen.findByRole('button', { name: 'Undo' })
-    onlineManager.setOnline(false)
 
     await user.click(undo)
     await waitFor(() => expect(state.undone).toEqual([[7, 11, 2]]))

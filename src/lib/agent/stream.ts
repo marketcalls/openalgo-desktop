@@ -31,7 +31,14 @@
  * therefore render from one set of types rather than two that drift.
  */
 
-import type { ConfirmRequirement, DoneReason, ErrorKind, NoticeLevel, Usage } from '@/api/agent'
+import type {
+  CompactionBy,
+  ConfirmRequirement,
+  DoneReason,
+  ErrorKind,
+  NoticeLevel,
+  Usage,
+} from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
@@ -91,6 +98,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** It changes something the trader owns: an order or a save. */
+  writes?: boolean
 }
 
 /**
@@ -108,6 +117,14 @@ export interface ToolEndFrame {
   result: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration: number | null
+  /** True when the call only loaded the tool's schema (`ToolCall.loaded`). */
+  loaded?: boolean
+  /** It did not do what it was asked: it raised, or its result says so. */
+  failed?: boolean
+  /** Why, in the words of its result, when it gives them. */
+  reason?: string | null
+  /** Desktop: it was sent and no clear answer came back, so it may have been done. */
+  unclear?: boolean
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */
@@ -184,6 +201,39 @@ export interface NoticeFrame {
   message: string
 }
 
+/** The kinds of step a running turn can be on (`Step` in `agent/contract/frames.rs`). */
+export type StatusStep =
+  | 'thinking'
+  | 'writing'
+  | 'waiting'
+  | 'asking'
+  | 'prices'
+  | 'options'
+  | 'account'
+  | 'orders'
+  | 'charts'
+  | 'analysis'
+  | 'symbols'
+  | 'web'
+  | 'connector'
+  | 'memory'
+  | 'building'
+  | 'planning'
+  | 'reading'
+  | 'working'
+
+/**
+ * What the bot is doing now, for the line under the answer. Live only.
+ *
+ * `phrase` is plain words with secrets masked, at most 60 characters, or empty
+ * when the page should use its own words for `step`.
+ */
+export interface StatusFrame {
+  type: 'status'
+  phrase: string
+  step: StatusStep
+}
+
 /**
  * What the turn has consumed so far, in tokens and money.
  *
@@ -196,6 +246,47 @@ export interface NoticeFrame {
  * its notices, so one renderer serves the live turn and the reloaded one.
  */
 export type UsageFrame = { type: 'usage' } & Usage
+
+/**
+ * Earlier turns were condensed into a summary, stored as the `compaction` row
+ * `message_id` and announced at the start of the first turn that reads it.
+ */
+export interface CompactionFrame {
+  type: 'compaction'
+  by: CompactionBy
+  message_id: number | string
+  summary: string
+}
+
+/**
+ * A message sent mid-answer went into the answer: the answer so far ends here,
+ * and what follows answers that message.
+ *
+ * `answer_id` is the stored row of the answer so far, empty when it had
+ * nothing to keep; `message_id` is the stored row of the message.
+ */
+export interface SteeredFrame {
+  type: 'steered'
+  content: string
+  message_id: number | string
+  answer_id: number | string
+}
+
+/**
+ * Questions the model put to the trader with `ask_trader`. Its turn ends with
+ * them, and the trader's next message is the answer.
+ */
+export interface QuestionFrame {
+  type: 'question'
+  id: string
+  questions: unknown[]
+}
+
+/** The provider's quick model answers this message, not the model chosen; `model` is its name. */
+export interface QuickModelFrame {
+  type: 'quick_model'
+  model: string
+}
 
 /** The run failed. The upstream message is carried verbatim. */
 export interface ErrorFrame {
@@ -222,7 +313,12 @@ export type AgentFrame =
   | ChartCommandFrame
   | ConfirmFrame
   | NoticeFrame
+  | StatusFrame
   | UsageFrame
+  | CompactionFrame
+  | SteeredFrame
+  | QuestionFrame
+  | QuickModelFrame
   | ErrorFrame
   | DoneFrame
 
@@ -340,25 +436,28 @@ async function httpFailureFrame(response: Response): Promise<ErrorFrame> {
  * no frame at all. It rejects only if `onFrame` itself throws.
  *
  * @param request - Route, body, abort signal and frame callback.
+ * @returns True when the chat was already answering, so the server kept the
+ *   question among its waiting messages (202) instead of starting it. The web
+ *   reads that reply as an answer without words.
  */
 export async function streamAgentFrames({
   path,
   body,
   signal,
   onFrame,
-}: AgentStreamRequest): Promise<void> {
+}: AgentStreamRequest): Promise<boolean> {
   let csrfToken = ''
   try {
     csrfToken = await fetchCSRFToken()
   } catch (cause) {
     onFrame(errorFrame(`Could not obtain a CSRF token: ${describeCause(cause)}`, 'internal'))
-    return
+    return false
   }
   if (!csrfToken) {
     onFrame(
       errorFrame('Could not obtain a CSRF token. Refresh the page and try again.', 'internal')
     )
-    return
+    return false
   }
 
   let response: Response
@@ -375,19 +474,20 @@ export async function streamAgentFrames({
       signal,
     })
   } catch (cause) {
-    if (isAbort(cause, signal)) return
+    if (isAbort(cause, signal)) return false
     onFrame(errorFrame(`Could not reach the agent: ${describeCause(cause)}`, 'internal'))
-    return
+    return false
   }
 
   if (!response.ok) {
     onFrame(await httpFailureFrame(response))
-    return
+    return false
   }
-  if (response.status === 204) return
+  if (response.status === 202) return true
+  if (response.status === 204) return false
   if (!response.body) {
     onFrame(errorFrame('The agent stream returned no body', 'internal'))
-    return
+    return false
   }
 
   const reader = response.body.getReader()
@@ -425,4 +525,5 @@ export async function streamAgentFrames({
     // stream, which is not worth reporting over a turn that has ended.
     reader.cancel().catch(() => undefined)
   }
+  return false
 }

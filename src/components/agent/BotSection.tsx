@@ -22,7 +22,7 @@ import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
-import { WorkingDots } from './WorkingDots'
+import { RunningLine } from './RunningLine'
 
 /** How many of a bot's chats show before "Show all". */
 const CHATS_SHOWN = 6
@@ -336,13 +336,12 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
           {label}
         </span>
         {conversation.running ? (
-          <span className={cn('flex items-center gap-1.5 text-xs leading-none', quiet)}>
-            <WorkingDots color={color} />
-            Answering
-          </span>
+          <RunningLine conversation={conversation} color={color} active={active} />
         ) : (
           <span className={cn('text-xs leading-none', quiet)}>
-            {formatRelative(conversation.updated_at)}
+            {conversation.queued
+              ? `${conversation.queued} queued`
+              : formatRelative(conversation.updated_at)}
           </span>
         )}
       </button>

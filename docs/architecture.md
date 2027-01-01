@@ -125,8 +125,9 @@ Everything runs on the Tauri-owned tokio multi-thread runtime
 (apply new ports or the LAN setting), `open_external` (an http(s) link in the
 system browser), `reset_account` and `start_fresh` (after a native
 confirmation, from the main window only), `window_proof` (the per-start proof
-that a sign-in comes from the app window, `security::window`) and
-`restart_to_update`. Everything else is HTTP.
+that a sign-in comes from the app window, `security::window`),
+`restart_to_update` and `save_card` (a card of the Agent's answer as PNG or
+PDF, through the system's save window). Everything else is HTTP.
 
 **Quit.** Closing the main window goes through `commands::quit`: when Live or
 sandbox work runs or waits (strategies, OpenScript runs, scalping stops, open

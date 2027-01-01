@@ -15,7 +15,8 @@
 //!   it ([`words::sentence_of`]); the web stores the wording. What the
 //!   assistant said is not sent to the model of a pass;
 //! - a message that reads as pasted is neither sent nor kept from
-//!   ([`words::looks_pasted`]);
+//!   ([`words::looks_pasted`]), nor is an answer to a question card, whose
+//!   question and options are the model's wording;
 //! - a chat that has read text from outside OpenAlgo is not read at all: a
 //!   page repeated in an answer could tell the model what to list. The
 //!   journal says so. Should it read one meanwhile, the write refuses
@@ -26,10 +27,10 @@
 //!
 //! A pass begins once the answer is stored and the chat is free, so it holds
 //! up no question. It is offered no tool. It belongs to the browser session
-//! whose question it follows and ends with it ([`running`]).
+//! whose question it follows and ends with it
+//! ([`folds`](crate::agent::long_chats::folds)).
 
 pub mod read;
-pub mod running;
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,8 @@ use crate::agent::chat::Caller;
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::outside::OutsideText;
 use crate::agent::contract::tool::ToolCtx;
+use crate::agent::long_chats::folds::Call;
+use crate::agent::quick_model;
 use crate::agent::run::once::ask_once;
 use crate::agent::usage::ledger::{self, Booking, Origin};
 use crate::agent::usage::spend_cap;
@@ -87,8 +90,8 @@ impl Chat {
 /// trader has said enough there since the last.
 pub async fn after_turn(app: &Arc<AppState>, caller: &Caller, chat: Chat) {
     let signed_in = || crate::session::is_signed_in(app, &caller.session);
-    let passes = app.agent.noticing();
-    let Some(pass) = passes.claim(chat.id, &caller.session, &signed_in) else {
+    let folds = app.agent.folds();
+    let Ok(pass) = folds.claim(chat.id, Call::Noticing, &caller.session, &signed_in) else {
         return;
     };
     tokio::select! {
@@ -162,6 +165,10 @@ fn skipped(chat: &Chat, why: &str) {
 async fn ask(app: &Arc<AppState>, chat: &Chat, source: String) -> Option<String> {
     let model = model_of(app, chat).await?;
     let client = app.agent.client().map_err(|e| failed(chat, &e)).ok()?;
+    let chars = read::INSTRUCTIONS.chars().count() + source.chars().count();
+    let model = quick_model::for_summary(app, &model, chars)
+        .await
+        .unwrap_or(model);
     let asked = ask_once(&client, model, read::INSTRUCTIONS, source);
     let Ok(said) = tokio::time::timeout(NOTICE_TIMEOUT, asked).await else {
         skipped(chat, "the model took too long");

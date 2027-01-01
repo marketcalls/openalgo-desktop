@@ -402,6 +402,8 @@ fn sql_formats(text: &str) -> Vec<String> {
 /// count may only fall: a new place fails until it is reviewed here.
 const SQL_FORMATS: &[(&str, usize, &str)] = &[
     ("agent/conversations/store.rs", 5, "constant column lists"),
+    ("agent/follow_ups/store.rs", 2, "constant column list"),
+    ("agent/long_chats/store.rs", 2, "a constant list of a chat's runs"),
     ("agent/mcp/store.rs", 2, "constant column list"),
     ("agent/models/secrets.rs", 1, "a list of ? placeholders"),
     ("agent/models/store/mod.rs", 3, "constant column list and a fixed clause"),
@@ -541,6 +543,11 @@ const CACHES: &[(&str, usize, &str)] = &[
         "agent::chatgpt::models::PlanModelLists",
     ),
     ("agent/mcp/mod.rs", 1, "ExternalData.saved"),
+    (
+        "agent/tools/price_reference.rs",
+        1,
+        "agent::tools::price_reference::PreviousCloses",
+    ),
     ("trading/instrument.rs", 1, "FactsCache"),
     (
         "trading/chart_sync/mod.rs",
