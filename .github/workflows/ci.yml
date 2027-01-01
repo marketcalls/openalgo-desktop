@@ -3,7 +3,7 @@ name: CI
 # Job graph
 #
 #   rust-lint --> rust-test (ubuntu x64, ubuntu arm64, macos, windows x2) --+
-#             \-> rust-test (windows-11-arm)  (ci-ok needs it; tauri-build does not)
+#             \-> rust-test (windows-11-arm x2)  (ci-ok needs it; tauri-build does not)
 #             \-> rust-coverage (line-coverage ratchet, a gate)           |
 #   frontend (biome, tsc, vite build) -----------------------------------+--> tauri-build (6 targets)
 #   frontend-test (node 20/22/24, coverage thresholds) ------------------+
@@ -229,19 +229,22 @@ jobs:
     # processor and which rust-test runs. Its own job, so tauri-build does
     # not wait for it; ci-ok needs it. test_release_workflow.py checks that
     # its cargo steps are rust-test's, word for word.
-    name: rust-test (windows-11-arm)
+    name: rust-test (windows-11-arm, part ${{ matrix.part }} of ${{ matrix.parts }})
     needs: rust-lint
     runs-on: windows-11-arm
     # No Rust cache (the repository's 10 GB cache budget is already full),
-    # so every run is a cold build. x64 Windows took 121 minutes cold, doc
-    # tests and a cache save included (run 44056867081); this job's own
-    # cold time is not measured yet, so it gets the 240-minute ceiling.
+    # so every run is a cold build, about 45 minutes of the job.
     timeout-minutes: 240
     strategy:
+      fail-fast: false
       matrix:
-        # All the tests on one machine; rust-test halves them for x64 Windows.
+        # Two machines, half the tests each, as on x64 Windows: the speed of
+        # these runners differs a lot from run to run. All 10,352 tests on
+        # one machine took 172 minutes, and the job met its 240-minute
+        # ceiling during the leak test (run 53152429529).
         include:
-          - { part: 1, parts: 1 }
+          - { part: 1, parts: 2 }
+          - { part: 2, parts: 2 }
     env:
       # RUSTFLAGS replaces .cargo/config.toml's rustflags, so the static C
       # runtime is repeated and the tests run the build that ships.
@@ -299,7 +302,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rust-test-junit-windows-11-arm
+          name: rust-test-junit-windows-11-arm-${{ matrix.part }}
           path: |
             src-tauri/target/nextest/ci/junit.xml
             src-tauri/target/nextest/key01/junit.xml

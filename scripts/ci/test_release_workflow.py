@@ -301,8 +301,11 @@ class RustTestOnWindowsArm(unittest.TestCase):
             mine = [(int(part), int(parts)) for os_name, part, parts in entries if os_name == system]
             self.assertEqual(sorted(mine), [(n + 1, len(mine)) for n in range(len(mine))], system)
         arm = job_text(self.text, "rust-test-windows-arm")
-        self.assertEqual(re.findall(r"- \{ part: .+\}", arm), ["- { part: 1, parts: 1 }"])
-        self.assertIn("--partition count:${{ matrix.part }}/${{ matrix.parts }} ", job)
+        halves = ["- { part: 1, parts: 2 }", "- { part: 2, parts: 2 }"]
+        self.assertEqual(re.findall(r"- \{ part: .+\}", arm), halves)
+        for one in (job, arm):
+            self.assertIn("--partition count:${{ matrix.part }}/${{ matrix.parts }} ", one)
+            self.assertIn("\n      fail-fast: false\n", one)
 
     def test_the_toolchain_and_test_runner_are_rust_tests(self):
         def lines(job, pinned):
@@ -313,7 +316,8 @@ class RustTestOnWindowsArm(unittest.TestCase):
 
     def test_ci_ok_needs_it_and_no_build_waits_for_it(self):
         job = job_text(self.text, "rust-test-windows-arm")
-        self.assertIn("\n    name: rust-test (windows-11-arm)\n", job)
+        name = "rust-test (windows-11-arm, part ${{ matrix.part }} of ${{ matrix.parts }})"
+        self.assertIn(f"\n    name: {name}\n", job)
         self.assertIn("\n    needs: rust-lint\n", job)
         self.assertIn("\n    runs-on: windows-11-arm\n", job)
         self.assertNotIn("Swatinem/rust-cache", job)
