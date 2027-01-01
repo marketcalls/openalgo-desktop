@@ -63,7 +63,7 @@ describe('useFollowUps', () => {
   it('steers a typed answer, never a spoken one or one that waits on an approval', () => {
     expect(renderFollowUps().current.steers).toBe(true)
     expect(renderFollowUps({ spoken: true }).current.steers).toBe(false)
-    const pending = { runId: 'r', sessionId: 's', requirements: [] }
+    const pending = { runId: 'r', sessionId: 's', requirements: [], paper: false }
     const messages = [ANSWERING[0], createAgentMessage('assistant', '', { pending })]
     const paused = renderFollowUps({ messages }).current
     expect([paused.steers, paused.waitsOnCard]).toEqual([false, true])
