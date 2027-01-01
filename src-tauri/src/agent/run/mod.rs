@@ -7,7 +7,8 @@
 //! - [`turn`]: the model loop; [`calls`]: a batch of tool calls and the
 //!   trader's decisions on a paused one.
 //! - [`history`]: earlier turns replayed; [`usage`]: tokens and cost;
-//!   [`errors`]: a failure in the trader's words.
+//!   [`errors`]: a failure in the trader's words; [`once`]: one call outside
+//!   an answer.
 //! - [`output`]: frames to the tape and the recorder; [`tape`]: the frames
 //!   pages follow; [`recorder`]: the stored answer; [`registry`]: the
 //!   answers being written now; [`steering`]: messages sent into one;
@@ -29,6 +30,7 @@ pub mod calls;
 pub mod client;
 pub mod errors;
 pub mod history;
+pub mod once;
 pub mod output;
 pub mod recorder;
 pub mod registry;
@@ -139,7 +141,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
     let turn_limit = app.agent.turn_limit();
     let origin = match &spec.start {
         Start::Fresh(_) => Origin::Asked(Source::You),
-        Start::Resume(_) => Origin::Resumed,
+        Start::Resume(_) => Origin::Follows,
     };
     if matches!(spec.start, Start::Fresh(_)) {
         open_run(&spec.ctx).await;
@@ -392,11 +394,12 @@ async fn persist(
     let used = out.recorder.usage().cloned();
     store_answer(&app, conversation, &user, std::mem::take(&mut out.recorder)).await;
     if let (Some(conversation_id), Some(usage)) = (conversation, used) {
-        ledger::book_answer(
+        ledger::book_use(
             &app,
-            ledger::Answer {
+            ledger::Booking {
+                kind: ledger::TURN,
                 conversation_id,
-                run_id,
+                run_id: Some(run_id),
                 user,
                 origin,
                 usage,

@@ -271,6 +271,15 @@ impl Catalog {
         })
     }
 
+    /// How many tokens of a chat a model reads (the web's `input_window`);
+    /// none for one the table does not know.
+    pub fn input_window(&self, model_name: &str) -> Option<u32> {
+        self.model_meta(model_name, None)
+            .and_then(|m| m.entry)
+            .and_then(|e| e.max_input_tokens)
+            .and_then(|n| u32::try_from(n).ok())
+    }
+
     /// A turn's cost in US dollars from the table's per-token prices (the
     /// web's `estimate_cost`). Cached prompt tokens are part of the input
     /// and charged at the cache price (or the input price when none is

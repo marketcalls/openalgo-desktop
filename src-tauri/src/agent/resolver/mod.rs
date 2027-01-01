@@ -161,11 +161,7 @@ pub fn resolve_row(app: &Arc<AppState>, row: &ModelRow) -> Result<ResolvedModel,
         endpoint: target.endpoint,
         credentials,
         capabilities: capabilities(app, &catalog, row, &id),
-        context_window: catalog
-            .model_meta(&id, None)
-            .and_then(|m| m.entry)
-            .and_then(|e| e.max_input_tokens)
-            .and_then(|n| u32::try_from(n).ok()),
+        context_window: catalog.input_window(&id),
         pricing: if plan {
             Pricing::Subscription
         } else {

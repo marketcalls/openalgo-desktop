@@ -12,6 +12,7 @@
     "confirm",
     "notice",
     "usage",
+    "compaction",
     "steered",
     "question",
     "error",
@@ -204,6 +205,30 @@
       {
         "name": "ttft_ms",
         "default": null
+      },
+      {
+        "name": "context_tokens",
+        "default": null
+      },
+      {
+        "name": "context_window",
+        "default": null
+      }
+    ],
+    "compaction": [
+      {
+        "name": "by",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "message_id",
+        "default": ""
+      },
+      {
+        "name": "summary",
+        "default": ""
       }
     ],
     "steered": [
@@ -476,9 +501,11 @@
         "cost_usd": null,
         "billing": "metered",
         "model": null,
-        "ttft_ms": null
+        "ttft_ms": null,
+        "context_tokens": null,
+        "context_window": null
       },
-      "sse": "data: {\"type\":\"usage\",\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"metered\",\"model\":null,\"ttft_ms\":null}\n\n"
+      "sse": "data: {\"type\":\"usage\",\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"metered\",\"model\":null,\"ttft_ms\":null,\"context_tokens\":null,\"context_window\":null}\n\n"
     },
     {
       "dict": {
@@ -491,9 +518,11 @@
         "cost_usd": 0.0042,
         "billing": "metered",
         "model": "openai/gpt-4o-mini",
-        "ttft_ms": 812.5
+        "ttft_ms": 812.5,
+        "context_tokens": 1280,
+        "context_window": 128000
       },
-      "sse": "data: {\"type\":\"usage\",\"input_tokens\":1200,\"output_tokens\":80,\"total_tokens\":1280,\"cached_tokens\":1000,\"reasoning_tokens\":12,\"cost_usd\":0.0042,\"billing\":\"metered\",\"model\":\"openai/gpt-4o-mini\",\"ttft_ms\":812.5}\n\n"
+      "sse": "data: {\"type\":\"usage\",\"input_tokens\":1200,\"output_tokens\":80,\"total_tokens\":1280,\"cached_tokens\":1000,\"reasoning_tokens\":12,\"cost_usd\":0.0042,\"billing\":\"metered\",\"model\":\"openai/gpt-4o-mini\",\"ttft_ms\":812.5,\"context_tokens\":1280,\"context_window\":128000}\n\n"
     },
     {
       "dict": {
@@ -506,9 +535,29 @@
         "cost_usd": null,
         "billing": "subscription",
         "model": "chatgpt/gpt-5.4",
-        "ttft_ms": null
+        "ttft_ms": null,
+        "context_tokens": null,
+        "context_window": null
       },
-      "sse": "data: {\"type\":\"usage\",\"input_tokens\":5,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"subscription\",\"model\":\"chatgpt/gpt-5.4\",\"ttft_ms\":null}\n\n"
+      "sse": "data: {\"type\":\"usage\",\"input_tokens\":5,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"subscription\",\"model\":\"chatgpt/gpt-5.4\",\"ttft_ms\":null,\"context_tokens\":null,\"context_window\":null}\n\n"
+    },
+    {
+      "dict": {
+        "type": "compaction",
+        "by": "auto",
+        "message_id": "",
+        "summary": ""
+      },
+      "sse": "data: {\"type\":\"compaction\",\"by\":\"auto\",\"message_id\":\"\",\"summary\":\"\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "compaction",
+        "by": "manual",
+        "message_id": 31,
+        "summary": "The operator watches NIFTY."
+      },
+      "sse": "data: {\"type\":\"compaction\",\"by\":\"manual\",\"message_id\":31,\"summary\":\"The operator watches NIFTY.\"}\n\n"
     },
     {
       "dict": {

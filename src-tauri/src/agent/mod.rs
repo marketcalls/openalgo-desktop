@@ -32,8 +32,9 @@
 //!   (web search and external data), and which words are the trader's.
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
 //!   and its stored state; `follow_ups/`: what the trader sends while a chat
-//!   answers (migration `144_agent_follow_ups`); `stream/`: a turn's frames
-//!   as SSE; `reply`: a refusal before anything streams.
+//!   answers (migration `144_agent_follow_ups`); `long_chats/`: the summary
+//!   a long chat goes on from, and the fresh start; `stream/`: a turn's
+//!   frames as SSE; `reply`: a refusal before anything streams.
 //! - `events`: what the pages update on instead of asking again and again.
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
@@ -71,6 +72,7 @@ pub mod conversations;
 pub mod events;
 pub mod follow_ups;
 pub mod indicators;
+pub mod long_chats;
 pub mod mcp;
 pub mod models;
 pub mod outbound;
@@ -101,6 +103,7 @@ use contract::model::{ModelResolver, NoModelConfigured};
 use contract::policy::{DefaultPolicy, RunPolicy, SectionSource};
 use contract::tool::ToolGroup;
 use follow_ups::owners::Owners;
+use long_chats::folds::Folds;
 use parking_lot::{Mutex, RwLock};
 use plan::{NoPlanSignIn, PlanSignIn};
 use run::client::ModelClient;
@@ -121,6 +124,8 @@ pub struct AgentModule {
     runs: Arc<LiveTurns>,
     /// Who sent the messages that wait in the chats.
     follow_ups: Arc<Owners>,
+    /// The chats a summary is being written of.
+    folds: Arc<Folds>,
     /// The answers streaming now.
     slots: StreamSlots,
     /// The provider connection, built on first use.
@@ -151,6 +156,7 @@ impl AgentModule {
             toolkits: RwLock::new(tools::TOOLKITS),
             runs: Arc::new(LiveTurns::default()),
             follow_ups: Arc::new(Owners::default()),
+            folds: Arc::new(Folds::default()),
             slots: StreamSlots::default(),
             client: Mutex::new(None),
             turn_limit: RwLock::new(run::MAX_TURN),
@@ -180,6 +186,11 @@ impl AgentModule {
     /// Who sent the messages that wait in the chats.
     pub fn follow_ups(&self) -> Arc<Owners> {
         self.follow_ups.clone()
+    }
+
+    /// The chats a summary is being written of.
+    pub fn folds(&self) -> Arc<Folds> {
+        self.folds.clone()
     }
 
     /// The stream slots.
@@ -221,6 +232,7 @@ impl AgentModule {
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
+        self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
@@ -304,13 +316,13 @@ impl AgentModule {
 /// Once a minute, how often expired approvals are swept.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// At startup: end a browser session's answers with it from now on, and its
-/// right to have waiting messages asked; tell the pages when an answer
-/// starts or ends, and ask what waits in a chat when it is free; close runs
-/// a quit left `running` (they never finished, so they are not history) and
-/// put what they were handed back to wait; then sweep expired approvals
-/// once a minute, telling the approval hook each one will never resume. The
-/// task is owned by the app and ends with it.
+/// At startup: from now on a browser session's answers, the summaries
+/// written for it and its right to have waiting messages asked end with it;
+/// tell the pages when an answer starts or ends, and ask what waits in a chat
+/// when it is free; close runs a quit left `running` (they never finished, so
+/// they are not history) and put what they were handed back to wait; then
+/// sweep expired approvals once a minute, telling the approval hook each one
+/// will never resume. The task is owned by the app and ends with it.
 pub fn start(app: &Arc<crate::state::AppState>) {
     let runs = app.agent.runs();
     let me = Arc::downgrade(app);
@@ -330,9 +342,10 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
         }
     });
-    let senders = app.agent.follow_ups();
+    let (senders, folds) = (app.agent.follow_ups(), app.agent.folds());
     app.sessions.on_ended(move |ids| {
         senders.sessions_ended(ids);
+        folds.sessions_ended(ids);
         runs.sessions_ended(ids);
     });
     app.spawn(async move {

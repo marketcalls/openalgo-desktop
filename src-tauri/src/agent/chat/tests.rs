@@ -18,6 +18,7 @@ use tower::ServiceExt;
 
 mod follow_ups;
 mod live;
+mod long_chats;
 mod model;
 mod questions;
 mod sent_key;

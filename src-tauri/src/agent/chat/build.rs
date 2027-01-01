@@ -11,6 +11,8 @@ use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx};
 use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations::store::{self, Claim, Conversation};
 use crate::agent::follow_ups::{self, store::Asked};
+use crate::agent::long_chats::store::{past, Past, Summary};
+use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::steering::Switches;
@@ -237,12 +239,17 @@ pub struct RunParts {
     pub client: Arc<ModelClient>,
     /// Shown before the answer: the spend limit is close.
     pub notice: Option<String>,
+    /// Shown before the answer: the chat's summary, when no page was told of
+    /// it yet.
+    pub summary: Option<Summary>,
+    /// The model the question or its chat names, for the chat's next summary.
+    pub model_id: Option<i64>,
     /// What the question was sent with: a message goes into its answer only
     /// when it was sent with the same.
     pub switches: Switches,
 }
 
-fn model_refusal(e: ModelError) -> Refusal {
+pub(crate) fn model_refusal(e: ModelError) -> Refusal {
     let kind = serde_json::to_value(e.kind()).unwrap_or(Value::Null);
     Refusal::new(e.status(), e.message(), Some(json!({"kind": kind})))
 }
@@ -251,7 +258,7 @@ fn model_refusal(e: ModelError) -> Refusal {
 struct Reads {
     settings: crate::agent::contract::policy::RunSettings,
     analyzer: bool,
-    history: Vec<String>,
+    past: Past,
     /// The trader's preferred sources for company figures, and their
     /// earlier messages in the conversation, read only for a run offered
     /// the web tools.
@@ -273,10 +280,7 @@ async fn reads(
         // order that needs analyzer mode is then refused, never let through.
         let analyzer = ctx.sqlite.get_analyze_mode().unwrap_or(false);
         let conn = ctx.sqlite.conn()?;
-        let history = match session {
-            Some(s) => store::history(&conn, &s, history::HISTORY_RUNS)?,
-            None => Vec::new(),
-        };
+        let past = past(&conn, conversation, session.as_deref())?;
         let (web_sources, operator_history) = if web_search {
             (
                 WebSearchConfig::read(&conn).preferred_sources,
@@ -288,7 +292,7 @@ async fn reads(
         Ok(Reads {
             settings,
             analyzer,
-            history,
+            past,
             web_sources,
             operator_history,
         })
@@ -382,7 +386,8 @@ pub async fn run_parts(
         cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);
-    let extra = extra_sections(app, key.surface, &caps, &r.web_sources);
+    let mut extra = extra_sections(app, key.surface, &caps, &r.web_sources);
+    extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
     let system_prompt = prompts::build_system_prompt(&SystemPrompt {
         surface: Some(key.surface),
         trading_enabled: trading,
@@ -405,13 +410,16 @@ pub async fn run_parts(
     );
     Ok(RunParts {
         effort: effective_effort(&model, key.effort.as_deref()),
-        history: history::replay(&r.history),
+        history: history::replay(&r.past.runs),
         ctx,
         model,
         system_prompt,
         tools,
         client,
         notice,
+        // An approval goes on with its answer: the next question tells.
+        summary: r.past.summary.filter(|s| s.unseen && !key.resuming),
+        model_id: key.model_id,
         switches: Switches {
             trading: key.trading_asked,
             web_search: key.web_search,

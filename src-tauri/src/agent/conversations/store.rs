@@ -4,12 +4,14 @@
 //! history agno kept in its own store).
 //!
 //! - `ag_conversation` and `ag_message`: what the sidebar lists and the
-//!   page renders, column for column as the web;
+//!   page renders, column for column as the web (the dividers of a long chat
+//!   among them: [`crate::agent::long_chats::store`]);
 //!   `ag_conversation_id_floor` keeps a deleted chat's id from being given
 //!   again.
 //! - `ag_run`: each run's own messages as the model saw them (the user's
 //!   input, the answers, the tool calls and results), replayed into later
-//!   turns (agno's session store on the web).
+//!   turns (agno's session store on the web;
+//!   [`crate::agent::long_chats::store::past`] says which).
 //! - `ag_queued_message`: what the trader sent while a chat answered
 //!   ([`crate::agent::follow_ups::store`]).
 //! - `ag_paused_run`: a run waiting for the trader's approval: its pending
@@ -595,20 +597,6 @@ pub fn run_messages(conn: &Connection, run_id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// The messages of the session's last `n` completed runs, oldest first
-/// (a paused, cancelled or failed run is not history, as on the web).
-pub fn history(conn: &Connection, session_id: &str, n: i64) -> Result<Vec<String>> {
-    let mut st = conn.prepare(
-        "SELECT messages FROM ag_run WHERE session_id = ?1 AND status = 'completed'
-         ORDER BY created_at DESC, rowid DESC LIMIT ?2",
-    )?;
-    let mut rows = st
-        .query_map(params![session_id, n], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    rows.reverse();
-    Ok(rows)
-}
-
 /// Forget runs (an edit truncated the turns they answered); how many went.
 pub fn delete_runs(conn: &Connection, run_ids: &[String]) -> Result<usize> {
     let mut n = 0;
@@ -760,7 +748,8 @@ pub fn open_approvals(
 
 /// Whether the chat waits for the trader, so that no waiting message is
 /// asked past them: an approval is open in it, or its last word is a question
-/// of the model's (the web's `_answer_awaited`).
+/// of the model's (the web's `_answer_awaited`). A summary of the chat is no
+/// word in it; a fresh start leaves the question behind.
 pub fn awaits_trader(conn: &Connection, conversation_id: i64, now: DateTime<Utc>) -> Result<bool> {
     if !open_approvals(conn, conversation_id, now)?.is_empty() {
         return Ok(true);
@@ -770,7 +759,9 @@ pub fn awaits_trader(conn: &Connection, conversation_id: i64, now: DateTime<Utc>
             "SELECT role = 'assistant' AND EXISTS (
                 SELECT 1 FROM json_each(COALESCE(notices, '[]'))
                 WHERE json_extract(value, '$.type') = 'question')
-             FROM ag_message WHERE conversation_id = ?1 ORDER BY id DESC LIMIT 1",
+             FROM ag_message
+             WHERE conversation_id = ?1 AND NOT (role = 'compaction' AND content <> '')
+             ORDER BY id DESC LIMIT 1",
             [conversation_id],
             |r| r.get::<_, bool>(0),
         )

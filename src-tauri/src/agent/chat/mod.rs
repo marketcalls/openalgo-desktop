@@ -21,6 +21,7 @@ use crate::agent::attachments;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store;
+use crate::agent::long_chats;
 use crate::agent::run::output::FrameOut;
 use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
 use crate::agent::run::tape::Follower;
@@ -69,7 +70,7 @@ pub(crate) fn signed_out() -> Refusal {
     Refusal::new(401, "Not authenticated", None)
 }
 
-fn no_slot() -> Refusal {
+pub(crate) fn no_slot() -> Refusal {
     Refusal::new(429, STREAMS_BUSY_MESSAGE, Some(json!({"kind": "busy"})))
 }
 
@@ -94,9 +95,10 @@ pub(crate) async fn hold(
     })
 }
 
-/// Hold the run's conversation, then build the run. Refused when the
-/// session ended while it was built, so its approval is not taken up: the
-/// card stays, for whoever signs in next.
+/// Hold the run's conversation, then build the run; a new question first
+/// waits for a summary of its chat being written. Refused when the session
+/// ended meanwhile, so its approval is not taken up: the card stays, for
+/// whoever signs in next.
 async fn hold_and_build(
     app: &Arc<AppState>,
     key: Turnkey,
@@ -109,7 +111,11 @@ async fn hold_and_build(
         key.surface,
     )
     .await?;
-    let parts = build::run_parts(app, key, answering.turn().cancel_token()).await;
+    let cancel = answering.turn().cancel_token();
+    if !key.resuming {
+        long_chats::wait(app, key.conversation.id, &cancel).await;
+    }
+    let parts = build::run_parts(app, key, cancel).await;
     if answering.turn().starter_signed_out() {
         return Err(signed_out());
     }
@@ -240,6 +246,8 @@ fn launch(
         history,
         client,
         notice,
+        summary,
+        model_id,
         switches,
     } = parts;
     let surface = ctx.surface;
@@ -260,14 +268,25 @@ fn launch(
         turn.steering().open(switches);
     }
     held.answering.started();
+    if let Some(summary) = summary {
+        turn.push(&Frame::Compaction {
+            by: summary.by,
+            message_id: WireId::Number(summary.id),
+            summary: summary.text,
+        });
+    }
     if let Some(message) = notice {
         turn.push(&Frame::Notice {
             level: NoticeLevel::Warning,
             message,
         });
     }
+    let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
+        let conversation = turn.conversation;
         run::drive(spec, client, FrameOut::new(turn)).await;
+        // Before the chat is free: what waits in it reads the summary.
+        long_chats::after_turn(&me, &caller, conversation, model_id).await;
         drop(held);
     });
     Streaming { frames, slot: None }

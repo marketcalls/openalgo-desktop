@@ -1,8 +1,9 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
 //! ([`chat`]), the conversation routes ([`conversations`]), messages sent
-//! while a conversation answers ([`follow_ups`]), the configuration routes
-//! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
-//! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
+//! while a conversation answers ([`follow_ups`]), its summary and fresh start
+//! ([`long_chats`]), the configuration routes ([`config`]: status, catalogue,
+//! models, settings), the ChatGPT plan ([`chatgpt`]), web search
+//! ([`websearch`]), the voice routes ([`voice`]),
 //! the external data routes ([`external`]), what the answers used
 //! ([`usage`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
@@ -22,6 +23,7 @@ pub mod config;
 pub mod conversations;
 pub mod external;
 pub mod follow_ups;
+pub mod long_chats;
 pub mod orders;
 pub mod usage;
 pub mod voice;
@@ -59,6 +61,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(external::table());
     routes.extend(usage::table());
     routes.extend(follow_ups::table());
+    routes.extend(long_chats::table());
     routes
 }
 

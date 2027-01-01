@@ -8,7 +8,7 @@ use super::*;
 use crate::agent::conversations::store;
 use crate::agent::tools::ask;
 
-const TOOLS: &[ToolGroup] = &[
+pub(super) const TOOLS: &[ToolGroup] = &[
     ask::GROUP,
     ToolGroup {
         key: "test",
@@ -27,7 +27,7 @@ fn question(text: &str) -> String {
 }
 
 /// A model that asks the trader, with `beside` in the same message.
-fn asks(text: &str, beside: Vec<(&'static str, &'static str, String)>) -> Reply {
+pub(super) fn asks(text: &str, beside: Vec<(&'static str, &'static str, String)>) -> Reply {
     let mut calls = vec![("q1", "ask_trader", question(text))];
     calls.extend(beside);
     Reply::Calls(calls)

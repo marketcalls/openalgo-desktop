@@ -384,6 +384,7 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         "api_key_fingerprint",
         "api_key_source",
         "api_key_request",
+        "context_window",
         "created_at",
         "updated_at",
     ];
@@ -403,6 +404,10 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         .ends_with("+00:00"));
     let listed = service::list(&t.ctx).unwrap();
     assert_eq!(listed["data"][0]["supports_reasoning"], json!(false));
+    // The web's `test_a_listed_api_model_carries_the_window_its_turns_are_measured_against`.
+    let known = crate::agent::catalog::current().input_window("openai/gpt-3.5-turbo");
+    assert!(known.is_some());
+    assert_eq!(listed["data"][0]["context_window"], json!(known));
 }
 
 #[tokio::test]

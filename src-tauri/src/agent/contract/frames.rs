@@ -140,6 +140,23 @@ pub struct Usage {
     pub model: Option<String>,
     /// From the start of the run to the first visible output.
     pub ttft_ms: Option<f64>,
+    /// What the turn's last model call read and wrote: how much of the
+    /// model's context the chat fills. `None` when no call reported any.
+    pub context_tokens: Option<u64>,
+    /// The model's input window, or `None` when the catalog does not know it.
+    pub context_window: Option<u32>,
+}
+
+/// Why a chat's earlier turns are behind a divider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactedBy {
+    /// Condensed into a summary because the chat grew long.
+    Auto,
+    /// Condensed because the trader asked for it.
+    Manual,
+    /// Left behind by a fresh start: there is no summary.
+    Fresh,
 }
 
 /// One of the likely answers to a question.
@@ -231,6 +248,15 @@ pub enum Frame {
     Notice { level: NoticeLevel, message: String },
     /// The turn's running usage.
     Usage(Usage),
+    /// The chat's earlier turns were condensed into `summary`, stored as
+    /// `message_id`; sent before the first answer that reads it.
+    Compaction {
+        by: CompactedBy,
+        #[serde(default)]
+        message_id: WireId,
+        #[serde(default)]
+        summary: String,
+    },
     /// A message the trader sent while the answer was written, taken in: it
     /// is stored as `message_id`, the answer before it as `answer_id` (`""`
     /// when nothing was written yet), and what follows is a new answer.
@@ -277,6 +303,7 @@ impl Frame {
             Frame::Confirm { .. } => "confirm",
             Frame::Notice { .. } => "notice",
             Frame::Usage(_) => "usage",
+            Frame::Compaction { .. } => "compaction",
             Frame::Steered { .. } => "steered",
             Frame::Question { .. } => "question",
             Frame::Error { .. } => "error",
@@ -455,6 +482,11 @@ mod tests {
                 message: String::new(),
             },
             Frame::Usage(Usage::default()),
+            Frame::Compaction {
+                by: CompactedBy::Auto,
+                message_id: WireId::default(),
+                summary: String::new(),
+            },
             Frame::Steered {
                 content: String::new(),
                 message_id: WireId::default(),

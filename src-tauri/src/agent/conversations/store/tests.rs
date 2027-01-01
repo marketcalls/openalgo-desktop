@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::long_chats::store::past;
 use chrono::{Duration, TimeZone};
 
 fn db() -> Connection {
@@ -102,22 +103,31 @@ fn truncation_removes_the_message_and_everything_after() {
     assert_eq!(list_messages(&c, conv.id, 500).unwrap().len(), 1);
 }
 
+/// The runs a new turn of a chat without a divider replays.
+fn history(c: &Connection, conversation: i64, session: &str) -> Vec<String> {
+    past(c, conversation, Some(session)).unwrap().runs
+}
+
 #[test]
-fn history_is_the_last_completed_runs_oldest_first() {
+fn history_is_the_last_eight_completed_runs_oldest_first() {
     let c = db();
     let conv = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
-    for (i, status) in ["completed", "cancelled", "completed", "error", "completed"]
-        .iter()
-        .enumerate()
-    {
+    let ended = ["completed", "cancelled", "completed", "error", "paused"];
+    for (i, status) in ended.iter().chain(&["completed"; 7]).enumerate() {
         let id = format!("r{}", i);
         let at = t0() + Duration::seconds(i as i64);
         insert_run(&c, &id, conv.id, "s", at).unwrap();
         save_run(&c, &id, status, &format!("[\"{}\"]", id), at).unwrap();
     }
-    assert_eq!(history(&c, "s", 2).unwrap(), vec!["[\"r2\"]", "[\"r4\"]"]);
+    let runs =
+        |ids: &[i64]| -> Vec<String> { ids.iter().map(|i| format!("[\"r{}\"]", i)).collect() };
+    let now = history(&c, conv.id, "s");
+    assert_eq!(now, runs(&[2, 5, 6, 7, 8, 9, 10, 11]));
     assert_eq!(delete_runs(&c, &["r2".into(), "nope".into()]).unwrap(), 1);
-    assert_eq!(history(&c, "s", 8).unwrap(), vec!["[\"r0\"]", "[\"r4\"]"]);
+    let now = history(&c, conv.id, "s");
+    assert_eq!(now, runs(&[0, 5, 6, 7, 8, 9, 10, 11]));
+    assert!(history(&c, conv.id, "another").is_empty());
+    assert!(past(&c, conv.id, None).unwrap().runs.is_empty());
 }
 
 fn paused(c: &Connection, run: &str, at: DateTime<Utc>) {
@@ -200,7 +210,7 @@ fn a_run_left_running_by_a_quit_is_closed_and_never_replayed() {
     let conv = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
     insert_run(&c, "r1", conv.id, "s", t0()).unwrap();
     assert_eq!(close_interrupted_runs(&c, t0()).unwrap(), 1);
-    assert!(history(&c, "s", 8).unwrap().is_empty());
+    assert!(history(&c, conv.id, "s").is_empty());
 }
 
 /// A database an older version left: a chat was deleted, and other tables

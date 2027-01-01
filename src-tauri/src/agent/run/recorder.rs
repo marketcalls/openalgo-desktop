@@ -86,6 +86,7 @@ impl TurnRecorder {
             }
             Frame::Reasoning { .. }
             | Frame::ChartCommand { .. }
+            | Frame::Compaction { .. }
             | Frame::Steered { .. }
             | Frame::Done { .. } => {}
         }

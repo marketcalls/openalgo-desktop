@@ -272,7 +272,7 @@ pub async fn set_model(
 /// go on, and bill, for a chat that is gone (web openalgo#2749).
 pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, Refusal> {
     let user = user.to_string();
-    let runs = app.agent.runs();
+    let (runs, folds) = (app.agent.runs(), app.agent.folds());
     let removed = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
@@ -280,6 +280,7 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
                 return Ok(false);
             }
             runs.stop(id);
+            folds.stop(id);
             let removed = store::delete_conversation(&conn, id, &user)?;
             // One that began between the stop and the delete.
             runs.stop(id);
@@ -307,12 +308,15 @@ pub async fn truncate(
 ) -> Result<Value, Refusal> {
     let user = caller.user.clone();
     let _held = chat::hold(app, caller, id, "", Surface::Chat).await?;
+    let folds = app.agent.folds();
     let done = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
             if store::get_conversation(&conn, id, &user)?.is_none() {
                 return Ok(None);
             }
+            // A summary being written may hold what is being removed.
+            folds.stop(id);
             let removed = store::truncate_from(&conn, id, message_id)?;
             let runs: Vec<String> = removed
                 .iter()
