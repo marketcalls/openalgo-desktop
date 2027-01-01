@@ -107,8 +107,7 @@ async fn no_token_is_shown_kept_in_the_clear_or_sent() {
                    UNION ALL SELECT CAST(ciphertext AS BLOB) FROM ag_secret";
         let mut asked = conn.prepare(sql).unwrap();
         let rows = asked.query_map([], |r| r.get(0)).unwrap();
-        let values = rows.map(Result::unwrap).collect();
-        values
+        rows.map(Result::unwrap).collect()
     };
     assert!(kept.len() >= 5, "{}", kept.len());
     let discord = discord_token("TOKEN");

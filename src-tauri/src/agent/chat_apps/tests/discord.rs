@@ -486,25 +486,20 @@ async fn what_was_not_acknowledged_is_not_done() {
 /// What ends the right to an answer also ends the one being written.
 #[tokio::test]
 async fn an_answer_is_not_sent_once_the_app_is_not_the_traders_any_more() {
-    let ends: [fn(&OwnBots) -> (&'static str, String, Option<Value>); 4] = [
-        |_| ("DELETE", one("discord"), None),
-        |_| ("DELETE", "/agent/api/channels/discord".into(), None),
-        |_| {
-            let to = json!({"enabled": false});
-            ("PATCH", "/agent/api/channels/discord".into(), Some(to))
-        },
-        |_| {
-            let another = json!({"tokens": {"bot_token": discord_token("OTHER")}});
-            ("PUT", one("discord"), Some(another))
-        },
-    ];
-    for end in ends {
+    let app = one("discord");
+    let pairing = "/agent/api/channels/discord".to_string();
+    let another = json!({"tokens": {"bot_token": discord_token("OTHER")}});
+    for (method, path, body) in [
+        ("DELETE", &app, None),
+        ("DELETE", &pairing, None),
+        ("PATCH", &pairing, Some(json!({"enabled": false}))),
+        ("PUT", &app, Some(another)),
+    ] {
         let (first, go_on) = held("The secret", says(" is out."));
         let b = paired(vec![first]).await;
         b.fake.sends(&typed(TRADER, DIRECT, "NIFTY?"));
         b.h.fake.wait_for_requests(1).await;
-        let (method, path, body) = end(&b);
-        let (s, v) = b.h.json(method, &path, body).await;
+        let (s, v) = b.h.json(method, path, body).await;
         assert_eq!(s, StatusCode::OK, "{}", v);
         go_on.notify_one();
         b.settled(DISCORD).await;
