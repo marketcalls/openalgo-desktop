@@ -135,6 +135,25 @@ async fn a_read_that_does_not_fit_is_a_table_that_says_why() {
     assert_eq!(spec["table"]["rows"], json!([["1", 10.5, 5.0]]));
 }
 
+/// A read that did not bring every row is not ranked as if it had, and its
+/// view says what is missing.
+#[tokio::test]
+async fn a_read_that_left_rows_out_is_not_ranked_and_says_so() {
+    let kit = Kit::new();
+    let ctx = kit.ctx(Surface::Chat);
+    let mut read = quotes();
+    read["rows_omitted"] = json!(172);
+    let label = keep(&ctx, "get_quotes", json!({}), &read);
+    let asked = json!({"shape": "ranking", "source": label});
+    let told = body(&kit.call_in(&GROUP, &ctx, SHOW_TOOL, asked).await);
+    assert_eq!(told["drawn"], "table");
+    let why = told["table_because"].as_str().unwrap_or_default();
+    assert!(why.starts_with("the read left 172 rows out"), "{why}");
+    let (_, _, spec) = view(&ctx);
+    assert_eq!(spec["chart"], Value::Null);
+    assert_eq!(spec["table"]["cut"], "the read left 172 rows out");
+}
+
 /// A connector's page is drawn without the server's name around it, and its
 /// money names no currency it did not state.
 #[tokio::test]
