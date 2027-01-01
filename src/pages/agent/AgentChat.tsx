@@ -637,6 +637,7 @@ export default function AgentChat() {
         onCreateBot={() => setQuestion({ ask: 'create' })}
         onEditBot={(bot) => openPanel(bot.id)}
         onOpenMemory={setMemoryOf}
+        onOpenJournal={(bot) => openPanel(bot.id, { tab: 'journal', pages: [] })}
         onArchiveBot={(bot) => setQuestion({ ask: 'archive', bot })}
         onDeleteBot={(bot) => setQuestion({ ask: 'delete', bot })}
       />

@@ -16,6 +16,7 @@
 //! Timestamps are UTC, stored `YYYY-MM-DD HH:MM:SS.ffffff` (sortable) and
 //! shown with an explicit offset (D-039).
 
+use crate::agent::bots::store::Owner;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -302,6 +303,23 @@ pub fn get_conversation(conn: &Connection, id: i64, user: &str) -> Result<Option
     );
     Ok(conn
         .query_row(&sql, params![id, user], Conversation::from_row)
+        .optional()?)
+}
+
+/// Whose chat this is, and which bot's; none when it is gone.
+pub fn owner_of(conn: &Connection, id: i64) -> Result<Option<Owner>> {
+    let owner = |r: &Row<'_>| {
+        Ok(Owner {
+            user: r.get(0)?,
+            bot: r.get(1)?,
+        })
+    };
+    Ok(conn
+        .query_row(
+            "SELECT user_id, bot_id FROM ag_conversation WHERE id = ?1",
+            [id],
+            owner,
+        )
         .optional()?)
 }
 

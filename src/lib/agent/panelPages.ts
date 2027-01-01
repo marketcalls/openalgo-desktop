@@ -1,5 +1,10 @@
-/** A tab of a bot's panel, under its hero. The details are the only one so far. */
-export type PanelTab = 'details'
+/** A tab of a bot's panel, under its hero. */
+export type PanelTab = 'details' | 'journal'
+
+export const PANEL_TABS: ReadonlyArray<{ tab: PanelTab; label: string }> = [
+  { tab: 'details', label: 'Details' },
+  { tab: 'journal', label: 'Journal' },
+]
 
 /** What a bot's panel shows: a tab, and the pages opened over it, the last on top. */
 export interface PanelView {

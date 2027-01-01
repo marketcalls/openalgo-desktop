@@ -18,10 +18,12 @@
 //! - [`memory`]: the facts it keeps across chats. [`learned_skills`]: how
 //!   the trader wants a kind of task done. [`lasting`]: when a change to
 //!   either waits for the trader. [`kept`]: what an answer is told of them.
+//! - [`journal`]: what it did on one day, read and never written.
 //! - `chat/build.rs` reads the bot of a turn, once, when the turn starts.
 
 pub mod checks;
 pub mod history;
+pub mod journal;
 pub mod kept;
 pub mod lasting;
 pub mod learned_skills;

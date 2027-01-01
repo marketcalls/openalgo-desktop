@@ -201,6 +201,20 @@ describe('ConversationSidebar bots', () => {
     expect(onOpenMemory).toHaveBeenLastCalledWith(builtinBot())
   })
 
+  it("opens a bot's journal from its row, the built-in bot's too", async () => {
+    const user = userEvent.setup()
+    const onOpenJournal = vi.fn()
+    renderSidebar({ onOpenJournal })
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+    expect(onOpenJournal).toHaveBeenLastCalledWith(OPTIONS_DESK)
+
+    await user.click(screen.getByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+    expect(onOpenJournal).toHaveBeenLastCalledWith(builtinBot())
+  })
+
   it("opens a bot's actions from its row with a right-click, and asks to delete it", async () => {
     const user = userEvent.setup()
     const onDeleteBot = vi.fn()

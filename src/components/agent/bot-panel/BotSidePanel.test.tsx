@@ -119,6 +119,29 @@ vi.mock('@/api/agentSkills', async (importOriginal) => ({
   }),
 }))
 
+vi.mock('@/api/agentJournal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentJournal')>()),
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: 12,
+        chat: 'Morning plan',
+        text: 'Bought 50.',
+        tools: [],
+      },
+    ],
+    more_replies: false,
+    spend: [],
+  }),
+}))
+
 vi.mock('@/api/agentMcp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentMcp')>()),
   getMcpConnectors: async () => ({ enabled: true, servers: [], max_custom: 10 }),
@@ -252,6 +275,41 @@ describe('BotSidePanel', () => {
       expect(handlers.onNewChat).toHaveBeenCalledWith(7)
     }
   )
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])(
+    'opening a chat from the journal closes the panel only where it covers the chat (phone %s)',
+    async (phone, closes) => {
+      screenIs(phone)
+      const user = userEvent.setup()
+      const { handlers } = renderPanel()
+
+      await user.click(await screen.findByRole('tab', { name: 'Journal' }))
+      await user.click(await screen.findByRole('link', { name: 'Morning plan' }))
+
+      expect(handlers.onClose).toHaveBeenCalledTimes(closes)
+    }
+  )
+
+  it('shows the journal on its tab, and the arrow keys move between the tabs', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const details = await screen.findByRole('tab', { name: 'Details' })
+    expect(details).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Details')
+
+    await user.click(screen.getByRole('tab', { name: 'Journal' }))
+    expect(await screen.findByText('No orders or other changes.')).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Journal')
+    expect(screen.queryByRole('button', { name: 'Name: Options desk. Edit' })).toBeInTheDocument()
+
+    await user.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
+  })
 
   it('renames the bot in place: Enter saves, Escape keeps the old name', async () => {
     const user = userEvent.setup()
@@ -519,7 +577,6 @@ describe('BotSidePanel', () => {
     for (const gone of ['Automations', 'Commands', 'Approval level']) {
       expect(screen.queryByText(gone)).toBeNull()
     }
-    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('edits every field of the built-in bot as it does another bot', async () => {

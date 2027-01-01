@@ -57,6 +57,8 @@ export interface BotActions {
   onEditBot?: (bot: AnyBot) => void
   /** Open what a bot remembers, the built-in bot's too. */
   onOpenMemory?: (bot: MemoryBot) => void
+  /** Open a bot's journal, the built-in bot's too. */
+  onOpenJournal?: (bot: MemoryBot) => void
   /** Ask to archive a bot. */
   onArchiveBot?: (bot: Bot) => void
   /** Ask to delete a bot. */
@@ -173,9 +175,11 @@ function BotRow({
   onNewChat,
 }: BotRowProps) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const { onEditBot, onOpenMemory, onArchiveBot, onDeleteBot } = actions
+  const { onEditBot, onOpenMemory, onOpenJournal, onArchiveBot, onDeleteBot } = actions
   const own = isOwnBot(bot) ? bot : null
-  const hasMenu = Boolean(onEditBot || onOpenMemory || (own && (onArchiveBot || onDeleteBot)))
+  const hasMenu = Boolean(
+    onEditBot || onOpenMemory || onOpenJournal || (own && (onArchiveBot || onDeleteBot))
+  )
   return (
     <div
       className="group flex items-center gap-0.5 rounded-md pr-1 transition-colors duration-120 hover:bg-raised motion-reduce:transition-none"
@@ -229,6 +233,7 @@ function BotRow({
         busy={busy}
         onEditProfile={onEditBot && (() => onEditBot(bot))}
         onOpenMemory={onOpenMemory && (() => onOpenMemory(bot))}
+        onOpenJournal={onOpenJournal && (() => onOpenJournal(bot))}
         onArchive={own && onArchiveBot ? () => onArchiveBot(own) : undefined}
         onDelete={own && onDeleteBot ? () => onDeleteBot(own) : undefined}
       />

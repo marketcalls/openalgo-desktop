@@ -151,12 +151,16 @@ pub(super) struct Call<'a> {
     pub attempt_id: Option<i64>,
 }
 
+/// A row of an order call: it reaches the account its bot trades in.
+fn entry(ctx: &ToolCtx, phase: Phase, tool: &str) -> Entry {
+    let mut e = Entry::of_run(phase, tool, ctx);
+    e.sandbox_only = Some(ctx.scope.sandbox_only);
+    e
+}
+
 impl Call<'_> {
     fn entry(&self, phase: Phase) -> Entry {
-        let mut e = Entry::new(phase, self.tool);
-        e.conversation_id = self.ctx.conversation_id;
-        e.run_id = Some(self.ctx.run_id.clone());
-        e
+        entry(self.ctx, phase, self.tool)
     }
 
     async fn result_row(
@@ -223,9 +227,7 @@ pub(super) async fn run_mutation(
     attributes: Vec<(&'static str, String)>,
     plan: impl std::future::Future<Output = Result<Plan, Unplanned>>,
 ) -> ToolOutcome {
-    let mut attempt = Entry::new(Phase::Attempt, tool);
-    attempt.conversation_id = ctx.conversation_id;
-    attempt.run_id = Some(ctx.run_id.clone());
+    let mut attempt = entry(ctx, Phase::Attempt, tool);
     attempt.args = Some(Value::Object(args.clone()));
     let attempt_id = audit::append(&ctx.app, attempt).await;
     let call = Call {

@@ -345,10 +345,7 @@ fn taken(name: &str, compiled: bool) -> ToolOutcome {
 /// and result): the file name, the size and the replace flag, never the
 /// source text.
 fn audit_entry(ctx: &ToolCtx, phase: Phase) -> Entry {
-    let mut e = Entry::new(phase, "save_openscript");
-    e.conversation_id = ctx.conversation_id;
-    e.run_id = Some(ctx.run_id.clone());
-    e
+    Entry::of_run(phase, "save_openscript", ctx)
 }
 
 /// The attempt row, before the store is touched; its id for the result row.

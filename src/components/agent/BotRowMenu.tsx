@@ -1,4 +1,4 @@
-import { Archive, Brain, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { Archive, Brain, MoreHorizontal, NotebookText, Pencil, Trash2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +18,7 @@ export interface BotRowMenuProps {
   /** Each action shows only when it is given. */
   onEditProfile?: () => void
   onOpenMemory?: () => void
+  onOpenJournal?: () => void
   onArchive?: () => void
   onDelete?: () => void
 }
@@ -31,10 +32,11 @@ export function BotRowMenu({
   busy = false,
   onEditProfile,
   onOpenMemory,
+  onOpenJournal,
   onArchive,
   onDelete,
 }: BotRowMenuProps) {
-  if (!onEditProfile && !onOpenMemory && !onArchive && !onDelete) return null
+  if (!onEditProfile && !onOpenMemory && !onOpenJournal && !onArchive && !onDelete) return null
   const label = `Actions for ${name}`
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
@@ -60,6 +62,12 @@ export function BotRowMenu({
           <DropdownMenuItem onSelect={onOpenMemory}>
             <Brain aria-hidden />
             Memory
+          </DropdownMenuItem>
+        )}
+        {onOpenJournal && (
+          <DropdownMenuItem onSelect={onOpenJournal}>
+            <NotebookText aria-hidden />
+            Journal
           </DropdownMenuItem>
         )}
         {(onArchive || onDelete) && <DropdownMenuSeparator />}

@@ -506,10 +506,7 @@ fn require_name(raw: Option<&Value>) -> Result<String, ToolOutcome> {
 }
 
 fn audit_entry(ctx: &ToolCtx, phase: Phase) -> Entry {
-    let mut e = Entry::new(phase, "save_flow");
-    e.conversation_id = ctx.conversation_id;
-    e.run_id = Some(ctx.run_id.clone());
-    e
+    Entry::of_run(phase, "save_flow", ctx)
 }
 
 /// The attempt row, before the store is touched (the web's `audited`):

@@ -333,6 +333,9 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                     e
                 );
             }
+            if let Err(e) = app.blocking(safety::audit::own_earlier_rows).await {
+                tracing::warn!("Earlier Agent calls keep no bot of theirs: {}", e);
+            }
             if let Err(e) = app.blocking(skills::service::settle_names).await {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);
             }
