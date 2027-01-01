@@ -324,12 +324,7 @@ async fn settle(app: &Arc<AppState>, user: &str) -> bool {
             return None;
         };
         let ended = orders.ending(order)?;
-        // The symbol as the order book had it: an update may leave it out.
-        let state = OrderState {
-            symbol: row.symbol.clone(),
-            exchange: row.exchange.clone(),
-            ..ended
-        };
+        let state = ended.of(&row.symbol, &row.exchange);
         let saw = Saw {
             price: state.price(),
             words: state.ended_words(&order.orderid),
