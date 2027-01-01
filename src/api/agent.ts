@@ -2157,6 +2157,10 @@ export const agentQueryKeys = {
   modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
   inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
+  checkBacks: (conversationId: number) =>
+    [...agentQueryKeys.all, 'check-backs', conversationId] as const,
+  watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
+  reportChannels: () => [...agentQueryKeys.all, 'report-channels'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)
@@ -2187,6 +2191,120 @@ export const agentQueryKeys = {
     [...agentQueryKeys.botMemory(owner), 'changes'] as const,
   botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,
   botSkillChanges: (owner: MemoryOwner) => [...agentQueryKeys.botSkills(owner), 'changes'] as const,
+}
+
+/** A channel a routine's results may also go to. */
+export type ReportChannel = 'telegram' | 'whatsapp' | 'slack' | 'discord'
+
+/**
+ * Where each Slack or Discord of a `send_to` reaches the trader: their `direct` message with
+ * the bot, or the `webhook` of the alert channel.
+ */
+export type SendPlaces = Partial<Record<ReportChannel, 'direct' | 'webhook'>>
+
+/** A time the bot set to come back to a chat: one waiting, or one that failed. */
+export interface CheckBack {
+  id: number
+  conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
+  note: string
+  /** UTC ISO. */
+  due_at: string
+  /** A paused one does not start, even once due; resumed, it starts on the next check. */
+  status: 'pending' | 'paused' | 'starting' | 'failed'
+  /** Why a failed one failed. */
+  outcome: string | null
+  created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  send_places?: SendPlaces
+  /** How each channel took its answer: `delivered` or why it failed. */
+  sent: Partial<Record<ReportChannel, string>> | null
+}
+
+/** A price or an order the bot watches in a chat: one still on, or one that ended unmet. */
+export interface Watch {
+  id: number
+  conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
+  symbol: string
+  exchange: string
+  /** Set on an order watch, which its order's update ends rather than a price. */
+  orderid: string | null
+  /** A price watch is met at or past `level`; an order watch has `order` and level 0. */
+  condition: 'above' | 'below' | 'order'
+  level: number
+  note: string
+  /** A paused one is not checked, and still ends at `expires_at`. */
+  status: 'watching' | 'paused' | 'expired'
+  /** The price when it was set; null when it could not be read then. */
+  set_price: number | null
+  last_price: number | null
+  /** UTC ISO. */
+  expires_at: string
+  created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  send_places?: SendPlaces
+}
+
+export async function listWatches(conversationId: number): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/watches`
+  )
+  return response.data.data ?? []
+}
+
+/** Stop a watch, or clear one that ended unmet. */
+export async function cancelWatch(conversationId: number, watchId: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`)
+}
+
+export async function listCheckBacks(conversationId: number): Promise<CheckBack[]> {
+  const response = await webClient.get<{ data: CheckBack[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
+  )
+  return response.data.data ?? []
+}
+
+/** Change where a waiting check-back's answer also goes. */
+export async function changeCheckBackSendTo(
+  conversationId: number,
+  checkBackId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`,
+    { send_to: sendTo }
+  )
+}
+
+/** Change where a watch's answer also goes. */
+export async function changeWatchSendTo(
+  conversationId: number,
+  watchId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`, {
+    send_to: sendTo,
+  })
+}
+
+/** Cancel a waiting check-back, or clear a failed one. */
+export async function cancelCheckBack(conversationId: number, checkBackId: number): Promise<void> {
+  await webClient.delete(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`
+  )
+}
+
+/** The channels set up now, which a routine's "Also send to" may choose. */
+export async function listReportChannels(): Promise<ReportChannel[]> {
+  const response = await webClient.get<{ data: ReportChannel[] }>(
+    `${AGENT_API_BASE}/routines/send-to`
+  )
+  return response.data.data ?? []
 }
 
 /** The questions waiting in a chat, oldest first. */

@@ -19,6 +19,7 @@ use tower::ServiceExt;
 mod attachments;
 mod bots;
 mod cards;
+mod check_backs;
 mod directory;
 mod follow_ups;
 mod inbox;
@@ -37,6 +38,7 @@ mod stream_ends;
 mod switches;
 mod unattended;
 mod views;
+mod watches;
 mod web;
 
 const USER: &str = "trader";

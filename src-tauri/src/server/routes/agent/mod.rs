@@ -27,6 +27,7 @@ pub mod bot_skills;
 pub mod bots;
 pub mod chat;
 pub mod chatgpt;
+pub mod check_backs;
 pub mod config;
 pub mod conversations;
 pub mod external;
@@ -40,6 +41,7 @@ pub mod skills;
 pub mod usage;
 pub mod views;
 pub mod voice;
+pub mod watches;
 pub mod websearch;
 
 use super::{Access, RouteSpec};
@@ -81,6 +83,8 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(usage::table());
     routes.extend(follow_ups::table());
     routes.extend(inbox::table());
+    routes.extend(check_backs::table());
+    routes.extend(watches::table());
     routes.extend(routines::table());
     routes.extend(long_chats::table());
     routes

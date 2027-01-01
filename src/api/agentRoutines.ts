@@ -1,4 +1,4 @@
-import { agentQueryKeys, type BotRef } from './agent'
+import { agentQueryKeys, type BotRef, type ReportChannel, type SendPlaces } from './agent'
 import { webClient } from './client'
 
 const AGENT_API_BASE = '/agent/api'
@@ -105,6 +105,10 @@ export interface RoutineOptions {
    * often than every 15 minutes, always reports into its results chat.
    */
   report_to?: 'main' | 'results' | number
+  /** The channels its results also go to ("Also send to"); empty for none. */
+  send_to?: ReportChannel[]
+  /** Set by the server when a channel is chosen. */
+  send_places?: SendPlaces
 }
 
 /**
@@ -163,6 +167,8 @@ export interface RoutineRun {
   /** The chat it reported into. */
   report_to: number | null
   finished_at: string | null
+  /** Each "Also send to" channel: `delivered`, or why it was not. */
+  sent: Partial<Record<ReportChannel, string>>
   created_at: string
 }
 
@@ -204,6 +210,8 @@ export interface Routine {
   runs_left: number | null
   /** Runs in a row that could not start. */
   failures: number
+  /** Why the newest send to an "Also send to" channel failed; null once one goes through. */
+  delivery_error: string | null
   /** The trigger in words. */
   described: string
   /** UTC ISO of the next run the clock will start; null when it is off or has none ahead. */

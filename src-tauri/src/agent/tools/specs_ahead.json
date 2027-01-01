@@ -614,6 +614,145 @@
       },
       "needs_approval": false
     },
+    "check_back": {
+      "description": "Come back to this chat later as a new turn, to look again at what the\ntrader wants checked then, such as a level or an order. The trader sees it\nin the chat and can cancel it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What to check then, in a few words."
+          },
+          "at": {
+            "type": "string",
+            "description": "An IST time: HH:MM for the next one, or YYYY-MM-DD HH:MM."
+          },
+          "in_minutes": {
+            "type": "integer",
+            "description": "Minutes from now, instead of at."
+          },
+          "cancel": {
+            "type": "integer",
+            "description": "The number of a check-back you set here, to drop it."
+          },
+          "send_to": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only if asked: channels for its answer too (telegram,\nwhatsapp, slack, discord; [] none)."
+          },
+          "change": {
+            "type": "integer",
+            "description": "A check-back's number here, to change only its send_to."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
+    "watch_price": {
+      "description": "Watch a price for the trader (\"tell me when NIFTY crosses 24,450\"). Plain\ncode checks it every 15 seconds with no model running; when it is met you\ncome back to this chat as a new turn. It never places an order.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "OpenAlgo symbol, as for get_quote."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Its exchange code; an index such as NIFTY is on NSE_INDEX."
+          },
+          "when": {
+            "type": "string",
+            "description": "\"above <price>\" or \"below <price>\": met at or past that price."
+          },
+          "note": {
+            "type": "string",
+            "description": "What to do when it gets there, in a few words."
+          },
+          "days": {
+            "type": "integer",
+            "description": "How long to watch, 1 to 30 days; 7 when not given."
+          },
+          "cancel": {
+            "type": "integer",
+            "description": "The number of a watch you set here, to drop it."
+          },
+          "send_to": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As check_back's."
+          },
+          "change": {
+            "type": "integer",
+            "description": "A watch's number here, price or order, to change only its\nsend_to."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
+    "watch_order": {
+      "description": "Watch an order and come back to this chat when it completes, is rejected or is\ncancelled (\"when my limit buy fills, place the stop\"). The broker's own update\nbrings you back as a new turn. Drop one, or change its send_to, with watch_price.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "The broker's order id, exactly as the order's confirmation or the\norder book gave it."
+          },
+          "note": {
+            "type": "string",
+            "description": "What to do when it ends, in a few words."
+          },
+          "days": {
+            "type": "integer",
+            "description": "How long to watch, 1 to 30 days; 1 when not given."
+          },
+          "send_to": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As for watch_price."
+          }
+        },
+        "required": []
+      },
+      "needs_approval": false
+    },
     "show_setting": {
       "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
       "parameters": {
@@ -696,6 +835,37 @@
         "memory_search",
         "skill_manage",
         "profile_update"
+      ]
+    },
+    {
+      "key": "check_back",
+      "class": "CheckBackToolkit",
+      "module": "services.agent.tools.check_back",
+      "order": 76,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Come back to a chat at a set time to check on something.",
+      "tools": [
+        "check_back"
+      ]
+    },
+    {
+      "key": "watch",
+      "class": "WatchToolkit",
+      "module": "services.agent.tools.watch",
+      "order": 78,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Watch a price and come back to a chat when it gets there.",
+      "tools": [
+        "watch_price",
+        "watch_order"
       ]
     },
     {

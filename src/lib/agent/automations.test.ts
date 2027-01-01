@@ -14,7 +14,7 @@ import {
   mondayOf,
   ordered,
   rangeLabel,
-  reportLine,
+  reportLines,
   reportWords,
   routineOfAddress,
   routinePath,
@@ -162,14 +162,39 @@ describe('automations', () => {
     expect(undoneFields(['schedule', 'check_spec'])).toBe('its schedule and check')
   })
 
-  it('says how a run reported, a quiet run as nothing new', () => {
-    expect(reportLine(routineRun({ report: 'quiet' }))).toBe('Checked, nothing new')
-    expect(reportLine(routineRun({ report: 'posted' }))).toBe('Reported in the chat')
-    expect(reportLine(routineRun({ report: 'none' }))).toBeNull()
+  it('says how a run reported and how each channel took it, a quiet run as nothing new', () => {
+    expect(reportLines(routineRun({ report: 'quiet' }))).toEqual([
+      { text: 'Checked, nothing new', failed: false },
+    ])
+    expect(
+      reportLines(
+        routineRun({
+          report: 'posted',
+          sent: { telegram: 'delivered', slack: 'Slack refused the message.' },
+        })
+      )
+    ).toEqual([
+      { text: 'Reported in the chat', failed: false },
+      { text: 'Sent to Telegram', failed: false },
+      { text: 'Not sent to Slack: Slack refused the message.', failed: true },
+    ])
+    expect(reportLines(routineRun({ report: 'none' }))).toEqual([])
   })
 
-  it('says where results go: its results chat when it reports apart', () => {
-    expect(reportWords(routine(1))).toBe("Reports to the bot's chat")
-    expect(reportWords(routine(2, { reports_apart: true }))).toBe('Reports to its results chat')
+  it('says where results go: its results chat when it reports apart, and the channels', () => {
+    expect(reportWords(routine(1))).toEqual(["Reports to the bot's chat", 'Sends nowhere else'])
+    expect(
+      reportWords(
+        routine(2, {
+          reports_apart: true,
+          options: {
+            web_search: true,
+            trading_enabled: false,
+            send_to: ['whatsapp', 'discord'],
+            send_places: { discord: 'webhook' },
+          },
+        })
+      )
+    ).toEqual(['Reports to its results chat', 'Also sends to WhatsApp, Discord (alert channel)'])
   })
 })

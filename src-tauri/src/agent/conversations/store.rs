@@ -21,9 +21,11 @@
 //! shown with an explicit offset (D-039).
 
 use crate::agent::bots::store::Owner;
+use crate::agent::check_backs;
 use crate::agent::inbox::{self, WrotePast};
 use crate::agent::routines;
 use crate::agent::unattended::TurnOrigin;
+use crate::agent::watches;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -481,6 +483,8 @@ pub fn delete_in(tx: &Connection, id: i64) -> Result<()> {
     )?;
     inbox::store::forget_chat(tx, id)?;
     routines::store::chats::forget(tx, id)?;
+    check_backs::store::forget_chat(tx, id)?;
+    watches::store::forget_chat(tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     Ok(())
 }

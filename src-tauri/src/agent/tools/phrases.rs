@@ -213,6 +213,22 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Plain("Looking through its notes"),
     ),
     ("skill_manage", Step::Memory, Plain("Updating a skill")),
+    // Coming back
+    (
+        "check_back",
+        Step::Planning,
+        Plain("Setting a time to look again"),
+    ),
+    (
+        "watch_price",
+        Step::Planning,
+        about("symbol", "Setting a watch on {}", "Setting a price watch"),
+    ),
+    (
+        "watch_order",
+        Step::Planning,
+        Plain("Setting a watch on an order"),
+    ),
     // Reading up
     (
         "get_skill_instructions",

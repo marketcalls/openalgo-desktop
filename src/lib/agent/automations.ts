@@ -1,3 +1,4 @@
+import type { ReportChannel, SendPlaces } from '@/api/agent'
 import type {
   Routine,
   RoutineBotRef,
@@ -172,6 +173,30 @@ export function runLine(run: RoutineRun): string {
   return `${status}, ${istWhen(run.scheduled_for)}${RUN_SOURCE[run.source]}`
 }
 
+/** What each "Also send to" channel is called. */
+export const CHANNEL_LABELS: Record<ReportChannel, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  slack: 'Slack',
+  discord: 'Discord',
+}
+
+const PLACE_WORDS = { direct: 'direct message', webhook: 'alert channel' }
+
+/** `Slack (direct message)`: a channel and, for Slack or Discord, where it reaches the trader. */
+export function channelWords(channel: ReportChannel, places: SendPlaces = {}): string {
+  const place = places[channel]
+  return place ? `${CHANNEL_LABELS[channel]} (${PLACE_WORDS[place]})` : CHANNEL_LABELS[channel]
+}
+
+/** The channels, in the order they are offered. */
+export const REPORT_CHANNELS: readonly ReportChannel[] = [
+  'telegram',
+  'whatsapp',
+  'slack',
+  'discord',
+]
+
 const REPORT_WORDS: Record<NonNullable<RoutineRun['report']>, string | null> = {
   quiet: 'Checked, nothing new',
   held: 'Report waits for its chat to be free',
@@ -180,9 +205,21 @@ const REPORT_WORDS: Record<NonNullable<RoutineRun['report']>, string | null> = {
   none: null,
 }
 
-/** How a run reported; null for a run that has not, or said nothing. */
-export function reportLine(run: RoutineRun): string | null {
-  return run.report ? REPORT_WORDS[run.report] : null
+/** How a run reported, and how each "Also send to" channel took it; empty for a run that has not. */
+export function reportLines(run: RoutineRun): { text: string; failed: boolean }[] {
+  const said = run.report ? REPORT_WORDS[run.report] : null
+  const lines = said ? [{ text: said, failed: false }] : []
+  for (const channel of REPORT_CHANNELS) {
+    const outcome = run.sent?.[channel]
+    if (outcome === undefined) continue
+    const label = CHANNEL_LABELS[channel]
+    lines.push(
+      outcome === 'delivered'
+        ? { text: `Sent to ${label}`, failed: false }
+        : { text: `Not sent to ${label}: ${outcome}`, failed: true }
+    )
+  }
+  return lines
 }
 
 /** The chat a routine's results report into when it names one, rather than its bot's or its own. */
@@ -191,8 +228,7 @@ export function reportChatOf(routine: Routine): number | null {
   return typeof chat === 'number' && !routine.reports_apart ? chat : null
 }
 
-/** Where a routine's results go, in words; `chatTitle` names the chat it reports into, when known. */
-export function reportWords(routine: Routine, chatTitle: string | null = null): string {
+function reportsInto(routine: Routine, chatTitle: string | null): string {
   const chat = reportChatOf(routine)
   if (chat !== null)
     return chatTitle ? `Reports to the chat "${chatTitle}"` : `Reports to Chat #${chat}`
@@ -200,6 +236,17 @@ export function reportWords(routine: Routine, chatTitle: string | null = null): 
     return 'Reports to its results chat'
   }
   return "Reports to the bot's chat"
+}
+
+/** Where a routine's results go, in words; `chatTitle` names the chat it reports into, when known. */
+export function reportWords(routine: Routine, chatTitle: string | null = null): string[] {
+  const chosen = routine.options.send_to ?? []
+  return [
+    reportsInto(routine, chatTitle),
+    chosen.length > 0
+      ? `Also sends to ${chosen.map((channel) => channelWords(channel, routine.options.send_places)).join(', ')}`
+      : 'Sends nowhere else',
+  ]
 }
 
 /** A run that went wrong. */

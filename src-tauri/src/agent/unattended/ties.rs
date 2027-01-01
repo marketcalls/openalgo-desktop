@@ -93,7 +93,9 @@ fn session_now(app: &AppState) -> Option<String> {
     crate::session::of_the_app(app).map(|(own, _)| mark(&own))
 }
 
-fn account_now(app: &AppState) -> Option<String> {
+/// The broker account that is connected, told apart from any other and not
+/// readable; none while no broker is.
+pub fn account_now(app: &AppState) -> Option<String> {
     let session = app.get_broker_session()?;
     Some(mark(&format!("{}\n{}", session.broker_id, session.user_id)))
 }

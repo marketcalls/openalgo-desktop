@@ -1,3 +1,4 @@
+import type { ReportChannel } from '@/api/agent'
 import type {
   Routine,
   RoutineEventName,
@@ -85,6 +86,8 @@ export interface AutomationDraft {
   url: string
   /** The chat its results report into: the bot's, its own results chat, or a chat's id. */
   reportTo: 'main' | 'results' | number
+  /** The channels its results also go to. */
+  sendTo: ReportChannel[]
 }
 
 export function newDraft(now: Date = new Date()): AutomationDraft {
@@ -111,6 +114,7 @@ export function newDraft(now: Date = new Date()): AutomationDraft {
     trading: false,
     url: '',
     reportTo: 'main',
+    sendTo: [],
   }
 }
 
@@ -182,6 +186,7 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
     aiRunsPerDay: routine.ai_runs_per_day,
     url: routine.check?.url ?? '',
     reportTo: options.report_to ?? 'main',
+    sendTo: options.send_to ?? [],
     ...(schedule ? scheduleDraft(schedule, now) : {}),
   }
 }
@@ -237,6 +242,7 @@ function optionsOf(draft: AutomationDraft): RoutineValues['options'] {
     web_search: draft.webSearch,
     trading_enabled: draft.trading,
     report_to: draft.reportTo,
+    send_to: draft.sendTo,
   }
 }
 

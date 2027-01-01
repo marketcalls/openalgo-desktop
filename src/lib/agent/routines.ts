@@ -1,6 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { agentErrorMessage, agentQueryKeys, getConversation } from '@/api/agent'
+import {
+  agentErrorMessage,
+  agentQueryKeys,
+  getConversation,
+  listReportChannels,
+  type ReportChannel,
+} from '@/api/agent'
 import {
   createRoutine,
   deleteRoutine,
@@ -161,6 +167,33 @@ export function useRoutineRuns(id: number) {
     runs: runs.data ?? NO_RUNS,
     loading: runs.isPending,
     error: runs.isError ? agentErrorMessage(runs.error, 'Could not read its runs') : null,
+  }
+}
+
+const NO_CHANNELS: ReportChannel[] = []
+
+export interface ReportChannelsResult {
+  /** The channels set up now; empty until they are read. */
+  channels: ReportChannel[]
+  loading: boolean
+  /** Why they could not be read; null when they were. */
+  error: string | null
+  retry: () => void
+}
+
+/** The channels set up now, which an automation's "Also send to" may choose. */
+export function useReportChannels(): ReportChannelsResult {
+  const channels = useQuery({
+    queryKey: agentQueryKeys.reportChannels(),
+    queryFn: listReportChannels,
+  })
+  return {
+    channels: channels.data ?? NO_CHANNELS,
+    loading: channels.isPending,
+    error: channels.isError
+      ? agentErrorMessage(channels.error, 'Could not read which alert channels are set up')
+      : null,
+    retry: () => void channels.refetch(),
   }
 }
 

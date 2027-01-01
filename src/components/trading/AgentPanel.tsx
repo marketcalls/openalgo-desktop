@@ -60,6 +60,7 @@ import {
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { sectionPath } from '@/components/agent/config/sections'
@@ -68,8 +69,10 @@ import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
@@ -77,6 +80,7 @@ import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
@@ -89,6 +93,7 @@ import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useWatches } from '@/lib/agent/watches'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
@@ -336,6 +341,9 @@ export function AgentPanel({
     reset()
   }, [reset, startNewModel])
 
+  const checkBacks = useCheckBacks(conversationId)
+  const watches = useWatches(conversationId)
+  const reportChannels = useReportChannels()
   const followUps = useFollowUps({
     conversationId,
     running,
@@ -510,6 +518,22 @@ export function AgentPanel({
                 </AlertDescription>
               </Alert>
             )}
+            <CheckBacks
+              items={checkBacks.items}
+              error={checkBacks.error}
+              botName={bot.name}
+              onCancel={checkBacks.cancel}
+              channels={reportChannels.channels}
+              onSendTo={checkBacks.sendTo}
+            />
+            <Watches
+              items={watches.items}
+              error={watches.error}
+              botName={bot.name}
+              onCancel={watches.cancel}
+              channels={reportChannels.channels}
+              onSendTo={watches.sendTo}
+            />
             {/* Above the box, and withheld while a turn runs: a chip that
                 appeared under a streaming answer would move the composer down
                 mid-read for a suggestion that cannot be acted on yet. */}

@@ -12,6 +12,8 @@ fn db() -> Connection {
     crate::agent::inbox::store::migrate(&c).unwrap();
     crate::agent::routines::store::migrate(&c).unwrap();
     crate::agent::routines::store::reports::migrate(&c).unwrap();
+    crate::agent::check_backs::store::migrate(&c).unwrap();
+    crate::agent::watches::store::migrate(&c).unwrap();
     c
 }
 
@@ -246,6 +248,8 @@ fn from_before_the_floor(named: &str) -> Connection {
     crate::agent::inbox::store::migrate(&c).unwrap();
     crate::agent::routines::store::migrate(&c).unwrap();
     crate::agent::routines::store::reports::migrate(&c).unwrap();
+    crate::agent::check_backs::store::migrate(&c).unwrap();
+    crate::agent::watches::store::migrate(&c).unwrap();
     c
 }
 

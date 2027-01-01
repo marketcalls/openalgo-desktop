@@ -158,6 +158,8 @@ class _ShimLoader(importlib.abc.Loader):
             module.run_on_hub = lambda fn, *a, timeout=None, **k: fn(*a, **k)
             module.HubQueueFull = type("HubQueueFull", (RuntimeError,), {})
             module.is_eventlet_active = lambda: False
+            module.on_hub_thread = lambda: False
+            module.wait_for = lambda waited, timeout=None: waited.wait(timeout)
             for name in ("Lock", "RLock", "Event", "Thread", "Condition", "get_ident"):
                 setattr(module, name, getattr(threading, name))
             module.Queue, module.Empty, module.Full = queue.Queue, queue.Empty, queue.Full
@@ -169,7 +171,17 @@ _SHIMS = frozenset({"utils.logging", "utils.real_threading"})
 
 #: Third-party packages the web imports that the tool specs do not need.
 _MISSING_THIRD_PARTY = frozenset(
-    {"werkzeug", "flask", "flask_socketio", "sqlalchemy", "litellm", "cachetools", "eventlet"}
+    {
+        "werkzeug",
+        "flask",
+        "flask_socketio",
+        "sqlalchemy",
+        "litellm",
+        "cachetools",
+        "eventlet",
+        "jwt",
+        "psutil",
+    }
 )
 
 

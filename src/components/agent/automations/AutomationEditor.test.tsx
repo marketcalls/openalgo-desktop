@@ -1,6 +1,7 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ReportChannel } from '@/api/agent'
 import type {
   Routine,
   RoutineSchedule,
@@ -17,6 +18,12 @@ const server = vi.hoisted(() => ({
   preview: null as SchedulePreview | null,
   previewRefuse: null as string | null,
   previewed: [] as Array<Partial<RoutineSchedule> | RoutineScheduleWords>,
+  channels: Promise.resolve([]) as Promise<ReportChannel[]>,
+}))
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  listReportChannels: () => server.channels,
 }))
 
 vi.mock('@/api/agentRoutines', async (importOriginal) => ({
@@ -53,6 +60,7 @@ beforeEach(() => {
   server.preview = null
   server.previewRefuse = null
   server.previewed = []
+  server.channels = Promise.resolve([])
 })
 
 describe('AutomationEditor', () => {
@@ -160,6 +168,45 @@ describe('AutomationEditor', () => {
     })
   })
 
+  it('says the alert channels are being read rather than asking to set one up', async () => {
+    let answer: (channels: ReportChannel[]) => void = () => {}
+    server.channels = new Promise((resolve) => {
+      answer = resolve
+    })
+    renderEditor()
+
+    expect(screen.getByText('Reading which alert channels are set up')).toBeInTheDocument()
+    expect(screen.queryByText(/Set up Telegram/)).toBeNull()
+
+    answer([])
+
+    expect(await screen.findByText(/Set up Telegram/)).toBeInTheDocument()
+    expect(screen.queryByText('Reading which alert channels are set up')).toBeNull()
+  })
+
+  it('offers the channels set up now and one chosen before, and sends what is ticked', async () => {
+    const user = userEvent.setup()
+    server.channels = Promise.resolve(['telegram'])
+    const { onSave } = renderEditor(
+      routine(1, { options: { web_search: true, trading_enabled: false, send_to: ['slack'] } })
+    )
+
+    await user.click(await screen.findByLabelText('Also send to Telegram'))
+    expect(screen.getByLabelText('Also send to Slack')).toBeChecked()
+    expect(screen.getByText('Slack is not set up now, so nothing reaches it.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Also send to WhatsApp')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(onSave.mock.calls[0]?.[0]).toEqual({
+      options: {
+        web_search: true,
+        trading_enabled: false,
+        report_to: 'main',
+        send_to: ['telegram', 'slack'],
+      },
+    })
+  })
+
   it('says on the page that every order of a run waits for approval, and sends the switch', async () => {
     const user = userEvent.setup()
     const { onSave } = renderEditor()
@@ -177,6 +224,7 @@ describe('AutomationEditor', () => {
       web_search: true,
       trading_enabled: true,
       report_to: 'main',
+      send_to: [],
     })
   })
 })

@@ -40,7 +40,14 @@ import {
   triggerOf,
   valuesOf,
 } from '@/lib/agent/automationDraft'
-import { comesDueLine, istWhen, overLimit, runsPerDayLine } from '@/lib/agent/automations'
+import {
+  CHANNEL_LABELS,
+  comesDueLine,
+  istWhen,
+  overLimit,
+  REPORT_CHANNELS,
+  runsPerDayLine,
+} from '@/lib/agent/automations'
 import {
   DAYS,
   EVENTS,
@@ -49,6 +56,7 @@ import {
   MAX_REPEAT,
   MIN_EVERY,
   SCHEDULE_TEXT_CHARS,
+  useReportChannels,
   useSchedulePreview,
 } from '@/lib/agent/routines'
 import { CheckFields, KindChoice } from './KindFields'
@@ -166,12 +174,17 @@ function EditorFields({
   )
 }
 
-/** Where its results go: the chat they report into. */
+/** Where its results go: the chat they report into, and the channels they also go to. */
 function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  const reading = useReportChannels()
+  const setUp = new Set(reading.channels)
+  const chosen = new Set(draft.sendTo)
+  const offered = REPORT_CHANNELS.filter((channel) => setUp.has(channel) || chosen.has(channel))
+  const scheduled = triggerOf(draft) === 'schedule'
   return (
     <section aria-label="Where results go" className="space-y-4">
       <GroupHeading>Where results go</GroupHeading>
-      {triggerOf(draft) === 'schedule' ? (
+      {scheduled ? (
         <Field
           label="Report to"
           hint="An automation that runs more often than every 15 minutes reports to its own results chat."
@@ -201,6 +214,43 @@ function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft 
           Its results go to its own results chat, so calls and events never interrupt a chat you
           work in.
         </p>
+      )}
+      {reading.loading ? (
+        <output className="block text-xs text-muted-foreground">
+          Reading which alert channels are set up
+        </output>
+      ) : reading.error ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <p role="alert" className="text-loss">
+            {reading.error}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={reading.retry}>
+            Retry
+          </Button>
+        </div>
+      ) : offered.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Set up Telegram, WhatsApp, Slack or Discord on the Alerts page to send results there too.
+        </p>
+      ) : (
+        offered.map((channel) => (
+          <SwitchField
+            key={channel}
+            label={`Also send to ${CHANNEL_LABELS[channel]}`}
+            hint={
+              setUp.has(channel)
+                ? undefined
+                : `${CHANNEL_LABELS[channel]} is not set up now, so nothing reaches it.`
+            }
+            checked={chosen.has(channel)}
+            onChange={(on) =>
+              set(
+                'sendTo',
+                REPORT_CHANNELS.filter((name) => (name === channel ? on : chosen.has(name)))
+              )
+            }
+          />
+        ))
       )}
     </section>
   )

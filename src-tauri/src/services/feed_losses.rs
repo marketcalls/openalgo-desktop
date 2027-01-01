@@ -162,6 +162,7 @@ fn reader_words(r: Reader) -> &'static str {
     match r {
         Reader::Strategy => "strategies",
         Reader::Scalping => "scalping stops",
+        Reader::Agent => "prices the Agent's bots watch for",
         Reader::Sandbox => "sandbox orders",
         Reader::FeedClients => "apps on the market data feed",
         Reader::OrderRelay => "order updates",

@@ -174,16 +174,23 @@ describe('automation drafts', () => {
 
   it('sends what a run may do and where its results go, and keeps both when nothing changes', () => {
     const offering = routine(4, {
-      options: { web_search: false, trading_enabled: true, report_to: 'results' },
+      options: {
+        web_search: false,
+        trading_enabled: true,
+        report_to: 'results',
+        send_to: ['telegram', 'slack'],
+      },
     })
     const draft = draftOf(offering)
 
     expect(draft).toMatchObject({ webSearch: false, trading: true, reportTo: 'results' })
+    expect(draft.sendTo).toEqual(['telegram', 'slack'])
     expect(changesOf(offering, draft)).toEqual({})
-    expect(changesOf(offering, { ...draft, trading: false }).options).toEqual({
+    expect(changesOf(offering, { ...draft, trading: false, sendTo: ['slack'] }).options).toEqual({
       web_search: false,
       trading_enabled: false,
       report_to: 'results',
+      send_to: ['slack'],
     })
   })
 
@@ -192,6 +199,7 @@ describe('automation drafts', () => {
       web_search: true,
       trading_enabled: false,
       report_to: 'main',
+      send_to: [],
     })
   })
 

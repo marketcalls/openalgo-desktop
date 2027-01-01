@@ -25,7 +25,7 @@ import {
   nextTimesLabel,
   problemOf,
   reportChatOf,
-  reportLine,
+  reportLines,
   reportWords,
   runFailed,
   runLine,
@@ -94,6 +94,12 @@ export function AutomationPanel(props: AutomationPanelProps) {
           <Badge variant="outline">{KIND_WORD[routine.kind]}</Badge>
         </div>
         <QueuedLine routine={routine} className="text-sm" />
+        {routine.delivery_error ? (
+          <p className="text-sm text-loss">
+            A result could not be sent on ({routine.delivery_error}). Its run still counts as done;
+            fix the channel on the Alerts page, or choose another in Edit.
+          </p>
+        ) : null}
         <When routine={routine} />
         <section aria-label="AI runs" className="space-y-1">
           <GroupHeading>AI runs</GroupHeading>
@@ -206,7 +212,7 @@ function settingWords(routine: Routine, chatTitle: string | null): string[] {
   return [
     options.web_search ? 'Searches the web' : 'No web search',
     options.trading_enabled ? 'Offers orders, each for you to approve' : 'Offers no orders',
-    reportWords(routine, chatTitle),
+    ...reportWords(routine, chatTitle),
   ]
 }
 
@@ -316,7 +322,6 @@ function RecentRuns({
         <ul className="space-y-2">
           {runs.slice(0, RUNS_SHOWN).map((run) => {
             const chat = run.conversation_id
-            const reported = reportLine(run)
             return (
               <li key={run.id} className="flex items-center justify-between gap-2 text-sm">
                 <div className={cn('min-w-0', runFailed(run) && 'text-loss')}>
@@ -324,9 +329,17 @@ function RecentRuns({
                   {run.outcome && run.status !== 'started' ? (
                     <span className="block text-xs text-muted-foreground">{run.outcome}</span>
                   ) : null}
-                  {reported ? (
-                    <span className="block text-xs text-muted-foreground">{reported}</span>
-                  ) : null}
+                  {reportLines(run).map((line) => (
+                    <span
+                      key={line.text}
+                      className={cn(
+                        'block text-xs',
+                        line.failed ? 'text-loss' : 'text-muted-foreground'
+                      )}
+                    >
+                      {line.text}
+                    </span>
+                  ))}
                 </div>
                 {chat !== null ? (
                   <Button

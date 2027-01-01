@@ -44,6 +44,7 @@ const STORE_NAMES: Record<string, string> = {
 const READER_NAMES: Record<string, string> = {
   strategy: 'strategies',
   scalping: 'scalping stops',
+  agent: "prices the Agent's bots watch for",
   sandbox: 'sandbox orders',
   feed_clients: 'apps on the market data feed',
   order_relay: 'order updates',
