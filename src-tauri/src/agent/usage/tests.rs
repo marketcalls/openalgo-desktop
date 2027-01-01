@@ -180,6 +180,31 @@ fn only_usage_paid_per_token_is_money_spent() {
     );
 }
 
+/// An answer on a plan may come with what it would have cost: that is told
+/// with the plan, and is no money spent, nor does it count toward the limit.
+#[test]
+fn the_cost_of_an_answer_on_a_plan_is_not_money_spent() {
+    let c = db();
+    let now = ist(2026, 12, 15, 11, 30);
+    let id = chat(&c, now);
+    let on_the_plan = |cost_usd| Usage {
+        cost_usd,
+        ..plan(9000, 500)
+    };
+    for used in [
+        metered(Some(0.3)),
+        metered(None),
+        on_the_plan(Some(4.0)),
+        on_the_plan(None),
+    ] {
+        assert!(book(&c, &answer(id, "r", YOU, used), now).unwrap());
+    }
+    let m = month(&c, now).unwrap();
+    assert_eq!((m.spent_usd, m.unpriced), (0.3, 1));
+    let plan = &m.by_billing["subscription"];
+    assert_eq!((plan.rows, plan.unpriced, plan.cost_usd), (2, 1, 4.0));
+}
+
 #[test]
 fn deleting_a_chat_leaves_what_it_spent_in_the_month() {
     let c = db();
