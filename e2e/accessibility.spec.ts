@@ -404,6 +404,7 @@ async function stubAlertChannels(page: Page) {
     'positions_closed',
     'batch_orders',
     'gtt_orders',
+    'needs_you',
   ].map((id) => ({ id, label: id.replace('_', ' '), description: `Alerts for ${id}` }))
   const channel = (
     name: string,

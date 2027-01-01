@@ -7,6 +7,7 @@ import {
   connectorPagePath,
   deleteMcpConnector,
   getMcpConnectors,
+  isConnectorPage,
   mcpErrorMessage,
   normalizeConnector,
   patchMcpConnector,
@@ -220,6 +221,19 @@ describe('the pieces', () => {
   it("opens a module's page for its rows and a custom connector's own page", () => {
     expect(connectorPagePath(builtinConnector())).toBe('/agent/config/connectors/module/nse')
     expect(connectorPagePath(customConnector())).toBe('/agent/config/connectors/custom/acme')
+  })
+
+  it("takes a connector's own page for a link, and nothing else", () => {
+    expect(isConnectorPage(connectorPagePath(builtinConnector()))).toBe(true)
+    expect(isConnectorPage(connectorPagePath(customConnector()))).toBe(true)
+    for (const other of [
+      '/agent/config',
+      '/agent/config/connectors/custom/acme/../../../logs',
+      'https://example.com/agent/config/connectors/custom/acme',
+      '//example.com/agent/config/connectors/custom/acme',
+      null,
+    ])
+      expect(isConnectorPage(other)).toBe(false)
   })
 
   it("shows the server's own sentence, never a transport error", () => {

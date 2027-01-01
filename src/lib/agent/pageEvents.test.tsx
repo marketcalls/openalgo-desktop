@@ -22,6 +22,7 @@ const KEYS = {
   waiting: agentQueryKeys.queue(7),
   waitingElsewhere: agentQueryKeys.queue(8),
   bots: agentQueryKeys.bots(),
+  inbox: agentQueryKeys.inbox(),
   botChanges: agentQueryKeys.botChanges(3),
 }
 
@@ -74,6 +75,16 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ list: 1, open: 1, models: 1 })
   })
 
+  it('reads the Inbox again when a line reaches it, and no chat', async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.inbox).toBe(1))
+
+    socket.push('agent_inbox', {})
+
+    await waitFor(() => expect(reads.inbox).toBe(2))
+    expect(reads).toMatchObject({ list: 1, open: 1, bots: 1 })
+  })
+
   it("reads a chat's waiting messages again when they change, and the lists that count them", async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.waiting).toBe(1))
@@ -101,6 +112,7 @@ describe('useAgentEvents', () => {
         waiting: 2,
         waitingElsewhere: 2,
         bots: 2,
+        inbox: 2,
         botChanges: 2,
       })
     )
@@ -120,7 +132,7 @@ describe('useAgentEvents', () => {
 
   it('stops listening when the page goes', () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(5)
+    expect(socket.listeners()).toBe(6)
 
     view.unmount()
 

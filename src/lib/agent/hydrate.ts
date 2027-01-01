@@ -51,14 +51,15 @@
 import type {
   ChatMessage,
   CompactionBy,
+  InboxItem,
   MessageNotice,
   NoticeLevel,
-  OpenRequest,
   ToolCall,
   UsageBilling,
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
 import { failureOf } from './failedActions'
+import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { writtenAt } from './timeStamps'
 import {
@@ -322,6 +323,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     pending,
     questions,
     quickModel,
+    origin: isMessageOrigin(row.origin) ? row.origin : null,
     sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
@@ -342,7 +344,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
  */
 export function hydrateMessages(
   stored: readonly ChatMessage[] | undefined,
-  open?: readonly OpenRequest[]
+  open?: readonly InboxItem[]
 ): AgentMessage[] {
   if (!Array.isArray(stored)) return []
   const last = stored.length - 1

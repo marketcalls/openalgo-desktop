@@ -46,9 +46,9 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, SquarePen } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { AlertCircle, Inbox as InboxIcon, SquarePen } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
@@ -73,9 +73,11 @@ import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
@@ -90,7 +92,7 @@ import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
-import { FOCUS, HELP, RULE } from './panels/panelStyles'
+import { COUNT, FOCUS, HELP, RULE } from './panels/panelStyles'
 
 /**
  * The starting prompts, and deliberately four.
@@ -182,11 +184,21 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
+  openConversation?: number | null
+  onOpened?: () => void
 }
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  openConversation = null,
+  onOpened,
+}: AgentPanelProps) {
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
+  const inboxCount = useInbox().view.count
 
   // Effort belongs to the question, so it is per turn and not remembered.
   const { listing, builtin: bot, modelId: botModelId } = useChatBot()
@@ -301,9 +313,20 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   useEffect(() => {
     if (restored.current) return
     restored.current = true
+    // A chat the address asks for is opened below, in place of the last one.
+    if (openConversation !== null) return
     const id = readOpenChat()
     if (id !== null) void openChat(id, false)
-  }, [openChat])
+  }, [openChat, openConversation])
+
+  const openAsked = useEffectEvent((id: number) => {
+    onOpened?.()
+    if (id !== conversationId) void openChat(id, true)
+  })
+  useEffect(() => {
+    if (openConversation !== null) openAsked(openConversation)
+  }, [openConversation])
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: showChat })
 
   const startChat = useCallback(() => {
     shown.current += 1
@@ -399,6 +422,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{bot.name}</span>
         </button>
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="h-7 shrink-0 gap-1 px-1.5 text-text-2 hover:bg-raised hover:text-foreground"
+        >
+          <Link to={INBOX_PATH} aria-label={inboxLabel(inboxCount)} title="Inbox">
+            <InboxIcon className="size-4" aria-hidden />
+            {inboxCount > 0 ? <span className={COUNT}>{inboxCount}</span> : null}
+          </Link>
+        </Button>
         <Button
           type="button"
           variant="ghost"
