@@ -226,12 +226,23 @@ pub fn remember_outside(conn: &Connection, chat: i64) -> Result<()> {
 }
 
 /// What a bot said in one chat is written into another, a report say: the
-/// other has read whatever the first has. In the transaction that writes it.
-pub fn carry_outside(conn: &Connection, from: i64, into: i64) -> Result<()> {
-    if has_read_outside(conn, from)? {
+/// other has read whatever the first has. What a chat that is gone had read
+/// cannot be told any more, so it counts as outside text. In the transaction
+/// that writes it, with the chat as that transaction finds it.
+pub fn carry_outside(conn: &Connection, from: Option<i64>, into: i64) -> Result<()> {
+    let known = match from {
+        Some(from) => is_there(conn, from)? && !has_read_outside(conn, from)?,
+        None => false,
+    };
+    if !known {
         remember_outside(conn, into)?;
     }
     Ok(())
+}
+
+fn is_there(conn: &Connection, chat: i64) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_conversation WHERE id = ?1)";
+    Ok(conn.query_row(sql, [chat], |r| r.get(0))?)
 }
 
 /// Whether the chat holds text from outside: by its mark, in a tool's answer

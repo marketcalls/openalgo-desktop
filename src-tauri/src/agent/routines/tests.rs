@@ -96,8 +96,8 @@ fn ran(h: &Harness, id: i64, when: DateTime<Utc>) {
     let row = runs::claim(&conn, &run, when).unwrap().unwrap();
     let run_id = format!("run {}", row);
     assert!(runs::ended(&conn, row, &run_id, None, when).unwrap());
-    store::spend_run(&conn, id).unwrap();
     if let Some(schedule) = &routine(h, id).fields.schedule {
+        store::spend_run(&conn, id, schedule).unwrap();
         store::finish_once(&conn, id, schedule).unwrap();
     }
 }

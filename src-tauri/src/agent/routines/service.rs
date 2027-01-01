@@ -31,6 +31,7 @@ const PAUSED: &str =
     "This automation is paused, so nothing ran. Turn it on in OpenAlgo, Agent, Automations.";
 const STILL_RUNNING: &str =
     "The run before is still answering: wait for it to finish, then run it again.";
+const NO_BOT: &str = "That bot was deleted, so it takes no automation.";
 const NOT_STARTED: &str = "Could not start the run. Try again.";
 
 /// A failure of the trader's request, as `what`; why it failed goes to the log.
@@ -151,6 +152,10 @@ pub fn make(
     words: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<Said<Routine>> {
+    // The route looked for the bot before this transaction.
+    if !bots::store::exists(tx, owner)? {
+        return Ok(Err(NO_BOT.into()));
+    }
     let (trigger, fields) = match checks::made(values, words, now) {
         Ok(made) => made,
         Err(why) => return Ok(Err(why)),

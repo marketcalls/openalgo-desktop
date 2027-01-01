@@ -298,6 +298,12 @@ pub fn get(conn: &Connection, id: i64, user: &str) -> Result<Option<Routine>> {
         .optional()?)
 }
 
+/// Whether the runs of an automation may offer orders now; not once it is
+/// gone.
+pub fn offers_orders(conn: &Connection, id: i64, user: &str) -> Result<bool> {
+    Ok(get(conn, id, user)?.is_some_and(|routine| routine.fields.options.trading_enabled))
+}
+
 /// A bot's automations, the oldest first.
 pub fn of_bot(conn: &Connection, owner: &Owner) -> Result<Vec<Routine>> {
     let sql = routines!("user_id = ?1 AND bot_id IS ?2 ORDER BY id");
@@ -458,20 +464,26 @@ fn of_bot_ids(conn: &Connection, owner: &Owner) -> Result<Vec<i64>> {
 /// Turn off a one-time automation whose time was taken, while `ran` is still
 /// its schedule: a new time set meanwhile is kept.
 pub fn finish_once(tx: &Connection, id: i64, ran: &Schedule) -> Result<()> {
-    if !ran.is_once() {
-        return Ok(());
-    }
-    let sql = "SELECT schedule FROM ag_routine WHERE id = ?1";
-    let now: Option<Option<Schedule>> = tx.query_row(sql, [id], |r| read_json(r, 0)).optional()?;
-    if now.flatten().as_ref() == Some(ran) {
+    if ran.is_once() && still_has(tx, id, ran)? {
         tx.execute("UPDATE ag_routine SET enabled = 0 WHERE id = ?1", [id])?;
     }
     Ok(())
 }
 
-/// Count down the runs left after a scheduled one started; the last turns it
-/// off.
-pub fn spend_run(tx: &Connection, id: i64) -> Result<()> {
+/// Whether `ran`, read before this transaction, is still its schedule.
+fn still_has(tx: &Connection, id: i64, ran: &Schedule) -> Result<bool> {
+    let sql = "SELECT schedule FROM ag_routine WHERE id = ?1";
+    let now: Option<Option<Schedule>> = tx.query_row(sql, [id], |r| read_json(r, 0)).optional()?;
+    Ok(now.flatten().as_ref() == Some(ran))
+}
+
+/// Count down the runs left after a scheduled one started, while `ran` is
+/// still its schedule: another one set meanwhile begins its own count. The
+/// last turns it off.
+pub fn spend_run(tx: &Connection, id: i64, ran: &Schedule) -> Result<()> {
+    if !still_has(tx, id, ran)? {
+        return Ok(());
+    }
     tx.execute(
         "UPDATE ag_routine SET runs_left = runs_left - 1,
              enabled = CASE WHEN runs_left = 1 THEN 0 ELSE enabled END

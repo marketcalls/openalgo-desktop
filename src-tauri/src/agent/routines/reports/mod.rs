@@ -23,7 +23,7 @@ use super::openings::ist_label;
 use super::store::reports::{self, Held, NOTICE};
 use super::store::runs;
 use super::store::{self, Routine};
-use crate::agent::bots::lasting::{carry_outside, remember_outside};
+use crate::agent::bots::lasting::carry_outside;
 use crate::agent::chat::{hold, Caller};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store::{insert_message, NewMessage};
@@ -150,6 +150,10 @@ pub async fn flush(app: &Arc<AppState>, user: &str) -> Result<()> {
 
 /// Write reports into the chat they go to; what is left to tell, or none
 /// when nothing was written: the chat was deleted meanwhile.
+///
+/// SECURITY: `rows` were read before this transaction. Of them it trusts the
+/// words alone, which never change; where a report goes and the chat its run
+/// worked in are read here again ([`reports::written`]).
 fn write_all(
     conn: &Connection,
     user: &str,
@@ -163,10 +167,10 @@ fn write_all(
         let Some(routine) = store::get(&tx, held.routine, user)? else {
             continue;
         };
-        if !reports::written(&tx, held)? {
+        let Some(run_chat) = reports::written(&tx, held, chat)? else {
             continue;
-        }
-        let notices = json!([notice(&routine, held)]);
+        };
+        let notices = json!([notice(&routine, held, run_chat)]);
         let message = NewMessage {
             role: "assistant",
             content: &held.text,
@@ -178,11 +182,7 @@ fn write_all(
         if insert_message(&tx, chat, &message, now)?.is_none() {
             return Ok(None);
         }
-        // What a chat that is gone had read cannot be told any more.
-        match held.run_chat {
-            Some(run_chat) => carry_outside(&tx, run_chat, chat)?,
-            None => remember_outside(&tx, chat)?,
-        }
+        carry_outside(&tx, run_chat, chat)?;
         let asked = match &held.question {
             Some(question) => inbox::open(&tx, &item(&routine, held, question, chat), now)?,
             None => After::default(),
@@ -200,13 +200,13 @@ fn about(run: i64) -> String {
 }
 
 /// What marks a message as a report, for the page and for [`section`].
-fn notice(routine: &Routine, held: &Held) -> Value {
+fn notice(routine: &Routine, held: &Held, run_chat: Option<i64>) -> Value {
     let mut notice = json!({
         "type": NOTICE,
         "routine_id": routine.id,
         "routine": routine.fields.name,
         "run_id": held.run,
-        "run_chat": held.run_chat,
+        "run_chat": run_chat,
         "at": store::shown(held.finished_at),
     });
     if let Some(question) = &held.question {

@@ -365,10 +365,10 @@ async fn a_report_waits_for_the_answer_in_its_chat() {
 }
 
 /// What the trader answers in the Inbox is their next message in the chat the
-/// report is in, and may trade only where the run could.
+/// report is in, and may trade only where the run could and still can.
 #[tokio::test]
 async fn its_question_is_answered_in_the_chat_it_reported_into() {
-    for offers_orders in [false, true] {
+    for (offers_orders, still) in [(false, false), (true, true), (true, false)] {
         let script = vec![
             Reply::Text(vec!["SBIN broke out.\n", "NEEDS INPUT: Buy it?"]),
             Reply::Text(vec!["Noted."]),
@@ -383,6 +383,10 @@ async fn its_question_is_answered_in_the_chat_it_reported_into() {
         let item = &inbox["data"]["rows"][0];
         assert_eq!(item["conversation_id"], run["report_to"]);
         assert_eq!(item["text"], "Buy it?");
+        let options = json!({"options": {"trading_enabled": still}});
+        let routine = format!("/agent/api/routines/{}", id);
+        let (s, v) = h.json("PATCH", &routine, Some(options)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
         let path = format!("/agent/api/inbox/{}/answer", item["id"]);
         let answer = json!({"text": "Yes, 1", "trading_enabled": true});
         let (s, v) = h.json("POST", &path, Some(answer)).await;
@@ -391,6 +395,6 @@ async fn its_question_is_answered_in_the_chat_it_reported_into() {
         let sent = h.fake.sent()[1]["messages"].clone();
         let last = sent.as_array().unwrap().last().unwrap().clone();
         assert!(last.to_string().contains("Yes, 1"), "{}", last);
-        assert_eq!(!tools_offered(&h, 1).is_empty(), offers_orders);
+        assert_eq!(!tools_offered(&h, 1).is_empty(), still);
     }
 }

@@ -463,6 +463,22 @@ fn a_repeat_stops_after_its_runs_and_turning_it_on_starts_them_again() {
     b.runs_through(id, at(9, 9, 18));
 }
 
+/// A count set while its run was starting is not spent by that run.
+#[test]
+fn a_repeat_set_meanwhile_keeps_its_own_count() {
+    let b = bench();
+    let mut schedule = every_minute();
+    schedule["repeat"] = json!(1);
+    let id = b.made(schedule.clone(), json!({}), at(9, 9, 0));
+    let run = b.claim(id, at(9, 9, 15), at(9, 9, 15)).unwrap();
+    schedule["repeat"] = json!(3);
+    b.change(id, json!({"schedule": schedule}), at(9, 9, 15));
+    let asked = TurnStart::Started { run_id: "r".into() };
+    settle(&b.conn(), &run, &asked, at(9, 9, 15)).unwrap();
+    let kept = b.routine(id);
+    assert_eq!((kept.runs_left, kept.fields.enabled), (Some(3), true));
+}
+
 #[test]
 fn past_the_daily_limit_it_skips_and_tells_the_trader_once_a_day() {
     let b = bench();
@@ -496,6 +512,46 @@ fn a_claim_past_the_daily_limit_gets_nothing() {
     let id = b.made(every_minute(), json!({"ai_runs_per_day": 1}), at(9, 9, 0));
     b.runs_through(id, at(9, 9, 15));
     assert!(b.claim(id, at(9, 9, 16), at(9, 9, 16)).is_none());
+}
+
+/// A time is found before the transaction that records it, and what the
+/// trader did in between holds: nothing is said of a time that is not the
+/// automation's any more, and none is skipped for a limit that was raised.
+#[test]
+fn what_changed_since_a_time_was_found_is_not_recorded() {
+    let now = at(9, 9, 17);
+    let found = |why: Why, meanwhile: &dyn Fn(&Bench, i64)| {
+        let b = bench();
+        let id = b.made(every_minute(), json!({"ai_runs_per_day": 1}), at(9, 9, 0));
+        b.runs_through(id, at(9, 9, 15));
+        meanwhile(&b, id);
+        pass_by(&b.conn(), USER, id, now, &why, now).unwrap();
+        (b.history(id).len(), b.inbox().len())
+    };
+    let whys = || [Why::Missed, Why::Limit(1), Why::Line("No.".into())];
+    for why in whys() {
+        assert_eq!(found(why.clone(), &|_, _| {}).0, 2, "{:?}", why);
+        let paused = found(why.clone(), &|b, id| {
+            b.change(id, json!({"enabled": false}), now);
+        });
+        let moved = found(why.clone(), &|b, id| {
+            b.change(id, json!({"schedule": "weekdays at 9:20"}), now);
+        });
+        let all_paused = found(why.clone(), &|b, _| {
+            switches::set_all_paused(&b.conn(), true, now).unwrap();
+        });
+        assert_eq!([paused, moved, all_paused], [(1, 0); 3], "{:?}", why);
+        let deleted = found(why, &|b, id| {
+            store::delete(&b.conn(), id, USER).unwrap();
+        });
+        assert_eq!(deleted, (0, 0));
+    }
+    let raised = found(Why::Limit(1), &|b, id| {
+        b.change(id, json!({"ai_runs_per_day": 5}), now);
+    });
+    assert_eq!(raised, (1, 0));
+    // The run before it has ended by now.
+    assert_eq!(found(Why::Running, &|_, _| {}), (1, 0));
 }
 
 /// Run now neither counts nor is held back, and waits for the run before it.
@@ -541,6 +597,21 @@ async fn a_run_that_never_began_is_closed_and_says_so() {
     assert_eq!(b.inbox().len(), 1);
 }
 
+/// One that began between the look and the write is left alone.
+#[test]
+fn a_run_that_began_since_it_was_looked_at_is_not_closed() {
+    let b = bench();
+    let id = b.made(daily(), json!({}), at(9, 9, 0));
+    let run = b.claim(id, at(9, 9, 20), at(9, 9, 20)).unwrap();
+    let open = runs::open(&b.conn(), USER).unwrap();
+    let asked = TurnStart::Started { run_id: "r".into() };
+    settle(&b.conn(), &run, &asked, at(9, 9, 26)).unwrap();
+    close_all(&b.conn(), USER, &open, at(9, 9, 26)).unwrap();
+    assert_eq!(b.statuses(id), ["started"]);
+    assert_eq!((b.history(id)[0].chat, b.chats()), (Some(run.chat), 1));
+    assert!(b.inbox().is_empty());
+}
+
 #[test]
 fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
     let b = bench();
@@ -573,6 +644,10 @@ fn an_archived_bots_automations_wait_and_a_deleted_ones_go() {
     bot_deleted(&conn, &of, at(9, 9, 21)).unwrap();
     assert!(store::get(&conn, id, USER).unwrap().is_none());
     assert!(b.history(id).is_empty() && b.inbox().is_empty());
+    // Nor is one made for a bot that was deleted while it was being made.
+    conn.execute("DELETE FROM ag_bot", []).unwrap();
+    let late = service::make(&conn, &of, values, None, at(9, 9, 22));
+    assert!(late.unwrap().is_err());
     // Its number is never another's.
     let next = service::make(&conn, &owner(), values, None, at(9, 9, 22));
     assert!(next.unwrap().unwrap().id > id);

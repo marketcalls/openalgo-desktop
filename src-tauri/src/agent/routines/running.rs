@@ -262,7 +262,7 @@ fn find_due(ctx: &AppState, user: &str, now: DateTime<Utc>) -> Result<Found> {
             }),
             Fate::PassedBy(due, why) => {
                 let conn = ctx.sqlite.conn()?;
-                let told = pass_by(&conn, &of.routine, due, &why, now)?;
+                let told = pass_by(&conn, user, of.routine.id, due, &why, now)?;
                 found.told.rows = true;
                 found.told.inbox = found.told.inbox.and(told);
             }
@@ -271,16 +271,49 @@ fn find_due(ctx: &AppState, user: &str, now: DateTime<Utc>) -> Result<Found> {
     Ok(found)
 }
 
+/// Whether a time still goes by for `why`, by the automation as it is in this
+/// transaction: it was found before, and the trader may have paused or
+/// changed it, or raised its limit, since.
+fn still_passes(
+    tx: &Connection,
+    routine: &Routine,
+    due: DateTime<Utc>,
+    why: &Why,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    if !routine.fields.enabled
+        || !still_due(routine, due)
+        || !switches::may_run(tx, routine.owner.bot)?
+    {
+        return Ok(false);
+    }
+    Ok(match why {
+        Why::Missed | Why::Line(_) => true,
+        Why::Running => runs::is_running(tx, routine.id)?,
+        Why::Limit(limit) => {
+            *limit == routine.fields.ai_runs_per_day
+                && limits::used_today(tx, routine.id, now)? >= *limit
+        }
+    })
+}
+
 /// Record a time that will not run, and turn a one-time automation off with
 /// it.
 fn pass_by(
     conn: &Connection,
-    routine: &Routine,
+    user: &str,
+    id: i64,
     due: DateTime<Utc>,
     why: &Why,
     now: DateTime<Utc>,
 ) -> Result<After> {
     let tx = write_transaction(conn)?;
+    let Some(routine) = store::get(&tx, id, user)? else {
+        return Ok(After::default());
+    };
+    if !still_passes(&tx, &routine, due, why, now)? {
+        return Ok(After::default());
+    }
     let words = why.words(due);
     let time = NewRun {
         routine: routine.id,
@@ -297,9 +330,9 @@ fn pass_by(
     if !noted {
         return Ok(After::default());
     }
-    finish(&tx, routine)?;
+    finish(&tx, &routine)?;
     let told = match why {
-        Why::Limit(_) => limits::tell_once(&tx, routine, now)?,
+        Why::Limit(_) => limits::tell_once(&tx, &routine, now)?,
         _ => After::default(),
     };
     tx.commit()?;
@@ -340,10 +373,7 @@ impl Job for DueTime {
         let (id, user, why, now) = (self.routine, self.user.clone(), why.to_string(), app.now());
         let noted = app.blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
-            let Some(routine) = store::get(&conn, id, &user)? else {
-                return Ok(After::default());
-            };
-            pass_by(&conn, &routine, due, &Why::Line(why), now)
+            pass_by(&conn, &user, id, due, &Why::Line(why), now)
         });
         match noted.await {
             Ok(inbox) => Told { rows: true, inbox }.tell(app),
@@ -465,9 +495,9 @@ fn settle(
         TurnStart::Started { run_id } => {
             runs::started(&tx, run.run, run_id, now)?;
             store::recovered(&tx, id)?;
-            if run.source == By::Schedule {
-                store::spend_run(&tx, id)?;
-                finish(&tx, &run.routine)?;
+            if let (By::Schedule, Some(ran)) = (run.source, &run.routine.fields.schedule) {
+                store::spend_run(&tx, id, ran)?;
+                store::finish_once(&tx, id, ran)?;
             }
             told::runs_again(&tx, id, now)?
         }
@@ -586,7 +616,9 @@ fn close_all(
         let Some(routine) = store::get(&tx, run.routine, user)? else {
             continue;
         };
+        // It was read before this transaction, and may have begun since.
         let source = match runs::get(&tx, run.id)? {
+            Some(row) if row.status != Status::Starting.as_str() => continue,
             Some(row) if row.source == By::Schedule.as_str() => By::Schedule,
             _ => By::Manual,
         };

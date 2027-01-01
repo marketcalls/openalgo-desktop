@@ -9,7 +9,7 @@ use super::maybe_moment;
 use crate::db::sqlite::migrations::add_column;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 /// The notice that makes a message of a chat an automation's report, which no
@@ -77,8 +77,6 @@ pub fn hold(
 pub struct Held {
     pub run: i64,
     pub routine: i64,
-    /// The chat the run worked in, while it is there.
-    pub run_chat: Option<i64>,
     /// Where it goes; none once that chat was deleted.
     pub to: Option<i64>,
     pub text: String,
@@ -90,7 +88,7 @@ pub struct Held {
 pub fn held(conn: &Connection, user: &str) -> Result<Vec<Held>> {
     let rows = conn
         .prepare(
-            "SELECT id, routine_id, conversation_id, report_to, COALESCE(report_text, ''),
+            "SELECT id, routine_id, report_to, COALESCE(report_text, ''),
                  report_question, finished_at
              FROM ag_routine_run WHERE report = 'held' AND user_id = ?1
              ORDER BY finished_at, id LIMIT ?2",
@@ -99,11 +97,10 @@ pub fn held(conn: &Connection, user: &str) -> Result<Vec<Held>> {
             Ok(Held {
                 run: r.get(0)?,
                 routine: r.get(1)?,
-                run_chat: r.get(2)?,
-                to: r.get(3)?,
-                text: r.get(4)?,
-                question: r.get(5)?,
-                finished_at: maybe_moment(r, 6)?,
+                to: r.get(2)?,
+                text: r.get(3)?,
+                question: r.get(4)?,
+                finished_at: maybe_moment(r, 5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -119,17 +116,18 @@ pub fn moved(tx: &Connection, run: i64, chat: i64) -> Result<()> {
     Ok(())
 }
 
-/// A report is in its chat; false when it was written by now.
-pub fn written(tx: &Connection, held: &Held) -> Result<bool> {
+/// A report is in `chat`: the chat its run worked in, while that is there.
+/// None when it was written by now, or goes to another chat.
+pub fn written(tx: &Connection, held: &Held, chat: i64) -> Result<Option<Option<i64>>> {
     let report = match held.question {
         Some(_) => "asked",
         None => "posted",
     };
-    let written = tx.execute(
-        "UPDATE ag_routine_run SET report = ?2 WHERE id = ?1 AND report = 'held'",
-        params![held.run, report],
-    )?;
-    Ok(written == 1)
+    let sql = "UPDATE ag_routine_run SET report = ?2
+               WHERE id = ?1 AND report = 'held' AND report_to = ?3
+               RETURNING (SELECT id FROM ag_conversation WHERE id = conversation_id)";
+    let written = tx.query_row(sql, params![held.run, report, chat], |r| r.get(0));
+    Ok(written.optional()?)
 }
 
 /// A report as its chat holds it.
