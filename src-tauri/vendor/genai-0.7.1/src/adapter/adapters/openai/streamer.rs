@@ -136,15 +136,11 @@ impl OpenAIStreamer {
 		}
 	}
 
-	/// The stream is over: its `End` event, or `None` when the answer was cut off.
-	///
-	/// A finish reason makes the answer whole, whether `[DONE]` followed it (`marked`) or not.
-	/// `[DONE]` alone ends the stream and not the answer: it is enough for text, but a tool call
-	/// without a finish reason may have arguments missing.
+	/// The stream is over, with `[DONE]` (`marked`) or without: its `End` event, or `None` when
+	/// the answer was cut off.
 	fn end(&mut self, marked: bool) -> Option<InterStreamEvent> {
 		self.done = true;
-		let whole = self.captured_data.has_stop_reason() || (marked && self.captured_data.tool_calls.is_none());
-		if !whole {
+		if !self.captured_data.is_whole(marked) {
 			return None;
 		}
 

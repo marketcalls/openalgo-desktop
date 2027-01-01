@@ -254,18 +254,20 @@ async fn an_answer_cut_off_is_kept_and_said_to_be_incomplete() {
             assert_eq!(f[2]["message"], CUT_OFF, "{}", case);
             assert_eq!(f[3]["reason"], "incomplete", "{}", case);
             let chat = f[0]["conversation_id"].as_i64().unwrap();
-            let kept: String = h
+            let (kept, notices): (String, String) = h
                 .ctx()
                 .sqlite
                 .conn()
                 .unwrap()
                 .query_row(
-                    "SELECT content FROM ag_message WHERE conversation_id = ?1 AND role = 'assistant'",
+                    "SELECT content, notices FROM ag_message
+                     WHERE conversation_id = ?1 AND role = 'assistant'",
                     [chat],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .unwrap();
             assert_eq!(kept, SAID, "{}", case);
+            assert!(notices.contains(CUT_OFF), "{}: {}", case, notices);
             let next = json!({"message": "Again", "conversation_id": chat});
             let reply = finished(&wire, &wire.prose, 0).remove(0);
             let f = answered(&h, &wire, reply, ("/agent/api/chat/stream", next)).await;
@@ -302,29 +304,41 @@ async fn no_call_of_a_stream_that_was_cut_off_runs_or_asks() {
     assert_eq!(waiting, 0);
 }
 
-/// `[DONE]` ends the stream, not the answer, and some reasons say that the
-/// provider broke off.
+/// An end mark ends the stream, not the answer.
 #[tokio::test]
-async fn an_order_needs_a_reason_that_finishes_it() {
+async fn an_order_needs_a_finish_reason_and_text_does_not() {
+    let h = trading().await;
+    for wire in [openai(), anthropic()] {
+        let case = format!("{:?}", wire.adapter);
+        let order = (wire.call)("place_order") + &wire.end;
+        let f = asked(&h, &wire, Reply::Raw(order)).await;
+        assert_eq!(types(&f), ["start", "error", "done"], "{}", case);
+        assert_eq!(f[1]["message"], CUT_OFF, "{}", case);
+        // A server that never gives a reason still answers.
+        let text = wire.prose.clone() + &wire.end;
+        let f = asked(&h, &wire, Reply::Raw(text)).await;
+        assert_eq!(f.last().unwrap()["reason"], "stop", "{}", case);
+    }
+}
+
+/// Some reasons say that the provider broke off, and an empty one says
+/// nothing.
+#[tokio::test]
+async fn a_finish_reason_has_to_say_that_the_answer_is_finished() {
     let h = trading().await;
     let wire = openai();
     let order = (wire.call)("place_order");
-    for reason in [None, Some(""), Some("abort"), Some("error")] {
-        let why = reason
-            .map(|r| chunk(json!({}), Some(r)))
-            .unwrap_or_default();
-        let reply = Reply::Raw(format!("{}{}{}", order, why, wire.end));
+    let why = |reason: &str| chunk(json!({}), Some(reason));
+    for reason in ["", "abort", "error"] {
+        let reply = Reply::Raw(format!("{}{}{}", order, why(reason), wire.end));
         let f = asked(&h, &wire, reply).await;
         assert_eq!(types(&f), ["start", "error", "done"], "{:?}", reason);
         assert_eq!(f[1]["message"], CUT_OFF, "{:?}", reason);
     }
-    // An empty reason after the real one does not take it away.
-    let after = chunk(json!({}), Some("tool_calls")) + &chunk(json!({}), Some(""));
-    let f = asked(&h, &wire, Reply::Raw(format!("{}{}", order, after))).await;
+    // An empty one after the real one does not take it away.
+    let reply = Reply::Raw(format!("{}{}{}", order, why("tool_calls"), why("")));
+    let f = asked(&h, &wire, reply).await;
     assert_eq!(types(&f), ["start", "confirm"]);
-    // Text needs none: a server that never gives a reason still answers.
-    let f = asked(&h, &wire, Reply::Raw(format!("{}{}", wire.prose, wire.end))).await;
-    assert_eq!(types(&f), ["start", "token", "done"]);
 }
 
 /// Closed in the middle of an event; and a failure the provider reports

@@ -52,21 +52,24 @@ needs none of them.
    receives.
 
 5. Only an answer the provider finished has an `End` event. A stream that
-   just ended was told apart nowhere: the OpenAI and Anthropic adapters gave
-   no `End`, also when the finish reason had come and only `[DONE]` or
+   just ended was told apart nowhere: the OpenAI and Anthropic adapters
+   gave no `End`, also when the finish reason had come and only `[DONE]` or
    `message_stop` was missing, so a whole answer was lost; the Responses,
-   Gemini and Ollama adapters made one up, with the tool calls received so
-   far. Now a stream with its finish reason ends with `End`, without the end
-   mark and also when the connection drops after it, and a stream that ends
-   before its answer did ends without one. `[DONE]` with no finish reason is
-   enough for text and not for a tool call, whose arguments may be
-   incomplete; an empty finish reason is none. The rule is the web's
-   LiteLLM 1.112.2 (`_should_fail_on_clean_eof` in
-   `litellm_core_utils/streaming_handler.py`), which applies it to
-   OpenAI-format streams only and takes any other stream that ends for a
-   finished answer; here it holds for every provider, since an order could
-   come from half an answer. Files: `streamer.rs` of `openai`, `anthropic`,
-   `openai_resp`, `gemini` and `ollama`, and `support.rs`, all in
-   `src/adapter/adapters`. genai's three Ollama tests of a stream without
-   its `done` line follow the new rule. Pinned by
+   Gemini and Ollama adapters made one up, the last two with the tool calls
+   received so far. Now a stream with its finish reason ends with `End`,
+   without the end mark and also when the connection drops after it, and a
+   stream that ends before its answer did ends without one. An end mark
+   with no finish reason is enough for text and not for a tool call, whose
+   arguments may be incomplete; an empty finish reason is none. The web's
+   LiteLLM has the same rule (`_should_fail_on_clean_eof` in
+   `litellm_core_utils/streaming_handler.py`, the same in 1.110.1 and the
+   pinned 1.112.2). Measured with 1.110.1 on a local server, it fails a
+   stream without a finish reason from OpenAI-format servers, Anthropic and
+   Ollama. Two differences: a Gemini stream that is cut off ends there as
+   finished, its tool call included, and here it does not; text with an end
+   mark and no finish reason fails there and counts here, for a local
+   server that never gives one. Files: `streamer.rs` of `openai`,
+   `anthropic`, `openai_resp`, `gemini` and `ollama`, and `support.rs`, all
+   in `src/adapter/adapters`. genai's three Ollama tests of a stream
+   without its `done` line follow the new rule. Pinned by
    `agent::chat::tests::stream_ends`.

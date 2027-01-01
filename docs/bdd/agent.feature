@@ -141,14 +141,15 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/agent/run/turn.rs
   # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "an_answer_cut_off_is_kept_and_said_to_be_incomplete"
   # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "no_call_of_a_stream_that_was_cut_off_runs_or_asks"
-  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "an_order_needs_a_reason_that_finishes_it"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "an_order_needs_a_finish_reason_and_text_does_not"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "a_finish_reason_has_to_say_that_the_answer_is_finished"
   # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "half_an_event_cuts_an_answer_off_and_a_reported_failure_does_not"
   @FR-AI-80
   Scenario Outline: The provider stops in the middle of an answer
     Given the provider has sent <a part>
     When its stream ends before the answer does
     Then what was shown stays in the conversation
-    And the trader reads that the answer is not complete
+    And the trader reads that the answer is not complete, also after opening the conversation again
     And no tool is run and no order is asked for
 
     Examples:

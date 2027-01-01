@@ -308,7 +308,7 @@ impl futures::Stream for AnthropicStreamer {
 						}
 						// -- END MESSAGE
 						"message_stop" => {
-							return Poll::Ready(Some(Ok(self.end())));
+							return Poll::Ready(self.end(true).map(Ok));
 						}
 
 						"ping" => {
@@ -333,7 +333,7 @@ impl futures::Stream for AnthropicStreamer {
 				}
 				Some(Err(err)) => {
 					// The connection dropped after the answer was finished.
-					if let Some(end) = self.end_if_finished() {
+					if let Some(end) = self.end(false) {
 						return Poll::Ready(Some(Ok(end)));
 					}
 					tracing::error!("Error: {}", err);
@@ -343,7 +343,7 @@ impl futures::Stream for AnthropicStreamer {
 						error: err,
 					})));
 				}
-				None => return Poll::Ready(self.end_if_finished().map(Ok)),
+				None => return Poll::Ready(self.end(false).map(Ok)),
 			}
 		}
 		Poll::Pending
@@ -352,8 +352,9 @@ impl futures::Stream for AnthropicStreamer {
 
 // Support
 impl AnthropicStreamer {
-	/// The `End` event of a finished answer.
-	fn end(&mut self) -> InterStreamEvent {
+	/// The stream is over, with `message_stop` (`marked`) or without: its `End` event, or `None`
+	/// when the answer was cut off.
+	fn end(&mut self, marked: bool) -> Option<InterStreamEvent> {
 		// Ensure we do not poll the EventSource anymore on the next poll.
 		// NOTE: This way, the last MessageStop event is still sent,
 		//       but then, on the next poll, it will be stopped.
@@ -366,6 +367,10 @@ impl AnthropicStreamer {
 			std::mem::replace(&mut self.in_progress_block, InProgressBlock::Text)
 		{
 			self.capture_tool_call(id, name, input, true);
+		}
+
+		if !self.captured_data.is_whole(marked) {
+			return None;
 		}
 
 		// Capture the usage
@@ -393,14 +398,7 @@ impl AnthropicStreamer {
 			captured_response_id: None,
 		};
 
-		InterStreamEvent::End(inter_stream_end)
-	}
-
-	/// The stream is over without a `message_stop`. The answer is whole once its `stop_reason`
-	/// came, which follows its last content block; before that it was cut off.
-	fn end_if_finished(&mut self) -> Option<InterStreamEvent> {
-		self.done = true;
-		self.captured_data.has_stop_reason().then(|| self.end())
+		Some(InterStreamEvent::End(inter_stream_end))
 	}
 
 	fn capture_usage(&mut self, message_type: &str, message_data: &str) -> Result<()> {
