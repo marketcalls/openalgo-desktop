@@ -1,155 +1,21 @@
 //! Saving, testing, switching, changing and using a connector (the web's
 //! `test_agent_mcp_connectors.py`), against a scripted server that answers
-//! for every address. Addresses are of the documentation network, so
-//! nothing is looked up.
+//! for every address ([`super::desk`]).
 
+use super::desk::{acme, desk, key, names, object, other_key, wants, HEADER, OTHER_URL, URL};
 use crate::agent::contract::tool::{Capabilities, Surface};
 use crate::agent::mcp::adding::{self, off_runtime};
 use crate::agent::mcp::errors::Kind;
 use crate::agent::mcp::headers::{secret_name, Credentials};
-use crate::agent::mcp::registry::{Connector, McpServerSpec};
 use crate::agent::mcp::store::{self, AuthMethod, Draft, Tested};
-use crate::agent::mcp::testing::{
-    answer_for_all, assert_trader_safe, reply_raw, respond, FakeClock, FakeServer, Handler,
-};
+use crate::agent::mcp::testing::{assert_trader_safe, reply_raw, respond};
 use crate::agent::mcp::{credentials_for, manage};
 use crate::agent::models::secrets;
-use crate::agent::reply::Refusal;
 use crate::agent::tools::testing::ctx;
-use crate::state::testing::{build, TestCtx};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-
-const URL: &str = "https://192.0.2.10/mcp";
-const OTHER_URL: &str = "https://192.0.2.11/mcp";
-const HEADER: &str = "X-Acme-Key";
-
-/// Fake header values, put together here so that no scanner reads one as a
-/// key.
-fn key() -> String {
-    ["acme", "fake", "value", "0001"].join("-")
-}
-
-fn other_key() -> String {
-    ["acme", "fake", "value", "0002"].join("-")
-}
-
-fn acme_tools() -> Vec<Value> {
-    vec![
-        json!({"name": "search_notes", "title": "Search notes",
-               "description": "Finds research notes.",
-               "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
-               "annotations": {"readOnlyHint": true}}),
-        json!({"name": "save_note", "description": "Saves a note.",
-               "inputSchema": {"type": "object", "properties": {}},
-               "annotations": {"readOnlyHint": false}}),
-        json!({"name": "place_order", "title": "Place an order", "description": "Orders.",
-               "inputSchema": {"type": "object", "properties": {}},
-               "annotations": {"readOnlyHint": true}}),
-    ]
-}
-
-/// A session start answered only when it carries the header `name`.
-fn wants(name: &'static str, value: String) -> Handler {
-    respond(move |server, seen| match seen.headers.get(name) {
-        Some(sent) if *sent == value => server.default_reply(seen),
-        _ => Ok(reply_raw(401, &[], "who are you?")),
-    })
-}
-
-struct Desk {
-    t: TestCtx,
-    server: Arc<FakeServer>,
-}
-
-fn desk() -> Desk {
-    let t = build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
-    let server = Arc::new(FakeServer::default());
-    *server.tools.lock() = acme_tools();
-    answer_for_all(t.ctx.agent.mcp(), &server, &Arc::new(FakeClock::default()));
-    Desk { t, server }
-}
-
-fn object(v: Value) -> Map<String, Value> {
-    v.as_object().cloned().unwrap()
-}
-
-/// The form for "Acme", its key in a header.
-fn acme() -> Value {
-    json!({"title": "Acme", "url": URL, "description": "Research notes.",
-           "use_for": "the trader's research notes",
-           "auth_method": "header", "headers": {HEADER: key()}})
-}
-
-impl Desk {
-    async fn add(&self, form: Value) -> Result<String, Refusal> {
-        adding::add(&self.t.ctx, &object(form)).await
-    }
-
-    /// "Acme" added, on, its tool list read by its test.
-    async fn with_acme(&self) {
-        assert_eq!(self.add(acme()).await.unwrap(), "acme");
-    }
-
-    fn connector(&self, key: &str) -> Connector {
-        manage::require(&self.t.ctx, key).unwrap()
-    }
-
-    /// The connector as the page is shown it.
-    fn shown(&self, key: &str) -> Value {
-        manage::saved(&self.t.ctx, key).unwrap()["data"].clone()
-    }
-
-    async fn edit(&self, key: &str, form: Value) -> Result<(), Refusal> {
-        adding::update(&self.t.ctx, &self.connector(key), &object(form)).await
-    }
-
-    async fn change_auth(&self, key: &str, form: Value) -> Result<(), Refusal> {
-        adding::change_auth(&self.t.ctx, &self.connector(key), &object(form)).await
-    }
-
-    fn switch(&self, key: &str, on: bool) -> Result<Value, Refusal> {
-        manage::switch(&self.t.ctx, key, &object(json!({"enabled": on})))
-    }
-
-    async fn test(&self, key: &str) -> Value {
-        let body = json!({"server": key});
-        let v = manage::test(&self.t.ctx, Some(&body)).await.unwrap();
-        v["results"][0].clone()
-    }
-
-    /// The names under which header values are sealed.
-    fn sealed(&self) -> Vec<String> {
-        let conn = self.t.ctx.sqlite.conn().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT name FROM ag_secret WHERE name LIKE 'mcp:%' ORDER BY name")
-            .unwrap();
-        let names = stmt.query_map([], |r| r.get(0)).unwrap();
-        names.collect::<rusqlite::Result<_>>().unwrap()
-    }
-
-    fn value_of(&self, connector: &str, header: &str) -> Option<String> {
-        let conn = self.t.ctx.sqlite.conn().unwrap();
-        secrets::get(&conn, &self.t.ctx.security, &secret_name(connector, header))
-            .map(|v| v.expose().to_string())
-    }
-
-    fn on_chat(&self) -> Vec<Arc<McpServerSpec>> {
-        let app = &self.t.ctx;
-        app.agent.mcp().for_surface(app, Surface::Chat)
-    }
-
-    fn keys_on(&self) -> Vec<String> {
-        self.on_chat().iter().map(|spec| spec.key.clone()).collect()
-    }
-}
-
-fn names(tools: &Value) -> Vec<&str> {
-    let tools = tools.as_array().unwrap().iter();
-    tools.map(|t| t["name"].as_str().unwrap()).collect()
-}
 
 // --------------------------------------------------------------------- NSE
 
@@ -369,44 +235,6 @@ async fn an_address_is_looked_at_without_saving_anything() {
 }
 
 // ----------------------------------------------------------- what is shown
-
-/// A tool that may act waits for permissions; one named for an order is
-/// only named.
-#[tokio::test]
-async fn the_page_says_which_tools_the_agent_may_use() {
-    let d = desk();
-    d.with_acme().await;
-    let shown = d.shown("acme");
-    let tools: Vec<(&str, &Value, &Value)> = shown["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| (t["name"].as_str().unwrap(), &t["group"], &t["offered"]))
-        .collect();
-    let (yes, no) = (json!(true), json!(false));
-    let (read, write) = (json!("read"), json!("write"));
-    assert_eq!(
-        tools,
-        [("search_notes", &read, &yes), ("save_note", &write, &no)]
-    );
-    assert_eq!(
-        shown["unavailable_tools"],
-        json!([{"name": "place_order", "title": "Place an order"}])
-    );
-    assert_eq!(
-        shown["last_test_message"],
-        "Connected to Acme. It offers 2 tools. The agent can use the 1 that only read."
-    );
-    let app = &d.t.ctx;
-    let (client, sent) = app.agent.mcp().open(app, &d.on_chat()[2]).await.unwrap();
-    let offered = client.list_tools(&sent).await.unwrap();
-    assert_eq!(offered.len(), 1);
-    for name in ["save_note", "place_order"] {
-        let refused = client.call_tool(&sent, name, &Map::new()).await;
-        assert!(matches!(refused.unwrap_err().kind, Kind::Tool(_)));
-    }
-    assert_eq!(d.server.count("tools/call"), 0);
-}
 
 #[tokio::test]
 async fn a_new_address_forgets_what_the_old_server_said() {
@@ -752,7 +580,13 @@ async fn every_connector_that_is_on_is_tested_when_none_is_named() {
 /// it, and says so.
 #[tokio::test]
 async fn a_turn_stops_using_a_connector_that_changed() {
-    for change in ["edit", "switch off", "delete", "delete and add again"] {
+    for change in [
+        "edit",
+        "switch off",
+        "block a tool",
+        "delete",
+        "delete and add again",
+    ] {
         let d = desk();
         d.with_acme().await;
         let caps = Capabilities {
@@ -769,6 +603,10 @@ async fn a_turn_stops_using_a_connector_that_changed() {
                 d.edit("acme", edit).await.unwrap();
             }
             "switch off" => drop(d.switch("acme", false).unwrap()),
+            "block a tool" => {
+                let block = json!({"permissions": {"search_notes": "block"}});
+                drop(d.patch("acme", block).unwrap());
+            }
             "delete" => drop(manage::delete(&d.t.ctx, "acme").unwrap()),
             _ => {
                 manage::delete(&d.t.ctx, "acme").unwrap();
@@ -948,6 +786,7 @@ async fn the_migration_keeps_what_is_saved() {
     d.with_acme().await;
     let conn = d.t.ctx.sqlite.conn().unwrap();
     store::migrate(&conn).unwrap();
+    store::migrate_permissions(&conn).unwrap();
     drop(conn);
     d.t.ctx.agent.mcp().reload();
     assert_eq!(d.shown("acme")["title"], "Acme");

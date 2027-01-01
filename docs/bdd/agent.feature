@@ -383,20 +383,67 @@ Feature: The Agent and the chart Assistant
     And nothing is sent to the new address
 
   # Source: src-tauri/src/agent/mcp/registry.rs
-  # Test: src-tauri/src/agent/mcp/tests/connectors.rs "the_page_says_which_tools_the_agent_may_use"
-  # Test: src-tauri/src/agent/mcp/tests/rules.rs "a_tool_that_may_act_waits_and_the_servers_word_opens_nothing"
-  # Test: src/components/agent/config/McpPanel.test.tsx "says which tools the agent can use and which it cannot yet"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "the_page_says_what_each_tool_may_do"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_tool_that_may_act_is_never_allowed"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "an_order_tool_is_named_as_not_available_and_cannot_be_set"
+  # Test: src-tauri/src/agent/mcp/tests/rules.rs "a_tool_that_may_act_asks_and_the_servers_word_opens_nothing"
   @FR-AI-75
-  Scenario Outline: Which tools of an added service the Agent may use
+  Scenario Outline: What a tool of an added service does at first
     Given an added service that lists a tool named "<tool>" and marks it <mark>
-    When the trader opens the connector's page
+    When the trader opens the connector's Permissions tab
     Then the tool is shown as <shown>
 
     Examples:
-      | tool         | mark                | shown                 |
-      | search_notes | as only reading     | used by the Agent     |
-      | save_note    | as changing things  | not used yet          |
-      | place_order  | as only reading     | never offered         |
+      | tool         | mark                     | shown                                   |
+      | search_notes | as only reading          | Allow                                   |
+      | save_note    | as changing things       | Ask first, and Allow cannot be chosen   |
+      | bare_note    | not at all               | Ask first, and Allow cannot be chosen   |
+      | erase_notes  | as deleting              | Ask first, marked as one that deletes   |
+      | cancel_alert | as only reading          | Ask first, and Allow cannot be chosen   |
+      | place_order  | as only reading          | Not available, with no choice at all    |
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "only_a_tool_the_last_test_listed_can_be_set"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "null_puts_a_tool_back_on_the_default"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_blocked_tool_answers_nothing_that_was_kept"
+  # Test: src/components/agent/config/McpPanel.test.tsx "sets one tool, and puts it back on the default"
+  @FR-AI-85
+  Scenario: Blocking one tool
+    Given a connector whose tool "search_notes" is set to Allow
+    When the trader sets that tool to Blocked
+    Then the Agent is no longer told of it, and a call of it sends nothing
+    And "Use default" puts it back on the connector's default
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "the_default_covers_every_tool_without_its_own_setting"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_group_is_set_at_once_or_not_at_all"
+  # Test: src/components/agent/config/McpPanel.test.tsx "never offers Allow on a locked tool, and Allow on its group skips it"
+  # Test: src/components/agent/config/McpPanel.test.tsx "sets the default for every tool not set on its own"
+  @FR-AI-85
+  Scenario: The default and a whole group
+    When the trader sets a connector's default to Blocked
+    Then every tool without a setting of its own is blocked, and so is one the service adds later
+    And a choice for a whole group is saved for all of its tools at once
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_changed_tool_asks_until_it_is_allowed_again"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_tool_added_later_asks_until_it_is_allowed"
+  # Test: src-tauri/src/agent/mcp/tests/permissions.rs "a_choice_made_from_an_older_list_is_refused"
+  # Test: src/components/agent/config/McpPanel.test.tsx "says why a tool that was allowed asks first, until it is allowed again"
+  @FR-AI-86
+  Scenario Outline: A service changes a tool the trader allowed
+    Given a tool that is set to Allow
+    When its service <change>
+    Then the Agent no longer calls it on its own
+    And the page says why, until the trader allows it again
+
+    Examples:
+      | change                    |
+      | changes its description   |
+      | changes its title         |
+      | changes its arguments     |
+      | changes its marks         |
+      | adds another tool         |
 
   # Source: src-tauri/src/agent/mcp/address.rs
   # Test: src-tauri/src/agent/mcp/tests/rules.rs "an_address_a_connector_may_not_have_is_refused"
@@ -432,10 +479,11 @@ Feature: The Agent and the chart Assistant
     Then the Agent sends nothing more to it in that answer
 
     Examples:
-      | change       |
-      | edits        |
-      | switches off |
-      | deletes      |
+      | change           |
+      | edits            |
+      | switches off     |
+      | blocks a tool of |
+      | deletes          |
 
   # Source: src-tauri/src/agent/models/service.rs
   # Test: src-tauri/src/agent/models/tests.rs "a_models_own_key_is_not_kept_for_another_server"

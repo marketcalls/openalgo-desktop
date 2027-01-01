@@ -7,6 +7,7 @@
 //! - [`modules`]: the reviewed ones that ship with the app (NSE India's two).
 //! - [`store`]: the trader's own, and what is saved about every one.
 //! - [`registry`]: both joined, and what each tool may be used for.
+//! - [`permissions`]: what the trader lets a tool do without asking.
 //! - [`tool_names`]: the names no connector may offer.
 //!
 //! Reaching one:
@@ -36,6 +37,7 @@ pub mod errors;
 pub mod headers;
 pub mod manage;
 pub mod modules;
+pub mod permissions;
 pub mod prompt;
 pub mod registry;
 pub mod server_info;

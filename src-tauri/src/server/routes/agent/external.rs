@@ -1,10 +1,10 @@
 //! The connectors (MCP) part of the web's `blueprints/agent.py`: listing
-//! them, adding, editing, testing, switching and deleting one, and its
-//! icon. The switch over all of them is written through
-//! `PUT /agent/api/settings`. No answer carries a header value.
+//! them, adding, editing, testing, switching and deleting one, what each of
+//! its tools may do, and its icon. The switch over all of them is written
+//! through `PUT /agent/api/settings`. No answer carries a header value.
 //!
-//! Not here yet, and so not routes: the per-tool permissions, and signing
-//! in to a connector in the browser.
+//! Not here yet, and so not a route: signing in to a connector in the
+//! browser.
 
 use super::{answer, AgentBody, ApiCaller, Caller, TestCaller};
 use crate::agent::mcp::adding::{self, off_runtime};
@@ -79,15 +79,16 @@ pub async fn change_auth(
     changed(&ctx, key, done).await
 }
 
-/// `PATCH /agent/api/mcp/servers/{key}`: switch one on or off.
-pub async fn switch(
+/// `PATCH /agent/api/mcp/servers/{key}`: switch one on or off, or set what
+/// its tools may do.
+pub async fn patch(
     State(ctx): Ctx,
     Caller(_): ApiCaller,
     Path(key): Path<String>,
     AgentBody(body): AgentBody,
 ) -> Response {
-    let switched = off_runtime(&ctx, move |app| manage::switch(app, &key, &body)).await;
-    answer(switched, StatusCode::OK)
+    let patched = off_runtime(&ctx, move |app| manage::patch(app, &key, &body)).await;
+    answer(patched, StatusCode::OK)
 }
 
 /// `DELETE /agent/api/mcp/servers/{key}`.
@@ -154,7 +155,7 @@ pub fn table() -> Vec<RouteSpec> {
         spec("/agent/api/mcp/probe", Method::POST, || post(probe)),
         spec("/agent/api/mcp/servers", Method::POST, || post(add)),
         spec(SERVER, Method::PUT, || put(update)),
-        spec(SERVER, Method::PATCH, || axum::routing::patch(switch)),
+        spec(SERVER, Method::PATCH, || axum::routing::patch(patch)),
         spec(SERVER, Method::DELETE, || axum::routing::delete(remove)),
         spec("/agent/api/mcp/servers/{key}/auth", Method::PUT, || {
             put(change_auth)

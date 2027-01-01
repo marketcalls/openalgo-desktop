@@ -1,7 +1,7 @@
 //! The connectors as they are saved: one `ag_mcp_server` row each (the
-//! web's table and column names, less the per-tool permissions and views
-//! the desktop does not have yet), and the header values, sealed in
-//! `ag_secret` (`headers::secret_name`) and never in the row.
+//! web's table and column names, less the views the desktop does not have
+//! yet), and the header values, sealed in `ag_secret`
+//! (`headers::secret_name`) and never in the row.
 //!
 //! - A module's server has a row only once the trader has tested or
 //!   switched it; the row holds the switch and the test, nothing of what
@@ -14,6 +14,10 @@
 //! - **A key may be taken again after a delete, so it does not name a
 //!   connector on its own**: [`Version`] adds the row, which is never used
 //!   twice, and every comparison is of both.
+//! - **What a tool may do is decided in the write that saves it**, on the row
+//!   as it is then ([`set_permissions`]). The first passing test of an
+//!   address accepts the tools it lists (`tool_accepted`); a later test only
+//!   shows what changed.
 //! - Header values are read together with the version they belong to
 //!   ([`credentials`]), so a key saved for a new address is never sent to
 //!   the old one. Nor does a saved value move to another server with an
@@ -22,10 +26,12 @@
 use super::address::same_server;
 use super::headers::{secret_name, Credentials, Given, Header};
 use super::modules;
-use super::registry::{McpServerSpec, Source};
+use super::permissions::{all_accepted, Permission, Permissions};
+use super::registry::{Connector, McpServerSpec, Source};
 use crate::agent::conversations::store::stamp;
 use crate::agent::models::{error_kind, secrets};
 use crate::agent::reply::Refusal;
+use crate::db::sqlite::migrations::add_column;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::security::{Secret, SecurityManager};
@@ -39,7 +45,7 @@ const MAX_TEST_MESSAGE_CHARS: usize = 500;
 
 const NOT_SAVED: &str = "OpenAlgo could not save the connector. Try again.";
 pub const GONE: &str = "That connector is not there any more.";
-const CHANGED: &str = "This connector was changed meanwhile. Try again.";
+pub(super) const CHANGED: &str = "This connector was changed meanwhile. Try again.";
 
 /// How a connector the trader added proves who it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +93,8 @@ pub struct Row {
     pub header_names: Vec<String>,
     /// How it proves who it is; none for a module's server.
     pub auth_method: Option<AuthMethod>,
+    /// What each of its tools may do without the trader.
+    pub permissions: Permissions,
     pub config_rev: i64,
     pub tested_rev: Option<i64>,
     pub last_test_ok: Option<bool>,
@@ -143,21 +151,58 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `135_agent_mcp_permissions`.
+pub fn migrate_permissions(conn: &Connection) -> Result<()> {
+    add_column(conn, "ag_mcp_server", "default_permission", "TEXT")?;
+    add_column(conn, "ag_mcp_server", "tool_permissions", "TEXT")?;
+    add_column(conn, "ag_mcp_server", "tool_accepted", "TEXT")
+}
+
 const COLUMNS: &str =
     "id, key, source, title, url, description, use_for, enabled, header_names, auth_method,
-    config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
+    default_permission, tool_permissions, tool_accepted, config_rev, tested_rev, last_test_ok, last_tested_at, last_test_message, last_test_tools, server_info";
+
+fn text(r: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<String> {
+    Ok(r.get::<_, Option<String>>(name)?.unwrap_or_default())
+}
+
+/// A module's tools are allowed until the trader says otherwise. A connector
+/// the trader added always names its default ([`create`]); one that does not
+/// asks first, as does one whose settings cannot be read.
+fn permissions_of(r: &rusqlite::Row<'_>, source: Source) -> rusqlite::Result<Permissions> {
+    let unset = match source {
+        Source::Builtin => Permission::Allow,
+        Source::Custom => Permission::Ask,
+    };
+    let own = match text(r, "tool_permissions")?.as_str() {
+        "" => Some(Default::default()),
+        saved => serde_json::from_str(saved).ok(),
+    };
+    let default = match text(r, "default_permission")?.as_str() {
+        "" => unset,
+        saved => Permission::named(saved).unwrap_or(Permission::Ask),
+    };
+    Ok(Permissions {
+        default: if own.is_some() {
+            default
+        } else {
+            Permission::Ask
+        },
+        own: own.unwrap_or_default(),
+        accepted: serde_json::from_str(&text(r, "tool_accepted")?).unwrap_or_default(),
+    })
+}
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
-    let text = |name: &str| -> rusqlite::Result<String> {
-        Ok(r.get::<_, Option<String>>(name)?.unwrap_or_default())
+    let text = |name: &str| text(r, name);
+    let source = match text("source")?.as_str() {
+        "custom" => Source::Custom,
+        _ => Source::Builtin,
     };
     Ok(Row {
         id: r.get("id")?,
         key: r.get("key")?,
-        source: match text("source")?.as_str() {
-            "custom" => Source::Custom,
-            _ => Source::Builtin,
-        },
+        source,
         title: text("title")?,
         url: text("url")?,
         description: text("description")?,
@@ -165,6 +210,7 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         enabled: r.get("enabled")?,
         header_names: serde_json::from_str(&text("header_names")?).unwrap_or_default(),
         auth_method: AuthMethod::named(&text("auth_method")?),
+        permissions: permissions_of(r, source)?,
         config_rev: r.get("config_rev")?,
         tested_rev: r.get("tested_rev")?,
         last_test_ok: r.get("last_test_ok")?,
@@ -419,8 +465,8 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
         let now = stamp(app.now());
         conn.execute(
             "INSERT INTO ag_mcp_server (key, source, title, url, description, use_for, enabled,
-                 header_names, auth_method, config_rev, created_at, updated_at)
-             VALUES (?1, 'custom', ?2, ?3, ?4, ?5, 1, ?6, ?7, 0, ?8, ?8)",
+                 header_names, auth_method, default_permission, config_rev, created_at, updated_at)
+             VALUES (?1, 'custom', ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, 0, ?9, ?9)",
             params![
                 draft.key,
                 draft.title,
@@ -429,6 +475,7 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
                 draft.use_for,
                 as_json(&names),
                 draft.auth_method.as_str(),
+                Permission::default().as_str(),
                 now,
             ],
         )?;
@@ -441,7 +488,9 @@ pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Re
 }
 
 /// Write a test's outcome to the row as it is now. The tools and the
-/// server's own words are kept only from a passing test.
+/// server's own words are kept only from a passing test. The first one of an
+/// address accepts its tools as they are: the trader has just named that
+/// server.
 fn write_test(
     app: &AppState,
     conn: &Connection,
@@ -457,6 +506,8 @@ fn write_test(
         "UPDATE ag_mcp_server
             SET tested_rev = config_rev, last_test_ok = ?2, last_tested_at = ?3,
                 last_test_message = ?4,
+                tool_accepted = CASE WHEN ?2 AND last_test_tools IS NULL THEN ?7
+                                     ELSE tool_accepted END,
                 last_test_tools = CASE WHEN ?2 THEN ?5 ELSE last_test_tools END,
                 server_info = CASE WHEN ?2 THEN ?6 ELSE server_info END,
                 updated_at = ?3
@@ -468,6 +519,7 @@ fn write_test(
             message,
             as_json(&tested.tools),
             as_json(&tested.server_info),
+            as_json(&all_accepted(&tested.tools)),
         ],
     )?;
     Ok(())
@@ -518,6 +570,36 @@ pub fn set_enabled(app: &AppState, key: &str, enabled: bool) -> std::result::Res
         conn.execute(
             "UPDATE ag_mcp_server SET enabled = ?2, updated_at = ?3 WHERE key = ?1",
             params![key, enabled, stamp(app.now())],
+        )?;
+        Ok(())
+    })
+}
+
+/// Change what the tools of the connector under `key` may do: `decide`
+/// answers the new permissions from the connector as it is saved now.
+pub fn set_permissions(
+    app: &AppState,
+    key: &str,
+    decide: impl FnOnce(&Connector) -> std::result::Result<Permissions, Refusal>,
+) -> std::result::Result<(), Refusal> {
+    write(app, "set the permissions of", |conn| {
+        module_row(app, conn, key)?;
+        let now = find(conn, key)?
+            .and_then(Connector::of_row)
+            .ok_or_else(|| Refusal::new(404, GONE, None))?;
+        let permissions = decide(&now)?;
+        conn.execute(
+            "UPDATE ag_mcp_server
+                SET default_permission = ?2, tool_permissions = ?3, tool_accepted = ?4,
+                    updated_at = ?5
+              WHERE key = ?1",
+            params![
+                key,
+                permissions.default.as_str(),
+                as_json(&permissions.own),
+                as_json(&permissions.accepted),
+                stamp(app.now()),
+            ],
         )?;
         Ok(())
     })
@@ -584,8 +666,8 @@ fn keep_to_their_server(row: &Row, edit: &Edit) -> std::result::Result<(), Refus
 
 /// Save an edit. The connector is switched off and has to pass a test
 /// again, unless the edit is `proven`; a new address forgets what the old
-/// server listed and said, and takes no saved header value to another
-/// server.
+/// server listed and said and what each of its tools may do, and takes no
+/// saved header value to another server.
 pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(), Refusal> {
     write(app, "edit", |conn| {
         let row = custom(conn, key, "edited")?;
@@ -604,6 +686,8 @@ pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(),
                     last_test_message = NULL,
                     last_test_tools = CASE WHEN ?10 THEN NULL ELSE last_test_tools END,
                     server_info = CASE WHEN ?10 THEN NULL ELSE server_info END,
+                    tool_permissions = CASE WHEN ?10 THEN NULL ELSE tool_permissions END,
+                    tool_accepted = CASE WHEN ?10 THEN NULL ELSE tool_accepted END,
                     updated_at = ?11
               WHERE key = ?1",
             params![

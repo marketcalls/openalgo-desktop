@@ -121,12 +121,9 @@ export function connectionSentence(connector: McpConnector): string {
       connector.status_message ??
       `${connector.title} is not answering right now. The agent carries on without it and tries again later.`
     )
-  const all = connector.tools.length
-  const usable = connector.tools.filter((tool) => tool.offered).length
-  if (usable === 0 && all > 0)
-    return 'On, but the agent can use none of its tools yet. The Tools tab says why.'
-  if (usable < all) return `On. The agent can use ${usable} of its ${all} tools.`
-  return `On. The agent can use ${all === 1 ? '1 tool' : `${all} tools`}.`
+  const usable = connector.tools.filter((tool) => tool.permission !== 'block').length
+  const tools = usable === 1 ? '1 tool' : `${usable} tools`
+  return `On. The agent can use ${tools}, as the Permissions tab sets them.`
 }
 
 /** How OpenAlgo proves who it is to these servers, in a few words. */

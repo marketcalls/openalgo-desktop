@@ -39,6 +39,7 @@
 
 use super::errors::{self, Kind, McpError};
 use super::headers::Credentials;
+use super::permissions::Permission;
 use super::registry::{McpServerSpec, ToolUse, MAX_TOOLS};
 use super::server_info;
 use super::transport::{Clock, Failure, Header, Timeouts, Transport, MAX_RESPONSE_CHARS};
@@ -78,8 +79,10 @@ pub type ToolList = Arc<Vec<Tool>>;
 #[derive(Debug, Default, PartialEq)]
 pub struct Listed {
     pub offered: ToolList,
-    /// Tools that may act, waiting for the trader's permissions.
-    pub waiting: Vec<Tool>,
+    /// Tools that run only after the trader approved the exact request.
+    pub asking: ToolList,
+    /// Tools the trader blocked.
+    pub blocked: Vec<Tool>,
     /// Tools named for an order or for moving money, never offered.
     pub withheld: Vec<Tool>,
 }
@@ -273,9 +276,8 @@ impl McpClient {
         }
     }
 
-    /// The tools a `tools/list` result names, by their use. The Agent's and
-    /// the waiting ones are at most [`MAX_TOOLS`] together, as the withheld
-    /// are.
+    /// The tools a `tools/list` result names, by their use: at most
+    /// [`MAX_TOOLS`], and as many withheld.
     fn sorted(&self, result: Value) -> Result<Listed, McpError> {
         let Some(Value::Array(items)) = result.get("tools").cloned() else {
             return Err(errors::protocol(
@@ -285,29 +287,32 @@ impl McpClient {
                 0,
             ));
         };
-        let (mut offered, mut waiting, mut withheld) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut offered, mut asking) = (Vec::new(), Vec::new());
+        let (mut blocked, mut withheld) = (Vec::new(), Vec::new());
         for item in items {
             let Value::Object(tool) = item else { continue };
-            let full = offered.len() + waiting.len() >= MAX_TOOLS;
+            let full = offered.len() + asking.len() + blocked.len() >= MAX_TOOLS;
             match self.spec.use_of(&tool) {
                 ToolUse::Offered if !full => offered.push(tool),
-                ToolUse::Waiting if !full => waiting.push(tool),
+                ToolUse::Asks if !full => asking.push(tool),
+                ToolUse::Blocked if !full => blocked.push(tool),
                 ToolUse::Withheld if withheld.len() < MAX_TOOLS => withheld.push(tool),
                 _ => {}
             }
         }
         Ok(Listed {
             offered: Arc::new(offered),
-            waiting,
+            asking: Arc::new(asking),
+            blocked,
             withheld,
         })
     }
 
-    /// Whether the Agent may call a tool. The name decides for a reviewed
-    /// connector; for one the trader added, what its server says of the tool
-    /// does too.
+    /// Whether the Agent may call a tool on its own. The name and the
+    /// trader's setting decide for a reviewed connector; for one the trader
+    /// added, what its server says of the tool does too.
     async fn may_call(&self, credentials: &Credentials, name: &str) -> Result<bool, McpError> {
-        if !self.spec.offers(name) {
+        if !self.spec.offers(name) || self.spec.permissions.chosen(name) != Permission::Allow {
             return Ok(false);
         }
         Ok(!self.spec.added || self.list(credentials, false).await?.offers(name))

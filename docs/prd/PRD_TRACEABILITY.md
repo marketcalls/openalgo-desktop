@@ -131,6 +131,8 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-82 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-83 | `src/components/agent/config/UsagePanel.tsx` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-84 | `src-tauri/src/agent/run/turn.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-85 | `src-tauri/src/agent/mcp/permissions.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-86 | `src-tauri/src/agent/mcp/permissions.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

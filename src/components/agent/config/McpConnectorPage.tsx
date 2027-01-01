@@ -33,10 +33,10 @@ import { ConnectorLogo } from './ConnectorLogo'
 import { McpConfiguration } from './McpConfiguration'
 import { ConnectorBadgeView } from './McpConnectorCard'
 import { McpOverview, type ServerActions, ServerOutcome, useServerActions } from './McpOverview'
-import { McpTools } from './McpTools'
+import { McpPermissions } from './McpPermissions'
 import { CONNECTORS_PATH, type ConnectorEntry, entryAt, entryBadge } from './mcpConnectors'
 
-const TABS = ['overview', 'configuration', 'tools'] as const
+const TABS = ['overview', 'configuration', 'permissions'] as const
 type Tab = (typeof TABS)[number]
 
 function tabOf(value: string | null): Tab {
@@ -237,7 +237,7 @@ function Loaded({ entry }: { entry: ConnectorEntry }) {
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="configuration">Configuration</TabsTrigger>
-          <TabsTrigger value="tools">Tools</TabsTrigger>
+          <TabsTrigger value="permissions">Permissions</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="pt-4">
           <McpOverview entry={entry} />
@@ -245,8 +245,8 @@ function Loaded({ entry }: { entry: ConnectorEntry }) {
         <TabsContent value="configuration" className="pt-4">
           <McpConfiguration servers={entry.servers} />
         </TabsContent>
-        <TabsContent value="tools" className="pt-4">
-          <McpTools servers={entry.servers} />
+        <TabsContent value="permissions" className="pt-4">
+          <McpPermissions servers={entry.servers} />
         </TabsContent>
       </Tabs>
     </div>

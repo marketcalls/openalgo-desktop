@@ -163,20 +163,28 @@ describe('connector routes', () => {
 })
 
 describe('normalizeConnector', () => {
-  it('reads a tool as not offered and as one that writes unless the server says otherwise', () => {
+  it('reads a tool as one that asks first and writes unless the server says otherwise', () => {
     const row = normalizeConnector({
       key: 'acme',
       tools: [
-        { name: 'search', read_only_hint: true, group: 'read', offered: true },
-        { name: 'wipe', destructive_hint: true, group: 'everything', offered: 'yes' },
+        { name: 'search', read_only_hint: true, group: 'read', permission: 'allow' },
+        {
+          name: 'wipe',
+          destructive_hint: true,
+          group: 'everything',
+          permission: 'always',
+          own_permission: true,
+          review: 'yes',
+        },
         { title: 'nameless' },
       ],
       unavailable_tools: [{ name: 'place_order', title: 'Place order' }, { title: 'nameless' }],
     })
     expect(row?.tools).toEqual([
-      tool('search', { read_only_hint: true, group: 'read', offered: true }),
+      tool('search', { read_only_hint: true, group: 'read', permission: 'allow' }),
       tool('wipe', { destructive_hint: true }),
     ])
+    expect(row?.default_permission).toBe('ask')
     expect(row?.unavailable_tools).toEqual([{ name: 'place_order', title: 'Place order' }])
   })
 

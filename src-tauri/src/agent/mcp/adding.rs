@@ -16,6 +16,7 @@ use super::client::ServerCheck;
 use super::errors::{self, Kind, McpError};
 use super::headers::{self, Credentials, Given, Header};
 use super::manage;
+use super::permissions::Permissions;
 use super::registry::{custom_spec, Connector, McpServerSpec, Source};
 use super::server_info::plain;
 use super::store::{self, AuthMethod, Draft, Edit, Proven, Row, Version};
@@ -179,6 +180,7 @@ fn unsaved(key: &str, title: &str, url: &str, header_names: Vec<String>) -> Arc<
         enabled: false,
         header_names,
         auth_method: None,
+        permissions: Permissions::default(),
         config_rev: 0,
         tested_rev: None,
         last_test_ok: None,

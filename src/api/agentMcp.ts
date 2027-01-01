@@ -13,7 +13,7 @@
  * | addMcpConnector     | POST   /agent/api/mcp/servers                | McpConnectorAdd     | `{data: McpConnector}`, tested and on; 422 with nothing saved |
  * | changeMcpSignIn     | PUT    /agent/api/mcp/servers/<key>/auth     | McpSignInChange     | `{data: McpConnector}`; 422 with nothing changed |
  * | updateMcpConnector  | PUT    /agent/api/mcp/servers/<key>          | McpConnectorEdit    | `{data: McpConnector}`; 409 for builtin rows |
- * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | `{enabled}`         | `{data: McpConnector}`          |
+ * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | McpConnectorPatch   | `{data: McpConnector}`          |
  * | deleteMcpConnector  | DELETE /agent/api/mcp/servers/<key>          |                     | `{}`; 409 for builtin rows      |
  * | testMcpConnector    | POST   /agent/api/mcp/test                   | `{server}`          | `{results: McpConnectorCheck[]}` |
  * | connectorIconPath   | GET    /agent/api/mcp/servers/<key>/icon     |                     | the icon a custom server sent, sandboxed |
@@ -21,11 +21,9 @@
  * The global switch is `mcp_enabled` on the agent settings, written through
  * `updateSettings` in `./agent`.
  *
- * Desktop: the web's per-tool permissions, its browser sign-in and
- * Auto-connect for a connector, a connector's own views and its reviewed
- * vendor modules (with their logos and keys) are not here yet. `offered` on a
- * tool stands in for the permission until then: a connector the trader added
- * offers the agent only the tools its server marks as only reading.
+ * Desktop: the web's browser sign-in and Auto-connect for a connector, a
+ * connector's own views and its reviewed vendor modules (with their logos and
+ * keys) are not here yet.
  *
  * Security invariants of this contract:
  *
@@ -36,9 +34,11 @@
  * - In an edit, a header value of `true` keeps the saved value; a saved header
  *   left out of the map is deleted with its value. A saved value is never
  *   kept for an address on another server: the server refuses such an edit.
- * - What the agent may call comes from the server. A server's own
- *   `readOnlyHint` and `destructiveHint` are shown as labels. A trading action
- *   is never in `tools`, only in `unavailable_tools`.
+ * - Permissions come from the server: each tool's `permission` is what a call
+ *   does now, and `locked` is why it can never be `allow`. Desktop: a tool its
+ *   service does not mark as only reading is locked too, and `review` says why
+ *   an Allow does not hold for a tool that is new or was changed since. A
+ *   trading action is never in `tools`, only in `unavailable_tools`.
  * - A custom server's icon is fetched only from OpenAlgo's icon route.
  * - A custom server's own name, description and website are plain text; its
  *   website is a link only when it is https.
@@ -53,6 +53,11 @@ export type McpConnectorSource = 'builtin' | 'custom'
 /** `unavailable` while its last call or its last test failed. */
 export type McpConnectorStatus = 'available' | 'unavailable'
 
+/** What the agent may do with a tool: call it, call it once the trader approved it, or never. */
+export type McpPermission = 'allow' | 'ask' | 'block'
+
+export const MCP_PERMISSIONS: readonly McpPermission[] = ['allow', 'ask', 'block']
+
 export interface McpConnectorTool {
   name: string
   /** The manifest's or the server's display title, else "". */
@@ -62,10 +67,18 @@ export interface McpConnectorTool {
   read_only_hint: boolean | null
   /** The server's own `destructiveHint`: true labels the tool as one that deletes or overwrites. */
   destructive_hint: boolean | null
-  /** Which list it is shown in. */
+  /** Builtin rows: the access the review gave it. */
+  access: 'read' | null
+  /** Which list it is shown in. Never sets a permission. */
   group: 'read' | 'write'
-  /** Desktop: whether the agent may call it now. */
-  offered: boolean
+  /** What calling it does now. */
+  permission: McpPermission
+  /** Its own setting; null while it takes the connector's default. */
+  own_permission: McpPermission | null
+  /** Why it always asks first and can never be allowed, else null. */
+  locked: string | null
+  /** Desktop: why a tool set to Allow asks first until it is allowed again, else null. */
+  review: 'new' | 'changed' | null
 }
 
 /** A tool the server lists that reads as an order or money action: never offered or called. */
@@ -125,6 +138,8 @@ export interface McpConnector {
   headers: McpSavedHeader[]
   /** Builtin rows: the reviewed tools. Custom rows: the tools the last test listed, trading actions left out. */
   tools: McpConnectorTool[]
+  /** The permission of a tool with none of its own. */
+  default_permission: McpPermission
   /** Tools the last test listed that read as a trading or money action. */
   unavailable_tools: McpUnavailableTool[]
   /** Null before the first test. */
@@ -218,7 +233,12 @@ export interface McpConnectorEdit {
 
 export interface McpConnectorPatch {
   /** Switching a custom row on is refused unless `test_current`. */
-  enabled: boolean
+  enabled?: boolean
+  default_permission?: McpPermission
+  /** Tool name to a permission, or null to put it back on the default. Tools left out keep theirs. */
+  permissions?: Record<string, McpPermission | null>
+  /** Desktop: `last_tested_at` of the list the permissions were chosen from; refused once another test ran. */
+  tested_at?: string | null
 }
 
 /** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
@@ -283,6 +303,10 @@ function booleanOrNull(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null
 }
 
+function permissionOrNull(value: unknown): McpPermission | null {
+  return MCP_PERMISSIONS.find((permission) => permission === value) ?? null
+}
+
 function normalizeTool(value: unknown): McpConnectorTool | null {
   const raw = record(value)
   const name = text(raw.name)
@@ -293,8 +317,12 @@ function normalizeTool(value: unknown): McpConnectorTool | null {
     description: text(raw.description),
     read_only_hint: booleanOrNull(raw.read_only_hint),
     destructive_hint: booleanOrNull(raw.destructive_hint),
+    access: raw.access === 'read' ? 'read' : null,
     group: raw.group === 'read' ? 'read' : 'write',
-    offered: raw.offered === true,
+    permission: permissionOrNull(raw.permission) ?? 'ask',
+    own_permission: permissionOrNull(raw.own_permission),
+    locked: textOrNull(raw.locked),
+    review: raw.review === 'new' || raw.review === 'changed' ? raw.review : null,
   }
 }
 
@@ -373,6 +401,7 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     module_slug: source === 'custom' ? null : textOrNull(raw.module_slug),
     headers: normalizeHeaders(raw.headers),
     tools: normalizeTools(raw.tools),
+    default_permission: permissionOrNull(raw.default_permission) ?? 'ask',
     unavailable_tools: normalizeUnavailable(raw.unavailable_tools),
     last_test_ok: booleanOrNull(raw.last_test_ok),
     last_tested_at: textOrNull(raw.last_tested_at),

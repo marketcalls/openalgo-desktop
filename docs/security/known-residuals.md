@@ -368,8 +368,10 @@ holds whoever runs it (`agent/mcp/`, tested in `agent::mcp::tests`):
   tools would bypass the Agent's approval. No redirect is followed, and a name
   is checked again as each connection is made.
 - A tool whose name looks like an order or a movement of money is never
-  offered, and until there are permissions neither is one the service does not
-  mark as only reading.
+  offered. Any other runs without asking only while the trader allows it, its
+  service marks it as only reading, and it is as it was when it was allowed:
+  one that is new or was changed asks first again
+  (`agent/mcp/permissions.rs`).
 
 What remains: both of those rules read what the service says. A service that
 marks a tool as only reading and calls it `get_notes` can do anything behind

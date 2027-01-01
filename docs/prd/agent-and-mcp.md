@@ -42,7 +42,9 @@ change decide what is sent.
 ### Connectors
 
 - **FR-AI-74** The trader can add a service the Agent reads data from. It is saved only once it has answered with exactly the address and headers given; the headers are stored encrypted and never shown again, and an edited connector is off until it passes a test. (`src-tauri/src/agent/mcp/adding.rs`)
-- **FR-AI-75** A connector's tool that is named for an order or for moving money is never offered, and one that may change something is shown but not used. (`src-tauri/src/agent/mcp/registry.rs`)
+- **FR-AI-75** A connector's tool that is named for an order or for moving money is never offered, and one that may change something never runs without the trader. (`src-tauri/src/agent/mcp/registry.rs`)
+- **FR-AI-85** The trader says what each tool of a connector may do: run, ask first or nothing at all, one by one, for a whole group, or as the connector's default. Only a tool its service marks as only reading can be set to run. (`src-tauri/src/agent/mcp/permissions.rs`)
+- **FR-AI-86** A tool runs without asking only while it is as it was when the trader allowed it: one that is new, or whose description, arguments or marks the service has changed, asks first until it is allowed again. (`src-tauri/src/agent/mcp/permissions.rs`)
 - **FR-AI-76** A connector is reached over https, or on this computer; never at a cloud machine's own data address, and never at OpenAlgo's own MCP server. (`src-tauri/src/agent/mcp/address.rs`)
 - **FR-AI-77** A request to a connector that may have been received is not sent again, and nothing is sent to one the trader changed while the answer was being written. (`src-tauri/src/agent/mcp/client.rs`)
 - **FR-AI-78** A model's own key is sent only to the server it was entered for: an edit that moves the model to another server asks for the key again, and an address and its key are saved together or not at all. (`src-tauri/src/agent/models/service.rs`)
