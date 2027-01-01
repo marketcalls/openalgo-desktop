@@ -1,0 +1,43 @@
+# The Agent's cards and charts, carried from OpenAlgo web (2027-01-01)
+
+What the web's Agent shows in an answer at `59a10bb48` (#2746 and what
+followed): the contract a bare name stands for, the last trading sessions, the
+price a chart is coloured against, a card for what a data tool read, and the
+reads a card makes. This page records where the desktop does otherwise and why.
+
+## The contract a bare name stands for
+
+`agent::tools::near_month`, the web's `near_month.py`.
+
+- **A currency future on its expiry day.** It stops trading at 12:30 while the
+  segment trades on to 17:00. The web keeps it as the near month until the
+  segment closes; the desktop moves to the next month at 12:30, so a contract
+  that no longer trades is not read for the rest of the afternoon.
+- **How to load the instruments** is said in the app's own words (the Master
+  Contract page and Force Download).
+
+## Cards
+
+`agent::tools::snapshot_cards`, the web's `snapshot_cards.py`. The figures are
+taken out of the tool's own answer, and the card is refreshed through
+`POST /agent/api/view-data` (`agent::views`, the web's `views.py`,
+`view_reads.py` and `blueprints/agent_views.py`).
+
+- **Nothing is kept between two reads.** The web keeps a read for 5 to 30
+  seconds and drops the account's on every order event (#2845). The desktop
+  asks the broker each time, so an account figure is never older than the order
+  that changed it, also for an order placed in the broker's own app. The reads
+  are limited to 300 a minute, as on the web.
+- **A read that failed** is told in a sentence for a trader. The web shows the
+  tool's own text, written for the model; the desktop keeps that for the log.
+- **The registry is shorter for now**: the eight reads of the cards (quote,
+  quotes, depth, candles, positions, holdings, order book, funds). The reads of
+  the interactive views join with them.
+
+## Which web commit the tools are recorded from
+
+The Agent's tool descriptions are recorded whole at the commit the Agent was
+last carried from (`specs.json`). A tool whose arguments changed since, or that
+is new, is recorded alone with `scripts/agent/capture_web_tools.py --ahead
+<tool>` into `specs_ahead.json`, and the contract test compares it with that
+recording. The next full capture makes the second file empty.

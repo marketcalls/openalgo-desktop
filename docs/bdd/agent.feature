@@ -1169,3 +1169,133 @@ Feature: The Agent and the chart Assistant
       | voice  | yes, buy 50 more  | 5       | not approved |
       | voice  | yes               | 120     | not approved |
       | typing | yes               | 5       | not approved |
+
+  # Source: src-tauri/src/agent/tools/near_month.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_bare_name_is_its_own_near_month_future"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_bare_commodity_names_its_contract_on_the_card"
+  @FR-AI-130
+  Scenario Outline: A commodity asked for by its name alone
+    Given today is 9 October 2026
+    When the trader asks the Agent for the price of <name> on <exchange>
+    Then it reads <contract>
+    And the card is headed "<name>, near month: <contract>"
+    And the answer says that this is not a spot price
+
+    Examples:
+      | name     | exchange | contract           |
+      | CRUDEOIL | MCX      | CRUDEOIL19OCT26FUT |
+      | GOLD     | MCX      | GOLD04DEC26FUT     |
+      | NIFTY    | NFO      | NIFTY27OCT26FUT    |
+
+  # Source: src-tauri/src/agent/tools/near_month.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "on_its_expiry_day_a_contract_is_near_until_it_stops_trading"
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "a_currency_contract_gives_way_at_half_past_twelve"
+  @FR-AI-130
+  Scenario Outline: A bare name on the day its contract expires
+    Given the <first> future expires today and the <next> one later
+    When the trader asks for <name> at <time>
+    Then the Agent reads the one that expires <which>
+
+    Examples:
+      | name       | first     | next      | time  | which |
+      | NATURALGAS | 09-OCT-26 | 28-OCT-26 | 10:00 | today |
+      | NATURALGAS | 09-OCT-26 | 28-OCT-26 | 23:59 | later |
+      | USDINR     | 09-OCT-26 | 28-OCT-26 | 12:29 | today |
+      | USDINR     | 09-OCT-26 | 28-OCT-26 | 12:31 | later |
+
+  # Source: src-tauri/src/agent/tools/market/contract.rs
+  # Test: src-tauri/src/agent/tools/near_month/tests.rs "an_exchange_without_instruments_says_how_to_load_them"
+  # Test: src-tauri/src/agent/tools/market/tests.rs "a_failed_read_says_why_the_name_was_not_placed"
+  @FR-AI-130
+  Scenario: A name that is not an instrument
+    When the Agent reads a name that MCX does not list
+    Then it is told which listed symbols start with that name
+    But while no MCX instruments are loaded it is told how to load them
+
+  # Source: src-tauri/src/agent/tools/trading_sessions.rs
+  # Test: src-tauri/src/agent/tools/market/tests.rs "get_history_keeps_the_last_trading_sessions"
+  # Test: src-tauri/src/agent/tools/trading_sessions.rs "sessions_are_the_days_that_traded"
+  @FR-AI-131
+  Scenario: The last two sessions after a weekend
+    Given the market traded on Thursday, Friday and Monday
+    When the trader asks on Monday for the last two sessions
+    Then the candles of Friday and Monday are read
+
+  # Source: src-tauri/src/agent/tools/price_reference.rs
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "an_intraday_chart_is_measured_from_the_previous_close"
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "a_daily_chart_is_measured_from_its_first_bar"
+  @FR-AI-132
+  Scenario Outline: What a chart is coloured against
+    Given INFY closed yesterday at 1,499.50
+    When the Agent draws INFY in <bars> bars
+    Then the chart is green at or above <price>, and says so
+
+    Examples:
+      | bars     | price                |
+      | 5 minute | 1,499.50             |
+      | daily    | the first bar's close |
+
+  # Source: src-tauri/src/agent/tools/price_reference.rs
+  # Test: src-tauri/src/agent/tools/price_reference/tests.rs "an_unreadable_previous_close_is_said"
+  @FR-AI-132
+  Scenario: The close of the session before cannot be read
+    When the Agent draws a 5 minute chart and the broker does not give yesterday's close
+    Then the chart is coloured against its first bar
+    And a note under it says so
+
+  # Source: src-tauri/src/agent/tools/snapshot_cards.rs
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_quote_is_drawn_from_the_tools_own_answer_once"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "an_account_card_says_its_mode_and_an_empty_book_is_drawn"
+  @FR-AI-133
+  Scenario Outline: The figures the Agent read are on a card
+    Given <mode> is on
+    When the Agent reads the <read>
+    Then the answer has one card with the figures as they were read
+    And the card says when they were read and that they are of <mode>
+
+    Examples:
+      | read      | mode          |
+      | positions | Live          |
+      | funds     | analyzer mode |
+      | holdings  | analyzer mode |
+      | orders    | analyzer mode |
+
+  # Source: src-tauri/src/agent/tools/snapshot_cards.rs
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "no_card_is_claimed_where_none_is_drawn"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_history_is_charted_once_with_the_price_charts_own_spec"
+  @FR-AI-133
+  Scenario: No card where there is nothing to show
+    When a read fails
+    Then the answer has no card, and the Agent is not told that there is one
+
+  # Source: src-tauri/src/agent/contract/viz.rs
+  # Test: src-tauri/src/agent/contract/viz.rs "an_answer_shows_four_charts_and_any_card_beside_them"
+  # Test: src-tauri/src/agent/tools/snapshot_cards/tests.rs "a_chart_past_the_answers_four_is_said_to_be_left_out"
+  @FR-AI-134
+  Scenario: The fifth chart of an answer
+    Given an answer already shows four charts
+    When the Agent draws another
+    Then it is left out
+    And the Agent is told so, by the name of the instrument
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_read_outside_the_registry_or_the_chat_is_refused"
+  # Test: src-tauri/src/server/tests/agent_views.rs "a_card_reads_only_for_the_signed_in_trader"
+  @FR-AI-135
+  Scenario Outline: What a card may not do
+    When a page asks a card's read for <what>
+    Then it is refused
+
+    Examples:
+      | what                             |
+      | an order                         |
+      | another person's conversation    |
+      | figures without being signed in  |
+
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/views/tests.rs "an_account_read_is_never_an_earlier_one"
+  @FR-AI-135
+  Scenario: Positions are read again
+    Given a positions card in an answer
+    When the trader switches analyzer mode on and the card is refreshed
+    Then it shows the positions of analyzer mode

@@ -87,6 +87,12 @@ change decide what is sent.
 
 ### What the Agent writes and draws
 
+- **FR-AI-130** Asked for an underlying by its bare name on MCX, NFO, BFO or CDS, such as CRUDEOIL, the Agent reads its nearest future that still trades, and the card and the answer name that contract and its expiry, so its price is never taken for a spot price. A name that is no instrument there is told what is listed near it, or how to load the instruments. (`src-tauri/src/agent/tools/near_month.rs`)
+- **FR-AI-131** "The last N sessions" are the last N days that traded, by the dates of the candles themselves: weekends and holidays between them are not counted. (`src-tauri/src/agent/tools/trading_sessions.rs`)
+- **FR-AI-132** A price chart is green or red by one named price: for bars within a day the close of the session before, for daily and longer bars the first bar. When that close cannot be read, the chart says what it is measured from instead. (`src-tauri/src/agent/tools/price_reference.rs`)
+- **FR-AI-133** What the Agent read of a quote, several quotes, market depth, funds, positions, holdings or orders is shown as a card with exactly those figures, when they were read, and whether they are of the live account or of analyzer mode. Candles it read are shown as a chart. The same read is shown once in an answer. (`src-tauri/src/agent/tools/snapshot_cards.rs`)
+- **FR-AI-134** An answer shows at most four charts; what is left out is named, never claimed to be on the screen. (`src-tauri/src/agent/contract/viz.rs`)
+- **FR-AI-135** A card reads its figures again in the trader's own conversation, and only reads: it has no way to place, change or cancel an order. Account figures are read from the broker each time, so they are never older than the last order. (`src-tauri/src/agent/views/registry.rs`)
 - **FR-AI-23** A workflow the Agent wrote is saved only after approval, and is saved switched off. (`src-tauri/src/agent/tools/flow_gen.rs`)
 - **FR-AI-24** An OpenScript file is saved only after approval; an existing one is replaced only when that was asked for, and a copy is kept. (`src-tauri/src/agent/tools/openscript_gen.rs`)
 - **FR-AI-25** The Assistant works on the chart that is on screen when the question is sent, and only adds and removes marks of its own. (`src-tauri/src/agent/chart_contract.rs`)

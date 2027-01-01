@@ -131,6 +131,12 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-82 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-83 | `src/components/agent/config/UsagePanel.tsx` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-84 | `src-tauri/src/agent/run/turn.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-130 | `src-tauri/src/agent/tools/near_month.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-131 | `src-tauri/src/agent/tools/trading_sessions.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-132 | `src-tauri/src/agent/tools/price_reference.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-133 | `src-tauri/src/agent/tools/snapshot_cards.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-134 | `src-tauri/src/agent/contract/viz.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-135 | `src-tauri/src/agent/views/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
