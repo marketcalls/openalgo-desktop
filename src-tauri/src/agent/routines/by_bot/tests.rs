@@ -12,6 +12,7 @@ use crate::brokers::BrokerRegistry;
 use crate::db::sqlite::DbConn;
 use crate::state::testing::{build, TestCtx};
 use chrono::{Duration, NaiveDate};
+use rusqlite::params;
 
 const USER: &str = "trader";
 
@@ -125,10 +126,10 @@ impl Bench {
         store::of_user(&self.conn(), USER).unwrap()
     }
 
-    /// The trader lets it offer orders, on the page.
-    fn offers_orders(&self, id: i64) {
-        let sql = "UPDATE ag_routine SET options = json_set(options, '$.trading_enabled', json('true')) WHERE id = ?1";
-        self.conn().execute(sql, [id]).unwrap();
+    /// The trader turns on what it may do, on the page.
+    fn turn_on(&self, id: i64, option: &str) {
+        let sql = "UPDATE ag_routine SET options = json_set(options, '$.' || ?2, json('true')) WHERE id = ?1";
+        self.conn().execute(sql, params![id, option]).unwrap();
     }
 
     fn move_to(&self, id: i64, bot: i64) {
@@ -296,20 +297,85 @@ async fn it_gives_itself_no_more_runs() {
     .await;
 }
 
-/// One that may offer orders is resumed, and given another task, only with
-/// the trader's approval; every order of it waits all the same.
+/// A resume that also rewrote the task would be approved as a resume: its
+/// card says no more than that.
+#[tokio::test]
+async fn a_pause_or_a_resume_changes_nothing_else() {
+    let b = bench();
+    let (own, theirs) = (
+        b.done(create(json!({}))).await.id,
+        b.done(create(json!({}))).await.id,
+    );
+    b.move_to(theirs, b.other);
+    remember_outside(&b.conn(), b.chat).unwrap();
+    let before = b.all();
+    for id in [own, theirs] {
+        for action in [Action::Pause, Action::Resume] {
+            for more in [
+                json!({"task": "Sell all."}),
+                json!({"schedule": "every 1m"}),
+                json!({"name": "Other"}),
+                json!({"ai_runs_per_day": 1440}),
+            ] {
+                let call = request(action, id, more);
+                assert!(b.asks(&call).await.is_none(), "{:?}", call);
+                let refused = b.call(&call, None).await.err().unwrap();
+                assert!(refused.ends_with(ONLY_THAT), "{}", refused);
+            }
+        }
+    }
+    assert_eq!(b.all(), before);
+}
+
+/// The rule of the module's doc: what the bot could not have made by itself
+/// in this chat changes only with the trader, whatever of it changes.
+#[tokio::test]
+async fn what_it_could_not_have_made_by_itself_waits_for_the_trader() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    b.turn_on(id, "trading_enabled");
+    for changed in [
+        json!({"name": "Sell all"}),
+        json!({"task": "Buy SBIN."}),
+        json!({"schedule": "tomorrow at 9:20"}),
+        json!({"schedule": "weekdays at 9:20"}),
+        json!({"schedule": "weekdays at 9:20, 5 times"}),
+        json!({"ai_runs_per_day": 5}),
+    ] {
+        let call = request(Action::Change, id, changed);
+        b.approved(call.clone(), MAY_OFFER).await;
+        // The same again changes nothing, so nobody is asked.
+        assert!(b.asks(&call).await.is_none(), "{:?}", call);
+    }
+    // One that searches the web, from a chat that does not.
+    let id = b.done(create(json!({}))).await.id;
+    b.turn_on(id, "web_search");
+    let task = request(Action::Change, id, json!({"task": "Read the news."}));
+    b.approved(task, SEARCHES).await;
+    b.done(request(Action::Pause, id, json!({}))).await;
+    b.approved(request(Action::Resume, id, json!({})), SEARCHES)
+        .await;
+    let searching = By {
+        web_search: true,
+        ..b.by(None)
+    };
+    let task = request(Action::Change, id, json!({"task": "Read more news."}));
+    assert!(question(&b.t.ctx, searching, task).await.is_none());
+    // One the trader gave more runs a day than a bot may set.
+    let id = b.done(create(json!({}))).await.id;
+    let more = request(Action::Change, id, json!({"ai_runs_per_day": 100}));
+    b.approved(more, MORE).await;
+    let task = request(Action::Change, id, json!({"task": "Look at SBIN."}));
+    b.approved(task, MORE).await;
+}
+
+/// One that may offer orders is resumed only with the trader's approval;
+/// every order of it waits all the same.
 #[tokio::test]
 async fn one_that_may_offer_orders_waits_for_the_trader() {
     let b = bench();
     let id = b.done(create(json!({}))).await.id;
-    b.offers_orders(id);
-    b.approved(
-        request(Action::Change, id, json!({"task": "Buy SBIN."})),
-        MAY_OFFER,
-    )
-    .await;
-    b.done(request(Action::Change, id, json!({"name": "Renamed"})))
-        .await;
+    b.turn_on(id, "trading_enabled");
     b.done(request(Action::Pause, id, json!({}))).await;
     let resume = request(Action::Resume, id, json!({}));
     assert!(b.asks(&resume).await.is_none());
@@ -353,14 +419,10 @@ async fn another_bots_is_only_switched() {
     b.move_to(id, b.other);
     b.done(request(Action::Pause, id, json!({}))).await;
     b.done(request(Action::Resume, id, json!({}))).await;
-    for call in [
-        request(Action::Change, id, json!({"name": "Mine"})),
-        request(Action::Resume, id, json!({"task": "Mine."})),
-    ] {
-        let refused = b.call(&call, None).await.err().unwrap();
-        assert!(refused.contains("is Desk's: from this chat"), "{}", refused);
-    }
-    b.offers_orders(id);
+    let change = request(Action::Change, id, json!({"name": "Mine"}));
+    let refused = b.call(&change, None).await.err().unwrap();
+    assert!(refused.contains("is Desk's: from this chat"), "{}", refused);
+    b.turn_on(id, "trading_enabled");
     for call in [
         request(Action::Resume, id, json!({})),
         by_card(Action::Resume, id),

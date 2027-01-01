@@ -3,17 +3,23 @@
 //!
 //! SECURITY: **a bot gives itself nothing more.** An automation it makes is
 //! offered no order tools, and searches the web only where its chat does; no
-//! call turns either on. A call that would have one run more often or more
-//! times a day, that changes what one that may offer orders does, that
-//! resumes such a one or that deletes any waits for the trader, on a card that
-//! shows the automation as it will be stored. So does every call in a chat
-//! that has read text from outside ([`lasting`]). Another bot's automations
-//! are listed, paused, resumed and deleted from here, never made or changed.
-//! In an answer OpenAlgo started itself nothing of this happens at all.
+//! call turns either on. **A call waits for the trader when it leads to
+//! something the bot could not have made by itself in this chat** ([`Done::why`]):
+//! an automation that may offer orders, one that searches the web where the
+//! chat does not, one with more AI runs a day than a bot may set. Any change
+//! of such a one waits, its name too (the run reads it), and so does its
+//! resume. So does one that would run more often, or more times a day, than
+//! the trader set, and every delete; a pause gives nothing and waits for
+//! nobody. In a chat that has read text from outside every call waits
+//! ([`lasting`]). Another bot's automations are listed, paused, resumed and
+//! deleted from here, never made or changed. In an answer OpenAlgo started
+//! itself nothing of this happens at all.
 //!
-//! The card comes from the call carried out and taken back ([`question`]), so
-//! it shows what is stored and not what the model says of it. Its mark names
-//! that change whole, and [`carry_out`] lets through no other.
+//! The trader is shown a card that the call itself drew: it is carried out
+//! and taken back ([`question`]), so the card is what is stored and not what
+//! the model says of it, with what stands now beside it. A pause or a resume
+//! sets nothing else, so a card that says "resume" is a resume. The card's
+//! mark names the change whole, and [`carry_out`] lets through no other.
 
 mod shown;
 
@@ -60,6 +66,8 @@ const ONLY_WHEN_ASKED: &str = "Routines change only when the trader asks in a ch
 const NOT_STORED: &str = "The routines could not be read or stored. Try again.";
 const NOTHING: &str = "Nothing to change: give a name, a task, a schedule or an event.";
 const PAGE_IS_SET: &str = "A routine's page is set when it is made: make a new routine.";
+const ONLY_THAT: &str =
+    "A pause or a resume changes nothing else. Do that first, then change it in a call of its own.";
 const ONE_TRIGGER: &str = "Give a schedule or an event, not both.";
 const ASK_FIRST: &str = "The trader approves this first. Make the call again and they are asked.";
 const MOVED_ON: &str = "What the trader approved has changed since, so nothing was changed. Make the call again: they are asked about it as it is now.";
@@ -68,7 +76,9 @@ const MOVED_ON: &str = "What the trader approved has changed since, so nothing w
 const DELETES: &str = "OpenAlgo always asks before an automation is deleted.";
 const MAY_OFFER: &str = "It may offer you orders, so OpenAlgo asks first.";
 const RUNS_AGAIN: &str = "The bot asks you before it resumes this.";
-const MORE: &str = "It would run more often, or more times a day, than you set.";
+const SEARCHES: &str = "It may search the web, and this chat may not, so OpenAlgo asks first.";
+const MORE: &str =
+    "It would run more often, or more times a day, than you set or than a bot may set without you.";
 
 /// What a call does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,26 +195,35 @@ impl Done {
         self.after.as_ref().or(self.before.as_ref())
     }
 
-    /// Why the change itself waits for the trader, whatever the chat has read.
-    fn why(&self, request: &Request) -> Option<&'static str> {
-        if request.action == Action::Delete {
-            return Some(DELETES);
+    /// Why the change itself waits for the trader, whatever the chat has read:
+    /// it leads to what the bot could not have made by itself in this chat, or
+    /// to more runs than the trader set.
+    fn why(&self, by: &By, request: &Request) -> Option<&'static str> {
+        match request.action {
+            Action::Delete => return Some(DELETES),
+            Action::Pause => return None,
+            _ => {}
         }
         let after = self.after.as_ref()?;
         let offers = after.fields.options.trading_enabled;
         if request.by_card {
             return Some(if offers { MAY_OFFER } else { RUNS_AGAIN });
         }
+        if self.before.as_ref() == Some(after) {
+            return None;
+        }
+        if offers {
+            return Some(MAY_OFFER);
+        }
+        if after.fields.options.web_search && !by.web_search {
+            return Some(SEARCHES);
+        }
         let (limit, times) = match &self.before {
             Some(before) => (before.fields.ai_runs_per_day, busiest_day(before)),
             None => (limits::USUAL, usize::MAX),
         };
-        if after.fields.ai_runs_per_day > limit || busiest_day(after) > times {
-            return Some(MORE);
-        }
-        let task = |routine: &Routine| routine.fields.task.clone();
-        let rewritten = self.before.as_ref().map(task) != Some(task(after));
-        (offers && rewritten).then_some(MAY_OFFER)
+        let more = after.fields.ai_runs_per_day > limit.min(limits::USUAL);
+        (more || busiest_day(after) > times).then_some(MORE)
     }
 }
 
@@ -245,8 +264,7 @@ fn named(tx: &Connection, by: &By, request: &Request) -> Result<Said<Routine>> {
                 number, whose, whose
             )));
         }
-        let only_switch = request.values.is_empty();
-        if !matches!(request.action, Action::Pause | Action::Resume) || !only_switch {
+        if !matches!(request.action, Action::Pause | Action::Resume) {
             return Ok(Err(format!(
                 "Routine #{} is {}'s: from this chat it can only be paused, resumed or deleted. Change it on the Automations page or in a chat with {}.",
                 number, whose, whose
@@ -288,6 +306,9 @@ fn apply(
             before: Some(before),
             after: None,
         }));
+    }
+    if matches!(request.action, Action::Pause | Action::Resume) && !values.is_empty() {
+        return Ok(Err(ONLY_THAT.into()));
     }
     match request.action {
         Action::Pause => values.insert("enabled".into(), json!(false)),
@@ -383,7 +404,7 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
         let Ok(done) = apply(&tx, &by, &request, now, now)? else {
             return Ok(None);
         };
-        let Some(reason) = outside.map(|why| why.reason()).or(done.why(&request)) else {
+        let Some(reason) = outside.map(|why| why.reason()).or(done.why(&by, &request)) else {
             return Ok(None);
         };
         let card = shown::card(&tx, &by, &request, &done)?;
@@ -426,7 +447,7 @@ pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<To
             Some(approved) if approved != mark(&shown::card(&tx, &by, &request, &done)?, at) => {
                 return Ok(Err(MOVED_ON.into()))
             }
-            None if asks || done.why(&request).is_some() => return Ok(Err(ASK_FIRST.into())),
+            None if asks || done.why(&by, &request).is_some() => return Ok(Err(ASK_FIRST.into())),
             _ => {}
         }
         let used_today = match &done.after {
