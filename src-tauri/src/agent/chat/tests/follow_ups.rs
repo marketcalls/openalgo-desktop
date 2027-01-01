@@ -812,7 +812,8 @@ async fn a_button_pressed_beside_a_start_waits_for_it() {
     within("the stopped answer", rest(body)).await;
     settled(&h).await;
     let id = rows(&h, conv)[0].id;
-    let starting = h.ctx().agent.follow_ups().one_start(conv).await;
+    let waiting_list = h.ctx().agent.follow_ups();
+    let starting = waiting_list.one_start(conv).await;
     let caller = Caller {
         user: USER.into(),
         session: h.browser_session().to_string(),
