@@ -18,7 +18,7 @@
 
 use super::bridge::{self, ENDED};
 use super::commands::{self, Command};
-use super::messenger::{tell, Messenger, Out, Sent};
+use super::messenger::{tell, Delivery, Messenger, Out};
 use super::pairing;
 use super::store::Account;
 use crate::messaging::channels::ChannelName;
@@ -186,7 +186,7 @@ pub(super) fn as_written(text: &str) -> Option<String> {
 
 #[async_trait]
 impl Messenger for WhatsApp {
-    async fn send(&self, what: &Out<'_>) -> Sent {
+    async fn send(&self, what: &Out<'_>) -> Delivery {
         let message = match what {
             Out::Words(text) => text.to_string(),
             Out::Request {
@@ -210,8 +210,8 @@ impl Messenger for WhatsApp {
             tracing::warn!("An agent's message did not reach WhatsApp");
         }
         match report.sent.is_empty() {
-            true => Sent::No,
-            false => Sent::Yes,
+            true => Delivery::Not,
+            false => Delivery::Taken,
         }
     }
 

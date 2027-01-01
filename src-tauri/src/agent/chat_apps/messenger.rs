@@ -32,9 +32,9 @@ pub(super) enum Out<'a> {
 
 /// What became of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Sent {
-    Yes,
-    No,
+pub(super) enum Delivery {
+    Taken,
+    Not,
     /// The app asks for a pause first.
     ///
     /// SECURITY: who may be written to is asked again after it. An account can
@@ -42,17 +42,17 @@ pub(super) enum Sent {
     NotYet(Duration),
 }
 
-impl Sent {
+impl Delivery {
     /// Not sent, for an app that asks to try again in `pause`.
-    pub(super) fn after(pause: Option<Duration>) -> Sent {
+    pub(super) fn after(pause: Option<Duration>) -> Delivery {
         let pause = pause.filter(|pause| *pause <= LONGEST_PAUSE);
-        pause.map_or(Sent::No, Sent::NotYet)
+        pause.map_or(Delivery::Not, Delivery::NotYet)
     }
 }
 
 #[async_trait]
 pub(super) trait Messenger: Send + Sync {
-    async fn send(&self, what: &Out<'_>) -> Sent;
+    async fn send(&self, what: &Out<'_>) -> Delivery;
 
     /// Show for the next few seconds that the bot is at work.
     async fn working(&self);
@@ -91,10 +91,10 @@ pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Box<dyn
 }
 
 /// Send `account` one message, once.
-pub(super) async fn send_once(app: &Arc<AppState>, account: &Account, what: &Out<'_>) -> Sent {
+pub(super) async fn send_once(app: &Arc<AppState>, account: &Account, what: &Out<'_>) -> Delivery {
     match to(app, account).await {
         Some(way) => way.send(what).await,
-        None => Sent::No,
+        None => Delivery::Not,
     }
 }
 
@@ -102,11 +102,11 @@ pub(super) async fn send_once(app: &Arc<AppState>, account: &Account, what: &Out
 /// whether the app took it.
 async fn send(app: &Arc<AppState>, account: &Account, what: &Out<'_>) -> bool {
     let mut sent = send_once(app, account, what).await;
-    if let Sent::NotYet(pause) = sent {
+    if let Delivery::NotYet(pause) = sent {
         tokio::time::sleep(pause).await;
         sent = send_once(app, account, what).await;
     }
-    sent == Sent::Yes
+    sent == Delivery::Taken
 }
 
 /// `text` as it may leave OpenAlgo; none when it could not be looked at, and

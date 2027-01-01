@@ -5,7 +5,7 @@
 
 use super::bridge;
 use super::held::answer_in;
-use super::messenger::{leaves, Messenger, Out, Sent};
+use super::messenger::{leaves, Delivery, Messenger, Out};
 use super::store::Account;
 use crate::messaging::telegram::api::BotApi;
 use crate::messaging::telegram::TelegramService;
@@ -93,7 +93,7 @@ impl Press {
 
 #[async_trait]
 impl Messenger for Telegram {
-    async fn send(&self, what: &Out<'_>) -> Sent {
+    async fn send(&self, what: &Out<'_>) -> Delivery {
         let message = match what {
             Out::Words(text) => self.message(text),
             Out::Request {
@@ -112,10 +112,10 @@ impl Messenger for Telegram {
             }
         };
         let Err(refused) = self.api.call("sendMessage", message).await else {
-            return Sent::Yes;
+            return Delivery::Taken;
         };
         tracing::warn!("An agent's message was not sent to Telegram: {}", refused);
-        Sent::after(refused.retry_after().map(Duration::from_secs))
+        Delivery::after(refused.retry_after().map(Duration::from_secs))
     }
 
     async fn working(&self) {

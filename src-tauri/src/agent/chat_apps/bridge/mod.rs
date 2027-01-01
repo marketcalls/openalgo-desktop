@@ -24,7 +24,7 @@ mod reading;
 pub(super) use deciding::ENDED;
 pub(crate) use deciding::press;
 
-use super::messenger::{self, leaves, tell, Out, Sent};
+use super::messenger::{self, leaves, tell, Delivery, Out};
 use super::pairing;
 use super::questions::{self, Answered};
 use super::store::{self, Account, Pairing};
@@ -397,16 +397,16 @@ impl Turn {
     /// app took it.
     async fn deliver(&self, app: &Arc<AppState>, what: &Out<'_>) -> bool {
         let mut sent = self.deliver_once(app, what).await;
-        if let Sent::NotYet(pause) = sent {
+        if let Delivery::NotYet(pause) = sent {
             tokio::time::sleep(pause).await;
             sent = self.deliver_once(app, what).await;
         }
-        sent == Sent::Yes
+        sent == Delivery::Taken
     }
 
-    async fn deliver_once(&self, app: &Arc<AppState>, what: &Out<'_>) -> Sent {
+    async fn deliver_once(&self, app: &Arc<AppState>, what: &Out<'_>) -> Delivery {
         if !self.goes_on(app).await {
-            return Sent::No;
+            return Delivery::Not;
         }
         messenger::send_once(app, &self.account, what).await
     }
