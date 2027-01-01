@@ -3,7 +3,7 @@
 //! (security review, 2026-10-27), and a close brings one position to zero.
 
 use super::deciding::{sent_to, waiting, WAITS};
-use super::telegram_kit::{button, Telegram};
+use super::telegram_kit::{button, press, Telegram, TRADER};
 use crate::agent::chat::approval::ONLY_THERE;
 use crate::agent::chat::tests::{bots::live, within};
 use crate::agent::chat::Caller;
@@ -81,8 +81,12 @@ impl Asking {
     /// press of Approve.
     async fn approved(&self, request: &Value) -> Vec<(String, i64)> {
         let approve = button(request, "Approve").unwrap();
-        self.t.presses(7, &approve).await;
-        self.t.fake.asked("editMessageText", 1).await;
+        let mut update = press(TRADER, TRADER, 7, &approve);
+        update["callback_query"]["message"]["text"] = request["text"].clone();
+        self.t.gets(update).await;
+        let edited = self.t.fake.asked("editMessageText", 1).await.swap_remove(0);
+        let taken = text(&edited).ends_with("Approved. Your bot goes on.");
+        assert!(taken, "{}", edited);
         self.t.settled().await;
         self.orders()
     }
@@ -251,6 +255,8 @@ async fn an_approval_whose_position_cannot_be_kept_is_not_taken() {
     drop(conn);
     let approve = button(&request, "Approve").unwrap();
     s.t.presses(7, &approve).await;
+    let told = s.t.fake.told(3).await.swap_remove(2);
+    assert!(!told.starts_with("Approved"), "{}", told);
     s.t.settled().await;
     assert!(s.orders().is_empty());
     assert_eq!(waiting(&s.t.h).await.len(), 1, "it waits on");
