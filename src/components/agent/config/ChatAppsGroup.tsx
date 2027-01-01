@@ -5,6 +5,7 @@ import {
   agentErrorMessage,
   agentQueryKeys,
   type ChannelListing,
+  type ChatAppKind,
   type ChatChannel,
   listChannels,
   makePairingCode,
@@ -12,11 +13,12 @@ import {
   turnOnChannel,
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
+import { ChatAppConnection } from './ChatAppConnection'
 import { AnswerSwitch, EndButton, type Kind, TradingSwitch } from './ChatAppSwitches'
 import { CopyButton } from './CopyButton'
 import { CHANNELS } from './chatAppNames'
 import { SettingsGroup, SettingsItem } from './SettingsList'
-import { telegramStatus, whatsappStatus } from './settingsStatus'
+import { chatAppStatus, telegramStatus, whatsappStatus } from './settingsStatus'
 import { useSecondsLeft } from './useSecondsLeft'
 
 export {
@@ -30,11 +32,13 @@ export {
   WHATSAPP_TRADING_LABEL,
 } from './ChatAppSwitches'
 
+const CONNECTED_APPS: ChatAppKind[] = ['slack', 'discord']
+const APP_TITLE: Record<ChatAppKind, string> = { slack: 'Slack', discord: 'Discord' }
+
 /**
  * The chat apps the trader talks to their bots from: Telegram, paired with a
- * one-time code, and WhatsApp, turned on by the trader who linked it.
- *
- * Desktop: the web's other apps join as they are built.
+ * one-time code; WhatsApp, turned on by the trader who linked it; and Slack and
+ * Discord, connected with the trader's own app and then paired with a code.
  */
 export function ChatAppsGroup() {
   const [open, setOpen] = useState<Kind | null>(null)
@@ -76,6 +80,27 @@ export function ChatAppsGroup() {
           <TurnOnWhatsApp device={listing.data?.whatsapp ?? null} />
         )}
       </SettingsItem>
+      {CONNECTED_APPS.map((kind) => {
+        const status = listing.data?.[kind] ?? null
+        const connected = status?.tokens === 'set'
+        return (
+          <SettingsItem
+            key={kind}
+            title={APP_TITLE[kind]}
+            status={chatAppStatus(kind, listing.data, listing.isError)}
+            action={connected ? 'Manage' : 'Connect'}
+            open={open === kind}
+            onToggle={() => toggle(kind)}
+          >
+            <ChatAppConnection
+              key={status?.channel_id ?? ''}
+              kind={kind}
+              status={status}
+              paired={pairedOf(kind)}
+            />
+          </SettingsItem>
+        )
+      })}
     </SettingsGroup>
   )
 }

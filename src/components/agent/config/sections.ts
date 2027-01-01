@@ -27,7 +27,12 @@ export const CONFIG_SECTIONS = [
     hint: 'Orders from the agent and their limits',
     wide: false,
   },
-  { slug: 'chat-apps', title: 'Chat apps', hint: 'Talk to your bots from Telegram', wide: false },
+  {
+    slug: 'chat-apps',
+    title: 'Chat apps',
+    hint: 'Telegram, WhatsApp, Slack and Discord',
+    wide: false,
+  },
   { slug: 'connectors', title: 'Connectors', hint: 'Tools from MCP servers', wide: false },
   { slug: 'web-search', title: 'Web search', hint: 'Search and page reading', wide: false },
   { slug: 'voice', title: 'Voice', hint: 'Talk to the agent', wide: false },
