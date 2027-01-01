@@ -214,13 +214,23 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 
 /// Mark the chat, for good, as one whose answers may follow text from
 /// outside that no stored run shows: an uploaded skill's description, which
-/// is in the prompt alone. Called before the model is asked, so that neither
-/// a stop nor a crash loses it.
+/// is in the prompt alone, or what came with a message OpenAlgo started an
+/// answer with. Called before the model is asked, so that neither a stop nor
+/// a crash loses it.
 pub fn remember_outside(conn: &Connection, chat: i64) -> Result<()> {
     conn.execute(
         "UPDATE ag_conversation SET read_outside = 1 WHERE id = ?1 AND read_outside = 0",
         [chat],
     )?;
+    Ok(())
+}
+
+/// What a bot said in one chat is written into another, a report say: the
+/// other has read whatever the first has. In the transaction that writes it.
+pub fn carry_outside(conn: &Connection, from: i64, into: i64) -> Result<()> {
+    if has_read_outside(conn, from)? {
+        remember_outside(conn, into)?;
+    }
     Ok(())
 }
 

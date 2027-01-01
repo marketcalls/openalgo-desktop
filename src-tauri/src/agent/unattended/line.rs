@@ -37,8 +37,16 @@ pub const MAX_WAIT: Duration = Duration::from_secs(10 * 60);
 /// What one source may offer at once; the rest is offered as these start.
 pub const DUE_AT_ONCE: usize = 200;
 
+/// Until work whose start came to nothing is tried again: its chat answers,
+/// say, or waits for the trader.
+pub const TRY_AGAIN: Duration = Duration::from_secs(15);
+
 /// Why work that waited [`MAX_WAIT`] did not start.
 pub const WAITED_TOO_LONG: &str = "Skipped: it waited too long behind other runs.";
+
+/// The same, where it was the chat it was for that had no room.
+pub const CHAT_NOT_FREE: &str =
+    "Skipped: for ten minutes its chat was answering, or was waiting for you.";
 
 /// Why an earlier time did not start once the next one of the same work had
 /// come.
@@ -56,7 +64,9 @@ pub struct Key {
 pub trait Job: Send + Sync {
     /// Claim it in its table, then start it in `slot`; true when it started.
     /// The claim is the source's own: two looks, or a look and the trader,
-    /// may reach for the same row, and one of them gets it.
+    /// may reach for the same row, and one of them gets it. What did not
+    /// start and is still due is tried again after [`TRY_AGAIN`], its wait
+    /// counting on.
     async fn start(&self, app: &Arc<AppState>, slot: Slot) -> bool;
 
     /// It was due at `due` and did not start; `why` is for the trader.
@@ -84,6 +94,31 @@ struct Waiting {
     key: Key,
     due: DateTime<Utc>,
     since: DateTime<Utc>,
+    /// Its last start came to nothing: not before then.
+    again: Option<DateTime<Utc>>,
+    /// Since it waits, a start of it has come to nothing.
+    tried: bool,
+}
+
+impl Waiting {
+    fn new(work: &Work, now: DateTime<Utc>) -> Self {
+        Self {
+            key: work.key,
+            due: work.due,
+            since: now,
+            again: None,
+            tried: false,
+        }
+    }
+
+    /// Its turn may come now. A clock that was set back holds it up no
+    /// longer than [`TRY_AGAIN`].
+    fn may_start(&self, now: DateTime<Utc>) -> bool {
+        self.again.is_none_or(|again| {
+            let left = (again - now).to_std().unwrap_or_default();
+            left.is_zero() || left > TRY_AGAIN
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -122,7 +157,9 @@ impl Drop for Slot {
         let waits = {
             let mut inner = self.inner.lock();
             inner.open = inner.open.saturating_sub(1);
-            !inner.waiting.is_empty()
+            // What is tried again later has no use for the place: a start
+            // that came to nothing wakes the clock for nobody but the others.
+            inner.waiting.iter().any(|w| w.again.is_none())
         };
         if waits {
             self.bell.notify_one();
@@ -134,7 +171,7 @@ impl Drop for Slot {
 enum Step {
     Start(Slot),
     Wait,
-    Skip,
+    Skip(&'static str),
 }
 
 /// The waiting line.
@@ -171,10 +208,10 @@ impl Line {
         for work in due {
             match self.step(&work, now) {
                 Step::Wait => {}
-                Step::Skip => work.job.skip(app, work.due, WAITED_TOO_LONG).await,
+                Step::Skip(why) => work.job.skip(app, work.due, why).await,
                 Step::Start(slot) => {
                     if work.job.start(app, slot).await {
-                        self.inner.lock().last_start = Some(now);
+                        self.started(work.key, now);
                     }
                 }
             }
@@ -198,11 +235,10 @@ impl Line {
             if let Some(earlier) = moved.filter(|_| work.newer_due_replaces) {
                 passed.push((work.job.clone(), earlier.due));
             }
-            inner.waiting.push(Waiting {
-                key: work.key,
-                due: work.due,
-                since: was.filter(|w| w.due == work.due).map_or(now, |w| w.since),
-            });
+            let was = was.filter(|w| w.due == work.due).copied();
+            let mut waits = was.unwrap_or_else(|| Waiting::new(work, now));
+            waits.again = waits.again.filter(|_| !waits.may_start(now));
+            inner.waiting.push(waits);
         }
         inner.waiting.extend(
             before
@@ -214,18 +250,21 @@ impl Line {
     }
 
     /// What becomes of `work` now. Taken under one lock: a slot is never
-    /// counted twice, and what leaves the line is off it.
+    /// counted twice. What is started keeps its place until it has: when that
+    /// comes to nothing it has waited since it came, not since then.
     fn step(&self, work: &Work, now: DateTime<Utc>) -> Step {
         let mut inner = self.inner.lock();
         let Some(at) = inner.waiting.iter().position(|w| w.key == work.key) else {
             return Step::Wait;
         };
-        let waited = (now - inner.waiting[at].since).to_std().unwrap_or_default();
+        let waits = inner.waiting[at];
+        let waited = (now - waits.since).to_std().unwrap_or_default();
         if waited >= MAX_WAIT {
             inner.waiting.remove(at);
-            return Step::Skip;
+            let chat = work.held || waits.tried;
+            return Step::Skip(if chat { CHAT_NOT_FREE } else { WAITED_TOO_LONG });
         }
-        if work.held {
+        if work.held || !waits.may_start(now) {
             return Step::Wait;
         }
         if inner.open >= MAX_AI_TURNS {
@@ -241,9 +280,17 @@ impl Line {
         if !inner.spacing(now).is_zero() {
             return Step::Wait;
         }
-        inner.waiting.remove(at);
+        inner.waiting[at].again = Some(now + TRY_AGAIN);
+        inner.waiting[at].tried = true;
         inner.open += 1;
         Step::Start(self.slot())
+    }
+
+    /// It answers, and waits no more.
+    fn started(&self, key: Key, now: DateTime<Utc>) {
+        let mut inner = self.inner.lock();
+        inner.waiting.retain(|w| w.key != key);
+        inner.last_start = Some(now);
     }
 
     fn slot(&self) -> Slot {

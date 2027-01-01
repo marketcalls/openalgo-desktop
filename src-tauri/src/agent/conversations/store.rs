@@ -689,8 +689,13 @@ pub fn delete_runs(conn: &Connection, run_ids: &[String]) -> Result<usize> {
 }
 
 /// Runs a crash or quit left `running`: they never finished, so they are
-/// not history.
+/// not history. An approval that was being carried out then was given, and
+/// its run is over.
 pub fn close_interrupted_runs(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    conn.execute(
+        "UPDATE ag_paused_run SET state = 'done' WHERE state = 'resuming'",
+        [],
+    )?;
     Ok(conn.execute(
         "UPDATE ag_run SET status = 'error', updated_at = ?1 WHERE status = 'running'",
         [stamp(now)],

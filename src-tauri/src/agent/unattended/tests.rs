@@ -4,8 +4,8 @@
 
 use super::clock::{look, LOOK_EVERY};
 use super::line::{
-    Job, Key, Line, Slot, Work, DUE_AT_ONCE, MAX_AI_TURNS, MAX_WAIT, PASSED_BY, START_SPACING,
-    WAITED_TOO_LONG,
+    Job, Key, Line, Slot, Work, CHAT_NOT_FREE, DUE_AT_ONCE, MAX_AI_TURNS, MAX_WAIT, PASSED_BY,
+    START_SPACING, TRY_AGAIN, WAITED_TOO_LONG,
 };
 use super::Source;
 use crate::agent::tools::testkit::friday_morning;
@@ -27,8 +27,11 @@ struct Book {
     started: Mutex<Vec<i64>>,
     skipped: Mutex<Vec<(i64, DateTime<Utc>, String)>>,
     slots: Mutex<Vec<Slot>>,
-    /// Starts are refused: the work is not wanted any more, say.
+    /// Starts are refused: the work is not wanted any more, say, or its chat
+    /// answers.
     refuses: AtomicBool,
+    /// How many starts were tried.
+    tries: AtomicUsize,
 }
 
 struct Noted {
@@ -39,6 +42,7 @@ struct Noted {
 #[async_trait]
 impl Job for Noted {
     async fn start(&self, _: &Arc<AppState>, slot: Slot) -> bool {
+        self.book.tries.fetch_add(1, Ordering::SeqCst);
         if self.book.refuses.load(Ordering::SeqCst) {
             return false;
         }
@@ -242,7 +246,10 @@ async fn work_that_is_held_keeps_its_place_and_lets_the_next_one_by() {
     assert_eq!(b.line.ahead_of(key(1)), Some(0));
     let due = vec![held.clone()];
     b.line.offer(&b.t.ctx, due, &[], after(601)).await;
-    assert_eq!(b.book.skipped.lock()[0].0, 1);
+    assert_eq!(
+        *b.book.skipped.lock(),
+        [(1, ten(), CHAT_NOT_FREE.to_string())]
+    );
 }
 
 /// "Run now" is the trader's: ahead of the line, and not past the limit.
@@ -297,6 +304,54 @@ async fn a_start_that_came_to_nothing_costs_no_slot_and_no_time() {
     b.book.refuses.store(false, Ordering::SeqCst);
     b.offer([5], ten()).await;
     assert_eq!(b.started(), [5]);
+}
+
+/// Its chat answers, or waits for the trader, each time it is tried: it is
+/// tried every fifteen seconds and not at every look, its place is given back
+/// without waking the clock for it again, and its ten minutes are counted
+/// from when it came. An answer about 10:00 never comes at 11:00.
+#[tokio::test]
+async fn work_whose_chat_stays_busy_is_tried_now_and_then_and_skipped_in_time() {
+    let b = bench();
+    b.book.refuses.store(true, Ordering::SeqCst);
+    let tries = || b.book.tries.load(Ordering::SeqCst);
+    let wait = i64::try_from(MAX_WAIT.as_secs()).unwrap();
+    let again = i64::try_from(TRY_AGAIN.as_secs()).unwrap();
+    for second in 0..wait {
+        b.offer([1], after(second)).await;
+        assert!(!b.rang(), "at {} s", second);
+        assert_eq!(tries() as i64, second / again + 1, "at {} s", second);
+    }
+    assert!(b.book.skipped.lock().is_empty());
+    b.book.refuses.store(false, Ordering::SeqCst);
+    b.offer([1], after(wait)).await;
+    assert_eq!(
+        *b.book.skipped.lock(),
+        [(1, ten(), CHAT_NOT_FREE.to_string())]
+    );
+    assert!(b.started().is_empty());
+}
+
+/// One that stays busy keeps its turn and holds up nobody, and starts as soon
+/// as it is tried again with its chat free; a clock set back does not put
+/// that off.
+#[tokio::test]
+async fn work_that_was_tried_in_vain_lets_the_others_by_and_starts_later() {
+    for set_back in [false, true] {
+        let b = bench();
+        b.book.refuses.store(true, Ordering::SeqCst);
+        b.offer([1], ten()).await;
+        b.book.refuses.store(false, Ordering::SeqCst);
+        b.offer([1, 2], after(1)).await;
+        assert_eq!(b.started(), [2]);
+        assert_eq!(b.line.ahead_of(key(1)), Some(0));
+        b.book.slots.lock().clear();
+        assert!(!b.rang(), "it is looked at in time anyway");
+        b.offer([1, 2], after(if set_back { -3600 } else { 15 }))
+            .await;
+        assert_eq!(b.started(), [2, 1]);
+        assert_eq!(b.line.ahead_of(key(1)), None);
+    }
 }
 
 // ------------------------------------------------------------- the clock

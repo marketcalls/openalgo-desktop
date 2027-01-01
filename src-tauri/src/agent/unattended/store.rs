@@ -3,7 +3,8 @@
 //! trader's own.
 
 use super::Opening;
-use crate::agent::conversations::store::{insert_message, open_approvals, NewMessage};
+use crate::agent::bots::lasting::remember_outside;
+use crate::agent::conversations::store::{awaits_trader, insert_message, NewMessage};
 use crate::db::sqlite::migrations::add_column;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
@@ -20,14 +21,18 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 pub enum Opened {
     /// It is the chat's newest message, with this id.
     Stored(i64),
-    /// An approval is open in the chat: no answer starts past it.
+    /// An approval is open in the chat, or it ends with a question to the
+    /// trader: no answer starts past either, as none of theirs that waits
+    /// does ([`awaits_trader`]). What they answer would be read as the answer
+    /// to something else.
     WaitsForTrader,
     NoChat,
 }
 
-/// Store the message an answer is started with, unless an approval is open in
-/// its chat: both in one transaction, since the chat is held for the answer
-/// by then and no other can come up in it.
+/// Store the message an answer is started with, unless its chat waits for
+/// the trader: both in one transaction, since the chat is held for the answer
+/// by then and nothing else can come up in it. A chat whose message carries
+/// text from outside has read it from here on, before the model does.
 pub fn open(
     conn: &Connection,
     opening: &Opening,
@@ -35,7 +40,7 @@ pub fn open(
     now: DateTime<Utc>,
 ) -> Result<Opened> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
-    if !open_approvals(&tx, opening.conversation, now)?.is_empty() {
+    if awaits_trader(&tx, opening.conversation, now)? {
         return Ok(Opened::WaitsForTrader);
     }
     let row = NewMessage {
@@ -49,6 +54,9 @@ pub fn open(
     let Some(stored) = insert_message(&tx, opening.conversation, &row, now)? else {
         return Ok(Opened::NoChat);
     };
+    if opening.carries_outside {
+        remember_outside(&tx, opening.conversation)?;
+    }
     tx.commit()?;
     Ok(Opened::Stored(stored.id))
 }
@@ -77,6 +85,12 @@ pub fn paused(conn: &Connection) -> Result<Vec<(String, String)>> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(found)
+}
+
+/// The state of a run's approval; none when it never asked for one.
+pub fn state_of(conn: &Connection, run_id: &str) -> Result<Option<String>> {
+    let state = "SELECT state FROM ag_paused_run WHERE run_id = ?1";
+    Ok(conn.query_row(state, [run_id], |r| r.get(0)).optional()?)
 }
 
 /// End an approval that is in `state`: `paused` while nobody has given it,

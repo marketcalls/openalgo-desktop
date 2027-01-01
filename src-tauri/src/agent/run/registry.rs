@@ -296,6 +296,15 @@ impl LiveTurns {
         self.running(conversation).is_some()
     }
 
+    /// Whether a run has not been told of as over: until its chat is free.
+    pub fn is_live(&self, run_id: &str) -> bool {
+        let inner = self.inner.lock();
+        inner
+            .turns
+            .iter()
+            .any(|t| !t.is_over() && t.run_id() == run_id)
+    }
+
     /// A chat's answer that is not in it yet.
     pub fn running(&self, conversation: i64) -> Option<Arc<LiveTurn>> {
         self.inner

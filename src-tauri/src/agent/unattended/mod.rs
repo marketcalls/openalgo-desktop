@@ -19,7 +19,7 @@
 //! - **Every order waits for the trader**, as in an answer they asked for: it
 //!   is the same run ([`crate::agent::run`]), with the same tools, guard,
 //!   kill switch and limits. Nothing here approves anything, and no answer
-//!   starts in a chat past an approval that is open in it.
+//!   starts in a chat past an approval or a question that waits in it.
 //! - **It runs while somebody is signed in and never otherwise.** It is
 //!   started in the app's own session ([`crate::session::of_the_app`]), which
 //!   ends with the last signed-in browser: at a sign-out, a lock, a password
@@ -103,6 +103,13 @@ pub struct Opening {
     /// What the trader typed when they set it, where its searches are to be
     /// built from that and not from their last message in the chat.
     pub search_words: Option<String>,
+    /// [`Opening::message`] holds text from outside OpenAlgo: a webhook's
+    /// body, what changed on a page, a broker's own words. The chat has read
+    /// it from then on
+    /// ([`has_read_outside`](crate::agent::bots::lasting::has_read_outside)),
+    /// so what the trader asks there later is not taken for the only voice
+    /// in it.
+    pub carries_outside: bool,
 }
 
 /// How asking for an answer went.
@@ -110,8 +117,8 @@ pub struct Opening {
 pub enum TurnStart {
     /// It runs, and holds its slot until it ends.
     Started { run_id: String },
-    /// Worth asking again soon: the chat answers, an approval is open in it,
-    /// or nobody is signed in any more.
+    /// Worth asking again soon: the chat answers, waits for the trader (an
+    /// approval, a question), or nobody is signed in any more.
     Busy,
     /// It did not start; why, in words the trader reads.
     Refused(String),
@@ -197,7 +204,45 @@ pub trait Source: Send + Sync {
     /// An answer OpenAlgo started has ended, whichever source started it. It
     /// is in its chat; the chat is not free yet, so this waits for no
     /// network.
+    ///
+    /// It may come before [`start`] has returned, and it does not come at all
+    /// when the app or the answer's task dies. So a source writes the run's
+    /// id only to a row that is still claimed, and in [`Source::due`] asks
+    /// for every row it has running or waiting whether that holds
+    /// ([`standing`]).
     async fn ended(&self, _app: &Arc<AppState>, _end: &TurnEnd) {}
+}
+
+/// What a run OpenAlgo started is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// It answers. [`Source::ended`] has not been told.
+    Runs,
+    /// A call in it waits for the trader.
+    Waits,
+    /// It neither runs nor waits, and never will again. A row that is not
+    /// closed by now was never told: its answer broke off with the app, or
+    /// its approval was never given.
+    Over,
+}
+
+/// What became of a run. Close a row with what it was when it was read
+/// (`WHERE status = ..`): the run may have been told of as over meanwhile.
+pub async fn standing(app: &Arc<AppState>, run_id: &str) -> Result<Standing> {
+    let runs = app.agent.runs();
+    if runs.is_live(run_id) {
+        return Ok(Standing::Runs);
+    }
+    let run = run_id.to_string();
+    let state = app
+        .blocking(move |ctx| store::state_of(&*ctx.sqlite.conn()?, &run))
+        .await?;
+    Ok(match state.as_deref() {
+        Some("paused") => Standing::Waits,
+        // Given since the first look at it, which began to run before that.
+        _ if runs.is_live(run_id) => Standing::Runs,
+        _ => Standing::Over,
+    })
 }
 
 /// Every kind of work OpenAlgo starts itself, one line each.
