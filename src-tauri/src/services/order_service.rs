@@ -71,9 +71,10 @@ impl Route {
     /// Whether this call goes to the sandbox: analyzer mode, unless the
     /// caller already decided live. Read once per request and passed down;
     /// a mode that cannot be read refuses the request instead of sending it
-    /// live.
+    /// live. A request that may only reach the sandbox goes there, whatever
+    /// the caller decided.
     pub fn analyze(&self, ctx: &AppState) -> Result<bool, Reply> {
-        if self.force_live {
+        if self.force_live && !super::sandbox_only::applies() {
             return Ok(false);
         }
         analyze_mode(ctx)
@@ -99,14 +100,16 @@ impl Route {
 // A new order from an API-key client in Semi-Auto mode is queued in the
 // Action Center instead of being executed; see `super::order_router`.
 
-/// Queue the order for approval when the route is subject to Semi-Auto.
+/// Queue the order for approval when the route is subject to Semi-Auto. One
+/// that may only reach the sandbox is never queued: its approval would send
+/// it by the platform's mode.
 pub fn route_to_pending(
     ctx: &AppState,
     api_type: &str,
     req: &Value,
     route: Route,
 ) -> Option<Reply> {
-    if route.internal {
+    if route.internal || super::sandbox_only::applies() {
         return None;
     }
     super::order_router::queue_if_semi_auto(ctx, api_type, req, route.force_live)

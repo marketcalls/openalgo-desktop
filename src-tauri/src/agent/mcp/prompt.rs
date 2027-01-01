@@ -6,7 +6,7 @@
 
 use super::registry::McpServerSpec;
 use crate::agent::contract::policy::SectionSource;
-use crate::agent::contract::tool::{Capabilities, Surface};
+use crate::agent::contract::tool::{BotScope, Capabilities, Surface};
 use crate::agent::prompts::PromptSection;
 use crate::state::AppState;
 use std::collections::BTreeSet;
@@ -98,11 +98,12 @@ impl SectionSource for ExternalDataSection {
         app: &AppState,
         surface: Surface,
         caps: &Capabilities,
+        scope: &BotScope,
     ) -> Vec<PromptSection> {
         if !caps.mcp_enabled {
             return Vec::new();
         }
-        mcp_prompt_section(&app.agent.mcp().for_surface(app, surface))
+        mcp_prompt_section(&app.agent.mcp().offered(app, surface, scope))
             .into_iter()
             .collect()
     }

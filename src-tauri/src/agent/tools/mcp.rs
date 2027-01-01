@@ -66,7 +66,11 @@ pub const GROUP: ToolGroup = ToolGroup {
 };
 
 fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    let servers = ctx.app.agent.mcp().for_surface(&ctx.app, ctx.surface);
+    let servers = ctx
+        .app
+        .agent
+        .mcp()
+        .offered(&ctx.app, ctx.surface, &ctx.scope);
     [
         ("list_mcp_tools", Which::List),
         ("call_mcp_tool", Which::Call),

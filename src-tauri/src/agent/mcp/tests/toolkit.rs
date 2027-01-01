@@ -2,7 +2,9 @@
 //! boundary, against the web's two stand-in servers.
 
 use crate::agent::contract::policy::SectionSource;
-use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{
+    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolOutcome,
+};
 use crate::agent::mcp::prompt::{mcp_prompt_section, ExternalDataSection, MCP_SECTION_KEY};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
@@ -468,7 +470,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
             &ctx(app.clone(), surface, caps),
         );
         assert!(groups.iter().any(|g| g.key == "mcp"));
-        let sections = ExternalDataSection.sections(app, surface, &caps);
+        let sections = ExternalDataSection.sections(app, surface, &caps, &BotScope::default());
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].key, MCP_SECTION_KEY);
     }
@@ -482,7 +484,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     );
     assert!(!groups.iter().any(|g| g.key == "mcp"));
     assert!(ExternalDataSection
-        .sections(app, Surface::Chat, &caps)
+        .sections(app, Surface::Chat, &caps, &BotScope::default())
         .is_empty());
     // Switched on again but with no connector on: still withheld.
     let on = json!({"mcp_enabled": true}).as_object().cloned().unwrap();

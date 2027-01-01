@@ -6,7 +6,7 @@
 
 use super::plans::smart_order;
 use super::{reads, smart};
-use crate::agent::contract::tool::{Capabilities, Surface, ToolCtx};
+use crate::agent::contract::tool::{BotScope, Capabilities, Surface, ToolCtx};
 use crate::agent::contract::viz::VizSink;
 use crate::agent::safety::previews;
 use crate::services::apikey_service::ApiKeyService;
@@ -44,6 +44,7 @@ pub async fn smart_order_preview(
         user_id: user.to_string(),
         api_key: key,
         caps: Capabilities::default(),
+        scope: BotScope::default(),
         analyzer_mode: false,
         operator_message: String::new(),
         operator_history: String::new(),

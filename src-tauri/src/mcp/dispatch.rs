@@ -33,6 +33,7 @@
 //! * a cap of [`MAX_REPLY_BYTES`] on the reply body read back.
 
 use crate::services::apikey_service::ApiKeyService;
+use crate::services::sandbox_only::{self, SandboxOnly};
 use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -161,7 +162,9 @@ pub fn api_key(ctx: &AppState) -> String {
 /// Hand `req` to the `/api/v1` handler stack in process, as a client at
 /// `caller` (the rate limiter's key), and read the answer within `timeout`.
 /// Shared by MCP and the Agent's tools, each with its own address so
-/// neither spends the other's request budget.
+/// neither spends the other's request budget. A request marked
+/// [`SandboxOnly`] reaches the sandbox and never the broker's account; one
+/// to an endpoint outside that list is not sent.
 pub async fn run_as(
     ctx: &Arc<AppState>,
     caller: IpAddr,
@@ -172,6 +175,14 @@ pub async fn run_as(
         if !budget.charge(ctx) {
             return Err(Transport::Budget);
         }
+    }
+    let to_sandbox = req.extensions().get::<SandboxOnly>().is_some();
+    if to_sandbox && !sandbox_only::may_call(req.uri().path()) {
+        tracing::error!(
+            "Not sent: {} is not open to a request that may only reach the sandbox",
+            req.uri().path()
+        );
+        return Err(Transport::NotSent);
     }
     req.extensions_mut()
         .insert(ConnectInfo(SocketAddr::new(caller, 0)));
@@ -191,10 +202,8 @@ pub async fn run_as(
         let _counted = counted;
         // From here the request is in the handlers' hands: whatever goes
         // wrong may come after an order reached the broker (MCP-01).
-        let out = match std::panic::AssertUnwindSafe(router.oneshot(req))
-            .catch_unwind()
-            .await
-        {
+        let handled = sandbox_only::within(to_sandbox, router.oneshot(req));
+        let out = match std::panic::AssertUnwindSafe(handled).catch_unwind().await {
             Ok(Ok(resp)) => {
                 let status = resp.status().as_u16();
                 let outcome_unknown = resp

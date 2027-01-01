@@ -40,28 +40,54 @@ pub const STRATEGY_LABEL: &str = "OpenAlgo Assistant";
 /// The product codes, in the web's order.
 pub const PRODUCTS: [&str; 3] = ["CNC", "NRML", "MIS"];
 
+const LIVE: &str = "live";
+const ANALYZE: &str = "analyze";
+
 const ANALYZE_NOTE: &str = "Analyzer mode is on, so these are sandbox figures and not the live broker account. Say so when you report them.";
+
+/// The same for a bot that trades in the sandbox (the web's `_PAPER_NOTE`,
+/// in the desktop's words).
+const SANDBOX_BOT_NOTE: &str = "This bot trades in the sandbox, so these are sandbox figures and not the live broker account. Say so when you report them.";
 
 const UNEXPECTED_SHAPE_NOTE: &str = "The broker returned this book in a shape OpenAlgo does not recognise as a row list, so it is passed through unchanged. Read it as it is rather than assuming the book is empty.";
 
-/// Which account a figure just read came from: `analyze` when analyzer mode
-/// is on, else `live`, read now from the switch the services consult; the
-/// run's belief is used only when the setting cannot be read.
+/// Which account a figure just read came from: `analyze` for the sandbox,
+/// else `live`, by what the services route on ([`ToolCtx::sandbox_now`]);
+/// the run's belief is used only when the setting cannot be read.
 pub fn current_mode(ctx: &ToolCtx) -> &'static str {
-    match ctx.app.sqlite.get_analyze_mode() {
-        Ok(true) => "analyze",
-        Ok(false) => "live",
+    match ctx.sandbox_now() {
+        Ok(true) => ANALYZE,
+        Ok(false) => LIVE,
         Err(e) => {
             tracing::error!(
                 "Could not read the analyzer mode for an agent tool result: {}",
                 e
             );
             if ctx.analyzer_mode {
-                "analyze"
+                ANALYZE
             } else {
-                "live"
+                LIVE
             }
         }
+    }
+}
+
+/// What a figure just read says about itself when it is the sandbox's, and
+/// none for a live one ([`current_mode`]).
+fn sandbox_note(ctx: &ToolCtx) -> Option<&'static str> {
+    (current_mode(ctx) == ANALYZE).then_some(if ctx.scope.sandbox_only {
+        SANDBOX_BOT_NOTE
+    } else {
+        ANALYZE_NOTE
+    })
+}
+
+/// The `mode` of a figure with that note.
+fn mode_of(note: Option<&str>) -> &'static str {
+    if note.is_some() {
+        ANALYZE
+    } else {
+        LIVE
     }
 }
 
@@ -199,18 +225,18 @@ impl AgentTool for AccountTool {
 /// `{ok, mode, currency, ...fields}` (no currency on a result that carries
 /// no money), and the analyzer sentence in analyzer mode.
 fn envelope(ctx: &ToolCtx, currency: bool, fields: Vec<(&str, Value)>) -> Map<String, Value> {
-    let mode = current_mode(ctx);
+    let note = sandbox_note(ctx);
     let mut p = Map::new();
     p.insert("ok".into(), json!(true));
-    p.insert("mode".into(), json!(mode));
+    p.insert("mode".into(), json!(mode_of(note)));
     if currency {
         p.insert("currency".into(), json!(CURRENCY));
     }
     for (k, v) in fields {
         p.insert(k.into(), v);
     }
-    if mode == "analyze" {
-        p.insert("mode_note".into(), json!(ANALYZE_NOTE));
+    if let Some(note) = note {
+        p.insert("mode_note".into(), json!(note));
     }
     p
 }
@@ -271,8 +297,7 @@ async fn get_book(ctx: &ToolCtx, book: &Book) -> Result<ToolOutcome, ToolOutcome
         .service_read(book.label, book.endpoint, Map::new())
         .await?;
     let (rows, extras, recognised) = split_book(&payload, book.rows_in);
-    let mode = current_mode(ctx);
-    let text = book_result(mode, book, &rows, &extras, recognised);
+    let text = book_result(sandbox_note(ctx), book, &rows, &extras, recognised);
     Ok(ToolOutcome::Ok(
         crate::agent::prompts::untrusted::wrap_tool_result(book.tool, &text, &[]),
     ))
@@ -291,9 +316,10 @@ fn serialised(payload: &Value) -> String {
 
 /// A book, dropping whole rows rather than characters when it would not
 /// fit: the largest prefix of rows that fits, found by measuring, with the
-/// count of everything dropped stated (the web's `_book_result`).
+/// count of everything dropped stated (the web's `_book_result`). `note` is
+/// the sandbox's ([`sandbox_note`]).
 fn book_result(
-    mode: &str,
+    note: Option<&str>,
     book: &Book,
     rows: &[Value],
     extras: &Map<String, Value>,
@@ -305,12 +331,12 @@ fn book_result(
     let build = |shown: &[Value], dropped: usize| -> Value {
         let mut p = Map::new();
         p.insert("ok".into(), json!(true));
-        p.insert("mode".into(), json!(mode));
+        p.insert("mode".into(), json!(mode_of(note)));
         p.insert("currency".into(), json!(CURRENCY));
         p.insert("count".into(), json!(total));
         p.insert(book.rows_key.into(), Value::Array(shown.to_vec()));
-        if mode == "analyze" {
-            p.insert("mode_note".into(), json!(ANALYZE_NOTE));
+        if let Some(note) = note {
+            p.insert("mode_note".into(), json!(note));
         }
         for (k, v) in extras {
             if !p.contains_key(k) {

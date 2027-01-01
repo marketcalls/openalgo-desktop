@@ -366,7 +366,7 @@ mod tests {
     use super::contract::approval::{Decision, DecisionScope};
     use super::contract::model::ModelError;
     use super::contract::policy::RunSettings;
-    use super::contract::tool::{Capabilities, Surface};
+    use super::contract::tool::{BotScope, Capabilities, Surface};
     use super::prompts::PromptSection;
     use super::*;
     use crate::state::AppState;
@@ -384,7 +384,13 @@ mod tests {
 
     struct Skills;
     impl SectionSource for Skills {
-        fn sections(&self, _: &AppState, _: Surface, _: &Capabilities) -> Vec<PromptSection> {
+        fn sections(
+            &self,
+            _: &AppState,
+            _: Surface,
+            _: &Capabilities,
+            _: &BotScope,
+        ) -> Vec<PromptSection> {
             vec![PromptSection::new("skills", "SKILLS", "x", 52)]
         }
     }

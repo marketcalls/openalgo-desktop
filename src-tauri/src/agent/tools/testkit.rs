@@ -155,6 +155,7 @@ impl Kit {
             user_id: "trader".into(),
             api_key: Secret::new(self.key.clone()),
             caps: Capabilities::default(),
+            scope: Default::default(),
             analyzer_mode: false,
             operator_message: String::new(),
             operator_history: String::new(),

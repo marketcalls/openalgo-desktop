@@ -76,11 +76,12 @@ pub const TOOLKITS: &[ToolGroup] = &[
     mcp::GROUP,
 ];
 
-/// The groups a run is offered, ordered by `order` then `key`.
+/// The groups a run is offered, what its bot may use among them, ordered by
+/// `order` then `key`.
 pub fn select<'a>(groups: &'a [ToolGroup], ctx: &ToolCtx) -> Vec<&'a ToolGroup> {
     let mut selected: Vec<&ToolGroup> = groups
         .iter()
-        .filter(|g| g.matches(ctx.surface, &ctx.caps))
+        .filter(|g| g.matches(ctx.surface, &ctx.caps) && ctx.scope.may_use(g.key))
         .collect();
     selected.sort_by(|a, b| a.order.cmp(&b.order).then(a.key.cmp(b.key)));
     selected
@@ -143,6 +144,7 @@ pub(crate) mod testing {
             user_id: "trader".into(),
             api_key: Secret::new("test-key"),
             caps,
+            scope: Default::default(),
             analyzer_mode: false,
             operator_message: String::new(),
             operator_history: String::new(),
