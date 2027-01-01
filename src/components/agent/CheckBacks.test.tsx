@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CheckBack, ReportChannel } from '@/api/agent'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
+import { axe } from '@/test/a11y-utils'
 import { CheckBacks } from './CheckBacks'
 import { Message } from './Message'
 
@@ -198,6 +199,21 @@ describe('CheckBacks', () => {
 
     expect(screen.getByText(/Desk comes back now/)).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('has no accessibility findings', async () => {
+    const { container } = render(
+      <CheckBacks
+        items={[checkBack(1), checkBack(2, { status: 'failed', outcome: 'No model is set.' })]}
+        error="Could not read the check-backs"
+        botName="Desk"
+        onCancel={vi.fn()}
+        channels={['telegram']}
+        onSendTo={vi.fn()}
+      />
+    )
+
+    expect(await axe(container)).toHaveNoViolations()
   })
 
   it('takes no room when there are none', () => {

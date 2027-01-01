@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { BotListing, InboxAnswer, InboxItem, InboxView } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
+import { axe } from '@/test/a11y-utils'
 import { builtinBot } from '@/test/botFixtures'
 import { InboxButton, InboxPanel } from './Inbox'
 
@@ -390,6 +391,43 @@ describe('InboxPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'All items' }))
 
     expect(screen.getByRole('button', { name: /Evening scan/ })).toHaveFocus()
+  })
+})
+
+describe('accessibility', () => {
+  const question = item(2, {
+    kind: 'question',
+    subject: 'Evening scan',
+    card: {
+      questions: [
+        {
+          header: 'Exit',
+          question: 'Hold or exit?',
+          multi_select: false,
+          options: [{ label: 'Hold' }, { label: 'Exit' }],
+        },
+      ],
+    },
+  })
+  const failed = item(3, { kind: 'failed', conversation_id: null, text: 'No API key.' })
+
+  it('has no findings in the list, an order, a question and what failed', async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <InboxPanel
+          inbox={inbox([item(1), question, failed])}
+          bots={BOTS}
+          onOpenChat={vi.fn()}
+          onLeave={vi.fn()}
+        />
+      </MemoryRouter>
+    )
+    expect(await axe(container)).toHaveNoViolations()
+    for (const subject of [/^Approve or reject/, /Evening scan/, /^Could not run/]) {
+      await open(subject)
+      expect(await axe(container)).toHaveNoViolations()
+      await userEvent.click(screen.getByRole('button', { name: 'All items' }))
+    }
   })
 })
 
