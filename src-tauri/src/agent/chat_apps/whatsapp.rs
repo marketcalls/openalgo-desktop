@@ -6,6 +6,8 @@
 //! - **No code pairs it.** The device is the trader's own by now, so they turn
 //!   it on from the settings page. The pairing is of that device as it was
 //!   linked: linked again, by anybody, it is another account, nobody paired.
+//!   What is written here comes with the linking it came by, and is answered
+//!   through a client of that linking only.
 //! - **Approve and Deny are typed**, since a linked device sends no buttons,
 //!   with the number that stands below the request.
 //!   Desktop: the web takes a bare "approve" for the newest request. One that
@@ -21,8 +23,7 @@ use super::messenger::{tell, Messenger};
 use super::pairing;
 use super::store::Account;
 use crate::messaging::channels::ChannelName;
-use crate::messaging::whatsapp::db::WaConfig;
-use crate::messaging::whatsapp::WhatsAppService;
+use crate::messaging::whatsapp::db::{Linking, WaConfig};
 use crate::messaging::ReplyClass;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -37,31 +38,29 @@ const NOT_ON: &str =
 const WHICH_ONE: &str = "Send approve or deny with the number below the request, such as \
      approve 123, so that it answers the one you mean.";
 
-/// The device that is linked now, as the trader's account in WhatsApp; none
-/// when `user` is not who linked it.
-pub(super) fn linked_to(device: &WaConfig, user: &str) -> Option<Account> {
-    let owner = device.owner_username.as_deref().filter(|o| *o == user)?;
-    let linked_at = device.paired_at.as_deref()?;
-    let phone = device.own_phone.as_deref().filter(|p| !p.is_empty());
-    device.is_paired.then(|| Account {
+/// The account in WhatsApp a linking is; none for one that does not say whose
+/// it is, or when it was made.
+fn account_of(linking: &Linking) -> Option<Account> {
+    Some(Account {
         app: ChannelName::WhatsApp,
+        id: linking.owner.clone()?,
+        chat: SELF_CHAT.into(),
         // SECURITY: when it was linked is part of who it is. A phone that is
         // linked later reaches nothing this one was allowed.
-        id: format!("{} {}", owner, linked_at),
-        chat: SELF_CHAT.into(),
-        label: phone.map_or("Your WhatsApp".into(), |phone| format!("+{}", phone)),
+        through: linking.at.clone()?,
+        label: "Your WhatsApp".into(),
     })
 }
 
-/// Whether `account` is the device that is linked now.
-pub(super) fn is_linked(device: &WaConfig, account: &Account) -> bool {
-    let owner = device.owner_username.as_deref().unwrap_or_default();
-    linked_to(device, owner).is_some_and(|now| now.id == account.id && now.chat == account.chat)
-}
-
-async fn device(app: &Arc<AppState>) -> Option<WaConfig> {
-    let config = app.blocking(|ctx| Ok(WhatsAppService::config(ctx)));
-    config.await.ok()
+/// The device that is linked now, as the trader's account in WhatsApp; none
+/// when `user` is not who linked it.
+pub(super) fn linked_to(device: &WaConfig, user: &str) -> Option<Account> {
+    let mut account = account_of(&device.linking()?).filter(|a| a.id == user)?;
+    let phone = device.own_phone.as_deref().filter(|p| !p.is_empty());
+    if let Some(phone) = phone {
+        account.label = format!("+{}", phone);
+    }
+    Some(account)
 }
 
 /// The command a message is, if it is one of the agent's own.
@@ -101,13 +100,10 @@ fn answer(text: &str) -> Option<Answer> {
 }
 
 /// A message the owner typed in their chat with themselves: a command, an
-/// answer to a request, or words for their bot.
-pub(crate) async fn take(app: &Arc<AppState>, text: String) {
-    let Some(device) = device(app).await else {
-        return;
-    };
-    let owner = device.owner_username.as_deref().unwrap_or_default();
-    let Some(account) = linked_to(&device, owner) else {
+/// answer to a request, or words for their bot. `linking` is the one of the
+/// client it came by.
+pub(crate) async fn take(app: &Arc<AppState>, linking: &Linking, text: String) {
+    let Some(account) = account_of(linking) else {
         return;
     };
     let paired = match pairing::of(app, &account).await {
@@ -166,16 +162,20 @@ async fn decide(app: &Arc<AppState>, account: Account, answer: Answer, text: Str
 /// Writes to the trader's chat with themselves.
 pub(super) struct WhatsApp {
     app: Arc<AppState>,
+    /// The one the account is of: nothing goes out through a client of
+    /// another.
+    linking: Linking,
 }
 
 impl WhatsApp {
-    /// The way to `account`, while it is the device that is linked.
-    ///
-    /// SECURITY: a message goes to whatever device is linked when it is sent,
-    /// so this is asked before each.
-    pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<WhatsApp> {
-        let linked = is_linked(&device(app).await?, account);
-        linked.then(|| WhatsApp { app: app.clone() })
+    pub(super) fn to(app: &Arc<AppState>, account: &Account) -> WhatsApp {
+        WhatsApp {
+            app: app.clone(),
+            linking: Linking {
+                owner: Some(account.id.clone()),
+                at: Some(account.through.clone()),
+            },
+        }
     }
 }
 
@@ -189,7 +189,8 @@ pub(super) fn as_written(text: &str) -> Option<String> {
 impl Messenger for WhatsApp {
     async fn send(&self, message: &str) -> bool {
         let whatsapp = &self.app.messaging.whatsapp;
-        let report = whatsapp.send(&self.app, &[], message).await;
+        let sent = whatsapp.send_to_owner(&self.app, &self.linking, message);
+        let report = sent.await;
         if !report.failed.is_empty() {
             tracing::warn!("An agent's message did not reach WhatsApp");
         }
@@ -258,6 +259,9 @@ mod tests {
 
     #[test]
     fn a_device_linked_again_is_another_account() {
+        let linked = |device: &WaConfig, before: &Account| {
+            linked_to(device, "trader").is_some_and(|now| now.is(before))
+        };
         let mut device = WaConfig {
             is_paired: true,
             own_phone: Some("919800000000".into()),
@@ -267,14 +271,14 @@ mod tests {
         };
         let account = linked_to(&device, "trader").unwrap();
         assert_eq!(account.label, "+919800000000");
-        assert!(is_linked(&device, &account));
+        assert!(linked(&device, &account));
         assert!(linked_to(&device, "someone").is_none());
 
         device.paired_at = Some("2027-01-04 05:00:01".into());
-        assert!(!is_linked(&device, &account));
+        assert!(!linked(&device, &account));
         device.paired_at = Some("2027-01-04 05:00:00".into());
         device.is_paired = false;
-        assert!(!is_linked(&device, &account));
+        assert!(!linked(&device, &account));
     }
 
     #[test]

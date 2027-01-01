@@ -528,8 +528,9 @@ mod tests {
                  is_default, last_test_ok, created_at, updated_at)
              VALUES ('openai', 'gpt-4o', 'GPT-4o', 1, 1, 't', 't');
              INSERT INTO ag_setting (key, value) VALUES ('trading_enabled', 'true');
-             INSERT INTO ag_channel (user_id, kind, external_id, chat_id, trading, created_at)
-             VALUES ('trader', 'telegram', '7', '7', 1, 't');
+             INSERT INTO ag_channel (user_id, kind, external_id, chat_id, through, trading,
+                 created_at)
+             VALUES ('trader', 'telegram', '7', '7', '1', 1, 't');
              INSERT INTO flow_workflows (name, nodes, edges, webhook_token, webhook_secret,
                  webhook_secret_nonce, webhook_enabled, created_at, updated_at)
              VALUES ('Gap fade', '[]', '[]', 'tok', 'c', 'n', 1, 't', 't');

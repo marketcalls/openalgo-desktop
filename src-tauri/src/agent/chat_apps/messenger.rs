@@ -53,10 +53,7 @@ pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Box<dyn
             let telegram = Telegram::to(app, account).await?;
             Some(Box::new(telegram))
         }
-        ChannelName::WhatsApp => {
-            let whatsapp = WhatsApp::to(app, account).await?;
-            Some(Box::new(whatsapp))
-        }
+        ChannelName::WhatsApp => Some(Box::new(WhatsApp::to(app, account))),
         _ => None,
     }
 }

@@ -188,7 +188,13 @@ struct Asked {
 }
 
 async fn asked(rest: Vec<Reply>) -> Asked {
-    let w = WhatsApp::on([vec![order()], rest].concat()).await;
+    asked_by(WhatsApp::linked([vec![order()], rest].concat()).await).await
+}
+
+/// The trader turns it on, and their bot asks.
+async fn asked_by(w: WhatsApp) -> Asked {
+    let (s, v) = w.turn_on().await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
     w.trades().await;
     let ctx = w.h.ctx();
     ctx.agent.set_toolkits(ORDERS);
@@ -354,6 +360,55 @@ async fn a_phone_linked_again_reaches_nothing_of_the_one_before() {
     assert_eq!(a.w.told(&format!("approve {}", a.number)).await, ENDED);
     a.w.settled().await;
     assert_eq!(a.orders_sent(), 0);
+}
+
+/// A run of the phone before can be alive when another is linked and turned
+/// on. What its owner types is not the new one's: no words, no command and no
+/// approval of it does anything.
+#[tokio::test]
+async fn nothing_the_phone_before_hands_over_is_the_new_ones() {
+    for (owner, when) in [
+        ("trader", "2026-10-02 11:00:00"),
+        ("someone", "2026-10-02 11:00:00"),
+    ] {
+        let w = WhatsApp::linked(vec![order()]).await;
+        let before = w.link(owner, when);
+        w.link("trader", "2026-10-02 12:00:00");
+        let a = asked_by(w).await;
+        let sent = a.w.phone.sent().len();
+        for text in ["Sell everything", "/new", "/stop", "/bots", "/help", "deny"] {
+            a.w.says_by(&before, text).await;
+        }
+        for answer in ["approve", "deny"] {
+            let text = format!("{} {}", answer, a.number);
+            a.w.says_by(&before, &text).await;
+        }
+        a.w.settled().await;
+        assert_eq!(a.w.phone.sent().len(), sent, "{:?}", a.w.phone.sent());
+        assert_eq!(a.w.h.fake.sent().len(), 1);
+        assert_eq!(a.orders_sent(), 0);
+        assert_eq!(waiting(&a.w).await[0]["id"], a.item["id"], "it waits on");
+    }
+}
+
+/// A message goes out through the client that is connected: one of another
+/// linking would take it to another account.
+#[tokio::test]
+async fn nothing_goes_out_through_the_client_of_another_phone() {
+    let w = WhatsApp::linked(vec![says("It is up.")]).await;
+    let before = w.link("someone", "2026-10-02 08:00:00");
+    let now = w.link("trader", "2026-10-02 12:00:00");
+    let (s, _) = w.turn_on().await;
+    assert_eq!(s, StatusCode::OK);
+    w.phone.runs_as(&before);
+    for text in ["What is NIFTY at?", "/bots"] {
+        w.says(text).await;
+    }
+    w.settled().await;
+    assert_eq!(w.h.fake.sent().len(), 1);
+    assert!(w.phone.sent().is_empty(), "{:?}", w.phone.sent());
+    w.phone.runs_as(&now);
+    assert!(w.told("/bots").await.starts_with("1. OpenAlgo"));
 }
 
 /// An answer that is being written when the phone is linked again stays in

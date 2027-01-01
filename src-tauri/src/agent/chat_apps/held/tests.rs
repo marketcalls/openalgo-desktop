@@ -14,6 +14,7 @@ fn account(id: &str, chat: &str) -> Account {
         app: TELEGRAM,
         id: id.into(),
         chat: chat.into(),
+        through: "123456".into(),
         label: "@trader".into(),
     }
 }

@@ -2,7 +2,7 @@
 //! and `test/test_agent_chat_app_guards.py`): an order goes out once, by a
 //! press of the account its request was sent to, and by nothing else.
 
-use super::telegram_kit::{button, press, Telegram, GROUP, ONE, STRANGER, TRADER};
+use super::telegram_kit::{button, press, Telegram, ANOTHER_BOT, GROUP, ONE, STRANGER, TRADER};
 use crate::agent::chat::approval::{Only, SENT_BEFORE};
 use crate::agent::chat::tests::live::order;
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
@@ -300,6 +300,22 @@ async fn a_request_ends_with_its_time_its_mode_and_its_account() {
     .await;
 }
 
+/// A press that reaches the bot before answers nothing once the trader uses
+/// another one, and the next pairing does not answer it either.
+#[tokio::test]
+async fn a_request_ends_with_the_bot_it_was_sent_by() {
+    let a = asked(vec![]).await;
+    a.t.token_is(ANOTHER_BOT);
+    for label in ["Approve", "Deny"] {
+        a.presses(label).await;
+    }
+    a.t.settled().await;
+    assert!(a.t.fake.of("editMessageText").is_empty());
+    assert_eq!(a.t.fake.texts().len(), 2);
+    assert_eq!(a.orders_sent(), 0);
+    assert_eq!(waiting(&a.t).await[0]["id"], a.item["id"], "it waits on");
+}
+
 /// The claim itself reads the pairing again: one that changed between the
 /// press and the claim approves nothing.
 #[tokio::test]
@@ -311,6 +327,13 @@ async fn the_claim_reads_the_pairing_again() {
     let caller = a.caller(Some(before.account.clone()));
     let id = a.item["id"].as_i64().unwrap();
     let sent_to = (before.account.clone(), before.tie());
+    let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to).await;
+    assert_eq!(refused.err().unwrap().message(), SENT_BEFORE);
+
+    // So does one whose bot was replaced.
+    let now = a.pairing();
+    a.t.token_is(ANOTHER_BOT);
+    let sent_to = (now.account.clone(), now.tie());
     let refused = answering::press(a.t.h.ctx(), &caller, id, true, sent_to).await;
     assert_eq!(refused.err().unwrap().message(), SENT_BEFORE);
     a.t.settled().await;

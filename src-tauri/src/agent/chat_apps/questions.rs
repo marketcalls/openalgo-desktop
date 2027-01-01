@@ -8,8 +8,8 @@
 //! given there is, and trades only where the pairing and the answer that asked
 //! both may.
 
+use super::pairing;
 use super::store::{self, Account, Tie};
-use super::whatsapp;
 use crate::agent::also_send::deliver::Keeper;
 use crate::agent::chat::{Caller, Refusal};
 use crate::agent::inbox::answering::{self, Given};
@@ -17,7 +17,6 @@ use crate::agent::inbox::store as items;
 use crate::error::Result;
 use crate::messaging::channels::ChannelName;
 use crate::messaging::telegram::TelegramService;
-use crate::messaging::whatsapp::WhatsAppService;
 use crate::session::of_the_app;
 use crate::state::AppState;
 use chrono::{DateTime, Duration, Utc};
@@ -69,8 +68,7 @@ impl Questions {
         let mut held = self.0.lock();
         held.retain(|_, h| h.until > now);
         let asked = &held.get(&account.app)?.asked;
-        let theirs = asked.account.id == account.id && asked.account.chat == account.chat;
-        if !theirs || asked.tie != tie || asked.session != session {
+        if !asked.account.is(account) || asked.tie != tie || asked.session != session {
             return None;
         }
         held.remove(&account.app)
@@ -97,7 +95,11 @@ pub(crate) fn asked(
     let Some((session, user)) = of_the_app(app) else {
         return Ok(None);
     };
-    let here = store::in_app(&*app.sqlite.conn()?, &user, channel)?;
+    let conn = app.sqlite.conn()?;
+    let Some(theirs) = store::in_app(&conn, &user, channel)? else {
+        return Ok(None);
+    };
+    let here = pairing::here(app, &conn, &theirs.account)?;
     Ok(here
         .filter(|p| p.enabled && reaches(app, &p.account))
         .map(|p| Asked {
@@ -116,7 +118,7 @@ fn reaches(app: &AppState, account: &Account) -> bool {
             to.is_some_and(|id| id.to_string() == account.chat)
         }
         // An alert goes to the device itself: its owner's chat with themselves.
-        ChannelName::WhatsApp => whatsapp::is_linked(&WhatsAppService::config(app), account),
+        ChannelName::WhatsApp => true,
         _ => false,
     }
 }

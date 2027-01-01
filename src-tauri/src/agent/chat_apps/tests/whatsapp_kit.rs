@@ -5,7 +5,8 @@ use super::telegram_kit::settled;
 use crate::agent::chat::tests::{harness, Harness};
 use crate::agent::testing::Reply;
 use crate::messaging::channels::ChannelName;
-use crate::messaging::whatsapp::testkit::{receives, Phone, Received};
+use crate::messaging::whatsapp::db::Linking;
+use crate::messaging::whatsapp::testkit::{self, receives, receives_as, Phone, Received};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -38,17 +39,11 @@ impl WhatsApp {
         w
     }
 
-    /// `owner` links a phone at `when`.
-    pub fn link(&self, owner: &str, when: &str) {
-        let conn = self.h.ctx().sqlite.conn().unwrap();
-        conn.execute("INSERT OR IGNORE INTO whatsapp_config (id) VALUES (1)", [])
-            .unwrap();
-        conn.execute(
-            "UPDATE whatsapp_config SET is_paired = 1, is_active = 1, own_phone = '919800000000',
-                owner_username = ?1, paired_at = ?2 WHERE id = 1",
-            [owner, when],
-        )
-        .unwrap();
+    /// `owner` links a phone at `when`, and OpenAlgo is connected to it.
+    pub fn link(&self, owner: &str, when: &str) -> Linking {
+        let linking = testkit::link(self.h.ctx(), owner, when);
+        self.phone.runs_as(&linking);
+        linking
     }
 
     pub fn unlink(&self) {
@@ -74,6 +69,12 @@ impl WhatsApp {
 
     pub async fn gets(&self, message: Received) {
         receives(self.h.ctx(), message).await;
+    }
+
+    /// A run that was started from `linking` still hands over what its owner
+    /// writes to themselves.
+    pub async fn says_by(&self, linking: &Linking, text: &str) {
+        receives_as(self.h.ctx(), linking, Received::to_self(text)).await;
     }
 
     /// The trader writes in their chat with themselves.

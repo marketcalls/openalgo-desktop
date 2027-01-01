@@ -23,6 +23,7 @@ fn account(id: &str) -> Account {
         app: TELEGRAM,
         id: id.into(),
         chat: id.into(),
+        through: "123456".into(),
         label: "@trader".into(),
     }
 }
@@ -92,6 +93,12 @@ async fn an_account_counts_only_in_the_chat_it_was_paired_in() {
     };
     assert_eq!(of_account(&conn, &in_a_group).unwrap(), None);
     assert!(!unpair_account(&conn, &in_a_group).unwrap());
+    let to_another_bot = Account {
+        through: "654321".into(),
+        ..account("5550001")
+    };
+    assert_eq!(of_account(&conn, &to_another_bot).unwrap(), None);
+    assert!(!unpair_account(&conn, &to_another_bot).unwrap());
     let elsewhere = Account {
         app: ChannelName::Slack,
         ..account("5550001")

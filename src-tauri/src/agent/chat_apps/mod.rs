@@ -15,6 +15,7 @@
 //!   the ones that were sent, under the tokens of their buttons.
 //! - `questions`: the question of a report that was sent to an app, which the
 //!   next message from there answers.
+//! - `through`: the bot, or the linking of a phone, a pairing is of.
 //! - `messenger`: how an app is written to; `telegram`, `whatsapp`: these two.
 //!
 //! Nothing is answered while nobody is signed in to OpenAlgo: a code is taken,
@@ -33,6 +34,7 @@ pub mod pairing;
 pub(crate) mod questions;
 pub mod store;
 pub(crate) mod telegram;
+mod through;
 pub(crate) mod whatsapp;
 
 use crate::agent::also_send::deliver::Lanes;

@@ -6,7 +6,8 @@
 
 use super::build::internal;
 use super::{paused_state, Caller, Refusal};
-use crate::agent::chat_apps::store::{self as chat_apps, Account, Tie};
+use crate::agent::chat_apps::pairing;
+use crate::agent::chat_apps::store::{Account, Tie};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::conversations::store::{self, Claim};
@@ -135,7 +136,7 @@ fn take(ctx: &AppState, key: &ApprovalOf, decisions: &Decisions) -> crate::error
         }
     };
     if let Some(only) = &key.only {
-        if let Some(why) = only.refused(&tx, &key.run_id)? {
+        if let Some(why) = only.refused(ctx, &tx, &key.run_id)? {
             return Ok(Found::Refused(why));
         }
     }
@@ -214,11 +215,16 @@ impl Only {
     /// Why it cannot be given, in the transaction that claims its run.
     ///
     /// SECURITY: read with the claim, so a press either comes before the
-    /// trader unpairs the app, pauses it or turns its trading off, or does
-    /// nothing.
-    fn refused(&self, tx: &Connection, run_id: &str) -> crate::error::Result<Option<Refusal>> {
+    /// trader unpairs the app, pauses it, turns its trading off or connects
+    /// another bot or phone, or does nothing.
+    fn refused(
+        &self,
+        ctx: &AppState,
+        tx: &Connection,
+        run_id: &str,
+    ) -> crate::error::Result<Option<Refusal>> {
         if let Some((account, tie)) = &self.pressed {
-            let pairing = chat_apps::of_account(tx, account)?;
+            let pairing = pairing::here(ctx, tx, account)?;
             if pairing.map(|p| p.tie()) != Some(*tie) {
                 return Ok(Some(expired(SENT_BEFORE)));
             }

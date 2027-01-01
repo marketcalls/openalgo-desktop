@@ -24,11 +24,16 @@ pub(crate) const TRADER: i64 = 5_550_001;
 pub(crate) const STRANGER: i64 = 5_550_002;
 pub(crate) const GROUP: i64 = -100_200;
 const TOKEN: &str = "123456:TEST-TOKEN";
+/// A new token of the same bot, and the token of another one.
+pub(crate) const TOKEN_AGAIN: &str = "123456:NEXT-TOKEN";
+pub(crate) const ANOTHER_BOT: &str = "654321:TEST-TOKEN";
 
 /// What the bot asked of Telegram.
 #[derive(Default)]
 pub(crate) struct Fake {
     calls: Mutex<Vec<(String, Value)>>,
+    /// The token the newest call came with.
+    token: Mutex<String>,
     arrived: watch::Sender<usize>,
 }
 
@@ -37,7 +42,7 @@ async fn answer(
     Path((bot, method)): Path<(String, String)>,
     body: axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
-    assert_eq!(bot, format!("bot{}", TOKEN));
+    *fake.token.lock() = bot.trim_start_matches("bot").to_string();
     let asked = serde_json::from_slice(&body).unwrap_or(json!({"file": true}));
     let n = {
         let mut calls = fake.calls.lock();
@@ -50,6 +55,11 @@ async fn answer(
 }
 
 impl Fake {
+    /// The token the newest call came with.
+    pub fn last_token(&self) -> String {
+        self.token.lock().clone()
+    }
+
     /// What was asked with `method`, in order.
     pub fn of(&self, method: &str) -> Vec<Value> {
         let calls = self.calls.lock();
@@ -168,8 +178,18 @@ impl Telegram {
 
     /// The trader starts or stops the bot on the Telegram page.
     pub fn bot_runs(&self, on: bool) {
+        self.configure(TOKEN, on);
+    }
+
+    /// The trader saves another token there. The bot of the one before reads
+    /// on, as it does until it is stopped.
+    pub fn token_is(&self, token: &str) {
+        self.configure(token, true);
+    }
+
+    fn configure(&self, token: &str, on: bool) {
         let to = db::ConfigUpdate {
-            token: Some(Some(TOKEN.into())),
+            token: Some(Some(token.into())),
             is_active: Some(on),
             bot_username: Some("openalgo_test_bot".into()),
             ..Default::default()

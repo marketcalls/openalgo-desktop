@@ -3,12 +3,15 @@
 //! `test/test_agent_chat_apps.py`, and `test/test_agent_chat_app_stop.py`):
 //! who reaches a bot, and what ends an answer that is being sent.
 
-use super::telegram_kit::{message, press, Telegram, GROUP, ONE, STRANGER, TRADER};
+use super::telegram_kit::{
+    message, press, Telegram, ANOTHER_BOT, GROUP, ONE, STRANGER, TOKEN_AGAIN, TRADER,
+};
 use crate::agent::bots::store as bots;
 use crate::agent::chat::tests::live::{held, order};
 use crate::agent::chat::tests::session_end::ORDERS;
 use crate::agent::chat::tests::unattended::Trades;
 use crate::agent::chat::tests::Harness;
+use crate::agent::chat_apps::{messenger, store};
 use crate::agent::testing::Reply;
 use crate::security::Secret;
 use crate::state::BrokerSession;
@@ -293,6 +296,66 @@ async fn a_stopped_telegram_bot_sends_nothing() {
     nothing_goes_out_after(async |t| t.bot_runs(false)).await;
 }
 
+/// The trader has the same chat with every bot: another one's is not where
+/// this was asked.
+#[tokio::test]
+async fn an_answer_is_not_sent_by_another_bot() {
+    nothing_goes_out_after(async |t| t.token_is(ANOTHER_BOT)).await;
+
+    let t = paired(vec![]).await;
+    let pairing = store::of_user(&t.h.ctx().sqlite.conn().unwrap(), "trader").unwrap();
+    let account = &pairing[0].account;
+    assert!(messenger::to(t.h.ctx(), account).await.is_some());
+    t.token_is(ANOTHER_BOT);
+    assert!(messenger::to(t.h.ctx(), account).await.is_none());
+}
+
+/// The bot of a token that was replaced polls on until it is stopped. What it
+/// reads, and what waited from it, is nobody's: the new one is paired anew.
+#[tokio::test]
+async fn the_bot_before_reaches_nothing_once_another_is_used() {
+    let (first, go_on) = held("Looking.", says(" It is up."));
+    let t = paired(vec![first, says("The second."), says("The third.")]).await;
+    t.says("NIFTY?").await;
+    t.h.fake.wait_for_requests(1).await;
+    t.says("and BANKNIFTY?").await;
+    assert_eq!(t.fake.told(2).await[1], QUEUED);
+
+    t.token_is(ANOTHER_BOT);
+    go_on.notify_one();
+    t.settled().await;
+    for text in ["Sell everything", "/new", "/stop", "/bots", "/unpair"] {
+        t.says(text).await;
+    }
+    t.settled().await;
+    assert_eq!(t.fake.texts().len(), 2, "{:?}", t.fake.texts());
+    assert_eq!(t.h.fake.sent().len(), 1);
+    assert!(t.listed().await.is_empty(), "nobody is paired with it");
+
+    // A code is for the one that is used, and is not spent on this one.
+    let code = t.code().await;
+    let told = t.told(&format!("/pair {}", code)).await;
+    assert!(
+        told.starts_with("OpenAlgo uses another bot now."),
+        "{}",
+        told
+    );
+    assert!(t.listed().await.is_empty());
+}
+
+/// A new token of the same bot, as BotFather gives one for a lost one, is the
+/// same bot in the same chat.
+#[tokio::test]
+async fn a_new_token_of_the_same_bot_keeps_the_pairing() {
+    let t = paired(vec![says("It is up.")]).await;
+    t.token_is(TOKEN_AGAIN);
+    assert_eq!(t.listed().await.len(), 1);
+    t.says("NIFTY?").await;
+    assert_eq!(t.fake.told(2).await[1], "It is up.");
+    assert_eq!(t.fake.last_token(), TOKEN_AGAIN);
+    t.settled().await;
+}
+
 #[tokio::test]
 async fn an_answer_is_not_sent_after_the_trader_signed_out() {
     nothing_goes_out_after(async |t| {
@@ -542,6 +605,7 @@ async fn a_page_cannot_speak_for_a_chat_app() {
     let chat = chats(&t).await[0]["id"].clone();
     let account = json!({
         "kind": "telegram", "external_id": TRADER.to_string(), "chat_id": TRADER.to_string(),
+        "through": "123456",
     });
     let body = json!({
         "message": "from the page", "conversation_id": chat, "follow_up": "queue",

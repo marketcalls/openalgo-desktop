@@ -83,20 +83,23 @@ fn label_of(from: &From) -> String {
     }
 }
 
-fn account_of(chat: i64, from: &From) -> Account {
-    Account {
-        app: TELEGRAM,
-        id: from.id.to_string(),
-        chat: chat.to_string(),
-        label: label_of(from),
-    }
-}
-
 impl Bot {
+    /// Who wrote, in which chat, to this bot.
+    fn account_of(&self, chat: i64, from: &From) -> Account {
+        Account {
+            app: TELEGRAM,
+            id: from.id.to_string(),
+            chat: chat.to_string(),
+            through: self.api.bot().to_string(),
+            label: label_of(from),
+        }
+    }
+
     /// Words for a bot, from whoever wrote them. Only the text of a message is
     /// read: what it quotes, a file with it and a link's preview are not the
     /// sender's words.
     pub(super) async fn on_words(
+        &self,
         ctx: &Arc<AppState>,
         message: &Value,
         text: &str,
@@ -104,7 +107,7 @@ impl Bot {
         from: &From,
     ) {
         if chat == from.id && is_own(message) && !text.trim().is_empty() {
-            bridge::take(ctx, account_of(chat, from), text.to_string()).await;
+            bridge::take(ctx, self.account_of(chat, from), text.to_string()).await;
         }
     }
 
@@ -119,7 +122,7 @@ impl Bot {
         chat: i64,
         from: &From,
     ) {
-        let account = account_of(chat, from);
+        let account = self.account_of(chat, from);
         let pairs = matches!(command, Command::Pair(_));
         if chat != from.id {
             // A group is not answered, but a code that was sent there ends,
@@ -164,7 +167,7 @@ impl Bot {
         chat: i64,
         from: &From,
     ) {
-        let account = account_of(chat, from);
+        let account = self.account_of(chat, from);
         if chat != from.id || !Self::may_answer(ctx, &account, false).await {
             return;
         }
@@ -176,8 +179,14 @@ impl Bot {
 
     /// An Approve or Deny was pressed. It is taken in a task of its own, as
     /// the bot's other messages do not wait for what it sets going.
-    pub(super) async fn on_agent_answer(ctx: &Arc<AppState>, press: Press, chat: i64, from: &From) {
-        let account = account_of(chat, from);
+    pub(super) async fn on_agent_answer(
+        &self,
+        ctx: &Arc<AppState>,
+        press: Press,
+        chat: i64,
+        from: &From,
+    ) {
+        let account = self.account_of(chat, from);
         if chat != from.id || !Self::may_answer(ctx, &account, false).await {
             return;
         }

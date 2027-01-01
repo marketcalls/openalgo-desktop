@@ -1,10 +1,11 @@
 //! `ag_channel` (migration `168_agent_chat_apps`): the chat apps the trader
-//! talks to their bots from, column for column as the web's. `switched` is the
+//! talks to their bots from, column for column as the web's, and two of the
 //! desktop's own.
 //!
 //! - One row for each app, and an account in an app (`external_id`) is in one
 //!   row only. Its messages count only from `chat_id`, the private chat it was
-//!   paired in.
+//!   paired in, and only `through` the bot, or the linking of a phone, it was
+//!   paired with (the desktop's own, as `switched`; see `through`).
 //! - `bot_id` (none is the built-in bot) and `conversation_id` say where its
 //!   next message goes. `trading` is off until the trader turns it on;
 //!   `enabled` off keeps the pairing and answers nothing.
@@ -33,6 +34,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             kind TEXT NOT NULL,
             external_id TEXT NOT NULL,
             chat_id TEXT NOT NULL,
+            through TEXT NOT NULL,
             label TEXT NOT NULL DEFAULT '',
             bot_id INTEGER,
             conversation_id INTEGER
@@ -55,17 +57,28 @@ pub struct Account {
     /// Who it is there: the web's `external_id`.
     pub id: String,
     pub chat: String,
+    /// The bot of the app, or the linking of the phone, it writes through.
+    pub through: String,
     /// How the settings page names it.
     pub label: String,
 }
 
 impl Account {
+    /// Whether `other` is the same one, in the same chat with the same bot.
+    pub(super) fn is(&self, other: &Account) -> bool {
+        fn whose(a: &Account) -> (ChannelName, [&str; 3]) {
+            (a.app, [&a.id, &a.chat, &a.through])
+        }
+        whose(self) == whose(other)
+    }
+
     /// As a message that waits in a chat keeps it, with the web's names.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "kind": self.app.name(),
             "external_id": self.id,
             "chat_id": self.chat,
+            "through": self.through,
         })
     }
 
@@ -75,6 +88,7 @@ impl Account {
             app: ChannelName::parse(field("kind")?)?,
             id: field("external_id")?.into(),
             chat: field("chat_id")?.into(),
+            through: field("through")?.into(),
             label: String::new(),
         })
     }
@@ -106,7 +120,7 @@ pub struct Pairing {
 }
 
 const COLUMNS: &str = "id, user_id, kind, external_id, chat_id, label, bot_id, conversation_id,
-    trading, enabled, switched, created_at";
+    trading, enabled, switched, created_at, through";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Pairing> {
     let kind: String = r.get(2)?;
@@ -118,6 +132,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Pairing> {
             app,
             id: r.get(3)?,
             chat: r.get(4)?,
+            through: r.get(12)?,
             label: r.get(5)?,
         },
         bot: r.get(6)?,
@@ -169,12 +184,20 @@ pub fn pair(
     )?;
     let label: String = account.label.chars().take(LABEL_CHARS).collect();
     let sql = format!(
-        "INSERT INTO ag_channel (user_id, kind, external_id, chat_id, label, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING {COLUMNS}"
+        "INSERT INTO ag_channel (user_id, kind, external_id, chat_id, label, created_at, through)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING {COLUMNS}"
     );
     let made = tx.query_row(
         &sql,
-        params![user, app, account.id, account.chat, label, stamp(now)],
+        params![
+            user,
+            app,
+            account.id,
+            account.chat,
+            label,
+            stamp(now),
+            account.through
+        ],
         from_row,
     )?;
     tx.commit()?;
@@ -198,16 +221,20 @@ pub fn in_app(conn: &Connection, user: &str, app: ChannelName) -> Result<Option<
     Ok(found.optional()?)
 }
 
-/// The pairing of an account, in the chat it was paired in; none for anybody
-/// else and for any other chat of theirs.
-///
-/// SECURITY: this is who may reach a bot. Every message and every press asks
-/// it again.
+/// The pairing of an account, in the chat and with the bot it was paired in;
+/// none for anybody else and for any other chat of theirs. Whether that bot is
+/// still the one in use is [`here`](super::pairing::here)'s to say.
 pub fn of_account(conn: &Connection, account: &Account) -> Result<Option<Pairing>> {
     let sql = format!(
-        "SELECT {COLUMNS} FROM ag_channel WHERE kind = ?1 AND external_id = ?2 AND chat_id = ?3"
+        "SELECT {COLUMNS} FROM ag_channel WHERE kind = ?1 AND external_id = ?2 AND chat_id = ?3
+             AND through = ?4"
     );
-    let of = params![account.app.name(), account.id, account.chat];
+    let of = params![
+        account.app.name(),
+        account.id,
+        account.chat,
+        account.through
+    ];
     let found = conn.query_row(&sql, of, from_row);
     Ok(found.optional()?)
 }
@@ -239,8 +266,14 @@ pub fn unpair(conn: &Connection, user: &str, app: ChannelName) -> Result<bool> {
 /// End the pairing of an account, from the chat it was paired in.
 pub fn unpair_account(conn: &Connection, account: &Account) -> Result<bool> {
     let removed = conn.execute(
-        "DELETE FROM ag_channel WHERE kind = ?1 AND external_id = ?2 AND chat_id = ?3",
-        params![account.app.name(), account.id, account.chat],
+        "DELETE FROM ag_channel WHERE kind = ?1 AND external_id = ?2 AND chat_id = ?3
+             AND through = ?4",
+        params![
+            account.app.name(),
+            account.id,
+            account.chat,
+            account.through
+        ],
     )?;
     Ok(removed == 1)
 }

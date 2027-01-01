@@ -3,7 +3,7 @@
 //! from there answers it, in the chat the report is in.
 
 use super::bridge::a_bot;
-use super::telegram_kit::{Telegram, STRANGER, TRADER};
+use super::telegram_kit::{Telegram, ANOTHER_BOT, STRANGER, TRADER};
 use super::whatsapp_kit::WhatsApp;
 use crate::agent::also_send::deliver::{deliver, Keeper, Outgoing};
 use crate::agent::also_send::SetWith;
@@ -215,6 +215,21 @@ async fn a_report_to_another_account_asks_nobody() {
     t.says("Yes, look on").await;
     t.settled().await;
     assert_ne!(chat_with(&t.h, "Yes, look on").unwrap(), chat);
+    assert_eq!(outcome(&t.h), None);
+}
+
+/// A report that another bot brings asks nobody: this one's pairing is not
+/// that one's.
+#[tokio::test]
+async fn a_report_by_another_bot_asks_nobody() {
+    let t = paired(vec![]).await;
+    a_question(&t.h, None, false);
+    t.token_is(ANOTHER_BOT);
+    let text = sent(&t, 7).await;
+    assert!(!text.contains(ANSWER_HERE), "{}", text);
+    t.says("Yes, look on").await;
+    t.settled().await;
+    assert_eq!(chat_with(&t.h, "Yes, look on"), None);
     assert_eq!(outcome(&t.h), None);
 }
 

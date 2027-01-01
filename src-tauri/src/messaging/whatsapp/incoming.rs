@@ -116,7 +116,7 @@ impl Job {
             Task::Command { chat, sender, text } => {
                 commands::dispatch(app, &chat, &sender, &text).await;
             }
-            Task::ToTheAgent(text) => agent::take(app, text).await,
+            Task::ToTheAgent(text) => agent::take(app, &self.linking, text).await,
         }
     }
 }

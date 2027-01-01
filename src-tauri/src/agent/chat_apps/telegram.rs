@@ -31,13 +31,16 @@ pub(super) struct Telegram {
 }
 
 impl Telegram {
-    /// The way to `account`'s chat, while the bot is on.
+    /// The way to `account`'s chat, while the bot it was paired with is on.
+    ///
+    /// SECURITY: a trader has the same chat with every bot, so another one is
+    /// told apart by its token.
     pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Telegram> {
         let chat = account.chat.parse().ok()?;
         let token = app.blocking(|ctx| Ok(TelegramService::token_while_on(ctx)));
         let token = token.await.ok().flatten()?;
         let api = app.messaging.telegram.api(app, token);
-        Some(Telegram { api, chat })
+        (api.bot() == account.through).then_some(Telegram { api, chat })
     }
 
     /// Send a message; where Telegram asks for a short pause, once more after

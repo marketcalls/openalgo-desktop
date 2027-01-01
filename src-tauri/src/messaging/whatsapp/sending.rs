@@ -1,7 +1,7 @@
 //! What is sent through the connected client: a message to the owner or a
 //! number, an alert of an order, a notice and a broadcast.
 
-use super::db;
+use super::db::{self, Linking};
 use super::{Report, Up, WhatsAppService};
 use crate::events::OrderMeta;
 use crate::messaging::alerts;
@@ -17,26 +17,62 @@ use whatsapp_rust::Jid;
 /// Most recipients one send reaches (web `MAX_RECIPIENTS`).
 const MAX_RECIPIENTS: usize = 5;
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+/// Why a message for one linked account does not go through the client of
+/// another.
+const ANOTHER_PHONE: &str = "Another WhatsApp account is linked now.";
 
 impl WhatsAppService {
     /// Web `send_sync`. `to` empty means the paired device itself.
     pub async fn send(&self, ctx: &AppState, to: &[String], text: &str) -> Report {
+        self.send_by(ctx, None, to, text).await
+    }
+
+    /// To the chat with themselves of who linked the phone as `linking`.
+    ///
+    /// SECURITY: through a client of that linking only. Another phone's would
+    /// take the message to another account.
+    pub(crate) async fn send_to_owner(
+        &self,
+        ctx: &AppState,
+        linking: &Linking,
+        text: &str,
+    ) -> Report {
+        self.send_by(ctx, Some(linking), &[], text).await
+    }
+
+    /// Send through the client that is connected, where it is of `only`.
+    async fn send_by(
+        &self,
+        ctx: &AppState,
+        only: Option<&Linking>,
+        to: &[String],
+        text: &str,
+    ) -> Report {
+        let is_meant = |up: &Linking| only.is_none_or(|only| only == up);
         self.sent.add(text, ctx.now());
         #[cfg(test)]
         if let Some(phone) = &*self.phone.read() {
-            return phone.send(to, text);
+            return match is_meant(&phone.linking()) {
+                true => phone.send(to, text),
+                false => Report::failed_all(ANOTHER_PHONE),
+            };
         }
-        let client = self.client.read().clone();
-        let Some(Up { client, .. }) = client.filter(|_| self.is_running()) else {
+        let up = self.client.read().clone();
+        let Some(Up { client, linking }) = up.filter(|_| self.is_running()) else {
             tracing::warn!("WhatsApp send: bot not running, dropping message");
             return Report::failed_all(self.unavailable_reason().unwrap_or("Bot not connected"));
         };
+        if !is_meant(&linking) {
+            tracing::warn!("A message for a WhatsApp account that is not connected is not sent");
+            return Report::failed_all(ANOTHER_PHONE);
+        }
         let mut report = Report::default();
         let mut targets: Vec<String> = to.iter().filter(|s| !s.is_empty()).cloned().collect();
         if targets.is_empty() {
-            let own = Self::config(ctx)
-                .own_jid
-                .or_else(|| client.get_pn().map(|j| j.to_non_ad_string()));
+            // What is for one linking goes to its client's own account, not to
+            // the one that is linked by now.
+            let stored = Self::config(ctx).own_jid.filter(|_| only.is_none());
+            let own = stored.or_else(|| client.get_pn().map(|j| j.to_non_ad_string()));
             match own {
                 Some(j) => targets.push(j),
                 None => {

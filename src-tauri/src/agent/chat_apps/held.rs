@@ -48,9 +48,7 @@ impl Card {
     }
 
     fn was_sent_to(&self, account: &Account) -> bool {
-        self.account.app == account.app
-            && self.account.id == account.id
-            && self.account.chat == account.chat
+        self.account.is(account)
     }
 }
 

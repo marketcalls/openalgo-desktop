@@ -143,6 +143,8 @@ pub(crate) struct Phone {
     synced: AtomicBool,
     asked: AtomicUsize,
     lost: AtomicUsize,
+    /// The linking its client is of.
+    linking: Mutex<Linking>,
     sent: Mutex<Vec<String>>,
     /// How many were sent, for a test to wait on.
     count: watch::Sender<usize>,
@@ -163,6 +165,15 @@ impl Phone {
     pub(crate) fn connect(&self) {
         self.log_in();
         self.finish_sync();
+    }
+
+    /// It is the client of a run that was started from `linking`.
+    pub(crate) fn runs_as(&self, linking: &Linking) {
+        *self.linking.lock() = linking.clone();
+    }
+
+    pub(super) fn linking(&self) -> Linking {
+        self.linking.lock().clone()
     }
 
     /// WhatsApp takes the login; what came while the device was away is

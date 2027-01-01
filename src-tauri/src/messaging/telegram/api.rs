@@ -73,6 +73,13 @@ impl std::fmt::Debug for BotApi {
     }
 }
 
+/// The bot a token is of: the number it begins with, which is no secret. A
+/// new token of the same bot has the same.
+pub(crate) fn bot_of(token: &Secret) -> &str {
+    let token = token.expose();
+    token.split_once(':').map_or("", |(bot, _)| bot)
+}
+
 impl BotApi {
     pub fn new(http: reqwest::Client, base: &str, token: Secret) -> Self {
         Self {
@@ -80,6 +87,11 @@ impl BotApi {
             base: base.trim_end_matches('/').to_string(),
             token,
         }
+    }
+
+    /// The bot it speaks for.
+    pub(crate) fn bot(&self) -> &str {
+        bot_of(&self.token)
     }
 
     fn url(&self, method: &str) -> String {

@@ -3,7 +3,7 @@
 //! (`services/agent/channels.py`).
 
 use super::store::{self, Account, Pairing, Switches};
-use super::whatsapp;
+use super::{through, whatsapp};
 use crate::agent::chat::signed_out;
 use crate::agent::check_backs::page::{input, on_rows};
 use crate::agent::events;
@@ -31,6 +31,9 @@ const NEEDS_A_CODE: &str = "That chat app pairs with a code";
 const LINK_FIRST: &str = "Link WhatsApp on the WhatsApp page first.";
 const LINKED_BY_ANOTHER: &str = "WhatsApp is linked to OpenAlgo by another user.";
 const NOT_TURNED_ON: &str = "Could not turn on WhatsApp";
+/// To a code sent to a bot whose token was replaced, which still runs.
+const ANOTHER_BOT: &str = "OpenAlgo uses another bot now. Stop and start the bot in OpenAlgo, \
+     then send the code to that one.";
 const NOT_STORED: &str = "OpenAlgo could not save the pairing. Try again in a moment.";
 
 /// The bot of an app, which a code is sent to.
@@ -69,12 +72,6 @@ fn device_json(device: &linked::WaConfig, user: &str) -> Value {
     })
 }
 
-/// Whether the account of a pairing is still there. A phone that is linked
-/// again is not the one that was turned on.
-fn is_there(pairing: &Pairing, device: &linked::WaConfig) -> bool {
-    pairing.account.app != ChannelName::WhatsApp || whatsapp::is_linked(device, &pairing.account)
-}
-
 /// What to do first where an app has no bot running.
 fn no_bot(app: ChannelName) -> Refusal {
     let why = match app {
@@ -100,8 +97,11 @@ pub async fn list(app: &Arc<AppState>, user: &str) -> Reply<Value> {
     let user = user.to_string();
     let data = on_rows(app, UNREADABLE, move |ctx, conn| {
         let device = linked::get_config(conn)?;
-        let mut paired = store::of_user(conn, &user)?;
-        paired.retain(|pairing| is_there(pairing, &device));
+        // One whose bot or phone was replaced reaches nothing any more.
+        let mut paired = Vec::new();
+        for pairing in store::of_user(conn, &user)? {
+            paired.extend(here(ctx, conn, &pairing.account)?);
+        }
         Ok(Ok(json!({
             "channels": paired.iter().map(Pairing::to_json).collect::<Vec<_>>(),
             "telegram": AppBot::of(ctx, conn, ChannelName::Telegram)?.to_json(),
@@ -210,11 +210,26 @@ pub async fn unpair(app: &Arc<AppState>, user: &str, named: &str) -> Reply<Value
     Ok(json!({"status": "success"}))
 }
 
-/// The pairing of an account that wrote or pressed something, if it has one.
-/// One that cannot be read is an error, never nobody's.
+/// The pairing of an account that wrote or pressed something, if it has one,
+/// by the bot or the phone that is in use now.
+///
+/// SECURITY: this is who may reach a bot. Every message, every press, the
+/// claim of an approval and every part of an answer asks it again.
+pub(crate) fn here(
+    ctx: &AppState,
+    conn: &Connection,
+    account: &Account,
+) -> Stored<Option<Pairing>> {
+    match through::is_in_use(ctx, conn, account)? {
+        true => store::of_account(conn, account),
+        false => Ok(None),
+    }
+}
+
+/// As [`here`]. One that cannot be read is an error, never nobody's.
 pub(crate) async fn of(app: &Arc<AppState>, account: &Account) -> Stored<Option<Pairing>> {
     let account = account.clone();
-    app.blocking(move |c| store::of_account(&*c.sqlite.conn()?, &account))
+    app.blocking(move |c| here(c, &*c.sqlite.conn()?, &account))
         .await
 }
 
@@ -225,11 +240,21 @@ pub(crate) async fn pair(
     account: Account,
     typed: &str,
 ) -> Result<String, &'static str> {
+    let (kind, sender) = (account.app, account.clone());
+    let in_use = app.blocking(move |c| through::is_in_use(c, &*c.sqlite.conn()?, &sender));
+    match in_use.await {
+        Ok(true) => {}
+        Ok(false) => return Err(ANOTHER_BOT),
+        Err(e) => {
+            tracing::error!("A code could not be taken: {}", e);
+            return Err(NOT_STORED);
+        }
+    }
     let session = of_the_app(app).map(|(session, _)| session);
     let codes = app.agent.chat_apps().codes();
     let now = app.now();
     let user = codes.take(account.app, &account.id, typed, session.as_deref(), now)?;
-    let (kind, owner) = (account.app, user.clone());
+    let owner = user.clone();
     let stored = app.blocking(move |c| store::pair(&*c.sqlite.conn()?, &owner, &account, now));
     if let Err(e) = stored.await {
         tracing::error!("The {} pairing was not stored: {}", kind.label(), e);

@@ -276,7 +276,7 @@ impl Bot {
             return;
         };
         let Some(rest) = text.strip_prefix('/') else {
-            Self::on_words(ctx, msg, text, chat, &from).await;
+            self.on_words(ctx, msg, text, chat, &from).await;
             return;
         };
         let mut parts = rest.split_whitespace();
@@ -830,7 +830,7 @@ impl Bot {
             return;
         }
         if let Some(press) = Press::of(&data, &q["message"]) {
-            Self::on_agent_answer(ctx, press, chat, &from).await;
+            self.on_agent_answer(ctx, press, chat, &from).await;
             return;
         }
         let linked = Self::user(ctx, from.id).is_some();

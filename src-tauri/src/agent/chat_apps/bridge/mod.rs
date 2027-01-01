@@ -42,7 +42,6 @@ use crate::session::of_the_app;
 use crate::state::AppState;
 use futures_util::FutureExt;
 use reading::{Reading, Said};
-use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -180,7 +179,7 @@ async fn ask(
         }
     }
     let (sender, title, now) = (account.clone(), title_of(words), app.now());
-    let opened = app.blocking(move |c| chat_for(&*c.sqlite.conn()?, &sender, &title, now));
+    let opened = app.blocking(move |c| chat_for(c, &sender, &title, now));
     let Some(conversation) = opened.await.map_err(failed)?.transpose()? else {
         return Ok(None);
     };
@@ -215,13 +214,14 @@ fn title_of(words: &str) -> String {
 /// its bot's, else a new one (the web's `chat_for`); none when it is not
 /// paired any more.
 fn chat_for(
-    conn: &Connection,
+    ctx: &AppState,
     account: &Account,
     title: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Stored<Option<Result<i64, Refusal>>> {
-    let tx = write_transaction(conn)?;
-    let Some(pairing) = store::of_account(&tx, account)? else {
+    let conn = ctx.sqlite.conn()?;
+    let tx = write_transaction(&conn)?;
+    let Some(pairing) = pairing::here(ctx, &tx, account)? else {
         return Ok(None);
     };
     if let Some(pointed) = pairing.conversation {
