@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::agent::bots::store::Owner;
-use crate::agent::conversations::store::list_conversations;
+use crate::agent::conversations::store::{list_conversations, OfBot};
 use crate::agent::routines::schedule::from_ist;
 use crate::agent::routines::store::runs::Run;
 use crate::agent::routines::{bot_deleted, service};
@@ -184,7 +184,7 @@ fn a_due_time_runs_once_in_a_chat_of_its_own() {
         ("run", "Brief, Fri 9 Oct 09:20")
     );
     // The sidebar leaves it out.
-    let listed = list_conversations(&conn, USER, &[], None, 50).unwrap();
+    let listed = list_conversations(&conn, USER, &[], OfBot::Any, 50).unwrap();
     assert!(listed.is_empty());
 }
 

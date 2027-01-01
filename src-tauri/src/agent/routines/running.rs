@@ -21,7 +21,7 @@
 use super::schedule::TradingDay;
 use super::store::runs::{self, NewRun, OpenRun, Source as By, Status};
 use super::store::{self, chats, Routine};
-use super::{limits, openings, switches, told};
+use super::{limits, openings, reports, switches, told};
 use crate::agent::conversations::store::delete_in;
 use crate::agent::events;
 use crate::agent::inbox::{self, After};
@@ -90,6 +90,10 @@ impl Source for Scheduled {
 
     async fn due(&self, app: &Arc<AppState>, user: &str, now: DateTime<Utc>) -> Result<Vec<Work>> {
         close_broken(app, user, now).await?;
+        // A report that could not be written is held, and holds up no run.
+        if let Err(e) = reports::flush(app, user).await {
+            tracing::error!("The reports of automations could not be written: {}", e);
+        }
         let user = user.to_string();
         let found = app.blocking(move |ctx| find_due(ctx, &user, now)).await?;
         found.told.tell(app);
@@ -525,6 +529,9 @@ fn close(conn: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<bool> {
         Ended::Failed(why) => Some(format!("It broke off: {}", why)),
     };
     let closed = runs::ended(&tx, row, &end.run_id, outcome.as_deref(), now)?;
+    if closed {
+        reports::of_run(&tx, end, now)?;
+    }
     tx.commit()?;
     Ok(closed)
 }

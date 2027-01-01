@@ -5,7 +5,8 @@
 //!
 //! - [`schedule`]: when one is due. [`running`]: the clock's source, and a
 //!   run from its claim to its end. [`limits`], [`switches`]: what holds one
-//!   back. [`openings`]: what the bot is told.
+//!   back. [`openings`]: what the bot is told. [`reports`]: what the trader
+//!   is told.
 //! - [`checks`], [`changes`], [`service`]: making and changing one.
 //!   [`ahead`], [`seen`]: what the page shows.
 //! - [`store`]: the tables. [`told`]: the lines in the Inbox.
@@ -21,6 +22,7 @@ pub mod changes;
 pub mod checks;
 pub mod limits;
 pub mod openings;
+pub mod reports;
 pub mod running;
 pub mod schedule;
 pub mod seen;

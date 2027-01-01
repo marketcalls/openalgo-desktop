@@ -29,6 +29,9 @@ fn db() -> Connection {
     conversations::migrate_identity(&c).unwrap();
     migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
+    crate::agent::inbox::store::migrate(&c).unwrap();
+    crate::agent::routines::store::migrate(&c).unwrap();
+    crate::agent::routines::store::reports::migrate(&c).unwrap();
     c
 }
 

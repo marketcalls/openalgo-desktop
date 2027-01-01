@@ -7,7 +7,8 @@
 //! time the socket connects). Only signed-in connections are pushed to.
 //!
 //! `agent_conversations` `{"conversation_id": int, "running": bool}`: an
-//! answer started or ended in that conversation. `agent_queue`
+//! answer started or ended in that conversation; with `"written": "report"`
+//! an automation's report was written into it. `agent_queue`
 //! `{"conversation_id": int}`: what waits there changed. `agent_status`
 //! `{"conversation_id": int, "step": str}`: the kind of step a running answer
 //! is on, one fixed word ([`Step`]), so it holds no data either. `agent_bots`
@@ -50,6 +51,13 @@ pub fn routines_changed(app: &AppState) {
 /// An answer started (`running`) or ended in a conversation.
 pub fn turn_changed(app: &AppState, conversation: i64, running: bool) {
     let what = json!({"conversation_id": conversation, "running": running});
+    app.ui.emit_signed_in(None, CONVERSATIONS, &what);
+}
+
+/// An automation's report was written into a conversation, which no answer
+/// there wrote.
+pub fn report_written(app: &AppState, conversation: i64) {
+    let what = json!({"conversation_id": conversation, "running": false, "written": "report"});
     app.ui.emit_signed_in(None, CONVERSATIONS, &what);
 }
 

@@ -12,6 +12,7 @@
 //! most, whoever finds it due first.
 
 pub mod chats;
+pub mod reports;
 pub mod runs;
 
 use super::schedule::Schedule;

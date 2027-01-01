@@ -1,6 +1,7 @@
 //! An automation as its card shows it: with its trigger in words, its next
 //! runs, today's runs and its newest one (the web's `_routine_view`).
 
+use super::reports::places;
 use super::running::{key, trading_day};
 use super::store::runs::{self, Run};
 use super::store::{shown, Routine};
@@ -52,6 +53,7 @@ impl Seen {
         card["waiting"] = json!(passed && fields.enabled);
         card["runs_per_day"] = json!(schedule.map(|s| s.busiest_day()));
         card["ai_runs_today"] = json!(self.used_today);
+        card["reports_apart"] = json!(places::apart(schedule));
         card["last_run"] = json!(self.newest.as_ref().map(Run::to_json));
         card["queued"] = self.queued(app);
         card

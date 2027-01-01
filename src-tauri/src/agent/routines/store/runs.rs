@@ -90,6 +90,9 @@ pub struct Run {
     pub chat: Option<i64>,
     /// The answer's run.
     pub run_id: Option<String>,
+    /// How it reported ([`super::reports`]), and into which chat.
+    pub report: Option<String>,
+    pub report_to: Option<i64>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -115,8 +118,8 @@ impl Run {
             "errors": null,
             "duration_ms": null,
             "orders": [],
-            "report": null,
-            "report_to": null,
+            "report": self.report,
+            "report_to": self.report_to,
             "finished_at": shown(self.finished_at),
             "sent": {},
             "created_at": shown(Some(self.created_at)),
@@ -135,9 +138,11 @@ impl Run {
             first_for: maybe_moment(r, 7)?,
             chat: r.get(8)?,
             run_id: r.get(9)?,
-            started_at: maybe_moment(r, 10)?,
-            finished_at: maybe_moment(r, 11)?,
-            created_at: moment(r, 12)?,
+            report: r.get(10)?,
+            report_to: r.get(11)?,
+            started_at: maybe_moment(r, 12)?,
+            finished_at: maybe_moment(r, 13)?,
+            created_at: moment(r, 14)?,
         })
     }
 }
@@ -147,7 +152,7 @@ macro_rules! runs {
     ($which:literal) => {
         concat!(
             "SELECT id, routine_id, scheduled_for, source, status, outcome, times, first_for, \
-             conversation_id, run_id, started_at, finished_at, created_at \
+             conversation_id, run_id, report, report_to, started_at, finished_at, created_at \
              FROM ag_routine_run WHERE ",
             $which
         )

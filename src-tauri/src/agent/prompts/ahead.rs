@@ -3,8 +3,9 @@
 //!
 //! `sections_ahead.json` is generated from the web at its own commit
 //! (`capture_web_prompts.py --ahead`), as `tools/specs_ahead.json` is for
-//! tools: when to draw something, what a data tool's card means for the
-//! answer, and drawing a read with `show_data`.
+//! tools: what a block from outside OpenAlgo is, when to draw something, what
+//! a data tool's card means for the answer, and drawing a read with
+//! `show_data`.
 
 use super::PromptSection;
 use serde::Deserialize;
@@ -47,12 +48,20 @@ pub(super) fn carry(base: &mut Vec<PromptSection>) {
 /// sections (test only). One that left the section out stays as it is.
 #[cfg(test)]
 pub(super) fn carried_prompt(older: &str, recorded: &[PromptSection]) -> String {
-    let newer: Vec<String> = AHEAD.iter().map(PromptSection::render).collect();
-    let first = AHEAD.first().map_or("", |section| section.key.as_str());
-    let replaced = recorded.iter().find(|section| section.key == first);
-    let replaced = replaced.map(PromptSection::render).unwrap_or_default();
-    assert!(!replaced.is_empty(), "the capture has no section {first}");
-    older.replace(&replaced, &newer.join("\n\n"))
+    let mut newer: Vec<(String, Vec<String>)> = Vec::new();
+    for section in AHEAD.iter() {
+        match recorded.iter().find(|known| known.key == section.key) {
+            Some(known) => newer.push((known.render(), vec![section.render()])),
+            None => newer
+                .last_mut()
+                .expect("a new section follows one the capture has")
+                .1
+                .push(section.render()),
+        }
+    }
+    newer.iter().fold(older.to_string(), |prompt, (was, now)| {
+        prompt.replace(was, &now.join("\n\n"))
+    })
 }
 
 #[cfg(test)]
@@ -80,6 +89,19 @@ mod tests {
                 at("WHEN TO OPEN A LIVE CARD\n"),
             ];
             assert!(order.is_sorted(), "{order:?}");
+        }
+    }
+
+    /// What starts an automation from outside is data, as a tool's answer is.
+    #[test]
+    fn every_surface_is_told_what_an_outside_event_is() {
+        for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+            let prompt = build_system_prompt(&SystemPrompt {
+                surface: Some(surface),
+                ..Default::default()
+            });
+            assert!(prompt.contains("- An <outside_event> block is what started a routine"));
+            assert!(prompt.starts_with("RULE 1:"), "{surface:?}");
         }
     }
 

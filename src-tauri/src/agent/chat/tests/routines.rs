@@ -10,6 +10,7 @@ use crate::agent::bots::store::Owner;
 use crate::agent::contract::policy::{RunPolicy, RunSettings};
 use crate::agent::contract::tool::{Capability, Surface};
 use crate::agent::conversations::store;
+use crate::agent::routines::reports::reading::RULES;
 use crate::agent::unattended::clock::look;
 use chrono::Duration;
 
@@ -96,8 +97,17 @@ async fn a_due_time_answers_once_in_a_chat_of_its_own() {
         said
     );
     assert_eq!(chat["messages"][1]["content"], "Up 40.");
+    assert!(said.ends_with(RULES), "{}", said);
     let (_, listed) = h.json("GET", "/agent/api/conversations", None).await;
-    assert_eq!(listed["data"], json!([]), "the sidebar leaves it out");
+    let listed: Vec<i64> = listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_i64().unwrap())
+        .collect();
+    let own = all[0]["conversation_id"].as_i64().unwrap();
+    assert!(!listed.contains(&own), "the sidebar leaves it out");
+    assert_eq!(listed, [all[0]["report_to"].as_i64().unwrap()]);
 }
 
 /// Whatever level the bot has, whatever the automation is given and however
@@ -250,7 +260,7 @@ async fn a_run_that_cannot_start_is_told_of_in_the_inbox() {
         .unwrap()
         .contains("No model is configured"));
     let (_, inbox) = h.json("GET", "/agent/api/inbox", None).await;
-    let item = &inbox["data"][0];
+    let item = &inbox["data"]["rows"][0];
     assert_eq!(
         (&item["kind"], &item["subject"]),
         (&json!("failed"), &json!("Open"))
@@ -272,4 +282,115 @@ async fn a_run_whose_chat_was_deleted_is_closed() {
     let run = runs(&h, id).await.remove(0);
     assert_eq!(run["conversation_id"], Value::Null);
     assert_eq!(run["outcome"], "Its chat was deleted before it ended.");
+}
+
+/// The report of a run is in the bot's chat as soon as the clock looks again,
+/// once, and the chat's next answer reads it as text from outside.
+#[tokio::test]
+async fn its_report_is_read_as_outside_text_by_the_next_answer() {
+    let script = vec![
+        Reply::Text(vec!["Up 40. ", "Nothing else moved."]),
+        Reply::Text(vec!["It said so."]),
+    ];
+    let (h, id) = with_one(script, json!({})).await;
+    look_after(&h, 5).await;
+    assert_eq!(runs(&h, id).await[0]["report"], "held");
+    look(h.ctx()).await;
+    look(h.ctx()).await;
+    let run = runs(&h, id).await.remove(0);
+    assert_eq!(run["report"], "posted");
+    let chat = run["report_to"].as_i64().unwrap();
+    let held = chat_of(&h, chat).await;
+    assert_eq!(held["data"]["kind"], "main");
+    assert_eq!(held["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(held["messages"][0]["content"], "Up 40. Nothing else moved.");
+    assert_eq!(held["messages"][0]["notices"][0]["type"], "report");
+    let ask = json!({"message": "What moved?", "conversation_id": chat});
+    h.chat("/agent/api/chat/stream", ask).await;
+    idle(&h).await;
+    let sent = h.fake.sent()[1]["messages"].clone();
+    let system = sent[0]["content"].to_string();
+    assert!(system.contains("REPORTS IN THIS CHAT"));
+    assert!(system.contains("Up 40. Nothing else moved."));
+    // It is no answer of the model's own.
+    let roles: Vec<&str> = sent
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert!(!roles.contains(&"assistant"), "{:?}", roles);
+}
+
+/// A chat that answers is not written into; its reports follow the answer.
+#[tokio::test]
+async fn a_report_waits_for_the_answer_in_its_chat() {
+    let (slow, go_on) = held("Well", Reply::Text(vec![", yes."]));
+    let script = vec![
+        Reply::Text(vec!["First."]),
+        slow,
+        Reply::Text(vec!["Second."]),
+    ];
+    let (h, id) = with_one(script, json!({})).await;
+    look_after(&h, 5).await;
+    look(h.ctx()).await;
+    let chat = runs(&h, id).await[0]["report_to"].as_i64().unwrap();
+    let ask = json!({"message": "And?", "conversation_id": chat});
+    let (_, page) = super::live::asked_until_words(&h, ask).await;
+    let path = format!("/agent/api/routines/{}/run", id);
+    let (s, v) = h.json("POST", &path, Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    h.fake.wait_for_requests(3).await;
+    within("the run to end", async {
+        while runs(&h, id).await[0]["report"] != "held" {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    look(h.ctx()).await;
+    assert_eq!(runs(&h, id).await[0]["report"], "held");
+    go_on.notify_one();
+    drop(page);
+    idle(&h).await;
+    look(h.ctx()).await;
+    assert_eq!(runs(&h, id).await[0]["report"], "posted");
+    let messages = chat_of(&h, chat).await["messages"].clone();
+    let said: Vec<&str> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["First.", "And?", "Well, yes.", "Second."]);
+}
+
+/// What the trader answers in the Inbox is their next message in the chat the
+/// report is in, and may trade only where the run could.
+#[tokio::test]
+async fn its_question_is_answered_in_the_chat_it_reported_into() {
+    for offers_orders in [false, true] {
+        let script = vec![
+            Reply::Text(vec!["SBIN broke out.\n", "NEEDS INPUT: Buy it?"]),
+            Reply::Text(vec!["Noted."]),
+        ];
+        let options = json!({"trading_enabled": offers_orders});
+        let (h, id) = with_one(script, options).await;
+        look_after(&h, 5).await;
+        look(h.ctx()).await;
+        let run = runs(&h, id).await.remove(0);
+        assert_eq!(run["report"], "asked");
+        let (_, inbox) = h.json("GET", "/agent/api/inbox", None).await;
+        let item = &inbox["data"]["rows"][0];
+        assert_eq!(item["conversation_id"], run["report_to"]);
+        assert_eq!(item["text"], "Buy it?");
+        let path = format!("/agent/api/inbox/{}/answer", item["id"]);
+        let answer = json!({"text": "Yes, 1", "trading_enabled": true});
+        let (s, v) = h.json("POST", &path, Some(answer)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        idle(&h).await;
+        let sent = h.fake.sent()[1]["messages"].clone();
+        let last = sent.as_array().unwrap().last().unwrap().clone();
+        assert!(last.to_string().contains("Yes, 1"), "{}", last);
+        assert_eq!(!tools_offered(&h, 1).is_empty(), offers_orders);
+    }
 }

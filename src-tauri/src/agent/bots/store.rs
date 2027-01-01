@@ -310,8 +310,11 @@ pub fn delete(
              (SELECT id FROM ag_conversation WHERE bot_id = ?1 AND user_id = ?2)",
         params![id, user, stamp(now)],
     )?;
+    // The one its automations reported into is a plain chat from here on: it
+    // is not the built-in bot's for its own.
     tx.execute(
-        "UPDATE ag_conversation SET bot_id = NULL WHERE bot_id = ?1 AND user_id = ?2",
+        "UPDATE ag_conversation SET bot_id = NULL, kind = NULLIF(kind, 'main')
+         WHERE bot_id = ?1 AND user_id = ?2",
         params![id, user],
     )?;
     tx.execute(

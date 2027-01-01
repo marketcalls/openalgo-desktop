@@ -1,6 +1,7 @@
 //! What a run's answer starts with: the message the bot reads and the chat
 //! shows as OpenAlgo's (the web's `routines.opening`).
 
+use super::reports::reading::RULES;
 use super::schedule::ist;
 use super::store::Routine;
 use chrono::{DateTime, Duration, Utc};
@@ -22,10 +23,11 @@ pub fn of_a_time(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> St
         String::new()
     };
     format!(
-        "[Routine] {}, the run for {}. Task: {}{}",
+        "[Routine] {}, the run for {}. Task: {}{}\n\n{}",
         routine.fields.name,
         ist_label(at),
         routine.fields.task,
-        note
+        note,
+        RULES
     )
 }

@@ -1,16 +1,43 @@
 //! What a chat is to an automation (`ag_conversation.kind` and `routine_id`,
 //! the web's columns): `run`, the chat of one run, which the sidebar leaves
-//! out.
+//! out; `main`, the one its bot has for the reports of its automations; and
+//! `results`, the one an automation has to itself.
 
 use super::Routine;
+use crate::agent::bots::store::{bot_names, Owner};
 use crate::agent::conversations::store::{delete_in, insert_conversation, NewConversation};
 use crate::agent::routines::schedule::ist;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
-/// The longest title of a chat.
-const TITLE_CHARS: usize = 80;
+/// The longest title of a chat: a name and what follows it.
+const TITLE_CHARS: usize = 120;
+
+fn open(
+    tx: &Connection,
+    owner: &Owner,
+    title: &str,
+    kind: &str,
+    routine: Option<i64>,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    let chat = insert_conversation(
+        tx,
+        &NewConversation {
+            user: owner.user.clone(),
+            title: Some(title.chars().take(TITLE_CHARS).collect()),
+            surface: "chat".into(),
+            bot_id: owner.bot,
+        },
+        now,
+    )?;
+    tx.execute(
+        "UPDATE ag_conversation SET kind = ?2, routine_id = ?3 WHERE id = ?1",
+        params![chat.id, kind, routine],
+    )?;
+    Ok(chat.id)
+}
 
 /// Open the chat of a run that was due at `at`.
 pub fn open_for_run(
@@ -21,21 +48,58 @@ pub fn open_for_run(
 ) -> Result<i64> {
     let day = ist(at).format("%a %-d %b %H:%M");
     let title = format!("{}, {}", routine.fields.name, day);
-    let chat = insert_conversation(
-        tx,
-        &NewConversation {
-            user: routine.owner.user.clone(),
-            title: Some(title.chars().take(TITLE_CHARS).collect()),
-            surface: "chat".into(),
-            bot_id: routine.owner.bot,
-        },
-        now,
-    )?;
-    tx.execute(
-        "UPDATE ag_conversation SET kind = 'run', routine_id = ?2 WHERE id = ?1",
-        params![chat.id, routine.id],
-    )?;
-    Ok(chat.id)
+    open(tx, &routine.owner, &title, "run", Some(routine.id), now)
+}
+
+/// A chat that is there for reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The bot's own.
+    Main,
+    /// The automation's own.
+    Results,
+}
+
+/// The chat of `routine` or its bot that is there for reports, made when it
+/// has none. In the caller's write transaction, so there is never a second.
+pub fn special(
+    tx: &Connection,
+    routine: &Routine,
+    place: Place,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    let (kind, of) = match place {
+        Place::Main => ("main", None),
+        Place::Results => ("results", Some(routine.id)),
+    };
+    let owner = &routine.owner;
+    let there = tx
+        .query_row(
+            "SELECT id FROM ag_conversation
+             WHERE user_id = ?1 AND bot_id IS ?2 AND kind = ?3 AND routine_id IS ?4
+             ORDER BY id LIMIT 1",
+            params![owner.user, owner.bot, kind, of],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(chat) = there {
+        return Ok(chat);
+    }
+    let title = match place {
+        Place::Main => bot_names(tx)?.remove(&owner.bot).unwrap_or_default(),
+        Place::Results => format!("{} \u{b7} Results", routine.fields.name),
+    };
+    open(tx, owner, &title, kind, of, now)
+}
+
+/// Whether a bot's automation may report into a chat: one of the same bot's
+/// on the Agent page, and not the one a run worked in.
+pub fn takes_reports(conn: &Connection, chat: i64, owner: &Owner) -> Result<bool> {
+    let sql = "SELECT EXISTS (
+                   SELECT 1 FROM ag_conversation
+                   WHERE id = ?1 AND user_id = ?2 AND bot_id IS ?3 AND surface = 'chat'
+                     AND COALESCE(kind, '') <> 'run')";
+    Ok(conn.query_row(sql, params![chat, owner.user, owner.bot], |r| r.get(0))?)
 }
 
 /// Delete the chat of a run that is kept no longer, unless the trader wrote
@@ -69,6 +133,10 @@ pub fn drop_empty(tx: &Connection, chat: i64) -> Result<()> {
 pub fn forget(tx: &Connection, chat: i64) -> Result<()> {
     tx.execute(
         "UPDATE ag_routine_run SET conversation_id = NULL WHERE conversation_id = ?1",
+        [chat],
+    )?;
+    tx.execute(
+        "UPDATE ag_routine_run SET report_to = NULL WHERE report_to = ?1",
         [chat],
     )?;
     tx.execute(
