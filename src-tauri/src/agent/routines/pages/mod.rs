@@ -30,7 +30,9 @@ use super::running::{self, may_start, recovered, Claimed, Told};
 use super::schedule::Said;
 use super::store::runs::{self, Source, Status};
 use super::store::{self, chats, pages as rows};
+use crate::agent::bots::memory::text::mask;
 use crate::agent::inbox::After;
+use crate::agent::redact::REDACTED;
 use crate::agent::tools::websearch::watched::{read_watched, Read};
 use crate::agent::unattended::line::Slot;
 use crate::agent::websearch::fetch_url::{self, NOT_GIVEN};
@@ -47,6 +49,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const NO_ADDRESS: &str = "A page watch needs the address of the page.";
+const HAS_KEY: &str = "That address holds a key, which you are not shown: the trader makes this one on the Automations page.";
 const NOT_TYPED: &str =
     "The trader did not type that address here: ask them for the link to watch.";
 const FIRST_READ: &str = "Read the page for the first time. The bot is asked when it changes.";
@@ -72,6 +75,11 @@ impl Check {
         let asked = raw["url"].as_str().unwrap_or_default().trim();
         if asked.is_empty() {
             return Err(NO_ADDRESS.into());
+        }
+        // What a bot reads of the trader's words has its keys taken out, and an
+        // address without its key is another page.
+        if typed.is_some() && asked.contains(REDACTED) {
+            return Err(HAS_KEY.into());
         }
         let as_typed = |typed: &str| fetch_url::check(asked, typed, &HashMap::new(), &[]);
         if let fetch_url::Check::Refused(why) = as_typed(asked) {
@@ -167,7 +175,8 @@ impl Look {
         let next = match read {
             Ok(read) => self.found(&tx, routine, Kept::of(&read, now), now)?,
             Err(why) => {
-                let why = format!("The page could not be read: {}", why);
+                // A provider's reason may quote the address.
+                let why = format!("The page could not be read: {}", mask(&why));
                 let told = running::fail(&tx, self.run, &routine, self.source, &why, now)?;
                 Next::Over(told)
             }

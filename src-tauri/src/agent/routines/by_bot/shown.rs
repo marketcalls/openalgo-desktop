@@ -2,6 +2,7 @@
 //! to the bot in its answer.
 
 use super::{Action, By, Done, Request, Told, NOTHING};
+use crate::agent::bots::memory::text::mask;
 use crate::agent::bots::store as bots;
 use crate::agent::contract::tool::Card;
 use crate::agent::reordering::visible;
@@ -28,10 +29,10 @@ pub(super) fn busiest_day(routine: &Routine) -> usize {
     schedule.map_or(0, |schedule| schedule.busiest_day())
 }
 
-/// The page it watches.
-fn page(routine: &Routine) -> Option<String> {
+/// The address of the page it watches, whole.
+fn page(routine: &Routine) -> Option<&str> {
     let Check::Url { url } = routine.fields.check.as_ref()?;
-    Some(visible(url))
+    Some(url)
 }
 
 /// What the trader's card shows of a call: the automation as it is stored
@@ -63,8 +64,9 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
         json!(fields.options.trading_enabled),
     );
     args.insert("web_search".into(), json!(fields.options.web_search));
+    // The trader reads the whole address before they approve it.
     if let Some(page) = page(routine) {
-        args.insert("watches".into(), json!(page));
+        args.insert("watches".into(), json!(visible(page)));
     }
     if let (Action::Change, Some(before)) = (request.action, &done.before) {
         args.insert("before".into(), of(before));
@@ -153,6 +155,9 @@ fn often(routine: &Routine) -> String {
 }
 
 /// An automation in one line for the bot.
+///
+/// SECURITY: this goes to the model's provider. An address the trader typed on
+/// the page may hold a key in its query, which stays here.
 fn line(routine: &Routine) -> String {
     let state = if routine.fields.enabled {
         "on"
@@ -164,7 +169,7 @@ fn line(routine: &Routine) -> String {
         false => "",
     };
     let watches = page(routine).map_or(String::new(), |page| {
-        format!(", asks you only when {} changed", page)
+        format!(", asks you only when {} changed", mask(&visible(page)))
     });
     format!(
         "#{} {} ({}{}): {}{}",

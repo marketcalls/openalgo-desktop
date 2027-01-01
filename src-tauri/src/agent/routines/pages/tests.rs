@@ -156,6 +156,9 @@ fn a_bot_watches_only_an_address_the_trader_typed() {
     );
     assert_eq!(refused("https://evil.example/", typed), NOT_TYPED);
     assert_eq!(refused(PAGE, Some("")), NOT_TYPED);
+    // A key in it was taken out of what the bot reads.
+    let cut = "https://example.com/feed?key=[redacted]";
+    assert_eq!(refused(cut, Some(&format!("watch {}", cut))), HAS_KEY);
 }
 
 // ------------------------------------------------------------------ its runs
@@ -336,6 +339,22 @@ fn a_page_that_cannot_be_read_fails_and_is_no_change() {
     assert_eq!(b.page().as_deref(), Some("Old line"), "what it said stays");
     // The next good read settles that, and finds what changed meanwhile.
     assert!(b.reads(at(9, 25), Ok(read("New line"))).is_some());
+}
+
+/// A provider's reason may quote the address, and a run's word on how it
+/// ended is kept and may leave for a channel.
+#[test]
+fn a_key_in_the_address_is_not_in_the_reason() {
+    let b = bench(json!({}));
+    let key = format!("sk-{}", "AbCdEf0123456789".repeat(3));
+    let why = format!("{}?key={} did not open.", PAGE, key);
+    assert!(b.reads(at(9, 15), Err(why)).is_none());
+    let said = b.history().pop().unwrap().outcome.unwrap();
+    assert!(
+        said.contains("did not open.") && !said.contains(&key),
+        "{}",
+        said
+    );
 }
 
 /// A change that could not be told is found again at the next time, and one

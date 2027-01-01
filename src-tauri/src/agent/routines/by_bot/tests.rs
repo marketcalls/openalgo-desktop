@@ -237,6 +237,51 @@ async fn a_page_is_watched_where_the_chat_may_go_on_the_web() {
     assert_eq!(b.all().len(), 1);
 }
 
+/// SECURITY: a key in the address of a watched page reaches no model and no
+/// line of the chat, whatever the call is. The trader reads the address whole
+/// on the card.
+#[tokio::test]
+async fn a_key_in_the_address_of_a_page_is_shown_to_the_trader_alone() {
+    let b = bench();
+    b.t.ctx.security.install(&Unlocked::random().unwrap());
+    let exa = json!("exa-test-0123456789");
+    settings::set_key(&b.t.ctx, "exa", Some(&exa)).unwrap();
+    let key = format!("sk-{}", "AbCdEf0123456789".repeat(3));
+    let url = format!("https://example.com/feed?key={}", key);
+    let by = |web_search: bool, approved: Option<&str>| By {
+        web_search,
+        typed: format!("watch {}", url),
+        ..b.by(approved)
+    };
+    let wanted = create(json!({"kind": "check", "check": {"type": "url", "url": url}}));
+    let card = question(&b.t.ctx, by(false, None), wanted.clone()).await;
+    assert_eq!(card.unwrap().card.args["watches"], json!(url));
+
+    let mut said = Vec::new();
+    let made = carry_out(&b.t.ctx, by(true, None), wanted).await;
+    said.push(made.unwrap_or_else(|e| panic!("{e}")));
+    let stored = b.all().pop().unwrap();
+    assert_eq!(stored.fields.check, Some(Check::Url { url: url.clone() }));
+    for (action, values) in [
+        (Action::List, json!({})),
+        (Action::Change, json!({"name": "The feed"})),
+        (Action::Pause, json!({})),
+    ] {
+        let call = request(action, stored.id, values);
+        let told = carry_out(&b.t.ctx, by(true, None), call).await;
+        said.push(told.unwrap_or_else(|e| panic!("{e}")));
+    }
+    for told in said {
+        assert!(
+            told.reply.contains("https://example.com/feed?key="),
+            "{}",
+            told.reply
+        );
+        assert!(!told.reply.contains(&key), "{}", told.reply);
+        assert!(!told.notice.unwrap_or_default().contains(&key));
+    }
+}
+
 /// Its own orders never start one, so a bot may make one that an order
 /// starts.
 #[tokio::test]
