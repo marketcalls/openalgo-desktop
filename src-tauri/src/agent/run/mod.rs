@@ -188,16 +188,7 @@ pub async fn drive(
     if matches!(spec.start, Start::Fresh(_)) {
         open_run(&spec.ctx).await;
     }
-    out.send(Frame::Start {
-        run_id: spec.ctx.run_id.clone(),
-        session_id: spec.ctx.session_id.clone(),
-        conversation_id: spec
-            .ctx
-            .conversation_id
-            .map(WireId::Number)
-            .unwrap_or_default(),
-        user_message_id: spec.user_message_id.clone(),
-    });
+    out.send(start_frame(&spec.ctx, &spec.user_message_id));
     let (start_messages, resume, calls_made) = match spec.start {
         Start::Fresh(input) => (vec![input], None, 0),
         Start::Resume(r) => {
@@ -270,6 +261,15 @@ pub async fn drive(
         }
     }
     persist(&spec.ctx, &messages, ending, origin, out).await
+}
+
+fn start_frame(ctx: &ToolCtx, question: &WireId) -> Frame {
+    Frame::Start {
+        run_id: ctx.run_id.clone(),
+        session_id: ctx.session_id.clone(),
+        conversation_id: ctx.conversation_id.map(WireId::Number).unwrap_or_default(),
+        user_message_id: question.clone(),
+    }
 }
 
 async fn go(turn: &mut Turn<'_>, resume: Option<Answered>, out: &mut FrameOut) -> LoopEnd {
