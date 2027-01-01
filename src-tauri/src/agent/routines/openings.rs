@@ -1,12 +1,12 @@
 //! What a run's answer starts with: the message the bot reads and the chat
 //! shows as OpenAlgo's (the web's `routines.opening`).
 
+use super::pages::address;
 use super::reports::reading::RULES;
 use super::schedule::ist;
 use super::store::calls::WaitingRun;
 use super::store::runs::Source;
 use super::store::{Routine, Trigger};
-use crate::agent::bots::memory::text::mask;
 use crate::agent::prompts::untrusted::wrap_outside_event;
 use crate::error::{AppError, Result};
 use chrono::{DateTime, Duration, Utc};
@@ -83,9 +83,12 @@ pub fn of_a_change(
     (url, read): (&str, DateTime<Utc>),
     lines: &str,
 ) -> Result<String> {
+    // A page may name its own address, with the key in it.
+    let address = address::shown(url);
+    let lines = lines.replace(url, &address);
     let said = format!(
         "The page {} changed since it was read at {}.\nLines starting with - were removed and lines starting with + were added:\n\n{}",
-        mask(url),
+        address,
         ist_label(read),
         lines
     );

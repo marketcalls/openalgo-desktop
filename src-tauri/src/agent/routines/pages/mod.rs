@@ -19,6 +19,7 @@
 //! the automation, its page, its switches and its limit are those of the
 //! transaction that writes what the read came to ([`Look::settle`]).
 
+pub mod address;
 pub mod reading;
 
 #[cfg(test)]
@@ -30,10 +31,9 @@ use super::running::{self, may_start, recovered, Claimed, Told};
 use super::schedule::Said;
 use super::store::runs::{self, Source, Status};
 use super::store::{self, chats, pages as rows};
-use crate::agent::bots::memory::text::mask;
 use crate::agent::inbox::After;
 use crate::agent::redact::REDACTED;
-use crate::agent::tools::websearch::watched::{read_watched, Read};
+use crate::agent::tools::websearch::watched::{read_watched, Read, Unread};
 use crate::agent::unattended::line::Slot;
 use crate::agent::websearch::fetch_url::{self, NOT_GIVEN};
 use crate::db::sqlite::write_transaction;
@@ -153,7 +153,7 @@ impl Look {
     fn settle(
         &self,
         ctx: &AppState,
-        read: std::result::Result<Read, String>,
+        read: std::result::Result<Read, Unread>,
         now: DateTime<Utc>,
     ) -> Result<Next> {
         let conn = ctx.sqlite.conn()?;
@@ -175,8 +175,12 @@ impl Look {
         let next = match read {
             Ok(read) => self.found(&tx, routine, Kept::of(&read, now), now)?,
             Err(why) => {
-                // A provider's reason may quote the address.
-                let why = format!("The page could not be read: {}", mask(&why));
+                tracing::warn!(
+                    "The page of automation {} was not read: {:?}",
+                    routine.id,
+                    why
+                );
+                let why = format!("The page could not be read: {}", why.said());
                 let told = running::fail(&tx, self.run, &routine, self.source, &why, now)?;
                 Next::Over(told)
             }

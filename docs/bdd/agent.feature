@@ -3668,14 +3668,15 @@ Feature: The Agent and the chart Assistant
       | the trader | http://192.168.1.10/               |
       | a bot      | an address the trader did not type |
 
-  # Source: src-tauri/src/agent/routines/by_bot/shown.rs
+  # Source: src-tauri/src/agent/routines/pages/address.rs
   # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_key_in_the_address_of_a_page_is_shown_to_the_trader_alone"
-  # Test: src-tauri/src/agent/routines/pages/tests.rs "a_key_in_the_address_is_not_in_the_reason"
+  # Test: src-tauri/src/agent/routines/pages/tests.rs "a_key_in_the_address_reaches_no_bot_and_no_reason"
+  # Test: src-tauri/src/agent/websearch/tests/watched.rs "a_providers_own_words_are_not_told"
   @FR-AI-260
   Scenario: A key in an address
     Given an automation that watches an address with a key in it
-    When the bot lists the automations
-    Then the bot reads the address without the key
+    When the bot lists the automations, the page changed or it could not be read
+    Then the bot and the chat have the address without the key
 
   # Source: src-tauri/src/agent/routines/calls/mod.rs
   # Test: src-tauri/src/agent/routines/calls/tests.rs "what_comes_while_a_run_waits_or_answers_is_skipped"

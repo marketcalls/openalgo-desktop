@@ -241,7 +241,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-257 | `src-tauri/src/agent/routines/webhooks/payload.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-258 | `src-tauri/src/agent/routines/pages/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-259 | `src-tauri/src/agent/tools/websearch/watched.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-260 | `src-tauri/src/agent/routines/by_bot/shown.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-260 | `src-tauri/src/agent/routines/pages/address.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-261 | `src-tauri/src/agent/routines/calls/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-262 | `src-tauri/src/agent/routines/at_close.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 

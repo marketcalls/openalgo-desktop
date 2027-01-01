@@ -2,13 +2,12 @@
 //! to the bot in its answer.
 
 use super::{Action, By, Done, Request, Told, NOTHING};
-use crate::agent::bots::memory::text::mask;
 use crate::agent::bots::store as bots;
 use crate::agent::contract::tool::Card;
 use crate::agent::reordering::visible;
 use crate::agent::routines::ahead;
 use crate::agent::routines::openings::ist_label;
-use crate::agent::routines::pages::Check;
+use crate::agent::routines::pages::{address, Check};
 use crate::agent::routines::running::trading_day;
 use crate::agent::routines::store::{self, Routine, Trigger};
 use crate::agent::routines::triggers::described as when;
@@ -157,7 +156,7 @@ fn often(routine: &Routine) -> String {
 /// An automation in one line for the bot.
 ///
 /// SECURITY: this goes to the model's provider. An address the trader typed on
-/// the page may hold a key in its query, which stays here.
+/// the page may hold a key, which stays here ([`address::shown`]).
 fn line(routine: &Routine) -> String {
     let state = if routine.fields.enabled {
         "on"
@@ -169,7 +168,7 @@ fn line(routine: &Routine) -> String {
         false => "",
     };
     let watches = page(routine).map_or(String::new(), |page| {
-        format!(", asks you only when {} changed", mask(&visible(page)))
+        format!(", asks you only when {} changed", address::shown(page))
     });
     format!(
         "#{} {} ({}{}): {}{}",

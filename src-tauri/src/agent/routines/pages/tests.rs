@@ -11,6 +11,7 @@ use crate::agent::routines::schedule::from_ist;
 use crate::agent::routines::store::runs::Run;
 use crate::agent::routines::{changes, service, switches};
 use crate::agent::unattended::TurnStart;
+use crate::agent::websearch::providers::Failure;
 use crate::brokers::BrokerRegistry;
 use crate::db::sqlite::DbConn;
 use crate::security::Unlocked;
@@ -161,6 +162,53 @@ fn a_bot_watches_only_an_address_the_trader_typed() {
     assert_eq!(refused(cut, Some(&format!("watch {}", cut))), HAS_KEY);
 }
 
+#[test]
+fn an_address_is_told_without_its_keys() {
+    let site = "https://example.com/feed";
+    for (query, told) in [
+        ("apikey=ABCD1234", "apikey=[redacted]"),
+        ("symbol=INFY&sig=x1", "symbol=INFY&sig=[redacted]"),
+        ("X-Api-Key=ab&day=3", "X-Api-Key=[redacted]&day=3"),
+        (
+            "accessKey=ab&key2=cd",
+            "accessKey=[redacted]&key2=[redacted]",
+        ),
+        ("api%5Fkey=ab", "api%5Fkey=[redacted]"),
+        (
+            "access_token=ab&token=12",
+            "access_token=[redacted]&token=[redacted]",
+        ),
+        ("X-Amz-Signature=ab", "X-Amz-Signature=[redacted]"),
+        (
+            "PHPSESSID=ab&session_id=cd",
+            "PHPSESSID=[redacted]&session_id=[redacted]",
+        ),
+        ("auth=ab&code=cd", "auth=[redacted]&code=[redacted]"),
+        ("a=1;apikey=ab", "a=[redacted]"),
+        ("to=https%3A%2F%2Fa.com%2F%3Ftoken%3Dab", "to=[redacted]"),
+        // What says which page it is stays.
+        (
+            "scrip_code=500325&author=Rao&keyword=bonus&page=2",
+            "scrip_code=500325&author=Rao&keyword=bonus&page=2",
+        ),
+        ("apikey=&x", "apikey=&x"),
+    ] {
+        let url = format!("{}?{}", site, query);
+        assert_eq!(address::shown(&url), format!("{}?{}", site, told));
+    }
+    assert_eq!(address::shown(PAGE), PAGE);
+    assert_eq!(
+        address::shown("https://me:ab@example.com/a@b?c=d#token=ab"),
+        "https://example.com/a@b?c=d"
+    );
+    // One that looks like a key goes wherever it stands.
+    let key = format!("sk-{}", "AbCdEf0123456789".repeat(3));
+    assert_eq!(
+        address::shown(&format!("https://example.com/{}/feed?q={}", key, key)),
+        "https://example.com/[redacted]/feed?q=[redacted]"
+    );
+}
+
 // ------------------------------------------------------------------ its runs
 
 struct Bench {
@@ -220,7 +268,7 @@ impl Bench {
     fn reads(
         &self,
         due: DateTime<Utc>,
-        page: std::result::Result<Read, String>,
+        page: std::result::Result<Read, Unread>,
     ) -> Option<Claimed> {
         let look = self.claims(Source::Schedule, due).expect("it is claimed");
         self.comes_to(&look, page, due)
@@ -229,7 +277,7 @@ impl Bench {
     fn comes_to(
         &self,
         look: &Look,
-        page: std::result::Result<Read, String>,
+        page: std::result::Result<Read, Unread>,
         now: DateTime<Utc>,
     ) -> Option<Claimed> {
         match look.settle(&self.t.ctx, page, now).unwrap() {
@@ -320,15 +368,12 @@ fn a_page_that_cannot_be_read_fails_and_is_no_change() {
     let b = bench(json!({}));
     b.reads(at(9, 15), Ok(read("Old line")));
     assert!(b
-        .reads(at(9, 20), Err("It answered with HTTP 503.".into()))
+        .reads(at(9, 20), Err(Unread::By("exa", Failure::NoAnswer)))
         .is_none());
     let failed = b.history().pop().unwrap();
     assert_eq!(failed.status, "failed");
     let why = failed.outcome.unwrap();
-    assert_eq!(
-        why,
-        "The page could not be read: It answered with HTTP 503."
-    );
+    assert_eq!(why, "The page could not be read: No answer came from Exa.");
     let told: String = b
         .conn()
         .query_row("SELECT text FROM ag_inbox WHERE state = 'open'", [], |r| {
@@ -341,20 +386,43 @@ fn a_page_that_cannot_be_read_fails_and_is_no_change() {
     assert!(b.reads(at(9, 25), Ok(read("New line"))).is_some());
 }
 
-/// A provider's reason may quote the address, and a run's word on how it
-/// ended is kept and may leave for a channel.
+/// SECURITY: a short key has no look of one. It goes by the name it stands
+/// under, whatever the run comes to, and the page names itself with it too.
 #[test]
-fn a_key_in_the_address_is_not_in_the_reason() {
-    let b = bench(json!({}));
-    let key = format!("sk-{}", "AbCdEf0123456789".repeat(3));
-    let why = format!("{}?key={} did not open.", PAGE, key);
-    assert!(b.reads(at(9, 15), Err(why)).is_none());
-    let said = b.history().pop().unwrap().outcome.unwrap();
-    assert!(
-        said.contains("did not open.") && !said.contains(&key),
-        "{}",
-        said
-    );
+fn a_key_in_the_address_reaches_no_bot_and_no_reason() {
+    for (url, told, key) in [
+        (
+            "https://example.com/feed?apikey=ABCD1234",
+            "https://example.com/feed?apikey=[redacted]",
+            "ABCD1234",
+        ),
+        (
+            "https://example.com/feed?symbol=INFY&sig=x1",
+            "https://example.com/feed?symbol=INFY&sig=[redacted]",
+            "x1",
+        ),
+    ] {
+        let b = bench(json!({"check": {"type": "url", "url": url}}));
+        b.reads(at(9, 15), Ok(read("Old line")));
+        let page = format!("New line\nThis page: {}", url);
+        let run = b.reads(at(9, 20), Ok(read(&page))).unwrap();
+        assert!(
+            run.message.contains(&format!("The page {} changed", told))
+                && run.message.contains(&format!("+This page: {}", told)),
+            "{}",
+            run.message
+        );
+        assert!(!run.message.contains(key), "{}", run.message);
+        b.asked(&run, TurnStart::Busy, at(9, 20));
+
+        let failed = Err(Unread::By("tinyfish", Failure::NotReadable));
+        assert!(b.reads(at(9, 25), failed).is_none());
+        let said = b.history().pop().unwrap().outcome.unwrap();
+        assert_eq!(
+            said,
+            "The page could not be read: TinyFish found nothing there that it can read."
+        );
+    }
 }
 
 /// A change that could not be told is found again at the next time, and one

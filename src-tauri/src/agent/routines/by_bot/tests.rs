@@ -242,12 +242,26 @@ async fn a_page_is_watched_where_the_chat_may_go_on_the_web() {
 /// on the card.
 #[tokio::test]
 async fn a_key_in_the_address_of_a_page_is_shown_to_the_trader_alone() {
+    let long = format!("sk-{}", "AbCdEf0123456789".repeat(3));
+    for (query, key, told) in [
+        (format!("q={}", long), long.as_str(), "q=[redacted]"),
+        ("apikey=ABCD1234".into(), "ABCD1234", "apikey=[redacted]"),
+        (
+            "symbol=INFY&sig=x1".into(),
+            "sig=x1",
+            "symbol=INFY&sig=[redacted]",
+        ),
+    ] {
+        let url = format!("https://example.com/feed?{}", query);
+        only_the_trader_reads_the_key_of(&url, key, told).await;
+    }
+}
+
+async fn only_the_trader_reads_the_key_of(url: &str, key: &str, told_as: &str) {
     let b = bench();
     b.t.ctx.security.install(&Unlocked::random().unwrap());
     let exa = json!("exa-test-0123456789");
     settings::set_key(&b.t.ctx, "exa", Some(&exa)).unwrap();
-    let key = format!("sk-{}", "AbCdEf0123456789".repeat(3));
-    let url = format!("https://example.com/feed?key={}", key);
     let by = |web_search: bool, approved: Option<&str>| By {
         web_search,
         typed: format!("watch {}", url),
@@ -261,7 +275,7 @@ async fn a_key_in_the_address_of_a_page_is_shown_to_the_trader_alone() {
     let made = carry_out(&b.t.ctx, by(true, None), wanted).await;
     said.push(made.unwrap_or_else(|e| panic!("{e}")));
     let stored = b.all().pop().unwrap();
-    assert_eq!(stored.fields.check, Some(Check::Url { url: url.clone() }));
+    assert_eq!(stored.fields.check, Some(Check::Url { url: url.into() }));
     for (action, values) in [
         (Action::List, json!({})),
         (Action::Change, json!({"name": "The feed"})),
@@ -271,14 +285,11 @@ async fn a_key_in_the_address_of_a_page_is_shown_to_the_trader_alone() {
         let told = carry_out(&b.t.ctx, by(true, None), call).await;
         said.push(told.unwrap_or_else(|e| panic!("{e}")));
     }
+    let address = format!("https://example.com/feed?{}", told_as);
     for told in said {
-        assert!(
-            told.reply.contains("https://example.com/feed?key="),
-            "{}",
-            told.reply
-        );
-        assert!(!told.reply.contains(&key), "{}", told.reply);
-        assert!(!told.notice.unwrap_or_default().contains(&key));
+        assert!(told.reply.contains(&address), "{}", told.reply);
+        assert!(!told.reply.contains(key), "{}", told.reply);
+        assert!(!told.notice.unwrap_or_default().contains(key));
     }
 }
 

@@ -11,7 +11,7 @@
 
 use super::fetch_url::MAX_URL_CHARS;
 use super::providers::{
-    self, ask_json, bounded, Age, Ask, Auth, Link, Net, Outcome, FETCH_PROVIDER_TIMEOUT_MS,
+    self, ask_json, bounded, Age, Ask, Auth, Failed, Link, Net, Outcome, FETCH_PROVIDER_TIMEOUT_MS,
     FETCH_TIMEOUT, MAX_SNIPPET_CHARS, MAX_TITLE_CHARS, SEARCH_TIMEOUT,
 };
 use super::{exa, label, EXA, FIRECRAWL, TAVILY, TINYFISH};
@@ -111,7 +111,7 @@ pub(super) fn objects<'a>(payload: &'a Value, field: &str) -> Vec<&'a Value> {
 }
 
 /// A failure after the provider answered, so its key was used.
-pub(super) fn answered_failure(provider: &'static str, error: impl Into<String>) -> Outcome {
+pub(super) fn answered_failure(provider: &'static str, error: impl Into<Failed>) -> Outcome {
     Outcome {
         key_used: true,
         ..Outcome::failed(provider, error)

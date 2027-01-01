@@ -34,8 +34,7 @@ names stay free for them.
   that has read text from outside. The web asks for a delete, for code and for
   the resume of one that trades.
 - A pause or a resume carries no other change. A run has none of these tools.
-- Keys in names and tasks are masked, unseen characters are refused, and a key
-  in the address of a watched page is shown to the trader alone.
+- Keys in names and tasks are masked, and unseen characters are refused.
 
 ## Times and runs
 
@@ -90,6 +89,11 @@ names stay free for them.
 - Each look asks for the page as it is now, not for the service's kept copy.
   Another service than last time reads the same page differently, so the first
   read after such a change is only kept.
+- A key in the address is shown to the trader alone, on the page and on the
+  card. The bot and its provider get the address without a login and with the
+  value of every field masked that is named as a key. The web sends it whole.
+- A page that could not be read is told of in a sentence of OpenAlgo's own for
+  each kind of failure. What the provider wrote is neither told nor logged.
 - A change stays new until the bot's answer about it has started.
 - The switches, the limit, the page and the sign-in are read again after the
   page was read, for that takes seconds.

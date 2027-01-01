@@ -4,7 +4,8 @@
 use super::tool::configure;
 use super::*;
 use crate::agent::outbound::fake::Answer;
-use crate::agent::tools::websearch::watched::{no_reader, read_watched, Read};
+use crate::agent::tools::websearch::watched::{no_reader, read_watched, Read, Unread};
+use crate::agent::websearch::providers::Failure;
 use crate::agent::websearch::{settings, today};
 use serde_json::{json, Value};
 
@@ -77,7 +78,7 @@ async fn no_other_provider_steps_in() {
     let _on = OnFake::new(&fake, 8);
     fake.script(EXA_CONTENTS, vec![Answer::json(503, json!({}))]);
     let why = read_watched(&t.ctx, PAGE).await.unwrap_err();
-    assert!(why.contains("Exa"), "{}", why);
+    assert_eq!(why, Unread::By("exa", Failure::NoAnswer));
     assert_eq!(fake.seen().len(), 1);
     assert_eq!(used(&t), 0, "a failure is not one of the day's");
 }
@@ -89,7 +90,7 @@ async fn a_page_that_leads_to_a_private_address_is_not_read() {
     let _on = OnFake::new(&fake, 8);
     fake.script(EXA_CONTENTS, vec![of_exa("http://192.168.1.1/admin")]);
     let why = read_watched(&t.ctx, PAGE).await.unwrap_err();
-    assert!(why.contains("private or local address"), "{}", why);
+    assert_eq!(why, Unread::LedElsewhere);
 }
 
 /// Nothing goes out for what is refused: an address, a used-up day, no key.
@@ -101,19 +102,60 @@ async fn what_is_refused_asks_nobody() {
     let why = read_watched(&t.ctx, "http://127.0.0.1:5000/")
         .await
         .unwrap_err();
-    assert!(
-        why.contains("not fetched") || why.contains("ports"),
-        "{}",
-        why
-    );
+    assert_eq!(why, Unread::Address);
     let day = today(t.ctx.now());
     settings::count_one(&t.ctx.sqlite.conn().unwrap(), &day).unwrap();
     let why = read_watched(&t.ctx, PAGE).await.unwrap_err();
-    assert!(why.contains("Today's 1 web calls are used"), "{}", why);
+    assert_eq!(why, Unread::DayUsed(1));
+    assert!(why.said().starts_with("Today's 1 web calls are used."));
     assert_eq!(no_reader(&t.ctx), None);
 
     let t = with_keys(&["perplexity"], json!({}));
     let why = read_watched(&t.ctx, PAGE).await.unwrap_err();
-    assert_eq!(Some(why.as_str()), no_reader(&t.ctx));
+    assert_eq!(Some(why.said().as_str()), no_reader(&t.ctx));
     assert!(fake.seen().is_empty());
+}
+
+/// SECURITY: what a provider writes of a failure may quote the address, and
+/// the key in it. Each kind of failure has a sentence of OpenAlgo's own.
+#[tokio::test]
+async fn a_providers_own_words_are_not_told() {
+    let url = "https://example.com/feed?symbol=INFY&apikey=ABCD1234";
+    let quoted = format!("could not open {}", url);
+    let unread = json!({"results": [], "errors": [{"url": url, "error": quoted}]});
+    let why = |status: u16| json!({"error": quoted, "code": status});
+    for (answer, failure, said) in [
+        (
+            Answer::json(200, unread),
+            Failure::NotReadable,
+            "TinyFish found nothing there that it can read.",
+        ),
+        (
+            Answer::json(400, why(400)),
+            Failure::Refused,
+            "TinyFish refused to read it. Check its key under Web search in the agent settings.",
+        ),
+        (
+            Answer::json(429, why(429)),
+            Failure::UsedUp,
+            "The TinyFish account is out of credits, or was asked too often.",
+        ),
+        (
+            Answer::json(502, why(502)),
+            Failure::NoAnswer,
+            "No answer came from TinyFish.",
+        ),
+    ] {
+        let t = with_keys(&["tinyfish"], json!({}));
+        let fake = FakeServer::start().await;
+        let _on = OnFake::new(&fake, 8);
+        fake.script(TINYFISH_FETCH, vec![answer]);
+        let unread = read_watched(&t.ctx, url).await.unwrap_err();
+        assert_eq!(unread, Unread::By("tinyfish", failure));
+        assert_eq!(unread.said(), said);
+    }
+    assert_eq!(
+        Unread::By("exa", Failure::TooLarge).said(),
+        "It is too large to read."
+    );
 }
