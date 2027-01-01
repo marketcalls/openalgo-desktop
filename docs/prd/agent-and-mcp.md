@@ -9,8 +9,8 @@ change decide what is sent.
 
 ## Scope
 
-- In: the Agent page, the Assistant beside the chart, voice, models and their
-  keys, web search, the Agent's order limits; the MCP tools, tokens, Remote
+- In: the Agent page and its bots, the Assistant beside the chart, voice,
+  models and their keys, web search, the Agent's order limits; the MCP tools, tokens, Remote
   MCP and its switch for orders.
 - Out: what the chart itself can do
   ([charting-terminal.md](charting-terminal.md)), running a workflow or a
@@ -50,6 +50,19 @@ change decide what is sent.
 - **FR-AI-80** A key saved for every Ollama or OpenAI-compatible model belongs to the one server it was entered for and is sent to no other; where an earlier version used one key for several servers, each model asks for its key again. (`src-tauri/src/agent/models/key_server.rs`)
 - **FR-AI-81** A model's test counts for the address and the key that were tested: a model that has another by the time the provider answers stays untested, and the trader is told to test it again. (`src-tauri/src/agent/models/probe.rs`)
 
+### Bots
+
+- **FR-AI-100** The trader can make bots, at most 50: each has a name, a line that says its job, a look, and its own instructions, model, reasoning, tools and connectors. Every answer reads its bot once, when it starts, and runs on that alone. (`src-tauri/src/agent/chat/build.rs`)
+- **FR-AI-101** The built-in bot is set up like any other, but is never archived or deleted. After an update it answers as before: everything the trader had set is kept, and their own instructions still take the place of the built-in ones. (`src-tauri/src/agent/bots/store.rs`)
+- **FR-AI-102** A bot only narrows what the account allows. A new bot may not place orders. An order tool needs the trading switch of the account and the one of the bot, on every way into its chats, and is gone at the next approval when either was switched off. (`src-tauri/src/agent/chat/build.rs`)
+- **FR-AI-103** A bot can trade in the sandbox while OpenAlgo is Live: its orders and its account reads are the sandbox's and never the broker's, and say so. A call that is not known to be safe for it is not made. (`src-tauri/src/services/sandbox_only.rs`)
+- **FR-AI-104** An order that waits for approval goes where its card says, or to the sandbox when the bot was moved there since. It never moves from the sandbox to the broker, also when its bot was changed or deleted meanwhile. (`src-tauri/src/agent/chat/build.rs`)
+- **FR-AI-105** A bot can be archived, which keeps its chats and answers nothing until it is restored, or deleted, which gives its chats to the built-in bot. A chat whose bot cannot be read is not answered by another one. (`src-tauri/src/agent/bots/service.rs`)
+- **FR-AI-106** Every change of a bot is kept with who made it, the newest 200, and earlier instructions can be put back. A key written into them is masked, and that version is not offered back. (`src-tauri/src/agent/bots/history.rs`)
+- **FR-AI-107** Every chat belongs to one bot and is listed under it. `/agent?bot=<number>` opens a new chat with a bot; a spoken question in a bot's chat is answered by that bot. (`src/components/agent/ConversationSidebar.tsx`)
+- **FR-AI-108** A bot's settings open beside the chat. A change shows at once, and is taken back with the reason when it could not be saved; every open window learns of it. (`src/components/agent/bot-panel/BotSidePanel.tsx`)
+- **FR-AI-109** The Assistant beside the chart is the built-in bot, with its name, look, model and switches, and answers in no other bot's chat. (`src/components/trading/AgentPanel.tsx`)
+
 ### A turn
 
 - **FR-AI-06** An answer goes on when its page is left and is stored in its conversation; a page that comes back shows it from the start and goes on with it. It ends when the trader stops it, deletes the conversation or signs out, at the end of the day, when the app quits, and after 15 minutes at the latest. A spoken answer also ends when its page is left. (`src-tauri/src/agent/run/registry.rs`)
@@ -64,7 +77,7 @@ change decide what is sent.
 - **FR-AI-66** The trader can set what API models may cost in a month. At the limit a new question is refused before anything is sent, with the amounts and the way out; from 80% on there is one warning a month. A model of a ChatGPT plan is never held back, and an order waiting for approval can still be decided. There is no limit until one is set. (`src-tauri/src/agent/usage/spend_cap.rs`)
 - **FR-AI-60** Each conversation has its own address, `/agent/c/<number>`: a link, a reload and Back open it. (`src/pages/agent/AgentChat.tsx`)
 - **FR-AI-69** The trader can search the questions and answers of all their conversations. What is found names its conversation and opens it on that message, however old it is; a search that could not be made says so, and never that nothing was found. (`src-tauri/src/agent/conversations/search.rs`)
-- **FR-AI-70** A conversation keeps the model it started on or was moved to; picking another in one conversation changes no other. A new one follows the default model, or the model last picked while none is the default. A conversation whose model was switched off is refused with the reason, and never answered by another model. (`src/lib/agent/useChatModel.ts`)
+- **FR-AI-70** A conversation keeps the model it started on or was moved to; picking another in one conversation changes no other. A new one follows its bot's model, else the default model, or the model last picked while none is the default. A conversation whose model was switched off is refused with the reason, and never answered by another model. (`src/lib/agent/useChatModel.ts`)
 - **FR-AI-67** A question can carry images and text files. A text file goes to any model; an image only to one that reads images, and the refusal names the model. (`src/components/agent/Composer.tsx`)
 - **FR-AI-68** A conversation shows when it was written, in Indian time: a time line above its first message, on each new day and after a quiet quarter of an hour, and the exact time of each message on hover or after a long press. (`src/lib/agent/timeStamps.ts`)
 - **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
@@ -137,6 +150,7 @@ change decide what is sent.
 | The same order again | refused for 10 seconds |
 | Funds an order may use | 100% |
 | Cancel all and close all by the Agent | not allowed until switched on |
+| Bots | 50, the archived ones among them |
 | Agent orders only in analyzer mode | off; can be switched on |
 | Web calls | 10 a turn (at most 50), 200 a day (at most 10,000) |
 | Time for a spoken yes | 30 seconds (5 to 300) |
@@ -155,6 +169,11 @@ change decide what is sent.
 - The count of orders and the check for repeats survive a restart; the web
   forgets them.
 - A spoken yes cannot approve an order that was asked for by typing.
+- An order of a bot that trades in the sandbox is filled there in Semi-Auto
+  too. The web puts it in the Action Center, whose approval then sends it where
+  the whole app trades, which can be the broker.
+- A chat opened by a spoken line belongs to the bot on screen; the web gives it
+  to the built-in one.
 - Amazon Bedrock, SageMaker and Google Vertex are not offered, because the app
   offers only the providers its own library reaches.
 - MCP takes tokens from the API Key page only. There is no OAuth sign-in for

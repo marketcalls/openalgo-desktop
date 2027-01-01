@@ -131,6 +131,16 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-82 | `src/components/agent/config/sections.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-83 | `src/components/agent/config/UsagePanel.tsx` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-84 | `src-tauri/src/agent/run/turn.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-100 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-101 | `src-tauri/src/agent/bots/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-102 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-103 | `src-tauri/src/services/sandbox_only.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-104 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-105 | `src-tauri/src/agent/bots/service.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-106 | `src-tauri/src/agent/bots/history.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-107 | `src/components/agent/ConversationSidebar.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-108 | `src/components/agent/bot-panel/BotSidePanel.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-109 | `src/components/trading/AgentPanel.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
