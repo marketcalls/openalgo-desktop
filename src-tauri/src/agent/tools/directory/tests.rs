@@ -318,6 +318,43 @@ async fn every_tool_the_prompt_names_is_sent_whole() {
     }
 }
 
+/// What the model is told of views as well: the guides it reads in the middle
+/// of an answer, and the view tools' own words. Those tools are sent whole,
+/// so a view is never asked for through `call_tool`.
+#[tokio::test]
+async fn every_tool_the_view_guides_name_is_sent_whole() {
+    use crate::agent::prompts::openui::guide;
+    let t = app();
+    for surface in [Surface::Chat, Surface::Chart] {
+        let tools = build_tools(TOOLKITS, &ctx(t.ctx.clone(), surface, ALL));
+        let directory = Directory::of(surface, &tools);
+        let offered = directory.offered(&tools);
+        let mut words: Vec<String> = ["openui", "dashboard"]
+            .iter()
+            .map(|topic| guide(topic).unwrap().to_string())
+            .collect();
+        for name in ["render_ui", "read_ui_guide", "show_data"] {
+            let spec = offered.iter().find(|s| s.name == name).unwrap();
+            words.push(spec.description.to_string());
+            let call = called(CALL_TOOL, json!({"name": name, "arguments": {}}));
+            assert!(refusal(directory.meant(&call)).starts_with("There is no tool named "));
+        }
+        let sent = names(&offered);
+        for text in words {
+            let named: HashSet<&str> = text
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .collect();
+            for tool in tools.iter().map(|t| t.spec().name) {
+                assert!(
+                    !named.contains(tool) || sent.contains(&tool),
+                    "{} is named",
+                    tool
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_call_is_read_as_the_tool_it_names() {
     let directory = recorded(&fixture());

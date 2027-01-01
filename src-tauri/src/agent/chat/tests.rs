@@ -19,6 +19,7 @@ use tower::ServiceExt;
 mod attachments;
 mod bots;
 mod directory;
+mod drawn_views;
 mod follow_ups;
 mod live;
 mod long_chats;

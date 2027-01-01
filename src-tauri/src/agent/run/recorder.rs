@@ -507,6 +507,26 @@ mod tests {
         assert_eq!(kinds(&r), ["usage", "run"]);
     }
 
+    /// The web's `restart`: each stored answer of a run keeps its own eight.
+    #[test]
+    fn the_answer_after_a_message_taken_in_keeps_eight_views_of_its_own() {
+        let drawn = |view: usize| Frame::Ui {
+            delta: "root = Col([])".into(),
+            view: format!("{view:012}"),
+            pages: Vec::new(),
+        };
+        let kept = |r: &TurnRecorder| {
+            let side = r.sidecar().unwrap_or_default();
+            side.as_array().map_or(0, Vec::len)
+        };
+        let mut r = TurnRecorder::default();
+        (0..MAX_STORED_VIEWS + 1).for_each(|n| r.observe(&drawn(n)));
+        let before = r.split();
+        assert_eq!((kept(&before), kept(&r)), (MAX_STORED_VIEWS, 0));
+        (0..MAX_STORED_VIEWS + 1).for_each(|n| r.observe(&drawn(n)));
+        assert_eq!(kept(&r), MAX_STORED_VIEWS);
+    }
+
     /// A question whose answer was stopped at once leaves no empty answer
     /// behind, only because a warning or the quick model was told of first.
     #[test]
