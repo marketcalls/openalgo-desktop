@@ -21,7 +21,9 @@ fn to(names: &[&str]) -> SendTo {
     SendTo::of(names.iter().filter_map(|n| ChannelName::parse(n)))
 }
 
-fn chosen(t: &TestCtx, raw: Value, stored: &[&str]) -> Result<Vec<&'static str>, String> {
+type Chosen = std::result::Result<Vec<&'static str>, String>;
+
+fn chosen(t: &TestCtx, raw: Value, stored: &[&str]) -> Chosen {
     let chosen = SendTo::chosen(&t.ctx, &raw, &to(stored)).unwrap();
     chosen.map(|to| to.names())
 }

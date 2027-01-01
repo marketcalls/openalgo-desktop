@@ -66,8 +66,9 @@ needs are there
   Anywhere else the bot can only keep what the trader chose before, or send to
   less, and it says so. On the web a page can ask the bot to send its answers out.
 - **A text that leaves is searched for the broker's account number**, besides
-  the keys and the values a text names a password or a token itself. The web
-  looks for keys and named values only.
+  the keys and what a text names a password, a token or a code itself. Of the
+  last the web masks one word; here the line goes from there on, or the next one
+  where it ends with the name, and the message says that the rest is in the chat.
 - **A text is searched for secrets as it is read, too** (`agent/leaving.rs`).
   `AB**1234**`, `AB\_1234` and an id with a zero-width space inside are no id as
   they are written and one on the phone. Where that look finds one, the plain

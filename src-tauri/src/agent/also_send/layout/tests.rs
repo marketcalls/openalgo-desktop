@@ -314,6 +314,7 @@ fn no_app_draws_an_id_or_a_key_together_again() {
             );
             assert!(!sent.contains("1234"), "{:?}: {}", channel, sent);
             assert!(!sent.contains("abcdef"), "{:?}: {}", channel, sent);
+            assert!(sent.ends_with(REST_IN_OPENALGO), "{:?}: {}", channel, sent);
         }
     }
     let bold = |channel| sends(channel, "AB1234", "NSE");

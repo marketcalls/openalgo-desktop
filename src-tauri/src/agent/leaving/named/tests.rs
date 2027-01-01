@@ -8,132 +8,144 @@ fn leave(cases: &[(&str, &str)]) {
     }
 }
 
-/// Web test/test_agent_report_delivery.py `test_a_key_value_pair_is_masked`.
+/// Web test/test_agent_report_delivery.py `test_a_key_value_pair_is_masked`,
+/// where the line goes on as written.
 #[test]
-fn what_a_text_calls_a_secret_does_not_leave() {
+fn after_the_name_of_a_secret_the_line_does_not_leave() {
     leave(&[
         (
-            "api_key=abc123 and password: hunter22",
-            "api_key=[redacted] and password: [redacted]",
+            "Before.\napi_key=abc123 and password: hunter22\nAfter.",
+            "Before.\napi_key=[redacted]\nAfter.",
         ),
-        (
-            "**Password:** hunter22, then",
-            "**Password:** [redacted], then",
-        ),
-        (
-            "The **API key**: `hunter22` works",
-            "The **API key**: `[redacted]` works",
-        ),
+        ("**Password:** hunter22, then", "**Password:** [redacted]"),
         (
             r#"{"enctoken":"abc123","mode":"x"}"#,
-            r#"{"enctoken":"[redacted]","mode":"x"}"#,
+            r#"{"enctoken":[redacted]"#,
         ),
         ("pass**word**: hunter22", "password: [redacted]"),
         ("password\u{200b}: hunter22", "password: [redacted]"),
-        ("Your TOTP = 123456", "Your TOTP = [redacted]"),
+        ("password: ``hunter22``", "password: [redacted]"),
+        (
+            r#"\\\"password\\\": \\\"hunter22\\\""#,
+            r#"\\\"password\\\": [redacted]"#,
+        ),
+        (
+            r#"-H "Authorization: Digest username=\"me\", response=\"abc\"" then"#,
+            r#"-H "Authorization: [redacted]"#,
+        ),
+        (
+            "secret_key=abc\nprivate key: def\nclient-secret: ghi",
+            "secret_key=[redacted]\nprivate key: [redacted]\nclient-secret: [redacted]",
+        ),
         ("the code is 481920", "the code is [redacted]"),
-        (
-            "Bearer AB1234 abcdefghijkl is sent",
-            "Bearer [redacted] is sent",
-        ),
-        (
-            "https://me:hunter22@example.com/x and https://example.com/@me",
-            "https://[redacted]@example.com/x and https://example.com/@me",
-        ),
     ]);
 }
 
 #[test]
-fn a_headers_value_goes_to_the_end_of_its_line_or_its_quote() {
+fn a_secret_below_its_name_does_not_leave_either() {
     leave(&[
         (
-            "Authorization: Basic abc==\nThen NIFTY.",
-            "Authorization: [redacted]\nThen NIFTY.",
+            "Before.\nPassword:\n```\nhunter22\n```\nAfter.",
+            "Before.\nPassword:\n```\n[redacted]\n```\nAfter.",
         ),
         (
-            "**Proxy-Authorization:** Digest a=\"b\", c=d",
-            "**Proxy-Authorization:** [redacted]",
-        ),
-        ("Cookie: sid=abc; csrf=def", "Cookie: [redacted]"),
-        ("> Set-Cookie: sid=abc; Path=/", "> Set-Cookie: [redacted]"),
-        (
-            "-H \"Authorization: Basic abc, d\" -H 'Cookie: a=\"b\"; c=d' then",
-            "-H \"Authorization: [redacted]\" -H 'Cookie: [redacted]' then",
+            "Password: ```text\nhunter22\n```",
+            "Password: ```\n[redacted]\n```",
         ),
         (
-            "Send `Cookie: a=b; c=d` with it",
-            "Send `Cookie: [redacted]` with it",
+            "**Password:**\n\n```text\nhunter22\n```",
+            "**Password:**\n\n```\n[redacted]\n```",
+        ),
+        ("Cookie:\nsid=abc\nAfter.", "Cookie:\n[redacted]\nAfter."),
+        (
+            "Password:\nMPIN:\n1234\nAfter.",
+            "Password:\n[redacted]\n[redacted]\nAfter.",
         ),
         (
-            r#"{"Authorization": "Basic abc, d", "Host": "x"}"#,
-            r#"{"Authorization": "[redacted]", "Host": "x"}"#,
+            "Password: abc, MPIN:\n1234\nAfter.",
+            "Password: [redacted]\n[redacted]\nAfter.",
+        ),
+        (
+            "Your password is\n**hunter22**\nAfter.",
+            "Your password is\n[redacted]\nAfter.",
         ),
     ]);
+    // An unseen character is no value, and neither is a language word.
+    for said in ["Password:\u{200b}\nhunter22", "Password: ```hunter22\n```"] {
+        let left = without_secrets(said, "");
+        assert!(!left.contains("hunter22"), "{:?}: {}", said, left);
+    }
 }
 
-#[test]
-fn a_value_in_quotes_goes_up_to_the_quote_that_closes_it() {
-    leave(&[
-        (
-            r#""password": "a, b; c", "mode": "x""#,
-            r#""password": "[redacted]", "mode": "x""#,
-        ),
-        ("password='a b;c' then", "password='[redacted]' then"),
-        (
-            "The password: `a, b` works",
-            "The password: `[redacted]` works",
-        ),
-        (
-            r#"{\"password\":\"a, b\",\"mode\":\"x\"}"#,
-            r#"{\"password\":\"[redacted]\",\"mode\":\"x\"}"#,
-        ),
-        (
-            r#""password": "a\"b, c", "mode": 1"#,
-            r#""password": "[redacted]", "mode": 1"#,
-        ),
-        ("password: \"a, b c", "password: \"[redacted]"),
-    ]);
-}
-
-#[test]
-fn a_secret_private_or_client_key_is_one_by_its_whole_name() {
-    leave(&[(
-        "secret_key=abc, private key: def, client-secret: ghi",
-        "secret_key=[redacted], private key: [redacted], client-secret: [redacted]",
-    )]);
-}
-
+/// "The password is" tells one only where a word with a digit, or one in
+/// quotes, comes next.
 #[test]
 fn a_sentence_that_tells_a_password_is_read_too() {
     leave(&[
         (
             "Your password is hunter22, he said",
-            "Your password is [redacted], he said",
+            "Your password is [redacted]",
         ),
         ("the MPIN is 1234", "the MPIN is [redacted]"),
         (
-            "the passcode is \"correct horse\", he said",
-            "the passcode is \"[redacted]\", he said",
+            "the passcode is \"correct horse\"",
+            "the passcode is [redacted]",
         ),
+        ("The password is: hunter", "The password is: [redacted]"),
+    ]);
+}
+
+#[test]
+fn an_instruments_token_stays_and_any_other_does_not() {
+    for said in [
+        "The token is 26000.",
+        "**Token:** 26000",
+        "token: 26000, NIFTY",
+        "token: `26000` is NIFTY",
+        r#"{"symbol":"SBIN","token":"3045","lotsize":1}"#,
+        "| Token | Symbol |\n|---|---|\n| 3045 | SBIN |",
+        "Tokens: 1,200 of 4,000 used",
+    ] {
+        assert_eq!(without_secrets(said, ""), said);
+    }
+    leave(&[
+        ("token: 12345678901", "token: [redacted]"),
+        ("token: 1234-abcd", "token: [redacted]"),
+        ("token: 1234,abcd", "token: [redacted]"),
+        ("token: 1234_abcd", "token: [redacted]"),
+        ("access_token: 26000", "access_token: [redacted]"),
         (
-            "The **TOTP** is **123456** now",
-            "The **TOTP** is **[redacted]** now",
+            "token: 26000, password: hunter22",
+            "token: 26000, password: [redacted]",
         ),
     ]);
 }
 
 #[test]
-fn what_a_trader_wants_to_read_stays() {
+fn an_ordinary_sentence_stays() {
     for said in [
         "Your password is safe.",
-        "The token is 26000.",
         "Cookie settings: open the page.",
         "Keep your password to yourself.",
         "NIFTY closed at 24,452.30.",
-        "Tokens: 1,200 of 4,000 used",
-        "| Token | Symbol |\n|---|---|\n| 3045 | SBIN |",
         "https://example.com:8080/a@b",
     ] {
         assert_eq!(without_secrets(said, ""), said);
     }
+}
+
+#[test]
+fn a_bearer_token_and_the_sign_in_of_an_address_do_not_leave() {
+    leave(&[
+        (
+            "Bearer AB1234 abcdefghijkl is sent",
+            "Bearer [redacted] is sent",
+        ),
+        ("Bearer token: abc123", "Bearer [redacted] [redacted]"),
+        ("The bearer\nof this", "The bearer\nof this"),
+        (
+            "https://me:hunter22@example.com/x and https://example.com/@me",
+            "https://[redacted]@example.com/x and https://example.com/@me",
+        ),
+    ]);
 }
