@@ -345,7 +345,9 @@ async fn no_summary_is_written_past_the_monthly_limit() {
 /// at a quit.
 #[tokio::test]
 async fn a_summary_ends_with_its_session() {
-    let quit: super::session_end::End = |app, _| app.agent.stop_all();
+    let quit: super::session_end::End = |app, _| {
+        app.agent.stop_all();
+    };
     for (how, end) in ENDS.into_iter().chain([("a quit", quit)]) {
         let h = harness(vec![]).await;
         let conv = chat_of(&h, 2).await;
