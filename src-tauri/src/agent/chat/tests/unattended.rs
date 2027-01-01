@@ -542,7 +542,7 @@ async fn its_card_ends_with_the_last_session() {
         assert_eq!(s == StatusCode::OK, holds, "{}: {}", how, v);
         // These two leave no API key, which is said first.
         if !holds && !["a fresh start", "an account reset"].contains(&how) {
-            assert_eq!(v["message"], Broken::Session.words(), "{}", how);
+            assert!(ended_by(&v, Broken::Session), "{}: {}", how, v);
             assert_eq!(v["kind"], "expired");
             let again = approve(&h, &run_id, conv).await.1;
             assert_eq!(again["message"], approval::EXPIRED, "{}", how);
@@ -550,6 +550,13 @@ async fn its_card_ends_with_the_last_session() {
         settle(h.ctx()).await;
         assert_eq!(cards(&h, conv), 0, "{}", how);
     }
+}
+
+/// The refusal of a card that holds no longer: why, or that it has expired
+/// where a look of the clock ended it first.
+fn ended_by(refusal: &Value, broken: Broken) -> bool {
+    let said = &refusal["message"];
+    said == broken.words() || said == approval::EXPIRED
 }
 
 fn connect(app: &AppState, broker: &str, user: &str) {
@@ -626,7 +633,7 @@ async fn a_card_ends_when_the_mode_or_the_account_is_another() {
             assert_eq!(s == StatusCode::OK, broken.is_none(), "{}: {}", how, v);
             assert_eq!(sent(&json!(run_id)), broken.is_none(), "{}", how);
             if let Some(broken) = broken {
-                assert_eq!(v["message"], broken.words(), "{}", how);
+                assert!(ended_by(&v, broken), "{}: {}", how, v);
             }
         }
     }
