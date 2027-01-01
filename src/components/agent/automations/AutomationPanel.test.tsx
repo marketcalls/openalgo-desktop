@@ -57,6 +57,7 @@ describe('AutomationPanel', () => {
     renderPanel(
       routine(3, {
         kind: 'check',
+        runs_per_day: 375,
         check: { type: 'url', url: 'https://example.com/notices' },
         task: 'Tell me if it matters',
         last_run: routineRun({ status: 'ran', ai: false, outcome: 'The page has not changed.' }),

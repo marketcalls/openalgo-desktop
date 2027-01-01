@@ -4,7 +4,7 @@
 //! pages.
 
 use super::checks::Asked;
-use super::running::{self, trading_day, Begun, Claimed};
+use super::running::{self, trading_day, Begun, Claim};
 use super::schedule::Said;
 use super::seen::{self, Seen, NEXT_SHOWN};
 use super::store::runs::{self, Source};
@@ -481,7 +481,7 @@ fn claim_now(
     user: &str,
     id: i64,
     now: DateTime<Utc>,
-) -> Result<std::result::Result<Claimed, Refusal>> {
+) -> Result<std::result::Result<Claim, Refusal>> {
     let tx = write_transaction(conn)?;
     let Some(routine) = store::get(&tx, id, user)? else {
         return Ok(Err(not_found()));
@@ -515,7 +515,7 @@ pub async fn run_now(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
         .blocking(move |ctx| claim_now(&*ctx.sqlite.conn()?, &owner, id, now))
         .await
         .map_err(failed(NOT_STARTED))??;
-    let run = match running::start(app, claimed, slot).await {
+    let run = match claimed.begin(app, slot).await {
         Begun::Started(run) => run,
         Begun::Busy => return Err(conflict(NOT_STARTED)),
         Begun::Failed(why) => return Err(conflict(&why)),

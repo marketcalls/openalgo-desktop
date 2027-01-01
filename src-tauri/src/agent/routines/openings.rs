@@ -6,6 +6,7 @@ use super::schedule::ist;
 use super::store::calls::WaitingRun;
 use super::store::runs::Source;
 use super::store::{Routine, Trigger};
+use crate::agent::bots::memory::text::mask;
 use crate::agent::prompts::untrusted::wrap_outside_event;
 use crate::error::{AppError, Result};
 use chrono::{DateTime, Duration, Utc};
@@ -55,6 +56,10 @@ pub fn of_a_trial(routine: &Routine) -> String {
 
 /// The opening of a run that was due at `at`, or that the trader started.
 pub fn of_a_time(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    format!("{}\n\n{}", due(routine, at, now), RULES)
+}
+
+fn due(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let late = now - at;
     let note = if late > LATE {
         format!(" (started {} minutes after its time)", late.num_minutes())
@@ -62,11 +67,35 @@ pub fn of_a_time(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> St
         String::new()
     };
     format!(
-        "[Routine] {}, the run for {}. Task: {}{}\n\n{}",
+        "[Routine] {}, the run for {}. Task: {}{}",
         routine.fields.name,
         ist_label(at),
         routine.fields.task,
-        note,
-        RULES
+        note
     )
+}
+
+/// The opening of a run, due `at` and started `now`, whose page changed:
+/// `lines` of it since it was `read`, as text from outside.
+pub fn of_a_change(
+    routine: &Routine,
+    (at, now): (DateTime<Utc>, DateTime<Utc>),
+    (url, read): (&str, DateTime<Utc>),
+    lines: &str,
+) -> Result<String> {
+    let said = format!(
+        "The page {} changed since it was read at {}.\nLines starting with - were removed and lines starting with + were added:\n\n{}",
+        mask(url),
+        ist_label(read),
+        lines
+    );
+    let labels = [("routine", Some(routine.fields.name.as_str()))];
+    let block = wrap_outside_event("check", &said, &labels);
+    let block = block.map_err(|e| AppError::Internal(format!("an opening: {}", e)))?;
+    Ok(format!(
+        "{}\n\n{}\n\n{}",
+        due(routine, at, now),
+        block,
+        RULES
+    ))
 }

@@ -3,10 +3,11 @@
 //! `routines.run_days` and `routine_calendar.py`).
 //!
 //! The times past its daily limit are told apart, as skipped; they do not
-//! count down the runs it has left.
+//! count down the runs it has left. Of one that reads a page first none is:
+//! which of its runs will ask the bot is not known ahead.
 
 use super::schedule::{ist, Said, Schedule, TradingDay, LOOKAHEAD_DAYS};
-use super::store::{shown, Routine};
+use super::store::{shown, Fields, Routine};
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
 use serde_json::{json, Value};
 
@@ -36,7 +37,8 @@ struct Planned<'a> {
     schedule: &'a Schedule,
     /// The runs it has left; none for no end.
     left: Option<i64>,
-    per_day: i64,
+    /// None for no limit.
+    per_day: Option<i64>,
     used_today: i64,
 }
 
@@ -60,7 +62,9 @@ impl<'a> Planned<'a> {
             let (day, mut starting) = days.next()?;
             starting.retain(|at| *at > now);
             let used = if day == today { self.used_today } else { 0 };
-            let room = usize::try_from(self.per_day - used).unwrap_or(0);
+            let room = self.per_day.map_or(starting.len(), |limit| {
+                usize::try_from(limit - used).unwrap_or(0)
+            });
             let mut skipped = starting.split_off(room.min(starting.len()));
             if let Some(left) = &mut left {
                 let runs = usize::try_from(*left).unwrap_or(0);
@@ -79,6 +83,11 @@ impl<'a> Planned<'a> {
             }
         })
     }
+}
+
+/// The runs a day it may start, where that says anything of its times.
+fn per_day(fields: &Fields) -> Option<i64> {
+    fields.check.is_none().then_some(fields.ai_runs_per_day)
 }
 
 /// The next `count` runs of an automation; of one that is off, those it
@@ -101,7 +110,7 @@ pub fn next_runs(
     let planned = Planned {
         schedule,
         left,
-        per_day: fields.ai_runs_per_day,
+        per_day: per_day(fields),
         used_today,
     };
     let today = ist(now).date();
@@ -148,7 +157,7 @@ pub fn calendar(
     let planned = Planned {
         schedule,
         left: routine.runs_left,
-        per_day: fields.ai_runs_per_day,
+        per_day: per_day(fields),
         used_today,
     };
     let today = ist(now).date();

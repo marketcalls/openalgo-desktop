@@ -4,7 +4,7 @@
 use super::reports::places;
 use super::running::{key, trading_day};
 use super::store::runs::{self, Run};
-use super::store::{shown, Routine};
+use super::store::{pages, shown, Routine};
 use super::triggers::described;
 use super::{ahead, calls, limits};
 use crate::error::Result;
@@ -24,6 +24,8 @@ pub struct Seen {
     pub used_today: i64,
     newest: Option<Run>,
     waits_for_approval: bool,
+    /// When the page it watches was read last.
+    page_read: Option<DateTime<Utc>>,
 }
 
 /// Read what a card shows of an automation.
@@ -32,6 +34,7 @@ pub fn read(conn: &Connection, routine: Routine, now: DateTime<Utc>) -> Result<S
         used_today: limits::used_today(conn, routine.id, now)?,
         newest: runs::newest(conn, routine.id, 1)?.pop(),
         waits_for_approval: runs::waits_for_approval(conn, routine.id)?,
+        page_read: pages::read_at(conn, routine.id)?,
         routine,
     })
 }
@@ -55,6 +58,7 @@ impl Seen {
         card["runs_per_day"] = json!(schedule.map(|s| s.busiest_day()));
         card["ai_runs_today"] = json!(self.used_today);
         card["reports_apart"] = json!(places::apart(schedule));
+        card["check_read_at"] = shown(self.page_read);
         card["last_run"] = json!(self.newest.as_ref().map(Run::to_json));
         card["queued"] = self.queued(app);
         card

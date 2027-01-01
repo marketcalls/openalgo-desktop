@@ -83,6 +83,7 @@ export function automationRequest(args: Args): AutomationRequest | null {
   }
   const called = before?.name ?? after.name
   const bot = text(args.bot)
+  const page = text(args.watches)
   return {
     headline:
       action === 'create'
@@ -92,6 +93,9 @@ export function automationRequest(args: Args): AutomationRequest | null {
       ...(before && before.name !== after.name ? [line('Name', after.name, before.name)] : []),
       ...(bot === null ? [] : [line('Bot', bot, undefined)]),
       line('Runs', after.when, before?.when),
+      ...(page === null
+        ? []
+        : [line('Reads first', `${page}. The bot is asked only when it changed.`, undefined)]),
       line('AI runs', limit(after), before ? limit(before) : undefined),
       line(
         'Orders',

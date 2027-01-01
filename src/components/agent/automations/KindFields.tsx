@@ -68,7 +68,7 @@ export function CheckFields({ draft, set }: { draft: AutomationDraft; set: SetDr
     <section aria-label="The check" className="space-y-4">
       <Field
         label="Page to watch"
-        hint="It reads the page's words each run and wakes the bot only when they change, with what changed. The first read is kept quietly. Public pages only."
+        hint="It reads the page's words each run and wakes the bot only when they change, with what changed. The first read is kept quietly. Public pages only. Each read is one of today's web calls, and needs an Exa, Firecrawl or TinyFish key."
       >
         {(id) => (
           <Input

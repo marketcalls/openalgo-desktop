@@ -137,18 +137,17 @@ function AiRunsNote({ routine }: { routine: Routine }) {
       </p>
     )
   }
+  if (routine.kind === 'check') {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Only runs where its check wakes the bot count. Run now is not counted.
+      </p>
+    )
+  }
   if (routine.runs_per_day !== null && comesDuePastLimit(routine)) {
     return (
       <p className="text-xs text-muted-foreground">
         {`It ${comesDueLine(routine.runs_per_day, routine.ai_runs_per_day)}`}
-      </p>
-    )
-  }
-  if (routine.kind === 'check') {
-    return (
-      <p className="text-xs text-muted-foreground">
-        Only runs where its check wakes the bot count; the check itself is free. Run now is not
-        counted.
       </p>
     )
   }

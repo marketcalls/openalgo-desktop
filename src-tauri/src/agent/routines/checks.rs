@@ -3,14 +3,17 @@
 //! refusal is a sentence for the trader.
 //!
 //! The desktop has no automation that runs code and none that places orders
-//! on its own, so a request for either is refused.
+//! on its own, so a request for either is refused. Of the web's checks it has
+//! the one that watches a page ([`super::pages`]).
 
 use super::limits;
+use super::pages::Check;
 use super::schedule::{parsed, Said, Schedule};
 use super::store::{Fields, Options, ReportPlace, ReportTo, Routine, Trigger};
 use super::triggers::WaitsFor;
 use crate::agent::also_send::SendTo;
 use crate::agent::bots::memory::text::mask;
+use crate::agent::tools::websearch::watched;
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
@@ -20,7 +23,11 @@ const NAME_CHARS: usize = 80;
 const TASK_CHARS: usize = 2000;
 
 pub const PASSED: &str = "Its time has passed. Edit it to pick a new time.";
-const NO_CODE: &str = "An automation here is a task for a bot: it cannot run code.";
+pub(super) const NO_CODE: &str = "An automation here is a task for a bot: it cannot run code.";
+const WATCHES_IS_SET: &str =
+    "Whether an automation watches a page is set when it is made: make a new one.";
+const NO_PAGE: &str = "Only an automation that watches a page has the address of one.";
+const ON_A_SCHEDULE: &str = "A page is watched on a schedule: give it one.";
 const NEVER_ALONE: &str =
     "An automation cannot place orders on its own: each one waits for your approval.";
 
@@ -38,7 +45,7 @@ pub struct Asked {
 
 impl Asked {
     /// What the page asks for. A channel has to be set up, unless it is in
-    /// `stored`.
+    /// `stored`, and a page to watch needs a provider that reads one.
     pub fn on_page(
         app: &AppState,
         values: Map<String, Value>,
@@ -52,12 +59,22 @@ impl Asked {
                 Err(why) => return Ok(Err(why)),
             },
         };
+        if is_set(&values, "check") {
+            if let Some(why) = watched::no_reader(app) {
+                return Ok(Err(why.into()));
+            }
+        }
         Ok(Ok(Asked {
             values,
             words: None,
             to,
         }))
     }
+}
+
+/// Whether a request says something of a field.
+pub fn is_set(values: &Map<String, Value>, field: &str) -> bool {
+    values.get(field).is_some_and(|raw| !raw.is_null())
 }
 
 /// A text a request has to give.
@@ -136,13 +153,28 @@ fn trigger_of(values: &Map<String, Value>) -> Said<Trigger> {
     }
 }
 
-fn refuse_code(values: &Map<String, Value>) -> Said<()> {
-    let set = |field: &str| values.get(field).is_some_and(|raw| !raw.is_null());
-    let kind = values.get("kind").and_then(Value::as_str).unwrap_or("ai");
-    if kind != "ai" || set("code") {
+/// Whether a request is for one that watches a page; none where it does not
+/// say. One that runs code is refused.
+fn watches(values: &Map<String, Value>) -> Said<Option<bool>> {
+    let kind = match values.get("kind") {
+        None | Some(Value::Null) => None,
+        Some(raw) => match raw.as_str() {
+            Some("ai") => Some(false),
+            Some("check") => Some(true),
+            _ => return Err(NO_CODE.into()),
+        },
+    };
+    if is_set(values, "code") {
         return Err(NO_CODE.into());
     }
-    Ok(())
+    Ok(kind)
+}
+
+/// What is set of an automation when it is made, and stays.
+#[derive(Debug, Clone, Copy)]
+struct Made {
+    trigger: Trigger,
+    watches: bool,
 }
 
 /// When it runs, where the request says that: what its kind of trigger needs,
@@ -153,11 +185,10 @@ fn put_trigger(
     values: &Map<String, Value>,
     now: DateTime<Utc>,
 ) -> Said<()> {
-    let set = |field: &str| values.get(field).is_some_and(|raw| !raw.is_null());
-    if trigger != Trigger::Event && set("event") {
+    if trigger != Trigger::Event && is_set(values, "event") {
         return Err("Only an automation started by an event waits for one.".into());
     }
-    if trigger != Trigger::Schedule && set("schedule") {
+    if trigger != Trigger::Schedule && is_set(values, "schedule") {
         return Err("Only an automation started by time has a schedule.".into());
     }
     match trigger {
@@ -173,9 +204,8 @@ fn put_trigger(
 }
 
 /// Put what is asked for into `fields`.
-fn put(fields: &mut Fields, asked: &Asked, trigger: Trigger, now: DateTime<Utc>) -> Said<()> {
+fn put(fields: &mut Fields, asked: &Asked, of: Made, now: DateTime<Utc>) -> Said<()> {
     let values = &asked.values;
-    refuse_code(values)?;
     if values.contains_key("name") {
         let name = text(values.get("name"), "name", NAME_CHARS)?;
         fields.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -189,7 +219,13 @@ fn put(fields: &mut Fields, asked: &Asked, trigger: Trigger, now: DateTime<Utc>)
             fields.task = task;
         }
     }
-    put_trigger(fields, trigger, values, now)?;
+    put_trigger(fields, of.trigger, values, now)?;
+    if let Some(check) = values.get("check").filter(|raw| !raw.is_null()) {
+        if !of.watches {
+            return Err(NO_PAGE.into());
+        }
+        fields.check = Some(Check::checked(check, asked.words.as_deref())?);
+    }
     if let Some(on) = values.get("enabled") {
         fields.enabled = switch(on, "enabled")?;
     }
@@ -210,12 +246,17 @@ fn put(fields: &mut Fields, asked: &Asked, trigger: Trigger, now: DateTime<Utc>)
 pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
     let values = &asked.values;
     let trigger = trigger_of(values)?;
+    let watches = watches(values)?.unwrap_or(false);
+    if watches && trigger != Trigger::Schedule {
+        return Err(ON_A_SCHEDULE.into());
+    }
     let mut fields = Fields {
         name: String::new(),
         task: String::new(),
         search_words: String::new(),
         schedule: None,
         event: None,
+        check: None,
         enabled: true,
         options: Options {
             web_search: true,
@@ -225,7 +266,7 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
         },
         ai_runs_per_day: limits::USUAL,
     };
-    put(&mut fields, asked, trigger, now)?;
+    put(&mut fields, asked, Made { trigger, watches }, now)?;
     text(values.get("name"), "name", NAME_CHARS)?;
     text(values.get("task"), "task", TASK_CHARS)?;
     match trigger {
@@ -237,6 +278,9 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
         }
         _ => {}
     }
+    if watches && fields.check.is_none() {
+        Check::checked(&Value::Null, None)?;
+    }
     Ok((trigger, fields))
 }
 
@@ -246,8 +290,15 @@ pub fn changed(stored: &Routine, asked: &Asked, now: DateTime<Utc>) -> Said<Fiel
     if values.contains_key("trigger") && trigger_of(values)? != stored.trigger {
         return Err("What starts an automation is set when it is made: make a new one.".into());
     }
+    let of = Made {
+        trigger: stored.trigger,
+        watches: stored.fields.check.is_some(),
+    };
+    if watches(values)?.is_some_and(|watches| watches != of.watches) {
+        return Err(WATCHES_IS_SET.into());
+    }
     let mut fields = stored.fields.clone();
-    put(&mut fields, asked, stored.trigger, now)?;
+    put(&mut fields, asked, of, now)?;
     let turned_on = fields.enabled && !stored.fields.enabled;
     if turned_on && fields.schedule.as_ref().is_some_and(|s| s.has_passed(now)) {
         return Err(PASSED.into());

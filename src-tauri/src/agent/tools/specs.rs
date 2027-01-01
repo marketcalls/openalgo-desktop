@@ -71,7 +71,7 @@ const DESKTOP_WORDS: [(&str, &str, &str); 5] = [
     (
         "routine_manage",
         "Pick what runs. An AI routine (this tool) is a turn of yours each run: for\njudgement, reading the news, web research. To watch something, a check\nthen AI routine is cheaper: give ``watch_url`` and you wake, with what changed\non the page, only when it changes; a check written as Python goes through\nroutine_code. For deterministic work (a fixed calculation, a report from the\nAPI, an order rule) write a code routine with routine_code instead: it runs\nno model at all.",
-        "Each run is a turn of yours: no routine runs code. To watch a page, a check\nis cheaper: give ``watch_url`` and you wake, with what changed on the page, only\nwhen it changes.",
+        "Each run is a turn of yours: no routine runs code. To watch a page, a check\nis cheaper: give ``watch_url`` and you wake, with what changed on the page, only\nwhen it changes. Each time it looks is one of the day's web calls.",
     ),
     (
         "routine_manage",

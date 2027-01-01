@@ -18,6 +18,7 @@ use tower::ServiceExt;
 
 mod attachments;
 mod automation_events;
+mod automation_pages;
 mod bot_routines;
 mod bots;
 mod cards;

@@ -87,6 +87,16 @@ pub fn busy_message(what: &str) -> String {
     )
 }
 
+/// How old the copy of a page may be that a provider answers with. Each keeps
+/// copies, Firecrawl for two days unless it is told otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Age {
+    /// As `web_fetch` asks, the same as the web.
+    Usual,
+    /// The page as it is now: an older copy would hide what changed on it.
+    Now,
+}
+
 /// Where the providers are, and the gate (a test's are its own).
 #[derive(Clone)]
 pub struct Net {

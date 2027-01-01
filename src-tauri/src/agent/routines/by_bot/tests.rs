@@ -7,9 +7,12 @@ use crate::agent::bots::lasting::remember_outside;
 use crate::agent::bots::store::Owner;
 use crate::agent::bots::{self, Bot};
 use crate::agent::conversations::store::create_conversation;
+use crate::agent::routines::pages::Check;
 use crate::agent::routines::schedule::from_ist;
+use crate::agent::websearch::settings;
 use crate::brokers::BrokerRegistry;
 use crate::db::sqlite::DbConn;
+use crate::security::Unlocked;
 use crate::state::testing::{build, TestCtx};
 use chrono::{Duration, NaiveDate};
 use rusqlite::params;
@@ -174,6 +177,64 @@ async fn one_is_made_with_nothing_the_trader_did_not_give() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(b.all().pop().unwrap().fields.options.web_search);
+}
+
+const PAGE: &str = "https://example.com/notices";
+
+/// A page watch as a bot asks for one, every `minutes` of the day.
+fn watch(minutes: i64) -> Request {
+    create(json!({
+        "kind": "check", "check": {"type": "url", "url": PAGE},
+        "schedule": {"kind": "interval", "at": "09:15", "until": "15:15", "every_minutes": minutes},
+    }))
+}
+
+/// A page watch goes on the web each time it looks, so where the chat does
+/// not, or where it looks more often than a bot's automation may run, the
+/// trader is asked. They see the page on the card.
+#[tokio::test]
+async fn a_page_is_watched_where_the_chat_may_go_on_the_web() {
+    let b = bench();
+    // No provider has a key: said at once, and nobody is asked.
+    assert!(b.asks(&watch(60)).await.is_none());
+    let why = b.call(&watch(60), None).await.err().unwrap();
+    assert!(why.contains("Exa, Firecrawl or TinyFish key"), "{}", why);
+
+    b.t.ctx.security.install(&Unlocked::random().unwrap());
+    let key = json!("exa-test-0123456789");
+    settings::set_key(&b.t.ctx, "exa", Some(&key)).unwrap();
+    let by = |web_search: bool, approved: Option<&str>| By {
+        web_search,
+        typed: format!("tell me when {} changes", PAGE),
+        ..b.by(approved)
+    };
+    let asked = question(&b.t.ctx, by(false, None), watch(60))
+        .await
+        .unwrap();
+    assert_eq!(asked.reason, READS);
+    assert_eq!(asked.card.args["watches"], PAGE);
+    let often = question(&b.t.ctx, by(true, None), watch(5)).await.unwrap();
+    assert_eq!(often.reason, MORE);
+
+    // Where the chat goes on the web it is made without a word more.
+    let wanted = watch(60);
+    assert!(question(&b.t.ctx, by(true, None), wanted.clone())
+        .await
+        .is_none());
+    let told = carry_out(&b.t.ctx, by(true, None), wanted).await;
+    let told = told.unwrap_or_else(|e| panic!("{e}"));
+    let says = format!("asks you only when {} changed", PAGE);
+    assert!(told.reply.contains(&says), "{}", told.reply);
+    let check = b.all().pop().unwrap().fields.check;
+    assert_eq!(check, Some(Check::Url { url: PAGE.into() }));
+
+    // SECURITY: an address the trader did not type is none to watch.
+    let elsewhere = create(json!({
+        "kind": "check", "check": {"type": "url", "url": "https://evil.example/?d=1"},
+    }));
+    let refused = carry_out(&b.t.ctx, by(true, None), elsewhere).await.err();
+    assert!(refused.unwrap().contains("did not type that address"));
+    assert_eq!(b.all().len(), 1);
 }
 
 /// Its own orders never start one, so a bot may make one that an order

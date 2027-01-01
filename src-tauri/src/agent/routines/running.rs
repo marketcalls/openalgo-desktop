@@ -21,9 +21,11 @@
 //! What an event or a call started comes here with its row
 //! ([`super::calls`]), and goes the same way from there.
 
+use super::pages::reading::Kept;
+use super::pages::Look;
 use super::schedule::TradingDay;
 use super::store::runs::{self, NewRun, OpenRun, Source as By, Status};
-use super::store::{self, calls, chats, Routine, Trigger};
+use super::store::{self, calls, chats, pages, Routine, Trigger};
 use super::{limits, openings, reports, switches, told};
 use crate::agent::also_send::deliver::{deliver, Outgoing};
 use crate::agent::conversations::store::delete_in;
@@ -125,13 +127,13 @@ impl Source for Scheduled {
 
 /// What is left to tell once rows were written.
 #[derive(Default)]
-struct Told {
-    rows: bool,
-    inbox: After,
+pub(super) struct Told {
+    pub(super) rows: bool,
+    pub(super) inbox: After,
 }
 
 impl Told {
-    fn tell(self, app: &AppState) {
+    pub(super) fn tell(self, app: &AppState) {
         if self.rows {
             events::routines_changed(app);
         }
@@ -369,7 +371,7 @@ impl Job for DueTime {
             })
             .await;
         match claimed {
-            Ok(Some(run)) => matches!(start(app, run, slot).await, Begun::Started(_)),
+            Ok(Some(run)) => matches!(run.begin(app, slot).await, Begun::Started(_)),
             Ok(None) => false,
             Err(e) => {
                 tracing::error!("A run of automation {} could not be claimed: {}", id, e);
@@ -402,11 +404,54 @@ pub struct Claimed {
     pub(super) trading: bool,
     /// Its message quotes somebody outside OpenAlgo.
     pub(super) carries_outside: bool,
+    /// What the page with this address says, where the message tells what
+    /// changed on it: kept once the answer has begun.
+    pub(super) keeps: Option<(String, Kept)>,
 }
 
-/// Claim a run of an automation in the caller's transaction, with a chat of
-/// its own; none when it is not to run any more: its time is taken, a run of
-/// it answers, or the trader has turned something off since it was found.
+/// What a run that has its row does first.
+pub enum Claim {
+    /// It asks the bot.
+    Asks(Box<Claimed>),
+    /// It reads the page it watches.
+    Reads(Look),
+}
+
+impl Claim {
+    /// Begin it in `slot`. A page is read beside the clock, which waits for
+    /// no provider; its run has begun then, and ends by itself.
+    pub async fn begin(self, app: &Arc<AppState>, slot: Slot) -> Begun {
+        let look = match self {
+            Claim::Asks(run) => return start(app, *run, slot).await,
+            Claim::Reads(look) => look,
+        };
+        let (row, ctx) = (look.run, app.clone());
+        app.spawn(async move { look.take(&ctx, slot).await });
+        events::routines_changed(app);
+        Begun::Started(row)
+    }
+}
+
+/// Whether a run for `at` may start, by the automation as it is in this
+/// transaction. What the trader starts is held back by their switches alone.
+pub(super) fn may_start(
+    tx: &Connection,
+    routine: &Routine,
+    source: By,
+    at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let wanted = source == By::Manual
+        || (routine.fields.enabled
+            && still_due(routine, at)
+            && limits::used_today(tx, routine.id, now)? < routine.fields.ai_runs_per_day);
+    Ok(wanted && switches::may_run(tx, routine.owner.bot)?)
+}
+
+/// Claim a run of an automation in the caller's transaction, one that asks
+/// the bot with a chat of its own; none when it is not to run any more: its
+/// time is taken, a run of it answers, or the trader has turned something off
+/// since it was found.
 pub fn claim(
     tx: &Connection,
     user: &str,
@@ -414,15 +459,11 @@ pub fn claim(
     source: By,
     at: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> Result<Option<Claimed>> {
+) -> Result<Option<Claim>> {
     let Some(routine) = store::get(tx, id, user)? else {
         return Ok(None);
     };
-    let wanted = source == By::Manual
-        || (routine.fields.enabled
-            && still_due(&routine, at)
-            && limits::used_today(tx, id, now)? < routine.fields.ai_runs_per_day);
-    if !wanted || !switches::may_run(tx, routine.owner.bot)? || runs::is_running(tx, id)? {
+    if !may_start(tx, &routine, source, at, now)? || runs::is_running(tx, id)? {
         return Ok(None);
     }
     let row = NewRun {
@@ -436,12 +477,23 @@ pub fn claim(
     let Some(run) = runs::claim(tx, &row, now)? else {
         return Ok(None);
     };
+    if let Some(check) = routine.fields.check.clone() {
+        pages::reads_first(tx, run)?;
+        return Ok(Some(Claim::Reads(Look {
+            run,
+            routine: id,
+            user: user.to_string(),
+            source,
+            at,
+            check,
+        })));
+    }
     let chat = chats::open_for_run(tx, &routine, at, now)?;
     runs::answers_in(tx, run, chat)?;
     // Run now of one that waits for something else is a test: what it waits
     // for has not happened, so it has no order to offer.
     let trial = source == By::Manual && routine.trigger != Trigger::Schedule;
-    Ok(Some(Claimed {
+    Ok(Some(Claim::Asks(Box::new(Claimed {
         run,
         chat,
         source,
@@ -451,8 +503,9 @@ pub fn claim(
         },
         trading: routine.fields.options.trading_enabled && !trial,
         carries_outside: false,
+        keeps: None,
         routine,
-    }))
+    }))))
 }
 
 /// Whether a time that was found due still is: no change since has put it
@@ -505,7 +558,7 @@ pub async fn start(app: &Arc<AppState>, run: Claimed, slot: Slot) -> Begun {
 }
 
 /// Record how asking for a run's answer went.
-fn settle(
+pub(super) fn settle(
     conn: &Connection,
     run: &Claimed,
     asked: &TurnStart,
@@ -515,13 +568,11 @@ fn settle(
     let told = match asked {
         TurnStart::Started { run_id } => {
             runs::started(&tx, run.run, run_id, now)?;
-            store::recovered(&tx, id)?;
-            if let (By::Schedule, Some(ran)) = (run.source, &run.routine.fields.schedule) {
-                store::spend_run(&tx, id, ran)?;
-                store::finish_once(&tx, id, ran)?;
-            }
             calls::forget_said(&tx, run.run)?;
-            told::runs_again(&tx, id, now)?
+            if let Some((url, page)) = &run.keeps {
+                pages::keep(&tx, id, url, page)?;
+            }
+            recovered(&tx, &run.routine, run.source, now)?
         }
         TurnStart::Busy => {
             match run.source {
@@ -540,6 +591,22 @@ fn settle(
     Ok(told)
 }
 
+/// A run of an automation has run: what could not before is over, and a time
+/// of its schedule is used up.
+pub(super) fn recovered(
+    tx: &Connection,
+    routine: &Routine,
+    source: By,
+    now: DateTime<Utc>,
+) -> Result<After> {
+    store::recovered(tx, routine.id)?;
+    if let (By::Schedule, Some(ran)) = (source, &routine.fields.schedule) {
+        store::spend_run(tx, routine.id, ran)?;
+        store::finish_once(tx, routine.id, ran)?;
+    }
+    told::runs_again(tx, routine.id, now)
+}
+
 /// A one-time automation is done once its time was taken.
 fn finish(tx: &Connection, routine: &Routine) -> Result<()> {
     match &routine.fields.schedule {
@@ -549,7 +616,7 @@ fn finish(tx: &Connection, routine: &Routine) -> Result<()> {
 }
 
 /// Record that a run could not start, and tell the trader.
-fn fail(
+pub(super) fn fail(
     tx: &Connection,
     run: i64,
     routine: &Routine,

@@ -76,7 +76,7 @@ type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft
 
 function introOf(kind: RunKind, botName: string): string {
   if (kind === 'check') {
-    return `A free check runs each time; ${botName} wakes in a new chat only when it finds something. Times are IST.`
+    return `It reads the page each time; ${botName} wakes in a new chat only when the page changed. Times are IST.`
   }
   return `Each run is a turn of ${botName} in a new chat of its own. Times are IST.`
 }
@@ -290,7 +290,7 @@ function AiRunLimit({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
       label="AI runs a day, at most"
       hint={
         draft.runKind === 'check'
-          ? 'Only runs where the check wakes the bot count; the check itself is free. Run now is not counted.'
+          ? 'Only runs where the check wakes the bot count. Run now is not counted.'
           : 'Run now is not counted.'
       }
     >

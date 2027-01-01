@@ -21,6 +21,7 @@ mod research;
 mod sources;
 mod taint;
 mod tool;
+mod watched;
 
 use super::providers::Net;
 use crate::agent::outbound::fake::FakeServer;

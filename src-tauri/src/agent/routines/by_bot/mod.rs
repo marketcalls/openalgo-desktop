@@ -6,7 +6,8 @@
 //! call turns either on. **A call waits for the trader when it leads to
 //! something the bot could not have made by itself in this chat** ([`Done::why`]):
 //! an automation that may offer orders, one that searches the web where the
-//! chat does not, one with more AI runs a day than a bot may set. Any change
+//! chat does not, one that watches a page where the chat does not go on the
+//! web, one with more AI runs a day than a bot may set. Any change
 //! of such a one waits, its name too (the run reads it), and so does its
 //! resume. So does one that would run more often, or more times a day, than
 //! the trader set, and every delete; a pause gives nothing and waits for
@@ -36,6 +37,7 @@ use crate::agent::bots::lasting::{self, legible, Asker};
 use crate::agent::bots::memory::text::mask as masked;
 use crate::agent::contract::tool::{Asked as Question, Card, ToolCtx};
 use crate::agent::events;
+use crate::agent::tools::websearch::watched;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::state::AppState;
@@ -77,6 +79,8 @@ const DELETES: &str = "OpenAlgo always asks before an automation is deleted.";
 const MAY_OFFER: &str = "It may offer you orders, so OpenAlgo asks first.";
 const RUNS_AGAIN: &str = "The bot asks you before it resumes this.";
 const SEARCHES: &str = "It may search the web, and this chat may not, so OpenAlgo asks first.";
+const READS: &str =
+    "It reads a web page, and this chat may not go on the web, so OpenAlgo asks first.";
 const MORE: &str =
     "It would run more often, or more times a day, than you set or than a bot may set without you.";
 
@@ -218,8 +222,15 @@ impl Done {
         if after.fields.options.web_search && !by.web_search {
             return Some(SEARCHES);
         }
+        let watches = after.fields.check.is_some();
+        if watches && !by.web_search {
+            return Some(READS);
+        }
         let (limit, times) = match &self.before {
             Some(before) => (before.fields.ai_runs_per_day, busiest_day(before)),
+            // Its limit does not hold the reads of a page, which use up the
+            // web calls of the trader's day.
+            None if watches => (limits::USUAL, usize::try_from(limits::USUAL).unwrap_or(0)),
             None => (limits::USUAL, usize::MAX),
         };
         let more = after.fields.ai_runs_per_day > limit.min(limits::USUAL);
@@ -390,6 +401,15 @@ fn made_at(mark: &str) -> Option<DateTime<Utc>> {
     Some(at.with_timezone(&Utc))
 }
 
+/// Why a call comes to nothing whatever it says: it is for a page to watch,
+/// and nothing here reads one. Reads the keys, so no connection may be held.
+fn no_reader(app: &AppState, request: &Request) -> Option<&'static str> {
+    if !request.values.contains_key("check") {
+        return None;
+    }
+    watched::no_reader(app)
+}
+
 /// What the trader is asked before a call; none for one that is made as it
 /// comes, changes nothing or is refused (the call itself says why). The call
 /// is carried out and taken back, so the card is what it comes to.
@@ -398,6 +418,9 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
         return None;
     }
     let asked = app.blocking(move |ctx| {
+        if no_reader(ctx, &request).is_some() {
+            return Ok(None);
+        }
         let conn = ctx.sqlite.conn()?;
         let tx = write_transaction(&conn)?;
         let (now, outside) = (ctx.now(), by.asker.why(&tx));
@@ -425,6 +448,9 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
 pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<Told> {
     let action = request.action;
     let done = app.blocking(move |ctx| {
+        if let Some(why) = no_reader(ctx, &request) {
+            return Ok(Err(why.into()));
+        }
         let conn = ctx.sqlite.conn()?;
         if action == Action::List {
             return shown::list(&conn, &by).map(|reply| {

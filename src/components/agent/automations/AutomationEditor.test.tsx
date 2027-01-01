@@ -206,6 +206,36 @@ describe('AutomationEditor', () => {
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('event')
   })
 
+  it('makes a page watch on a schedule, counting only the runs that wake the bot', async () => {
+    const user = userEvent.setup()
+    const { onSave } = renderEditor()
+
+    const kinds = within(screen.getByRole('radiogroup', { name: 'What runs' }))
+    expect(kinds.getAllByRole('radio').map((kind) => kind.getAttribute('value'))).toEqual([
+      'ai',
+      'check',
+    ])
+    expect(kinds.getByRole('radio', { name: 'AI' })).toBeChecked()
+    await user.click(kinds.getByRole('radio', { name: 'Check then AI' }))
+    expect(screen.queryByRole('tablist', { name: 'Started by' })).toBeNull()
+    expect(screen.getByText(/Only runs where the check wakes the bot count/)).toBeInTheDocument()
+    expect(screen.getByText(/Each read is one of today's web calls/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Name'), 'Notices')
+    await user.type(
+      screen.getByLabelText('What the bot does when the check wakes it'),
+      'Tell me if it matters'
+    )
+    await user.type(screen.getByLabelText('Page to watch'), 'https://example.com/notices')
+    await user.click(screen.getByRole('button', { name: 'Add automation' }))
+
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+      kind: 'check',
+      trigger: 'schedule',
+      check: { type: 'url', url: 'https://example.com/notices' },
+      task: 'Tell me if it matters',
+    })
+  })
+
   it('says the alert channels are being read rather than asking to set one up', async () => {
     let answer: (channels: ReportChannel[]) => void = () => {}
     server.channels = new Promise((resolve) => {

@@ -26,6 +26,14 @@ struct Bench {
     t: TestCtx,
 }
 
+/// A run that asks the bot at once, as all of these do.
+fn asks(claim: Claim) -> Claimed {
+    match claim {
+        Claim::Asks(run) => *run,
+        Claim::Reads(look) => panic!("{:?} reads a page first", look),
+    }
+}
+
 fn owner() -> Owner {
     Owner {
         user: USER.into(),
@@ -78,7 +86,7 @@ impl Bench {
         let tx = write_transaction(&conn).unwrap();
         let claimed = claim(&tx, USER, id, By::Schedule, due, now).unwrap();
         tx.commit().unwrap();
-        claimed
+        claimed.map(asks)
     }
 
     /// Claim a time and have asking for its answer go as `asked`.
@@ -561,7 +569,9 @@ fn a_run_the_trader_starts_is_outside_the_daily_limit() {
     let id = b.made(every_minute(), json!({"ai_runs_per_day": 1}), at(9, 9, 0));
     let by_hand = |now| {
         let conn = b.conn();
-        let run = claim(&conn, USER, id, By::Manual, now, now).unwrap();
+        let run = claim(&conn, USER, id, By::Manual, now, now)
+            .unwrap()
+            .map(asks);
         run.inspect(|run| {
             let run_id = format!("by hand at {}", now);
             settle(&conn, run, &TurnStart::Started { run_id }, now).unwrap();

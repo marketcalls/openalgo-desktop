@@ -20,12 +20,12 @@ use chrono::Duration;
 
 /// A trader with a broker connected, whose built-in bot, which may do all
 /// there is, has an automation for orders that fill.
-struct Desk {
-    h: Harness,
+pub(super) struct Desk {
+    pub(super) h: Harness,
     mock: Arc<MockBroker>,
     key: String,
     /// Its card, as it was made.
-    made: Value,
+    pub(super) made: Value,
 }
 
 async fn desk(script: Vec<Reply>) -> Desk {
@@ -35,6 +35,13 @@ async fn desk(script: Vec<Reply>) -> Desk {
 
 /// [`desk`] with an automation that something else starts.
 async fn desk_of(started_by: Value, script: Vec<Reply>) -> Desk {
+    let mut desk = without_one(script).await;
+    desk.makes(started_by).await;
+    desk
+}
+
+/// [`desk`] before it has an automation.
+pub(super) async fn without_one(script: Vec<Reply>) -> Desk {
     let kit = Kit::new();
     kit.analyzer(false);
     kit.price("SBIN", "NSE", 800.0);
@@ -49,18 +56,8 @@ async fn desk_of(started_by: Value, script: Vec<Reply>) -> Desk {
         };
         level_store::set_bot(&conn, &owner, Level::Full).unwrap();
     }
-    let mut body = json!({
-        "name": "Fills", "task": "Buy one more.", "options": {"trading_enabled": true},
-    });
-    for (field, value) in started_by.as_object().unwrap() {
-        body[field] = value.clone();
-    }
-    let path = "/agent/api/bots/builtin/routines";
-    let (s, v) = h.json("POST", path, Some(body)).await;
-    assert_eq!(s, StatusCode::CREATED, "{}", v);
-    h.t.clock.advance(Duration::minutes(1));
     Desk {
-        made: v["data"].clone(),
+        made: Value::Null,
         h,
         mock,
         key,
@@ -68,6 +65,21 @@ async fn desk_of(started_by: Value, script: Vec<Reply>) -> Desk {
 }
 
 impl Desk {
+    /// An automation that may offer orders is made, a minute ago.
+    pub(super) async fn makes(&mut self, started_by: Value) {
+        let mut body = json!({
+            "name": "Fills", "task": "Buy one more.", "options": {"trading_enabled": true},
+        });
+        for (field, value) in started_by.as_object().unwrap() {
+            body[field] = value.clone();
+        }
+        let path = "/agent/api/bots/builtin/routines";
+        let (s, v) = self.h.json("POST", path, Some(body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{}", v);
+        self.h.t.clock.advance(Duration::minutes(1));
+        self.made = v["data"].clone();
+    }
+
     /// The trader's own program places an order; its number.
     async fn places(&self) -> String {
         let body = json!({
@@ -95,7 +107,7 @@ impl Desk {
         }));
     }
 
-    fn at_the_broker(&self) -> usize {
+    pub(super) fn at_the_broker(&self) -> usize {
         let calls = self.mock.calls();
         let placed = calls
             .iter()
@@ -116,13 +128,13 @@ impl Desk {
     }
 
     /// Until the model was asked `n` times in all, and has answered.
-    async fn asked(&self, n: usize) {
+    pub(super) async fn asked(&self, n: usize) {
         until("the run", || self.h.fake.sent().len() >= n).await;
         idle(&self.h).await;
         assert_eq!(self.h.fake.sent().len(), n);
     }
 
-    async fn runs(&self) -> Vec<Value> {
+    pub(super) async fn runs(&self) -> Vec<Value> {
         let path = format!("/agent/api/routines/{}/runs", self.made["id"]);
         let (s, v) = self.h.json("GET", &path, None).await;
         assert_eq!(s, StatusCode::OK, "{}", v);

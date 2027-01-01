@@ -29,6 +29,8 @@ pub enum Status {
     Starting,
     /// It answered, or does.
     Started,
+    /// It read the page it watches, and asked nobody ([`super::pages`]).
+    Ran,
     /// It could not start.
     Failed,
     /// OpenAlgo was not running at its time.
@@ -43,6 +45,7 @@ impl Status {
             Status::Waiting => "waiting",
             Status::Starting => "starting",
             Status::Started => "started",
+            Status::Ran => "ran",
             Status::Failed => "failed",
             Status::Missed => "missed",
             Status::Skipped => "skipped",
@@ -105,6 +108,8 @@ pub struct Run {
     pub source: String,
     pub status: String,
     pub outcome: Option<String>,
+    /// It asked the bot, which the daily limit counts.
+    pub ai: bool,
     /// How many times this row stands for, and the first of them.
     pub times: i64,
     pub first_for: Option<DateTime<Utc>>,
@@ -141,7 +146,7 @@ impl Run {
             "times": self.times,
             "first_for": shown(self.first_for),
             "started_at": shown(self.started_at),
-            "ai": true,
+            "ai": self.ai,
             "output": null,
             "errors": null,
             "duration_ms": null,
@@ -172,6 +177,7 @@ impl Run {
             finished_at: maybe_moment(r, 13)?,
             created_at: moment(r, 14)?,
             sent: read_json(r, 15)?,
+            ai: r.get(16)?,
         })
     }
 }
@@ -182,7 +188,7 @@ macro_rules! runs {
         concat!(
             "SELECT id, routine_id, scheduled_for, source, status, outcome, times, first_for, \
              conversation_id, run_id, report, report_to, started_at, finished_at, created_at, \
-             sent FROM ag_routine_run WHERE ",
+             sent, ai FROM ag_routine_run WHERE ",
             $which
         )
     };
@@ -301,10 +307,10 @@ pub fn last_scheduled(conn: &Connection, routine: i64) -> Result<Option<DateTime
 
 /// How many runs count against the day that began at `since`: those its
 /// trigger started in it, and one that is being started. What the trader
-/// starts never counts.
+/// starts never counts, nor does a run that only read its page.
 pub fn counted_since(conn: &Connection, routine: i64, since: DateTime<Utc>) -> Result<i64> {
     let sql = "SELECT COUNT(*) FROM ag_routine_run
-               WHERE routine_id = ?1 AND source <> 'manual'
+               WHERE routine_id = ?1 AND source <> 'manual' AND ai = 1
                  AND (status = 'starting' OR (status = 'started' AND started_at >= ?2))";
     Ok(conn.query_row(sql, params![routine, stamp(since)], |r| r.get(0))?)
 }

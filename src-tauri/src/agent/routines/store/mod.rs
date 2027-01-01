@@ -14,9 +14,11 @@
 pub mod address;
 pub mod calls;
 pub mod chats;
+pub mod pages;
 pub mod reports;
 pub mod runs;
 
+use super::pages::Check;
 use super::schedule::Schedule;
 use super::triggers::WaitsFor;
 use crate::agent::also_send::SendTo;
@@ -179,6 +181,9 @@ pub struct Fields {
     pub schedule: Option<Schedule>,
     /// What one waits for that an event starts.
     pub event: Option<WaitsFor>,
+    /// What each run looks at before it asks the bot; none for one that asks
+    /// it every time.
+    pub check: Option<Check>,
     pub enabled: bool,
     pub options: Options,
     /// The most runs its trigger may start in a day.
@@ -239,10 +244,9 @@ impl Routine {
             "has_address": self.has_address,
             "enabled": fields.enabled,
             "options": fields.options,
-            "kind": "ai",
+            "kind": if fields.check.is_some() { "check" } else { "ai" },
             "code": null,
-            "check": null,
-            "check_read_at": null,
+            "check": fields.check,
             "time_limit": null,
             "code_approved": false,
             "ai_runs_per_day": fields.ai_runs_per_day,
@@ -272,6 +276,7 @@ impl Routine {
                 search_words: r.get(6)?,
                 schedule: read_json(r, 7)?,
                 event: read_json(r, 20)?,
+                check: read_json(r, 22)?,
                 enabled: r.get(8)?,
                 options: read_json(r, 9)?.ok_or(rusqlite::Error::InvalidQuery)?,
                 ai_runs_per_day: r.get(10)?,
@@ -297,7 +302,7 @@ macro_rules! routines {
             "SELECT id, user_id, bot_id, trigger, name, task, search_words, schedule, enabled, \
              options, ai_runs_per_day, runs_left, failures, failed_at, due_from, undo, \
              created_at, updated_at, delivery_error, delivery_failed_at, event, \
-             webhook_hash IS NOT NULL \
+             webhook_hash IS NOT NULL, check_spec \
              FROM ag_routine WHERE ",
             $which
         )
@@ -394,8 +399,9 @@ pub fn insert(
     let runs_left = repeats(&fields);
     tx.execute(
         "INSERT INTO ag_routine (user_id, bot_id, trigger, name, task, search_words, schedule,
-             enabled, options, ai_runs_per_day, runs_left, created_at, updated_at, event)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
+             enabled, options, ai_runs_per_day, runs_left, created_at, updated_at, event,
+             check_spec)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14)",
         params![
             owner.user,
             owner.bot,
@@ -410,6 +416,7 @@ pub fn insert(
             runs_left,
             stamp(now),
             fields.event.as_ref().map(as_json),
+            fields.check.as_ref().map(as_json),
         ],
     )?;
     Ok(Routine {
@@ -436,13 +443,16 @@ pub fn repeats(fields: &Fields) -> Option<i64> {
     Some(repeat).filter(|runs| *runs > 0)
 }
 
-/// Write an automation as it is now, in the transaction that read it.
+/// Write an automation as it is now, in the transaction that read it. What
+/// its page said is forgotten with the page's address.
 pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
     let fields = &routine.fields;
     tx.execute(
         "UPDATE ag_routine SET name = ?2, task = ?3, search_words = ?4, schedule = ?5,
              enabled = ?6, options = ?7, ai_runs_per_day = ?8, runs_left = ?9, failures = ?10,
-             failed_at = ?11, due_from = ?12, undo = ?13, updated_at = ?14, event = ?15
+             failed_at = ?11, due_from = ?12, undo = ?13, updated_at = ?14, event = ?15,
+             check_spec = ?16,
+             check_state = CASE WHEN check_spec IS ?16 THEN check_state END
          WHERE id = ?1",
         params![
             routine.id,
@@ -460,6 +470,7 @@ pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
             routine.undo.as_ref().map(as_json),
             stamp(routine.updated_at),
             fields.event.as_ref().map(as_json),
+            fields.check.as_ref().map(as_json),
         ],
     )?;
     Ok(())

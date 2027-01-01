@@ -222,6 +222,7 @@ fn take(tx: &Connection, user: &str, run: i64, now: DateTime<Utc>) -> Result<Opt
         message: openings::of_a_call(&routine, &run)?,
         trading: routine.fields.options.trading_enabled,
         carries_outside: true,
+        keeps: None,
         routine,
     }))
 }

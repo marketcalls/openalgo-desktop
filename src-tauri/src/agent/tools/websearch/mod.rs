@@ -38,6 +38,7 @@ mod preferred;
 mod research;
 mod run_state;
 mod search;
+pub mod watched;
 
 use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{

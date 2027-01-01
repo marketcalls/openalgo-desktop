@@ -7,6 +7,7 @@ use crate::agent::contract::tool::Card;
 use crate::agent::reordering::visible;
 use crate::agent::routines::ahead;
 use crate::agent::routines::openings::ist_label;
+use crate::agent::routines::pages::Check;
 use crate::agent::routines::running::trading_day;
 use crate::agent::routines::store::{self, Routine, Trigger};
 use crate::agent::routines::triggers::described as when;
@@ -25,6 +26,12 @@ const OTHERS_NOTE: &str =
 pub(super) fn busiest_day(routine: &Routine) -> usize {
     let schedule = routine.fields.schedule.as_ref();
     schedule.map_or(0, |schedule| schedule.busiest_day())
+}
+
+/// The page it watches.
+fn page(routine: &Routine) -> Option<String> {
+    let Check::Url { url } = routine.fields.check.as_ref()?;
+    Some(visible(url))
 }
 
 /// What the trader's card shows of a call: the automation as it is stored
@@ -56,6 +63,9 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
         json!(fields.options.trading_enabled),
     );
     args.insert("web_search".into(), json!(fields.options.web_search));
+    if let Some(page) = page(routine) {
+        args.insert("watches".into(), json!(page));
+    }
     if let (Action::Change, Some(before)) = (request.action, &done.before) {
         args.insert("before".into(), of(before));
     }
@@ -132,7 +142,8 @@ pub(super) fn told(
 /// How often it runs the AI, where its schedule asks for more than its limit.
 fn often(routine: &Routine) -> String {
     let (times, limit) = (busiest_day(routine), routine.fields.ai_runs_per_day);
-    if i64::try_from(times).unwrap_or(i64::MAX) <= limit {
+    // One that watches a page asks the bot only when it changed.
+    if routine.fields.check.is_some() || i64::try_from(times).unwrap_or(i64::MAX) <= limit {
         return String::new();
     }
     format!(
@@ -152,13 +163,17 @@ fn line(routine: &Routine) -> String {
         true => ", may offer orders",
         false => "",
     };
+    let watches = page(routine).map_or(String::new(), |page| {
+        format!(", asks you only when {} changed", page)
+    });
     format!(
-        "#{} {} ({}{}): {}",
+        "#{} {} ({}{}): {}{}",
         routine.id,
         visible(&routine.fields.name),
         state,
         offers,
-        when(routine)
+        when(routine),
+        watches
     )
 }
 

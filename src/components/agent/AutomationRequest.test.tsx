@@ -89,6 +89,15 @@ describe('the approval card for a change to an automation', () => {
     expect(screen.getByText(/new task/)).toBeInTheDocument()
   })
 
+  it('one that watches a page names the page', () => {
+    renderCard('routine_manage', { ...OPEN, action: 'create', watches: 'https://example.com/a' })
+
+    expect(screen.getByText('Reads first')).toBeInTheDocument()
+    expect(
+      screen.getByText('https://example.com/a. The bot is asked only when it changed.')
+    ).toBeInTheDocument()
+  })
+
   it('one that may offer orders says that each waits for the trader', () => {
     renderCard('routine_resume', { ...OPEN, action: 'resume', offers_orders: true })
 

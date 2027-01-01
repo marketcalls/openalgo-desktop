@@ -10,6 +10,7 @@
 //! - [`triggers`]: what starts one besides a time. [`happenings`]: what
 //!   happens to the trader's orders, and whose an order is. [`webhooks`]:
 //!   the addresses a service calls. [`calls`]: the runs such a thing starts.
+//!   [`pages`]: a page that is read first, the bot asked only when it changed.
 //! - [`checks`], [`changes`], [`service`]: making and changing one.
 //!   [`ahead`], [`seen`]: what the page shows.
 //! - [`store`]: the tables. [`told`]: the lines in the Inbox.
@@ -28,6 +29,7 @@ pub mod checks;
 pub mod happenings;
 pub mod limits;
 pub mod openings;
+pub mod pages;
 pub mod reports;
 pub mod running;
 pub mod schedule;

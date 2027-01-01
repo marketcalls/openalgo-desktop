@@ -31,6 +31,11 @@ export const RUN_KINDS: ReadonlyArray<{ kind: RunKind; label: string; hint: stri
     label: 'AI',
     hint: 'The bot does the task each run: judgement, news, web research.',
   },
+  {
+    kind: 'check',
+    label: 'Check then AI',
+    hint: 'It reads a page first; the bot wakes only when the page changed.',
+  },
 ]
 
 export const EVERY_DAY = '1234567'
