@@ -5,7 +5,6 @@
 use super::*;
 use crate::agent::tools::testkit::{map, Kit};
 use crate::brokers::mock::MockCall;
-use crate::brokers::types::Quote;
 use crate::mcp::dispatch::{post_request, run_as, Transport, SDK_TIMEOUT};
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::core::analyze_mode;
@@ -22,42 +21,16 @@ fn caller() -> IpAddr {
     IpAddr::V6(Ipv6Addr::new(0x100, 0, 0, 0, 0, 0, 1, n))
 }
 
-fn price(kit: &Kit, symbol: &str, exchange: &str, ltp: f64) {
-    kit.mock.set_quote(Quote {
-        symbol: symbol.into(),
-        exchange: exchange.into(),
-        ltp,
-        open: ltp,
-        high: ltp,
-        low: ltp,
-        close: ltp,
-        volume: 1000,
-        bid: ltp,
-        ask: ltp,
-        bid_qty: 100,
-        ask_qty: 100,
-        oi: 0,
-        change: 0.0,
-        change_percent: 0.0,
-        timestamp: "2026-10-09T10:00:00+05:30".into(),
-    });
-}
-
 /// A Live OpenAlgo with prices.
 fn live(order_mode: &str) -> Kit {
     let kit = Kit::new();
     kit.analyzer(false);
     ApiKeyService::set_order_mode(kit.app(), order_mode).unwrap();
-    price(&kit, "SBIN", "NSE", 800.0);
-    price(&kit, "NIFTY", "NSE_INDEX", 24_500.0);
+    kit.price("SBIN", "NSE", 800.0);
+    kit.price("NIFTY", "NSE_INDEX", 24_500.0);
     for strike in (24_000..=25_000).step_by(100) {
         for right in ["CE", "PE"] {
-            price(
-                &kit,
-                &format!("NIFTY13OCT26{}{}", strike, right),
-                "NFO",
-                100.0,
-            );
+            kit.price(&format!("NIFTY13OCT26{}{}", strike, right), "NFO", 100.0);
         }
     }
     kit
@@ -85,23 +58,6 @@ async fn in_sandbox(kit: &Kit, endpoint: &str, body: Value) -> Value {
         reply
     );
     reply
-}
-
-/// What the broker was asked beyond prices.
-fn account_calls(kit: &Kit) -> Vec<MockCall> {
-    kit.mock
-        .calls()
-        .into_iter()
-        .filter(|c| {
-            !matches!(
-                c,
-                MockCall::Quote(_)
-                    | MockCall::MultiQuotes(_)
-                    | MockCall::Depth(_)
-                    | MockCall::History(_)
-            )
-        })
-        .collect()
 }
 
 fn order(price: f64) -> Value {
@@ -186,7 +142,7 @@ async fn every_order_goes_to_the_sandbox_while_openalgo_is_live() {
     for order_mode in ["auto", "semi_auto"] {
         let kit = live(order_mode);
         every_order_path(&kit).await;
-        assert_eq!(account_calls(&kit), [], "{}", order_mode);
+        assert_eq!(kit.account_calls(), [], "{}", order_mode);
         let waiting = crate::db::sqlite::action_center::list(
             &kit.app().sqlite.conn().unwrap(),
             "trader",
@@ -219,7 +175,7 @@ async fn every_account_read_is_the_sandboxs_while_openalgo_is_live() {
     ] {
         in_sandbox(&kit, endpoint, body).await;
     }
-    assert_eq!(account_calls(&kit), []);
+    assert_eq!(kit.account_calls(), []);
 }
 
 /// The same bodies without the mark reach the broker: what the tests above
@@ -232,7 +188,7 @@ async fn an_unmarked_order_still_goes_by_the_platforms_mode() {
         .unwrap();
     assert!(reply.get("mode").is_none(), "{}", reply);
     assert!(matches!(
-        account_calls(&kit).as_slice(),
+        kit.account_calls().as_slice(),
         [MockCall::PlaceOrder(_)]
     ));
 }

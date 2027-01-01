@@ -8,7 +8,7 @@ use crate::agent::models::store::{self as models, NewModel};
 use std::sync::Mutex;
 
 /// The model each run asked for, in order.
-type Ids = Arc<Mutex<Vec<Option<i64>>>>;
+pub(super) type Ids = Arc<Mutex<Vec<Option<i64>>>>;
 
 /// Answers the fake model and keeps which one each run asked for.
 struct Asked {
@@ -31,7 +31,7 @@ impl ModelResolver for Asked {
     }
 }
 
-async fn asked(script: Vec<Reply>) -> (Harness, Ids) {
+pub(super) async fn asked(script: Vec<Reply>) -> (Harness, Ids) {
     let h = harness(script).await;
     let ids = Ids::default();
     h.ctx().agent.set_resolver(Arc::new(Asked {
@@ -41,7 +41,7 @@ async fn asked(script: Vec<Reply>) -> (Harness, Ids) {
     (h, ids)
 }
 
-fn registered(h: &Harness, name: &str, enabled: bool) -> i64 {
+pub(super) fn registered(h: &Harness, name: &str, enabled: bool) -> i64 {
     let new = NewModel {
         provider_kind: "openai".into(),
         model_name: name.into(),
@@ -61,7 +61,7 @@ async fn opened(h: &Harness) -> i64 {
     v["data"]["id"].as_i64().unwrap()
 }
 
-async fn own_model(h: &Harness, chat: i64) -> Value {
+pub(super) async fn own_model(h: &Harness, chat: i64) -> Value {
     let (s, v) = h
         .json("GET", &format!("/agent/api/conversations/{}", chat), None)
         .await;

@@ -107,6 +107,10 @@ pub struct PausedState {
     /// The question that opened the run, for the resumed start frame
     /// (D-036: the web sent `""`).
     pub user_message_id: WireId,
+    /// The run was bound to the sandbox: an approval given later goes
+    /// there too, whatever became of its bot meanwhile.
+    #[serde(default)]
+    pub sandbox_only: bool,
 }
 
 /// Everything one turn needs, built by the chat service before the stream
@@ -259,6 +263,7 @@ async fn finish(
         calls,
         calls_made,
         user_message_id: user_message_id.clone(),
+        sandbox_only: ctx.scope.sandbox_only,
     };
     match outcome {
         Some(LoopEnd::Completed) => {

@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod bots;
 mod live;
 mod model;
 mod sent_key;
@@ -45,8 +46,13 @@ pub(crate) async fn harness(script: Vec<Reply>) -> Harness {
         crate::brokers::BrokerRegistry::new(),
         crate::agent::tools::testkit::friday_morning(),
     );
-    t.ctx.limiter.freeze(Some(std::time::Instant::now()));
     AuthService::setup(&t.ctx, USER, "t@example.com", "Str0ng!Passw0rd").unwrap();
+    signed_in(t, script).await
+}
+
+/// [`harness`] over an app whose account is set up already.
+pub(crate) async fn signed_in(t: TestCtx, script: Vec<Reply>) -> Harness {
+    t.ctx.limiter.freeze(Some(std::time::Instant::now()));
     let fake = FakeProvider::start(script).await;
     let model = fake_model(&fake.endpoint(), genai::adapter::AdapterKind::OpenAI);
     t.ctx.agent.set_resolver(Arc::new(FakeResolver(model)));

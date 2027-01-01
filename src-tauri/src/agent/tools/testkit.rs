@@ -14,7 +14,8 @@ use crate::agent::contract::tool::{
 use crate::agent::contract::viz::VizSink;
 use crate::agent::tool_guard;
 use crate::brokers::common::symbols::SymToken;
-use crate::brokers::mock::MockBroker;
+use crate::brokers::mock::{MockBroker, MockCall};
+use crate::brokers::types::Quote;
 use crate::brokers::BrokerRegistry;
 use crate::security::Secret;
 use crate::services::auth_service::AuthService;
@@ -141,6 +142,47 @@ impl Kit {
             .sqlite
             .set_analyze_mode(on)
             .unwrap_or_else(|e| panic!("analyzer: {:?}", e));
+    }
+
+    /// The price the broker answers for one instrument, which the sandbox
+    /// fills at.
+    pub fn price(&self, symbol: &str, exchange: &str, ltp: f64) {
+        self.mock.set_quote(Quote {
+            symbol: symbol.into(),
+            exchange: exchange.into(),
+            ltp,
+            open: ltp,
+            high: ltp,
+            low: ltp,
+            close: ltp,
+            volume: 1000,
+            bid: ltp,
+            ask: ltp,
+            bid_qty: 100,
+            ask_qty: 100,
+            oi: 0,
+            change: 0.0,
+            change_percent: 0.0,
+            timestamp: "2026-10-09T10:00:00+05:30".into(),
+        });
+    }
+
+    /// What the broker was asked beyond prices: orders and the account.
+    pub fn account_calls(&self) -> Vec<MockCall> {
+        let price = |c: &MockCall| {
+            matches!(
+                c,
+                MockCall::Quote(_)
+                    | MockCall::MultiQuotes(_)
+                    | MockCall::Depth(_)
+                    | MockCall::History(_)
+            )
+        };
+        self.mock
+            .calls()
+            .into_iter()
+            .filter(|c| !price(c))
+            .collect()
     }
 
     /// A run's context on `surface`, with the account's real key.

@@ -271,19 +271,24 @@ pub fn sections_for(
 
 /// The session section (the web's `runtime_section`): only what changes
 /// rarely, so the prompt stays the same text from one message to the next.
-pub fn runtime_section(trading_enabled: bool, analyzer_mode: bool) -> PromptSection {
-    let lines = [
-        if trading_enabled {
-            "- Trading is enabled for this session. Order tools are available, every one of them pauses for the operator's approval, and a risk check runs inside the tool after that approval."
-        } else {
-            "- Trading is disabled for this session, so you have no order tools at all. You can research, analyse and explain, and you must say plainly that placing the order is not something you can do here rather than pretending to have done it."
-        },
-        if analyzer_mode {
-            "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. Say so whenever you report an order as placed."
-        } else {
-            "- Analyzer mode is off. An order that is approved reaches the real broker account and real money."
-        },
-    ];
+fn runtime_section(p: &SystemPrompt<'_>) -> PromptSection {
+    let mut lines = vec![if p.trading_enabled {
+        "- Trading is enabled for this session. Order tools are available, every one of them pauses for the operator's approval, and a risk check runs inside the tool after that approval."
+    } else {
+        "- Trading is disabled for this session, so you have no order tools at all. You can research, analyse and explain, and you must say plainly that placing the order is not something you can do here rather than pretending to have done it."
+    }];
+    if p.bot_orders_off {
+        // The web's `switches.prompt_lines` for this switch.
+        lines.push("- Switch off: \"May place orders\" in this bot's settings. If it blocks a request, name it and its page in one line and offer the closest thing; never turn it on or say it was done.");
+    }
+    lines.push(if p.sandbox_bot {
+        // The web's `PAPER_LINE`, in the desktop's words.
+        "- This bot trades in the sandbox. Every order goes to the sandbox with its virtual funds, and the funds, positions, holdings and order and trade books you read are the sandbox's, whatever mode the platform is in. Say so whenever you report an order as placed or a figure from the account."
+    } else if p.analyzer_mode {
+        "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. Say so whenever you report an order as placed."
+    } else {
+        "- Analyzer mode is off. An order that is approved reaches the real broker account and real money."
+    });
     PromptSection {
         // Pinned on the desktop (D-013): this is the section that says
         // whether an approved order reaches the real account, and the web's
@@ -392,6 +397,12 @@ pub struct SystemPrompt<'a> {
     pub surface: Option<Surface>,
     pub trading_enabled: bool,
     pub analyzer_mode: bool,
+    /// The bot's own orders and account reads go to the sandbox, whatever
+    /// analyzer mode says.
+    pub sandbox_bot: bool,
+    /// The account lets the Agent place orders and this bot's own switch
+    /// does not.
+    pub bot_orders_off: bool,
     /// The time in IST, or `None` to leave it out.
     pub now: Option<DateTime<Tz>>,
     /// The trader's replacement prompt (Agent settings).
@@ -418,7 +429,7 @@ pub fn build_system_prompt(p: &SystemPrompt<'_>) -> String {
         p.override_text,
         p.voice_agent_name,
     );
-    sections.push(runtime_section(p.trading_enabled, p.analyzer_mode));
+    sections.push(runtime_section(p));
     sections.extend(volatile_section(p.now, &p.extra_runtime_lines));
     sections.sort_by_key(|s| s.order);
     if let Some((http, ws)) = &p.addresses {
@@ -478,6 +489,8 @@ mod tests {
                 surface: Surface::parse(run["surface"].as_str().unwrap()),
                 trading_enabled: run["trading_enabled"].as_bool().unwrap_or(false),
                 analyzer_mode: run["analyzer_mode"].as_bool().unwrap_or(false),
+                sandbox_bot: false,
+                bot_orders_off: false,
                 now: if run["no_now"].as_bool() == Some(true) {
                     None
                 } else {
