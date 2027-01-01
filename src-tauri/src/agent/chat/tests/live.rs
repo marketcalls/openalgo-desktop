@@ -296,6 +296,8 @@ async fn an_answer_gives_its_place_back_however_it_ends() {
     assert_eq!(s, StatusCode::CONFLICT);
     drop(body);
     assert_eq!(taken(), 1, "the answer goes on, and keeps its place");
+    // An answer stopped sooner leaves its reply to the next question.
+    within("the request", h.fake.wait_for_requests(5)).await;
     let stop = format!(
         "/agent/api/chat/{}/cancel",
         start["run_id"].as_str().unwrap()
@@ -305,6 +307,7 @@ async fn an_answer_gives_its_place_back_however_it_ends() {
     assert_eq!(taken(), 0, "stopped");
 
     let (start, body) = open_until_start(&h, json!({"message": "think"})).await;
+    within("the request", h.fake.wait_for_requests(6)).await;
     let chat = format!("/agent/api/conversations/{}", start["conversation_id"]);
     h.json("DELETE", &chat, None).await;
     rest(body).await;

@@ -253,7 +253,18 @@ async fn a_message_sent_while_the_last_words_are_written_carries_the_answer_on()
         .skip(1)
         .map(|m| m["content"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(replayed, ["first", "One.", "second", "Two.", "third"]);
+    // Earlier questions are replayed as data, the one that carried on too.
+    let earlier = |question: &str| format!("<user_text>\n{}\n</user_text>", question);
+    assert_eq!(
+        replayed,
+        [
+            earlier("first").as_str(),
+            "One.",
+            earlier("second").as_str(),
+            "Two.",
+            "third"
+        ]
+    );
 }
 
 /// The web's `test_a_second_tab_sending_into_a_running_api_turn_steers_it`,

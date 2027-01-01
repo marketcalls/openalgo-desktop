@@ -221,7 +221,7 @@ describe('useAgentStream', () => {
     const { useAgentStream } = await import('./useAgentStream')
     const { result } = renderHook(() => useAgentStream())
 
-    let pending: Promise<void> | undefined
+    let pending: Promise<unknown> | undefined
     await act(async () => {
       pending = result.current.send('hold the line')
       await Promise.resolve()

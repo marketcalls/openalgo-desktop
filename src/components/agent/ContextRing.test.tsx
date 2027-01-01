@@ -23,6 +23,8 @@ function controls(overrides: Partial<ContextControls> = {}): ContextControls {
     note: null,
     compact: vi.fn(),
     startFresh: vi.fn(),
+    undoFreshStart: vi.fn(),
+    shortcut: vi.fn(() => false),
     handleCommand: vi.fn(() => null),
     ...overrides,
   }
