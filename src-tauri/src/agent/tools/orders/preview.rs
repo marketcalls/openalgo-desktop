@@ -76,6 +76,7 @@ pub async fn smart_order_preview(
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
+        outside: Default::default(),
         cancel: CancellationToken::new(),
     };
     let text = |k: &str| {

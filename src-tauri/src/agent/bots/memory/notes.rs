@@ -3,6 +3,7 @@
 
 use super::text::{clean, filled_lines, first_chars, lines, one_spaced, quoted, Phrase};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
+use crate::agent::bots::own_words::{OwnWords, NOT_THEIR_WORDS};
 use chrono::NaiveDate;
 
 const MAX_ENTRY_CHARS: usize = 1_000;
@@ -17,6 +18,8 @@ const SEP: &str = " \u{b7} ";
 const FROM_CHAT: &str = "from chat \"";
 /// The source of an entry a noticing pass kept.
 const NOTICED: &str = "noticed";
+/// A chat without a name, or whose name is not told.
+const UNTITLED: &str = "Untitled";
 
 /// What to do with the memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +55,40 @@ pub struct Request {
     pub noticed: bool,
 }
 
+impl Request {
+    /// What to remove or to forget, in whichever argument the model gave it.
+    fn named(&self) -> &str {
+        let (first, second) = match self.action {
+            Action::Forget => (&self.text, &self.old_text),
+            _ => (&self.old_text, &self.text),
+        };
+        if first.is_empty() {
+            second
+        } else {
+            first
+        }
+    }
+
+    /// Whether the chat's words allow it ([`OwnWords`]).
+    ///
+    /// SECURITY: in a chat that has read a page, a file or a connector's
+    /// answer, a fact is kept only in the trader's own words, and an entry
+    /// goes only when the trader named it: neither a planted note nor a
+    /// dropped rule is the page's to ask for.
+    pub fn allowed(&self, own: &OwnWords) -> Result<(), Refused> {
+        let theirs = match self.action {
+            Action::Append | Action::Supersede => own.hold(&self.text),
+            Action::Forget => own.mention(self.named()),
+            Action::Remove => own.name(self.named()),
+        };
+        if theirs {
+            Ok(())
+        } else {
+            Err(Refused::new(NOT_THEIR_WORDS))
+        }
+    }
+}
+
 /// What a request makes of the memory, and what the model is told.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Written {
@@ -82,15 +119,11 @@ pub struct When<'a> {
 
 /// What `request` makes of `state`.
 pub fn applied(state: &State, request: &Request, when: When<'_>) -> Result<Written, Refused> {
-    let either = |first: &str, second: &str| {
-        let empty = first.is_empty();
-        (if empty { second } else { first }).to_string()
-    };
     match request.action {
         Action::Append => append(state, request, when),
         Action::Supersede => supersede(state, request, when),
-        Action::Remove => remove(state, &either(&request.old_text, &request.text)),
-        Action::Forget => forget(state, &either(&request.text, &request.old_text)),
+        Action::Remove => remove(state, request.named()),
+        Action::Forget => forget(state, request.named()),
     }
 }
 
@@ -199,9 +232,44 @@ pub fn same_fact(left: &str, right: &str) -> bool {
     plain(left) == plain(right)
 }
 
-fn entry_line(text: &str, when: When<'_>, until: Option<NaiveDate>, noticed: bool) -> String {
+/// A chat's name as an entry or a passage gives it: one line that neither
+/// ends its quotes nor begins another field, and never one that names
+/// something forgotten.
+pub fn chat_name(title: &str, forgotten: &Forgotten) -> String {
+    let title = clean(title).replace('"', "'").replace('\u{b7}', "-");
+    if title.is_empty() || forgotten.named_in(&title) {
+        return UNTITLED.to_string();
+    }
+    first_chars(&title, TITLE_CHARS).to_string()
+}
+
+/// `line` with its chat's name left out when that names something
+/// forgotten, as it does where the chat was named, or the phrase forgotten,
+/// after the entry was kept.
+pub fn without_forgotten_name(line: &str, forgotten: &Forgotten) -> String {
+    let fields: Vec<String> = line
+        .split(SEP)
+        .map(|field| match field.strip_prefix(FROM_CHAT) {
+            Some(name) if forgotten.named_in(name) => {
+                let noticed = name.ends_with(&format!("({})", NOTICED));
+                let mark = if noticed { " (noticed)" } else { "" };
+                format!("{}{}\"{}", FROM_CHAT, UNTITLED, mark)
+            }
+            _ => field.to_string(),
+        })
+        .collect();
+    fields.join(SEP)
+}
+
+fn entry_line(
+    text: &str,
+    when: When<'_>,
+    until: Option<NaiveDate>,
+    noticed: bool,
+    forgotten: &Forgotten,
+) -> String {
     let mut source = when.chat.map_or(String::new(), |title| {
-        format!("{}{}\"", FROM_CHAT, first_chars(&clean(title), TITLE_CHARS))
+        format!("{}{}\"", FROM_CHAT, chat_name(title, forgotten))
     });
     if noticed {
         source = match source.is_empty() {
@@ -364,7 +432,8 @@ fn append(state: &State, request: &Request, when: When<'_>) -> Result<Written, R
             "That is already in your memory; nothing was saved.",
         ));
     }
-    let line = entry_line(&fact_kept, when, until, request.noticed);
+    let forgotten = Forgotten::of(state);
+    let line = entry_line(&fact_kept, when, until, request.noticed, &forgotten);
     let word = if request.noticed { "Noticed" } else { "Saved" };
     Ok(Written {
         reply: format!("Saved to your memory: {}", fact_kept),
@@ -385,7 +454,7 @@ fn supersede(state: &State, request: &Request, when: When<'_>) -> Result<Written
     } else {
         notes.remove(at);
     }
-    let line = entry_line(&fact_kept, when, until, false);
+    let line = entry_line(&fact_kept, when, until, false, &Forgotten::of(state));
     Ok(Written {
         reply: format!("Replaced in your memory. Now: {}", fact_kept),
         state: Some(with_entry(state, notes, line, when.today)?),
@@ -410,6 +479,25 @@ fn remove(state: &State, old_text: &str) -> Result<Written, Refused> {
 /// The phrases the trader asked the bot to forget, oldest first.
 pub fn forgotten(state: &State) -> Vec<String> {
     filled_lines(&state.forgotten)
+}
+
+/// The forgotten phrases of a bot with those of `left`, a bot whose chats
+/// become its own; none when it has them all. [`MAX_FORGOTTEN`] is for what
+/// is asked of a bot, so it drops none of them.
+pub fn forgotten_with(state: &State, left: &State) -> Option<(String, Vec<String>)> {
+    let mut all = forgotten(state);
+    let known = |all: &[String], phrase: &String| {
+        all.iter()
+            .any(|old| old == phrase || Phrase::new(old).is_some_and(|old| old.is_all_of(phrase)))
+    };
+    let mut added = Vec::new();
+    for phrase in forgotten(left) {
+        if !known(&all, &phrase) {
+            all.push(phrase.clone());
+            added.push(phrase);
+        }
+    }
+    (!added.is_empty()).then(|| (all.join("\n"), added))
 }
 
 /// The forgotten phrases, ready to look for in a passage.
@@ -468,7 +556,7 @@ fn forget(state: &State, words: &str) -> Result<Written, Refused> {
         if phrases.len() >= MAX_FORGOTTEN {
             return Err(Refused::new(format!(
                 "The bot already keeps {} forgotten phrases. Ask the trader to remove an older one in the bot's memory sheet first.",
-                MAX_FORGOTTEN
+                phrases.len()
             )));
         }
         phrases.push(phrase);

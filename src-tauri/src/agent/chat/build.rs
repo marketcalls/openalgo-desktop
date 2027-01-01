@@ -456,6 +456,7 @@ pub async fn run_parts(
         operator_history: r.operator_history,
         chart_context: key.chart_context,
         viz: VizSink::new(),
+        outside: Default::default(),
         cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);

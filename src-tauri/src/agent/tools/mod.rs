@@ -153,6 +153,7 @@ pub(crate) mod testing {
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),
+            outside: Default::default(),
             cancel: CancellationToken::new(),
         }
     }

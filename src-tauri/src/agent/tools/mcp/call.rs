@@ -4,13 +4,13 @@
 
 use super::{
     failure, paging, python_dumps_len, tool_failed, wrapped, Answer, McpTool, MAX_ARGUMENT_CHARS,
-    TRUST,
 };
 use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::mcp::client::{tool_name, tool_text};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
+use crate::agent::prompts::untrusted::THIRD_PARTY;
 use crate::agent::tools::service::py_repr;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -230,7 +230,7 @@ fn respond(
         &[
             ("server", Some(spec.key.as_str())),
             ("mcp_tool", Some(name)),
-            ("trust", Some(TRUST)),
+            ("trust", Some(THIRD_PARTY)),
         ],
     )
 }

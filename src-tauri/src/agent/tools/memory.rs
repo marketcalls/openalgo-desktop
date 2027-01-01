@@ -12,14 +12,16 @@
 
 use super::specs::web_or_log;
 use crate::agent::bots::memory::notes::{Action, Request};
+use crate::agent::bots::memory::search::Recalled;
 use crate::agent::bots::memory::service::{self, Asker};
 use crate::agent::bots::memory::text::quoted;
 use crate::agent::bots::memory::{Refused, TOOLKIT};
 use crate::agent::bots::store::Owner;
+use crate::agent::contract::frames::{Frame, NoticeLevel};
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::prompts::untrusted::{wrap_tool_result, THIRD_PARTY};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -71,6 +73,7 @@ fn asker(ctx: &ToolCtx) -> Asker {
             bot: ctx.scope.bot_id,
         },
         conversation: ctx.conversation_id,
+        outside: ctx.outside.was_read(),
     }
 }
 
@@ -92,7 +95,16 @@ impl MemoryTool {
             noticed: false,
         };
         match service::update(&ctx.app, asker(ctx), request).await {
-            Ok(reply) => ToolOutcome::Ok(wrap_tool_result(self.spec.name, &reply, &[])),
+            Ok(told) => {
+                // Said in the chat each time, so nothing is kept for later
+                // chats without the trader seeing it.
+                if let Some(message) = told.notice {
+                    let level = NoticeLevel::Info;
+                    let line = Frame::Notice { level, message };
+                    ctx.viz.emit_frame(self.spec.name, line);
+                }
+                ToolOutcome::Ok(wrap_tool_result(self.spec.name, &told.reply, &[]))
+            }
             Err(Refused(why)) => ToolOutcome::Retry(wrap_tool_result(
                 self.spec.name,
                 &format!("Not saved. {}", why),
@@ -103,8 +115,16 @@ impl MemoryTool {
 
     async fn search(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
         let found = service::recall(&ctx.app, asker(ctx), text(args, "query")).await;
-        let told = found.unwrap_or_else(|Refused(why)| format!("Not searched. {}", why));
-        ToolOutcome::Ok(wrap_tool_result(self.spec.name, &told, &[]))
+        let found = found.unwrap_or_else(|Refused(why)| Recalled {
+            text: format!("Not searched. {}", why),
+            outside: false,
+        });
+        let trust = found.outside.then_some(THIRD_PARTY);
+        ToolOutcome::Ok(wrap_tool_result(
+            self.spec.name,
+            &found.text,
+            &[("trust", trust)],
+        ))
     }
 }
 

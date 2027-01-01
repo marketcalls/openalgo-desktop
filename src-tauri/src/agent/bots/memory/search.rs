@@ -4,14 +4,19 @@
 //! The model asks, with `memory_search`, when the trader refers back to
 //! something the notes do not hold, so an answer pays for recall only when
 //! it uses it. Words are matched whole. Every passage that names something
-//! the trader asked the bot to forget is left out.
+//! the trader asked the bot to forget is left out, and a chat whose name does
+//! is shown without it (the web shows the name).
 //!
 //! SECURITY: only the chats of this trader with this bot are read, by the
-//! bot the chat belongs to and not by anything the call names.
+//! bot the chat belongs to and not by anything the call names. An answer of a
+//! chat that had read a web page, a file or a connector's answer may repeat
+//! it, so a find that shows one counts as text from outside itself
+//! ([`Recalled::outside`]).
 
-use super::notes::{hidden, Forgotten};
-use super::text::{clean, mask, one_spaced, quoted, Phrase};
+use super::notes::{chat_name, hidden, without_forgotten_name, Forgotten};
+use super::text::{mask, one_spaced, quoted, Phrase};
 use super::{Refused, State};
+use crate::agent::bots::own_words::has_read_outside;
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::search::as_typed;
 use crate::error::Result;
@@ -61,8 +66,19 @@ fn keywords(query: &str) -> Vec<String> {
     found
 }
 
+/// What a search came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recalled {
+    /// What the model reads.
+    pub text: String,
+    /// It may repeat what came from outside OpenAlgo.
+    pub outside: bool,
+}
+
 /// One passage found.
 struct Hit {
+    /// The chat a bot's answer is from.
+    answered_in: Option<i64>,
     source: String,
     day: String,
     who: &'static str,
@@ -188,12 +204,13 @@ fn chat_hits(rows: &[Said], words: &Words, forgotten: &Forgotten) -> Vec<Hit> {
         let Some((text, score)) = words.passage(&row.content) else {
             continue;
         };
-        let title = clean(row.title.as_deref().unwrap_or_default());
-        let named: &str = if title.is_empty() { "Untitled" } else { &title };
+        let title = chat_name(row.title.as_deref().unwrap_or_default(), forgotten);
+        let trader = row.role == "user";
         let hit = Hit {
-            source: format!("chat \"{}\"", named),
+            answered_in: (!trader).then_some(row.conversation),
+            source: format!("chat \"{}\"", title),
             day: row.at.get(..10).unwrap_or_default().to_string(),
-            who: if row.role == "user" { "trader" } else { "bot" },
+            who: if trader { "trader" } else { "bot" },
             text,
             score,
         };
@@ -213,7 +230,7 @@ fn chat_hits(rows: &[Said], words: &Words, forgotten: &Forgotten) -> Vec<Hit> {
 }
 
 /// Entries the prompt does not show, the latest first among equals.
-fn memory_hits(state: &State, words: &Words, today: NaiveDate) -> Vec<Hit> {
+fn memory_hits(state: &State, words: &Words, forgotten: &Forgotten, today: NaiveDate) -> Vec<Hit> {
     let day_of = |line: &str| {
         line.split(|c: char| !(c.is_ascii_digit() || c == '-'))
             .find(|part| part.len() == 10 && part.parse::<NaiveDate>().is_ok())
@@ -223,11 +240,14 @@ fn memory_hits(state: &State, words: &Words, today: NaiveDate) -> Vec<Hit> {
     let mut hits: Vec<Hit> = hidden(state, today)
         .iter()
         .rev()
+        .map(|line| without_forgotten_name(line, forgotten))
+        .filter(|line| !forgotten.named_in(line))
         .filter_map(|line| {
-            let (text, score) = words.passage(line)?;
+            let (text, score) = words.passage(&line)?;
             Some(Hit {
+                answered_in: None,
                 source: "memory archive".into(),
-                day: day_of(line),
+                day: day_of(&line),
                 who: "",
                 text,
                 score,
@@ -282,7 +302,7 @@ pub fn search(
     asking: Option<i64>,
     today: NaiveDate,
     max_chars: usize,
-) -> Result<std::result::Result<String, Refused>> {
+) -> Result<std::result::Result<Recalled, Refused>> {
     let words = keywords(query);
     if words.is_empty() {
         return Ok(Err(Refused::new(
@@ -292,9 +312,17 @@ pub fn search(
     let state = super::store::read(conn, owner)?;
     let rows = said(conn, owner, &words, asking)?;
     let words = Words::new(&words);
-    let mut hits = chat_hits(&rows, &words, &Forgotten::of(&state));
-    hits.extend(memory_hits(&state, &words, today));
-    Ok(Ok(render(query.trim(), &hits, max_chars)))
+    let forgotten = Forgotten::of(&state);
+    let mut hits = chat_hits(&rows, &words, &forgotten);
+    hits.extend(memory_hits(&state, &words, &forgotten, today));
+    let mut outside = false;
+    for chat in hits.iter().filter_map(|hit| hit.answered_in) {
+        outside = outside || has_read_outside(conn, chat)?;
+    }
+    Ok(Ok(Recalled {
+        text: render(query.trim(), &hits, max_chars),
+        outside,
+    }))
 }
 
 #[cfg(test)]

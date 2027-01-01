@@ -12,6 +12,7 @@
 //! mode, the chart the trader has open, the viz side channel and the
 //! cancellation token.
 
+use super::outside::OutsideText;
 use super::viz::VizSink;
 use crate::security::Secret;
 use crate::state::AppState;
@@ -335,6 +336,8 @@ pub struct ToolCtx {
     /// Where a rendering tool leaves its frame (charts, cards, OpenUI,
     /// chart commands), so the payload never travels through the model.
     pub viz: VizSink,
+    /// Whether a tool of this run has answered with text from outside.
+    pub outside: OutsideText,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,

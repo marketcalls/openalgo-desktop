@@ -30,6 +30,19 @@ pub const TAG_CODE: &str = "generated_code";
 /// A file the trader attached: they chose to send it, not necessarily wrote it.
 pub const TAG_ATTACHMENT: &str = "attachment";
 
+/// The trust a block is given whose text somebody outside OpenAlgo wrote: a
+/// web page, a search result, a connector's answer.
+pub const THIRD_PARTY: &str = "third-party";
+/// [`THIRD_PARTY`] as an opening tag carries it.
+pub const THIRD_PARTY_LABEL: &str = "trust=\"third-party\"";
+
+/// Whether a tool's answer holds text from outside, by the label its wrapper
+/// gave it. Platform data that happens to contain the label counts too: the
+/// only cost is that the run is trusted less.
+pub fn is_third_party(answer: &str) -> bool {
+    answer.contains(THIRD_PARTY_LABEL)
+}
+
 /// Every tag that means something to the model.
 pub const RESERVED_TAGS: [&str; 5] = [
     TAG_TOOL_RESULT,
@@ -165,9 +178,14 @@ pub fn wrap_web_result(
     attributes: &[(&str, Option<&str>)],
 ) -> String {
     let mut attrs: Vec<(&str, Option<&str>)> =
-        vec![("provider", Some(provider)), ("trust", Some("third-party"))];
+        vec![("provider", Some(provider)), ("trust", Some(THIRD_PARTY))];
     attrs.extend_from_slice(attributes);
     wrap_untrusted(TAG_WEB_RESULT, result, &attrs).unwrap_or_else(|e| refused(&e))
+}
+
+/// Text the trader typed earlier, or a bot noted of it.
+pub fn wrap_user_text(text: &str, attributes: &[(&str, Option<&str>)]) -> String {
+    wrap_untrusted(TAG_USER_TEXT, text, attributes).unwrap_or_else(|e| refused(&e))
 }
 
 /// A file the trader attached, marked operator-supplied.
@@ -236,6 +254,8 @@ mod tests {
 
     #[test]
     fn a_name_that_is_not_an_identifier_is_refused() {
+        assert!(is_third_party(&wrap_web_result("duckduckgo", "x", &[])));
+        assert!(!is_third_party(&wrap_tool_result("get_quote", "{}", &[])));
         assert!(wrap_untrusted("bad tag", "x", &[]).is_err());
         assert!(wrap_untrusted("ok", "x", &[("a b", Some("1"))]).is_err());
         assert!(

@@ -279,8 +279,8 @@ pub fn save(conn: &Connection, user: &str, bot: Bot, now: DateTime<Utc>) -> Resu
 }
 
 /// Remove a bot with its history and all it kept: its memory. Its chats and
-/// what they spent stay, under the built-in bot. False when there is no such
-/// bot.
+/// what they spent stay, under the built-in bot, which forgets from then on
+/// what this one was asked to. False when there is no such bot.
 ///
 /// An approval that waits in one of them ends here: it was asked for with
 /// this bot's switches, and the built-in bot may trade where this one may
@@ -316,6 +316,7 @@ pub fn delete(conn: &Connection, id: i64, user: &str, now: DateTime<Utc>) -> Res
         user: user.to_string(),
         bot: Some(id),
     };
+    memory::store::hand_over_forgotten(&tx, &owner, now)?;
     memory::store::delete(&tx, &owner)?;
     tx.commit()?;
     Ok(true)

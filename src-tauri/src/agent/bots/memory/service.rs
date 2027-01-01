@@ -2,10 +2,11 @@
 //! and write is one piece of work on the blocking pool.
 
 use super::notes::{self, applied, Request, When};
-use super::search::{self, MAX_CHARS};
+use super::search::{self, Recalled, MAX_CHARS};
 use super::store::{self, Actor, Change, Outcome};
-use super::text::{filled_lines, quoted};
+use super::text::{filled_lines, mask, quoted};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
+use crate::agent::bots::own_words::OwnWords;
 use crate::agent::bots::service::{of_bot, Kept};
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::get_conversation;
@@ -30,6 +31,17 @@ const NO_CHANGE: &str = "That change is not in this memory's history";
 pub struct Asker {
     pub owner: Owner,
     pub conversation: Option<i64>,
+    /// The run that asks has read text from outside OpenAlgo.
+    pub outside: bool,
+}
+
+/// What a write came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    /// The line the model is told.
+    pub reply: String,
+    /// The line the trader reads in the chat; none when nothing was stored.
+    pub notice: Option<String>,
 }
 
 /// The day the notes are read and written for.
@@ -39,13 +51,12 @@ pub fn today(app: &AppState) -> NaiveDate {
         .date_naive()
 }
 
-/// Make one change of the model's or of a noticing pass; the line the model
-/// is told.
+/// Make one change of the model's or of a noticing pass.
 pub async fn update(
     app: &Arc<AppState>,
     asker: Asker,
     request: Request,
-) -> std::result::Result<String, Refused> {
+) -> std::result::Result<Told, Refused> {
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
         update_now(ctx, &conn, &asker, &request)
@@ -64,7 +75,11 @@ fn update_now(
     conn: &Connection,
     asker: &Asker,
     request: &Request,
-) -> Result<std::result::Result<String, Refused>> {
+) -> Result<std::result::Result<Told, Refused>> {
+    let own = OwnWords::in_chat(conn, asker.conversation, asker.outside)?;
+    if let Err(refused) = request.allowed(&own) {
+        return Ok(Err(refused));
+    }
     let title = match asker.conversation {
         Some(id) => get_conversation(conn, id, &asker.owner.user)?.and_then(|c| c.title),
         None => None,
@@ -80,7 +95,14 @@ fn update_now(
         Err(refused) => return Ok(Err(refused)),
     };
     let Some(state) = written.state else {
-        return Ok(Ok(written.reply));
+        return Ok(Ok(Told {
+            reply: written.reply,
+            notice: None,
+        }));
+    };
+    let told = Told {
+        reply: written.reply,
+        notice: Some(format!("Its memory changed. {}", mask(&written.summary))),
     };
     let change = Change {
         actor: Actor::Bot,
@@ -91,7 +113,7 @@ fn update_now(
         match store::write_in(&tx, &asker.owner, &state, &change, app.now())? {
             Outcome::Saved(_) => {
                 tx.commit()?;
-                Ok(written.reply)
+                Ok(told)
             }
             Outcome::NoBot => Err(Refused::new(
                 "This bot was deleted, and its memory with it: tell the trader nothing was saved.",
@@ -110,7 +132,7 @@ pub async fn recall(
     app: &Arc<AppState>,
     asker: Asker,
     query: String,
-) -> std::result::Result<String, Refused> {
+) -> std::result::Result<Recalled, Refused> {
     app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
         search::search(

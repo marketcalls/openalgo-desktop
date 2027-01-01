@@ -13,6 +13,7 @@ use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
 use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
+use crate::agent::prompts::untrusted::is_third_party;
 use crate::agent::redact::redact;
 use crate::agent::tool_guard::{self, read_arguments};
 use futures_util::FutureExt;
@@ -155,9 +156,11 @@ impl Calls<'_> {
                 out.send(frame);
             }
         }
-        match outcome {
-            ToolOutcome::Ok(t) | ToolOutcome::Retry(t) => t,
+        let (ToolOutcome::Ok(answer) | ToolOutcome::Retry(answer)) = outcome;
+        if is_third_party(&answer) {
+            self.ctx.outside.note();
         }
+        answer
     }
 
     /// Apply the trader's decisions to a paused batch (keyed by tool call

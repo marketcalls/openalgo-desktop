@@ -15,14 +15,15 @@
 //! - [`store`]: the tables (migration `127_agent_bots`) and their SQL.
 //! - [`checks`]: what a request may set. [`history`]: what changed, in
 //!   words. [`service`]: what the routes call.
-//! - [`memory`]: what it keeps across chats. [`kept`]: what an answer is told
-//!   of it.
+//! - [`memory`]: what it keeps across chats. [`own_words`]: whose words that
+//!   may be. [`kept`]: what an answer is told of it.
 //! - `chat/build.rs` reads the bot of a turn, once, when the turn starts.
 
 pub mod checks;
 pub mod history;
 pub mod kept;
 pub mod memory;
+pub mod own_words;
 pub mod service;
 pub mod store;
 #[cfg(test)]

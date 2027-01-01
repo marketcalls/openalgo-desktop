@@ -170,6 +170,7 @@ async fn facts_saved_at_once_are_all_kept() {
         let asker = Asker {
             owner: owner(None),
             conversation: None,
+            outside: false,
         };
         let fact = Request {
             text: format!("Fact number {}", n),
@@ -178,7 +179,7 @@ async fn facts_saved_at_once_are_all_kept() {
         update(h.ctx(), asker, fact)
     });
     for saved in futures_util::future::join_all(saves).await {
-        assert!(saved.unwrap().starts_with("Saved to your memory"));
+        assert!(saved.unwrap().reply.starts_with("Saved to your memory"));
     }
     let kept = memory_of(&h, "builtin").await;
     assert_eq!((&kept["lines"], &kept["revision"]), (&json!(8), &json!(8)));

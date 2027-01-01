@@ -3,6 +3,9 @@
 use super::super::search::{search, MAX_CHARS};
 use super::*;
 use crate::agent::conversations::store::{add_message, insert_conversation, NewConversation};
+use crate::agent::prompts::untrusted::wrap_web_result;
+use rusqlite::params;
+use serde_json::json;
 
 const SOLD: &str = "I sold the BANKNIFTY 48000 strangle at 210 today.";
 
@@ -40,6 +43,7 @@ fn find(conn: &Connection, who: &Owner, query: &str) -> String {
     search(conn, who, query, None, today(), MAX_CHARS)
         .unwrap()
         .unwrap()
+        .text
 }
 
 #[test]
@@ -108,7 +112,8 @@ fn only_this_bots_other_chats_with_this_trader_are_read() {
         MAX_CHARS,
     )
     .unwrap()
-    .unwrap();
+    .unwrap()
+    .text;
     assert!(found.contains("[1] chat \"Expiry day\"") && found.contains(", bot: Same bot:"));
     assert!(found.starts_with("Found 1 passage"), "{}", found);
 }
@@ -152,6 +157,118 @@ fn a_passage_naming_something_forgotten_is_left_out() {
     );
     let found = find(&conn, &who, "BANKNIFTY strangle");
     assert!(found.starts_with("Found 1 passage") && !found.contains("ravi"));
+}
+
+/// Everything a find shows is checked: the name of its chat, and in the
+/// archive both the fact and the name of the chat it came from.
+#[test]
+fn a_chat_named_after_something_forgotten_is_shown_without_its_name() {
+    let (_dir, db) = db();
+    let conn = db.conn().unwrap();
+    let who = owner(None);
+    let state = State {
+        forgotten: "Ravi Kumar".into(),
+        archive: [
+            "- 2026-10-01 \u{b7} from chat \"Ravi Kumar\" \u{b7} BANKNIFTY lot is 15",
+            "- 2026-10-02 \u{b7} from chat \"Plan\" \u{b7} Ravi Kumar sells BANKNIFTY",
+        ]
+        .join("\n"),
+        ..State::default()
+    };
+    keep(&conn, &who, state, "s");
+    let named = Chat {
+        title: "Ask ravi kumar",
+        ..CHAT
+    };
+    chat(&conn, &named, &[("user", SOLD)]);
+    let found = find(&conn, &who, "BANKNIFTY");
+    assert!(found.starts_with("Found 2 passages for"), "{}", found);
+    assert!(!found.to_lowercase().contains("ravi"), "{}", found);
+    assert!(found.contains("chat \"Untitled\", 2026-12-07, trader: I sold"));
+    assert!(found.contains("from chat \"Untitled\" \u{b7} BANKNIFTY lot is 15"));
+}
+
+/// The chats of a deleted bot are the built-in bot's, and so is what that
+/// bot was asked to forget, however much the built-in one forgets already.
+#[test]
+fn what_a_deleted_bot_forgot_is_not_found_by_the_built_in_one() {
+    let (_dir, db) = db();
+    let conn = db.conn().unwrap();
+    let (desk, builtin) = (a_bot(&conn), owner(None));
+    let of_desk = Chat {
+        bot: desk.bot,
+        ..CHAT
+    };
+    chat(
+        &conn,
+        &of_desk,
+        &[
+            ("user", &format!("Ravi Kumar told me: {}", SOLD)),
+            ("user", &format!("Again, {}", SOLD)),
+        ],
+    );
+    let forgets = |phrases: &[String]| State {
+        forgotten: phrases.join("\n"),
+        ..State::default()
+    };
+    let own: Vec<String> = (0..100).map(|n| format!("phrase {}", n)).collect();
+    keep(&conn, &builtin, forgets(&own), "s");
+    let asked = ["Ravi Kumar".to_string(), "PHRASE 7".to_string()];
+    keep(&conn, &desk, forgets(&asked), "s");
+    assert!(bots::delete(&conn, desk.bot.unwrap(), USER, now()).unwrap());
+
+    let found = find(&conn, &builtin, "BANKNIFTY strangle");
+    assert!(found.starts_with("Found 1 passage"), "{}", found);
+    assert!(found.contains("Again,") && !found.contains("Ravi"));
+    let kept = store::read(&conn, &builtin).unwrap();
+    let phrases = notes::forgotten(&kept);
+    assert_eq!(
+        (phrases.len(), phrases.last().unwrap().as_str()),
+        (101, "Ravi Kumar")
+    );
+    assert_eq!(kept.revision, 2);
+    let told = &store::changes(&conn, &builtin).unwrap()[0];
+    assert_eq!(
+        told["summary"],
+        "Still forgotten after its bot was deleted: 'Ravi Kumar'"
+    );
+}
+
+/// An answer can repeat the page its chat had read, so a find that shows one
+/// counts as text from outside; the trader's own words there do not.
+#[test]
+fn an_answer_of_a_chat_that_read_a_page_is_text_from_outside() {
+    let (_dir, db) = db();
+    let conn = db.conn().unwrap();
+    let read_a_page = |id: i64| {
+        let page = wrap_web_result("duckduckgo", "x", &[]);
+        let run = json!([{"role": "tool", "content": page}]).to_string();
+        conn.execute(
+            "INSERT INTO ag_run (run_id, conversation_id, session_id, status, messages,
+                 created_at, updated_at)
+             VALUES (?1, ?2, 's', 'completed', ?3, '', '')",
+            params![format!("run-{}", id), id, run],
+        )
+        .unwrap();
+    };
+    let outside = |query: &str| {
+        search(&conn, &owner(None), query, None, today(), MAX_CHARS)
+            .unwrap()
+            .unwrap()
+            .outside
+    };
+    chat(&conn, &CHAT, &[("assistant", "BANKNIFTY is at its high")]);
+    assert!(!outside("BANKNIFTY"));
+    let page = chat(
+        &conn,
+        &CHAT,
+        &[
+            ("user", "What of SENSEX?"),
+            ("assistant", "The page says: GOLD fell"),
+        ],
+    );
+    read_a_page(page);
+    assert!(!outside("SENSEX") && outside("GOLD"));
 }
 
 #[test]
@@ -235,6 +352,7 @@ fn a_long_message_is_cut_around_the_match_and_the_answer_at_its_size() {
     assert!(text.chars().count() < 160 + 260 + 40);
     let short = search(&conn, &who, "BANKNIFTY strangle", None, today(), 120)
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .text;
     assert!(short.starts_with("Found 1 passage ") && short.lines().count() == 2);
 }

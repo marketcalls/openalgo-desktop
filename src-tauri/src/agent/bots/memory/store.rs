@@ -7,14 +7,17 @@
 //!   made it and from which chat; [`CHANGES_KEPT`] for each bot.
 //!
 //! What was forgotten stays in that history until it is pruned or the bot is
-//! deleted, as on the web: it is what Undo puts back.
+//! deleted, as on the web: it is what Undo puts back. The phrases themselves
+//! go to the built-in bot with the deleted bot's chats
+//! ([`hand_over_forgotten`]).
 
-use super::text::{first_chars, mask};
+use super::notes::forgotten_with;
+use super::text::{first_chars, mask, quoted};
 use super::State;
 use crate::agent::bots::store::{exists, Owner};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::db::sqlite::write_transaction;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -291,6 +294,41 @@ pub fn changes(conn: &Connection, owner: &Owner) -> Result<Vec<Value>> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(found)
+}
+
+/// Give the built-in bot what `left` was asked to forget, in the transaction
+/// that gives it the chats of `left`.
+///
+/// SECURITY: those chats are searched by the built-in bot from now on, and a
+/// forgotten phrase would be found again there (the web drops the list with
+/// the bot).
+pub fn hand_over_forgotten(tx: &Transaction<'_>, left: &Owner, now: DateTime<Utc>) -> Result<()> {
+    let builtin = Owner {
+        user: left.user.clone(),
+        bot: None,
+    };
+    let kept = read(tx, &builtin)?;
+    let Some((forgotten, added)) = forgotten_with(&kept, &read(tx, left)?) else {
+        return Ok(());
+    };
+    let phrases: Vec<String> = added.iter().map(|p| quoted(p)).collect();
+    let change = Change {
+        actor: Actor::Person,
+        summary: format!(
+            "Still forgotten after its bot was deleted: {}",
+            phrases.join(", ")
+        ),
+        conversation_id: None,
+    };
+    match write_in(tx, &builtin, &State { forgotten, ..kept }, &change, now)? {
+        Outcome::Saved(_) => Ok(()),
+        // Read in this transaction, so nothing came between; were it lost,
+        // the bot would not be deleted either.
+        other => Err(AppError::Internal(format!(
+            "What a deleted agent bot forgot was not handed over: {:?}",
+            other
+        ))),
+    }
 }
 
 /// Remove a deleted bot's memory with its history.
