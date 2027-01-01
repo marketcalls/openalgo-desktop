@@ -17,6 +17,8 @@
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
+//! - `bots/`: the trader's bots and the built-in one: what each answers with
+//!   and may use, and its history (migration `127_agent_bots`).
 //! - `attachments`: files on a turn, the vision check's input.
 //! - `chart_catalogue`: the indicators the `/charts` chart can draw, from
 //!   the generated `docs/prompt/indicators/chart-indicators.md`.
@@ -59,6 +61,7 @@
 //! sign-out, lock, reset and quit.
 
 pub mod attachments;
+pub mod bots;
 pub mod catalog;
 pub mod chart_catalogue;
 pub mod chart_contract;

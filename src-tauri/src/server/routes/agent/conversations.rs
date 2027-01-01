@@ -24,6 +24,7 @@ pub async fn list(
         &ctx,
         &c.user,
         q.get("surface").map(String::as_str),
+        q.get("bot_id").map(String::as_str),
         q.get("limit").map(String::as_str),
     )
     .await;

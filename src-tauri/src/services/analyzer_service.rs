@@ -2,12 +2,14 @@
 //!
 //! Turning analyzer mode on starts the sandbox engine (after its catch-up)
 //! with live ticks from the market-data feed; turning it off stops it
-//! (web `services/analyzer_service.py`).
+//! (web `services/analyzer_service.py`), unless a bot of the Agent trades in
+//! the sandbox.
 
 use super::core::{Reply, UNEXPECTED};
 use super::sandbox_feed::FeedTicks;
 use crate::error::Result;
 use crate::events::Event;
+use crate::sandbox::ModeTransition;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -104,10 +106,7 @@ impl AnalyzerService {
         };
         let stored = state.sqlite.get_analyze_mode();
         if let Ok(on) = stored {
-            let ticks: Arc<dyn crate::sandbox::TickSource> = FeedTicks::start(state);
-            if let Err(e) = transition.follow(on, ticks).await {
-                tracing::error!("Sandbox engine transition failed: {}", e.message);
-            }
+            Self::follow(state, &transition, on).await;
             state
                 .bus
                 .publish(Event::AnalyzerModeChanged { analyze_mode: on });
@@ -117,23 +116,39 @@ impl AnalyzerService {
         stored
     }
 
-    /// At startup: the engine follows the stored mode, on a task owned by
-    /// the context.
-    pub fn spawn_resume(state: &AppState) {
-        let sandbox = state.sandbox.clone();
-        let sqlite = state.sqlite.clone();
+    /// The engine runs in analyzer mode, and while a bot of the Agent trades
+    /// in the sandbox on a Live platform (web `bots.run_the_sandbox`): it
+    /// fills what rests there and squares it off.
+    fn engine_wanted(state: &AppState, analyze_mode: bool) -> bool {
+        analyze_mode || crate::agent::bots::service::needs_sandbox(state)
+    }
+
+    async fn follow(state: &AppState, transition: &ModeTransition<'_>, analyze_mode: bool) {
+        let wanted = Self::engine_wanted(state, analyze_mode);
         let ticks: Arc<dyn crate::sandbox::TickSource> = FeedTicks::start(state);
-        state.spawn(async move {
-            let transition = sandbox.begin_mode_change().await;
-            match sqlite.get_analyze_mode() {
-                Ok(on) => {
-                    if let Err(e) = transition.follow(on, ticks).await {
-                        tracing::error!("Sandbox engine transition failed: {}", e.message);
-                    }
-                }
-                Err(e) => tracing::error!("Analyzer mode could not be read: {}", e),
-            }
-        });
+        if let Err(e) = transition.follow(wanted, ticks).await {
+            tracing::error!("Sandbox engine transition failed: {}", e.message);
+        }
+    }
+
+    /// Where a bot trades was changed: the engine starts or stops with it.
+    pub async fn follow_bots(state: &AppState) {
+        let transition = state.sandbox.begin_mode_change().await;
+        match state.sqlite.get_analyze_mode() {
+            Ok(on) => Self::follow(state, &transition, on).await,
+            Err(e) => tracing::error!("Analyzer mode could not be read: {}", e),
+        }
+    }
+
+    /// At startup, on a task owned by the context: the engine resumes when
+    /// it is wanted.
+    pub fn resume(ctx: &Arc<AppState>) {
+        let analyze_mode = ctx.sqlite.get_analyze_mode().unwrap_or(false);
+        if !Self::engine_wanted(ctx, analyze_mode) {
+            return;
+        }
+        let state = ctx.clone();
+        ctx.spawn(async move { Self::follow_bots(&state).await });
     }
 
     /// `POST /api/v1/analyzer`.
