@@ -78,7 +78,7 @@ fn over_time(table: &Table) -> Fit<(usize, Vec<(f64, usize)>)> {
 fn mark<'a>(keys: impl Iterator<Item = &'a str>) -> &'static str {
     let marks: BTreeSet<&'static str> = keys.map(mark_of).collect();
     match (marks.len(), marks.first()) {
-        (1, Some(only)) => *only,
+        (1, Some(only)) => only,
         _ => "line",
     }
 }
