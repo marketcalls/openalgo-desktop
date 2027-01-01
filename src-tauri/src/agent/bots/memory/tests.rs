@@ -7,10 +7,9 @@ mod outside;
 mod recall;
 mod routes;
 
-use super::notes::{self, applied, Action, Request, When, Written};
+use super::notes::{self, applied, Action, Effect, Request, When, Written};
 use super::store::{self, Actor, Change, Outcome};
 use super::{notes_section, text, Refused, State, MAX_BYTES, MAX_LINES};
-use crate::agent::bots::own_words::OwnWords;
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::Bot;
 use crate::agent::prompts::{render_sections, PromptSection};
@@ -617,40 +616,65 @@ fn a_chats_name_stays_inside_its_quotes() {
     assert_eq!(notes::fact_of(&notes), "Swing trader");
 }
 
-/// Where outside text was read, a fact is the trader's own sentence, what is
-/// forgotten their own words, and an entry goes only when they named it.
+/// What a change comes to is told whole, as it is stored and as it stands:
+/// it is what the trader approves where one is needed.
 #[test]
-fn each_action_needs_the_traders_words_where_outside_text_was_read() {
-    let said = |action: Action, text: &str, old: &str| {
-        let own = OwnWords::Only(vec![vec!["never".into(), "trade".into(), "gold".into()]]);
+fn what_a_change_comes_to_is_told_as_it_is_stored() {
+    let state = State {
+        archive: "- 2026-10-01 \u{b7} GOLD lot is 100".into(),
+        ..notes_of(&[
+            "- 2026-12-01 \u{b7} Trades gold",
+            "by hand: no gold futures",
+        ])
+    };
+    let effect = |action: Action, text: &str, old_text: &str| {
         let asked = Request {
             text: text.into(),
-            old_text: old.into(),
+            old_text: old_text.into(),
+            until: "2026-12-31".into(),
             ..request(action)
         };
-        assert_eq!(asked.allowed(&OwnWords::Any), Ok(()));
-        asked.allowed(&own).is_ok()
+        let when = When {
+            today: today(),
+            chat: None,
+        };
+        applied(&state, &asked, when).unwrap().effect
     };
-    use Action::*;
-    for (action, text, old, may) in [
-        (Append, "Never trades gold", "", true),
-        (Append, "Trades gold", "", false),
-        (Supersede, "Never trades gold", "anything", true),
-        (Supersede, "Trades silver", "gold", false),
-        (Forget, "gold", "", true),
-        (Forget, "", "silver", false),
-        (Remove, "", "Likes gold and silver", true),
-        (Remove, "The loss limit is 5,000", "", false),
-    ] {
-        assert_eq!(
-            said(action, text, old),
-            may,
-            "{:?} {} {}",
-            action,
-            text,
-            old
-        );
-    }
+    let key = format!("Key  is {}", a_key());
+    let until = Some("2026-12-31".to_string());
+    let keeps = Some("Key is [redacted]".to_string());
+    assert_eq!(
+        effect(Action::Append, &key, ""),
+        Effect {
+            keeps: keeps.clone(),
+            until: until.clone(),
+            ..Effect::default()
+        }
+    );
+    let entry = "- 2026-12-01 \u{b7} Trades gold".to_string();
+    assert_eq!(
+        effect(Action::Supersede, &key, "trades GOLD"),
+        Effect {
+            keeps,
+            until,
+            goes: vec![entry.clone()],
+            ..Effect::default()
+        }
+    );
+    let removed = effect(Action::Remove, "", "trades gold");
+    assert_eq!(removed.goes, [entry.as_str()]);
+    let forgot = effect(Action::Forget, " Gold ", "");
+    assert_eq!(
+        (forgot.forgets.as_deref(), forgot.goes),
+        (
+            Some("Gold"),
+            vec![
+                entry,
+                "by hand: no gold futures".into(),
+                "- 2026-10-01 \u{b7} GOLD lot is 100".into()
+            ]
+        )
+    );
 }
 
 #[test]

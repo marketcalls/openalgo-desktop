@@ -6,24 +6,28 @@
 //! the run it serves (`BotScope::bot_id`), so a call reaches no other bot's
 //! memory or chats.
 //!
+//! In a chat that has read text from outside OpenAlgo every change waits for
+//! the trader (`bots::lasting`).
+//!
 //! The web's fourth tool of this toolkit, `profile_update`, with which a bot
 //! changes its own name and job, is not here: its job stands in the prompt as
 //! the trader's instruction, and the trader changes it in the bot's settings.
 
 use super::specs::web_or_log;
-use crate::agent::bots::memory::notes::{Action, Request};
+use crate::agent::bots::lasting::{mark, Asker};
+use crate::agent::bots::memory::notes::{Action, Effect, Request};
 use crate::agent::bots::memory::search::Recalled;
-use crate::agent::bots::memory::service::{self, Asker};
+use crate::agent::bots::memory::service;
 use crate::agent::bots::memory::text::quoted;
 use crate::agent::bots::memory::{Refused, TOOLKIT};
-use crate::agent::bots::store::Owner;
 use crate::agent::contract::frames::{Frame, NoticeLevel};
 use crate::agent::contract::tool::{
-    AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
+    AgentTool, Asked, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::prompts::untrusted::{wrap_tool_result, THIRD_PARTY};
+use crate::agent::reordering::visible;
 use async_trait::async_trait;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 /// The toolkit (web `ToolkitSpec` `memory`).
@@ -49,6 +53,9 @@ fn build(_ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     .collect()
 }
 
+/// The entries a card lists; of more it says how many.
+const ENTRIES_SHOWN: usize = 50;
+
 #[derive(Clone, Copy)]
 enum Kind {
     Update,
@@ -66,35 +73,62 @@ fn text(args: &Map<String, Value>, name: &str) -> String {
     given.unwrap_or_default().to_string()
 }
 
-fn asker(ctx: &ToolCtx) -> Asker {
-    Asker {
-        owner: Owner {
-            user: ctx.user_id.clone(),
-            bot: ctx.scope.bot_id,
-        },
-        conversation: ctx.conversation_id,
-        outside: ctx.outside.was_read(),
+/// What a call asks of the memory; an action there is none of is named back.
+fn request(args: &Map<String, Value>) -> Result<Request, String> {
+    let asked = text(args, "action").trim().to_lowercase();
+    let action = Action::parse(&asked).ok_or(asked)?;
+    Ok(Request {
+        action,
+        text: text(args, "text"),
+        old_text: text(args, "old_text"),
+        until: text(args, "until"),
+        noticed: false,
+    })
+}
+
+/// The approval card of a change: the fact or the phrase as it is stored,
+/// and the entries that go as they stand.
+fn card(effect: &Effect) -> Card {
+    let mut shown = Map::new();
+    let texts = [
+        ("keeps", &effect.keeps),
+        ("until", &effect.until),
+        ("forgets", &effect.forgets),
+    ];
+    for (field, value) in texts {
+        if let Some(value) = value {
+            shown.insert(field.into(), json!(value));
+        }
+    }
+    let listed = effect.goes.iter().take(ENTRIES_SHOWN);
+    let goes: Vec<String> = listed.map(|line| visible(line)).collect();
+    shown.insert("more".into(), json!(effect.goes.len() - goes.len()));
+    shown.insert("goes".into(), json!(goes));
+    Card {
+        args: shown,
+        unshown: Vec::new(),
     }
 }
 
 impl MemoryTool {
-    async fn update(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
-        let asked = text(args, "action").trim().to_lowercase();
-        let Some(action) = Action::parse(&asked) else {
-            return ToolOutcome::invalid_argument(
-                "action",
-                &format!("{} is not an action.", quoted(&asked)),
-                Some(&format!("Use one of {}.", Action::NAMES)),
-            );
+    /// Make one change, with the trader's approval of it where they gave one.
+    async fn update(
+        &self,
+        ctx: &ToolCtx,
+        args: &Map<String, Value>,
+        approved: Option<&str>,
+    ) -> ToolOutcome {
+        let request = match request(args) {
+            Ok(request) => request,
+            Err(asked) => {
+                return ToolOutcome::invalid_argument(
+                    "action",
+                    &format!("{} is not an action.", quoted(&asked)),
+                    Some(&format!("Use one of {}.", Action::NAMES)),
+                )
+            }
         };
-        let request = Request {
-            action,
-            text: text(args, "text"),
-            old_text: text(args, "old_text"),
-            until: text(args, "until"),
-            noticed: false,
-        };
-        match service::update(&ctx.app, asker(ctx), request).await {
+        match service::update(&ctx.app, Asker::of(ctx, approved), request).await {
             Ok(told) => {
                 // Said in the chat each time, so nothing is kept for later
                 // chats without the trader seeing it.
@@ -114,7 +148,7 @@ impl MemoryTool {
     }
 
     async fn search(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
-        let found = service::recall(&ctx.app, asker(ctx), text(args, "query")).await;
+        let found = service::recall(&ctx.app, Asker::of(ctx, None), text(args, "query")).await;
         let found = found.unwrap_or_else(|Refused(why)| Recalled {
             text: format!("Not searched. {}", why),
             outside: false,
@@ -136,7 +170,30 @@ impl AgentTool for MemoryTool {
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {
         match self.kind {
-            Kind::Update => self.update(ctx, &args).await,
+            Kind::Update => self.update(ctx, &args, None).await,
+            Kind::Search => self.search(ctx, &args).await,
+        }
+    }
+
+    async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
+        let Kind::Update = self.kind else {
+            return None;
+        };
+        let effect = service::asks(&ctx.app, Asker::of(ctx, None), request(args).ok()?).await?;
+        Some(Asked {
+            card: card(&effect),
+            mark: mark(&effect),
+        })
+    }
+
+    async fn call_approved(
+        &self,
+        ctx: &ToolCtx,
+        args: Map<String, Value>,
+        mark: &str,
+    ) -> ToolOutcome {
+        match self.kind {
+            Kind::Update => self.update(ctx, &args, Some(mark)).await,
             Kind::Search => self.search(ctx, &args).await,
         }
     }

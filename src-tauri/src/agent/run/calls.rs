@@ -3,8 +3,10 @@
 //! (agno's `continue_run`).
 //!
 //! In order, each call is counted against the run's limit, found among
-//! the run's tools, its arguments read, and then either run (a tool that
-//! needs no approval) or set aside for approval. A call over the limit, to
+//! the run's tools, its arguments read, and then either run or set aside for
+//! approval: every call of a tool that needs one, and one whose tool asks
+//! for it just then (`AgentTool::asks`), which the run's earlier calls can
+//! be the reason for. A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
 //! once the batch is done.
@@ -12,7 +14,7 @@
 use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
 use crate::agent::contract::frames::{Frame, Requirement};
-use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{AgentTool, Asked, ToolCtx, ToolOutcome};
 use crate::agent::prompts::untrusted::is_third_party;
 use crate::agent::redact::redact;
 use crate::agent::tool_guard::{self, read_arguments};
@@ -30,6 +32,10 @@ pub struct PendingCall {
     pub call: ToolCall,
     pub args: Map<String, Value>,
     pub requirement: Requirement,
+    /// The change the card shows, where the call asked for the approval
+    /// itself (`Asked::mark`).
+    #[serde(default)]
+    pub mark: Option<String>,
 }
 
 /// What a batch left behind.
@@ -89,11 +95,12 @@ impl Calls<'_> {
                     continue;
                 }
             };
-            if tool.spec().needs_approval {
-                outcome.pending.push(pending(&call, &tool, args));
+            let asked = self.asked(&tool, &args).await;
+            if asked.is_some() || tool.spec().needs_approval {
+                outcome.pending.push(pending(&call, &tool, args, asked));
                 continue;
             }
-            let text = self.execute(&tool, &call.call_id, args, out).await;
+            let text = self.execute(&tool, &call.call_id, args, None, out).await;
             outcome
                 .responses
                 .push(ToolResponse::new(&call.call_id, text));
@@ -101,14 +108,23 @@ impl Calls<'_> {
         outcome
     }
 
+    /// What the trader is asked before this call. Arguments the schema
+    /// refuses ask nothing: the call is answered with the correction.
+    async fn asked(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> Option<Asked> {
+        let checked = tool_guard::validate(&tool.spec().parameters, args).ok()?;
+        tool.asks(self.ctx, &checked).await
+    }
+
     /// Run one tool with its frames: the arguments checked first, the
     /// result redacted for the screen, the run's renderings after a
-    /// success. Answers what the model reads.
+    /// success. `mark` is the change the trader approved, where the call
+    /// asked for that itself. Answers what the model reads.
     pub async fn execute(
         &self,
         tool: &Arc<dyn AgentTool>,
         call_id: &str,
         args: Map<String, Value>,
+        mark: Option<&str>,
         out: &mut FrameOut,
     ) -> String {
         let spec = tool.spec();
@@ -120,10 +136,11 @@ impl Calls<'_> {
         let started = Instant::now();
         let outcome = match tool_guard::validate(&spec.parameters, &args) {
             Ok(checked) => {
-                match std::panic::AssertUnwindSafe(tool.call(self.ctx, checked))
-                    .catch_unwind()
-                    .await
-                {
+                let running = match mark {
+                    Some(mark) => tool.call_approved(self.ctx, checked, mark),
+                    None => tool.call(self.ctx, checked),
+                };
+                match std::panic::AssertUnwindSafe(running).catch_unwind().await {
                     Ok(o) => o,
                     Err(_) => {
                         tracing::error!("Agent tool {} failed unexpectedly", spec.name);
@@ -197,7 +214,11 @@ impl Calls<'_> {
                     // run no longer has (trading switched off meanwhile) is
                     // not run.
                     let text = match self.find(&p.call.fn_name).cloned() {
-                        Some(tool) => self.execute(&tool, &p.call.call_id, p.args, out).await,
+                        Some(tool) => {
+                            let mark = p.mark.as_deref();
+                            self.execute(&tool, &p.call.call_id, p.args, mark, out)
+                                .await
+                        }
                         None => tool_guard::UNKNOWN_TOOL.to_string(),
                     };
                     outcome
@@ -210,9 +231,17 @@ impl Calls<'_> {
     }
 }
 
-fn pending(call: &ToolCall, tool: &Arc<dyn AgentTool>, args: Map<String, Value>) -> PendingCall {
+fn pending(
+    call: &ToolCall,
+    tool: &Arc<dyn AgentTool>,
+    args: Map<String, Value>,
+    asked: Option<Asked>,
+) -> PendingCall {
     let spec = tool.spec();
-    let card = tool.card(&args);
+    let (card, mark) = match asked {
+        Some(asked) => (asked.card, Some(asked.mark)),
+        None => (tool.card(&args), None),
+    };
     // Approve stays off for what did not arrive and for what the card could
     // not show as it is.
     let mut missing = tool_guard::missing_arguments(&spec.parameters, &args);
@@ -232,5 +261,6 @@ fn pending(call: &ToolCall, tool: &Arc<dyn AgentTool>, args: Map<String, Value>)
         },
         call: call.clone(),
         args,
+        mark,
     }
 }

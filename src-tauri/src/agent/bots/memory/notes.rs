@@ -3,8 +3,9 @@
 
 use super::text::{clean, filled_lines, first_chars, lines, one_spaced, quoted, Phrase};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
-use crate::agent::bots::own_words::{OwnWords, NOT_THEIR_WORDS};
+use crate::agent::reordering;
 use chrono::NaiveDate;
+use serde::Serialize;
 
 const MAX_ENTRY_CHARS: usize = 1_000;
 const MAX_ARCHIVE_BYTES: usize = 200_000;
@@ -68,25 +69,6 @@ impl Request {
             first
         }
     }
-
-    /// Whether the chat's words allow it ([`OwnWords`]).
-    ///
-    /// SECURITY: in a chat that has read a page, a file or a connector's
-    /// answer, a fact is kept only in the trader's own words, and an entry
-    /// goes only when the trader named it: neither a planted note nor a
-    /// dropped rule is the page's to ask for.
-    pub fn allowed(&self, own: &OwnWords) -> Result<(), Refused> {
-        let theirs = match self.action {
-            Action::Append | Action::Supersede => own.hold(&self.text),
-            Action::Forget => own.mention(self.named()),
-            Action::Remove => own.name(self.named()),
-        };
-        if theirs {
-            Ok(())
-        } else {
-            Err(Refused::new(NOT_THEIR_WORDS))
-        }
-    }
 }
 
 /// What a request makes of the memory, and what the model is told.
@@ -97,6 +79,39 @@ pub struct Written {
     pub state: Option<State>,
     /// The line of the change in the memory's history.
     pub summary: String,
+    pub effect: Effect,
+}
+
+/// What a change comes to, as the trader approves it: each text as it is
+/// stored, each entry as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Effect {
+    /// The fact kept, and the last day it holds.
+    pub keeps: Option<String>,
+    pub until: Option<String>,
+    /// The phrase no search finds any more.
+    pub forgets: Option<String>,
+    /// The entries struck through, removed or forgotten.
+    pub goes: Vec<String>,
+}
+
+impl Effect {
+    /// Whether the trader can read what is kept: no character of it goes
+    /// unseen.
+    pub fn legible(&self) -> Result<(), Refused> {
+        let texts = [&self.keeps, &self.forgets];
+        let unseen = texts
+            .into_iter()
+            .flatten()
+            .find_map(|t| reordering::first(t));
+        match unseen {
+            None => Ok(()),
+            Some(place) => Err(Refused::new(format!(
+                "text holds an invisible character ({}), so the trader could not read what is kept. Write it without.",
+                place
+            ))),
+        }
+    }
 }
 
 impl Written {
@@ -105,6 +120,7 @@ impl Written {
             reply: reply.into(),
             state: None,
             summary: String::new(),
+            effect: Effect::default(),
         }
     }
 }
@@ -439,6 +455,11 @@ fn append(state: &State, request: &Request, when: When<'_>) -> Result<Written, R
         reply: format!("Saved to your memory: {}", fact_kept),
         state: Some(with_entry(state, notes, line, when.today)?),
         summary: format!("{}: {}", word, fact_kept),
+        effect: Effect {
+            keeps: Some(fact_kept),
+            until: until.map(|day| day.to_string()),
+            ..Effect::default()
+        },
     })
 }
 
@@ -459,6 +480,12 @@ fn supersede(state: &State, request: &Request, when: When<'_>) -> Result<Written
         reply: format!("Replaced in your memory. Now: {}", fact_kept),
         state: Some(with_entry(state, notes, line, when.today)?),
         summary: format!("Replaced: {} -> {}", fact_of(&old), fact_kept),
+        effect: Effect {
+            keeps: Some(fact_kept),
+            until: until.map(|day| day.to_string()),
+            goes: vec![old],
+            ..Effect::default()
+        },
     })
 }
 
@@ -473,6 +500,10 @@ fn remove(state: &State, old_text: &str) -> Result<Written, Refused> {
             ..state.clone()
         }),
         summary: format!("Removed: {}", fact_of(&old)),
+        effect: Effect {
+            goes: vec![old],
+            ..Effect::default()
+        },
     })
 }
 
@@ -531,22 +562,19 @@ fn forget(state: &State, words: &str) -> Result<Written, Refused> {
             chars, MAX_FORGOTTEN_CHARS
         )));
     }
-    let mut gone = 0;
+    let mut goes: Vec<String> = Vec::new();
     let mut without = |text: &str| {
-        let all = filled_lines(text);
-        let kept: Vec<String> = all
-            .iter()
-            .filter(|line| found.find(line).is_none())
-            .cloned()
-            .collect();
-        gone += all.len() - kept.len();
+        let (named, kept): (Vec<String>, Vec<String>) = filled_lines(text)
+            .into_iter()
+            .partition(|line| found.find(line).is_some());
+        goes.extend(named);
         kept.join("\n")
     };
     let (notes, archive) = (without(&state.notes), without(&state.archive));
     let mut phrases = forgotten(state);
     let known = phrases.iter().any(|old| found.is_all_of(old));
     let named = quoted(&phrase);
-    if gone == 0 && known {
+    if goes.is_empty() && known {
         return Ok(Written::nothing(format!(
             "{} is already forgotten; nothing was changed.",
             named
@@ -559,9 +587,9 @@ fn forget(state: &State, words: &str) -> Result<Written, Refused> {
                 phrases.len()
             )));
         }
-        phrases.push(phrase);
+        phrases.push(phrase.clone());
     }
-    let entries = match gone {
+    let entries = match goes.len() {
         0 => "no entries".to_string(),
         1 => "1 entry".to_string(),
         n => format!("{} entries", n),
@@ -578,6 +606,11 @@ fn forget(state: &State, words: &str) -> Result<Written, Refused> {
             revision: state.revision,
         }),
         summary: format!("Forgot {} naming {}", entries, named),
+        effect: Effect {
+            forgets: Some(phrase),
+            goes,
+            ..Effect::default()
+        },
     })
 }
 

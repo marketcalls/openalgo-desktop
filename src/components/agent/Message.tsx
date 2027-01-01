@@ -56,12 +56,14 @@ import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { isKeepTool, keepChange } from '@/lib/agent/keeps'
 import { isSaveTool, shownWhole } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
+import { KeepRequest } from './KeepRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { ExactTimeLine, useExactTime } from './MessageTime'
@@ -373,13 +375,16 @@ function PendingConfirm({
     missing.length > 0 ||
     pending.requirements.some(
       ({ tool_name, args, missing }) =>
-        isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])
+        (isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])) ||
+        (isKeepTool(tool_name) && keepChange(args ?? {}) === null)
     )
 
   // The run was bound to the sandbox, or its bot was moved there since: the
   // server sends the order there either way.
   const toSandbox = pending.paper || sandboxBot
-  const placesOrders = pending.requirements.some(({ tool_name }) => !isSaveTool(tool_name))
+  const placesOrders = pending.requirements.some(
+    ({ tool_name }) => !isSaveTool(tool_name) && !isKeepTool(tool_name)
+  )
 
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/60 bg-amber-50 p-3 dark:border-amber-600/60 dark:bg-amber-950/40">
@@ -399,6 +404,11 @@ function PendingConfirm({
               tool={requirement.tool_name}
               args={requirement.args ?? {}}
               missing={requirement.missing ?? []}
+            />
+          ) : isKeepTool(requirement.tool_name) ? (
+            <KeepRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
             />
           ) : (
             <li

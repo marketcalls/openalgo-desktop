@@ -269,6 +269,17 @@ impl Card {
     }
 }
 
+/// A change the trader is asked about before one call makes it, though its
+/// tool needs no approval by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    /// The change as it will be made, not the model's words for it.
+    pub card: Card,
+    /// Names that change. The approved call is run with it, and makes no
+    /// other.
+    pub mark: String,
+}
+
 /// One Agent tool.
 #[async_trait]
 pub trait AgentTool: Send + Sync {
@@ -278,6 +289,28 @@ pub trait AgentTool: Send + Sync {
     /// against the schema (`agent::tool_guard`): a call missing a required
     /// argument never reaches here. Long work watches `ctx.cancel`.
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome;
+
+    /// What the trader is asked before this call, of a tool whose spec asks
+    /// for nothing. Read when the call gets its turn, after what the calls
+    /// before it in the same step have read.
+    ///
+    /// It adds an approval and never takes one away
+    /// ([`ToolSpec::needs_approval`]). Where it cannot tell, it asks; a call
+    /// that changes nothing, or is refused anyway, needs no question.
+    async fn asks(&self, _ctx: &ToolCtx, _args: &Map<String, Value>) -> Option<Asked> {
+        None
+    }
+
+    /// Run a call the trader approved on the card of [`AgentTool::asks`].
+    /// `mark` is that card's: what it does not name any more is refused.
+    async fn call_approved(
+        &self,
+        ctx: &ToolCtx,
+        args: Map<String, Value>,
+        _mark: &str,
+    ) -> ToolOutcome {
+        self.call(ctx, args).await
+    }
 
     /// The approval card of a paused call (its requirement, and the
     /// decision row). The tool still runs on the arguments as sent. A tool

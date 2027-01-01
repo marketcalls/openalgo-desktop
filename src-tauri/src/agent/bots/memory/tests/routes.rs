@@ -1,8 +1,9 @@
 //! The memory in answers and behind its sheet: what the model is told and
 //! may call, and the routes as the page calls them.
 
-use super::super::service::{update, Asker};
+use super::super::service::update;
 use super::*;
+use crate::agent::bots::lasting::Asker;
 use crate::agent::chat::tests::live::idle;
 use crate::agent::chat::tests::{harness, Harness};
 use crate::agent::testing::Reply;
@@ -171,6 +172,7 @@ async fn facts_saved_at_once_are_all_kept() {
             owner: owner(None),
             conversation: None,
             outside: false,
+            approved: None,
         };
         let fact = Request {
             text: format!("Fact number {}", n),

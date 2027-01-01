@@ -673,7 +673,12 @@ pub async fn record_decisions(
                     .map(|c| c.requirement.tool_name.clone())
                     .or_else(|| names.get(id).cloned())
                     .unwrap_or_else(|| "pending_tool".into()),
-                args: call.map(|c| c.requirement.args.clone()).unwrap_or_default(),
+                // What a bot keeps is told in its own history, which goes
+                // with the bot; the trail is kept (`bots::lasting`).
+                args: call
+                    .filter(|c| c.mark.is_none())
+                    .map(|c| c.requirement.args.clone())
+                    .unwrap_or_default(),
                 approved: *approved,
             }
         })

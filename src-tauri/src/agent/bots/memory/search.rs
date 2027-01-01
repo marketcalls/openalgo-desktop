@@ -16,7 +16,7 @@
 use super::notes::{chat_name, hidden, without_forgotten_name, Forgotten};
 use super::text::{mask, one_spaced, quoted, Phrase};
 use super::{Refused, State};
-use crate::agent::bots::own_words::has_read_outside;
+use crate::agent::bots::lasting::has_read_outside;
 use crate::agent::bots::store::Owner;
 use crate::agent::conversations::search::as_typed;
 use crate::error::Result;

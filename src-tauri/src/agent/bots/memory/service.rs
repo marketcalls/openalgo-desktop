@@ -1,14 +1,13 @@
 //! What the model's tools and the bot's sheet do with a memory. Every read
 //! and write is one piece of work on the blocking pool.
 
-use super::notes::{self, applied, Request, When};
+use super::notes::{self, applied, Effect, Request, When, Written};
 use super::search::{self, Recalled, MAX_CHARS};
 use super::store::{self, Actor, Change, Outcome};
 use super::text::{filled_lines, mask, quoted};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
-use crate::agent::bots::own_words::OwnWords;
+use crate::agent::bots::lasting::{mark, Asker};
 use crate::agent::bots::service::{of_bot, Kept};
-use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::reply::Refusal;
 use crate::db::sqlite::write_transaction;
@@ -26,15 +25,6 @@ const MOVED: &str = "The memory changed since it was read";
 const NOT_LATEST: &str = "Only the latest change can be undone";
 const NO_CHANGE: &str = "That change is not in this memory's history";
 
-/// Whose memory a tool call works on, and the chat it came from.
-#[derive(Debug, Clone)]
-pub struct Asker {
-    pub owner: Owner,
-    pub conversation: Option<i64>,
-    /// The run that asks has read text from outside OpenAlgo.
-    pub outside: bool,
-}
-
 /// What a write came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Told {
@@ -49,6 +39,51 @@ pub fn today(app: &AppState) -> NaiveDate {
     app.now()
         .with_timezone(&chrono_tz::Asia::Kolkata)
         .date_naive()
+}
+
+/// What the trader is asked before `request` is carried out; none when it is
+/// carried out as it comes, or changes nothing. A request that cannot be
+/// carried out is not asked about either: the call itself says why.
+pub async fn asks(app: &Arc<AppState>, asker: Asker, request: Request) -> Option<Effect> {
+    app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        if !asker.waits(&conn) {
+            return Ok(None);
+        }
+        let memory = store::read(&conn, &asker.owner)?;
+        let written = made_of(ctx, &conn, &asker, &memory, &request)?;
+        Ok(written.ok().filter(|w| w.state.is_some()).map(|w| w.effect))
+    })
+    .await
+    .unwrap_or_else(|e| {
+        // Nothing to show, and nothing is stored: the write asks for the
+        // approval itself (`Asker::may_store`).
+        tracing::error!("A change to an agent bot's memory could not be read: {}", e);
+        None
+    })
+}
+
+/// What `request` makes of `memory`, in the chat it is asked in.
+fn made_of(
+    app: &AppState,
+    conn: &Connection,
+    asker: &Asker,
+    memory: &State,
+    request: &Request,
+) -> Result<std::result::Result<Written, Refused>> {
+    let title = match asker.conversation {
+        Some(id) => get_conversation(conn, id, &asker.owner.user)?.and_then(|c| c.title),
+        None => None,
+    };
+    let when = When {
+        today: today(app),
+        chat: title.as_deref().filter(|t| !t.trim().is_empty()),
+    };
+    let written = applied(memory, request, when);
+    if !asker.waits(conn) {
+        return Ok(written);
+    }
+    Ok(written.and_then(|w| w.effect.legible().map(|()| w)))
 }
 
 /// Make one change of the model's or of a noticing pass.
@@ -76,21 +111,9 @@ fn update_now(
     asker: &Asker,
     request: &Request,
 ) -> Result<std::result::Result<Told, Refused>> {
-    let own = OwnWords::in_chat(conn, asker.conversation, asker.outside)?;
-    if let Err(refused) = request.allowed(&own) {
-        return Ok(Err(refused));
-    }
-    let title = match asker.conversation {
-        Some(id) => get_conversation(conn, id, &asker.owner.user)?.and_then(|c| c.title),
-        None => None,
-    };
-    let when = When {
-        today: today(app),
-        chat: title.as_deref().filter(|t| !t.trim().is_empty()),
-    };
     let tx = write_transaction(conn)?;
     let before = store::read(&tx, &asker.owner)?;
-    let written = match applied(&before, request, when) {
+    let written = match made_of(app, &tx, asker, &before, request)? {
         Ok(written) => written,
         Err(refused) => return Ok(Err(refused)),
     };
@@ -100,6 +123,9 @@ fn update_now(
             notice: None,
         }));
     };
+    if let Err(refused) = asker.may_store(&tx, &mark(&written.effect)) {
+        return Ok(Err(refused));
+    }
     let told = Told {
         reply: written.reply,
         notice: Some(format!("Its memory changed. {}", mask(&written.summary))),
