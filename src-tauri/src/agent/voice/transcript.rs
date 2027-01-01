@@ -14,9 +14,10 @@
 //! [`TranscriptAudit`] ([`audit_trail`] unless a test installs a spy). A
 //! line's words are never logged.
 
+use crate::agent::bots;
 use crate::agent::chat::build::whole_number;
 use crate::agent::contract::tool::Surface;
-use crate::agent::conversations::store;
+use crate::agent::conversations;
 use crate::agent::models::{success, text_field};
 use crate::state::AppState;
 use futures_util::future::BoxFuture;
@@ -94,7 +95,7 @@ pub async fn record(app: &Arc<AppState>, user: &str, body: &Map<String, Value>) 
         return success(json!({"data": {"recorded": false}}));
     }
     if line.conversation_id.is_none() {
-        line.conversation_id = open_thread(app, user, &line.text).await;
+        line.conversation_id = open_thread(app, user, &line.text, body.get("bot_id")).await;
     }
     let conversation_id = line.conversation_id;
     let audit = app.agent.voice().transcript_audit();
@@ -102,23 +103,29 @@ pub async fn record(app: &Arc<AppState>, user: &str, body: &Map<String, Value>) 
     success(json!({"data": {"recorded": true, "conversation_id": conversation_id}}))
 }
 
-/// The thread a spoken session's first line opens, titled by the line.
-async fn open_thread(app: &Arc<AppState>, user: &str, text: &str) -> Option<i64> {
+/// The thread a spoken session's first line opens, titled by the line, of
+/// the bot on the page (`bot_id`). None when that bot cannot have it: the
+/// question after it is then refused, never answered by another bot.
+async fn open_thread(
+    app: &Arc<AppState>,
+    user: &str,
+    text: &str,
+    bot: Option<&Value>,
+) -> Option<i64> {
     let title: String = text.chars().take(TITLE_CHARS).collect();
-    let (user, now) = (user.to_string(), app.now());
-    app.blocking(move |c| {
-        store::create_conversation(
-            &*c.sqlite.conn()?,
-            &user,
-            Some(&title),
-            Surface::Voice.as_str(),
-            now,
-        )
-    })
-    .await
-    .map(|conv| conv.id)
-    .inspect_err(|e| tracing::warn!("Could not open a conversation for a spoken line: {}", e))
-    .ok()
+    let opened = match bots::named(bot) {
+        Ok(bot) => conversations::open(app, user, &title, Surface::Voice.as_str(), bot).await,
+        Err(refused) => Err(refused),
+    };
+    opened
+        .map(|conversation| conversation.id)
+        .inspect_err(|e| {
+            tracing::warn!(
+                "Could not open a conversation for a spoken line: {}",
+                e.message()
+            )
+        })
+        .ok()
 }
 
 #[cfg(test)]

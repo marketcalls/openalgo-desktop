@@ -1411,9 +1411,82 @@ select::-webkit-scrollbar-thumb {
   animation: working-dot 1.6s steps(2, jump-none) infinite;
 }
 
+.chevron-turn {
+  transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.96);
+  }
+}
+
+.menu-in {
+  animation: menu-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes panel-beside-in {
+  from {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-beside-out {
+  to {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+@keyframes panel-sink-out {
+  to {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+.side-panel {
+  --side-panel-w: 320px;
+  animation: panel-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.side-panel[data-leaving] {
+  animation: panel-sink-out 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 768px) {
+  .side-panel {
+    animation-name: panel-beside-in;
+  }
+
+  .side-panel[data-leaving] {
+    animation-name: panel-beside-out;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .working-dot {
     animation: none;
     opacity: 0.6;
+  }
+
+  .menu-in,
+  .side-panel,
+  .side-panel[data-leaving] {
+    animation: none;
+  }
+
+  .chevron-turn {
+    transition: none;
   }
 }

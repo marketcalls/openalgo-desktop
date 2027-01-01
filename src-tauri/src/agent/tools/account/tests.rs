@@ -153,7 +153,7 @@ fn a_book_in_an_unknown_shape_is_passed_through() {
     let (_, extras, recognised) = split_book(&json!({"data": "oops"}), None);
     assert!(!recognised && extras.get("data") == Some(&json!("oops")));
     assert!(split_book(&json!({"data": null}), None).2);
-    let text = book_result("live", &POSITIONS, &[], &extras, false);
+    let text = book_result(None, &POSITIONS, &[], &extras, false);
     assert!(text.contains(UNEXPECTED_SHAPE_NOTE), "{}", text);
 }
 

@@ -232,7 +232,18 @@ impl Message {
 
 const MESSAGE_COLUMNS: &str = "id, conversation_id, role, content, tools, notices, created_at";
 
-/// Open a conversation, numbered above every one there ever was.
+/// A conversation to open.
+#[derive(Debug, Clone)]
+pub struct NewConversation {
+    pub user: String,
+    pub title: Option<String>,
+    pub surface: String,
+    /// The bot it belongs to; none is the built-in one.
+    pub bot_id: Option<i64>,
+}
+
+/// Open a conversation of the built-in bot's.
+#[cfg(test)]
 pub fn create_conversation(
     conn: &Connection,
     user: &str,
@@ -240,26 +251,43 @@ pub fn create_conversation(
     surface: &str,
     now: DateTime<Utc>,
 ) -> Result<Conversation> {
-    let ts = stamp(now);
-    let tx = crate::db::sqlite::write_transaction(conn)?;
-    let id: i64 = tx.query_row(
-        "INSERT INTO ag_conversation (id, user_id, title, surface, agno_session_id, created_at, updated_at)
-         VALUES (1 + MAX((SELECT COALESCE(MAX(highest), 0) FROM ag_conversation_id_floor),
-                         (SELECT COALESCE(MAX(id), 0) FROM ag_conversation)),
-                 ?1, ?2, ?3, NULL, ?4, ?4)
-         RETURNING id",
-        params![user, title.filter(|t| !t.is_empty()), surface, ts],
-        |r| r.get(0),
-    )?;
-    raise_id_floor(&tx, id)?;
-    tx.commit()?;
-    Ok(Conversation {
-        id,
-        user_id: user.into(),
+    let new = NewConversation {
+        user: user.into(),
         title: title.filter(|t| !t.is_empty()).map(str::to_string),
         surface: surface.into(),
-        session_id: None,
         bot_id: None,
+    };
+    let tx = crate::db::sqlite::write_transaction(conn)?;
+    let opened = insert_conversation(&tx, &new, now)?;
+    tx.commit()?;
+    Ok(opened)
+}
+
+/// Open a conversation, numbered above every one there ever was. Inside a
+/// transaction, which the caller commits.
+pub fn insert_conversation(
+    tx: &Connection,
+    new: &NewConversation,
+    now: DateTime<Utc>,
+) -> Result<Conversation> {
+    let ts = stamp(now);
+    let id: i64 = tx.query_row(
+        "INSERT INTO ag_conversation (id, user_id, title, surface, bot_id, created_at, updated_at)
+         VALUES (1 + MAX((SELECT COALESCE(MAX(highest), 0) FROM ag_conversation_id_floor),
+                         (SELECT COALESCE(MAX(id), 0) FROM ag_conversation)),
+                 ?1, ?2, ?3, ?4, ?5, ?5)
+         RETURNING id",
+        params![new.user, new.title, new.surface, new.bot_id, ts],
+        |r| r.get(0),
+    )?;
+    raise_id_floor(tx, id)?;
+    Ok(Conversation {
+        id,
+        user_id: new.user.clone(),
+        title: new.title.clone(),
+        surface: new.surface.clone(),
+        session_id: None,
+        bot_id: new.bot_id,
         model_id: None,
         created_at: ts.clone(),
         updated_at: ts,
@@ -277,12 +305,21 @@ pub fn get_conversation(conn: &Connection, id: i64, user: &str) -> Result<Option
         .optional()?)
 }
 
+/// Whose conversations a listing shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfBot {
+    Any,
+    /// One bot's; none is the built-in one.
+    One(Option<i64>),
+}
+
 /// A user's conversations, most recently updated first, on any of
-/// `surfaces` (all when empty).
+/// `surfaces` (all when empty) and of one bot or every one.
 pub fn list_conversations(
     conn: &Connection,
     user: &str,
     surfaces: &[String],
+    bot: OfBot,
     limit: i64,
 ) -> Result<Vec<Conversation>> {
     let surface_list = serde_json::to_string(surfaces)?;
@@ -290,12 +327,20 @@ pub fn list_conversations(
         "SELECT {} FROM ag_conversation
          WHERE user_id = ?1
            AND (?2 = '[]' OR surface IN (SELECT value FROM json_each(?2)))
+           AND (?4 OR bot_id IS ?5)
          ORDER BY updated_at DESC, id DESC LIMIT ?3",
         CONVERSATION_COLUMNS
     );
+    let (any, bot_id) = match bot {
+        OfBot::Any => (true, None),
+        OfBot::One(id) => (false, id),
+    };
     let mut st = conn.prepare(&sql)?;
     let rows = st
-        .query_map(params![user, surface_list, limit], Conversation::from_row)?
+        .query_map(
+            params![user, surface_list, limit, any, bot_id],
+            Conversation::from_row,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -601,6 +646,24 @@ pub fn save_paused(conn: &Connection, p: &PausedRow) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// What a paused run keeps, and the bot its chat belongs to; `None` when
+/// this user has no such run.
+pub fn paused_of(
+    conn: &Connection,
+    run_id: &str,
+    user: &str,
+) -> Result<Option<(String, Option<i64>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT p.pending, c.bot_id FROM ag_paused_run p
+             JOIN ag_conversation c ON c.id = p.conversation_id
+             WHERE p.run_id = ?1 AND p.user_id = ?2",
+            params![run_id, user],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 /// What a resume found.

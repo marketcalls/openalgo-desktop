@@ -171,8 +171,14 @@ pub const ANALYZE_MODE_UNREADABLE: &str = "OpenAlgo could not read whether analy
 /// reads orders: the refusal when it cannot be known. Never a default. A
 /// failed read taken as "off" sent sandbox orders to the live broker
 /// (LOG-09). The mode is held in memory once read (`SqliteDb`), so after
-/// start-up this cannot fail; a caller reads it once per request.
+/// start-up this cannot fail; a caller reads it once per request. A request
+/// that may only reach the sandbox ([`sandbox_only`]) is answered "on".
+///
+/// [`sandbox_only`]: super::sandbox_only
 pub fn analyze_mode(ctx: &AppState) -> Result<bool, Reply> {
+    if super::sandbox_only::applies() {
+        return Ok(true);
+    }
     ctx.sqlite.get_analyze_mode().map_err(|e| {
         tracing::error!("Could not read analyzer mode: {}", e);
         Reply::error(500, ANALYZE_MODE_UNREADABLE)

@@ -640,9 +640,7 @@ impl AppState {
         crate::services::request_budget_service::start(ctx);
         crate::agent::start(ctx);
         // Analyzer mode survives restarts: resume the sandbox engine.
-        if ctx.sqlite.get_analyze_mode().unwrap_or(false) {
-            crate::services::analyzer_service::AnalyzerService::spawn_resume(ctx);
-        }
+        crate::services::analyzer_service::AnalyzerService::resume(ctx);
     }
 
     /// Open the data folder as version `version` of the app (REL-02):

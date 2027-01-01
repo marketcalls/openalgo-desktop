@@ -149,6 +149,24 @@ position in the Sensex future and leave the Sensex 50 one open.**
   equity leverage, which crypto does not use.
 - An order refused for its quantity says what a quantity has to be.
 
+### The Agent's bots
+
+- **The Agent has bots.** Make one with New bot: a name, a job, a look, its own
+  instructions, model, tools and connectors. The Agent you know is the bot
+  OpenAlgo, with everything you had set. There is nothing to do before or after
+  the update; your own instructions in the Agent settings hold for every bot.
+- **A new bot may not place orders** until you switch on May place orders for
+  it, and only if trading is on in the Agent settings too. Every order still
+  waits for your approval. All bots share your order limits.
+- **Trade in the sandbox** lets one bot practise while OpenAlgo is Live. Its
+  orders never reach your broker, and the approval card says so. In Semi-Auto
+  they are filled in the sandbox as soon as you approve them and do not go to
+  the Action Center.
+- Archive a bot to put it away with its chats, or delete it: its chats go to
+  OpenAlgo, and orders that wait for approval there are not placed.
+- Each bot keeps a history of its settings, and you can put earlier instructions
+  back.
+
 ### The Agent's conversations
 
 - **An answer goes on when you leave the page** or open another conversation,

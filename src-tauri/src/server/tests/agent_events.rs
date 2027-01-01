@@ -4,10 +4,11 @@
 
 use super::security::{live_updates, serve, Ws};
 use super::*;
+use crate::agent::events::{BOTS, CONVERSATIONS};
 use crate::agent::testing::{fake_model, FakeProvider, FakeResolver, Reply};
 
-/// The next `agent_conversations` push on a connection, within ten seconds.
-async fn next_news(ws: &mut Ws) -> Value {
+/// The next push of `event` on a connection, within ten seconds.
+async fn next_news(ws: &mut Ws, name: &str) -> Value {
     use futures_util::StreamExt;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -17,7 +18,7 @@ async fn next_news(ws: &mut Ws) -> Value {
             continue;
         };
         let event: Value = serde_json::from_str(event).unwrap();
-        if event[0] == crate::agent::events::CONVERSATIONS {
+        if event[0] == name {
             return event[1].clone();
         }
     }
@@ -51,9 +52,38 @@ async fn an_answer_is_announced_to_every_page_when_it_starts_and_ends() {
     assert_eq!(answer.status(), StatusCode::OK);
     assert!(answer.text().await.unwrap().contains("Up 1%."));
 
-    let started = next_news(&mut ws).await;
+    let started = next_news(&mut ws, CONVERSATIONS).await;
     let chat = started["conversation_id"].as_i64().expect("which chat");
     assert_eq!(started, json!({"conversation_id": chat, "running": true}));
-    let ended = next_news(&mut ws).await;
+    let ended = next_news(&mut ws, CONVERSATIONS).await;
     assert_eq!(ended, json!({"conversation_id": chat, "running": false}));
+}
+
+/// A bot made, changed or deleted in one window is read again by the others.
+#[tokio::test]
+async fn a_changed_bot_is_announced_to_every_page() {
+    let h = H::new();
+    h.setup();
+    let (cookie, csrf) = h.session(true);
+    let (elsewhere, _) = h.session(true);
+    let s = serve(&h).await;
+    let mut ws = live_updates(&s, &elsewhere).await.expect("connected");
+    let client = reqwest::Client::new();
+    let send = |method: reqwest::Method, bot: &str, body: Value| {
+        let url = format!("http://{}/agent/api/bots{}", s.addr, bot);
+        let req = client.request(method, url).header("cookie", &cookie);
+        req.header("x-csrftoken", &csrf).json(&body).send()
+    };
+    let made = send(reqwest::Method::POST, "", json!({"name": "Desk"})).await;
+    let made: Value = made.unwrap().json().await.unwrap();
+    assert_eq!(next_news(&mut ws, BOTS).await, json!({}));
+    let desk = format!("/{}", made["data"]["id"]);
+    for (method, body) in [
+        (reqwest::Method::PATCH, json!({"name": "Night"})),
+        (reqwest::Method::DELETE, json!({})),
+    ] {
+        let answer = send(method, &desk, body).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(next_news(&mut ws, BOTS).await, json!({}));
+    }
 }

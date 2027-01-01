@@ -171,6 +171,8 @@ export interface ConfirmFrame {
   run_id: string
   session_id: string
   requirements: ConfirmRequirement[]
+  /** Desktop: the run is bound to the sandbox, and so are the orders it asks for. */
+  paper?: boolean
 }
 
 /** An out-of-band message about the run rather than from the model. */

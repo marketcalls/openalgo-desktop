@@ -6,7 +6,8 @@
 
 use super::plans::smart_order;
 use super::{reads, smart};
-use crate::agent::contract::tool::{Capabilities, Surface, ToolCtx};
+use crate::agent::chat::build::pause_goes_to_sandbox;
+use crate::agent::contract::tool::{BotScope, Capabilities, Surface, ToolCtx};
 use crate::agent::contract::viz::VizSink;
 use crate::agent::safety::previews;
 use crate::services::apikey_service::ApiKeyService;
@@ -14,6 +15,20 @@ use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+/// Whether the paused run's orders go to the sandbox for its bot's sake.
+async fn goes_to_sandbox(
+    app: &Arc<AppState>,
+    user: &str,
+    run_id: Option<&str>,
+) -> crate::error::Result<bool> {
+    let Some(run) = run_id.map(str::to_string) else {
+        return Ok(false);
+    };
+    let user = user.to_string();
+    app.blocking(move |c| pause_goes_to_sandbox(&*c.sqlite.conn()?, &run, &user))
+        .await
+}
 
 /// `{held, target, action, quantity}` (and `message` when there is
 /// nothing to place); `held` is null when the position cannot be read,
@@ -34,6 +49,14 @@ pub async fn smart_order_preview(
         Ok(Some(key)) => key,
         Ok(None) | Err(_) => return json!({"held": null, "target": target}),
     };
+    // The account the order would go to once it is approved.
+    let sandbox_only = match goes_to_sandbox(app, user, run_id).await {
+        Ok(sandbox) => sandbox,
+        Err(e) => {
+            tracing::error!("A smart order's card has no position to show: {}", e);
+            return json!({"held": null, "target": target});
+        }
+    };
     let ctx = ToolCtx {
         app: app.clone(),
         surface: Surface::Chat,
@@ -44,6 +67,10 @@ pub async fn smart_order_preview(
         user_id: user.to_string(),
         api_key: key,
         caps: Capabilities::default(),
+        scope: BotScope {
+            sandbox_only,
+            ..BotScope::default()
+        },
         analyzer_mode: false,
         operator_message: String::new(),
         operator_history: String::new(),

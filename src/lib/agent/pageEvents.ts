@@ -6,6 +6,7 @@ import { useSocketContext } from '@/components/socket/SocketProvider'
 /** The events `agent/events.rs` pushes; each names what changed, never the data. */
 export const AGENT_EVENTS = {
   conversations: 'agent_conversations',
+  bots: 'agent_bots',
 } as const
 
 function isConversationList(key: readonly unknown[]): boolean {
@@ -21,6 +22,7 @@ function listen(client: QueryClient) {
   return {
     conversations: () =>
       void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) }),
+    bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -38,9 +40,11 @@ export function useAgentEvents(): void {
     if (!socket) return
     const on = listen(client)
     socket.on(AGENT_EVENTS.conversations, on.conversations)
+    socket.on(AGENT_EVENTS.bots, on.bots)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.conversations, on.conversations)
+      socket.off(AGENT_EVENTS.bots, on.bots)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

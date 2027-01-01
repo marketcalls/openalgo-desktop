@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -117,6 +118,34 @@ impl Capabilities {
             Capability::WebSearch => self.web_search_enabled,
             Capability::Mcp => self.mcp_enabled,
         }
+    }
+}
+
+/// What a run's bot narrows, read once with the bot when the run is built
+/// (the web's `bots.scoped`). The default narrows nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BotScope {
+    /// The bot; none is the built-in one.
+    pub bot_id: Option<i64>,
+    /// The toolkits it may use; none is every one.
+    pub toolkits: Option<BTreeSet<String>>,
+    /// The connectors it may reach; none is every one switched on.
+    pub connectors: Option<BTreeSet<String>>,
+    /// Its orders and account reads go to the sandbox, whatever analyzer
+    /// mode says (`services::sandbox_only`). Decided when the run is built
+    /// and never widened while it goes on.
+    pub sandbox_only: bool,
+}
+
+impl BotScope {
+    /// Whether the bot may use the toolkit `key`.
+    pub fn may_use(&self, key: &str) -> bool {
+        self.toolkits.as_ref().is_none_or(|t| t.contains(key))
+    }
+
+    /// Whether the bot may reach the connector `key`.
+    pub fn may_reach(&self, key: &str) -> bool {
+        self.connectors.as_ref().is_none_or(|c| c.contains(key))
     }
 }
 
@@ -287,8 +316,11 @@ pub struct ToolCtx {
     /// a result.
     pub api_key: Secret,
     pub caps: Capabilities,
-    /// Analyzer mode when the run was built (the risk guard and the prompt;
-    /// it never selects tools).
+    /// What the run's bot narrows.
+    pub scope: BotScope,
+    /// Whether the run's orders go to the sandbox, as it stood when the run
+    /// was built: analyzer mode, or a bot that trades there (the risk guard
+    /// and the prompt; it never selects tools).
     pub analyzer_mode: bool,
     /// The trader's own message for this turn: the web search taint
     /// boundary builds every outbound query from it.
@@ -315,6 +347,7 @@ impl std::fmt::Debug for ToolCtx {
             .field("conversation_id", &self.conversation_id)
             .field("run_id", &self.run_id)
             .field("caps", &self.caps)
+            .field("scope", &self.scope)
             .field("analyzer_mode", &self.analyzer_mode)
             .finish_non_exhaustive()
     }

@@ -20,7 +20,6 @@ pub mod request;
 use crate::agent::attachments;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::tool::Surface;
-use crate::agent::conversations::store;
 use crate::agent::run::output::FrameOut;
 use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
 use crate::agent::run::tape::Follower;
@@ -139,7 +138,7 @@ pub async fn start(
             .and_then(Value::as_object)
             .cloned(),
         runtime_lines: lines.clone(),
-        model_id: build::model_of_turn(&conversation, model_id),
+        model_id,
         effort: effort.clone(),
         require_vision: attachments::has_image(&files),
         resuming: false,
@@ -160,7 +159,7 @@ pub async fn start(
         web_search,
         attachments::stored_metadata(&files),
     );
-    build::keep_first_model(app, conversation.id, model_id).await;
+    build::keep_first_model(app, conversation.id, model_id, parts.bot_model).await;
     let user_row = build::store_user_message(app, conversation.id, &message, notices).await?;
     let input = model_input(&message, &files);
     Ok(launch(
@@ -223,6 +222,7 @@ fn launch(
         tools,
         history,
         client,
+        bot_model: _,
         notice,
     } = parts;
     let turn = held.answering.turn().clone();
@@ -330,7 +330,7 @@ pub async fn resume(
     let lines = Some(request::runtime_lines(body.get("chart_context")))
         .filter(|l| !l.is_empty())
         .unwrap_or(stored_lines);
-    let model_id = build::model_of_turn(&conversation, build::model_id_of(&body)?);
+    let model_id = build::model_id_of(&body)?;
     let mut conversation = conversation;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
@@ -404,8 +404,8 @@ pub fn cancel(app: &AppState, caller: &Caller, run_id: &str) -> Result<Value, Re
 }
 
 /// The paused state a resume claimed, ready for the run.
-pub(crate) fn paused_state(row: &store::PausedRow) -> Option<PausedState> {
-    serde_json::from_str(&row.pending).ok()
+pub(crate) fn paused_state(pending: &str) -> Option<PausedState> {
+    serde_json::from_str(pending).ok()
 }
 
 #[cfg(test)]

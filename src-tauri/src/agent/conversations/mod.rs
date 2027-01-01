@@ -11,13 +11,16 @@
 pub mod search;
 pub mod store;
 
+use crate::agent::bots;
 use crate::agent::chat::{self, Caller};
 use crate::agent::contract::tool::Surface;
 use crate::agent::models;
 use crate::agent::reply::{Refusal, NOT_FOUND};
+use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
+use store::OfBot;
 
 /// Messages a conversation answers with, newest kept (the web's
 /// `list_messages` limit).
@@ -66,19 +69,33 @@ fn limit_of(asked: Option<&str>, usual: i64, most: i64) -> Result<i64, Refusal> 
         .map_err(|_| Refusal::bad_request("limit must be a whole number"))
 }
 
-/// `GET /agent/api/conversations?surface=chat,voice&limit=100`.
+/// Whose chats a listing names: one bot's (`bot_id`, its id or `builtin`),
+/// or every bot's.
+fn bot_of(asked: Option<&str>) -> Result<OfBot, Refusal> {
+    let asked = asked.unwrap_or("").trim();
+    if asked.is_empty() {
+        return Ok(OfBot::Any);
+    }
+    bots::of_ref(asked)
+        .map(OfBot::One)
+        .map_err(|_| Refusal::bad_request("bot_id must be a bot's id or builtin"))
+}
+
+/// `GET /agent/api/conversations?surface=chat,voice&bot_id=builtin&limit=100`.
 pub async fn list(
     app: &Arc<AppState>,
     user: &str,
     surface: Option<&str>,
+    bot: Option<&str>,
     limit: Option<&str>,
 ) -> Result<Value, Refusal> {
     let surfaces = surfaces_of(surface)?;
+    let bot = bot_of(bot)?;
     let limit = limit_of(limit, 100, 200)?;
     let user = user.to_string();
     let rows = app
         .blocking(move |ctx| {
-            store::list_conversations(&*ctx.sqlite.conn()?, &user, &surfaces, limit)
+            store::list_conversations(&*ctx.sqlite.conn()?, &user, &surfaces, bot, limit)
         })
         .await
         // The web answers an empty list when the read fails.
@@ -123,7 +140,11 @@ fn shown(c: &store::Conversation, running: bool) -> Value {
     row
 }
 
-/// `POST /agent/api/conversations` `{surface, title}` (201).
+/// What a chat of a bot other than the built-in one is told on a surface
+/// that is the built-in bot's (the web's `TRADING_PANEL_BOT`).
+pub const TRADING_PANEL_BOT: &str = "The agent panel on the Charts page is the OpenAlgo bot. Open this chat on the Agent page to ask its own bot.";
+
+/// `POST /agent/api/conversations` `{surface, title, bot_id}` (201).
 pub async fn create(
     app: &Arc<AppState>,
     user: &str,
@@ -145,15 +166,44 @@ pub async fn create(
         .chars()
         .take(300)
         .collect();
-    let (user, now) = (user.to_string(), app.now());
-    let row = app
-        .blocking(move |ctx| {
-            let title = Some(title.as_str()).filter(|t| !t.is_empty());
-            store::create_conversation(&*ctx.sqlite.conn()?, &user, title, &surface, now)
-        })
-        .await
-        .map_err(failed("Could not create the conversation"))?;
+    let bot_id = bots::named(body.get("bot_id"))?;
+    if bot_id.is_some() && surface == "chart" {
+        return Err(Refusal::bad_request(TRADING_PANEL_BOT));
+    }
+    let row = open(app, user, &title, &surface, bot_id).await?;
     Ok(json!({"status": "success", "data": row.to_json()}))
+}
+
+/// Open a conversation for one bot. A bot that is gone or archived gets
+/// none.
+pub(crate) async fn open(
+    app: &Arc<AppState>,
+    user: &str,
+    title: &str,
+    surface: &str,
+    bot_id: Option<i64>,
+) -> Result<store::Conversation, Refusal> {
+    let new = store::NewConversation {
+        user: user.into(),
+        title: Some(title.to_string()).filter(|t| !t.is_empty()),
+        surface: surface.into(),
+        bot_id,
+    };
+    let now = app.now();
+    app.blocking(move |ctx| {
+        let conn = ctx.sqlite.conn()?;
+        // One transaction, so no chat is opened for a bot being deleted,
+        // whose chats have just moved to the built-in one.
+        let tx = write_transaction(&conn)?;
+        if let Err(refused) = bots::service::for_new_chat(&tx, new.bot_id, &new.user)? {
+            return Ok(Err(refused));
+        }
+        let opened = store::insert_conversation(&tx, &new, now)?;
+        tx.commit()?;
+        Ok(Ok(opened))
+    })
+    .await
+    .map_err(failed("Could not create the conversation"))?
 }
 
 fn message_id_of(asked: Option<&str>) -> Result<Option<i64>, Refusal> {
@@ -226,7 +276,7 @@ async fn read_one(
 }
 
 /// `PUT /agent/api/conversations/{id}/model` `{model_id}`: move a chat to
-/// another model, or with null back to the default. The next question runs
+/// another model, or with null back to its bot's. The next question runs
 /// on it; an answer being written is not touched.
 pub async fn set_model(
     app: &Arc<AppState>,

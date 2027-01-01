@@ -1,0 +1,253 @@
+import { Settings, X } from 'lucide-react'
+import { type AnimationEvent, type KeyboardEvent, useRef, useState } from 'react'
+import {
+  type AgentSurface,
+  type AnyBot,
+  agentErrorMessage,
+  type BotToolkit,
+  type BotValues,
+  botRef,
+  isOwnBot,
+} from '@/api/agent'
+import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
+import { PAGE_TITLES, type PanelPage, type PanelView } from '@/lib/agent/panelPages'
+import { useBotPatch } from '@/lib/agent/useBotPatch'
+import { cn } from '@/lib/utils'
+import { DetailsTab } from './DetailsTab'
+import { PanelHero } from './PanelHero'
+import { ConnectorsPage, HistoryPage, InstructionsPage, SettingsPage, ToolsPage } from './pages'
+import { PageHeader, ROUND_BUTTON } from './rows'
+
+export interface BotSidePanelProps {
+  bot: AnyBot
+  builtinName: string
+  toolkits: BotToolkit[]
+  surface: readonly AgentSurface[]
+  activeId: number | null
+  /** A turn of this bot is running: its model and reasoning wait for it to end. */
+  running: boolean
+  state: MascotState
+  view: PanelView
+  onViewChange: (view: PanelView) => void
+  onClose: () => void
+  onSelectChat: (id: number) => void
+  onNewChat: (botId: number | null) => void
+  onDeleted: (id: number) => void
+  /** Cover the page it opens on at every width, as beside the chart. */
+  covers?: boolean
+}
+
+export function BotSidePanel({
+  bot,
+  builtinName,
+  toolkits,
+  surface,
+  activeId,
+  running,
+  state,
+  view,
+  onViewChange,
+  onClose,
+  onSelectChat,
+  onNewChat,
+  onDeleted,
+  covers = false,
+}: BotSidePanelProps) {
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const [beat, setBeat] = useState<MascotBeatCue | null>(null)
+  const [restored, setRestored] = useState<string | null>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const patch = useBotPatch(botRef(bot))
+  const stack = view.pages
+  const page = stack.at(-1) ?? null
+  const setStack = (pages: PanelPage[]) => onViewChange({ ...view, pages })
+  const { name } = bot
+
+  const save = (values: BotValues) => {
+    patch.mutate(values)
+    if ('color' in values || 'face_color' in values || 'shape' in values) {
+      setBeat((last) => ({ kind: 'customize', nonce: (last?.nonce ?? 0) + 1 }))
+    }
+  }
+  const toTop = () => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }
+  const open = (next: PanelPage, draft: string | null = null) => {
+    setStack([...stack, next])
+    setRestored(draft)
+    setEditorOpen(false)
+    patch.reset()
+    toTop()
+  }
+  const restore = (text: string) => open('instructions', text)
+  const back = () => {
+    setStack(stack.slice(0, -1))
+    patch.reset()
+    toTop()
+  }
+  const close = () => {
+    if (motionReduced()) onClose()
+    else setLeaving(true)
+  }
+  const leaveForChat = () => {
+    if (covers || coversChat()) close()
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    if (editorOpen) setEditorOpen(false)
+    else if (stack.length > 0) back()
+    else return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  const onAnimationEnd = (event: AnimationEvent<HTMLElement>) => {
+    if (leaving && event.target === event.currentTarget) onClose()
+  }
+
+  const backLabel = stack.length > 1 ? PAGE_TITLES[stack[stack.length - 2]] : 'Details'
+
+  return (
+    <aside
+      aria-label={name}
+      data-leaving={leaving || undefined}
+      onKeyDown={onKeyDown}
+      onAnimationEnd={onAnimationEnd}
+      className={cn(
+        'side-panel absolute inset-0 z-40 flex h-full min-w-0 flex-col bg-background',
+        !covers &&
+          'md:static md:z-auto md:w-[var(--side-panel-w)] md:shrink-0 md:border-l md:border-foreground/[0.08]'
+      )}
+    >
+      <div className="flex h-[50px] shrink-0 items-start justify-end gap-2.5 px-[13px] pt-[13px]">
+        <button
+          type="button"
+          aria-label="Settings"
+          title="Settings"
+          aria-current={page === 'settings' ? 'page' : undefined}
+          onClick={() => setStack(['settings'])}
+          className={ROUND_BUTTON}
+        >
+          <Settings size={16} className="pointer-events-none" aria-hidden />
+        </button>
+        <button type="button" aria-label="Close" onClick={close} className={ROUND_BUTTON}>
+          <X size={16} className="pointer-events-none" aria-hidden />
+        </button>
+      </div>
+
+      <div ref={bodyRef} className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-7">
+        {page === null ? (
+          <>
+            <PanelHero
+              bot={bot}
+              state={state}
+              beat={beat}
+              editorOpen={editorOpen}
+              onToggleEditor={() => setEditorOpen((current) => !current)}
+              onPatch={save}
+            />
+            <SaveError
+              error={patch.error}
+              className="mx-3.5 mt-3 text-center text-[12px] text-destructive"
+            />
+            <DetailsTab
+              bot={bot}
+              surface={surface}
+              activeId={activeId}
+              locked={running}
+              onPatch={save}
+              onOpen={open}
+              onSelectChat={(id) => {
+                onSelectChat(id)
+                leaveForChat()
+              }}
+              onNewChat={() => {
+                onNewChat(bot.id)
+                leaveForChat()
+              }}
+            />
+          </>
+        ) : (
+          <div data-panel-page={page}>
+            <PageHeader back={backLabel} title={PAGE_TITLES[page]} onBack={back} />
+            <SaveError error={patch.error} className="mb-3 text-[12px] text-destructive" />
+            <PageBody
+              page={page}
+              bot={bot}
+              builtinName={builtinName}
+              toolkits={toolkits}
+              restored={restored}
+              onPatch={save}
+              onOpen={open}
+              onRestore={restore}
+              onDeleted={onDeleted}
+            />
+          </div>
+        )}
+      </div>
+    </aside>
+  )
+}
+
+function SaveError({ error, className }: { error: Error | null; className: string }) {
+  if (!error) return null
+  return (
+    <p role="alert" className={className}>
+      {agentErrorMessage(error, 'Could not save that change')}
+    </p>
+  )
+}
+
+interface PageBodyProps {
+  page: PanelPage
+  bot: AnyBot
+  builtinName: string
+  toolkits: BotToolkit[]
+  restored: string | null
+  onPatch: (values: BotValues) => void
+  onOpen: (page: PanelPage) => void
+  onRestore: (text: string) => void
+  onDeleted: (id: number) => void
+}
+
+function PageBody({
+  page,
+  bot,
+  builtinName,
+  toolkits,
+  restored,
+  onPatch,
+  onOpen,
+  onRestore,
+  onDeleted,
+}: PageBodyProps) {
+  switch (page) {
+    case 'settings':
+      return (
+        <SettingsPage
+          bot={bot}
+          builtinName={builtinName}
+          onOpen={onOpen}
+          onDeleted={isOwnBot(bot) ? onDeleted : undefined}
+        />
+      )
+    case 'instructions':
+      return <InstructionsPage bot={bot} restored={restored} onPatch={onPatch} />
+    case 'tools':
+      return <ToolsPage bot={bot} toolkits={toolkits} onPatch={onPatch} />
+    case 'connectors':
+      return <ConnectorsPage bot={bot} onPatch={onPatch} />
+    case 'history':
+      return <HistoryPage bot={bot} onRestore={onRestore} />
+  }
+}
+
+/** Under the md breakpoint the panel covers the chat instead of sitting beside it. */
+function coversChat(): boolean {
+  return window.matchMedia?.('(max-width: 767px)').matches === true
+}
+
+function motionReduced(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+}

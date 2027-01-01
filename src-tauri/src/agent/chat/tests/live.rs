@@ -40,7 +40,7 @@ pub(super) async fn asked_until_words(h: &Harness, body: Value) -> (i64, Body) {
     }
 }
 
-async fn chat_of(h: &Harness, conv: i64) -> Value {
+pub(super) async fn chat_of(h: &Harness, conv: i64) -> Value {
     let (s, v) = h
         .json("GET", &format!("/agent/api/conversations/{}", conv), None)
         .await;

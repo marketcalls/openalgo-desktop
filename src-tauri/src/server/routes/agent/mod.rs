@@ -1,5 +1,6 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
-//! ([`chat`]), the conversation routes ([`conversations`]), the
+//! ([`chat`]), the conversation routes ([`conversations`]), the bots
+//! ([`bots`]), the
 //! configuration routes ([`config`]: status, catalogue, models, settings),
 //! the ChatGPT plan ([`chatgpt`]), web search ([`websearch`]), the voice
 //! routes ([`voice`]), the external data routes ([`external`]), what the
@@ -14,6 +15,7 @@
 //! 12 MB body.
 
 pub mod audit;
+pub mod bots;
 pub mod chat;
 pub mod chatgpt;
 pub mod config;
@@ -49,6 +51,7 @@ pub const MAX_REQUEST_BYTES: usize = 12_000_000;
 /// configuration routes ([`config::table`]).
 pub fn table() -> Vec<RouteSpec> {
     let mut routes = chat_table();
+    routes.extend(bots::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());

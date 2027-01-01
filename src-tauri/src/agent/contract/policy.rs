@@ -7,7 +7,7 @@
 //! sections. Until they are installed a run gets the safe answer: trading
 //! off, no override, no external data, the shipped voice persona.
 
-use crate::agent::contract::tool::{Capabilities, Surface};
+use crate::agent::contract::tool::{BotScope, Capabilities, Surface};
 use crate::agent::prompts::PromptSection;
 use crate::state::AppState;
 
@@ -50,6 +50,13 @@ impl RunPolicy for DefaultPolicy {
 /// section). A source that cannot build its section returns none and logs:
 /// it costs that section, never the run.
 pub trait SectionSource: Send + Sync {
-    fn sections(&self, app: &AppState, surface: Surface, caps: &Capabilities)
-        -> Vec<PromptSection>;
+    /// The sections of a run on `surface` with `caps`, for the bot `scope`
+    /// narrows it to.
+    fn sections(
+        &self,
+        app: &AppState,
+        surface: Surface,
+        caps: &Capabilities,
+        scope: &BotScope,
+    ) -> Vec<PromptSection>;
 }

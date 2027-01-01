@@ -2,7 +2,9 @@
 //! boundary, against the web's two stand-in servers.
 
 use crate::agent::contract::policy::SectionSource;
-use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{
+    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolOutcome,
+};
 use crate::agent::mcp::prompt::{mcp_prompt_section, ExternalDataSection, MCP_SECTION_KEY};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
@@ -468,7 +470,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
             &ctx(app.clone(), surface, caps),
         );
         assert!(groups.iter().any(|g| g.key == "mcp"));
-        let sections = ExternalDataSection.sections(app, surface, &caps);
+        let sections = ExternalDataSection.sections(app, surface, &caps, &BotScope::default());
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].key, MCP_SECTION_KEY);
     }
@@ -482,7 +484,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     );
     assert!(!groups.iter().any(|g| g.key == "mcp"));
     assert!(ExternalDataSection
-        .sections(app, Surface::Chat, &caps)
+        .sections(app, Surface::Chat, &caps, &BotScope::default())
         .is_empty());
     // Switched on again but with no connector on: still withheld.
     let on = json!({"mcp_enabled": true}).as_object().cloned().unwrap();
@@ -804,5 +806,69 @@ async fn the_toolkit_and_its_section_reach_a_real_run() {
         assert!(
             system.contains("\nSKILLS\n") && tools.contains(&"get_skill_instructions".to_string())
         );
+    }
+}
+
+fn reaching(connectors: &[&str]) -> BotScope {
+    BotScope {
+        connectors: Some(connectors.iter().map(|c| c.to_string()).collect()),
+        ..BotScope::default()
+    }
+}
+
+/// A connector the turn's bot was not given is not named to the model, and
+/// a call that names it all the same sends nothing.
+#[tokio::test]
+async fn a_bot_reaches_only_the_connectors_it_was_given() {
+    let s = setup();
+    let mut c = s.ctx(Surface::Chat, ASKED);
+    c.scope = reaching(&["demo_eod"]);
+    let tools = s.tools(&c);
+    for t in &tools {
+        let told = &t.spec().description;
+        assert!(told.contains("demo_eod") && !told.contains("demo_live"));
+    }
+    let section = ExternalDataSection.sections(&c.app, c.surface, &c.caps, &c.scope);
+    assert!(section[0].body.contains("demo_eod") && !section[0].body.contains("demo_live"));
+    for (tool, args) in [
+        ("list_mcp_tools", json!({"server": "demo_live"})),
+        (
+            "call_mcp_tool",
+            json!({"server": "demo_live", "tool": "history", "arguments": {}}),
+        ),
+    ] {
+        let t = tools.iter().find(|t| t.spec().name == tool).unwrap();
+        t.call(&c, args.as_object().cloned().unwrap()).await;
+    }
+    assert_eq!(s.server.count("initialize"), 0);
+    let given = tools.iter().find(|t| t.spec().name == "list_mcp_tools");
+    let args = json!({"server": "demo_eod"});
+    let args = args.as_object().cloned().unwrap();
+    given.unwrap().call(&c, args).await;
+    assert_eq!(s.server.count("initialize"), 1);
+}
+
+/// A bot given no connector has no external data at all.
+#[tokio::test]
+async fn a_bot_given_no_connector_has_no_external_data_tools() {
+    use crate::agent::chat::tests::harness;
+    use crate::agent::testing::Reply;
+    let h = harness(vec![Reply::Text(vec!["ok"]), Reply::Text(vec!["ok"])]).await;
+    install(
+        h.ctx().agent.mcp(),
+        demo_servers(),
+        &Arc::new(FakeServer::default()),
+        &Arc::new(FakeClock::default()),
+    );
+    for (n, connectors) in [json!(["demo_eod"]), json!([])].into_iter().enumerate() {
+        let bot = json!({"name": "Desk", "connectors": connectors});
+        let (_, v) = h.json("POST", "/agent/api/bots", Some(bot)).await;
+        let ask = json!({"message": "market breadth today", "bot_id": v["data"]["id"]});
+        let (_, _, raw) = h.chat("/agent/api/chat/stream", ask).await;
+        let sent = h.fake.sent()[n].to_string();
+        let given = connectors != json!([]);
+        assert_eq!(sent.contains("\"call_mcp_tool\""), given, "{}", raw);
+        assert_eq!(sent.contains("EXTERNAL DATA (MCP)"), given);
+        assert!(!sent.contains("demo_live"));
     }
 }

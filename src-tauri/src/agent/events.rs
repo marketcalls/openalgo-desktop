@@ -7,14 +7,23 @@
 //! time the socket connects). Only signed-in connections are pushed to.
 //!
 //! `agent_conversations` `{"conversation_id": int, "running": bool}`: an
-//! answer started or ended in that conversation. The web's other events come
-//! with the parts they speak of.
+//! answer started or ended in that conversation. `agent_bots` `{}`: a bot was
+//! made, changed or deleted. The web's other events come with the parts they
+//! speak of.
 
 use crate::state::AppState;
 use serde_json::json;
 
 /// The web's `events.CONVERSATIONS`.
 pub const CONVERSATIONS: &str = "agent_conversations";
+
+/// The web's `events.BOTS`.
+pub const BOTS: &str = "agent_bots";
+
+/// A bot was made, changed or deleted.
+pub fn bots_changed(app: &AppState) {
+    app.ui.emit_signed_in(None, BOTS, &json!({}));
+}
 
 /// An answer started (`running`) or ended in a conversation.
 pub fn turn_changed(app: &AppState, conversation: i64, running: bool) {

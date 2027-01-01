@@ -9,7 +9,7 @@
 
 use super::{shipped, SkillSet};
 use crate::agent::contract::policy::SectionSource;
-use crate::agent::contract::tool::{Capabilities, Surface};
+use crate::agent::contract::tool::{BotScope, Capabilities, Surface};
 use crate::agent::prompts::PromptSection;
 use crate::state::AppState;
 
@@ -67,6 +67,7 @@ impl SectionSource for SkillsSection {
         _app: &AppState,
         surface: Surface,
         _caps: &Capabilities,
+        _scope: &BotScope,
     ) -> Vec<PromptSection> {
         skills_section(&shipped(), surface).into_iter().collect()
     }
