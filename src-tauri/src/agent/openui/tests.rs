@@ -1,8 +1,14 @@
 //! The check of a view against the web's own, program by program, and what a
 //! program made to be slow or deep costs.
 
+use super::budget::{number_text, Budget, TooLarge};
+use super::constant::{constant, scalar, Constant};
 use super::figure_text::is_figure_text;
-use super::labels::names_market_figures;
+use super::figures::Figures;
+use super::labels::{names_market_figure, names_market_figures};
+use super::library::{library, COL};
+use super::parse::{parse, Program};
+use super::tree::{Node, Text, N};
 use super::web_pages::{refusal, WebPages};
 use super::{check, Checked};
 use crate::agent::tools::openui::MAX_MARKUP_CHARS;
@@ -83,24 +89,25 @@ fn every_view_is_answered_as_the_web_answers_it() {
 #[test]
 fn a_figure_written_as_text_is_told_from_a_name() {
     let figures: Value = serde_json::from_str(FIGURES).unwrap();
+    let budget = Budget::default();
     for (list, is_figure) in [("figure", true), ("notFigure", false)] {
         let texts = figures["texts"][list].as_array().unwrap();
         assert!(!texts.is_empty());
         for text in texts {
             let text = text.as_str().unwrap();
-            assert_eq!(is_figure_text(text), is_figure, "{text}");
+            assert_eq!(is_figure_text(text, &budget), Ok(is_figure), "{text}");
         }
     }
     for name in ["360 ONE", "52-week high", "24000 CE", "5PAISA"] {
-        assert!(!is_figure_text(name), "{name}");
+        assert_eq!(is_figure_text(name, &budget), Ok(false), "{name}");
     }
 }
 
 #[test]
 fn a_list_of_labels_is_read_together() {
     let named = |labels: &[&str]| {
-        let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
-        names_market_figures(&labels)
+        let labels: Vec<Text> = labels.iter().map(|label| Text::from(*label)).collect();
+        names_market_figures(&labels, &Budget::default()).unwrap()
     };
     assert_eq!(named(&["Open", "High", "Low", "Close"]), [true; 4]);
     assert_eq!(named(&["Open", "Closed"]), [false; 2]);
@@ -216,5 +223,79 @@ fn a_view_cites_only_pages_the_turn_has_seen() {
             said(&view(private), &noted).starts_with("refused"),
             "{private}"
         );
+    }
+}
+
+fn read(markup: &str) -> Program {
+    parse(markup, library(COL).unwrap(), &Budget::default())
+}
+
+fn name(name: &str) -> N {
+    N::new(Node::Ref(name.into()))
+}
+
+/// Every text, list and node a check makes is paid for before it is made, and
+/// no text grows past the longest program. Whole programs are held to a cap
+/// on their allocations in `tests/it/agent_view_bounds.rs`.
+#[test]
+fn what_a_program_multiplies_is_refused_before_it_is_made() {
+    let program = read(&format!(
+        "half = \"{}\"\nwhole = half + half\nover = whole + \"y\"\nlong = \"{}\"\nnested = \"\" + [[long, 1e300], [long, [long]]]",
+        "x".repeat(10_000),
+        "z".repeat(6_700)
+    ));
+    let statements = &program.statements;
+    let worked_out = |part: &str| constant(&name(part), Some(statements), &Budget::default());
+    let whole = worked_out("whole").unwrap().unwrap();
+    assert_eq!(whole.text().map(str::len), Some(20_000));
+    assert_eq!(worked_out("over"), Err(TooLarge));
+    assert_eq!(worked_out("nested"), Err(TooLarge));
+
+    let budget = Budget::default();
+    let figures = Figures::new(statements, library(COL).unwrap(), &budget);
+    assert_eq!(figures.texts(Some(&name("whole"))).unwrap().len(), 1);
+    assert!(figures.texts(Some(&name("over"))).is_err());
+}
+
+/// A list used under its name many times is paid for each time, and not read
+/// at all where only a word or a yes or no is taken.
+#[test]
+fn a_list_is_paid_for_wherever_its_name_is_read() {
+    let wide = vec!["1"; 4_000].join(",");
+    let used = vec!["wide"; 200].join(",");
+    let program = read(&format!("wide = [{wide}]\nall = [{used}]"));
+    let statements = Some(&program.statements);
+    let budget = Budget::default();
+    let Ok(Some(Constant::List(items))) = constant(&name("wide"), statements, &budget) else {
+        panic!("the list itself is read");
+    };
+    assert_eq!(items.len(), 4_000);
+    assert_eq!(constant(&name("all"), statements, &budget), Err(TooLarge));
+
+    let budget = Budget::default();
+    for _ in 0..10_000 {
+        let is_list = scalar(&name("all"), statements, &budget);
+        assert_eq!(is_list, Ok(Some(Constant::List(Vec::new()))));
+    }
+}
+
+/// A label spelled out can be longer than it is written, and is held to the
+/// same limit; a number is never written out to hundreds of digits.
+#[test]
+fn a_label_and_a_number_do_not_outgrow_the_program() {
+    let budget = Budget::default();
+    assert_eq!(names_market_figure("LTP change %", &budget), Ok(true));
+    assert_eq!(
+        names_market_figure(&"%".repeat(3_000), &budget),
+        Err(TooLarge)
+    );
+    for (number, text) in [
+        (24_000.0, "24000"),
+        (0.05, "0.05"),
+        (-1.5, "-1.5"),
+        (1e300, "1e+300"),
+        (5e-324, "5e-324"),
+    ] {
+        assert_eq!(number_text(number), text);
     }
 }

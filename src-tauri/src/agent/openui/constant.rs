@@ -1,14 +1,13 @@
 //! The value of an expression made of written values and operators only.
 
+use super::budget::{number_text, Budget, Joined, TooLarge};
 use super::parse::{Kind, Statements};
-use super::tree::{Literal, Node, N};
+use super::tree::{Literal, Node, Text, N};
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 /// How long a chain of names, each holding the next, is followed.
 pub const LITERAL_CHAIN: usize = 8;
-
-/// Names one expression may read.
-const MAX_FOLLOWS: usize = 10_000;
 
 /// A worked out value.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,9 +15,9 @@ pub enum Constant {
     Null,
     Flag(bool),
     Number(f64),
-    Text(String),
+    Text(Text),
     List(Vec<Constant>),
-    Object(Vec<(String, Constant)>),
+    Object(Vec<(Text, Constant)>),
 }
 
 impl Constant {
@@ -71,18 +70,23 @@ impl Constant {
         }
     }
 
-    /// The text it is beside another text.
-    fn as_text(&self) -> String {
+    /// Add the text it is beside another text.
+    fn join(&self, text: &mut Joined<'_>) -> Result<(), TooLarge> {
         match self {
-            Constant::Null => String::new(),
-            Constant::Flag(flag) => flag.to_string(),
-            Constant::Number(number) => number.to_string(),
-            Constant::Text(text) => text.clone(),
+            Constant::Null => Ok(()),
+            Constant::Flag(flag) => text.push(if *flag { "true" } else { "false" }),
+            Constant::Number(number) => text.push(&number_text(*number)),
+            Constant::Text(own) => text.push(own),
             Constant::List(items) => {
-                let items: Vec<String> = items.iter().map(Constant::as_text).collect();
-                items.join(",")
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        text.push(",")?;
+                    }
+                    item.join(text)?;
+                }
+                Ok(())
             }
-            Constant::Object(_) => "[object Object]".to_string(),
+            Constant::Object(_) => text.push("[object Object]"),
         }
     }
 }
@@ -93,118 +97,164 @@ impl From<&Literal> for Constant {
             Literal::Null => Constant::Null,
             Literal::Flag(flag) => Constant::Flag(*flag),
             Literal::Number(number) => Constant::Number(*number),
-            Literal::Text(text) => Constant::Text(text.clone()),
+            Literal::Text(text) => Constant::Text(Rc::clone(text)),
         }
     }
 }
+
+type Answer = Result<Option<Constant>, TooLarge>;
 
 /// The value of `node`, or `None` when it reads anything that only the drawn
 /// view knows: what the trader picked, a Query, a call, or a name that is
 /// missing, part of a circle or past the limits.
 ///
 /// With `statements`, a name reads as the value it is given there.
-pub fn constant(node: &N, statements: Option<&Statements>) -> Option<Constant> {
-    let mut reader = Reader {
-        statements,
-        follows: 0,
-        path: Vec::new(),
-    };
-    reader.value(node)
+pub fn constant(node: &N, statements: Option<&Statements>, budget: &Budget) -> Answer {
+    Reader::new(statements, budget).value(node, Want::Whole)
+}
+
+/// [`constant`] where only a word, a number or a yes or no is taken: a list
+/// or an object is told from those and comes back without what it holds.
+pub fn scalar(node: &N, statements: Option<&Statements>, budget: &Budget) -> Answer {
+    Reader::new(statements, budget).value(node, Want::Scalar)
+}
+
+/// What a value is read for.
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    Whole,
+    Scalar,
 }
 
 struct Reader<'a> {
     statements: Option<&'a Statements>,
-    follows: usize,
-    path: Vec<String>,
+    budget: &'a Budget,
+    path: Vec<Text>,
 }
 
-impl Reader<'_> {
-    fn value(&mut self, node: &N) -> Option<Constant> {
-        match &**node {
+impl<'a> Reader<'a> {
+    fn new(statements: Option<&'a Statements>, budget: &'a Budget) -> Reader<'a> {
+        Reader {
+            statements,
+            budget,
+            path: Vec::new(),
+        }
+    }
+
+    fn value(&mut self, node: &N, want: Want) -> Answer {
+        self.budget.visit(node)?;
+        Ok(match &**node {
             Node::Lit(value) => Some(value.into()),
-            Node::Ref(name) => self.named(name),
-            Node::Arr(items) => {
-                let items = items.iter().map(|item| self.value(item));
-                Some(Constant::List(items.collect::<Option<_>>()?))
-            }
-            Node::Obj(entries) => {
-                let entries = entries
-                    .iter()
-                    .map(|(key, value)| Some((key.clone(), self.value(value)?)));
-                Some(Constant::Object(entries.collect::<Option<_>>()?))
-            }
-            Node::Unary { op: "!", operand } => {
-                Some(Constant::Flag(!self.value(operand)?.is_true()))
-            }
-            Node::Unary { operand, .. } => {
-                Some(Constant::Number(-self.value(operand)?.as_number()))
+            Node::Ref(name) => self.named(name, want)?,
+            Node::Arr(_) if want == Want::Scalar => Some(Constant::List(Vec::new())),
+            Node::Obj(_) if want == Want::Scalar => Some(Constant::Object(Vec::new())),
+            Node::Arr(items) => self.list(items)?,
+            Node::Obj(entries) => self.object(entries)?,
+            Node::Unary { op, operand } => {
+                let operand = self.value(operand, Want::Scalar)?;
+                operand.map(|operand| match *op {
+                    "!" => Constant::Flag(!operand.is_true()),
+                    _ => Constant::Number(-operand.as_number()),
+                })
             }
             Node::Binary { op, left, right } => {
-                let (left, right) = (self.value(left)?, self.value(right)?);
-                binary(op, left, right)
+                // Only these show or compare what a list holds.
+                let want = match *op {
+                    "+" | "==" | "!=" => Want::Whole,
+                    "&&" | "||" => want,
+                    _ => Want::Scalar,
+                };
+                match (self.value(left, want)?, self.value(right, want)?) {
+                    (Some(left), Some(right)) => self.binary(op, left, right)?,
+                    _ => None,
+                }
             }
             Node::Ternary {
                 condition,
                 then,
                 otherwise,
-            } => {
-                let chosen = if self.value(condition)?.is_true() {
-                    then
-                } else {
-                    otherwise
-                };
-                self.value(chosen)
-            }
+            } => match self.value(condition, Want::Scalar)? {
+                Some(condition) if condition.is_true() => self.value(then, want)?,
+                Some(_) => self.value(otherwise, want)?,
+                None => None,
+            },
             Node::State(_)
             | Node::Call(_)
             | Node::Member { .. }
             | Node::Index { .. }
             | Node::Assign { .. } => None,
-        }
+        })
     }
 
-    fn named(&mut self, name: &str) -> Option<Constant> {
-        let statement = self.statements?.get(name)?;
-        self.follows += 1;
+    fn list(&mut self, items: &[N]) -> Answer {
+        self.budget.spend(items.len())?;
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(value) = self.value(item, Want::Whole)? else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        Ok(Some(Constant::List(values)))
+    }
+
+    fn object(&mut self, entries: &[(Text, N)]) -> Answer {
+        self.budget.spend(entries.len())?;
+        let mut values = Vec::with_capacity(entries.len());
+        for (key, entry) in entries {
+            let Some(value) = self.value(entry, Want::Whole)? else {
+                return Ok(None);
+            };
+            values.push((Rc::clone(key), value));
+        }
+        Ok(Some(Constant::Object(values)))
+    }
+
+    fn named(&mut self, name: &Text, want: Want) -> Answer {
+        let Some(statement) = self.statements.and_then(|all| all.get(name)) else {
+            return Ok(None);
+        };
         let is_open = statement.kind == Kind::Value
             && self.path.len() < LITERAL_CHAIN
-            && self.follows <= MAX_FOLLOWS
-            && !self.path.iter().any(|above| above == name);
+            && !self.path.contains(name);
         if !is_open {
-            return None;
+            return Ok(None);
         }
-        self.path.push(name.to_string());
-        let value = self.value(&statement.value);
+        self.path.push(Rc::clone(name));
+        let value = self.value(&statement.value, want)?;
         self.path.pop();
-        value
+        Ok(value)
     }
-}
 
-fn binary(op: &str, left: Constant, right: Constant) -> Option<Constant> {
-    let (a, b) = (left.as_number(), right.as_number());
-    let order = a.partial_cmp(&b);
-    let number = match op {
-        "&&" => return Some(if left.is_true() { right } else { left }),
-        "||" => return Some(if left.is_true() { left } else { right }),
-        "==" => return Some(Constant::Flag(equal(&left, &right))),
-        "!=" => return Some(Constant::Flag(!equal(&left, &right))),
-        ">" => return Some(Constant::Flag(order == Some(Ordering::Greater))),
-        "<" => return Some(Constant::Flag(order == Some(Ordering::Less))),
-        ">=" => return Some(Constant::Flag(order.is_some_and(Ordering::is_ge))),
-        "<=" => return Some(Constant::Flag(order.is_some_and(Ordering::is_le))),
-        "+" if left.text().is_some() || right.text().is_some() => {
-            return Some(Constant::Text(left.as_text() + &right.as_text()));
-        }
-        "+" => a + b,
-        "-" => a - b,
-        "*" => a * b,
-        "/" if b != 0.0 => a / b,
-        "%" if b != 0.0 => a % b,
-        "/" | "%" => 0.0,
-        _ => return None,
-    };
-    // Too large to work out.
-    number.is_finite().then_some(Constant::Number(number))
+    fn binary(&self, op: &str, left: Constant, right: Constant) -> Answer {
+        let (a, b) = (left.as_number(), right.as_number());
+        let order = a.partial_cmp(&b);
+        let number = match op {
+            "&&" => return Ok(Some(if left.is_true() { right } else { left })),
+            "||" => return Ok(Some(if left.is_true() { left } else { right })),
+            "==" => return Ok(Some(Constant::Flag(equal(&left, &right)))),
+            "!=" => return Ok(Some(Constant::Flag(!equal(&left, &right)))),
+            ">" => return Ok(Some(Constant::Flag(order == Some(Ordering::Greater)))),
+            "<" => return Ok(Some(Constant::Flag(order == Some(Ordering::Less)))),
+            ">=" => return Ok(Some(Constant::Flag(order.is_some_and(Ordering::is_ge)))),
+            "<=" => return Ok(Some(Constant::Flag(order.is_some_and(Ordering::is_le)))),
+            "+" if left.text().is_some() || right.text().is_some() => {
+                let mut text = Joined::new(self.budget);
+                left.join(&mut text)?;
+                right.join(&mut text)?;
+                return Ok(Some(Constant::Text(text.finish())));
+            }
+            "+" => a + b,
+            "-" => a - b,
+            "*" => a * b,
+            "/" if b != 0.0 => a / b,
+            "%" if b != 0.0 => a % b,
+            "/" | "%" => 0.0,
+            _ => return Ok(None),
+        };
+        // Too large to work out.
+        Ok(number.is_finite().then_some(Constant::Number(number)))
+    }
 }
 
 fn equal(left: &Constant, right: &Constant) -> bool {

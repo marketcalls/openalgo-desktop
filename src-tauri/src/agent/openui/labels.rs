@@ -10,12 +10,15 @@
 //! because its figures come from the web: price-to-book, an issue price,
 //! consumer price inflation, a company's P&L statement.
 
+use super::budget::{Budget, Joined, TooLarge};
+use super::tree::Text;
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// Spellings of one term, each written as the single word the lists below
 /// hold.
-const SPELLINGS: [(&str, &str); 11] = [
+const SPELLINGS: [(&str, &str); 12] = [
     (
         r"\bp\s*(?:&|/|and)\s*l\b|\bpnl\b|\bprofits?\s*(?:&|/|-|and)\s*loss(?:es)?\b",
         " pnl ",
@@ -33,6 +36,7 @@ const SPELLINGS: [(&str, &str); 11] = [
     ),
     (r"\b52[\s-]*(?:weeks?|wks?|w)\b", " yearrange "),
     (r"\b(?:all|life)[\s-]*time\b", " alltime "),
+    ("%", " percent "),
 ];
 
 /// Terms with the word "price" or "P&L" in them that no read here brings.
@@ -88,29 +92,51 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
 
 /// Whether `label` names a company or economic figure of its own, such as
 /// price-to-book, so a market word in the title above it is not about it.
-pub fn names_ordinary_figure(label: &str) -> bool {
+pub fn names_ordinary_figure(label: &str, budget: &Budget) -> Result<bool, TooLarge> {
     let Ok(patterns) = PATTERNS.as_ref() else {
-        return false;
+        return Ok(false);
     };
-    !names_market_figure(label)
-        && (patterns.ordinary.is_match(label) || patterns.web_figure.is_match(label))
+    Ok(!names_market_figure(label, budget)?
+        && (patterns.ordinary.is_match(label) || patterns.web_figure.is_match(label)))
+}
+
+/// `text` with each match of `pattern` written as `word`.
+fn replaced<'t>(
+    text: Cow<'t, str>,
+    pattern: &Regex,
+    word: &str,
+    budget: &Budget,
+) -> Result<Cow<'t, str>, TooLarge> {
+    if !pattern.is_match(&text) {
+        return Ok(text);
+    }
+    let mut out = Joined::new(budget);
+    let mut from = 0;
+    for found in pattern.find_iter(&text) {
+        out.push(text.get(from..found.start()).unwrap_or_default())?;
+        out.push(word)?;
+        from = found.end();
+    }
+    out.push(text.get(from..).unwrap_or_default())?;
+    Ok(Cow::Owned(out.into_string()))
 }
 
 /// Whether `label` names a figure a read brings, so its numbers are never
 /// written: a price, a candle or a figure worked out from them, volume, open
 /// interest, a Greek or P&L.
-pub fn names_market_figure(label: &str) -> bool {
+pub fn names_market_figure(label: &str, budget: &Budget) -> Result<bool, TooLarge> {
     let Ok(patterns) = PATTERNS.as_ref() else {
-        return true;
+        return Ok(true);
     };
-    let mut text = label.to_string();
+    let mut text = Cow::Borrowed(label);
     for (pattern, word) in &patterns.spellings {
-        text = pattern.replace_all(&text, *word).into_owned();
+        text = replaced(text, pattern, word, budget)?;
     }
-    let text = text.replace('%', " percent ");
-    let text = patterns.ordinary.replace_all(&text, " \u{25a1} ");
+    let text = replaced(text, &patterns.ordinary, " \u{25a1} ", budget)?;
+    // Its words are copied in small letters below, three times at most.
+    budget.text(text.len() * 3)?;
     if tokens(&text).any(|token| listed(ALWAYS, &token.to_lowercase())) {
-        return true;
+        return Ok(true);
     }
     let names_one = |part: &&str| names_one(patterns, part);
     let parts: Vec<&str> = text
@@ -118,10 +144,10 @@ pub fn names_market_figure(label: &str) -> bool {
         .filter(|part| !part.trim().is_empty())
         .collect();
     let every_part = parts.len() < 2 || parts.iter().all(names_one);
-    parts
+    let mut each = parts
         .iter()
-        .filter(|part| every_part || tokens(part).count() > 1)
-        .any(names_one)
+        .filter(|part| every_part || tokens(part).count() > 1);
+    Ok(each.any(names_one))
 }
 
 /// Whether every word of a label's part names a market figure or qualifies
@@ -158,7 +184,8 @@ fn qualifies(patterns: &Patterns, token: &str, word: &str) -> bool {
 /// `Open`, `High`, `Low` and `Close` are also words for tickets and risk
 /// levels, so a bare one counts only when the list holds a candle's pair: an
 /// open or close beside a high or low.
-pub fn names_market_figures(labels: &[String]) -> Vec<bool> {
+pub fn names_market_figures(labels: &[Text], budget: &Budget) -> Result<Vec<bool>, TooLarge> {
+    budget.text(labels.iter().map(|label| label.len()).sum())?;
     let bare: Vec<String> = labels
         .iter()
         .map(|label| label.trim().to_lowercase())
@@ -167,6 +194,8 @@ pub fn names_market_figures(labels: &[String]) -> Vec<bool> {
     let is_candle = holds(["open", "close"]) && holds(["high", "low"]);
     let is_ambiguous = |label: &str| matches!(label, "open" | "close" | "high" | "low");
     let each = labels.iter().zip(&bare);
-    each.map(|(label, bare)| names_market_figure(label) && (is_candle || !is_ambiguous(bare)))
-        .collect()
+    each.map(|(label, bare)| {
+        Ok(names_market_figure(label, budget)? && (is_candle || !is_ambiguous(bare)))
+    })
+    .collect()
 }

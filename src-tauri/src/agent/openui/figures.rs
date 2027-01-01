@@ -11,13 +11,15 @@
 //! price, a candle, volume, open interest, a Greek or P&L is never written,
 //! and a `$variable` holds what the trader picks, never a figure.
 
+use super::budget::{number_text, Budget, Joined, TooLarge};
 use super::figure_text::is_figure_text;
 use super::labels::{names_market_figure, names_market_figures, names_ordinary_figure};
 use super::library::{Library, Parameter, FIGURE};
-use super::names::{index_key, settled, Budget, TooLarge, MAX_PATH};
+use super::names::{index_key, settled, MAX_PATH};
 use super::parse::{Kind, Statements};
-use super::tree::{children, identity, walk, Call, Literal, Node, N};
+use super::tree::{children, identity, walk, Call, Literal, Node, Text, N};
 use crate::agent::settings::pyrepr::repr_str;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -59,11 +61,11 @@ pub struct Held {
 }
 
 impl Held {
-    fn is_figure(&self) -> bool {
+    fn is_figure(&self, budget: &Budget) -> Answer<bool> {
         match &self.value {
-            Literal::Text(text) => is_figure_text(text),
-            Literal::Number(_) => true,
-            Literal::Null | Literal::Flag(_) => false,
+            Literal::Text(text) => is_figure_text(text, budget),
+            Literal::Number(_) => Ok(true),
+            Literal::Null | Literal::Flag(_) => Ok(false),
         }
     }
 }
@@ -71,12 +73,21 @@ impl Held {
 /// A field or an index still to follow into a value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Step {
-    Field(String),
+    Field(Text),
     /// The entry it names, or `None` when only the drawn view knows it.
-    At(Option<String>),
+    At(Option<Text>),
 }
 
 type Path = Vec<Step>;
+
+/// The text of `path`, which is read wherever it is compared.
+fn path_text(path: &[Step]) -> usize {
+    let each = path.iter().map(|step| match step {
+        Step::Field(key) | Step::At(Some(key)) => key.len(),
+        Step::At(None) => 0,
+    });
+    each.sum()
+}
 
 /// `path` as one item of a list is followed.
 ///
@@ -90,14 +101,14 @@ fn in_item(path: &[Step]) -> Path {
     path
 }
 
-fn entries(entries: &[(String, N)], path: &[Step]) -> Vec<(N, Path)> {
+fn entries(entries: &[(Text, N)], path: &[Step]) -> Vec<(N, Path)> {
     let Some((first, rest)) = path.split_first() else {
         let every = entries
             .iter()
             .map(|(_, value)| (Rc::clone(value), Path::new()));
         return every.collect();
     };
-    let is_named = |name: &String| match first {
+    let is_named = |name: &Text| match first {
         Step::Field(own) | Step::At(Some(own)) => own == name,
         Step::At(None) => true,
     };
@@ -110,15 +121,15 @@ fn entries(entries: &[(String, N)], path: &[Step]) -> Vec<(N, Path)> {
 /// The argument of a function that its answer shows, with the path to follow
 /// into it.
 fn passed_on(call: &Call, path: &[Step]) -> Option<(N, Path)> {
-    if let ("Each", [_, _, drawn, ..]) = (call.name.as_str(), call.args.as_slice()) {
+    if let ("Each", [_, _, drawn, ..]) = (&*call.name, call.args.as_slice()) {
         return Some((Rc::clone(drawn), in_item(path)));
     }
     let first = call.args.first()?;
-    if !PASSES_ON.contains(&call.name.as_str()) {
+    if !PASSES_ON.contains(&&*call.name) {
         return None;
     }
     let mut inside = path.to_vec();
-    if matches!(call.name.as_str(), "First" | "Last") {
+    if matches!(&*call.name, "First" | "Last") {
         inside.insert(0, Step::At(None));
     }
     Some((Rc::clone(first), inside))
@@ -134,7 +145,7 @@ fn parts(node: &Node, path: &[Step]) -> Vec<(N, Path)> {
     };
     match node {
         Node::Member { target, field } => {
-            vec![(Rc::clone(target), after(Step::Field(field.clone())))]
+            vec![(Rc::clone(target), after(Step::Field(Rc::clone(field))))]
         }
         Node::Index { target, index } => {
             vec![(Rc::clone(target), after(Step::At(index_key(index))))]
@@ -165,7 +176,7 @@ fn parts(node: &Node, path: &[Step]) -> Vec<(N, Path)> {
 struct Reader<'a> {
     statements: &'a Statements,
     budget: &'a Budget,
-    seen: HashSet<(String, Path, bool)>,
+    seen: HashSet<(Text, Path, bool)>,
 }
 
 /// A node to read, how many `$variables` led to it, and the path into it.
@@ -185,10 +196,7 @@ impl<'a> Reader<'a> {
         let mut held = Vec::new();
         let mut pending: Vec<Pending> = vec![(Rc::clone(node), 0, Path::new())];
         while let Some((node, variables, path)) = pending.pop() {
-            self.budget.spend(1)?;
-            if path.len() > MAX_PATH {
-                return Err(TooLarge);
-            }
+            self.look_into(&node, &path)?;
             let mut next: Vec<Pending> = Vec::new();
             match &*node {
                 Node::Lit(value) => {
@@ -236,6 +244,16 @@ impl<'a> Reader<'a> {
         Ok(held)
     }
 
+    /// Pay for a node and for what is made of it: each part under it, with
+    /// what is left of the path.
+    fn look_into(&self, node: &Node, path: &[Step]) -> Result<(), TooLarge> {
+        if path.len() > MAX_PATH {
+            return Err(TooLarge);
+        }
+        self.budget.visit(node)?;
+        self.budget.spend(node.width() * (path.len() + 1))
+    }
+
     /// What a name or a `$variable` stands for.
     fn named(
         &mut self,
@@ -244,16 +262,18 @@ impl<'a> Reader<'a> {
         variables: usize,
     ) -> Result<Option<Pending>, TooLarge> {
         let (name, variables) = match node {
-            Node::State(name) => (format!("${name}"), variables + 1),
-            Node::Ref(name) => (name.clone(), variables),
+            Node::State(name) => (name, variables + 1),
+            Node::Ref(name) => (name, variables),
             _ => return Ok(None),
         };
-        let found = self.statements.get(&name);
+        let found = self.statements.get(name);
         let found = found.filter(|s| matches!(s.kind, Kind::Value | Kind::State));
         let Some(statement) = found else {
             return Ok(None);
         };
-        let reached = (name, path.clone(), variables > 0);
+        self.budget.spend(path.len())?;
+        self.budget.text(path_text(&path))?;
+        let reached = (Rc::clone(name), path.clone(), variables > 0);
         if self.seen.contains(&reached) {
             return Ok(None);
         }
@@ -311,7 +331,12 @@ impl<'a> Reader<'a> {
                 (Some(Literal::Number(a)), Some(Literal::Number(b))) => {
                     Some(Literal::Number(a + b))
                 }
-                (Some(left), Some(right)) => Some(Literal::Text(shown(&left) + &shown(&right))),
+                (Some(left), Some(right)) => {
+                    let mut text = Joined::new(self.budget);
+                    text.push(&shown(&left))?;
+                    text.push(&shown(&right))?;
+                    Some(Literal::Text(text.finish()))
+                }
                 _ => None,
             },
             _ => None,
@@ -322,23 +347,18 @@ impl<'a> Reader<'a> {
 
     /// Whether a Query's answer can reach `node`'s value.
     fn reads(&self, node: &N) -> Result<bool, TooLarge> {
-        let mut seen: HashSet<(String, Path)> = HashSet::new();
+        let mut seen: HashSet<(Text, Path)> = HashSet::new();
         let mut pending: Vec<(N, Path)> = vec![(Rc::clone(node), Path::new())];
         while let Some((part, path)) = pending.pop() {
-            self.budget.spend(1)?;
-            if path.len() > MAX_PATH {
-                return Err(TooLarge);
-            }
+            self.look_into(&part, &path)?;
             match &*part {
                 Node::Ref(name) | Node::State(name) => {
-                    let name = match &*part {
-                        Node::State(_) => format!("${name}"),
-                        _ => name.clone(),
-                    };
-                    let Some(statement) = self.statements.get(&name) else {
+                    let Some(statement) = self.statements.get(name) else {
                         continue;
                     };
-                    if !seen.insert((name, path.clone())) {
+                    self.budget.spend(path.len())?;
+                    self.budget.text(path_text(&path))?;
+                    if !seen.insert((Rc::clone(name), path.clone())) {
                         continue;
                     }
                     if statement.kind == Kind::Query {
@@ -346,7 +366,7 @@ impl<'a> Reader<'a> {
                     }
                     pending.push((Rc::clone(&statement.value), path));
                 }
-                Node::Call(call) if path.is_empty() || call.name == "Each" => {
+                Node::Call(call) if path.is_empty() || &*call.name == "Each" => {
                     let each = call.args.iter();
                     pending.extend(each.map(|arg| (Rc::clone(arg), Path::new())));
                 }
@@ -361,12 +381,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn shown(value: &Literal) -> String {
+fn shown(value: &Literal) -> Cow<'_, str> {
     match value {
-        Literal::Text(text) => text.clone(),
-        Literal::Number(number) => number.to_string(),
-        Literal::Flag(flag) => flag.to_string(),
-        Literal::Null => String::new(),
+        Literal::Text(text) => Cow::Borrowed(text),
+        Literal::Number(number) => Cow::Owned(number_text(*number)),
+        Literal::Flag(true) => Cow::Borrowed("true"),
+        Literal::Flag(false) => Cow::Borrowed("false"),
+        Literal::Null => Cow::Borrowed(""),
     }
 }
 
@@ -385,12 +406,15 @@ pub struct Figures<'a> {
     budget: &'a Budget,
     stands_for: HashMap<usize, (N, N)>,
     written: HashMap<usize, (bool, bool)>,
-    named_parts: HashMap<String, bool>,
+    named_parts: HashMap<Text, bool>,
     entries: HashMap<usize, Rc<[bool]>>,
-    markets: HashMap<usize, Rc<[(usize, String)]>>,
+    markets: HashMap<usize, MarketLabels>,
 }
 
 type Answer<T> = Result<T, TooLarge>;
+
+/// The labels of a list that name a market figure, by where they stand.
+type MarketLabels = Rc<[(usize, Text)]>;
 
 impl<'a> Figures<'a> {
     pub fn new(
@@ -419,7 +443,7 @@ impl<'a> Figures<'a> {
     }
 
     /// Every piece of written text `node` can show.
-    pub fn texts(&self, node: Option<&N>) -> Answer<Vec<String>> {
+    pub fn texts(&self, node: Option<&N>) -> Answer<Vec<Text>> {
         let held = self.held(node)?.into_iter();
         let texts = held.filter_map(|part| match part.value {
             Literal::Text(text) => Some(text),
@@ -430,7 +454,7 @@ impl<'a> Figures<'a> {
 
     /// The arguments of a component by the name of their parameter.
     pub fn arguments<'c>(&self, call: &'c Call) -> Vec<(&'a Parameter, &'c N)> {
-        let parameters = match self.library.parameters.get(&call.name) {
+        let parameters = match self.library.parameters.get(&*call.name) {
             Some(parameters) if !call.at => parameters.as_slice(),
             _ => &[],
         };
@@ -461,6 +485,7 @@ impl<'a> Figures<'a> {
     /// [`settled`], once for each node: the other answers are kept by what it
     /// returns.
     fn settled(&mut self, node: &N) -> Answer<N> {
+        self.budget.spend(1)?;
         if let Some((_, settled)) = self.stands_for.get(&identity(node)) {
             return Ok(Rc::clone(settled));
         }
@@ -481,23 +506,14 @@ impl<'a> Figures<'a> {
         if let Some(known) = self.written.get(&identity(&node)) {
             return Ok(*known);
         }
-        let held = self.held(Some(&node))?;
-        let figures: Vec<&Held> = held.iter().filter(|part| part.is_figure()).collect();
-        let through_state = figures.iter().any(|part| part.through_state);
-        let found = (!figures.is_empty(), through_state);
+        let mut found = (false, false);
+        for part in self.held(Some(&node))? {
+            if part.is_figure(self.budget)? {
+                found = (true, found.1 || part.through_state);
+            }
+        }
         self.written.insert(identity(&node), found);
         Ok(found)
-    }
-
-    fn items(&mut self, node: Option<&N>) -> Answer<Vec<N>> {
-        let Some(node) = node else {
-            return Ok(Vec::new());
-        };
-        let listed = self.settled(node)?;
-        Ok(match &*listed {
-            Node::Arr(items) => items.clone(),
-            _ => Vec::new(),
-        })
     }
 
     fn figures_of<'c>(&self, call: &'c Call) -> Vec<(&'a Parameter, &'c N)> {
@@ -528,8 +544,10 @@ impl<'a> Figures<'a> {
         let args = self.arguments(call);
         for name in ["label", "name"] {
             let texts = self.texts(argument(&args, name))?;
-            if texts.iter().any(|label| names_ordinary_figure(label)) {
-                return Ok(true);
+            for label in &texts {
+                if names_ordinary_figure(label, self.budget)? {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
@@ -539,7 +557,7 @@ impl<'a> Figures<'a> {
     /// does not already name as an ordinary one.
     fn written_inside(&mut self, node: &N) -> Answer<bool> {
         for part in walk(node) {
-            self.budget.spend(1)?;
+            self.budget.visit(part)?;
             let found = match &**part {
                 Node::Call(call) if call.is_component() => {
                     self.part_writes(call)? && !self.names_ordinary(call)?
@@ -554,13 +572,13 @@ impl<'a> Figures<'a> {
         Ok(false)
     }
 
-    fn named_part_writes(&mut self, name: &str) -> Answer<bool> {
+    fn named_part_writes(&mut self, name: &Text) -> Answer<bool> {
         if let Some(known) = self.named_parts.get(name) {
             return Ok(*known);
         }
         // A name read in a circle is refused as undefined, so this only ends
         // the walk.
-        self.named_parts.insert(name.to_string(), false);
+        self.named_parts.insert(Rc::clone(name), false);
         let statements = self.statements;
         let value = statements.get(name).filter(|s| s.kind == Kind::Value);
         let Some(statement) = value else {
@@ -569,24 +587,26 @@ impl<'a> Figures<'a> {
         self.budget.enter()?;
         let found = self.written_inside(&statement.value)?;
         self.budget.leave();
-        self.named_parts.insert(name.to_string(), found);
+        self.named_parts.insert(Rc::clone(name), found);
         Ok(found)
     }
 
     /// The first label of `call` that names a market figure whose number is
     /// written.
-    fn market_label(&mut self, call: &Call) -> Answer<Option<String>> {
+    fn market_label(&mut self, call: &Call) -> Answer<Option<Text>> {
         let args = self.arguments(call);
         for name in NAMES {
             for text in self.texts(argument(&args, name))? {
-                if names_market_figure(&text) && self.writes_somewhere(call)? {
+                if names_market_figure(&text, self.budget)? && self.writes_somewhere(call)? {
                     return Ok(Some(text));
                 }
             }
         }
         for (name, figures) in AXIS_NAMES {
             for text in self.texts(argument(&args, name))? {
-                if names_market_figure(&text) && self.writes(argument(&args, figures))?.0 {
+                if names_market_figure(&text, self.budget)?
+                    && self.writes(argument(&args, figures))?.0
+                {
                     return Ok(Some(text));
                 }
             }
@@ -609,11 +629,12 @@ impl<'a> Figures<'a> {
 
     /// The first row, column or entry label that names a market figure
     /// written beside it.
-    fn market_entry(&mut self, call: &Call, args: &[(&Parameter, &N)]) -> Answer<Option<String>> {
+    fn market_entry(&mut self, call: &Call, args: &[(&Parameter, &N)]) -> Answer<Option<Text>> {
         let own = self.figures_of(call).into_iter();
         let mut lists: Vec<N> = own.map(|(_, node)| Rc::clone(node)).collect();
-        for part in self.items(argument(args, "series"))? {
-            let series = self.settled(&part)?;
+        let listed = self.argument_list(args, "series")?;
+        for part in written_items(listed.as_ref()) {
+            let series = self.settled(part)?;
             if let Some(series) = series.call() {
                 let drawn = self.figures_of(series).into_iter();
                 lists.extend(drawn.map(|(_, node)| Rc::clone(node)));
@@ -625,16 +646,25 @@ impl<'a> Figures<'a> {
                 return Ok(found);
             }
         }
-        if call.name == "Table" {
+        if &*call.name == "Table" {
             return self.market_row(args);
         }
         Ok(None)
     }
 
-    fn market_row(&mut self, args: &[(&Parameter, &N)]) -> Answer<Option<String>> {
+    /// What the argument `name` stands for.
+    fn argument_list(&mut self, args: &[(&Parameter, &N)], name: &str) -> Answer<Option<N>> {
+        let Some(node) = argument(args, name) else {
+            return Ok(None);
+        };
+        Ok(Some(self.settled(node)?))
+    }
+
+    fn market_row(&mut self, args: &[(&Parameter, &N)]) -> Answer<Option<Text>> {
         let mut columns: Vec<N> = Vec::new();
-        for part in self.items(argument(args, "columns"))? {
-            let column = self.settled(&part)?;
+        let listed = self.argument_list(args, "columns")?;
+        for part in written_items(listed.as_ref()) {
+            let column = self.settled(part)?;
             if let Some(column) = column.call() {
                 columns.extend(argument(&self.arguments(column), "values").cloned());
             }
@@ -650,7 +680,7 @@ impl<'a> Figures<'a> {
 
     /// The first market label of a list whose entry in one of `lists` is
     /// written.
-    fn written_beside(&mut self, labels: Option<&N>, lists: &[N]) -> Answer<Option<String>> {
+    fn written_beside(&mut self, labels: Option<&N>, lists: &[N]) -> Answer<Option<Text>> {
         let Some(labels) = labels else {
             return Ok(None);
         };
@@ -666,11 +696,11 @@ impl<'a> Figures<'a> {
             }
             self.budget.spend(positions.len())?;
             let entries = self.written_entries(&listed)?;
-            let one_answer = self.items(Some(&listed))?.is_empty();
+            let one_answer = written_items(Some(&listed)).is_empty();
             for (at, text) in positions.iter() {
                 let at = if one_answer { 0 } else { *at };
                 if entries.get(at) == Some(&true) {
-                    return Ok(Some(text.clone()));
+                    return Ok(Some(Rc::clone(text)));
                 }
             }
         }
@@ -683,12 +713,13 @@ impl<'a> Figures<'a> {
         if let Some(known) = self.entries.get(&identity(listed)) {
             return Ok(Rc::clone(known));
         }
-        let mut items = self.items(Some(listed))?;
-        if items.is_empty() {
-            items.push(Rc::clone(listed));
-        }
+        let items = match written_items(Some(listed)) {
+            [] => std::slice::from_ref(listed),
+            items => items,
+        };
+        self.budget.spend(items.len())?;
         let mut written = Vec::with_capacity(items.len());
-        for item in &items {
+        for item in items {
             written.push(self.writes(Some(item))?.0);
         }
         let written: Rc<[bool]> = written.into();
@@ -696,22 +727,30 @@ impl<'a> Figures<'a> {
         Ok(written)
     }
 
-    fn market_positions(&mut self, node: &N) -> Answer<Rc<[(usize, String)]>> {
+    fn market_positions(&mut self, node: &N) -> Answer<MarketLabels> {
         let listed = self.settled(node)?;
         if let Some(known) = self.markets.get(&identity(&listed)) {
             return Ok(Rc::clone(known));
         }
-        let mut labels = Vec::new();
-        for item in self.items(Some(&listed))? {
-            let first = self.texts(Some(&item))?.into_iter().next();
-            labels.push(first.unwrap_or_default());
+        let mut labels: Vec<Text> = Vec::new();
+        for item in written_items(Some(&listed)) {
+            let first = self.texts(Some(item))?.into_iter().next();
+            labels.push(first.unwrap_or_else(|| "".into()));
         }
-        let flags = names_market_figures(&labels);
+        let flags = names_market_figures(&labels, self.budget)?;
         let named = labels.into_iter().enumerate().zip(flags);
         let named = named.filter_map(|(label, is_market)| is_market.then_some(label));
-        let named: Rc<[(usize, String)]> = named.collect();
+        let named: MarketLabels = named.collect();
         self.markets.insert(identity(&listed), Rc::clone(&named));
         Ok(named)
+    }
+}
+
+/// The items of a written list, none for anything else.
+fn written_items(listed: Option<&N>) -> &[N] {
+    match listed.map(|listed| &**listed) {
+        Some(Node::Arr(items)) => items,
+        _ => &[],
     }
 }
 

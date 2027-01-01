@@ -5,17 +5,13 @@
 //! [`without_loops`] replaces a loop over a written list by what it draws for
 //! each item, so a check sees the same parts with and without a loop.
 
+use super::budget::{number_text, Budget, TooLarge};
 use super::constant::LITERAL_CHAIN;
 use super::parse::{Kind, Program, Statement, Statements};
-use super::tree::{free_names_in, rebuilt, walk, Call, Literal, Node, N};
-use std::cell::Cell;
+use super::tree::{free_names_in, rebuilt, walk, Call, Literal, Node, Text, N};
+use indexmap::IndexSet;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
-
-/// Nodes one program's check may visit. A view of the longest markup visits
-/// a tenth of this; a list reused by hundreds of parts would multiply without
-/// end.
-const MAX_STEPS: usize = 300_000;
 
 /// How many fields and indexes into one value are followed.
 pub const MAX_PATH: usize = 32;
@@ -23,57 +19,12 @@ pub const MAX_PATH: usize = 32;
 /// The most nodes the loops of one program are written out to.
 const MAX_WRITTEN_OUT: usize = 30_000;
 
-/// How many calls of one another a check may be inside, so a program built
-/// for it cannot use up the stack.
-const MAX_LEVELS: usize = 150;
-
-/// The program reuses its lists and names more than one check may follow.
-#[derive(Debug, PartialEq, Eq)]
-pub struct TooLarge;
-
-/// The steps left to one check.
-pub struct Budget {
-    left: Cell<usize>,
-    level: Cell<usize>,
-}
-
-impl Default for Budget {
-    fn default() -> Budget {
-        Budget {
-            left: Cell::new(MAX_STEPS),
-            level: Cell::new(0),
-        }
-    }
-}
-
-impl Budget {
-    pub fn spend(&self, steps: usize) -> Result<(), TooLarge> {
-        let left = self.left.get().checked_sub(steps).ok_or(TooLarge)?;
-        self.left.set(left);
-        Ok(())
-    }
-
-    /// Go one call deeper, for one step. [`Budget::leave`] comes back.
-    pub fn enter(&self) -> Result<(), TooLarge> {
-        self.spend(1)?;
-        if self.level.get() >= MAX_LEVELS {
-            return Err(TooLarge);
-        }
-        self.level.set(self.level.get() + 1);
-        Ok(())
-    }
-
-    pub fn leave(&self) {
-        self.level.set(self.level.get().saturating_sub(1));
-    }
-}
-
 /// The entry a written index names, or `None` when only the drawn view knows
 /// it.
-pub fn index_key(index: &Node) -> Option<String> {
+pub fn index_key(index: &Node) -> Option<Text> {
     match index {
-        Node::Lit(Literal::Text(text)) => Some(text.clone()),
-        Node::Lit(Literal::Number(number)) => Some(number.to_string()),
+        Node::Lit(Literal::Text(text)) => Some(Rc::clone(text)),
+        Node::Lit(Literal::Number(number)) => Some(number_text(*number).into()),
         _ => None,
     }
 }
@@ -105,11 +56,11 @@ fn settled_at(
     node: &N,
     depth: usize,
 ) -> Result<N, TooLarge> {
-    budget.spend(1)?;
     let node = resolved(statements, node);
+    budget.visit(&node)?;
     let (target, key, is_field) = match &*node {
         _ if depth > MAX_PATH => return Ok(node),
-        Node::Member { target, field } => (target, Some(field.clone()), true),
+        Node::Member { target, field } => (target, Some(Rc::clone(field)), true),
         Node::Index { target, index } => (target, index_key(index), false),
         _ => return Ok(node),
     };
@@ -122,7 +73,7 @@ fn settled_at(
         (Node::Arr(items), Some(field)) if is_field => {
             budget.spend(items.len())?;
             let fields = items.iter().map(|item| {
-                let (target, field) = (Rc::clone(item), field.clone());
+                let (target, field) = (Rc::clone(item), Rc::clone(&field));
                 Rc::new(Node::Member { target, field })
             });
             return Ok(Rc::new(Node::Arr(fields.collect())));
@@ -139,14 +90,14 @@ fn settled_at(
     }
 }
 
-type Names = Rc<BTreeSet<String>>;
+type Names = Rc<BTreeSet<Text>>;
 
 /// The variables of the `@Each` calls an expression draws, through the names
 /// it reads.
 struct LoopVariables<'a> {
     statements: &'a Statements,
     budget: &'a Budget,
-    named: HashMap<String, Names>,
+    named: HashMap<Text, Names>,
 }
 
 impl<'a> LoopVariables<'a> {
@@ -160,28 +111,30 @@ impl<'a> LoopVariables<'a> {
 
     /// Those of `node`, in which `bound` are the variables of the loops
     /// around it.
-    fn inside(&mut self, node: &N, bound: &[String]) -> Result<BTreeSet<String>, TooLarge> {
+    fn inside(&mut self, node: &N, bound: &[Text]) -> Result<BTreeSet<Text>, TooLarge> {
         let mut found = BTreeSet::new();
         for part in walk(node) {
-            self.budget.spend(1)?;
+            self.budget.visit(part)?;
             if let Some((_, item, _)) = part.call().and_then(Call::loop_parts) {
-                found.insert(item.to_string());
+                found.insert(Rc::clone(item));
             }
         }
-        let names: BTreeSet<String> = free_names_in(node, bound).into_iter().collect();
+        let names: BTreeSet<Text> = free_names_in(node, bound).into_iter().collect();
         for name in names {
-            found.extend(self.named(&name)?.iter().cloned());
+            let inside = self.named(&name)?;
+            self.budget.spend(inside.len())?;
+            found.extend(inside.iter().cloned());
         }
         Ok(found)
     }
 
-    fn named(&mut self, name: &str) -> Result<Names, TooLarge> {
+    fn named(&mut self, name: &Text) -> Result<Names, TooLarge> {
         if let Some(known) = self.named.get(name) {
             return Ok(Rc::clone(known));
         }
         // A name that reads itself draws nothing, so an empty answer only
         // ends the walk.
-        self.named.insert(name.to_string(), Names::default());
+        self.named.insert(Rc::clone(name), Names::default());
         let statements = self.statements;
         let drawn = statements.get(name).filter(|s| s.kind == Kind::Value);
         let Some(statement) = drawn else {
@@ -190,25 +143,22 @@ impl<'a> LoopVariables<'a> {
         self.budget.enter()?;
         let found: Names = Rc::new(self.inside(&statement.value, &[])?);
         self.budget.leave();
-        self.named.insert(name.to_string(), Rc::clone(&found));
+        self.named.insert(Rc::clone(name), Rc::clone(&found));
         Ok(found)
     }
 }
 
 /// A variable that an `@Each` shares with one inside it, where only the outer
 /// item is seen.
-pub fn reused_loop_variable(
-    program: &Program,
-    budget: &Budget,
-) -> Result<Option<String>, TooLarge> {
+pub fn reused_loop_variable(program: &Program, budget: &Budget) -> Result<Option<Text>, TooLarge> {
     let mut variables = LoopVariables::new(&program.statements, budget);
     for (_, _, call) in program.calls() {
         let Some((_, item, drawn)) = call.loop_parts() else {
             continue;
         };
-        let bound = [item.to_string()];
+        let bound = [Rc::clone(item)];
         if variables.inside(drawn, &bound)?.contains(item) {
-            return Ok(Some(item.to_string()));
+            return Ok(Some(Rc::clone(item)));
         }
     }
     Ok(None)
@@ -222,20 +172,25 @@ pub fn reused_loop_variable(
 /// name is a variable only inside a loop of its own statement.
 #[derive(Clone, Default)]
 struct Around {
-    items: BTreeMap<String, N>,
-    variables: BTreeSet<String>,
+    items: BTreeMap<Text, N>,
+    variables: BTreeSet<Text>,
     /// The names written out to reach the node.
-    names: BTreeSet<String>,
+    names: BTreeSet<Text>,
 }
 
 impl Around {
+    fn copied(&self, budget: &Budget) -> Result<Around, TooLarge> {
+        budget.spend(self.items.len() + self.variables.len() + self.names.len())?;
+        Ok(self.clone())
+    }
+
     /// Around what a loop over `variable` draws of `item`.
-    fn inside(&self, variable: &str, item: &N) -> Around {
-        let mut inside = self.clone();
-        let items = inside.items.entry(variable.to_string());
+    fn inside(&self, variable: &Text, item: &N, budget: &Budget) -> Result<Around, TooLarge> {
+        let mut inside = self.copied(budget)?;
+        let items = inside.items.entry(Rc::clone(variable));
         items.or_insert_with(|| Rc::clone(item));
-        inside.variables.insert(variable.to_string());
-        inside
+        inside.variables.insert(Rc::clone(variable));
+        Ok(inside)
     }
 }
 
@@ -266,17 +221,17 @@ struct Loops<'a> {
     out: Statements,
     variables: LoopVariables<'a>,
     left: usize,
-    visited: HashSet<String>,
-    complete: HashSet<String>,
+    visited: HashSet<Text>,
+    complete: HashSet<Text>,
 }
 
 impl Loops<'_> {
-    fn statement(&mut self, name: &str) -> Result<(), TooLarge> {
+    fn statement(&mut self, name: &Text) -> Result<(), TooLarge> {
         let source = self.source;
         let Some(statement) = source.get(name) else {
             return Ok(());
         };
-        if !self.visited.insert(name.to_string()) {
+        if !self.visited.insert(Rc::clone(name)) {
             return Ok(());
         }
         let value = self.node(&statement.value, &Around::default())?;
@@ -290,6 +245,8 @@ impl Loops<'_> {
     /// for.
     fn node(&mut self, node: &N, around: &Around) -> Result<N, TooLarge> {
         self.budget.enter()?;
+        // What is under it is made anew when a loop's item stands in it.
+        self.budget.spend(node.width())?;
         let call = node.call();
         let written = match &**node {
             Node::Ref(name) => self.name(node, name, around)?,
@@ -302,7 +259,7 @@ impl Loops<'_> {
         Ok(written)
     }
 
-    fn name(&mut self, node: &N, name: &str, around: &Around) -> Result<N, TooLarge> {
+    fn name(&mut self, node: &N, name: &Text, around: &Around) -> Result<N, TooLarge> {
         let source = self.source;
         let statement = source.get(name);
         if around.variables.contains(name) {
@@ -325,9 +282,9 @@ impl Loops<'_> {
         if !around.items.keys().any(|variable| drawn.contains(variable)) {
             return Ok(Rc::clone(node));
         }
-        let mut within = around.clone();
+        let mut within = around.copied(self.budget)?;
         within.variables.clear();
-        within.names.insert(name.to_string());
+        within.names.insert(Rc::clone(name));
         self.node(&statement.value, &within)
     }
 
@@ -335,26 +292,36 @@ impl Loops<'_> {
         &mut self,
         call: &Call,
         list: &N,
-        item: &str,
+        item: &Text,
         drawn: &N,
         around: &Around,
     ) -> Result<N, TooLarge> {
-        let mut inside = around.clone();
-        inside.variables.insert(item.to_string());
+        let mut inside = around.copied(self.budget)?;
+        inside.variables.insert(Rc::clone(item));
         let listed = self.node(list, &inside)?;
-        if let Some(items) = self.items(&listed)? {
-            let nodes = items.len().saturating_mul(walk(drawn).count());
+        let found = self.items(&listed)?;
+        if let Some(Node::Arr(items)) = found.as_deref() {
+            let mut size = 0_usize;
+            for part in walk(drawn) {
+                self.budget.visit(part)?;
+                size += 1;
+            }
+            let nodes = items.len().saturating_mul(size);
             if nodes <= self.left {
                 self.left -= nodes;
-                let each = items
-                    .iter()
-                    .map(|one| self.node(drawn, &around.inside(item, one)));
-                return Ok(Rc::new(Node::Arr(each.collect::<Result<_, _>>()?)));
+                self.budget.spend(items.len())?;
+                let mut each = Vec::with_capacity(items.len());
+                for one in items {
+                    let inside = around.inside(item, one, self.budget)?;
+                    each.push(self.node(drawn, &inside)?);
+                }
+                return Ok(Rc::new(Node::Arr(each)));
             }
         }
-        let own = format!("{item}#{}", self.out.len());
+        // No name of a program begins with this.
+        let own: Text = format!("#{}", self.out.len()).into();
         let first = Call {
-            name: "First".to_string(),
+            name: "First".into(),
             args: vec![Rc::clone(&listed)],
             at: true,
         };
@@ -362,25 +329,27 @@ impl Loops<'_> {
             value: Rc::new(Node::Call(first)),
             kind: Kind::Value,
         };
-        self.out.insert(own.clone(), one_item);
-        let one = Rc::new(Node::Ref(own.clone()));
-        let drawn = self.node(drawn, &around.inside(item, &one))?;
+        self.out.insert(Rc::clone(&own), one_item);
+        let one = Rc::new(Node::Ref(Rc::clone(&own)));
+        let inside = around.inside(item, &one, self.budget)?;
+        let drawn = self.node(drawn, &inside)?;
         let name = Rc::new(Node::Lit(Literal::Text(own)));
         Ok(Rc::new(Node::Call(Call {
-            name: call.name.clone(),
+            name: Rc::clone(&call.name),
             args: vec![listed, name, drawn],
             at: true,
         })))
     }
 
-    /// The items of a written list, whose own loops are written out first.
-    fn items(&mut self, listed: &N) -> Result<Option<Vec<N>>, TooLarge> {
+    /// The written list `listed` stands for, whose own loops are written out
+    /// first.
+    fn items(&mut self, listed: &N) -> Result<Option<N>, TooLarge> {
         let source = self.source;
-        let mut names: Vec<String> = Vec::new();
+        let mut names: IndexSet<Text> = IndexSet::new();
         let mut pending = vec![listed];
         while let Some(node) = pending.pop() {
             for part in walk(node) {
-                self.budget.spend(1)?;
+                self.budget.visit(part)?;
                 let Node::Ref(name) = &**part else {
                     continue;
                 };
@@ -388,7 +357,7 @@ impl Loops<'_> {
                     continue;
                 }
                 if let Some(statement) = source.get(name) {
-                    names.push(name.clone());
+                    names.insert(Rc::clone(name));
                     pending.push(&statement.value);
                 }
             }
@@ -398,9 +367,6 @@ impl Loops<'_> {
         }
         self.complete.extend(names);
         let found = settled(&self.out, self.budget, listed)?;
-        Ok(match &*found {
-            Node::Arr(items) => Some(items.clone()),
-            _ => None,
-        })
+        Ok(matches!(*found, Node::Arr(_)).then_some(found))
     }
 }

@@ -6,7 +6,7 @@
 //! up the stack.
 
 use super::lex::Token;
-use super::tree::{Call, Literal, Node, N};
+use super::tree::{Call, Literal, Node, Text, N};
 use std::rc::Rc;
 
 /// How deep one expression may nest. A view several cards deep uses a few
@@ -103,7 +103,7 @@ impl<'t> Reader<'t> {
             if equals.is("=") {
                 self.at += 2;
                 let (value, depth) = self.expression()?;
-                let name = name.clone();
+                let name = name.as_str().into();
                 return made(Node::Assign { name, value }, depth);
             }
         }
@@ -177,12 +177,12 @@ impl<'t> Reader<'t> {
     }
 
     /// The name of a field.
-    fn key(&mut self) -> Option<String> {
+    fn key(&mut self) -> Option<Text> {
         Some(match self.take()? {
-            Token::Name(name) | Token::State(name) => name.clone(),
+            Token::Name(name) | Token::State(name) => name.as_str().into(),
             Token::Value(Literal::Text(text), _) => text.clone(),
-            Token::Value(_, written) => written.clone(),
-            Token::Op(_) | Token::Function(_) | Token::Newline => "?".to_string(),
+            Token::Value(_, written) => written.as_str().into(),
+            Token::Op(_) | Token::Function(_) | Token::Newline => "?".into(),
         })
     }
 
@@ -208,21 +208,21 @@ impl<'t> Reader<'t> {
         } else {
             (Vec::new(), 0)
         };
-        let name = name.to_string();
+        let name = name.into();
         made(Node::Call(Call { name, args, at }), deepest)
     }
 
     fn primary(&mut self) -> Read {
         match self.take().ok_or(Unread::Invalid)? {
             Token::Value(value, _) => made(Node::Lit(value.clone()), 0),
-            Token::State(name) => made(Node::State(name.clone()), 0),
+            Token::State(name) => made(Node::State(format!("${name}").into()), 0),
             Token::Function(name) => self.call(name, true),
             Token::Name(name) => {
                 let is_component = name.starts_with(|first: char| first.is_ascii_uppercase());
                 if is_component && self.peek().is_some_and(|word| word.is("(")) {
                     return self.call(name, false);
                 }
-                made(Node::Ref(name.clone()), 0)
+                made(Node::Ref(name.as_str().into()), 0)
             }
             Token::Op("(") => {
                 let inner = self.expression()?;

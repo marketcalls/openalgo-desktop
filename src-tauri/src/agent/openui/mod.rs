@@ -7,9 +7,12 @@
 //! `services/agent/openui_lang.py`, `openui_names.py`, `written_figures.py`,
 //! `market_labels.py`, `web_sources.py` and the checks of `tools/openui.py`.
 //!
-//! Nothing here runs a program: it is read as a tree, names are followed
-//! within a budget, and a program past a limit is refused, never walked on.
+//! Nothing here runs a program: it is read as a tree, and all that is made of
+//! it is paid for beforehand from one budget ([`budget`]), so a program past a
+//! limit is refused, never walked on. The browser, which does run it, holds
+//! the same limit on what it makes (`vite/viewLanguage.ts`).
 
+mod budget;
 mod check;
 mod constant;
 mod dashboard;

@@ -23,11 +23,12 @@
 //! - **A dashboard that types a market figure** ([`super::dashboard`]).
 //! - **A program nested deeper, or reusing its names more, than is followed.**
 
-use super::constant::constant;
+use super::budget::{number_text, Budget, TooLarge};
+use super::constant::{constant, scalar};
 use super::dashboard;
 use super::figures::Refusal;
 use super::library::{library, Library, Parameter, COL, DASHBOARD};
-use super::names::{resolved, reused_loop_variable, Budget, TooLarge};
+use super::names::{resolved, reused_loop_variable};
 use super::parse::{holds_inline_query, parse, Fault, Kind, Program, BUILTIN_FUNCTIONS};
 use super::reader::MAX_DEPTH;
 use super::tree::{children, identity, walk, Call, Literal, Node, N};
@@ -38,6 +39,7 @@ use crate::agent::views::registry::{
 };
 use regex::Regex;
 use std::collections::{BTreeSet, HashSet};
+use std::fmt;
 use std::sync::LazyLock;
 
 /// The tool that answers the guide a view is written from.
@@ -80,6 +82,15 @@ pub struct Checked {
 
 type Check = Result<(), Refusal>;
 
+impl From<TooLarge> for Refusal {
+    fn from(_: TooLarge) -> Refusal {
+        Refusal {
+            reason: "it reuses its lists and names in too many places to check".into(),
+            fix: "Write a smaller view: fewer parts, each reading its own list.".into(),
+        }
+    }
+}
+
 pub(super) fn refuse<T>(reason: impl Into<String>, fix: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal {
         reason: reason.into(),
@@ -105,29 +116,24 @@ pub fn check(text: &str, pages: &WebPages) -> Result<Checked, Refusal> {
             "Remove the OpenUrl action.",
         );
     }
-    let mut known = agent;
-    let mut program = parse(text, known);
-    if entry_component(&program).is_some_and(|name| name == DASHBOARD) {
-        known = dashboard;
-        program = parse(text, known);
-    }
+    let budget = Budget::default();
+    let program = parse(text, agent, &budget);
+    let known = if is_dashboard(&program) {
+        dashboard
+    } else {
+        agent
+    };
     check_read(&program, text, patterns)?;
-    check_element_literals(&program)?;
+    check_element_literals(&program, &budget)?;
     let cited = Citations::of(&program)?;
     check_texts(&program, text, &cited, patterns)?;
     cited.check(pages)?;
     check_calls(&program, known)?;
     check_arguments(&program, known)?;
-    check_queries(&program)?;
-    let checked = check_names(&program, known);
-    checked.unwrap_or_else(|TooLarge| {
-        refuse(
-            "it reuses its lists and names in too many places to check",
-            "Write a smaller view: fewer parts, each reading its own list.",
-        )
-    })?;
+    check_queries(&program, &budget)?;
+    check_names(&program, known, &budget)?;
     if !program.unresolved.is_empty() {
-        let names: BTreeSet<&str> = program.unresolved.iter().map(String::as_str).collect();
+        let names: BTreeSet<&str> = program.unresolved.iter().map(|name| &**name).collect();
         let names: Vec<&str> = names.into_iter().take(6).collect();
         return refuse(
             format!(
@@ -139,31 +145,32 @@ pub fn check(text: &str, pages: &WebPages) -> Result<Checked, Refusal> {
     }
     Ok(Checked {
         pages: cited.distinct(),
-        orphans: program.orphans,
+        orphans: program.orphans.iter().map(ToString::to_string).collect(),
     })
 }
 
-fn check_names(program: &Program, known: &Library) -> Result<Check, TooLarge> {
-    if let Some(item) = reused_loop_variable(program, &Budget::default())? {
-        return Ok(refuse(
+fn check_names(program: &Program, known: &Library, budget: &Budget) -> Check {
+    if let Some(item) = reused_loop_variable(program, budget)? {
+        return refuse(
             format!(
                 "an @Each inside another names its item {} as the outer one does, and the outer item would be drawn for both",
                 repr_str(&item)
             ),
             "Give each @Each its own name, e.g. @Each(rows, \"row\", @Each(row.legs, \"leg\", Text(leg.symbol))).",
-        ));
+        );
     }
     if known.root == DASHBOARD {
-        return dashboard::check(program, known);
+        return dashboard::check(program, known, budget);
     }
-    Ok(Ok(()))
+    Ok(())
 }
 
-/// The component the entry stands for.
-fn entry_component(program: &Program) -> Option<String> {
-    let value = resolved(&program.statements, program.entry_value()?);
-    let call = value.call().filter(|call| !call.at)?;
-    Some(call.name.clone())
+/// Whether the entry is a `Dashboard`, which the dashboard library draws.
+fn is_dashboard(program: &Program) -> bool {
+    let entry = program.entry_value();
+    let entry = entry.map(|value| resolved(&program.statements, value));
+    let call = entry.as_ref().and_then(|value| value.call());
+    call.is_some_and(|call| !call.at && &*call.name == DASHBOARD)
 }
 
 /// Whether the text was read as a program at all.
@@ -175,6 +182,9 @@ fn check_read(program: &Program, text: &str, patterns: &Patterns) -> Check {
             ),
             "Write a flatter view: fewer layers inside each other, and each name read directly by the component that shows it.",
         );
+    }
+    if program.has(Fault::TooLarge) {
+        return Err(TooLarge.into());
     }
     if !program.has(Fault::ParseFailed) {
         return Ok(());
@@ -197,10 +207,13 @@ fn refuse_address<T>() -> Result<T, Refusal> {
     )
 }
 
-fn check_element_literals(program: &Program) -> Check {
+fn check_element_literals(program: &Program, budget: &Budget) -> Check {
     for statement in program.statements.values() {
         for node in walk(&statement.value) {
-            let kind = node.entry("type").and_then(|kind| constant(kind, None));
+            let kind = match node.entry("type") {
+                Some(kind) => scalar(kind, None, budget)?,
+                None => None,
+            };
             let is_element = kind.is_some_and(|kind| kind.text() == Some("element"));
             if is_element || node.entry("typeName").is_some() {
                 return refuse(
@@ -227,7 +240,7 @@ impl Citations {
             literals: HashSet::new(),
         };
         for (_, _, call) in program.calls() {
-            if !call.at && call.name == WEB_SOURCES {
+            if !call.at && &*call.name == WEB_SOURCES {
                 cited.add(call)?;
             }
         }
@@ -306,7 +319,7 @@ fn written_page(page: &N) -> Option<(&N, &str)> {
         .is_none_or(|title| title.text().is_some());
     let is_plain = entries
         .iter()
-        .all(|(key, _)| matches!(key.as_str(), "url" | "title"));
+        .all(|(key, _)| matches!(&**key, "url" | "title"));
     (has_text_title && is_plain).then_some((literal, literal.text()?))
 }
 
@@ -316,10 +329,10 @@ fn texts<'a>(program: &'a Program, cited: &'a Citations) -> impl Iterator<Item =
     let nodes = program.statements.values().flat_map(|s| walk(&s.value));
     nodes.flat_map(|node| match &**node {
         Node::Lit(Literal::Text(text)) if !cited.literals.contains(&identity(node)) => {
-            vec![text.as_str()]
+            vec![&**text]
         }
-        Node::Obj(entries) => entries.iter().map(|(key, _)| key.as_str()).collect(),
-        Node::Member { field, .. } => vec![field.as_str()],
+        Node::Obj(entries) => entries.iter().map(|(key, _)| &**key).collect(),
+        Node::Member { field, .. } => vec![&**field],
         _ => Vec::new(),
     })
 }
@@ -352,7 +365,7 @@ fn check_texts(program: &Program, text: &str, cited: &Citations, patterns: &Patt
 fn check_calls(program: &Program, known: &Library) -> Check {
     let mut unknown: BTreeSet<&str> = BTreeSet::new();
     for (_, _, call) in program.calls() {
-        let name = call.name.as_str();
+        let name = &*call.name;
         if call.at {
             check_function(program, call, known)?;
         } else if name == "Mutation" {
@@ -381,7 +394,7 @@ fn check_calls(program: &Program, known: &Library) -> Check {
 }
 
 fn check_function(program: &Program, call: &Call, known: &Library) -> Check {
-    let name = call.name.as_str();
+    let name = &*call.name;
     if BUILTIN_FUNCTIONS.contains(&name) || name == "Action" || known.functions.contains(name) {
         return Ok(());
     }
@@ -440,11 +453,14 @@ fn check_run(program: &Program, call: &Call) -> Check {
 
 fn check_arguments(program: &Program, known: &Library) -> Check {
     for (statement, _, call) in program.calls() {
-        let Some(parameters) = known.parameters.get(&call.name).filter(|_| !call.at) else {
+        let Some(parameters) = known.parameters.get(&*call.name).filter(|_| !call.at) else {
             continue;
         };
-        let signature = signature(&call.name, parameters);
-        let place = format!("{} in statement {statement}", call.name);
+        let place = Place {
+            component: &call.name,
+            statement,
+            parameters,
+        };
         if call.args.len() > parameters.len() {
             return refuse(
                 format!(
@@ -452,32 +468,43 @@ fn check_arguments(program: &Program, known: &Library) -> Check {
                     parameters.len(),
                     call.args.len()
                 ),
-                format!("Pass them in this order: {signature}."),
+                format!("Pass them in this order: {}.", place.signature()),
             );
         }
         for (at, parameter) in parameters.iter().enumerate() {
             let passed = call.args.get(at);
             let passed = passed.map(|passed| resolved(&program.statements, passed));
-            check_argument(&place, parameter, passed.as_deref(), &signature)?;
+            check_argument(&place, parameter, passed.as_deref())?;
         }
     }
     Ok(())
 }
 
-fn signature(name: &str, parameters: &[Parameter]) -> String {
-    let listed = parameters.iter().map(|parameter| {
-        let optional = if parameter.required { "" } else { "?" };
-        format!("{}{optional}", parameter.name)
-    });
-    format!("{name}({})", listed.collect::<Vec<_>>().join(", "))
+/// A component's call, written out only when it is refused.
+struct Place<'a> {
+    component: &'a str,
+    statement: &'a str,
+    parameters: &'a [Parameter],
 }
 
-fn check_argument(
-    place: &str,
-    parameter: &Parameter,
-    passed: Option<&Node>,
-    signature: &str,
-) -> Check {
+impl fmt::Display for Place<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{} in statement {}", self.component, self.statement)
+    }
+}
+
+impl Place<'_> {
+    fn signature(&self) -> String {
+        let listed = self.parameters.iter().map(|parameter| {
+            let optional = if parameter.required { "" } else { "?" };
+            format!("{}{optional}", parameter.name)
+        });
+        let listed: Vec<String> = listed.collect();
+        format!("{}({})", self.component, listed.join(", "))
+    }
+}
+
+fn check_argument(place: &Place<'_>, parameter: &Parameter, passed: Option<&Node>) -> Check {
     let name = &parameter.name;
     let Some(passed) = passed.filter(|node| !matches!(node, Node::Lit(Literal::Null))) else {
         if !parameter.required {
@@ -485,22 +512,25 @@ fn check_argument(
         }
         return refuse(
             format!("the {place} has no {name}, which it needs"),
-            format!("Pass every argument without a ?, in this order: {signature}."),
+            format!(
+                "Pass every argument without a ?, in this order: {}.",
+                place.signature()
+            ),
         );
     };
     let (Some(words), Node::Lit(value)) = (&parameter.words, passed) else {
         return Ok(());
     };
     let is_taken = |value: &Literal| match value {
-        Literal::Text(text) => words.contains(text),
+        Literal::Text(text) => words.iter().any(|word| **word == **text),
         _ => false,
     };
     if is_taken(value) {
         return Ok(());
     }
     let shown = match value {
-        Literal::Text(text) => serde_json::Value::from(text.as_str()).to_string(),
-        Literal::Number(number) => number.to_string(),
+        Literal::Text(text) => serde_json::Value::from(&**text).to_string(),
+        Literal::Number(number) => number_text(*number),
         Literal::Flag(flag) => flag.to_string(),
         Literal::Null => "null".to_string(),
     };
@@ -511,21 +541,24 @@ fn check_argument(
     )
 }
 
-fn check_queries(program: &Program) -> Check {
+fn check_queries(program: &Program, budget: &Budget) -> Check {
     for (name, statement) in &program.statements {
         if let Some(call) = statement.value.call() {
             if statement.kind == Kind::Query {
-                check_query(name, call)?;
+                check_query(name, call, budget)?;
             }
         }
     }
     Ok(())
 }
 
-fn check_query(name: &str, call: &Call) -> Check {
+fn check_query(name: &str, call: &Call, budget: &Budget) -> Check {
     let place = format!("Query {name}");
     let mut args = call.args.iter();
-    let tool = args.next().and_then(|tool| constant(tool, None));
+    let tool = match args.next() {
+        Some(tool) => scalar(tool, None, budget)?,
+        None => None,
+    };
     let Some(tool) = tool.as_ref().and_then(|tool| tool.text()) else {
         return refuse(
             format!("{place} names its read with an expression"),
@@ -542,17 +575,20 @@ fn check_query(name: &str, call: &Call) -> Check {
             "Pass them as an object, e.g. {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}.",
         );
     }
-    let holds_data = |defaults: &N| {
-        let defaults = constant(defaults, None);
-        defaults.is_none_or(|defaults| !defaults.is_empty_shape())
+    let holds_data = match args.next() {
+        Some(defaults) => {
+            let defaults = constant(defaults, None, budget)?;
+            defaults.is_none_or(|defaults| !defaults.is_empty_shape())
+        }
+        None => false,
     };
-    if args.next().is_some_and(holds_data) {
+    if holds_data {
         return refuse(
             format!("{place} has defaults that hold data, which the card would show as if read"),
             "Give the default its result's shape with empty lists and no figures, as Default values for Query results lists it: {positions: []} for positions, or {} or [].",
         );
     }
-    check_refresh(&place, tool, args.next())
+    check_refresh(&place, tool, args.next(), budget)
 }
 
 fn check_readable(place: &str, tool: &str) -> Check {
@@ -571,9 +607,9 @@ fn check_readable(place: &str, tool: &str) -> Check {
     )
 }
 
-fn check_refresh(place: &str, tool: &str, refresh: Option<&N>) -> Check {
+fn check_refresh(place: &str, tool: &str, refresh: Option<&N>, budget: &Budget) -> Check {
     let refresh = match refresh.filter(|node| !matches!(***node, Node::Lit(Literal::Null))) {
-        Some(node) => constant(node, None).and_then(|refresh| refresh.number()),
+        Some(node) => scalar(node, None, budget)?.and_then(|refresh| refresh.number()),
         None => Some(0.0),
     };
     let Some(refresh) = refresh else {

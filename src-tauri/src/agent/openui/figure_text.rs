@@ -9,6 +9,7 @@
 //! The web's patterns look behind and ahead of a match, which Rust's do not:
 //! each such look is a check of its own here, on what stands beside the match.
 
+use super::budget::{Budget, TooLarge};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -44,6 +45,9 @@ struct Patterns {
     period_after: Regex,
 }
 
+/// How far before a short number the name it is part of is looked for.
+const NAME_BEFORE: usize = 64;
+
 static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(patterns);
 
 fn patterns() -> Result<Patterns, regex::Error> {
@@ -78,47 +82,56 @@ fn patterns() -> Result<Patterns, regex::Error> {
     })
 }
 
-pub fn is_figure_text(text: &str) -> bool {
+pub fn is_figure_text(text: &str, budget: &Budget) -> Result<bool, TooLarge> {
     let Ok(patterns) = PATTERNS.as_ref() else {
         // Unread, text counts as a figure: what it is drawn as is then
         // refused or labelled, never let through.
-        return true;
+        return Ok(true);
     };
+    // It is copied three times below, each time without some of its names.
+    budget.text(text.len() * 3)?;
     let rest = patterns.names_with_numbers.replace_all(text, "");
     let rest = without(&patterns.name_after, &rest, |text, found| {
-        let word = text.get(found).unwrap_or_default();
+        let word = text.get(found.clone()).unwrap_or_default();
         let word = word.trim_start_matches(|char: char| !char.is_ascii_alphabetic());
-        !patterns.unit.is_match(word)
+        // Any number inside this one has the same unit after it.
+        patterns.unit.is_match(word).then(|| found.end - word.len())
     });
     let rest = without(&patterns.indexes_and_averages, &rest, |text, found| {
         let (before, name) = (text.get(..found.start), text.get(found.clone()));
         let is_nifty = name.is_some_and(|name| name.to_ascii_lowercase().starts_with("nifty"));
         let is_bank = before.is_some_and(|before| patterns.after_bank.is_match(before));
         let after = text.get(found.end..).unwrap_or_default();
-        !(is_nifty && is_bank) && !patterns.goes_on.is_match(after)
+        let is_figure = (is_nifty && is_bank) || patterns.goes_on.is_match(after);
+        // Another name may begin inside this one.
+        let first = name.and_then(|name| name.chars().next());
+        is_figure.then(|| found.start + first.map_or(1, char::len_utf8))
     });
     let period = patterns.period_name.captures(&rest);
     let period = period.and_then(|found| found.get(1)).map_or(0, |m| m.end());
     let rest = rest.get(period..).unwrap_or_default();
-    patterns.number_first.is_match(rest)
+    Ok(patterns.number_first.is_match(rest)
         || patterns.figure_inside.is_match(rest)
-        || holds_short_figure(patterns, rest)
+        || holds_short_figure(patterns, rest))
 }
 
-/// `text` without the matches `is_name` accepts.
-fn without(pattern: &Regex, text: &str, is_name: impl Fn(&str, Range<usize>) -> bool) -> String {
+/// `text` without the matches that are names. For one that is none, `go_on`
+/// says from where to look on.
+fn without(
+    pattern: &Regex,
+    text: &str,
+    go_on: impl Fn(&str, Range<usize>) -> Option<usize>,
+) -> String {
     let mut kept = String::with_capacity(text.len());
     let (mut from, mut search) = (0, 0);
     while let Some(found) = pattern.find_at(text, search) {
-        if is_name(text, found.range()) {
-            kept.push_str(text.get(from..found.start()).unwrap_or_default());
-            from = found.end();
-            search = found.end();
+        if let Some(next) = go_on(text, found.range()) {
+            search = next;
             continue;
         }
-        // Another match may begin inside this one.
-        let first = found.as_str().chars().next();
-        search = found.start() + first.map_or(1, char::len_utf8);
+        kept.push_str(text.get(from..found.start()).unwrap_or_default());
+        from = found.end();
+        search = found.end();
     }
     kept.push_str(text.get(from..).unwrap_or_default());
     kept
@@ -127,31 +140,38 @@ fn without(pattern: &Regex, text: &str, is_name: impl Fn(&str, Range<usize>) -> 
 /// Whether it holds a number of one or two digits that stands alone or with
 /// its unit, and is not part of a name: `about 14`, `near 22x`.
 fn holds_short_figure(patterns: &Patterns, text: &str) -> bool {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let digits = |at: usize| {
-        let run = chars.iter().skip(at).take(3);
-        run.take_while(|(_, char)| char.is_numeric()).count()
-    };
-    let char_at = |at: usize| chars.get(at).map(|(_, char)| *char);
-    let is_word = |at: Option<usize>| at.and_then(char_at).is_some_and(char::is_alphanumeric);
-    (0..chars.len()).any(|at| {
-        let length = digits(at);
-        if !(1..=2).contains(&length) || is_word(at.checked_sub(1)) {
-            return false;
+    let is_word = |char: Option<char>| char.is_some_and(char::is_alphanumeric);
+    let (mut last, mut before_last) = (None, None);
+    for (at, char) in text.char_indices() {
+        let (before, before_that) = (last, before_last);
+        (last, before_last) = (Some(char), last);
+        if !char.is_numeric() || is_word(before) {
+            continue;
         }
-        let before = at.checked_sub(1).and_then(char_at);
-        if matches!(before, Some('-' | '+' | '/')) && is_word(at.checked_sub(2)) {
-            return false;
+        if matches!(before, Some('-' | '+' | '/')) && is_word(before_that) {
+            continue;
         }
-        let byte = |at: usize| chars.get(at).map_or(text.len(), |(byte, _)| *byte);
-        let after = text.get(byte(at + length)..).unwrap_or_default();
+        let (stands_before, after) = text.split_at(at);
+        let digits = after.chars().take(3).take_while(|char| char.is_numeric());
+        let (count, width) = digits.fold((0, 0), |(count, width), digit| {
+            (count + 1, width + digit.len_utf8())
+        });
+        if count > 2 {
+            continue;
+        }
+        let after = after.get(width..).unwrap_or_default();
         if patterns.unit_after.is_match(after) {
             return true;
         }
-        if is_word(Some(at + length)) {
-            return false;
+        if is_word(after.chars().next()) {
+            continue;
         }
-        let before = text.get(..byte(at)).unwrap_or_default();
-        !(patterns.numbered_name.is_match(before) || patterns.period_after.is_match(after))
-    })
+        let near = stands_before.char_indices().rev().nth(NAME_BEFORE - 1);
+        let near = near.map_or(0, |(near, _)| near);
+        let name = stands_before.get(near..).unwrap_or_default();
+        if !(patterns.numbered_name.is_match(name) || patterns.period_after.is_match(after)) {
+            return true;
+        }
+    }
+    false
 }

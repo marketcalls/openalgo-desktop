@@ -213,7 +213,7 @@ pub fn tokens(text: &str) -> Vec<Token> {
             '"' | '\'' => {
                 let (value, used) = read_string(rest, char);
                 (
-                    Some(Token::Value(Literal::Text(value), String::new())),
+                    Some(Token::Value(Literal::Text(value.into()), String::new())),
                     used,
                 )
             }

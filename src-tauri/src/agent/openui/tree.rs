@@ -8,19 +8,32 @@ use std::rc::Rc;
 
 pub type N = Rc<Node>;
 
+/// A name, a key or a written text. Shared, so a copy of a node copies none of
+/// it.
+pub type Text = Rc<str>;
+
 /// A written value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
     Null,
     Flag(bool),
     Number(f64),
-    Text(String),
+    Text(Text),
+}
+
+impl Literal {
+    pub fn text(&self) -> Option<&Text> {
+        match self {
+            Literal::Text(text) => Some(text),
+            _ => None,
+        }
+    }
 }
 
 /// A component call, or with `at` an `@` function or action call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
-    pub name: String,
+    pub name: Text,
     pub args: Vec<N>,
     pub at: bool,
 }
@@ -28,16 +41,16 @@ pub struct Call {
 impl Call {
     /// Whether it draws a part, rather than reading, writing or calculating.
     pub fn is_component(&self) -> bool {
-        !self.at && !RESERVED_CALLS.contains(&self.name.as_str())
+        !self.at && !RESERVED_CALLS.contains(&&*self.name)
     }
 
     /// The list, the item's name and what is drawn for each item, of an
     /// `@Each`.
-    pub fn loop_parts(&self) -> Option<(&N, &str, &N)> {
+    pub fn loop_parts(&self) -> Option<(&N, &Text, &N)> {
         let [list, name, drawn, ..] = self.args.as_slice() else {
             return None;
         };
-        if !self.at || self.name != "Each" {
+        if !self.at || &*self.name != "Each" {
             return None;
         }
         let name = match &**name {
@@ -55,16 +68,37 @@ pub const RESERVED_CALLS: [&str; 3] = ["Query", "Mutation", "Action"];
 pub enum Node {
     Lit(Literal),
     Arr(Vec<N>),
-    Obj(Vec<(String, N)>),
-    Ref(String),
-    State(String),
+    Obj(Vec<(Text, N)>),
+    Ref(Text),
+    /// The name as written, with its `$`.
+    State(Text),
     Call(Call),
-    Member { target: N, field: String },
-    Index { target: N, index: N },
-    Unary { op: &'static str, operand: N },
-    Binary { op: &'static str, left: N, right: N },
-    Ternary { condition: N, then: N, otherwise: N },
-    Assign { name: String, value: N },
+    Member {
+        target: N,
+        field: Text,
+    },
+    Index {
+        target: N,
+        index: N,
+    },
+    Unary {
+        op: &'static str,
+        operand: N,
+    },
+    Binary {
+        op: &'static str,
+        left: N,
+        right: N,
+    },
+    Ternary {
+        condition: N,
+        then: N,
+        otherwise: N,
+    },
+    Assign {
+        name: Text,
+        value: N,
+    },
 }
 
 impl Node {
@@ -82,8 +116,21 @@ impl Node {
     /// The text of a written text, when this is one.
     pub fn text(&self) -> Option<&str> {
         match self {
-            Node::Lit(Literal::Text(text)) => Some(text),
+            Node::Lit(value) => value.text().map(|text| &**text),
             _ => None,
+        }
+    }
+
+    /// How many nodes are directly under it.
+    pub fn width(&self) -> usize {
+        match self {
+            Node::Lit(_) | Node::Ref(_) | Node::State(_) => 0,
+            Node::Arr(items) => items.len(),
+            Node::Obj(entries) => entries.len(),
+            Node::Call(call) => call.args.len(),
+            Node::Member { .. } | Node::Unary { .. } | Node::Assign { .. } => 1,
+            Node::Index { .. } | Node::Binary { .. } => 2,
+            Node::Ternary { .. } => 3,
         }
     }
 
@@ -91,7 +138,7 @@ impl Node {
     pub fn entry(&self, key: &str) -> Option<&N> {
         match self {
             Node::Obj(entries) => {
-                let found = entries.iter().rev().find(|(name, _)| name == key);
+                let found = entries.iter().rev().find(|(name, _)| &**name == key);
                 found.map(|(_, value)| value)
             }
             _ => None,
@@ -206,28 +253,28 @@ impl<'a> Iterator for Walk<'a> {
 }
 
 /// Every name `node` reads that no `@Each` around it gives to its items.
-pub fn free_names(node: &N) -> Vec<String> {
+pub fn free_names(node: &N) -> Vec<Text> {
     free_names_in(node, &[])
 }
 
 /// [`free_names`] of a part inside loops over `bound`.
-pub fn free_names_in(node: &N, bound: &[String]) -> Vec<String> {
+pub fn free_names_in(node: &N, bound: &[Text]) -> Vec<Text> {
     let mut found = Vec::new();
     collect_free(node, &mut bound.to_vec(), &mut found);
     found
 }
 
-fn collect_free(node: &N, bound: &mut Vec<String>, found: &mut Vec<String>) {
+fn collect_free(node: &N, bound: &mut Vec<Text>, found: &mut Vec<Text>) {
     match &**node {
         Node::Ref(name) => {
             if !bound.contains(name) {
-                found.push(name.clone());
+                found.push(Rc::clone(name));
             }
         }
         Node::Call(call) => match call.loop_parts() {
             Some((list, item, _)) => {
                 collect_free(list, bound, found);
-                bound.push(item.to_string());
+                bound.push(Rc::clone(item));
                 for arg in call.args.iter().skip(2) {
                     collect_free(arg, bound, found);
                 }
