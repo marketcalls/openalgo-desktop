@@ -22,9 +22,9 @@ mod deciding;
 mod reading;
 
 pub(super) use deciding::ENDED;
-pub(crate) use deciding::{press, Pressed};
+pub(crate) use deciding::press;
 
-use super::messenger::{self, leaves, tell};
+use super::messenger::{self, leaves, tell, Out, Sent};
 use super::pairing;
 use super::questions::{self, Answered};
 use super::store::{self, Account, Pairing};
@@ -386,16 +386,28 @@ impl Turn {
             return false;
         };
         for message in messenger::laid_out(self.account.app, &text) {
-            if !self.goes_on(app).await {
-                return false;
-            }
-            let Some(way) = messenger::to(app, &self.account).await else {
-                return false;
-            };
-            if !way.send(&message).await {
+            if !self.deliver(app, &Out::Words(&message)).await {
                 return false;
             }
         }
         true
+    }
+
+    /// Send one message, after a pause where the app asks for one; whether the
+    /// app took it.
+    async fn deliver(&self, app: &Arc<AppState>, what: &Out<'_>) -> bool {
+        let mut sent = self.deliver_once(app, what).await;
+        if let Sent::NotYet(pause) = sent {
+            tokio::time::sleep(pause).await;
+            sent = self.deliver_once(app, what).await;
+        }
+        sent == Sent::Yes
+    }
+
+    async fn deliver_once(&self, app: &Arc<AppState>, what: &Out<'_>) -> Sent {
+        if !self.goes_on(app).await {
+            return Sent::No;
+        }
+        messenger::send_once(app, &self.account, what).await
     }
 }

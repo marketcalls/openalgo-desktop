@@ -18,7 +18,7 @@ use super::{paused_here, reached, signed_out, Reached, Turn};
 use crate::agent::chat::approval::SENT_BEFORE;
 use crate::agent::chat_apps::card;
 use crate::agent::chat_apps::held::Card;
-use crate::agent::chat_apps::messenger;
+use crate::agent::chat_apps::messenger::{self, Out};
 use crate::agent::chat_apps::store::{Account, Pairing};
 use crate::agent::inbox::answering;
 use crate::agent::leaving::masked;
@@ -79,9 +79,6 @@ impl Turn {
         let Some((shown, item)) = self.request(app, run_id, level).await else {
             return self.send(app, WAITS_IN_OPENALGO).await;
         };
-        let Some(way) = messenger::to(app, &self.account).await else {
-            return false;
-        };
         let cards = &app.agent.chat_apps().cards;
         let sent_to = Card {
             account: self.account.clone(),
@@ -91,7 +88,12 @@ impl Turn {
             can_approve: shown.can_approve,
         };
         let button = cards.hold(sent_to, app.now());
-        let sent = way.ask(&shown.text, &button, shown.can_approve).await;
+        let request = Out::Request {
+            text: &shown.text,
+            button: &button,
+            can_approve: shown.can_approve,
+        };
+        let sent = self.deliver(app, &request).await;
         if !sent {
             cards.drop_one(&button.token);
         }

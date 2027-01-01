@@ -33,7 +33,7 @@ pub(crate) enum Command {
     Bots,
     /// Talk to the bot with this number in the list.
     Bot(usize),
-    /// Talk to the bot a button names ([`Choice::reference`]).
+    /// Talk to the bot a button names ([`bots::picked`]).
     TalkTo(String),
 }
 

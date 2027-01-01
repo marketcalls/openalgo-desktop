@@ -18,8 +18,7 @@
 
 use super::bridge::{self, ENDED};
 use super::commands::{self, Command};
-use super::held::Button;
-use super::messenger::{tell, Messenger};
+use super::messenger::{tell, Messenger, Out, Sent};
 use super::pairing;
 use super::store::Account;
 use crate::messaging::channels::ChannelName;
@@ -187,24 +186,33 @@ pub(super) fn as_written(text: &str) -> Option<String> {
 
 #[async_trait]
 impl Messenger for WhatsApp {
-    async fn send(&self, message: &str) -> bool {
+    async fn send(&self, what: &Out<'_>) -> Sent {
+        let message = match what {
+            Out::Words(text) => text.to_string(),
+            Out::Request {
+                text,
+                button,
+                can_approve,
+            } => {
+                let shown = as_written(text).unwrap_or_else(|| text.to_string());
+                let number = button.number;
+                let how = match can_approve {
+                    true => format!("Reply approve {number} or deny {number}."),
+                    false => format!("Reply deny {number}."),
+                };
+                format!("{}\n\n{}", shown, how)
+            }
+        };
         let whatsapp = &self.app.messaging.whatsapp;
-        let sent = whatsapp.send_to_owner(&self.app, &self.linking, message);
+        let sent = whatsapp.send_to_owner(&self.app, &self.linking, &message);
         let report = sent.await;
         if !report.failed.is_empty() {
             tracing::warn!("An agent's message did not reach WhatsApp");
         }
-        !report.sent.is_empty()
-    }
-
-    async fn ask(&self, text: &str, button: &Button, can_approve: bool) -> bool {
-        let shown = as_written(text).unwrap_or_else(|| text.to_string());
-        let number = button.number;
-        let how = match can_approve {
-            true => format!("Reply approve {number} or deny {number}."),
-            false => format!("Reply deny {number}."),
-        };
-        self.send(&format!("{}\n\n{}", shown, how)).await
+        match report.sent.is_empty() {
+            true => Sent::No,
+            false => Sent::Yes,
+        }
     }
 
     /// A linked device shows nobody typing: the answer is the only sign.

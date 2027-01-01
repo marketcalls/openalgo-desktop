@@ -10,6 +10,16 @@ use crate::error::Result as Stored;
 use crate::state::AppState;
 use std::sync::Arc;
 
+/// What a button that picks a bot carries, before the bot (the web's
+/// `BOT_PREFIX`).
+const TALK_TO: &str = "agent:bot:";
+
+/// The bot a button carrying `data` picks, as it names it; none for a button
+/// of another kind.
+pub(crate) fn picked(data: &str) -> Option<&str> {
+    data.strip_prefix(TALK_TO)
+}
+
 /// A bot the trader can talk to from an app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Choice {
@@ -19,10 +29,11 @@ pub(crate) struct Choice {
 }
 
 impl Choice {
-    /// How a button names it, as the web does.
-    pub fn reference(&self) -> String {
+    /// What the button that picks it carries.
+    pub fn button(&self) -> String {
         let id = self.bot.map(|id| id.to_string());
-        id.unwrap_or_else(|| bots::BUILTIN_REF.into())
+        let named = id.unwrap_or_else(|| bots::BUILTIN_REF.into());
+        format!("{TALK_TO}{named}")
     }
 }
 

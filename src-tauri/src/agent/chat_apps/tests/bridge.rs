@@ -310,6 +310,25 @@ async fn an_answer_is_not_sent_by_another_bot() {
     assert!(messenger::to(t.h.ctx(), account).await.is_none());
 }
 
+/// Telegram asks for a pause before a message. That is sent after it, and not
+/// where the trader unpaired their account meanwhile.
+#[tokio::test]
+async fn after_a_pause_it_is_asked_again_who_is_written_to() {
+    let t = paired(vec![says("It is up."), says("It is down.")]).await;
+    t.fake.asks_for_a_pause();
+    t.says("NIFTY?").await;
+    assert_eq!(t.fake.told(3).await[1..], ["It is up.", "It is up."]);
+    t.settled().await;
+
+    t.fake.asks_for_a_pause();
+    t.says("BANKNIFTY?").await;
+    assert_eq!(t.fake.told(4).await[3], "It is down.");
+    let (s, _) = t.h.json("DELETE", ONE, None).await;
+    assert_eq!(s, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+    assert_eq!(t.fake.texts().len(), 4, "{:?}", t.fake.texts());
+}
+
 /// The bot of a token that was replaced polls on until it is stopped. What it
 /// reads, and what waited from it, is nobody's: the new one is paired anew.
 #[tokio::test]

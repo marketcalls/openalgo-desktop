@@ -6,7 +6,7 @@
 //! code it sent.
 
 use super::{Bot, From};
-use crate::agent::chat_apps::bots::Choice;
+use crate::agent::chat_apps::bots::{picked, Choice};
 use crate::agent::chat_apps::bridge;
 use crate::agent::chat_apps::commands::{self, Command, Said, MOST_BUTTONS};
 use crate::agent::chat_apps::messenger::leaves;
@@ -21,10 +21,6 @@ use std::sync::Arc;
 
 const TELEGRAM: ChannelName = ChannelName::Telegram;
 
-/// What a button that picks a bot carries, before the bot (the web's
-/// `BUTTON_PREFIX`).
-const TALK_TO: &str = "agent:bot:";
-
 /// The command `name` is, if it is one of these.
 pub(super) fn command(name: &str, args: &[String]) -> Option<Command> {
     match name {
@@ -36,8 +32,7 @@ pub(super) fn command(name: &str, args: &[String]) -> Option<Command> {
 
 /// What a button of these sends; none for one of the bot's other buttons.
 pub(super) fn pressed(data: &str) -> Option<Command> {
-    let bot = data.strip_prefix(TALK_TO)?;
-    Some(Command::TalkTo(bot.to_string()))
+    Some(Command::TalkTo(picked(data)?.to_string()))
 }
 
 /// Whether a message is what its sender typed: not forwarded, not sent
@@ -64,9 +59,7 @@ pub(super) fn is_own(message: &Value) -> bool {
 fn buttons(choices: &[Choice]) -> Value {
     let shown = choices.iter().take(MOST_BUTTONS);
     let rows: Vec<Value> = shown
-        .map(
-            |c| json!([{"text": c.name, "callback_data": format!("{}{}", TALK_TO, c.reference())}]),
-        )
+        .map(|c| json!([{"text": c.name, "callback_data": c.button()}]))
         .collect();
     json!({"inline_keyboard": rows})
 }

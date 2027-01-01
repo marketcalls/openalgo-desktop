@@ -14,6 +14,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -34,6 +35,8 @@ pub(crate) struct Fake {
     calls: Mutex<Vec<(String, Value)>>,
     /// The token the newest call came with.
     token: Mutex<String>,
+    /// The next message is refused, until a second has passed.
+    asks_for_a_pause: AtomicBool,
     arrived: watch::Sender<usize>,
 }
 
@@ -44,12 +47,22 @@ async fn answer(
 ) -> (StatusCode, Json<Value>) {
     *fake.token.lock() = bot.trim_start_matches("bot").to_string();
     let asked = serde_json::from_slice(&body).unwrap_or(json!({"file": true}));
+    let pause = method == "sendMessage" && fake.asks_for_a_pause.swap(false, Ordering::SeqCst);
     let n = {
         let mut calls = fake.calls.lock();
         calls.push((method, asked));
         calls.len()
     };
     fake.arrived.send_replace(n);
+    if pause {
+        let refused = json!({
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests: retry after 1",
+            "parameters": {"retry_after": 1},
+        });
+        return (StatusCode::TOO_MANY_REQUESTS, Json(refused));
+    }
     let result = json!({"message_id": n});
     (StatusCode::OK, Json(json!({"ok": true, "result": result})))
 }
@@ -58,6 +71,11 @@ impl Fake {
     /// The token the newest call came with.
     pub fn last_token(&self) -> String {
         self.token.lock().clone()
+    }
+
+    /// Refuse the next message, and ask for a pause of a second.
+    pub fn asks_for_a_pause(&self) {
+        self.asks_for_a_pause.store(true, Ordering::SeqCst);
     }
 
     /// What was asked with `method`, in order.

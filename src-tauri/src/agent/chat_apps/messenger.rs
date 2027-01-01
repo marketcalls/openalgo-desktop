@@ -12,15 +12,47 @@ use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
 use async_trait::async_trait;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// The longest pause before a message that is waited for.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+
+/// One message on its way to an app.
+pub(super) enum Out<'a> {
+    /// One of the messages [`laid_out`] made.
+    Words(&'a str),
+    /// A request and how to answer it, by `button`: Deny, and Approve when it
+    /// may be approved there.
+    Request {
+        text: &'a str,
+        button: &'a Button,
+        can_approve: bool,
+    },
+}
+
+/// What became of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    Yes,
+    No,
+    /// The app asks for a pause first.
+    ///
+    /// SECURITY: who may be written to is asked again after it. An account can
+    /// be unpaired, or its bot stopped, in the meantime.
+    NotYet(Duration),
+}
+
+impl Sent {
+    /// Not sent, for an app that asks to try again in `pause`.
+    pub(super) fn after(pause: Option<Duration>) -> Sent {
+        let pause = pause.filter(|pause| *pause <= LONGEST_PAUSE);
+        pause.map_or(Sent::No, Sent::NotYet)
+    }
+}
 
 #[async_trait]
 pub(super) trait Messenger: Send + Sync {
-    /// Send one of the messages [`laid_out`] made; whether the app took it.
-    async fn send(&self, message: &str) -> bool;
-
-    /// Send a request and how to answer it, by `button`: Deny, and Approve
-    /// when it may be approved here. Whether the app took it.
-    async fn ask(&self, text: &str, button: &Button, can_approve: bool) -> bool;
+    async fn send(&self, what: &Out<'_>) -> Sent;
 
     /// Show for the next few seconds that the bot is at work.
     async fn working(&self);
@@ -36,8 +68,8 @@ pub(super) fn laid_out(app: ChannelName, text: &str) -> Vec<String> {
     }
 }
 
-/// Whether `app` shows `text` letter for letter, as [`Messenger::ask`] sends
-/// it: where a sign in it draws something, what stands there was not read.
+/// Whether `app` shows `text` letter for letter, as [`Out::Request`] is
+/// sent: where a sign in it draws something, what stands there was not read.
 pub(super) fn shows_whole(app: ChannelName, text: &str) -> bool {
     match app {
         ChannelName::WhatsApp => whatsapp::as_written(text).is_some(),
@@ -58,6 +90,25 @@ pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Box<dyn
     }
 }
 
+/// Send `account` one message, once.
+pub(super) async fn send_once(app: &Arc<AppState>, account: &Account, what: &Out<'_>) -> Sent {
+    match to(app, account).await {
+        Some(way) => way.send(what).await,
+        None => Sent::No,
+    }
+}
+
+/// Send `account` one message, after a pause where the app asks for one;
+/// whether the app took it.
+async fn send(app: &Arc<AppState>, account: &Account, what: &Out<'_>) -> bool {
+    let mut sent = send_once(app, account, what).await;
+    if let Sent::NotYet(pause) = sent {
+        tokio::time::sleep(pause).await;
+        sent = send_once(app, account, what).await;
+    }
+    sent == Sent::Yes
+}
+
 /// `text` as it may leave OpenAlgo; none when it could not be looked at, and
 /// then nothing is sent.
 pub(crate) async fn leaves(app: &Arc<AppState>, text: &str) -> Option<String> {
@@ -76,11 +127,8 @@ pub(super) async fn tell(app: &Arc<AppState>, account: &Account, text: &str) {
     let Some(text) = leaves(app, text).await else {
         return;
     };
-    let Some(way) = to(app, account).await else {
-        return;
-    };
     for message in laid_out(account.app, &text) {
-        if !way.send(&message).await {
+        if !send(app, account, &Out::Words(&message)).await {
             return;
         }
     }

@@ -52,6 +52,11 @@ impl Card {
     }
 }
 
+/// What the buttons of a request carry before its token (the web's
+/// `APPROVE_PREFIX` and `DENY_PREFIX`).
+const APPROVE: &str = "agent:ok:";
+const DENY: &str = "agent:no:";
+
 /// What an answer to a request names it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Button {
@@ -60,6 +65,25 @@ pub(super) struct Button {
     /// For one where the answer is typed: no other request that is held has
     /// it.
     pub number: u16,
+}
+
+impl Button {
+    /// What its Approve carries.
+    pub(super) fn approves(&self) -> String {
+        format!("{APPROVE}{}", self.token)
+    }
+
+    /// What its Deny carries.
+    pub(super) fn denies(&self) -> String {
+        format!("{DENY}{}", self.token)
+    }
+}
+
+/// The token of the request a button carrying `data` is of, and whether it
+/// approves it; none for a button of another kind.
+pub(super) fn answer_in(data: &str) -> Option<(&str, bool)> {
+    let approves = data.strip_prefix(APPROVE).map(|token| (token, true));
+    approves.or_else(|| Some((data.strip_prefix(DENY)?, false)))
 }
 
 struct Held {

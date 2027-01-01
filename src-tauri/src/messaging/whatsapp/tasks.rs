@@ -3,7 +3,7 @@
 //! and hand owner commands to its worker).
 
 use super::db;
-use super::incoming::{on_message, Intake, Own};
+use super::incoming::{on_message, Intake, Job, Own};
 use super::store::SnapshotStore;
 use super::{
     jid_to_phone, ConnSettings, PairEvent, Raw, Up, LOGGED_OUT_MESSAGE, PAIR_TIMEOUT_MESSAGE,
@@ -342,7 +342,7 @@ async fn mark_running(c: &AppState, up: Up) {
 /// What the owner sends is done one at a time on a worker owned by this run:
 /// it ends with the run, however that ends.
 fn command_worker(ctx: &Weak<AppState>, linking: db::Linking) -> (Intake, JoinSet<()>) {
-    let (jobs, mut waiting) = mpsc::channel(32);
+    let (jobs, mut waiting) = mpsc::channel::<Job>(32);
     let wctx = ctx.clone();
     let mut worker = JoinSet::new();
     worker.spawn(async move {
