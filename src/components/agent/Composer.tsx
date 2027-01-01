@@ -48,9 +48,9 @@
  *   decision, because it reads the bytes and this can only read what the
  *   operating system guessed.
  * - **An image is refused on a model that cannot see**, with the reason in the
- *   menu naming the model. A text file needs no vision and attaches on any
- *   model. See `lib/agent/useVisionCapable.ts` for why that answer is assembled
- *   rather than read off the model row.
+ *   menu naming the model. A text, Word, Excel or zip file needs no vision and
+ *   attaches on any model. See `lib/agent/useVisionCapable.ts` for why that
+ *   answer is assembled rather than read off the model row.
  */
 
 import { Camera, Globe, Loader2, Paperclip, Plus, Send } from 'lucide-react'
@@ -212,7 +212,8 @@ export function Composer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
 
-  const { canSee, label } = useVisionCapable(modelId)
+  const { canSee, canReadPdf, label } = useVisionCapable(modelId)
+  const pdfRefusal = `${label || 'This model'} cannot read PDF files. Pick a model that reads them to attach one.`
   const imageRefusal = label
     ? `${label} cannot read images. Pick a model that supports vision to attach one.`
     : 'This model cannot read images.'
@@ -266,6 +267,10 @@ export function Composer({
             refusal = imageRefusal
             break
           }
+          if (item.kind === 'pdf' && !canReadPdf) {
+            refusal = pdfRefusal
+            break
+          }
           accepted.push(item)
         } catch (cause) {
           refusal = cause instanceof Error ? cause.message : 'That file could not be read.'
@@ -279,7 +284,7 @@ export function Composer({
       }
       setAttachError(refusal)
     },
-    [canSee, imageRefusal]
+    [canSee, canReadPdf, imageRefusal, pdfRefusal]
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -539,7 +544,8 @@ export function Composer({
                 )}
                 {!canSee && (
                   <p className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {imageRefusal} Text files still attach.
+                    {imageRefusal} {canReadPdf ? 'PDF, text' : 'Text'}, Word, Excel and zip files
+                    still attach.
                   </p>
                 )}
                 <DropdownMenuSeparator />

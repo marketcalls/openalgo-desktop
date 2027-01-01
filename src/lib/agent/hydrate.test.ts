@@ -355,6 +355,7 @@ describe('hydrateMessages', () => {
             items: [
               { name: 'chart.png', kind: 'image', mime: 'image/png', size: 2584, digest: 'bd42' },
               { name: 'book.csv', kind: 'text', mime: 'text/plain', size: 30, digest: 'cb01' },
+              { name: 'q3.pdf', kind: 'pdf', mime: 'application/pdf', size: 900, digest: 'aa01' },
             ],
           },
         ],
@@ -366,6 +367,7 @@ describe('hydrateMessages', () => {
     expect(message.attachments).toEqual([
       { name: 'chart.png', kind: 'image', mime: 'image/png', size: 2584 },
       { name: 'book.csv', kind: 'text', mime: 'text/plain', size: 30 },
+      { name: 'q3.pdf', kind: 'pdf', mime: 'application/pdf', size: 900 },
     ])
     expect(message.content).toBe('What is wrong with this chart?')
   })

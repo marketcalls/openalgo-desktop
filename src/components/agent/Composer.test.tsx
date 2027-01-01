@@ -24,7 +24,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel, CatalogModel } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, type CatalogModel } from '@/api/agent'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
 import { act, fireEvent, render, renderHook, screen, userEvent } from '@/test/test-utils'
 import { Composer } from './Composer'
@@ -95,8 +95,9 @@ function entry(overrides: Partial<CatalogModel> = {}): CatalogModel {
   }
 }
 
-function renderComposer(node: ReactElement) {
+function renderComposer(node: ReactElement, { modelsKnown = false } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (modelsKnown) client.setQueryData(agentQueryKeys.models(), models)
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
 }
 
@@ -269,9 +270,11 @@ describe('attaching follows what the model can actually read', () => {
     expect(screen.queryByText(/cannot read images/)).not.toBeInTheDocument()
   })
 
-  it('refuses an image but takes a text file when the model cannot see', async () => {
+  it('refuses an image but takes a workbook when the model cannot see', async () => {
     const user = userEvent.setup()
-    models = [model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo' })]
+    models = [
+      model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo', supports_pdf: false }),
+    ]
     catalog = [entry({ id: 'gpt-3.5-turbo', catalog_key: 'gpt-3.5-turbo', supports_vision: false })]
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
 
@@ -279,7 +282,7 @@ describe('attaching follows what the model can actually read', () => {
     expect(
       await screen.findByText(
         'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one. ' +
-          'Text files still attach.'
+          'Text, Word, Excel and zip files still attach.'
       )
     ).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Attach files' })).not.toHaveAttribute(
@@ -302,13 +305,38 @@ describe('attaching follows what the model can actually read', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText('shot.png')).not.toBeInTheDocument()
 
+    const xlsx = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0])
     fireEvent.paste(box(), {
-      clipboardData: {
-        files: [new File(['symbol,qty\nSBIN,1'], 'trades.csv', { type: 'text/csv' })],
-        types: ['Files'],
-      },
+      clipboardData: { files: [new File([xlsx], 'trades.xlsx')], types: ['Files'] },
     })
-    expect(await screen.findByText('trades.csv')).toBeInTheDocument()
+    expect(await screen.findByText('trades.xlsx')).toBeInTheDocument()
+  })
+
+  it('takes a PDF on a model that reads one and refuses it by name on one that does not', async () => {
+    const pdf = () =>
+      new File([new TextEncoder().encode('%PDF-1.7\n%%EOF\n')], 'q3.pdf', {
+        type: 'application/pdf',
+      })
+    models = [model({ supports_pdf: true })]
+    catalog = [entry({ supports_vision: true })]
+    const { unmount } = renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />
+    )
+    fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
+    expect(await screen.findByText('q3.pdf')).toBeInTheDocument()
+    unmount()
+
+    models = [model({ display_name: 'DeepSeek Chat', supports_pdf: false })]
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />, {
+      modelsKnown: true,
+    })
+    fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
+    expect(
+      await screen.findByText(
+        'DeepSeek Chat cannot read PDF files. Pick a model that reads them to attach one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('q3.pdf')).not.toBeInTheDocument()
   })
 
   it('falls back to the operator checkbox for a model the catalogue never heard of', async () => {
@@ -320,6 +348,15 @@ describe('attaching follows what the model can actually read', () => {
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
     const item = await screen.findByRole('menuitem', { name: 'Attach files' })
     expect(item).not.toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+describe('the picker', () => {
+  it('offers PDF, Word, Excel and zip files beside images and text', () => {
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+    const offered = picker().accept.split(',')
+    for (const kind of ['.pdf', '.docx', '.xlsx', '.zip', '.csv', 'image/png'])
+      expect(offered).toContain(kind)
   })
 })
 
