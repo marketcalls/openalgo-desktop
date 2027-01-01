@@ -7,6 +7,7 @@ use super::{Refused, State, MAX_BYTES, MAX_LINES};
 use crate::agent::bots::lasting;
 use chrono::NaiveDate;
 use serde::Serialize;
+use serde_json::Value;
 
 pub const MAX_ENTRY_CHARS: usize = 1_000;
 pub const MAX_ARCHIVE_BYTES: usize = 200_000;
@@ -539,6 +540,25 @@ impl Forgotten {
         self.0
             .iter()
             .any(|phrase| phrase.as_ref().is_none_or(|p| p.find(text).is_some()))
+    }
+
+    /// Whether a text, a number or a field's name anywhere in `value` names
+    /// one. Each is looked at by itself, and JSON kept as a text is read: a
+    /// line break inside JSON text is two other characters.
+    pub fn named_in_value(&self, value: &Value) -> bool {
+        match value {
+            Value::String(text) => {
+                let is_json = text.trim_start().starts_with(['{', '[']);
+                let inner = is_json.then(|| serde_json::from_str::<Value>(text).ok());
+                self.named_in(text) || inner.flatten().is_some_and(|v| self.named_in_value(&v))
+            }
+            Value::Number(number) => self.named_in(&number.to_string()),
+            Value::Array(items) => items.iter().any(|item| self.named_in_value(item)),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(key, item)| self.named_in(key) || self.named_in_value(item)),
+            Value::Null | Value::Bool(_) => false,
+        }
     }
 }
 

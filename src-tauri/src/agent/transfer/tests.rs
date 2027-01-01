@@ -4,6 +4,7 @@
 
 mod export;
 mod files;
+mod forgotten;
 mod import;
 mod keys;
 mod merge;

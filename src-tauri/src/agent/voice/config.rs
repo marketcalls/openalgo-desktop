@@ -176,6 +176,21 @@ pub fn voice_answer(app: &AppState) -> Result<Value, Refusal> {
     answered(app, None, "Could not read the voice configuration")
 }
 
+/// The voice as it is stored, or the refusal naming the ones `spec` has.
+/// Whatever saves one asks here: the voice page, and a file the trader
+/// imports (`agent::transfer`).
+pub fn speaker_of(spec: &VoiceProviderSpec, raw: &str) -> Result<String, String> {
+    let speaker = raw.trim().to_lowercase();
+    if spec.speakers.contains(&speaker.as_str()) {
+        Ok(speaker)
+    } else {
+        Err(format!(
+            "Voice must be one of: {}",
+            spec.speakers.join(", ")
+        ))
+    }
+}
+
 /// The validated rows of a partial update, in the web's order of checks:
 /// unknown keys, the name, the provider, the speaker, the model; the
 /// switches and the two windows are checked by the settings writer.
@@ -209,13 +224,7 @@ fn pending_of(app: &AppState, values: &Map<String, Value>) -> Result<Map<String,
         pending.insert(PROVIDER.into(), json!(spec.id));
     }
     if values.contains_key(SPEAKER) {
-        let speaker = text_field(values, SPEAKER).to_lowercase();
-        if !spec.speakers.contains(&speaker.as_str()) {
-            return Err(format!(
-                "Voice must be one of: {}",
-                spec.speakers.join(", ")
-            ));
-        }
+        let speaker = speaker_of(spec, &text_field(values, SPEAKER))?;
         pending.insert(SPEAKER.into(), json!(speaker));
     }
     if values.contains_key(MODEL) {

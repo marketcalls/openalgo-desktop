@@ -20,12 +20,12 @@ const LEVELS: &str = "# Levels\n\nMark yesterday's high and low.\n";
 const LOOKS_LIKE_A_KEY: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// 1 July 2026, 04:30 UTC and `seconds`.
-fn at(seconds: u32, micros: u32) -> DateTime<Utc> {
+pub(super) fn at(seconds: u32, micros: u32) -> DateTime<Utc> {
     let day = Utc.with_ymd_and_hms(2026, 7, 1, 4, 30, 0).unwrap();
     day + chrono::Duration::seconds(seconds.into()) + chrono::Duration::microseconds(micros.into())
 }
 
-fn by(actor: Actor, summary: &str) -> Change {
+pub(super) fn by(actor: Actor, summary: &str) -> Change {
     Change {
         actor,
         summary: summary.into(),
@@ -33,7 +33,7 @@ fn by(actor: Actor, summary: &str) -> Change {
     }
 }
 
-fn remembers(h: &Harness, bot: Option<i64>, state: State) {
+pub(super) fn remembers(h: &Harness, bot: Option<i64>, state: State) {
     let conn = h.ctx().sqlite.conn().unwrap();
     let change = by(Actor::Person, "Edited by you");
     notes::write(&conn, &of(bot), &state, &change, at(17, 0)).unwrap();
@@ -61,7 +61,12 @@ fn learns(h: &Harness, bot: Option<i64>, name: &str, body: &str, earlier: i64) {
     .unwrap();
 }
 
-fn chat(h: &Harness, bot: Option<i64>, title: &str, said: [(&str, &str, Option<Value>); 2]) -> i64 {
+pub(super) fn chat(
+    h: &Harness,
+    bot: Option<i64>,
+    title: &str,
+    said: [(&str, &str, Option<Value>); 2],
+) -> i64 {
     let new = chats::NewConversation {
         user: USER.into(),
         title: Some(title.into()),
@@ -104,7 +109,7 @@ fn connector(h: &Harness, key: &str, title: &str, url: &str, signs_in: bool) {
 }
 
 /// A call of the bot's answers, a minute after the one before.
-fn called(h: &Harness, minute: u32, chat: i64, entry: Entry) {
+pub(super) fn called(h: &Harness, minute: u32, chat: i64, entry: Entry) {
     let back = h.ctx().now();
     h.t.clock
         .set(at(0, 0) + chrono::Duration::minutes(minute.into()));
@@ -340,12 +345,12 @@ async fn an_export_says_what_it_would_hold() {
     let all = &all["data"];
     assert_eq!((&all["bots"], &all["uploaded"]), (&json!(3), &json!(1)));
     assert_eq!(all["connectors"], 2);
-    assert_eq!(all["chats"]["chats"], 2);
+    assert_eq!(all["chats"]["count"], 2);
     assert_eq!(all["chats"]["messages"], 4);
     assert_eq!(all.get("bot_chats"), None);
     let one = format!("{}/summary?bot={}", API, desk);
     let (_, one) = h.json("GET", &one, None).await;
-    assert_eq!(one["data"]["bot_chats"]["chats"], 1);
+    assert_eq!(one["data"]["bot_chats"]["count"], 1);
     for unknown in ["999", "teleport", "-1"] {
         for route in ["summary", "export"] {
             let path = format!("{}/{}?bot={}", API, route, unknown);

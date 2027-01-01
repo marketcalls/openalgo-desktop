@@ -1,8 +1,17 @@
 //! One bot's folder in an agent file: who it is, what it learned, what it
 //! did and its chats.
 //!
-//! What a bot was asked to forget is in none of them. Every text is cut to
-//! what an import takes, so a file that is written is one that can be read.
+//! What a bot was asked to forget is in nothing it kept or did: not in its
+//! notes and archive, its chats and their tool steps, the calls of its
+//! journal, nor the history of its skills, its own and what a file brought.
+//! Such a call stays with its time, tool, outcome and order numbers, and says
+//! that its text was left out. What the trader sees and uses now stays whole
+//! even when it names one: the bot's name, job and instructions, and the
+//! skills it has, learned or uploaded. The export page counts the learned
+//! ones ([`skills_naming_forgotten`]).
+//!
+//! Every text is cut to what an import takes, so a file that is written is
+//! one that can be read.
 
 use super::documents::{
     BotDocument, Call, Chat, Journal, Memory, Message, Profile, Skill, SkillChange, Switches,
@@ -36,6 +45,23 @@ use std::collections::{BTreeSet, HashMap};
 
 /// Where a lost answer leaves an order, in the words of a line.
 const MAY_BE_AT_THE_BROKER: &str = "(no answer came back: check it at your broker)";
+
+/// Stands where a text named something the bot was asked to forget.
+const LEFT_OUT: &str = "(left out: it names something this bot was asked to forget)";
+
+/// How many skills a bot has that name something it was asked to forget.
+pub fn skills_naming_forgotten(conn: &Connection, owner: &Owner) -> Result<usize> {
+    let forgotten = Forgotten::of(&memory::read(conn, owner)?);
+    let skills = learned_skills::store::list(conn, owner)?;
+    let named = skills
+        .iter()
+        .filter(|skill| names(&forgotten, &skill.rules));
+    Ok(named.count())
+}
+
+fn names(forgotten: &Forgotten, rules: &learned_skills::Rules) -> bool {
+    forgotten.named_in(&rules.description) || forgotten.named_in(&rules.body)
+}
 
 /// What one bot learned and did.
 pub struct Learned<'a> {
@@ -122,6 +148,7 @@ impl Learned<'_> {
 
     /// Its learned skills, each with its history.
     pub fn skills(&self) -> Result<Vec<Skill>> {
+        let forgotten = self.forgotten()?;
         let mut history = learned_skills::store::told(self.conn, self.owner)?;
         let skills = learned_skills::store::list(self.conn, self.owner)?;
         let mut found = Vec::new();
@@ -140,16 +167,20 @@ impl Learned<'_> {
                 history: changes
                     .into_iter()
                     .skip(skipped)
-                    .map(|change| self.skill_change(change))
+                    .map(|change| self.skill_change(change, &forgotten))
                     .collect::<Result<_>>()?,
             });
         }
         Ok(found)
     }
 
-    fn skill_change(&self, change: learned_skills::store::Told) -> Result<SkillChange> {
+    fn skill_change(
+        &self,
+        change: learned_skills::store::Told,
+        forgotten: &Forgotten,
+    ) -> Result<SkillChange> {
         let version = |rules: Option<learned_skills::Rules>| -> Result<Option<String>> {
-            let Some(rules) = rules else {
+            let Some(rules) = rules.filter(|rules| !names(forgotten, rules)) else {
                 return Ok(None);
             };
             let masked = serde_json::to_string(&learned_skills::Rules {
@@ -160,7 +191,10 @@ impl Learned<'_> {
         };
         Ok(SkillChange {
             at: iso(&change.at),
-            summary: self.masker.text(&change.summary),
+            summary: match forgotten.named_in(&change.summary) {
+                true => LEFT_OUT.to_string(),
+                false => self.masker.text(&change.summary),
+            },
             actor: change.actor,
             before: version(change.before)?,
             after: version(change.after)?,
@@ -176,19 +210,20 @@ impl Learned<'_> {
         let chats: Vec<i64> = chats.into_iter().collect();
         let titles = titles(self.conn, &self.owner.user, &chats)?;
         let brought = imported_calls(self.conn, self.owner, "", "~", MAX_CALLS)?;
+        let forgotten = self.forgotten()?;
         let mut all: Vec<(String, Call)> = own
             .iter()
-            .map(|call| (call.at.clone(), self.own_call(call, &titles)))
+            .map(|call| (call.at.clone(), self.own_call(call, &titles, &forgotten)))
             .collect();
         all.extend(brought.into_iter().map(|row| {
             let call = Call {
                 at: iso(&row.at),
                 tool: self.cut(&row.call.tool, TOOL_CHARS),
-                line: self.cut(&row.call.line, LINE_CHARS),
+                line: self.line(&row.call.line, forgotten.named_in(&row.call.line)),
                 outcome: row.call.outcome,
                 paper: row.call.sandbox,
                 order_ids: self.ids(row.call.order_ids),
-                chat: row.call.chat.map(|chat| self.cut(&chat, CHAT_TITLE_CHARS)),
+                chat: self.title(row.call.chat.as_deref(), &forgotten),
             };
             (row.at, call)
         }));
@@ -204,10 +239,33 @@ impl Learned<'_> {
         ids.map(|id| self.cut(id, TOOL_CHARS)).collect()
     }
 
-    fn own_call(&self, call: &Own, titles: &HashMap<i64, Option<String>>) -> Call {
+    /// What a call was made with, or that it was left out. That an order may
+    /// be at the broker is said either way.
+    fn line(&self, line: &str, named: bool) -> String {
+        let line = match (named, line.ends_with(MAY_BE_AT_THE_BROKER)) {
+            (false, _) => line.trim().to_string(),
+            (true, false) => LEFT_OUT.to_string(),
+            (true, true) => format!("{} {}", LEFT_OUT, MAY_BE_AT_THE_BROKER),
+        };
+        self.cut(&line, LINE_CHARS)
+    }
+
+    /// A chat's title, unless it names something forgotten.
+    fn title(&self, title: Option<&str>, forgotten: &Forgotten) -> Option<String> {
+        let title = title.filter(|title| !forgotten.named_in(title))?;
+        Some(self.cut(title, CHAT_TITLE_CHARS)).filter(|title| !title.is_empty())
+    }
+
+    fn own_call(
+        &self,
+        call: &Own,
+        titles: &HashMap<i64, Option<String>>,
+        forgotten: &Forgotten,
+    ) -> Call {
         let title = call.chat.and_then(|chat| titles.get(&chat)?.as_deref());
-        let chat = title.map(|title| self.cut(title, CHAT_TITLE_CHARS));
         let line = args_line(call);
+        // The line holds the first words of the first arguments only.
+        let named = forgotten.named_in(&line) || forgotten.named_in_value(&call.args);
         // The five ways a call ends that a file knows, as the web names them.
         let (outcome, line) = match outcome(call) {
             "unanswered" => ("declined", line),
@@ -219,11 +277,11 @@ impl Learned<'_> {
         Call {
             at: iso(&call.at),
             tool: self.cut(tool_name(call), TOOL_CHARS),
-            line: self.cut(line.trim(), LINE_CHARS),
+            line: self.line(&line, named),
             outcome: outcome.to_string(),
             paper: call.paper,
             order_ids: self.ids(order_ids(&call.order_ids)),
-            chat: chat.filter(|title| !title.is_empty()),
+            chat: self.title(title, forgotten),
         }
     }
 
@@ -257,14 +315,11 @@ impl Learned<'_> {
                 created_at: iso(&message.created_at),
                 tools: Some(&message.tools)
                     .filter(|tools| tools.as_array().is_some_and(|steps| !steps.is_empty()))
-                    .filter(|tools| !forgotten.named_in(&tools.to_string()))
+                    .filter(|tools| !forgotten.named_in_value(tools))
                     .map(|tools: &Value| self.masker.json(&redact(tools))),
             });
-        let title = head.title.filter(|title| !forgotten.named_in(title));
         Ok(Chat {
-            title: title
-                .map(|title| self.cut(&title, CHAT_TITLE_CHARS))
-                .filter(|title| !title.is_empty()),
+            title: self.title(head.title.as_deref(), forgotten),
             surface: head.surface,
             created_at: iso(&head.created_at),
             messages: messages.collect(),

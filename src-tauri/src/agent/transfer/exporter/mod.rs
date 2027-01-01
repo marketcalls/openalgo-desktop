@@ -377,7 +377,9 @@ fn slug(name: &str) -> String {
 }
 
 /// What an export of everything would hold, counted before it is made, with
-/// the chats of `bot` when one is asked about.
+/// the chats of `bot` when one is asked about. `forgotten_in_skills` counts
+/// the learned skills, of that bot or of all, that go whole although they name
+/// something forgotten.
 pub fn summary(
     app: &AppState,
     conn: &Connection,
@@ -402,5 +404,18 @@ pub fn summary(
         }
         found["bot_chats"] = chat_totals(conn, user, Some(&owner))?.to_json();
     }
+    let asked = match bot {
+        Some(bot) => vec![bot],
+        None => {
+            let own = bots::list(conn, user)?.into_iter().map(|bot| bot.id);
+            std::iter::once(None).chain(own).collect()
+        }
+    };
+    let mut named = 0;
+    for bot in asked {
+        let user = user.to_string();
+        named += bot::skills_naming_forgotten(conn, &Owner { user, bot })?;
+    }
+    found["forgotten_in_skills"] = named.into();
     Ok(found)
 }

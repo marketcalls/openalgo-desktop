@@ -101,7 +101,7 @@ async fn a_whole_agent_comes_in_and_everything_is_off() {
         .unwrap();
     assert_eq!(audit, 0);
     let path = format!(
-        "/agent/api/bots/{}/journal?date=2026-07-01",
+        "/agent/api/bots/{}/journal?day=2026-07-01",
         desk.id.unwrap()
     );
     let (status, day) = h.json("GET", &path, None).await;
