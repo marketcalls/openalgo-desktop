@@ -25,7 +25,7 @@
 //!
 //! | File | What |
 //! | --- | --- |
-//! | `categories.rs` | the six event groups and their topics, and the two alerts outside them |
+//! | `categories.rs` | the event groups and their topics, and the two alerts outside them |
 //! | `store.rs` | the `alert_channels` table (migration 102), the sealed webhook |
 //! | `settings.rs` | each channel's switch and groups, cached, writes serialised |
 //! | `formatting.rs` | the channel-neutral alert text |
@@ -34,6 +34,7 @@
 //! | `lane.rs` | each webhook channel's bounded queue of posts |
 //! | `notice.rs` | WhatsApp logged OpenAlgo out: told once on the other channels |
 //! | `stop_exit.rs` | a scalping stop that needs the trader, or no longer does |
+//! | `needs_you.rs` | what waits on the trader in the Agent's Inbox while nobody looks |
 //! | `notify.rs` | the rules for a caller's own text (REST, Flow) |
 //! | `page.rs` | what the /alerts, /slack and /discord pages read and change |
 //! | `subscriber.rs` | the bus subscribers |
@@ -42,6 +43,7 @@ pub mod bots;
 pub mod categories;
 pub mod formatting;
 pub mod lane;
+mod needs_you;
 pub mod notice;
 pub mod notify;
 pub mod page;

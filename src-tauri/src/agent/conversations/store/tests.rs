@@ -9,6 +9,7 @@ fn db() -> Connection {
     migrate_identity(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
+    crate::agent::inbox::store::migrate(&c).unwrap();
     c
 }
 
@@ -108,7 +109,7 @@ fn truncation_removes_the_message_and_everything_after() {
                 .id
         })
         .collect();
-    let removed = truncate_from(&c, conv.id, ids[1]).unwrap();
+    let (removed, _) = truncate_from(&c, conv.id, ids[1], t0()).unwrap();
     assert_eq!(
         removed.iter().map(|m| m.id).collect::<Vec<_>>(),
         ids[1..].to_vec()
@@ -199,8 +200,6 @@ fn a_paused_run_expires_after_ten_minutes() {
         claim_paused(&c, "r1", "trader", t0()).unwrap(),
         Claim::Expired
     );
-    paused(&c, "r2", t0());
-    assert_eq!(expire_paused(&c, late).unwrap(), vec!["r2".to_string()]);
 }
 
 #[test]
@@ -242,6 +241,7 @@ fn from_before_the_floor(named: &str) -> Connection {
     migrate_identity(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
+    crate::agent::inbox::store::migrate(&c).unwrap();
     c
 }
 
@@ -310,8 +310,7 @@ fn only_an_approval_that_still_waits_is_open() {
         })
         .unwrap();
     let open = |at| open_approvals(&c, conv, at).unwrap();
-    assert_eq!(open(t0())[0]["run_id"], "r1");
-    assert_eq!(open(t0())[0]["expires_at"], "2026-10-27T09:10:00+00:00");
+    assert_eq!(open(t0()), ["r1"]);
     assert!(open(t0() + Duration::minutes(10)).is_empty(), "expired");
     claim_paused(&c, "r1", "trader", t0()).unwrap();
     assert!(open(t0()).is_empty(), "answered");

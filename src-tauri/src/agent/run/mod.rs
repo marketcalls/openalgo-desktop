@@ -50,6 +50,7 @@ use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
+use crate::agent::inbox::{self, After, AskedBy, Left};
 use crate::agent::tools::directory::Directory;
 use crate::agent::unattended::ties::AskedUnder;
 use crate::agent::unattended::{Ended, StartedFor};
@@ -140,6 +141,37 @@ pub struct PausedState {
     /// What the approval holds under; none when an earlier version asked.
     #[serde(default)]
     pub asked_under: Option<AskedUnder>,
+    /// Whether the run had the order tools, and where it was asked: what an
+    /// approval given in the Inbox goes on with.
+    #[serde(default)]
+    pub trading: bool,
+    #[serde(default)]
+    pub surface: String,
+}
+
+impl PausedState {
+    /// What a run keeps of its question, before it is known which calls wait.
+    fn of(ctx: &ToolCtx, question: WireId, asked_under: AskedUnder) -> Self {
+        Self {
+            calls: Vec::new(),
+            calls_made: 0,
+            user_message_id: question,
+            sandbox_only: ctx.scope.sandbox_only,
+            bot_id: ctx.scope.bot_id,
+            quick_model: None,
+            started_for: ctx.unattended,
+            words: ctx.unattended.map(|_| ctx.operator_message.text()),
+            asked_under: Some(asked_under),
+            trading: ctx.caps.trading_enabled,
+            surface: ctx.surface.as_str().to_string(),
+        }
+    }
+
+    /// Whether an order of it goes to the sandbox. The mode it was asked in
+    /// is the mode it is placed in, or the approval has ended.
+    pub fn goes_to_the_sandbox(&self) -> bool {
+        self.sandbox_only || self.asked_under.as_ref().is_some_and(|a| a.analyzer())
+    }
 }
 
 /// Everything one turn needs, built by the chat service before the stream
@@ -241,18 +273,9 @@ pub async fn drive(
     let mut messages = std::mem::take(&mut turn.messages);
     drop(turn);
     let unfinished = PausedState {
-        calls: Vec::new(),
         calls_made,
-        user_message_id: spec.user_message_id.clone(),
-        sandbox_only: spec.ctx.scope.sandbox_only,
-        bot_id: spec.ctx.scope.bot_id,
         quick_model,
-        started_for: spec.ctx.unattended,
-        words: spec
-            .ctx
-            .unattended
-            .map(|_| spec.ctx.operator_message.text()),
-        asked_under: Some(spec.asked_under),
+        ..PausedState::of(&spec.ctx, spec.user_message_id.clone(), spec.asked_under)
     };
     let ending = finish(outcome, &spec.ctx, unfinished, &mut out).await;
     if let Some(answer) = turn::unanswered(&messages) {
@@ -260,7 +283,22 @@ pub async fn drive(
             messages.push(answer);
         }
     }
-    persist(&spec.ctx, &messages, ending, origin, out).await
+    let asked = AskedBy {
+        user: spec.ctx.user_id.clone(),
+        started_for: spec.ctx.unattended,
+        question: spec.user_message_id,
+        trading: spec.ctx.caps.trading_enabled,
+        web_search: spec.ctx.caps.web_search_enabled,
+        surface: spec.ctx.surface.as_str(),
+    };
+    persist(
+        &spec.ctx,
+        &messages,
+        ending,
+        Asked { origin, by: asked },
+        out,
+    )
+    .await
 }
 
 fn start_frame(ctx: &ToolCtx, question: &WireId) -> Frame {
@@ -400,13 +438,20 @@ fn ended_as(ending: &Ending, waits: bool, recorder: &recorder::TurnRecorder) -> 
     }
 }
 
+/// Whose use an answer is booked as, and who asked it.
+struct Asked {
+    origin: Origin,
+    by: AskedBy,
+}
+
 /// Store the run's messages and status, a pause, and the answer; never
-/// fails the turn (a lost transcript is logged).
+/// fails the turn (a lost transcript is logged). What waits on the trader by
+/// then is in the Inbox with it.
 async fn persist(
     ctx: &ToolCtx,
     messages: &[ChatMessage],
     ending: Ending,
-    origin: Origin,
+    asked: Asked,
     mut out: FrameOut,
 ) -> (Ended, String) {
     let app = ctx.app.clone();
@@ -437,10 +482,12 @@ async fn persist(
             status: status_of(&ending),
             messages: json,
             paused: paused.clone().map(|(state, _)| state),
+            asks: confirm,
             now,
         },
     )
     .await;
+    let (saved, waits) = (saved.is_some(), saved.unwrap_or_default());
     let last = match paused.filter(|_| confirm) {
         Some((_, requirements)) => card_or_why_not(ctx, requirements, saved).await,
         None => Vec::new(),
@@ -453,7 +500,8 @@ async fn persist(
         out.recorder.content().to_string(),
     );
     let used = out.recorder.usage().cloned();
-    store_answer(&app, conversation, &user, std::mem::take(&mut out.recorder)).await;
+    let recorder = std::mem::take(&mut out.recorder);
+    let waits = waits.and(store_answer(&app, conversation, asked.by, recorder).await);
     if let (Some(conversation_id), Some(usage)) = (conversation, used) {
         ledger::book_use(
             &app,
@@ -462,15 +510,17 @@ async fn persist(
                 conversation_id,
                 run_id: Some(run_id),
                 user,
-                origin,
+                origin: asked.origin,
                 usage,
             },
         )
         .await;
     }
     // The answer is in the chat before its card is on screen: an approval
-    // given at once finds the chat free (web openalgo#2604).
+    // given at once finds the chat free (web openalgo#2604). So does one
+    // given in the Inbox.
     app.agent.runs().stored(out.turn());
+    inbox::tell(&app, waits);
     for frame in &last {
         out.turn().push(frame);
     }
@@ -516,56 +566,69 @@ struct SaveRun {
     status: &'static str,
     messages: String,
     paused: Option<PausedState>,
+    /// It asks for an approval now, and not still for one it was given no
+    /// answer to.
+    asks: bool,
     now: chrono::DateTime<chrono::Utc>,
 }
 
 /// Store the run and, when it paused, its pending calls with their expiry
-/// (else release a resume's claim). False when nothing could be stored.
-async fn save(app: &Arc<crate::state::AppState>, run: SaveRun) -> bool {
+/// and the approval they wait for (else release a resume's claim), all or
+/// nothing. None when nothing could be stored.
+async fn save(app: &Arc<crate::state::AppState>, run: SaveRun) -> Option<After> {
     let Some(conversation_id) = run.conversation else {
-        return run.paused.is_none();
+        return run.paused.is_none().then(After::default);
     };
     let r = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
-            store::save_run(&conn, &run.run_id, run.status, &run.messages, run.now)?;
-            match run.paused {
-                Some(state) => store::save_paused(
-                    &conn,
-                    &store::PausedRow {
-                        run_id: run.run_id.clone(),
+            let tx = crate::db::sqlite::write_transaction(&conn)?;
+            store::save_run(&tx, &run.run_id, run.status, &run.messages, run.now)?;
+            let after = match run.paused {
+                Some(state) => {
+                    let until = run.now + chrono::Duration::minutes(PAUSE_EXPIRY_MINUTES);
+                    let row = store::PausedRow {
+                        run_id: run.run_id,
                         conversation_id,
                         session_id: run.session_id,
                         user_id: run.user,
                         pending: serde_json::to_string(&state)?,
                         paused_at: store::stamp(run.now),
-                        expires_at: store::stamp(
-                            run.now + chrono::Duration::minutes(PAUSE_EXPIRY_MINUTES),
-                        ),
-                    },
-                ),
-                None => store::release_paused(&conn, &run.run_id),
-            }
+                        expires_at: store::stamp(until),
+                    };
+                    store::save_paused(&tx, &row)?;
+                    if run.asks {
+                        inbox::approval_asked(&tx, &row, &state, run.now)?
+                    } else {
+                        inbox::store::reopen_run(&tx, &row.run_id)?;
+                        After::changed(true)
+                    }
+                }
+                None => {
+                    store::release_paused(&tx, &run.run_id)?;
+                    After::default()
+                }
+            };
+            tx.commit()?;
+            Ok(after)
         })
         .await;
-    if let Err(e) = &r {
-        tracing::error!("The Agent run could not be saved: {}", e);
-    }
-    r.is_ok()
+    r.map_err(|e| tracing::error!("The Agent run could not be saved: {}", e))
+        .ok()
 }
 
 /// The web's `_persist_turn`: bind the conversation to its session and
-/// store the answer when there is anything to store.
+/// store the answer when there is anything to store, with what it asks the
+/// trader.
 async fn store_answer(
     app: &Arc<crate::state::AppState>,
     conversation: Option<i64>,
-    user: &str,
+    by: AskedBy,
     recorder: recorder::TurnRecorder,
-) {
+) -> After {
     let Some(conversation_id) = conversation else {
-        return;
+        return After::default();
     };
-    let user = user.to_string();
     let now = app.now();
     let r = app
         .blocking(move |ctx| {
@@ -574,40 +637,49 @@ async fn store_answer(
                 store::update_conversation(
                     &conn,
                     conversation_id,
-                    &user,
+                    &by.user,
                     None,
                     Some(&recorder.session_id),
                     now,
                 )?;
             }
             if !recorder.has_content() {
-                return Ok(());
+                return Ok(After::default());
             }
-            let kept = store::add_message(
-                &conn,
-                conversation_id,
-                "assistant",
-                recorder.content(),
-                recorder.tools().as_ref(),
-                recorder.sidecar().as_ref(),
-                now,
-            )?;
-            if kept.is_none() {
+            let (tools, notices) = (recorder.tools(), recorder.sidecar());
+            let answer = store::NewMessage {
+                role: "assistant",
+                content: recorder.content(),
+                tools: tools.as_ref(),
+                notices: notices.as_ref(),
+                sent_mid_turn: false,
+                origin: None,
+            };
+            let tx = crate::db::sqlite::write_transaction(&conn)?;
+            if store::insert_message(&tx, conversation_id, &answer, now)?.is_none() {
                 tracing::info!(
                     "Conversation {} was deleted while it answered; its answer is not kept",
                     conversation_id
                 );
+                return Ok(After::default());
             }
-            Ok(())
+            let left = Left {
+                questions: recorder.questions(),
+                sign_in: recorder.sign_in_page(),
+            };
+            let after = inbox::answer_left(&tx, conversation_id, &by, &left, now)?;
+            tx.commit()?;
+            Ok(after)
         })
         .await;
-    if let Err(e) = r {
+    r.unwrap_or_else(|e| {
         tracing::error!(
             "Could not persist the agent turn for conversation {}: {}",
             conversation_id,
             e
         );
-    }
+        After::default()
+    })
 }
 
 #[cfg(test)]

@@ -12,6 +12,12 @@
 //! because a script retrying a bad order turns every chat into a stream of
 //! rejections. They stay off every channel.
 //!
+//! [`NEEDS_YOU`] is not about an order that was placed: a bot's order waits
+//! for the trader's approval, a bot asks something, or could not start. It
+//! says what an order nobody has approved would do, so a channel carries it
+//! only once the trader ticks it ([`on_by_default`]); the web sends it to
+//! every channel nobody has changed.
+//!
 //! Two alerts are not groups at all. WhatsApp logging OpenAlgo's linked
 //! device out ([`ALERTS_STOPPED`], web #2781) goes to every channel that is
 //! switched on, whatever groups it has, as nobody would choose not to hear
@@ -83,7 +89,17 @@ pub const CATEGORIES: &[Category] = &[
             Topic::GttExpired,
         ],
     },
+    Category {
+        id: NEEDS_YOU,
+        label: "Needs you",
+        description: "A bot's order or change waiting on your approval, a question it asked, and \
+            a check-back or watch that could not run.",
+        topics: &[Topic::AgentNeedsYou],
+    },
 ];
+
+/// Something in the Agent's Inbox that waits on the trader.
+pub const NEEDS_YOU: &str = "needs_you";
 
 /// WhatsApp logged OpenAlgo out: not a group the /alerts page shows.
 pub const ALERTS_STOPPED: &str = "alerts_stopped";
@@ -128,6 +144,11 @@ pub fn all_ids() -> impl Iterator<Item = &'static str> {
     CATEGORIES.iter().map(|c| c.id)
 }
 
+/// The groups a channel carries before anybody changes it.
+pub fn on_by_default() -> impl Iterator<Item = &'static str> {
+    all_ids().filter(|id| *id != NEEDS_YOU)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +173,7 @@ mod tests {
             "gtt.cancelled",
             "gtt.triggered",
             "gtt.expired",
+            "agent.needs_you",
             "whatsapp.logged_out",
             "scalping.stop_exit",
         ]
@@ -209,6 +231,7 @@ mod tests {
             (Topic::OptionsCompleted, "batch_orders"),
             (Topic::MultiOrderCompleted, "batch_orders"),
             (Topic::GttTriggered, "gtt_orders"),
+            (Topic::AgentNeedsYou, "needs_you"),
         ] {
             assert_eq!(category_of(topic), Some(group), "{}", topic.as_str());
         }
@@ -220,7 +243,8 @@ mod tests {
                 "orders_cancelled",
                 "positions_closed",
                 "batch_orders",
-                "gtt_orders"
+                "gtt_orders",
+                "needs_you"
             ]
         );
     }

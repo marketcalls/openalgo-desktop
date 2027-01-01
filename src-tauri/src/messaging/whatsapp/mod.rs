@@ -33,6 +33,7 @@ use crate::events::OrderMeta;
 use crate::messaging::alerts;
 use crate::messaging::channels::bots::render_whatsapp;
 use crate::messaging::channels::formatting::{build_message, AlertMessage};
+use crate::messaging::channels::notice;
 use crate::messaging::format::redact_phone;
 use crate::state::AppState;
 use parking_lot::RwLock;
@@ -495,18 +496,23 @@ impl WhatsAppService {
             return false;
         }
         if !self.logged_out.swap(true, Ordering::SeqCst) {
-            crate::messaging::channels::notice::publish(ctx);
+            notice::logged_out(ctx);
         }
         true
     }
 
     /// A new pairing is saved by `save`; once saved, the next logout is
     /// told again.
-    pub(super) fn save_pairing<T, E>(&self, save: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    pub(super) fn save_pairing<T, E>(
+        &self,
+        ctx: &AppState,
+        save: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
         let _gate = self.logout_gate.lock();
         let saved = save();
         if saved.is_ok() {
             self.logged_out.store(false, Ordering::SeqCst);
+            notice::over(ctx, notice::PAIRED_AGAIN);
         }
         saved
     }
@@ -750,6 +756,9 @@ impl WhatsAppService {
                 .unwrap_or(false);
             // The next logout is told again.
             self.logged_out.store(false, Ordering::SeqCst);
+            if ok {
+                notice::over(ctx, notice::UNLINKED);
+            }
             ok
         };
         crate::messaging::emit(
@@ -872,9 +881,10 @@ impl WhatsAppService {
         }
     }
 
-    /// An alert about a scalping stop, to those an order alert goes to: it
-    /// waits for WhatsApp to connect, and the caller does not wait for it.
-    pub fn send_stop_notice(&self, ctx: &Arc<AppState>, message: &AlertMessage) {
+    /// An alert that the trader has to act on (a scalping stop, something in
+    /// the Inbox), to those an order alert goes to: it waits for WhatsApp to
+    /// connect, and the caller does not wait for it.
+    pub fn send_notice(&self, ctx: &Arc<AppState>, message: &AlertMessage) {
         let text = render_whatsapp(message);
         for to in Self::alert_recipients(ctx) {
             self.stop_notices.send(ctx, to, text.clone());
@@ -1129,7 +1139,7 @@ mod tests {
         let ctx = &t.ctx;
         let svc = &ctx.messaging.whatsapp;
         let pair = |sealed: &str| {
-            svc.save_pairing(|| {
+            svc.save_pairing(ctx, || {
                 Ok::<_, crate::error::AppError>(ctx.sqlite.conn()?.execute(
                     "UPDATE whatsapp_config SET session_blob = ?1, is_paired = 1 WHERE id = 1",
                     [sealed],

@@ -17,14 +17,19 @@
 //!   whoever signs in next, for its ten minutes.
 //!
 //! [`end_if_broken`] asks it of an approval that is being given, so nothing
-//! depends on a sweep having run; [`settle`] ends the rest, so a page does
-//! not offer what cannot be given.
+//! depends on a sweep having run; [`settle`] ends the rest, and those whose
+//! time is over, so a page does not offer what cannot be given.
 
-use super::store;
+use super::store::{self, Waiting};
 use crate::agent::chat::paused_state;
+use crate::agent::conversations::store::stamp;
+use crate::agent::inbox::store::SettledBy;
+use crate::agent::inbox::{self, After, WrotePast};
 use crate::agent::run::PausedState;
+use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::state::AppState;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -105,6 +110,11 @@ impl AskedUnder {
         }
     }
 
+    /// Whether it was asked in analyzer mode.
+    pub fn analyzer(&self) -> bool {
+        self.analyzer
+    }
+
     fn broken(&self, now: &Holds) -> Option<Broken> {
         if self.session.is_some() && self.session != now.session {
             return Some(Broken::Session);
@@ -127,19 +137,34 @@ pub async fn end_if_broken(
         return Ok(None);
     };
     let run = run_id.to_string();
-    let broken = app
+    let ended = app
         .blocking(move |ctx| {
-            let broken = asked.broken(&Holds::now(ctx));
-            if broken.is_some() {
-                store::expire(&*ctx.sqlite.conn()?, &run, "resuming")?;
-            }
-            Ok(broken)
+            let Some(broken) = asked.broken(&Holds::now(ctx)) else {
+                return Ok(None);
+            };
+            let end = End {
+                run,
+                by: SettledBy::Withdrawn,
+                why: broken.words(),
+            };
+            let after = end_all(ctx, &[end], "resuming")?.1;
+            Ok(Some((broken, after)))
         })
         .await?;
-    if broken.is_some() {
-        never_given(app, run_id).await;
+    let Some((broken, after)) = ended else {
+        return Ok(None);
+    };
+    never_given(app, run_id).await;
+    inbox::tell(app, after);
+    Ok(Some(broken))
+}
+
+/// The trader wrote on in a chat: what that ended, told and in the trail.
+pub async fn passed_by(app: &Arc<AppState>, past: WrotePast) {
+    for run in &past.runs {
+        never_given(app, run).await;
     }
-    Ok(broken)
+    inbox::tell(app, past.after);
 }
 
 /// Nobody approves this run any more, by hand or by voice, and the order
@@ -149,28 +174,72 @@ async fn never_given(app: &Arc<AppState>, run_id: &str) {
     app.agent.approvals().abandoned(app, run_id).await;
 }
 
+/// An approval to end, and what its item says.
+struct End {
+    run: String,
+    by: SettledBy,
+    why: &'static str,
+}
+
+/// End approvals that are in `state`, each with its item, in one transaction:
+/// the runs this did end, and what is left to tell.
+fn end_all(app: &AppState, ends: &[End], state: &str) -> Result<(Vec<String>, After)> {
+    let (now, conn) = (app.now(), app.sqlite.conn()?);
+    let tx = write_transaction(&conn)?;
+    let (mut runs, mut after) = (Vec::new(), After::default());
+    for end in ends {
+        if store::expire(&tx, &end.run, state)? {
+            after = after.and(inbox::approval_ended(&tx, &end.run, end.by, end.why, now)?);
+            runs.push(end.run.clone());
+        }
+    }
+    tx.commit()?;
+    Ok((runs, after))
+}
+
+/// Why an approval that waits has to end now: its time is over, or what it
+/// was asked under is another.
+fn over(waits: &Waiting, holds: &Holds, now: DateTime<Utc>) -> Option<(SettledBy, &'static str)> {
+    if waits.expires_at <= stamp(now) {
+        return Some((SettledBy::Timeout, inbox::RAN_OUT));
+    }
+    let asked = paused_state(&waits.pending)?.asked_under?;
+    let broken = asked.broken(holds)?;
+    Some((SettledBy::Withdrawn, broken.words()))
+}
+
 /// End every approval that holds no longer. Each ends once, whoever finds it.
 pub async fn settle(app: &Arc<AppState>) {
     let ended = app
         .blocking(|ctx| {
-            let now = Holds::now(ctx);
-            let conn = ctx.sqlite.conn()?;
-            let mut ended = Vec::new();
-            for (run, pending) in store::paused(&conn)? {
-                let asked = paused_state(&pending).and_then(|state| state.asked_under);
-                let broken = asked.and_then(|asked| asked.broken(&now));
-                if broken.is_some() && store::expire(&conn, &run, "paused")? {
-                    ended.push(run);
-                }
+            let waiting = store::paused(&*ctx.sqlite.conn()?)?;
+            if waiting.is_empty() {
+                return Ok(Default::default());
             }
-            Ok(ended)
+            let (holds, now) = (Holds::now(ctx), ctx.now());
+            let ends: Vec<End> = waiting
+                .into_iter()
+                .filter_map(|w| {
+                    let (by, why) = over(&w, &holds, now)?;
+                    Some(End {
+                        run: w.run_id,
+                        by,
+                        why,
+                    })
+                })
+                .collect();
+            if ends.is_empty() {
+                return Ok(Default::default());
+            }
+            end_all(ctx, &ends, "paused")
         })
         .await;
     match ended {
-        Ok(ended) => {
-            for run in ended {
+        Ok((runs, after)) => {
+            for run in runs {
                 never_given(app, &run).await;
             }
+            inbox::tell(app, after);
         }
         Err(e) => tracing::warn!("Agent approvals could not be settled: {}", e),
     }

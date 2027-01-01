@@ -154,6 +154,13 @@ fn one_line(text: &str) -> String {
         .collect()
 }
 
+/// The chart panel's context, as it sends it.
+pub fn chart_context_of(body: &Map<String, Value>) -> Option<Map<String, Value>> {
+    body.get("chart_context")
+        .and_then(Value::as_object)
+        .cloned()
+}
+
 /// The chart panel's context as session bullets: scalars only, keys sorted,
 /// at most [`MAX_RUNTIME_LINES`] of `key[:40]: value[:120]`.
 pub fn runtime_lines(chart_context: Option<&Value>) -> Vec<String> {

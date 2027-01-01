@@ -21,6 +21,7 @@
 //! shown with an explicit offset (D-039).
 
 use crate::agent::bots::store::Owner;
+use crate::agent::inbox::{self, WrotePast};
 use crate::agent::unattended::TurnOrigin;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -437,8 +438,9 @@ pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()>
     Ok(())
 }
 
-/// Delete a conversation with its messages, waiting ones included, its runs
-/// and paused runs; false when it is not the user's.
+/// Delete a conversation with its messages, waiting ones included, its runs,
+/// paused runs and what waits on the trader in it; false when it is not the
+/// user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let owned: Option<i64> = tx
@@ -458,6 +460,7 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         "DELETE FROM ag_queued_message WHERE conversation_id = ?1",
         [id],
     )?;
+    inbox::store::forget_chat(&tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(true)
@@ -475,8 +478,8 @@ pub struct NewMessage<'a> {
     pub origin: Option<TurnOrigin>,
 }
 
-/// Append one message and move its conversation to the top, in one
-/// transaction; `None` when the conversation was deleted meanwhile.
+/// [`insert_message`] in a transaction of its own (a test's).
+#[cfg(test)]
 pub fn add_message(
     conn: &Connection,
     conversation_id: i64,
@@ -500,7 +503,8 @@ pub fn add_message(
     Ok(stored)
 }
 
-/// [`add_message`] inside the caller's own transaction.
+/// Append one message and move its conversation to the top, in the caller's
+/// transaction; `None` when the conversation was deleted meanwhile.
 pub fn insert_message(
     tx: &Connection,
     conversation_id: i64,
@@ -612,7 +616,8 @@ pub fn truncate_from(
     conn: &Connection,
     conversation_id: i64,
     message_id: i64,
-) -> Result<Vec<Message>> {
+    now: DateTime<Utc>,
+) -> Result<(Vec<Message>, WrotePast)> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let removed = {
         let sql = format!(
@@ -629,8 +634,9 @@ pub fn truncate_from(
         "DELETE FROM ag_message WHERE conversation_id = ?1 AND id >= ?2",
         params![conversation_id, message_id],
     )?;
+    let past = inbox::trader_wrote(&tx, conversation_id, now)?;
     tx.commit()?;
-    Ok(removed)
+    Ok((removed, past))
 }
 
 /// Start recording a run.
@@ -766,15 +772,15 @@ pub enum Claim {
 
 /// Claim a paused run for one resume, under one statement: the check and
 /// the claim cannot be split between two approvals (the web resumed a run
-/// approved from two tabs twice).
+/// approved from two tabs twice). In the caller's transaction, which it
+/// drops to leave the run waiting.
 pub fn claim_paused(
-    conn: &Connection,
+    tx: &Connection,
     run_id: &str,
     user: &str,
     now: DateTime<Utc>,
 ) -> Result<Claim> {
     let ts = stamp(now);
-    let tx = crate::db::sqlite::write_transaction(conn)?;
     let claimed = tx.execute(
         "UPDATE ag_paused_run SET state = 'resuming'
          WHERE run_id = ?1 AND user_id = ?2 AND state = 'paused' AND expires_at > ?3",
@@ -819,33 +825,22 @@ pub fn claim_paused(
             Some(_) => Claim::AlreadyAnswered,
         }
     };
-    tx.commit()?;
     Ok(claim)
 }
 
-/// The approvals of a conversation that still wait, oldest first: what the
-/// web's `open_items_in` says about them.
+/// The runs of a conversation whose approval still waits, oldest first.
 pub fn open_approvals(
     conn: &Connection,
     conversation_id: i64,
     now: DateTime<Utc>,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<String>> {
     let mut st = conn.prepare(
-        "SELECT run_id, paused_at, expires_at FROM ag_paused_run
+        "SELECT run_id FROM ag_paused_run
          WHERE conversation_id = ?1 AND state = 'paused' AND expires_at > ?2
          ORDER BY paused_at, run_id",
     )?;
     let rows = st
-        .query_map(params![conversation_id, stamp(now)], |r| {
-            Ok(json!({
-                "conversation_id": conversation_id,
-                "kind": "approval",
-                "run_id": r.get::<_, String>(0)?,
-                "state": "open",
-                "created_at": iso(&r.get::<_, String>(1)?),
-                "expires_at": iso(&r.get::<_, String>(2)?),
-            }))
-        })?
+        .query_map(params![conversation_id, stamp(now)], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -883,31 +878,17 @@ pub fn release_paused(conn: &Connection, run_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Give back a claim a resume could not use (it named another
-/// conversation): the run waits for approval again.
-pub fn unclaim_paused(conn: &Connection, run_id: &str) -> Result<()> {
-    conn.execute(
-        "UPDATE ag_paused_run SET state = 'paused' WHERE run_id = ?1 AND state = 'resuming'",
-        [run_id],
+/// End the approvals that wait in a chat, which the trader wrote past; the
+/// runs they were for.
+pub fn pass_by(conn: &Connection, conversation_id: i64) -> Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "UPDATE ag_paused_run SET state = 'expired'
+         WHERE conversation_id = ?1 AND state = 'paused' RETURNING run_id",
     )?;
-    Ok(())
-}
-
-/// Paused runs past their expiry, marked expired; their ids.
-pub fn expire_paused(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<String>> {
-    let ts = stamp(now);
-    let mut st = conn
-        .prepare("SELECT run_id FROM ag_paused_run WHERE state = 'paused' AND expires_at <= ?1")?;
-    let ids = st
-        .query_map([&ts], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for id in &ids {
-        conn.execute(
-            "UPDATE ag_paused_run SET state = 'expired' WHERE run_id = ?1 AND state = 'paused'",
-            [id],
-        )?;
-    }
-    Ok(ids)
+    let runs = st
+        .query_map([conversation_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(runs)
 }
 
 #[cfg(test)]

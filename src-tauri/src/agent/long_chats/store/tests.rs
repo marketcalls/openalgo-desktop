@@ -24,6 +24,7 @@ fn db() -> (Connection, i64) {
     migrate_identity(&c).unwrap();
     waiting::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
+    crate::agent::inbox::store::migrate(&c).unwrap();
     let chat = create_conversation(&c, "trader", None, "chat", now()).unwrap();
     (c, chat.id)
 }
@@ -223,7 +224,7 @@ fn an_edit_above_a_divider_takes_it_away() {
         } else {
             fold(&c, chat, 4, SUMMARY).unwrap();
         }
-        truncate_from(&c, chat, questions[2]).unwrap();
+        truncate_from(&c, chat, questions[2], now()).unwrap();
         delete_runs(&c, &runs(2..8)).unwrap();
         let past = reads(&c, chat);
         assert_eq!((past.runs, past.summary), (runs(0..2), None));

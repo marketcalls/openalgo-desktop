@@ -21,6 +21,7 @@ mod bots;
 mod cards;
 mod directory;
 mod follow_ups;
+mod inbox;
 mod kept;
 pub(crate) mod live;
 mod long_chats;

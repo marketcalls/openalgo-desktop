@@ -45,7 +45,7 @@ pub async fn deliver(ctx: &Arc<AppState>, channel: ChannelName, notice: &StopNot
     let alert = message(notice, &alerts::local_time(ctx));
     match channel {
         ChannelName::Telegram => ctx.messaging.telegram.send_notice(ctx, &alert).await,
-        ChannelName::WhatsApp => ctx.messaging.whatsapp.send_stop_notice(ctx, &alert),
+        ChannelName::WhatsApp => ctx.messaging.whatsapp.send_notice(ctx, &alert),
         ChannelName::Slack | ChannelName::Discord => {
             if let Some(kind) = channel.webhook() {
                 webhook::deliver_message(ctx, kind, &alert);

@@ -26,6 +26,7 @@ fn db() -> Connection {
     crate::agent::bots::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
+    crate::agent::inbox::store::migrate(&c).unwrap();
     c
 }
 

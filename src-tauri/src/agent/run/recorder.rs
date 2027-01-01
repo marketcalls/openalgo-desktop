@@ -18,6 +18,10 @@ use serde_json::{json, Map, Value};
 /// `MAX_STORED_SNAPSHOTS`), beside its [`MAX_TURN_CHARTS`] charts.
 pub const MAX_STORED_SNAPSHOTS: usize = 8;
 
+/// The card of a connector that wants a sign-in (the web's
+/// `CONNECTOR_CARD`).
+const SIGN_IN_CARD: &str = "connector_sign_in";
+
 /// What to add before the first prose after a tool call (the web's
 /// `prose_after_step`): a paragraph break where neither side has a space, so
 /// an answer never reads "guesses.I've drawn". The page joins it the same way.
@@ -197,6 +201,19 @@ impl TurnRecorder {
 
     pub fn content(&self) -> &str {
         &self.text
+    }
+
+    /// The cards on which the bot asked the trader something.
+    pub fn questions(&self) -> Vec<Value> {
+        let asked = self.notices.iter().filter(|n| n["type"] == "question");
+        asked.cloned().collect()
+    }
+
+    /// The page of the first connector that wanted a sign-in (the web's
+    /// `connector_page`).
+    pub fn sign_in_page(&self) -> Option<String> {
+        let mut cards = self.viz.iter().filter(|v| v["kind"] == SIGN_IN_CARD);
+        cards.find_map(|v| Some(v["spec"]["page"].as_str()?.to_string()))
     }
 
     /// What the trader was told last of something that went wrong.

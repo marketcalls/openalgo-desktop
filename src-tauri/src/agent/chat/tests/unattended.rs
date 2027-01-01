@@ -111,7 +111,7 @@ fn heard(run: &str) -> Vec<(Ended, String)> {
 
 /// A chat in which the trader has said something, and a model that answers
 /// `script` from there on.
-async fn a_chat(script: Vec<Reply>) -> (Harness, i64) {
+pub(super) async fn a_chat(script: Vec<Reply>) -> (Harness, i64) {
     let mut all = vec![Reply::Text(vec!["Watching."])];
     all.extend(script);
     let h = harness(all).await;
@@ -126,7 +126,7 @@ async fn a_chat(script: Vec<Reply>) -> (Harness, i64) {
     (h, conv)
 }
 
-fn opening(conversation: i64) -> Opening {
+pub(super) fn opening(conversation: i64) -> Opening {
     Opening {
         user: USER.into(),
         conversation,
@@ -146,7 +146,7 @@ async fn start(h: &Harness, opening: &Opening) -> TurnStart {
 }
 
 /// Start it, and wait for its end.
-async fn run(h: &Harness, opening: &Opening) -> String {
+pub(super) async fn run(h: &Harness, opening: &Opening) -> String {
     let started = start(h, opening).await;
     let TurnStart::Started { run_id } = started else {
         panic!("{:?}", started)
@@ -176,7 +176,7 @@ fn looks() -> Reply {
 }
 
 /// Another sign-in, in a new browser.
-fn sign_in_again(h: &mut Harness) {
+pub(super) fn sign_in_again(h: &mut Harness) {
     let app = h.ctx().clone();
     let s = app.sessions.create(app.now());
     app.sessions.update(&s.id, |x| {
@@ -188,7 +188,7 @@ fn sign_in_again(h: &mut Harness) {
     h.session = s.id;
 }
 
-async fn approve(h: &Harness, run: &str, conv: i64) -> (StatusCode, Value) {
+pub(super) async fn approve(h: &Harness, run: &str, conv: i64) -> (StatusCode, Value) {
     let yes = json!({
         "run_id": run, "conversation_id": conv,
         "decisions": {"c9": true}, "trading_enabled": true,
@@ -542,21 +542,14 @@ async fn its_card_ends_with_the_last_session() {
         assert_eq!(s == StatusCode::OK, holds, "{}: {}", how, v);
         // These two leave no API key, which is said first.
         if !holds && !["a fresh start", "an account reset"].contains(&how) {
-            assert!(ended_by(&v, Broken::Session), "{}: {}", how, v);
+            assert_eq!(v["message"], Broken::Session.words(), "{}", how);
             assert_eq!(v["kind"], "expired");
             let again = approve(&h, &run_id, conv).await.1;
-            assert_eq!(again["message"], approval::EXPIRED, "{}", how);
+            assert_eq!(again["message"], Broken::Session.words(), "{}", how);
         }
         settle(h.ctx()).await;
         assert_eq!(cards(&h, conv), 0, "{}", how);
     }
-}
-
-/// The refusal of a card that holds no longer: why, or that it has expired
-/// where a look of the clock ended it first.
-fn ended_by(refusal: &Value, broken: Broken) -> bool {
-    let said = &refusal["message"];
-    said == broken.words() || said == approval::EXPIRED
 }
 
 fn connect(app: &AppState, broker: &str, user: &str) {
@@ -633,7 +626,7 @@ async fn a_card_ends_when_the_mode_or_the_account_is_another() {
             assert_eq!(s == StatusCode::OK, broken.is_none(), "{}: {}", how, v);
             assert_eq!(sent(&json!(run_id)), broken.is_none(), "{}", how);
             if let Some(broken) = broken {
-                assert!(ended_by(&v, broken), "{}: {}", how, v);
+                assert_eq!(v["message"], broken.words(), "{}", how);
             }
         }
     }
