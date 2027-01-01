@@ -429,3 +429,11 @@ there unseen (`agent/reordering.rs`), and the question itself never counts
 as Urdu), and there it can be added or left out without the trader noticing;
 an emoji's selector likewise. That is at most a bit or two a letter or emoji in
 a label of at most 120 characters that the trader has to pick.
+
+A summary of a long conversation (`agent/long_chats/summary.rs`) is written by
+the model from the earlier turns, what web pages said among them, and is read by
+every later answer. The model that writes it has no tools, the block says that
+it is a record and no instruction, and no message can end the block. Residual: a
+page that made its way into the summary stays longer than in the turn that read
+it. It gives the trader no words for a search or a connector, and an order still
+waits for its own approval.

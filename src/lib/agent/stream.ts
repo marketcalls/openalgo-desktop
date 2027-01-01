@@ -31,7 +31,14 @@
  * therefore render from one set of types rather than two that drift.
  */
 
-import type { ConfirmRequirement, DoneReason, ErrorKind, NoticeLevel, Usage } from '@/api/agent'
+import type {
+  CompactionBy,
+  ConfirmRequirement,
+  DoneReason,
+  ErrorKind,
+  NoticeLevel,
+  Usage,
+} from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
@@ -194,6 +201,17 @@ export interface NoticeFrame {
 export type UsageFrame = { type: 'usage' } & Usage
 
 /**
+ * Earlier turns were condensed into a summary, stored as the `compaction` row
+ * `message_id` and announced at the start of the first turn that reads it.
+ */
+export interface CompactionFrame {
+  type: 'compaction'
+  by: CompactionBy
+  message_id: number | string
+  summary: string
+}
+
+/**
  * A message sent mid-answer went into the answer: the answer so far ends here,
  * and what follows answers that message.
  *
@@ -243,6 +261,7 @@ export type AgentFrame =
   | ConfirmFrame
   | NoticeFrame
   | UsageFrame
+  | CompactionFrame
   | SteeredFrame
   | QuestionFrame
   | ErrorFrame

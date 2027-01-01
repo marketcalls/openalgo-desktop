@@ -44,7 +44,7 @@ export type AgentSurface = 'chat' | 'chart' | 'voice'
 export type ApiKeyScope = 'provider' | 'model'
 
 /** A message role as `ag_message.role` records it. */
-export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
+export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction'
 
 /** Severity of a notice frame shown beside the conversation. */
 export type NoticeLevel = 'info' | 'warning' | 'error'
@@ -193,6 +193,8 @@ export interface AgentModel {
    * null. The web has no such field: it sends one shared key to every server.
    */
   api_key_request?: string | null
+  /** Tokens of a chat the model reads, or null when the catalogue does not know it. */
+  context_window?: number | null
   created_at: string
   updated_at: string
   /** Never present. Declared so nothing can assign a key onto a model row. */
@@ -785,7 +787,22 @@ export interface Usage {
    * this field existed has none, and an older row must still render.
    */
   billing?: UsageBilling
+  /**
+   * Tokens the turn's last model call read and wrote: how much of the model's
+   * context the conversation fills. Absent on a row stored before it existed,
+   * and null when no call reported any.
+   */
+  context_tokens?: number | null
+  /** The model's input window, or null when the catalog does not know it. */
+  context_window?: number | null
 }
+
+/**
+ * Why the model reads no further up: a summary OpenAlgo wrote after a turn
+ * (`auto`) or on Compact context (`manual`). `fresh` is a fresh start: no
+ * summary, and the model reads nothing above it.
+ */
+export type CompactionBy = 'auto' | 'manual' | 'fresh'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -852,6 +869,14 @@ export type MessageNotice =
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | { type: 'question'; id: string; questions: unknown[] }
   | ({ type: 'usage' } & Usage)
+  | {
+      type: 'compaction'
+      by: CompactionBy
+      /** The first message the summary kept word for word; absent on a fresh start. */
+      first_kept_message_id?: number
+      /** How many messages the summary stands for. */
+      folded_messages?: number
+    }
 
 export interface ChatMessage {
   id: number
@@ -1540,6 +1565,41 @@ export async function truncateConversation(
     `${AGENT_API_BASE}/conversations/${conversationId}/messages/${messageId}`
   )
   return response.data
+}
+
+/**
+ * Condense the conversation's earlier turns into a summary now.
+ *
+ * The chat's model writes it, so this waits for one model call. The latest
+ * exchange stays word for word, and the whole transcript stays on screen.
+ *
+ * @returns The stored `compaction` row.
+ */
+export async function compactConversation(
+  conversationId: number,
+  modelId: number | null
+): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/compact`,
+    modelId === null ? {} : { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** From here on the chat's model reads nothing above this line; answers the line's row. */
+export async function startFresh(conversationId: number): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/fresh-start`,
+    {}
+  )
+  return response.data.data
+}
+
+/** Remove the chat's fresh start `messageId`, while no message follows it. */
+export async function undoFreshStart(conversationId: number, messageId: number): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/conversations/${conversationId}/fresh-start/undo`, {
+    message_id: messageId,
+  })
 }
 
 /**

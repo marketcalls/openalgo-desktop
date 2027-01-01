@@ -2,7 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentQuestionSet } from '@/lib/agent/questions'
-import { type AgentMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
+import {
+  type AgentMessage,
+  compactionMessage,
+  createAgentMessage,
+} from '@/lib/agent/useAgentStream'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
@@ -99,6 +103,25 @@ describe('AgentChat questions', () => {
       expect(send).toHaveBeenCalledWith('Q: Which expiry?\nA: Weekly', expect.anything())
     )
     expect(sendFollowUp).not.toHaveBeenCalled()
+  })
+
+  it('keeps the buttons of a card that only a summary was written after', async () => {
+    stream.messages = [
+      createAgentMessage('user', 'Build me a straddle'),
+      asked('stored-2'),
+      compactionMessage(3, 'manual', 'The trader wants a straddle.'),
+    ]
+    wrap(<AgentChat />)
+
+    expect(await screen.findByRole('button', { name: 'Weekly' })).toBeInTheDocument()
+  })
+
+  it('offers no buttons on a card a fresh start left behind', async () => {
+    stream.messages = [asked('stored-2'), compactionMessage(3, 'fresh', '')]
+    wrap(<AgentChat />)
+
+    expect(await screen.findByTestId('fresh-start-divider')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Weekly' })).toBeNull()
   })
 
   it('offers no buttons on a card something was said after', async () => {

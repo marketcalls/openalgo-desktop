@@ -54,6 +54,7 @@ import {
 } from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -61,14 +62,16 @@ import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
-import type { FollowUp } from '@/lib/agent/followUp'
+import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatModel } from '@/lib/agent/useChatModel'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -186,6 +189,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chart',
     modelId: model.modelId,
@@ -200,6 +205,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
 
   const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
   const stamped = useStampedIds(messages)
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId: model.modelId,
+    modelWindow: useModelWindow(model.modelId),
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
+  const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
+  const newest = newestTurn(messages)
   usePinNewestQuestion(threadRef, messages)
 
   const [openError, setOpenError] = useState<string | null>(null)
@@ -329,7 +346,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           size="icon-sm"
           className="shrink-0 text-text-2 hover:text-foreground"
           onClick={startChat}
-          disabled={running || messages.length === 0}
+          disabled={running || compacting || messages.length === 0}
           aria-label="Start a new conversation"
           title="New conversation"
         >
@@ -361,7 +378,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               </div>
             ) : (
               <div className="space-y-5 px-3 py-3">
-                {messages.map((message, index) => (
+                {messages.map((message) => (
                   <Fragment key={message.id}>
                     {message.at !== null && stamped.has(message.id) && (
                       <TimeStampLine at={message.at} />
@@ -371,7 +388,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                       busy={running}
                       showUsage={showUsage}
                       onConfirm={handleConfirm}
-                      onAnswer={index === messages.length - 1 ? handleAnswer : undefined}
+                      onAnswer={message === newest ? handleAnswer : undefined}
+                      onUndoFreshStart={
+                        message.id === undoable ? context.undoFreshStart : undefined
+                      }
                     />
                   </Fragment>
                 ))}
@@ -431,6 +451,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               steers={followUps.steers}
               followUpDefault={followUps.followUpDefault}
               running={running}
+              disabled={compacting}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               placeholder="Ask about this chart"
               // The row the picker shows, so the attach control and the turn
               // agree about which model has to read a file or a screenshot.

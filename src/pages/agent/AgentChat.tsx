@@ -71,6 +71,7 @@ import {
   truncateConversation,
 } from '@/api/agent'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
@@ -80,13 +81,15 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import type { FollowUp } from '@/lib/agent/followUp'
+import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatModel } from '@/lib/agent/useChatModel'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -149,6 +152,8 @@ export default function AgentChat() {
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chat',
     modelId: model.modelId,
@@ -317,6 +322,21 @@ export default function AgentChat() {
   const showUsage = settings.data?.data.show_usage ?? false
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
+  // The composer and the sidebar wait for a summary or a fresh start, so the
+  // next question is read after it and its divider lands in the chat it was
+  // asked for.
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId: model.modelId,
+    modelWindow: useModelWindow(model.modelId),
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
+  const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
+
   usePinNewestQuestion(threadRef, messages)
 
   /** The stored message a search result opened, until it has been brought into view. */
@@ -357,13 +377,13 @@ export default function AgentChat() {
   // The sidebar has already fetched the conversation and hydrated it, so the
   // thread is switched in one commit: the id the next message continues, and
   // the stored turns with their tools, notices and usage on them.
-  /** The newest answer, the only one worth offering a retry on. */
-  const lastAssistantId = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'assistant') return messages[index].id
-    }
-    return null
-  }, [messages])
+  const newest = newestTurn(messages)
+  /**
+   * The only answer worth offering a retry on. A retry deletes everything after
+   * its question, so none is offered above a fresh start, which it would take
+   * away without a word.
+   */
+  const retryableId = newest?.role === 'assistant' ? newest.id : null
 
   /** The most recent question, which is what a retry replaces. */
   const lastUserMessage = useMemo(() => {
@@ -579,7 +599,7 @@ export default function AgentChat() {
       <ConversationSidebar
         activeId={conversationId}
         surface={AGENT_SURFACES}
-        busy={replacing || speaking}
+        busy={replacing || speaking || compacting}
         answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
@@ -675,16 +695,9 @@ export default function AgentChat() {
                     message={message}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
-                    onRetry={
-                      message.role === 'assistant' && message.id === lastAssistantId
-                        ? handleRetry
-                        : undefined
-                    }
-                    onAnswer={
-                      answerable && message.role === 'assistant' && index === messages.length - 1
-                        ? handleAnswer
-                        : undefined
-                    }
+                    onRetry={message.id === retryableId ? handleRetry : undefined}
+                    onAnswer={answerable && message.id === retryableId ? handleAnswer : undefined}
+                    onUndoFreshStart={message.id === undoable ? context.undoFreshStart : undefined}
                     busy={running}
                     showUsage={showUsage}
                   />
@@ -729,7 +742,11 @@ export default function AgentChat() {
               onFollowUp={onFollowUp ? handleFollowUp : undefined}
               steers={followUps.steers}
               followUpDefault={followUps.followUpDefault}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               running={running}
+              disabled={compacting}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
               modelId={model.modelId}

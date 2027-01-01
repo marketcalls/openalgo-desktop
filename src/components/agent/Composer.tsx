@@ -84,6 +84,7 @@ import {
   rejectReason,
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
+import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
 import {
   DEFAULT_FOLLOW_UP,
   type FollowUp,
@@ -141,6 +142,12 @@ export interface ComposerProps {
    * them, and a control three regions away does not read as part of it.
    */
   controls?: ReactNode
+  /** The context ring, beside the send control on every surface. */
+  contextControl?: ReactNode
+  /** Answers the composer's own words, such as `/compact`, instead of sending them. */
+  onCommand?: CommandHandler
+  /** A key this chat's box takes before typing, such as Ctrl+Shift+K; true when taken. */
+  onShortcut?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
   /**
    * Whether a turn sent from here can reach an order tool.
    *
@@ -175,6 +182,9 @@ export function Composer({
   botName,
   running,
   controls,
+  contextControl,
+  onCommand,
+  onShortcut,
   canOrder = true,
   disabled = false,
   modelId = null,
@@ -194,6 +204,7 @@ export function Composer({
   // first still counts what the first added.
   const attachmentsRef = useRef<AgentAttachment[]>(attachments)
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [commandRefusal, setCommandRefusal] = useState<string | null>(null)
   const [webSearch, setWebSearch] = useState(true)
 
   // A drag entering a child fires dragleave on the parent, so the highlight is
@@ -223,6 +234,7 @@ export function Composer({
 
   const handleInput = useCallback(() => {
     resize()
+    setCommandRefusal(null)
     const filled = (textareaRef.current?.value ?? '').trim().length > 0
     if (filled !== hasTextRef.current) {
       hasTextRef.current = filled
@@ -294,6 +306,17 @@ export function Composer({
       const text = element.value.trim()
       if (!text) return
 
+      const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
+      if (onCommand && command) {
+        const refusal = onCommand(command)
+        setCommandRefusal(refusal)
+        if (refusal !== null) return
+        element.value = ''
+        hasTextRef.current = false
+        setHasText(false)
+        resize()
+        return
+      }
       const carried = attachmentsRef.current
       element.value = ''
       hasTextRef.current = false
@@ -305,7 +328,7 @@ export function Composer({
       if (running && choice) onFollowUp?.(text, { attachments: carried, webSearch }, choice)
       else onSend(text, { attachments: carried, webSearch })
     },
-    [disabled, followUpFor, onFollowUp, onSend, resize, running, webSearch]
+    [disabled, followUpFor, onCommand, onFollowUp, onSend, resize, running, webSearch]
   )
 
   useEffect(
@@ -329,13 +352,17 @@ export function Composer({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (onShortcut?.(event)) {
+        event.preventDefault()
+        return
+      }
       if (event.key !== 'Enter' || event.shiftKey) return
       // An open IME composition owns this Enter: it commits the candidate.
       if (event.nativeEvent.isComposing) return
       event.preventDefault()
       submit(followUpFor(isAlternateSend(event)))
     },
-    [followUpFor, submit]
+    [followUpFor, onShortcut, submit]
   )
 
   /**
@@ -531,6 +558,7 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
+          {contextControl}
           <ComposerSend
             running={running}
             followingUp={Boolean(onFollowUp)}
@@ -560,6 +588,9 @@ export function Composer({
         <p className="px-1 text-[11px] text-destructive" role="alert">
           {attachError}
         </p>
+      )}
+      {commandRefusal && (
+        <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
       )}
 
       <p className="px-1 text-[11px] text-muted-foreground">

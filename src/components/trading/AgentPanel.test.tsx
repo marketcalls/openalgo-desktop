@@ -12,8 +12,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
+import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
 import type { ChartContext } from '@/lib/trading/chartContract'
-import { act, render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
 /** Every stream the panel opens, so the request body can be inspected. */
@@ -79,7 +81,33 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return read()
   },
   setConversationModel: (id: number, modelId: number | null) => move(id, modelId),
+  compactConversation: async (conversationId: number, modelId: unknown) => {
+    contextCalls.push(['compact', conversationId, modelId])
+    return divider(conversationId, 'manual')
+  },
+  startFresh: async (conversationId: number) => {
+    contextCalls.push(['fresh', conversationId, null])
+    return divider(conversationId, 'fresh')
+  },
+  undoFreshStart: async (conversationId: number, messageId: number) => {
+    contextCalls.push(['undo', conversationId, messageId])
+  },
 }))
+
+/** Every compact and fresh start the panel asked for. */
+const contextCalls: Array<[string, number, unknown]> = []
+
+function divider(conversationId: number, by: string) {
+  return {
+    id: 90,
+    conversation_id: conversationId,
+    role: 'compaction',
+    content: by === 'fresh' ? '' : 'Levels drawn on RELIANCE.',
+    tools: [],
+    notices: [{ type: 'compaction', by }],
+    created_at: '2026-12-11T09:01:00Z',
+  }
+}
 
 /** How a chat is moved to another model. */
 let move = async (id: number, modelId: number | null): Promise<unknown> => ({
@@ -145,6 +173,7 @@ function box(): HTMLTextAreaElement {
 beforeEach(() => {
   streams.length = 0
   followUps.length = 0
+  contextCalls.length = 0
   open = null
   replies = []
   configured = true
@@ -244,6 +273,45 @@ describe('AgentPanel closed and opened again', () => {
 
     expect(screen.getByText('Ask about this chart')).toBeInTheDocument()
     expect(sessionStorage.getItem('oa-trading-agent-chat')).toBeNull()
+  })
+})
+
+describe('AgentPanel context', () => {
+  /** Put the chat of `storedChat(61)` beside the chart. */
+  async function opened() {
+    sessionStorage.setItem('oa-trading-agent-chat', '61')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await screen.findByText('It broke out.')
+  }
+
+  it('starts fresh beside the chart and takes it back', async () => {
+    chats[61] = async () => storedChat(61, { answer: 'It broke out.' })
+    await opened()
+
+    await userEvent.type(box(), '{Control>}{Shift>}K{/Shift}{/Control}')
+    const line = await screen.findByTestId('fresh-start-divider')
+    await userEvent.click(within(line).getByRole('button', { name: UNDO_FRESH_START }))
+
+    await waitFor(() => expect(screen.queryByTestId('fresh-start-divider')).toBeNull())
+    expect(contextCalls).toEqual([
+      ['fresh', 61, null],
+      ['undo', 61, 90],
+    ])
+  })
+
+  it('compacts with the model the chat runs on', async () => {
+    models = [model(1, 'default-one', { is_default: true }), model(2, 'other-one')]
+    chats[61] = async () => {
+      const chat = storedChat(61, { answer: 'It broke out.' })
+      return { ...chat, conversation: { ...chat.conversation, model_id: 2 } }
+    }
+    await opened()
+
+    await userEvent.click(await screen.findByTestId('context-ring'))
+    await userEvent.click(await screen.findByRole('button', { name: COMPACT_CONTEXT }))
+
+    expect(await screen.findByTestId('compaction-divider')).toBeInTheDocument()
+    expect(contextCalls).toEqual([['compact', 61, 2]])
   })
 })
 

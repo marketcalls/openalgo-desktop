@@ -8,6 +8,8 @@ use super::live::{held, idle, order};
 use super::session_end::ENDS;
 use super::*;
 use crate::agent::conversations::store::{self, Message};
+use crate::agent::safety::guard;
+use crate::agent::safety::risk::{RiskCode, Verdict};
 use crate::agent::settings;
 
 const CHAT: &str = "/agent/api/chat/stream";
@@ -385,8 +387,7 @@ async fn a_summary_ends_when_its_chat_is_edited_or_deleted() {
     }
 }
 
-/// The web's `TestFreshStartRoute`, without its new session: the orders a
-/// session may place are counted on.
+/// The web's `TestFreshStartRoute`, without its new session.
 #[tokio::test]
 async fn a_fresh_start_leaves_the_earlier_turns_unread_and_is_undone() {
     let h = harness(vec![]).await;
@@ -447,15 +448,43 @@ async fn a_fresh_start_leaves_the_earlier_turns_unread_and_is_undone() {
     for answer in [start_fresh(&h, 999).await, undo(&h, 999, &json!(1)).await] {
         assert_eq!(answer.0, StatusCode::NOT_FOUND);
     }
-    let conn = h.ctx().sqlite.conn().unwrap();
-    let counted_apart: i64 = conn
-        .query_row(
-            "SELECT COUNT(DISTINCT session_id) FROM ag_run WHERE conversation_id = ?1",
+}
+
+/// The guard's word on an order of `quantity` by the chat's newest run.
+async fn claim(h: &Harness, conv: i64, quantity: i64) -> Verdict {
+    let session: String = {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        conn.query_row(
+            "SELECT session_id FROM ag_run WHERE conversation_id = ?1 ORDER BY rowid DESC LIMIT 1",
             [conv],
             |r| r.get(0),
         )
-        .unwrap();
-    assert_eq!(counted_apart, 1, "the count of its orders began again");
+        .unwrap()
+    };
+    let order = json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY",
+                       "quantity": quantity, "product": "MIS"});
+    let order = order.as_object().unwrap().clone();
+    let now = h.ctx().now();
+    guard::check_order(h.ctx(), &session, order, Some(false), now)
+        .await
+        .unwrap()
+}
+
+/// With one order allowed in a chat, the one above the line was it. The
+/// web's fresh start begins a new session, and the count again.
+#[tokio::test]
+async fn a_fresh_start_keeps_the_count_of_the_chats_orders() {
+    let h = harness(vec![]).await;
+    let limit = json!({"trading_enabled": true, "max_orders_per_session": 1});
+    settings::update(h.ctx(), limit.as_object().unwrap()).unwrap();
+    let conv = chat_of(&h, 1).await;
+    let first = claim(&h, conv, 1).await;
+    assert!(first.allowed, "{:?}", first);
+    assert_eq!(start_fresh(&h, conv).await.0, StatusCode::OK);
+    ask(&h, Some(conv), "and now?", Reply::Text(vec!["Yes."])).await;
+    idle(&h).await;
+    let second = claim(&h, conv, 2).await;
+    assert_eq!(second.code, RiskCode::SessionCapReached, "{:?}", second);
 }
 
 /// An order card is answered before anything is drawn under it, and is as

@@ -18,6 +18,9 @@
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
  * | `{type: 'question', id, questions}` | one entry of `questions` |
  *
+ * A row of role `compaction` is not a turn: it is the divider of a summary or
+ * a fresh start, and its one entry, `{type: 'compaction', by}`, says which.
+ *
  * **Usage lives in that sidecar and nowhere else**, which is the whole reason
  * this file exists: read the row without unpacking it and a reloaded turn shows
  * no tokens and no cost, and the conversation total in the header silently
@@ -46,6 +49,7 @@
 
 import type {
   ChatMessage,
+  CompactionBy,
   MessageNotice,
   NoticeLevel,
   OpenRequest,
@@ -59,8 +63,8 @@ import {
   type AgentMessage,
   type AgentNotice,
   type AgentPendingConfirm,
-  type AgentRole,
   type AgentUsage,
+  compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
@@ -141,6 +145,31 @@ function toUsage(entry: Extract<MessageNotice, { type: 'usage' }>): AgentUsage {
     // Omitted rather than set to undefined when the row has none, so an older
     // message hydrates to exactly the object shape it did before this existed.
     ...(billing ? { billing } : {}),
+    ...contextOf(entry),
+  }
+}
+
+/** The context reading of a usage entry, or nothing for a row stored without one. */
+function contextOf(
+  entry: Pick<AgentUsage, 'context_tokens' | 'context_window'>
+): Pick<AgentUsage, 'context_tokens' | 'context_window'> {
+  const tokens = toMeasure(entry.context_tokens)
+  if (tokens === null) return {}
+  return { context_tokens: tokens, context_window: toMeasure(entry.context_window) }
+}
+
+const COMPACTED_BY: readonly CompactionBy[] = ['auto', 'manual', 'fresh']
+
+function toCompactedBy(value: unknown): CompactionBy {
+  return COMPACTED_BY.find((by) => by === value) ?? 'auto'
+}
+
+/** A stored `compaction` row: a summary of the turns before it, or a fresh start. */
+export function hydrateCompaction(row: ChatMessage): AgentMessage {
+  const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
+  return {
+    ...compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content)),
+    at: writtenAt(row.created_at),
   }
 }
 
@@ -179,10 +208,11 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
  * @returns The message, in the same shape the live stream produces.
  */
 function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): AgentMessage {
+  if (row.role === 'compaction') return hydrateCompaction(row)
   // 'system' and 'tool' are in the column's vocabulary but nothing writes them
   // today. Rendering an unexpected role as an assistant turn shows its content;
   // dropping it would lose the row without saying so.
-  const role: AgentRole = row.role === 'user' ? 'user' : 'assistant'
+  const role = row.role === 'user' ? 'user' : 'assistant'
 
   const content = toText(row.content)
   const notices: AgentNotice[] = []

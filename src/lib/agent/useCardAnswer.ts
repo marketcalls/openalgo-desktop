@@ -21,6 +21,7 @@ export function useCardAnswer(
     const due = kept.current.get(conversationId)
     if (due === undefined) return
     kept.current.delete(conversationId)
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent -- sent when the turn on screen ends, which reaches this hook only as `running`; the entry is deleted first, so it is sent once
     send(due)
   }, [running, conversationId, send])
 

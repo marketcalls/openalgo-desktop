@@ -37,6 +37,7 @@
 import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import {
   type AgentSurface,
+  type CompactionBy,
   type ConfirmRequirement,
   cancelRun,
   type ErrorKind,
@@ -80,7 +81,15 @@ function cancelFrame(handle: number): void {
 // Shapes
 // ---------------------------------------------------------------------------
 
-export type AgentRole = 'user' | 'assistant'
+/** `compaction` is the divider a summary of earlier turns, or a fresh start, renders as. */
+export type AgentRole = 'user' | 'assistant' | 'compaction'
+
+/** Where the model stopped reading the chat word for word. */
+export interface AgentCompaction {
+  by: CompactionBy
+  /** What it reads instead; empty for a fresh start. */
+  summary: string
+}
 
 /**
  * Usage for one turn, in the wire's own field names.
@@ -134,6 +143,8 @@ export interface AgentMessage {
   usage: AgentUsage | null
   /** Set when this turn paused for approval; null once it is decided. */
   pending: AgentPendingConfirm | null
+  /** On a `compaction` message, what it marks; null on every other. */
+  compaction: AgentCompaction | null
   /** What the model asked the trader, which ended the turn. */
   questions: AgentQuestionSet[]
   /** A user message the running answer took in while it worked. */
@@ -177,6 +188,7 @@ export function createAgentMessage(
     notices: [],
     usage: null,
     pending: null,
+    compaction: null,
     questions: [],
     sentMidTurn: false,
     streaming: false,
@@ -185,6 +197,39 @@ export function createAgentMessage(
     at: Date.now(),
     ...overrides,
   }
+}
+
+/**
+ * The divider of a stored `compaction` row.
+ *
+ * @param id - The row.
+ */
+export function compactionMessage(
+  id: number | string,
+  by: CompactionBy,
+  summary: string
+): AgentMessage {
+  return createAgentMessage('compaction', summary, {
+    id: `stored-${id}`,
+    compaction: { by, summary },
+  })
+}
+
+/**
+ * Put a summary's divider before the newest question, where the summary was
+ * written: after the turns it stands for and before the one it was first read
+ * by. A divider already in the thread is left where it is.
+ */
+export function withCompaction(messages: AgentMessage[], divider: AgentMessage): AgentMessage[] {
+  if (messages.some((message) => message.id === divider.id)) return messages
+  let at = messages.length
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'user') {
+      at = index
+      break
+    }
+  }
+  return [...messages.slice(0, at), divider, ...messages.slice(at)]
 }
 
 function storedId(id: number | string | null | undefined): string | null {
@@ -349,6 +394,10 @@ export interface UseAgentStreamResult {
   reset: () => void
   /** Switch to another conversation, optionally with its stored messages. */
   setConversation: (id: number | null, messages?: AgentMessage[]) => void
+  /** Add a divider at the end of the thread, once. */
+  appendCompaction: (divider: AgentMessage) => void
+  /** Takes a divider out of the thread, as an undone fresh start. */
+  removeCompaction: (id: string) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -567,6 +616,11 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         }
+        case 'compaction': {
+          const divider = compactionMessage(frame.message_id, frame.by, frame.summary)
+          setMessages((prev) => withCompaction(prev, divider))
+          break
+        }
         case 'steered':
           // In one commit, so the answer so far is never on screen twice.
           onSteeredFrame(frame, draft, setMessages)
@@ -586,6 +640,14 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             cost_usd: frame.cost_usd,
             model: frame.model,
             ttft_ms: frame.ttft_ms,
+            // Without it a plan's turn reads as unpriced until a reload.
+            ...(frame.billing ? { billing: frame.billing } : {}),
+            ...(typeof frame.context_tokens === 'number'
+              ? {
+                  context_tokens: frame.context_tokens,
+                  context_window: frame.context_window ?? null,
+                }
+              : {}),
           }
           scheduleFlush()
           break
@@ -833,6 +895,14 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     [discardRun]
   )
 
+  const appendCompaction = useCallback((divider: AgentMessage) => {
+    setMessages((prev) => (prev.some((item) => item.id === divider.id) ? prev : [...prev, divider]))
+  }, [])
+
+  const removeCompaction = useCallback((id: string) => {
+    setMessages((prev) => prev.filter((item) => item.id !== id || item.role !== 'compaction'))
+  }, [])
+
   // Stop following on unmount. No cancel is posted: an answer goes on and is
   // stored, and a spoken one the server stops itself once nobody follows it.
   useEffect(
@@ -855,5 +925,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   }
 }

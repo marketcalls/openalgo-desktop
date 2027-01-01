@@ -55,3 +55,27 @@ Decided on purpose:
 - **Tags are taken out everywhere**, although the flags of England, Scotland and
   Wales are written with them and then read as a black flag. Tags are what a
   hidden text is written in.
+
+## Long chats (#2586, #2610, #2783)
+
+The summary's instructions, its place in the system prompt, when one is due and
+what of a turn it is written from are the web's word for word
+(`tests/fixtures/agent/compaction.json`, recorded with
+`scripts/agent/capture_web_compaction.py`). What the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| A fresh start | Begins a new session under the chat | Keeps the session; the line alone decides what the model reads | The orders a chat may place are counted by its session, so the web's count begins again at zero. An edit above the line also brings the earlier turns back by itself |
+| Its undo | Until the app is restarted | Until a message follows, also after a restart | Follows from the same |
+| A summary while the chat is edited, deleted or signed out | Goes on, and after an edit is kept with what was edited away | Is stopped, and never kept | It costs money, and a question edited away must not come back in it |
+| A summary on a full month | The limit is asked for questions only | None is written past the limit; the 80 percent notice is left for the next question | It is a model call as any other |
+| A question card waiting for the trader | A summary may be written behind it, and then the card has no buttons any more | None is written by itself; one asked for leaves the card and the waiting messages as they are | The card is the chat's last word |
+| An approval that has expired | Blocks a summary and a fresh start | Does not | It can no longer be given |
+| Compact while an answer is written | The page alone refuses | The server refuses too | Another window may ask |
+| Messages sent into an answer | Count as questions of their own | Count with the question they were sent into | A turn is summarised whole |
+| The closing tag of the summary in a message | The exact text is broken | Every spelling of it is | So that text in a message cannot leave the block |
+| Retry on an answer a summary follows | Not offered | Offered; the summary goes with the answer it replaces | The answer is still the chat's last |
+
+Left out with the engines, which are not decided yet: an engine's own summary of
+its session, and its line in the chat. `/compact` and `/context` are two words
+the message box answers itself, not the web's commands.

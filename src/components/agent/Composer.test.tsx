@@ -510,6 +510,90 @@ describe('while a turn runs', () => {
   })
 })
 
+describe('commands', () => {
+  it('runs a bare /compact instead of sending it, and clears the box', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onCommand = vi.fn(() => null)
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onCommand={onCommand} running={false} />
+    )
+
+    await user.type(box(), '/compact{Enter}')
+
+    expect(onCommand).toHaveBeenCalledWith('compact')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(box().value).toBe('')
+  })
+
+  it('keeps the text and says why when the command cannot run, until the box changes', async () => {
+    const user = userEvent.setup()
+    const onFollowUp = vi.fn()
+    const onCommand = vi.fn(() => 'Stop the answer first, then compact the chat.')
+    renderComposer(
+      <Composer
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        onFollowUp={onFollowUp}
+        onCommand={onCommand}
+        running
+      />
+    )
+
+    await user.type(box(), '/compact{Enter}')
+
+    expect(onFollowUp).not.toHaveBeenCalled()
+    expect(box().value).toBe('/compact')
+    expect(screen.getByText('Stop the answer first, then compact the chat.')).toBeInTheDocument()
+
+    await user.type(box(), ' now')
+    expect(screen.queryByText('Stop the answer first, then compact the chat.')).toBeNull()
+  })
+
+  it('sends a command with words after it as typed', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onCommand = vi.fn(() => null)
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onCommand={onCommand} running={false} />
+    )
+
+    await user.type(box(), '/compact keep the order ids{Enter}')
+
+    expect(onCommand).not.toHaveBeenCalled()
+    expect(onSend.mock.calls[0][0]).toBe('/compact keep the order ids')
+  })
+
+  it('sends /context as typed where nothing runs commands', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    renderComposer(<Composer onSend={onSend} onStop={vi.fn()} running={false} />)
+
+    await user.type(box(), '/context{Enter}')
+
+    expect(onSend.mock.calls[0][0]).toBe('/context')
+  })
+})
+
+describe('shortcuts', () => {
+  it('hands Ctrl+Shift+K in the box to the chat, and types nothing', async () => {
+    const user = userEvent.setup()
+    const onShortcut = vi.fn((event: { key: string; ctrlKey: boolean; shiftKey: boolean }) =>
+      Boolean(event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'k')
+    )
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} running={false} onShortcut={onShortcut} />
+    )
+    const box = screen.getByLabelText('Message the agent')
+
+    await user.type(box, 'hi{Control>}{Shift>}K{/Shift}{/Control}')
+
+    expect(onShortcut).toHaveBeenCalled()
+    expect(onShortcut.mock.results.some((result) => result.value === true)).toBe(true)
+    expect(box).toHaveValue('hi')
+  })
+})
+
 describe('pasting words', () => {
   function clipboard(text: string) {
     return { clipboardData: { files: [], items: [], types: ['text/plain'], getData: () => text } }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { followUpChoices, parseFollowUpDefault, resolveFollowUp, waitsOnTrader } from './followUp'
+import {
+  followUpChoices,
+  newestTurn,
+  parseFollowUpDefault,
+  resolveFollowUp,
+  waitsOnTrader,
+} from './followUp'
 
 describe('resolveFollowUp', () => {
   it('is an ordinary send while nothing runs', () => {
@@ -42,10 +48,13 @@ describe('parseFollowUpDefault', () => {
 })
 
 describe('waitsOnTrader', () => {
-  const asked = { role: 'user', pending: null, questions: [] }
-  const answer = { role: 'assistant', pending: null, questions: [] }
-  const paused = { role: 'assistant', pending: { runId: 'r' }, questions: [] }
-  const questioning = { role: 'assistant', pending: null, questions: [{ id: 'q_1' }] }
+  const turn = { compaction: null, pending: null, questions: [] }
+  const asked = { ...turn, role: 'user' }
+  const answer = { ...turn, role: 'assistant' }
+  const paused = { ...answer, pending: { runId: 'r' } }
+  const questioning = { ...answer, questions: [{ id: 'q_1' }] }
+  const summary = { ...turn, role: 'compaction', compaction: { by: 'manual' } }
+  const fresh = { ...turn, role: 'compaction', compaction: { by: 'fresh' } }
 
   it('is true while the newest answer holds an approval', () => {
     expect(waitsOnTrader([asked, answer])).toBe(false)
@@ -58,6 +67,14 @@ describe('waitsOnTrader', () => {
     expect(waitsOnTrader([asked, questioning])).toBe(true)
     expect(waitsOnTrader([asked, questioning, asked])).toBe(false)
     expect(waitsOnTrader([asked, questioning, asked, answer])).toBe(false)
+  })
+
+  it('looks past a summary, and not past a fresh start', () => {
+    expect(waitsOnTrader([asked, questioning, summary])).toBe(true)
+    expect(waitsOnTrader([asked, questioning, fresh])).toBe(false)
+    expect(newestTurn([asked, answer, summary])).toBe(answer)
+    expect(newestTurn([asked, answer, fresh, summary])).toBe(fresh)
+    expect(newestTurn([summary])).toBeNull()
   })
 
   it('ignores a card on an older answer', () => {

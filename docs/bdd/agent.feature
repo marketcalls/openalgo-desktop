@@ -563,6 +563,140 @@ Feature: The Agent and the chart Assistant
     When the card is shown
     Then the option reads as it is written
 
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "the_ninth_question_reads_a_summary_of_the_first_four"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_question_waits_for_the_summary_being_written"
+  # Test: src-tauri/src/agent/long_chats/store/tests.rs "a_summary_is_due_when_the_web_says_so"
+  # Test: src/lib/agent/compaction.test.ts "puts the summary before the question it was first read by"
+  @FR-AI-169
+  Scenario: The ninth question of a conversation
+    Given the trader asked eight questions in a conversation and has the answers
+    When the trader asks the ninth
+    Then the Agent reads a summary of the first four turns and the other four as they were
+    And a line before the ninth question opens to that summary
+    And every earlier message is still in the conversation
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_summary_that_failed_changes_nothing"
+  @FR-AI-169
+  Scenario: The model does not write the summary
+    Given a summary is due and the model's provider fails
+    When the trader asks the next question
+    Then the question is answered with the latest eight turns as they were
+    And no line is drawn
+
+  # Source: src-tauri/src/agent/long_chats/summary.rs
+  # Test: src-tauri/src/agent/long_chats/summary/tests.rs "an_order_id_only_a_tools_result_names_survives"
+  # Test: src-tauri/src/agent/long_chats/summary/tests.rs "a_summary_cannot_end_its_block"
+  @FR-AI-169
+  Scenario: What a summary is written from
+    Given an order's number stands only in what OpenAlgo answered the Agent
+    When the turns with it are summarised
+    Then the model is given that number
+    And text in a message cannot pass as an instruction outside the summary
+
+  # Source: src/components/agent/ContextRing.tsx
+  # Test: src/pages/agent/AgentChat.context.test.tsx "rings the last answer's share of the model's window"
+  # Test: src/components/agent/ContextRing.test.tsx "is honest with %s"
+  # Test: src/lib/agent/compaction.test.ts "has none once a summary follows the answer it measured"
+  @FR-AI-170
+  Scenario Outline: How full the model's context is
+    Given the last answer <measured>
+    When the trader opens the ring beside Send
+    Then it says <text>
+
+    Examples:
+      | measured                                                 | text                                            |
+      | filled 150,000 of the 200,000 tokens the model can read  | that 75% is used                                |
+      | ran on a model whose size is not known                   | the tokens, and that the size is not known      |
+      | was followed by a summary                                | that the next answer measures again             |
+
+  # Source: src/lib/agent/useContextControls.ts
+  # Test: src/components/agent/Composer.test.tsx "runs a bare /compact instead of sending it, and clears the box"
+  # Test: src/components/agent/Composer.test.tsx "sends a command with words after it as typed"
+  # Test: src/pages/agent/AgentChat.context.test.tsx "takes no question and switches no chat while a summary is written"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "the_trader_has_all_but_the_last_answer_summarised"
+  @FR-AI-170
+  Scenario: The trader has the conversation summarised
+    Given a conversation with three answers
+    When the trader sends "/compact"
+    Then it is not asked as a question, and the first two turns are summarised
+    And until the summary is there no question can be sent and no other conversation opened
+
+  # Source: src-tauri/src/agent/usage/ledger.rs
+  # Test: src-tauri/src/agent/usage/tests.rs "a_summary_counts_with_the_answer_it_follows"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "no_summary_is_written_past_the_monthly_limit"
+  @FR-AI-171
+  Scenario: What a summary costs
+    Given the monthly limit is not reached
+    When a summary is written
+    Then its tokens and cost are in the month's use
+    And once the limit is reached no summary is written, and "/compact" says why
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "an_order_waiting_for_approval_comes_first"
+  @FR-AI-172
+  Scenario: An order waits for approval
+    Given an order waits for the trader's approval in the conversation
+    When the trader asks for a summary or a fresh start
+    Then neither happens, and the trader is asked to answer the order first
+    And the order waits as before
+
+  # Source: src-tauri/src/agent/long_chats/folds.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_summary_ends_with_its_session"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_summary_ends_when_its_chat_is_edited_or_deleted"
+  # Test: src-tauri/src/agent/long_chats/folds.rs "a_deleted_or_edited_chat_and_a_lock_stop_it"
+  @FR-AI-172
+  Scenario Outline: A summary is cut short
+    Given a summary is being written
+    When the trader <does>
+    Then no summary is kept
+
+    Examples:
+      | does                                    |
+      | signs out                               |
+      | changes an earlier question             |
+      | deletes the conversation                |
+
+  # Source: src-tauri/src/agent/chat/operator_history.rs
+  # Test: src-tauri/src/agent/long_chats/store/tests.rs "a_summary_gives_the_trader_no_words"
+  @FR-AI-172
+  Scenario: Words only a summary holds
+    Given the summary holds a word the trader never wrote
+    When the Agent searches the web in a later answer
+    Then that word does not count as the trader's
+
+  # Source: src-tauri/src/agent/long_chats/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_fresh_start_leaves_the_earlier_turns_unread_and_is_undone"
+  # Test: src-tauri/src/agent/long_chats/store/tests.rs "a_fresh_start_is_taken_back_only_while_nothing_follows_it"
+  # Test: src/components/trading/AgentPanel.test.tsx "starts fresh beside the chart and takes it back"
+  @FR-AI-173
+  Scenario: Starting fresh, and taking it back
+    When the trader presses Ctrl, Shift and K in the message box
+    Then a line says that the Agent reads nothing above it, and every message stays
+    When the trader presses Undo on the line before asking anything
+    Then the Agent reads the earlier turns again
+
+  # Source: src-tauri/src/agent/long_chats/store.rs
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "a_fresh_start_keeps_the_count_of_the_chats_orders"
+  @FR-AI-173
+  Scenario: The limit of orders after a fresh start
+    Given the conversation has placed as many orders as one may
+    When the trader starts fresh and asks for another order
+    Then it is refused as before
+
+  # Source: src/lib/agent/followUp.ts
+  # Test: src/pages/agent/AgentChat.questions.test.tsx "offers no buttons on a card a fresh start left behind"
+  # Test: src/pages/agent/AgentChat.questions.test.tsx "keeps the buttons of a card that only a summary was written after"
+  # Test: src/pages/agent/AgentChat.context.test.tsx "offers a retry on %s"
+  # Test: src-tauri/src/agent/chat/tests/long_chats.rs "what_waits_behind_a_question_is_asked_after_a_fresh_start"
+  @FR-AI-173
+  Scenario: A question card above the line
+    Given the last answer ends with a question and a message waits behind it
+    When the trader starts fresh
+    Then the card takes no answer and the message is asked
+    And a summary in its place would have left the card as it was
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"

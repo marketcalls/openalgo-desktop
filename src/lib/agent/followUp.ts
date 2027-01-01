@@ -89,8 +89,23 @@ export function followUpSendLabel(followUp: FollowUp, name: string): string {
   return `Send when ${who} is done`
 }
 
+/**
+ * The newest turn of a thread. A summary is no word in it, so what stands
+ * before one is still the newest; a fresh start leaves it behind.
+ */
+export function newestTurn<T extends { compaction: { by: string } | null }>(
+  messages: readonly T[]
+): T | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const { compaction } = messages[index]
+    if (!compaction || compaction.by === 'fresh') return messages[index]
+  }
+  return null
+}
+
 interface WaitingTurn {
   role: string
+  compaction: { by: string } | null
   pending: unknown
   questions: readonly unknown[]
 }
@@ -102,10 +117,10 @@ interface WaitingTurn {
  */
 export function waitsOnTrader(messages: readonly WaitingTurn[]): boolean {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const { role, pending, questions } = messages[index]
-    if (role !== 'assistant') continue
+    const turn = messages[index]
+    if (turn.role !== 'assistant') continue
     // Whatever the trader said after a question answered it.
-    return pending != null || (questions.length > 0 && index === messages.length - 1)
+    return turn.pending != null || (turn.questions.length > 0 && turn === newestTurn(messages))
   }
   return false
 }
