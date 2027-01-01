@@ -5,6 +5,7 @@ import path from 'path'
 import { chartNumbersInIndia } from './vite/chartNumbers'
 import { dashboardLegend } from './vite/dashboardLegend'
 import { dashboardNumbersInIndia } from './vite/dashboardNumbers'
+import { viewLanguage } from './vite/viewLanguage'
 
 // Desktop: in development the Rust server runs on the maintainer's dev port
 // (5500, next to OpenAlgo web on 5000), so the dev server proxies there.
@@ -82,6 +83,7 @@ export default defineConfig({
     dashboardNumbersInIndia(),
     chartNumbersInIndia(),
     dashboardLegend(),
+    viewLanguage(),
     // No build-time compression plugin. The .br/.gz variants it used to emit
     // were force-committed with frontend/dist/ by CI, and because compressed
     // output can be neither deflated nor delta-compressed by git, they grew
@@ -105,7 +107,7 @@ export default defineConfig({
     exclude: ['@openuidev/dashboard-library'],
     include: ['@openuidev/dashboard-library > recharts'],
     rolldownOptions: {
-      plugins: [chartNumbersInIndia()],
+      plugins: [chartNumbersInIndia(), viewLanguage()],
     },
   },
   resolve: {

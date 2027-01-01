@@ -4,9 +4,16 @@ import { defineConfig } from 'vitest/config'
 import { chartNumbersInIndia } from './vite/chartNumbers'
 import { dashboardLegend } from './vite/dashboardLegend'
 import { dashboardNumbersInIndia } from './vite/dashboardNumbers'
+import { viewLanguage } from './vite/viewLanguage'
 
 export default defineConfig({
-  plugins: [react(), dashboardNumbersInIndia(), chartNumbersInIndia(), dashboardLegend()],
+  plugins: [
+    react(),
+    dashboardNumbersInIndia(),
+    chartNumbersInIndia(),
+    dashboardLegend(),
+    viewLanguage(),
+  ],
   oxc: {
     jsx: {
       runtime: 'automatic',
@@ -79,7 +86,11 @@ export default defineConfig({
     css: true,
     server: {
       deps: {
-        inline: [/@openuidev[\\/](dashboard-library|react-components|intelligent-ui-library)/],
+        inline: [
+          /@openuidev[\\/](dashboard-library|react-components|intelligent-ui-library)/,
+          // Desktop: vite/viewLanguage.ts changes how the language adds up.
+          /@openuidev[\\/](react-lang|lang-core)/,
+        ],
       },
     },
   },
