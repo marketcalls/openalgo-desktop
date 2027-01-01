@@ -750,8 +750,8 @@ async fn an_unknown_reference_lists_the_real_ones() {
     assert!(!out.text().contains("not part of any skill"));
 }
 
-#[test]
-fn the_tools_are_read_only() {
+#[tokio::test]
+async fn the_tools_are_read_only() {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
     let mut ctx = ctx(t.ctx.clone(), Surface::Chat, Capabilities::default());
     assert!((GROUP.build)(&ctx).is_empty(), "no skill is on");

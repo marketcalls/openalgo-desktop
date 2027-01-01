@@ -302,8 +302,8 @@ fn an_uploaded_skill_serves_its_own_pages_only() {
 
 // ------------------------------------------------- a name a later version takes
 
-#[test]
-fn a_skill_gives_up_a_name_that_ships_and_stays_on_where_it_was() {
+#[tokio::test]
+async fn a_skill_gives_up_a_name_that_ships_and_stays_on_where_it_was() {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), Utc::now());
     let conn = t.ctx.sqlite.conn().unwrap();
     let now = Utc::now();

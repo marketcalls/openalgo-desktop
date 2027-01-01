@@ -290,8 +290,8 @@ async fn an_answer_reads_only_the_skills_its_bot_has_on() {
     assert!(refused.contains("\"available_skills\":[\"openscript\"]"));
 }
 
-#[test]
-fn nothing_is_on_by_default_and_a_name_is_one_skill() {
+#[tokio::test]
+async fn nothing_is_on_by_default_and_a_name_is_one_skill() {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), Utc::now());
     let conn = t.ctx.sqlite.conn().unwrap();
     let none = RunSkills::read(&conn, &[], Surface::Chat);
