@@ -4,7 +4,7 @@
 use super::plan::{planned, Action, Effect, Plan, Request};
 use super::store::{self, Outcome};
 use super::Skill;
-use crate::agent::bots::lasting::{self, mark, Asker, Told};
+use crate::agent::bots::lasting::{self, mark, Asker, Told, Why};
 use crate::agent::bots::memory::service::revision;
 use crate::agent::bots::memory::store::{Actor, Change};
 use crate::agent::bots::memory::Refused;
