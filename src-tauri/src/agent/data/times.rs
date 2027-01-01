@@ -79,18 +79,20 @@ fn of_text(text: &str) -> Option<f64> {
     if looks_iso(text) {
         return of_iso(text);
     }
-    BOOK_TIMES
+    let first = format!("01 {text}");
+    let booked = BOOK_TIMES
         .iter()
-        .find_map(|p| NaiveDateTime::parse_from_str(text, p).ok())
-        .or_else(|| {
-            let first = format!("01 {text}");
-            MONTHS
-                .iter()
-                .find_map(|p| NaiveDate::parse_from_str(&first, p).ok())
-                .and_then(|d| d.and_hms_opt(0, 0, 0))
-        })
-        // A two-digit year is text, never the year 26.
-        .filter(|moment| moment.year() >= 1000)
+        .filter_map(|p| NaiveDateTime::parse_from_str(text, p).ok());
+    let months = MONTHS
+        .iter()
+        .filter_map(|p| NaiveDate::parse_from_str(&first, p).ok())
+        .filter_map(|day| day.and_hms_opt(0, 0, 0));
+    booked
+        .chain(months)
+        // A two-digit year is text, never the year 26. Nor is `Mar-2026` the
+        // year -2026: chrono lets the space of `%B %Y` match nothing and then
+        // reads the dash as a minus.
+        .find(|moment| moment.year() >= 1000)
         .and_then(in_ist)
 }
 

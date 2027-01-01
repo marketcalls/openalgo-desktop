@@ -249,9 +249,9 @@ mod tests {
 
     #[test]
     fn a_drifted_spec_is_caught() {
-        let web = tool("get_funds");
+        let web = tool("get_open_position");
         let mut spec = ToolSpec {
-            name: "get_funds",
+            name: "get_open_position",
             description: web["description"]
                 .as_str()
                 .unwrap_or_default()
@@ -261,7 +261,7 @@ mod tests {
             needs_approval: false,
         };
         assert_tool(&spec);
-        spec.description = "Fetch the funds.".into();
+        spec.description = "Fetch one position.".into();
         assert!(std::panic::catch_unwind(|| assert_tool(&spec)).is_err());
     }
 }

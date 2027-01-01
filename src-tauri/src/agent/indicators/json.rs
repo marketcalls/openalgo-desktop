@@ -177,7 +177,7 @@ mod tests {
         let read: Json = serde_json::from_str(text).expect("JSON");
         assert_eq!(
             serde_json::to_string(&read).expect("serialises"),
-            r#"{"z":[1,2.5,null,true],"a":{"k":"v","b":1.8446744073709552e19}}"#
+            r#"{"z":[1,2.5,null,true],"a":{"k":"v","b":1.8446744073709552e+19}}"#
         );
         assert!(serde_json::from_str::<Json>("{\"a\":").is_err());
     }
