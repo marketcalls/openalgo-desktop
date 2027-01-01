@@ -15,6 +15,7 @@ export function tool(name: string, overrides: Partial<McpConnectorTool> = {}): M
     description: '',
     input_schema: null,
     cut: false,
+    app_only: false,
     read_only_hint: null,
     destructive_hint: null,
     access: null,

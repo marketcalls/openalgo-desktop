@@ -9,19 +9,23 @@
 //! modules and a server's own words ([`rules`]), saving, testing, switching
 //! and using them ([`connectors`]), what their tools may do without the
 //! trader ([`permissions`]), what the trader reads before allowing one
-//! ([`shown`]), the request sent after they approved it ([`action`]) and
-//! what stays of the settings when a connector is written again ([`kept`]);
+//! ([`shown`]), the request sent after they approved it ([`action`]), a call
+//! too long to send without one ([`long_calls`]), the tools a connector keeps
+//! for its own page ([`apps`]) and what stays of the settings when a
+//! connector is written again ([`kept`]);
 //! [`desk`] is what these share. Signing in to one in the browser
 //! ([`sign_in`]) and the access in use ([`renewal`]) go through a service on
 //! this computer ([`service`]). What an answer shows in the chat is in
 //! [`media`]. Nothing here touches the network.
 
 mod action;
+mod apps;
 mod client;
 mod connectors;
 mod desk;
 mod http;
 mod kept;
+mod long_calls;
 mod media;
 mod once;
 mod permissions;

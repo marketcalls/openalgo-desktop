@@ -122,6 +122,47 @@ For the web's maintainer: the sixteen-digit number on the card
 (`McpActionRequest.tsx`), a tool that changed between the card and Approve, and
 "did not go through" for an answer that was lost are gaps there.
 
+## A long call asks (#2567)
+
+`call_mcp_tool` sends at most 4,000 characters of arguments with nobody asked. The web
+sends up to 200,000 (`services/agent/tools/mcp.py`, `_arguments`), which is room for a
+whole portfolio. Until 2026-12-31 a longer call was refused here, so a tool that takes a
+document could not be used at all. Now it **waits for the trader**: the card is that of a
+request (above), says how many characters go to which connector, and shows all of them.
+Once approved exactly that is sent, one time, and it is in the audit trail under the name
+of the tool the Agent called. More than 200,000 characters are refused, as on the web.
+
+- The Agent's own limit counts what the web counts (the arguments as Python writes
+  JSON), to the character.
+- No approval level, Full access included, and no spoken yes answers for it.
+- A later page of what an approved call answered, and a query over it, are read from
+  memory, without a second card.
+- A view still sends at most 4,000 characters: it reads again by itself, and nobody is
+  asked then.
+- It works for OpenAlgo's own modules too, where no tool asks and so the Agent has no
+  `request_mcp_action`.
+
+## Tools a connector keeps for its own page (#2816)
+
+A connector can name its own page for the chat (MCP Apps), and say with
+`_meta.ui.visibility` who may call each of its tools: the model, the page or both. A tool
+kept for the page is not listed to the Agent, a call of it is refused with the web's
+words, and a view the Agent draws never reads it. What is not a list means both, a word
+that is neither `model` nor `app` is ignored, and an empty list means nobody, all as on
+the web. `src-tauri/src/agent/mcp/apps.rs` reads it, in the one place where the list of
+tools is sorted (`McpServerSpec::use_of`), so the list and the call cannot differ.
+
+Different from the web, each on the safe side:
+
+- **A tool that changes who may call it is a changed tool.** An Allow given to a tool of
+  the page does not hold once its service opens the tool to the Agent: it asks first, and
+  the page says what changed. The web runs it with the next answer.
+- **The settings page says so.** Such a tool is shown with "Kept for this connector's own
+  page in the chat: the agent never calls it", and the test counts them. The web sends
+  `app_only` to its page, which does not show it.
+- **A reviewed module is held to it as well** by the client itself, not only by the tools
+  of the Agent.
+
 ## Signing in to a connector (#2691, #2718)
 
 Carried from `services/agent/mcp/oauth.py`, `oauth_discovery.py`, `oauth_http.py`,

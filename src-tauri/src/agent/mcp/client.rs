@@ -259,13 +259,18 @@ impl McpClient {
     }
 
     /// Whether the Agent may call a tool on its own. The name and the
-    /// trader's setting decide for a reviewed connector; for one the trader
-    /// added, what its server says of the tool does too.
+    /// trader's setting decide for a reviewed connector, unless its server
+    /// last listed the tool as one for its own page; for a connector the
+    /// trader added, what its server says of the tool decides too.
     async fn may_call(&self, credentials: &Credentials, name: &str) -> Result<bool, McpError> {
         if !self.spec.offers(name) || self.spec.permissions.chosen(name) != Permission::Allow {
             return Ok(false);
         }
-        Ok(!self.spec.added || self.list(credentials, false).await?.offers(name))
+        if self.spec.added {
+            return Ok(self.list(credentials, false).await?.offers(name));
+        }
+        let state = self.state.lock();
+        Ok(!state.tools.as_ref().is_some_and(|(t, _)| t.keeps(name)))
     }
 
     /// Call one tool, the arguments passed as given: the server is the

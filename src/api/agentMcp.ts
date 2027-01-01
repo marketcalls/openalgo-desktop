@@ -92,6 +92,8 @@ export interface McpToolText {
   } | null
   /** A description was longer than the agent is given. */
   cut: boolean
+  /** Its service keeps it for its own page in the chat, so the agent is not told of it. */
+  app_only: boolean
 }
 
 export interface McpConnectorTool extends McpToolText {
@@ -422,6 +424,7 @@ function normalizeToolText(value: unknown): McpToolText {
     description: text(raw.description),
     input_schema: normalizeSchema(raw.input_schema),
     cut: raw.cut === true,
+    app_only: raw.app_only === true,
   }
 }
 

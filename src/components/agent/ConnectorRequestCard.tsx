@@ -38,6 +38,12 @@ export function ConnectorRequestCard({ args, reason }: ConnectorRequestCardProps
             </dd>
             <dt className="text-muted-foreground">Tool</dt>
             <dd className="break-all font-mono">{request.tool}</dd>
+            {request.characters === null ? null : (
+              <>
+                <dt className="text-muted-foreground">Sends</dt>
+                <dd>{request.characters.toLocaleString('en-IN')} characters</dd>
+              </>
+            )}
           </dl>
           <WholeText value={request.sends} what="request" />
         </>

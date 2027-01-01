@@ -236,6 +236,8 @@ fn a_fingerprint_is_of_what_the_server_says() {
         ("description", json!("d ")),
         ("inputSchema", json!({"type": "object"})),
         ("annotations", json!({"readOnlyHint": true})),
+        ("_meta", json!({"ui": {"visibility": ["app"]}})),
+        ("_meta", json!({"ui": {"visibility": ["model"]}})),
     ] {
         let mut other = tool.clone();
         other.insert(field.into(), value);

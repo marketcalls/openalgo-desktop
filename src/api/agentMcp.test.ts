@@ -191,6 +191,8 @@ describe('normalizeConnector', () => {
           own_permission: true,
           review: 'yes',
         },
+        { name: 'save_board', app_only: true },
+        { name: 'keep_board', app_only: 'yes' },
         { title: 'nameless' },
       ],
       unavailable_tools: [{ name: 'place_order', title: 'Place order' }, { title: 'nameless' }],
@@ -198,6 +200,8 @@ describe('normalizeConnector', () => {
     expect(row?.tools).toEqual([
       tool('search', { read_only_hint: true, group: 'read', permission: 'allow' }),
       tool('wipe', { destructive_hint: true }),
+      tool('save_board', { app_only: true }),
+      tool('keep_board'),
     ])
     expect(row?.default_permission).toBe('ask')
     expect(row?.unavailable_tools).toEqual([{ name: 'place_order', title: 'Place order' }])
@@ -212,6 +216,7 @@ describe('normalizeConnector', () => {
         required: ['query'],
       },
       cut: false,
+      app_only: false,
     })
     const row = normalizeConnector({
       key: 'acme',
@@ -230,7 +235,7 @@ describe('normalizeConnector', () => {
       tool('search', { ...told('Now.'), cut: true, review: 'changed', was: told('Then.') }),
       tool('odd', {
         input_schema: { properties: { any: {} }, required: [] },
-        was: { title: '', description: '', input_schema: null, cut: false },
+        was: { title: '', description: '', input_schema: null, cut: false, app_only: false },
       }),
     ])
   })

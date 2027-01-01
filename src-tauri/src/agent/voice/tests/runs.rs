@@ -119,7 +119,8 @@ async fn a_typed_run_is_never_approved_by_voice() {
 }
 
 fn sends(_: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    vec![named(crate::agent::tools::mcp::ACTION, true)]
+    let names = [crate::agent::tools::mcp::ACTION, "call_mcp_tool"];
+    names.map(|name| named(name, true)).into()
 }
 
 /// A request to a connector is approved by reading what it sends. The web
@@ -134,13 +135,19 @@ async fn a_request_to_a_connector_is_never_approved_by_voice() {
         description: "",
         build: sends,
     }];
-    let call = Reply::Calls(vec![("c9", crate::agent::tools::mcp::ACTION, "{}".into())]);
-    let (h, _fake) = voice_harness(vec![call]).await;
-    h.ctx().agent.set_toolkits(SENDS);
-    trading_on(&h, true).await;
-    let (confirm, _) = paused_on(&h, "voice").await;
-    let verdict = approve(&h, &confirm["run_id"], "Yes, go ahead.").await;
-    assert_eq!(verdict, json!({"approved": false, "reason": PASSED}));
+    for name in [crate::agent::tools::mcp::ACTION, "call_mcp_tool"] {
+        let call = Reply::Calls(vec![("c9", name, "{}".into())]);
+        let (h, _fake) = voice_harness(vec![call]).await;
+        h.ctx().agent.set_toolkits(SENDS);
+        trading_on(&h, true).await;
+        let (confirm, _) = paused_on(&h, "voice").await;
+        let verdict = approve(&h, &confirm["run_id"], "Yes, go ahead.").await;
+        assert_eq!(
+            verdict,
+            json!({"approved": false, "reason": PASSED}),
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]

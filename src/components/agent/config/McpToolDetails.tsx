@@ -64,6 +64,7 @@ function changedParts(was: McpToolText, now: McpToolText): string[] {
     same(was.title, now.title) ? null : 'its title',
     same(was.description, now.description) ? null : 'its description',
     same(was.input_schema, now.input_schema) ? null : 'its arguments',
+    was.app_only === now.app_only ? null : 'who may call it',
   ].filter((part) => part !== null)
 }
 
@@ -102,7 +103,9 @@ function WhatChanged({ tool }: { tool: McpConnectorTool }) {
 
 /**
  * Desktop: what the agent is told of a tool, so that the trader allows words
- * they can read. Folded, except where a change waits for them.
+ * they can read. Folded, except where a change waits for them. The agent is
+ * not told of a tool kept for the connector's own page, so its words are the
+ * service's.
  */
 export function McpToolDetails({ tool }: { tool: McpConnectorTool }) {
   const changed = tool.review === 'changed'
@@ -110,7 +113,9 @@ export function McpToolDetails({ tool }: { tool: McpConnectorTool }) {
   if (!told && !tool.locked) return null
   return (
     <details className="text-xs text-muted-foreground" open={changed}>
-      <summary className="cursor-pointer">What the agent is told about it</summary>
+      <summary className="cursor-pointer">
+        {tool.app_only ? 'What its service says about it' : 'What the agent is told about it'}
+      </summary>
       <div className="mt-1 space-y-2">
         {tool.locked ? <p>{tool.locked}</p> : null}
         {changed ? <WhatChanged tool={tool} /> : null}

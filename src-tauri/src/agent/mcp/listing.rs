@@ -22,6 +22,9 @@ pub struct Listed {
     pub asking: ToolList,
     /// Tools the trader blocked.
     pub blocked: Vec<Tool>,
+    /// Tools the server keeps for its own page in the chat: the Agent is not
+    /// told of them and never calls one (`super::apps`).
+    pub kept: Vec<Tool>,
     /// Tools named for an order or for moving money, never offered.
     pub withheld: Vec<Tool>,
 }
@@ -39,7 +42,7 @@ impl Listed {
             ));
         };
         let (mut offered, mut asking) = (Vec::new(), Vec::new());
-        let (mut blocked, mut withheld) = (Vec::new(), Vec::new());
+        let (mut blocked, mut withheld, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         let mut names = HashSet::new();
         for item in items {
             let Value::Object(tool) = item else { continue };
@@ -47,11 +50,12 @@ impl Listed {
             if !names.insert(tool_name(&tool).to_string()) {
                 continue;
             }
-            let full = offered.len() + asking.len() + blocked.len() >= MAX_TOOLS;
+            let full = offered.len() + asking.len() + blocked.len() + kept.len() >= MAX_TOOLS;
             match spec.use_of(&tool) {
                 ToolUse::Offered if !full => offered.push(tool),
                 ToolUse::Asks if !full => asking.push(tool),
                 ToolUse::Blocked if !full => blocked.push(tool),
+                ToolUse::Kept if !full => kept.push(tool),
                 ToolUse::Withheld if withheld.len() < MAX_TOOLS => withheld.push(tool),
                 _ => {}
             }
@@ -60,6 +64,7 @@ impl Listed {
             offered: Arc::new(offered),
             asking: Arc::new(asking),
             blocked,
+            kept,
             withheld,
         })
     }
@@ -78,6 +83,16 @@ impl Listed {
     /// Whether the tool runs only after the trader approved the request.
     pub fn asks(&self, name: &str) -> bool {
         self.asking.iter().any(|tool| tool_name(tool) == name)
+    }
+
+    /// Whether the server keeps the tool for its own page.
+    pub fn keeps(&self, name: &str) -> bool {
+        self.kept.iter().any(|tool| tool_name(tool) == name)
+    }
+
+    /// How many tools there are that are not named for an order.
+    pub fn count(&self) -> usize {
+        self.offered.len() + self.asking.len() + self.blocked.len() + self.kept.len()
     }
 }
 

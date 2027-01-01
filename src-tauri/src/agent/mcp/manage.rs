@@ -198,18 +198,26 @@ pub fn icon(app: &AppState, key: &str) -> Option<(&'static str, Vec<u8>)> {
 }
 
 /// What a passing test found, for the trader, from the tools as they are
-/// saved: how many there are, how many of them ask before each use, and how
-/// many the trader has not allowed as they are now.
+/// saved: how many there are, how many of them the Agent never calls, how
+/// many ask before each use, and how many the trader has not allowed as they
+/// are now.
 fn offers(spec: &McpServerSpec, tools: &[Value]) -> String {
-    let (mut all, mut locked, mut review) = (0, 0, 0);
+    let (mut all, mut kept, mut locked, mut review) = (0, 0, 0, 0);
     let tools = tools.iter().filter_map(Value::as_object);
     for tool in tools.filter(|tool| spec.offers(tool_name(tool))) {
         let standing = permissions::standing(spec, tool, saved_fingerprint(tool));
         all += 1;
+        kept += usize::from(saved_tools::app_only(tool));
         locked += usize::from(standing.locked.is_some());
         review += usize::from(standing.review.is_some());
     }
     let mut words = format!("It offers {} tools.", all);
+    if kept > 0 {
+        words += &format!(
+            " It keeps {} of them for its own page, so the Agent never calls those.",
+            kept
+        );
+    }
     if locked > 0 {
         words += &format!(
             " You are always asked before each use of {} of them.",
@@ -299,7 +307,7 @@ async fn test_one(app: &Arc<AppState>, connector: &Connector) -> Refused<Value> 
         "tool_count": check
             .result
             .as_ref()
-            .map_or(0, |a| a.tools.offered.len() + a.tools.asking.len() + a.tools.blocked.len()),
+            .map_or(0, |a| a.tools.count()),
         "message": outcome.message,
     });
     // Nothing is saved for a connector changed or deleted meanwhile: the

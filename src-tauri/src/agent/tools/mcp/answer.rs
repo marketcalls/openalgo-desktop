@@ -31,6 +31,8 @@ pub(super) struct Sent<'a> {
     pub spec: &'a Arc<McpServerSpec>,
     pub name: &'a str,
     pub arguments: &'a Map<String, Value>,
+    /// The trader read it and approved it.
+    pub approved: bool,
 }
 
 impl Sent<'_> {
@@ -103,7 +105,7 @@ fn joined(notes: Vec<String>) -> Option<String> {
 fn failed(ctx: &ToolCtx, sent: &Sent<'_>, e: &McpError) -> ToolOutcome {
     match tool_text(e) {
         Some(text) => tool_failed(sent.by, sent.spec, sent.name, e, text),
-        None => failure(ctx, sent.by, sent.spec, e, Some(sent.name)),
+        None => failure(ctx, sent.by, sent.spec, e, Some(sent.name), sent.approved),
     }
 }
 
@@ -157,13 +159,19 @@ pub(super) async fn finished(
     }
 }
 
-/// A later page of an answer that is still kept, or a query over it: nothing
-/// is sent.
-pub(super) async fn of_kept(ctx: &ToolCtx, sent: &Sent<'_>, wants: &Wants) -> Option<ToolOutcome> {
+/// The kept answer a later page or a query is read from: the first page
+/// always asks the server.
+pub(super) fn kept(ctx: &ToolCtx, sent: &Sent<'_>, wants: &Wants) -> Option<Arc<String>> {
     if matches!(wants, Wants::Page(1)) {
         return None;
     }
-    let text = ctx.app.agent.mcp().answer(&sent.key())?;
+    ctx.app.agent.mcp().answer(&sent.key())
+}
+
+/// A later page of an answer that is still kept, or a query over it: nothing
+/// is sent.
+pub(super) async fn of_kept(ctx: &ToolCtx, sent: &Sent<'_>, wants: &Wants) -> Option<ToolOutcome> {
+    let text = kept(ctx, sent, wants)?;
     let told = match wants {
         Wants::Page(number) => one_page(sent, &text, *number, 0).map(|page| sent.told(&page)),
         Wants::Rows(sql) => picked(ctx, sent, &text, sql)

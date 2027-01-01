@@ -447,6 +447,17 @@ describe('the Permissions tab', () => {
     })
   })
 
+  it('says which tools the connector keeps for its own page', async () => {
+    const kept = /^Kept for this connector's own page in the chat/
+    serve([notes({ tools: [tool('search_notes'), tool('save_board', { app_only: true })] })])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: /^Write\/delete tools/ })
+    expect(screen.getAllByText(kept)).toHaveLength(1)
+    expect(screen.getByText(kept).closest('li')).toHaveTextContent('save_board')
+    expect(choice('Permission for save_board', 'Blocked')).toBeEnabled()
+  })
+
   it('offers no Allow on a group in which every tool is locked', async () => {
     serve([notes({ tools: [tool('save_note', { locked: 'It always asks you first.' })] })])
     renderAt(page('custom', 'acme', 'permissions'))

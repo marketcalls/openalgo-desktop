@@ -2224,6 +2224,42 @@ Feature: The Agent and the chart Assistant
     Then nothing is sent
     But a request that is on its way ends, and the audit trail has what came of it
 
+  # Source: src-tauri/src/agent/mcp/apps.rs, src-tauri/src/agent/mcp/listing.rs
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_tool_kept_for_the_page_is_never_offered_and_never_called"
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_view_the_agent_draws_never_reads_one"
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_modules_tool_kept_for_its_page_is_refused_too"
+  # Test: src/components/agent/config/McpPanel.test.tsx "says which tools the connector keeps for its own page"
+  @FR-AI-300
+  Scenario: A tool a connector keeps for its own page
+    Given a connector that says only its own page in the chat may call its tool "save_board"
+    When the Agent lists the connector's tools, calls "save_board" or draws a view that reads it
+    Then the tool is not listed, and the call and the view are refused
+    And nothing is sent to the connector and the trader is not asked
+    And the connector's Permissions tab says that the Agent never calls it
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/apps.rs
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_change_of_who_may_call_it_ends_an_allow"
+  # Test: src/components/agent/config/McpToolDetails.test.tsx "names a change of who may call it"
+  @FR-AI-300
+  Scenario: A service opens a tool of its page to the Agent
+    Given a tool kept for the connector's page that is set to Allow
+    When its service says that the Agent may call it too
+    Then the Agent does not call it on its own
+    And the page says that who may call it has changed, until the trader allows it again
+
+  # Source: src-tauri/src/agent/tools/mcp/call.rs, src-tauri/src/agent/tools/mcp/action.rs
+  # Test: src-tauri/src/agent/mcp/tests/long_calls.rs "a_long_call_asks_and_is_sent_once_as_the_card_shows_it"
+  # Test: src-tauri/src/agent/mcp/tests/long_calls.rs "only_what_is_over_the_limit_asks"
+  # Test: src-tauri/src/agent/mcp/tests/long_calls.rs "no_level_answers_for_a_long_call"
+  # Test: src/components/agent/ConnectorRequestCard.test.tsx "draws a call that is too long to send unasked the same way"
+  @FR-AI-301
+  Scenario: A long call to a tool that is set to Allow
+    Given a connector whose tool "search_notes" is set to Allow
+    When the Agent calls it with 50,000 characters of arguments
+    Then the answer waits, also at Full access, and a card says that 50,000 characters go to that connector and shows them
+    And nothing is sent until the trader approves it
+    And once approved exactly that text is sent, one time
+
   # Source: src-tauri/src/agent/mcp/oauth/flow.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
   # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_connector_is_signed_in_to_and_saved_once_it_answered"
   # Test: src/components/agent/config/McpSignIn.test.tsx "is signed in to first, and added once the trader connects"

@@ -19,8 +19,8 @@
 //!   it as only reading and not as deleting ([`locked`]).
 //! - **An Allow is for the tool as the trader saw it.** What is allowed is
 //!   kept with the tool's [`fingerprint`]; one the server adds later, or whose
-//!   description, arguments or marks it changes, asks first until the trader
-//!   allows it again ([`Review`]). On the web it goes on running. What the
+//!   description, arguments or marks it changes, or who it says may call it,
+//!   asks first until the trader allows it again ([`Review`]). On the web it goes on running. What the
 //!   page cannot show whole is not allowed at all (`saved_tools`).
 //! - **Another address keeps what holds a tool back and nothing else.** Ask
 //!   first and Blocked stay, by the tool's name; every Allow goes, and the
@@ -32,7 +32,7 @@
 
 use super::listing::{tool_name, Tool};
 use super::registry::{hint, Connector, McpServerSpec};
-use super::tool_names;
+use super::{apps, tool_names};
 use crate::agent::conversations::store::iso;
 use crate::agent::reply::Refusal;
 use serde::{Deserialize, Serialize};
@@ -157,12 +157,15 @@ pub struct Standing {
 }
 
 /// A tool as its server describes it, in one value: its name, title,
-/// description, arguments and marks, whatever their order.
+/// description, arguments and marks, and who may call it, whatever their
+/// order.
 pub fn fingerprint(tool: &Tool) -> String {
-    let told: Map<String, Value> = ["name", "title", "description", "inputSchema", "annotations"]
-        .iter()
-        .filter_map(|field| Some((field.to_string(), tool.get(*field)?.clone())))
-        .collect();
+    let mut told: Map<String, Value> =
+        ["name", "title", "description", "inputSchema", "annotations"]
+            .iter()
+            .filter_map(|field| Some((field.to_string(), tool.get(*field)?.clone())))
+            .collect();
+    told.extend(apps::stated(tool).map(|who| ("visibility".to_string(), who)));
     hex::encode(Sha256::digest(Value::Object(told).to_string().as_bytes()))
 }
 

@@ -66,6 +66,10 @@ pub(super) fn sent(server: &FakeServer) -> Vec<Value> {
 /// The audit trail, oldest first: the phase, whether it went through, and
 /// the arguments and the response as they are stored.
 fn trail(app: &AppState) -> Vec<(String, Option<bool>, String, String)> {
+    trail_of(app, ACTION)
+}
+
+pub(super) fn trail_of(app: &AppState, tool: &str) -> Vec<(String, Option<bool>, String, String)> {
     let conn = app.logs.conn().unwrap();
     let mut rows = conn
         .prepare(
@@ -74,7 +78,7 @@ fn trail(app: &AppState) -> Vec<(String, Option<bool>, String, String)> {
         )
         .unwrap();
     let read = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
-    let rows = rows.query_map([ACTION], read).unwrap();
+    let rows = rows.query_map([tool], read).unwrap();
     rows.collect::<rusqlite::Result<_>>().unwrap()
 }
 
@@ -799,7 +803,16 @@ const CONNECTORS: &[ToolGroup] = &[GROUP];
 /// A chat at `level` with the connector "Acme" on, whose model asks for
 /// `args` to be sent and then says "Ok.".
 async fn chat_at(level: &str, args: Map<String, Value>) -> (Harness, Arc<FakeServer>) {
-    let h = harness(vec![calls(ACTION, Value::Object(args)), said("Ok.")]).await;
+    chat_calling(ACTION, level, args).await
+}
+
+/// The same with a call of the Agent's tool `name`.
+pub(super) async fn chat_calling(
+    name: &str,
+    level: &str,
+    args: Map<String, Value>,
+) -> (Harness, Arc<FakeServer>) {
+    let h = harness(vec![calls(name, Value::Object(args)), said("Ok.")]).await;
     h.ctx().agent.set_toolkits(CONNECTORS);
     choose(&h, &of_bot("builtin"), json!(level)).await;
     let server = Arc::new(FakeServer::default());

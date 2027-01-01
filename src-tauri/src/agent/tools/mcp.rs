@@ -14,7 +14,12 @@
 //!
 //! What needs the trader goes through `request_mcp_action` ([`action`]): the
 //! exact request on a card, sent once they approved it. It is offered while
-//! a connector here may ask (`McpServerSpec::may_ask`).
+//! a connector here may ask (`McpServerSpec::may_ask`). A call of
+//! `call_mcp_tool` that is longer than the Agent may send on its own
+//! ([`MAX_ARGUMENT_CHARS`]) is held for the same card.
+//!
+//! A tool a connector keeps for its own page in the chat
+//! (`agent::mcp::apps`) is in neither list, and a call of it is refused.
 //!
 //! Building the toolkit does no network work. Everything a server returns,
 //! its own error text included, is third-party text and is wrapped
@@ -64,11 +69,20 @@ use std::sync::Arc;
 
 /// The tool that sends one request after the trader approved it.
 pub const ACTION: &str = "request_mcp_action";
+/// The tool that calls one on the Agent's own.
+const CALL: &str = "call_mcp_tool";
 /// The tool that shows an image, video or sound a connector named.
 const SHOW: &str = "show_media";
 
+/// Whether an approval of this tool is for one request to a connector, whose
+/// card shows the exact text that is sent.
+pub fn is_request(tool: &str) -> bool {
+    [ACTION, CALL].contains(&tool)
+}
+
 /// Ceiling on the arguments the model may send on its own, serialised as the
-/// web measures them.
+/// web measures them. The web lets it send 200,000 characters with nobody
+/// asked, which is room for a whole portfolio; here a longer call asks.
 pub const MAX_ARGUMENT_CHARS: usize = 4000;
 
 /// Whether the arguments of a call nobody approved are short enough to send.
@@ -102,7 +116,7 @@ fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     let links_since = ctx.app.agent.media().links().generation();
     [
         ("list_mcp_tools", Which::List),
-        ("call_mcp_tool", Which::Call),
+        (CALL, Which::Call),
         (SHOW, Which::Show),
         (ACTION, Which::Act),
     ]
@@ -230,18 +244,20 @@ struct ToolFailed<'a> {
 }
 
 /// A server that could not be reached or understood: the client's trader
-/// sentence, never a status code. Our own words, so no trust label.
+/// sentence, never a status code. Our own words, so no trust label. `approved`
+/// says that the trader had read and approved the request.
 fn failure(
     ctx: &ToolCtx,
     tool: &str,
     spec: &McpServerSpec,
     e: &McpError,
     mcp_tool: Option<&str>,
+    approved: bool,
 ) -> ToolOutcome {
     let payload = Unavailable {
         ok: false,
         server: &spec.key,
-        status: (e.may_have_run && tool == ACTION).then_some("unknown"),
+        status: (e.may_have_run && approved).then_some("unknown"),
         error: e.code(),
         message: e.message.clone(),
         next_step: match e.kind {
@@ -359,7 +375,7 @@ impl McpTool {
             client.list(&sent, fresh).await
         };
         let listed = ctx.app.agent.mcp().ask(&ctx.app, spec, list).await;
-        listed.map_err(|e| failure(ctx, self.spec.name, spec, &e, mcp_tool))
+        listed.map_err(|e| failure(ctx, self.spec.name, spec, &e, mcp_tool, false))
     }
 
     async fn list(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
@@ -454,14 +470,26 @@ impl AgentTool for McpTool {
         }
     }
 
+    fn may_ask(&self) -> bool {
+        self.kind == Which::Call
+    }
+
     fn draws_its_card(&self) -> bool {
         self.kind == Which::Act
+    }
+
+    /// A call the trader had to approve among them: they are told when it did
+    /// not go through, also while the chat hides its steps.
+    fn changes(&self, args: &Map<String, Value>) -> bool {
+        let is_long = || call::arguments(args.get("arguments")).is_ok_and(|given| !fits(&given));
+        self.spec.needs_approval || (self.kind == Which::Call && is_long())
     }
 
     async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
         match self.kind {
             Which::Act => action::asks(self, ctx, args).await,
-            Which::List | Which::Call | Which::Show => None,
+            Which::Call => call::asks(self, ctx, args).await,
+            Which::List | Which::Show => None,
         }
     }
 
@@ -472,8 +500,8 @@ impl AgentTool for McpTool {
         mark: &str,
     ) -> ToolOutcome {
         match self.kind {
-            Which::Act => action::approved(self, ctx, &args, mark).await,
-            Which::List | Which::Call | Which::Show => self.call(ctx, args).await,
+            Which::Act | Which::Call => action::approved(self, ctx, &args, mark).await,
+            Which::List | Which::Show => self.call(ctx, args).await,
         }
     }
 
