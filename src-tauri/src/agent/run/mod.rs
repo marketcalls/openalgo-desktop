@@ -99,7 +99,7 @@ pub enum Start {
     /// A new message: its input as the model reads it.
     Fresh(ChatMessage),
     /// The trader answered a paused run.
-    Resume(Resume),
+    Resume(Box<Resume>),
 }
 
 /// A paused run being answered.
@@ -201,6 +201,7 @@ pub async fn drive(
     let (start_messages, resume, calls_made) = match spec.start {
         Start::Fresh(input) => (vec![input], None, 0),
         Start::Resume(r) => {
+            let r = *r;
             let made = r.paused.calls_made;
             (
                 r.messages,

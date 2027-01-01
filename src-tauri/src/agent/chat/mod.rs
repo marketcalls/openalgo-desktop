@@ -494,12 +494,12 @@ pub async fn resume(
     )
     .await;
     let user_message_id = paused.user_message_id.clone();
-    let start = Start::Resume(Resume {
+    let start = Start::Resume(Box::new(Resume {
         decisions,
         note,
         paused,
         messages,
-    });
+    }));
     Ok(launch(
         app,
         caller,
