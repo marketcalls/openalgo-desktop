@@ -427,3 +427,28 @@ async fn what_is_too_long_for_a_file_is_cut_so_it_can_be_read_again() {
     let review = reviewed(&h, &file, &json!({})).await;
     assert_eq!(review["bots"][0]["counts"]["facts"]["added"], 3);
 }
+
+/// Counted before one of the chats is read.
+#[tokio::test]
+async fn chats_no_import_would_take_are_not_handed_out() {
+    let h = desk().await;
+    let said = [("user", "hello", None), ("assistant", "hi", None)];
+    let long = chat(&h, None, "Long", said);
+    let conn = h.ctx().sqlite.conn().unwrap();
+    // Ten messages of eleven million characters.
+    conn.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+         INSERT INTO ag_message (conversation_id, role, content, created_at)
+         SELECT ?1, 'user', hex(zeroblob(5500000)), '2026-07-01T04:30:16.000000' FROM n",
+        [long],
+    )
+    .unwrap();
+    drop(conn);
+    let path = format!("{}/export?chats=1", API);
+    let (status, body) = h.json("GET", &path, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{}", body);
+    let why = body["message"].as_str().unwrap();
+    assert!(why.contains("Export without the chats"), "{}", why);
+    let (_, file) = exported(&h, "").await;
+    assert_eq!(part(&file, "manifest.json")["chats"], false);
+}
