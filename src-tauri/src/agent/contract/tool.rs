@@ -315,11 +315,12 @@ pub trait AgentTool: Send + Sync {
         self.call(ctx, args).await
     }
 
-    /// Whether all it does is keep something that runs nothing and changes
-    /// nothing that runs, so that a chat at Full access lets it through with
-    /// no card (`agent::bots::levels`). Asked only of a tool whose spec needs
-    /// approval; an order never says so.
-    fn only_saves(&self) -> bool {
+    /// Whether all this call does is add something that runs nothing and
+    /// replaces nothing there is, so that a chat at Full access may let it
+    /// through with no card (`agent::bots::levels`). `args` are as the model
+    /// sent them; what they do not say clearly is a no. Asked only of a tool
+    /// whose spec needs approval; an order never says so.
+    fn only_saves(&self, _args: &Map<String, Value>) -> bool {
         false
     }
 

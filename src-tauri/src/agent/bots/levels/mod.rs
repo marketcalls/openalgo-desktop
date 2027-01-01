@@ -5,15 +5,21 @@
 //! | What a call does | Ask for approval | Full access |
 //! | --- | --- | --- |
 //! | reads, or keeps the bot's own notes | runs | runs |
-//! | saves an OpenScript or a flow | a card | runs, approved by the level |
-//! | keeps something after the chat read text from outside | a card | a card |
+//! | saves a new OpenScript or a flow | a card | runs, approved by the level |
+//! | replaces an OpenScript | a card | a card |
+//! | saves an OpenScript or a flow, or keeps something, after the chat read text from outside | a card | a card |
 //! | places, changes, cancels or closes an order | the order rules | the order rules |
 //!
-//! SECURITY: no level loosens an order. The level is asked about a tool that
-//! says it only saves (`AgentTool::only_saves`), and no order tool does; an
+//! SECURITY: no level loosens an order. The level is asked about a call whose
+//! tool says it only saves (`AgentTool::only_saves`), and no order tool does; an
 //! order keeps the bot's switch, the kill switch, the limits and the
 //! trader's approval of each one. Nor does it answer for a card a call asks
 //! for itself ([`super::lasting`]).
+//!
+//! SECURITY: nor does it answer for a save a page, a file or a connector may
+//! have asked for. Once the chat has read such a text, told by the same test
+//! that makes a note wait ([`Asker::waits`]), the card comes up at every level.
+//! The web lets that save through.
 //!
 //! SECURITY: only the trader sets a level, through [`service`]. It is in no
 //! tool's arguments and not among a bot's fields ([`super::Bot`]), so nothing
@@ -22,8 +28,11 @@
 //! What runs at Full access is a save and nothing else. `save_flow` adds a new
 //! workflow, inactive and with its webhook off, and never writes to one there
 //! is. `save_openscript` writes a source with no compiled program, which
-//! nothing can run, and refuses to replace one that has a program, which is
-//! what a deployed strategy starts from.
+//! nothing can run, and a call that may replace a script asks at every level
+//! (on the web Full access lets it through). The store refuses a taken name
+//! under the lock it writes with, so a script saved after the level was read
+//! is not written over, and one with a program, which is what a deployed
+//! strategy starts from, is never replaced.
 //!
 //! A chat's own level wins over its bot's; with none it follows the bot. The
 //! level is read when a save gets its turn ([`of_run`]), so one lowered while
@@ -39,6 +48,7 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
+use super::lasting::Asker;
 use super::store::Owner;
 use crate::agent::contract::tool::ToolCtx;
 use crate::error::Result;
@@ -78,7 +88,7 @@ impl Level {
     fn hint(self) -> &'static str {
         match self {
             Level::Ask => "Asks you before it saves an OpenScript or a flow. Reading runs without asking.",
-            Level::Full => "Saves an OpenScript or a flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. Orders still ask, and so does what it wants to remember after it has read text from outside OpenAlgo.",
+            Level::Full => "Saves a new OpenScript or flow without asking you. A saved script does not run until you compile and deploy it, and a saved flow is inactive until you activate it. It still asks before every order and before it replaces a script you have. Once the chat has read something from outside OpenAlgo, such as a web page or a file, it also asks before it saves or remembers anything.",
         }
     }
 }
@@ -117,6 +127,28 @@ pub async fn of_run(ctx: &ToolCtx) -> Level {
             None
         })
         .unwrap_or(Level::Ask)
+}
+
+/// Whether the level answers for a save in the run of `ctx`, as the chat
+/// stands at this moment: at Full access, and where nothing from outside
+/// OpenAlgo has been read that may have asked for it. What cannot be read
+/// does not answer.
+pub async fn answers_for_a_save(ctx: &ToolCtx) -> bool {
+    let asker = Asker::of(ctx, None);
+    ctx.app
+        .blocking(move |app| {
+            let conn = app.sqlite.conn()?;
+            let level = current(&conn, &asker.owner, asker.conversation)?;
+            Ok(level == Some(Level::Full) && !asker.waits(&conn))
+        })
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(
+                "Whether an agent save needs a card could not be read: {}",
+                e
+            );
+            false
+        })
 }
 
 /// What the model is told of a save Full access did not run, because a card

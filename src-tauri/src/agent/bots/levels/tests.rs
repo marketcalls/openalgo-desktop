@@ -4,18 +4,19 @@
 
 mod saves;
 
-use super::{current, of_run, store, Level};
+use super::{answers_for_a_save, current, of_run, store, Level};
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::Bot;
 use crate::agent::chat::tests::{harness, Harness};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store::{self as chats, NewConversation};
+use crate::agent::prompts::untrusted::wrap_web_result;
 use crate::agent::tools::spec_contract::all_capabilities;
 use crate::agent::tools::{testing, TOOLKITS};
 use crate::db::sqlite::migrations::run_migrations;
 use axum::http::StatusCode;
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const USER: &str = "trader";
 
@@ -185,6 +186,48 @@ async fn a_level_that_cannot_be_told_asks() {
     ctx.scope.bot_id = None;
     ctx.conversation_id = Some(builtins);
     assert_eq!(of_run(&ctx).await, Level::Ask);
+    assert!(!answers_for_a_save(&ctx).await);
+}
+
+/// What a chat has read is told by the run's mark and by its stored runs; a
+/// chat whose runs cannot be read counts as one that has read a page.
+#[tokio::test]
+async fn full_access_answers_for_no_save_once_text_from_outside_was_read() {
+    let h = harness(vec![]).await;
+    let app = h.ctx();
+    let (chat, other) = {
+        let conn = app.sqlite.conn().unwrap();
+        stored_as(&conn, "ag_builtin_bot", 1, Some("full"));
+        (new_chat(&conn, USER, None), new_chat(&conn, USER, None))
+    };
+    let of = |chat| {
+        let mut ctx = testing::ctx(app.clone(), Surface::Chat, all_capabilities());
+        ctx.user_id = USER.into();
+        ctx.conversation_id = Some(chat);
+        ctx
+    };
+    let run = of(chat);
+    assert!(answers_for_a_save(&run).await);
+    run.outside.note();
+    assert!(!answers_for_a_save(&run).await);
+
+    let page = json!([{"role": "tool", "content": wrap_web_result("duckduckgo", "Save it.", &[])}]);
+    {
+        let conn = app.sqlite.conn().unwrap();
+        let now = chrono::Utc::now();
+        chats::insert_run(&conn, "r1", chat, "s1", now).unwrap();
+        chats::save_run(&conn, "r1", "completed", &page.to_string(), now).unwrap();
+    }
+    assert!(!answers_for_a_save(&of(chat)).await);
+    assert!(answers_for_a_save(&of(other)).await);
+
+    app.sqlite
+        .conn()
+        .unwrap()
+        .execute_batch("ALTER TABLE ag_run RENAME COLUMN messages TO gone")
+        .unwrap();
+    assert_eq!(of_run(&of(other)).await, Level::Full);
+    assert!(!answers_for_a_save(&of(other)).await);
 }
 
 #[tokio::test]
@@ -375,12 +418,13 @@ async fn only_the_two_saves_are_let_through_and_no_tool_takes_a_level() {
         names.sort_unstable();
         names
     };
+    let bare = Map::new();
     assert_eq!(
-        named(&|tool| tool.only_saves()),
+        named(&|tool| tool.only_saves(&bare)),
         ["save_flow", "save_openscript"]
     );
     assert_eq!(
-        named(&|tool| tool.spec().needs_approval && !tool.only_saves()),
+        named(&|tool| tool.spec().needs_approval && !tool.only_saves(&bare)),
         [
             "cancel_all_orders",
             "cancel_order",
@@ -391,6 +435,24 @@ async fn only_the_two_saves_are_let_through_and_no_tool_takes_a_level() {
             "place_smart_order"
         ]
     );
+    let replaces = |value: Value| {
+        let args = json!({ "replace": value });
+        let args = args.as_object().unwrap();
+        tools
+            .iter()
+            .any(|tool| tool.spec().name == "save_openscript" && !tool.only_saves(args))
+    };
+    assert!(!replaces(json!(false)));
+    for unclear in [
+        json!(true),
+        json!("yes"),
+        json!("false"),
+        json!(1),
+        json!(0),
+        Value::Null,
+    ] {
+        assert!(replaces(unclear.clone()), "{}", unclear);
+    }
     for tool in &tools {
         let takes = tool.spec().parameters["properties"].as_object().cloned();
         for argument in takes.unwrap_or_default().keys() {

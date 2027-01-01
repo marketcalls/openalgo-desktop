@@ -6,15 +6,15 @@ use crate::agent::bots::tests::page::{
     answer, answered, calls, cards, chat_of, page, reads_and, said, say,
 };
 use crate::agent::contract::tool::{
-    AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
+    AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::safety::audit::{list, Filter, Listing};
 use crate::agent::testing::Reply;
 use crate::agent::tools::{flow_gen, memory, openscript_gen};
 use crate::flow::store::workflows;
+use crate::state::AppState;
 use crate::trading::scripts::{source_hash, Replace};
 use async_trait::async_trait;
-use serde_json::Map;
 use std::sync::Arc;
 
 const SOURCE: &str = "version 1\nstudy(\"Range\", overlay = true)\nplot(close, \"C\", aqua)\n";
@@ -70,6 +70,37 @@ const TOOLS: &[ToolGroup] = &[
     openscript_gen::GROUP,
 ];
 
+/// The save tool, with a script of that name saved by the trader just before
+/// it runs.
+struct Overtaken(Arc<dyn AgentTool>);
+
+#[async_trait]
+impl AgentTool for Overtaken {
+    fn spec(&self) -> &ToolSpec {
+        self.0.spec()
+    }
+    fn only_saves(&self, args: &Map<String, Value>) -> bool {
+        self.0.only_saves(args)
+    }
+    fn card(&self, args: &Map<String, Value>) -> Card {
+        self.0.card(args)
+    }
+    async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {
+        own_script(&ctx.app);
+        self.0.call(ctx, args).await
+    }
+}
+
+fn overtaken(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
+    let tools = (openscript_gen::GROUP.build)(ctx).into_iter();
+    tools
+        .filter(|tool| tool.spec().name == "save_openscript")
+        .map(|tool| Arc::new(Overtaken(tool)) as Arc<dyn AgentTool>)
+        .collect()
+}
+
+const OVERTAKEN: &[ToolGroup] = &[with("overtaken", overtaken)];
+
 /// The built-in bot at `level`, and a model that answers `script`.
 async fn at(level: &str, script: Vec<Reply>) -> Harness {
     let h = harness(script).await;
@@ -99,6 +130,25 @@ fn flow() -> Value {
 
 fn script() -> Value {
     json!({"filename": "range", "source": SOURCE})
+}
+
+const OTHER: &str = "version 1\n// other\n";
+
+/// A save of other text under the same name.
+fn other_source(replace: Option<Value>) -> Value {
+    let mut args = json!({"filename": "range", "source": OTHER});
+    if let Some(replace) = replace {
+        args["replace"] = replace;
+    }
+    args
+}
+
+/// The trader's own script of that name, not compiled.
+fn own_script(app: &AppState) {
+    app.trading
+        .scripts
+        .save("range.oscript", SOURCE, None, Replace::ANY)
+        .unwrap();
 }
 
 /// Every stored flow: its name, whether it is active and whether its webhook
@@ -206,24 +256,62 @@ async fn at_full_access_a_save_runs_and_starts_nothing() {
 }
 
 /// A script that has been compiled may be running as a strategy: it is not
-/// replaced, whatever the model says.
+/// replaced, whatever the model says and the trader approves.
 #[tokio::test]
 async fn at_full_access_a_save_never_touches_a_script_that_can_run() {
-    let over = json!({"filename": "range", "source": "version 1\n// other\n", "replace": true});
+    for args in [other_source(None), other_source(Some(json!(true)))] {
+        let asks = args.get("replace").is_some();
+        let h = at("full", vec![calls("save_openscript", args), said("No.")]).await;
+        let scripts = &h.ctx().trading.scripts;
+        let program = json!({"format": 1, "source": {"hash": source_hash(SOURCE)}}).to_string();
+        scripts
+            .save("range.oscript", SOURCE, Some(&program), Replace::ANY)
+            .unwrap();
+        let frames = say(&h, None, "Save it.", json!([])).await;
+        assert_eq!(cards(&frames).len(), usize::from(asks));
+        if asks {
+            answer(&h, &frames, true).await;
+        }
+        assert_eq!(source(&h, "range.oscript").as_deref(), Some(SOURCE));
+        assert_eq!(scripts.program("range.oscript"), Some(program.into_bytes()));
+        assert!(answered(&h, 1).contains("may be deployed and running"));
+    }
+}
+
+/// Replacing writes over what the trader wrote, and only the last version
+/// is kept beside it: the trader is asked, however the call says it.
+#[tokio::test]
+async fn at_full_access_replacing_a_script_waits_for_the_trader() {
+    for replace in [json!(true), json!("yes")] {
+        let args = other_source(Some(replace.clone()));
+        let h = at("full", vec![calls("save_openscript", args), said("Ok.")]).await;
+        own_script(h.ctx());
+        let asked = say(&h, None, "Change it.", json!([])).await;
+        assert_eq!(cards(&asked)[0]["args"]["replace"], true, "{}", replace);
+        assert_eq!(asked.last().unwrap()["level"], "Full access");
+        assert_eq!(source(&h, "range.oscript").as_deref(), Some(SOURCE));
+        assert!(decisions(&h).await.is_empty());
+        answer(&h, &asked, true).await;
+        assert_eq!(source(&h, "range.oscript").as_deref(), Some(OTHER));
+        assert_eq!(decisions(&h).await[0]["risk_verdict"], "decision:approved");
+    }
+}
+
+/// A script that is there when the save comes to write is not written over,
+/// also one that was not when the level let the save through.
+#[tokio::test]
+async fn at_full_access_a_script_saved_meanwhile_is_not_replaced() {
     let h = at(
         "full",
-        vec![calls("save_openscript", over), said("Not saved.")],
+        vec![calls("save_openscript", other_source(None)), said("No.")],
     )
     .await;
-    let scripts = &h.ctx().trading.scripts;
-    let program = json!({"format": 1, "source": {"hash": source_hash(SOURCE)}}).to_string();
-    scripts
-        .save("range.oscript", SOURCE, Some(&program), Replace::ANY)
-        .unwrap();
-    say(&h, None, "Save it.", json!([])).await;
+    h.ctx().agent.set_toolkits(OVERTAKEN);
+    let frames = say(&h, None, "Save it.", json!([])).await;
+    assert!(cards(&frames).is_empty());
+    assert_eq!(decisions(&h).await[0]["risk_verdict"], "decision:level");
     assert_eq!(source(&h, "range.oscript").as_deref(), Some(SOURCE));
-    assert_eq!(scripts.program("range.oscript"), Some(program.into_bytes()));
-    assert!(answered(&h, 1).contains("may be deployed and running"));
+    assert!(answered(&h, 1).contains("already exists"));
 }
 
 /// A card would have kept Approve off, so nobody is there to see what this
@@ -266,6 +354,44 @@ async fn a_chat_at_ask_waits_though_its_bot_is_at_full_access() {
     let frames = say(&h, Some(chat), "Save it.", json!([])).await;
     assert_eq!(cards(&frames).len(), 1);
     assert!(flows(&h).is_empty());
+}
+
+/// A page can ask for a script or a flow as it can for a note: read in this
+/// answer, in an earlier one or before a card of this one, it brings the card.
+#[tokio::test]
+async fn at_full_access_a_save_after_outside_text_still_asks() {
+    for (tool, args) in [("save_flow", flow()), ("save_openscript", script())] {
+        let kept = |h: &Harness| flows(h).len() + usize::from(source(h, "range.oscript").is_some());
+        let h = at(
+            "full",
+            vec![reads_and(tool, std::slice::from_ref(&args)), said("Ok.")],
+        )
+        .await;
+        let asked = say(&h, None, "Read the page.", json!([])).await;
+        assert_eq!(cards(&asked).len(), 1, "{}", tool);
+        assert_eq!(asked.last().unwrap()["level"], "Full access");
+        assert_eq!(kept(&h), 0, "{}", tool);
+        answer(&h, &asked, true).await;
+        assert_eq!(kept(&h), 1, "{}", tool);
+        assert_eq!(decisions(&h).await[0]["risk_verdict"], "decision:approved");
+
+        let earlier = vec![
+            reads_and(tool, &[]),
+            said("Read."),
+            calls(tool, args.clone()),
+        ];
+        let h = at("full", earlier).await;
+        let chat = chat_of(&say(&h, None, "Read the page.", json!([])).await);
+        let asked = say(&h, Some(chat), "Save it.", json!([])).await;
+        assert_eq!((cards(&asked).len(), kept(&h)), (1, 0), "{}", tool);
+
+        let note = json!({"action": "append", "text": "Trades silver"});
+        let after_a_card = vec![reads_and("memory_update", &[note]), calls(tool, args)];
+        let h = at("full", after_a_card).await;
+        let asked = say(&h, None, "Read the page.", json!([])).await;
+        let asked = answer(&h, &asked, true).await;
+        assert_eq!((cards(&asked).len(), kept(&h)), (1, 0), "{}", tool);
+    }
 }
 
 /// Full access does not answer for what a page asked to be remembered.

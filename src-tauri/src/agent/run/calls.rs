@@ -6,15 +6,16 @@
 //! the run's tools, its arguments read, and then either run or set aside for
 //! approval: every call of a tool that needs one, and one whose tool asks
 //! for it just then (`AgentTool::asks`), which the run's earlier calls can
-//! be the reason for. Only a tool that does nothing but save runs without
-//! one, in a chat at Full access (`bots::levels`). A call over the limit, to
+//! be the reason for. Only a call that does nothing but save runs without
+//! one, in a chat at Full access that has read nothing from outside
+//! (`bots::levels`). A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
 //! once the batch is done.
 
 use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
-use crate::agent::bots::levels::{self, Level};
+use crate::agent::bots::levels;
 use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, Asked, Card, ToolCtx, ToolOutcome};
 use crate::agent::prompts::untrusted::is_from_outside;
@@ -99,7 +100,7 @@ impl Calls<'_> {
                 }
             };
             let asked = self.asked(&tool, &args).await;
-            let by_level = asked.is_none() && self.lets_through(&tool).await;
+            let by_level = asked.is_none() && self.lets_through(&tool, &args).await;
             if !by_level && (asked.is_some() || tool.spec().needs_approval) {
                 outcome.pending.push(pending(&call, &tool, args, asked));
                 continue;
@@ -124,11 +125,11 @@ impl Calls<'_> {
     }
 
     /// Whether the chat's approval level answers for a call the trader would
-    /// be asked about: a save, at Full access, as it stands at this moment.
-    async fn lets_through(&self, tool: &Arc<dyn AgentTool>) -> bool {
+    /// be asked about: a save, as the chat stands at this moment.
+    async fn lets_through(&self, tool: &Arc<dyn AgentTool>, args: &Map<String, Value>) -> bool {
         tool.spec().needs_approval
-            && tool.only_saves()
-            && levels::of_run(self.ctx).await == Level::Full
+            && tool.only_saves(args)
+            && levels::answers_for_a_save(self.ctx).await
     }
 
     /// Run a save the chat's level answered for. What a card could not have

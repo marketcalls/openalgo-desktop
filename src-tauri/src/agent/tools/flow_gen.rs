@@ -731,7 +731,7 @@ impl AgentTool for FlowTool {
 
     /// A save adds a workflow, inactive and with its webhook off, and writes
     /// to none there is ([`create_workflow`]).
-    fn only_saves(&self) -> bool {
+    fn only_saves(&self, _: &Map<String, Value>) -> bool {
         matches!(self.kind, Kind::Save)
     }
 

@@ -8,7 +8,8 @@
 //! that shows what is stored and what goes. In a chat that has read nothing
 //! from outside, the bot saves as it is told to, as on the web. Where nobody
 //! is asked, in a noticing pass ([`super::notice`]), nothing is stored from a
-//! chat that has read such a text.
+//! chat that has read such a text. The same test keeps the card of a save
+//! that Full access would let through ([`super::levels`]).
 //!
 //! What a chat has read is told by what already marks it: the label on a
 //! tool's answer (`untrusted::OUTSIDE_LABELS`), in the run being answered
