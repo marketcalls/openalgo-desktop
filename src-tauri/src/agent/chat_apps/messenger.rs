@@ -1,11 +1,14 @@
 //! How a chat app is written to: a text in its own marks and in messages as
 //! long as it takes, and the sign that a bot is at work.
 
+use super::bots::Choice;
+use super::discord::{self, Discord};
 use super::held::Button;
+use super::slack::{self, Slack};
 use super::store::Account;
 use super::telegram::{self, Telegram};
 use super::whatsapp::{self, WhatsApp};
-use crate::agent::also_send::inline::{PLAIN, SLACK};
+use crate::agent::also_send::inline::{DISCORD, PLAIN, SLACK};
 use crate::agent::also_send::markdown::messages;
 use crate::agent::leaving::masked;
 use crate::messaging::channels::ChannelName;
@@ -27,6 +30,11 @@ pub(super) enum Out<'a> {
         text: &'a str,
         button: &'a Button,
         can_approve: bool,
+    },
+    /// The bots to pick from, each with a button where the app has them.
+    Bots {
+        text: &'a str,
+        choices: &'a [Choice],
     },
 }
 
@@ -64,7 +72,8 @@ pub(super) fn laid_out(app: ChannelName, text: &str) -> Vec<String> {
         ChannelName::Telegram => messages(text, telegram::MESSAGE_CHARS, &PLAIN),
         // WhatsApp draws the same signs as Slack.
         ChannelName::WhatsApp => messages(text, whatsapp::MESSAGE_CHARS, &SLACK),
-        _ => Vec::new(),
+        ChannelName::Slack => messages(text, slack::MESSAGE_CHARS, &SLACK),
+        ChannelName::Discord => messages(text, discord::MESSAGE_CHARS, &DISCORD),
     }
 }
 
@@ -72,8 +81,10 @@ pub(super) fn laid_out(app: ChannelName, text: &str) -> Vec<String> {
 /// sent: where a sign in it draws something, what stands there was not read.
 pub(super) fn shows_whole(app: ChannelName, text: &str) -> bool {
     match app {
+        ChannelName::Telegram => true,
         ChannelName::WhatsApp => whatsapp::as_written(text).is_some(),
-        _ => true,
+        ChannelName::Slack => slack::shows_whole(text),
+        ChannelName::Discord => discord::shows_whole(text),
     }
 }
 
@@ -86,7 +97,8 @@ pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Box<dyn
             Some(Box::new(telegram))
         }
         ChannelName::WhatsApp => Some(Box::new(WhatsApp::to(app, account))),
-        _ => None,
+        ChannelName::Slack => Some(Box::new(Slack::to(app, account)?)),
+        ChannelName::Discord => Some(Box::new(Discord::to(app, account)?)),
     }
 }
 
@@ -124,11 +136,26 @@ pub(crate) async fn leaves(app: &Arc<AppState>, text: &str) -> Option<String> {
 
 /// Send an account one short text: a command's reply, or why no bot answers.
 pub(super) async fn tell(app: &Arc<AppState>, account: &Account, text: &str) {
+    tell_with(app, account, text, &[]).await;
+}
+
+/// As [`tell`], with the bots to pick from below it.
+pub(super) async fn tell_with(
+    app: &Arc<AppState>,
+    account: &Account,
+    text: &str,
+    choices: &[Choice],
+) {
     let Some(text) = leaves(app, text).await else {
         return;
     };
-    for message in laid_out(account.app, &text) {
-        if !send(app, account, &Out::Words(&message)).await {
+    let messages = laid_out(account.app, &text);
+    for (i, text) in messages.iter().enumerate() {
+        let what = match i + 1 == messages.len() && !choices.is_empty() {
+            true => Out::Bots { text, choices },
+            false => Out::Words(text),
+        };
+        if !send(app, account, &what).await {
             return;
         }
     }

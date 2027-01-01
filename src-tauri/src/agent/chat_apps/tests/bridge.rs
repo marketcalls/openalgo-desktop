@@ -43,8 +43,8 @@ fn since_paired(t: &Telegram) -> Vec<String> {
 }
 
 /// The chats, newest first, as the page lists them.
-async fn chats(t: &Telegram) -> Vec<Value> {
-    let (_, v) = t.h.json("GET", "/agent/api/conversations", None).await;
+pub(super) async fn chats(h: &Harness) -> Vec<Value> {
+    let (_, v) = h.json("GET", "/agent/api/conversations", None).await;
     v["data"].as_array().unwrap().clone()
 }
 
@@ -57,8 +57,8 @@ async fn messages(t: &Telegram, chat: &Value) -> Vec<(String, String)> {
 }
 
 /// What the model was told to be, and the tools it was offered.
-fn asked_with(t: &Telegram, request: usize) -> (String, Vec<String>) {
-    let sent = &t.h.fake.sent()[request];
+pub(super) fn asked_with(h: &Harness, request: usize) -> (String, Vec<String>) {
+    let sent = &h.fake.sent()[request];
     let tools = sent["tools"].as_array().cloned().unwrap_or_default();
     let name = |tool: &Value| tool["function"]["name"].as_str().unwrap().to_string();
     (
@@ -92,7 +92,7 @@ async fn a_message_opens_a_chat_and_its_answer_comes_back() {
     let told = t.fake.told(2).await;
     assert_eq!(told[1], "It is at 24,500.\n\nSee https://example.com");
     t.settled().await;
-    let listed = chats(&t).await;
+    let listed = chats(&t.h).await;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["title"], "What is NIFTY at?");
     assert_eq!(listed[0]["surface"], "chat");
@@ -100,7 +100,7 @@ async fn a_message_opens_a_chat_and_its_answer_comes_back() {
     t.says("and today?").await;
     t.fake.told(3).await;
     t.settled().await;
-    let listed = chats(&t).await;
+    let listed = chats(&t.h).await;
     assert_eq!(listed.len(), 1, "the same chat");
     let asked: Vec<_> = messages(&t, &listed[0]).await;
     assert_eq!(asked.len(), 4, "{:?}", asked);
@@ -114,12 +114,12 @@ async fn a_message_opens_a_chat_and_its_answer_comes_back() {
     assert!(sent.get("parse_mode").is_none(), "{}", sent);
     let working = &t.fake.of("sendChatAction")[0];
     assert_eq!(working, &json!({"chat_id": TRADER, "action": "typing"}));
-    assert!(asked_with(&t, 0).0.contains("THIS TURN: A CHAT APP"));
+    assert!(asked_with(&t.h, 0).0.contains("THIS TURN: A CHAT APP"));
     // The page's own questions are not told so.
     let page = json!({"message": "hi", "conversation_id": listed[0]["id"]});
     t.h.fake.push(says("Hello."));
     t.h.chat("/agent/api/chat/stream", page).await;
-    assert!(!asked_with(&t, 2).0.contains("THIS TURN: A CHAT APP"));
+    assert!(!asked_with(&t.h, 2).0.contains("THIS TURN: A CHAT APP"));
     t.settled().await;
     assert_eq!(since_paired(&t).len(), 2, "the page's answer stays there");
 }
@@ -194,7 +194,7 @@ async fn nobody_but_the_paired_account_is_answered() {
     t.settled().await;
     assert!(since_paired(&t).is_empty(), "{:?}", since_paired(&t));
     assert!(t.h.fake.sent().is_empty());
-    assert!(chats(&t).await.is_empty());
+    assert!(chats(&t.h).await.is_empty());
     assert_eq!(t.listed().await.len(), 1, "and nobody was unpaired");
     assert!(t.fake.of("editMessageText").is_empty());
 }
@@ -224,14 +224,14 @@ async fn a_message_sent_while_the_bot_answers_is_read_next() {
     t.h.fake.wait_for_requests(1).await;
     t.says("and BANKNIFTY?").await;
     assert_eq!(t.fake.told(2).await[1], QUEUED);
-    assert_eq!(chats(&t).await.len(), 1);
+    assert_eq!(chats(&t.h).await.len(), 1);
     go_on.notify_one();
     let told = t.fake.told(4).await;
     let mut answers = told[2..].to_vec();
     answers.sort();
     assert_eq!(answers, ["Looking. It is up.", "The second."]);
     t.settled().await;
-    let listed = chats(&t).await;
+    let listed = chats(&t.h).await;
     let asked = messages(&t, &listed[0]).await;
     assert_eq!(asked[2], ("user".into(), "and BANKNIFTY?".into()));
     t.says("more").await;
@@ -406,7 +406,7 @@ async fn a_paused_app_changes_nothing() {
     t.settled().await;
     // The message that waited was not asked, and the page says why.
     assert_eq!(t.h.fake.sent().len(), 1);
-    let listed = chats(&t).await;
+    let listed = chats(&t.h).await;
     let queue = format!("/agent/api/conversations/{}/queue", listed[0]["id"]);
     let (_, waits) = t.h.json("GET", &queue, None).await;
     assert_eq!(waits["data"][0]["content"], "and BANKNIFTY?");
@@ -443,7 +443,7 @@ async fn nothing_is_answered_while_nobody_is_signed_in() {
 async fn orders_are_offered_only_where_the_trader_switched_them_on() {
     let t = paired(vec![says("No."), says("Yes."), says("No more.")]).await;
     t.h.ctx().agent.set_policy(Arc::new(Trades));
-    let offered = |n: usize| asked_with(&t, n).1.contains(&"place_order".to_string());
+    let offered = |n: usize| asked_with(&t.h, n).1.contains(&"place_order".to_string());
     t.says("Buy 1 SBIN").await;
     t.fake.told(2).await;
     assert!(!offered(0), "off at first");
@@ -473,7 +473,7 @@ async fn a_message_that_waited_is_not_offered_orders_switched_off_meanwhile() {
     t.switch(json!({"trading": false})).await;
     go_on.notify_one();
     t.fake.told(4).await;
-    let (_, tools) = asked_with(&t, 1);
+    let (_, tools) = asked_with(&t.h, 1);
     assert!(!tools.contains(&"place_order".to_string()), "{:?}", tools);
 }
 
@@ -534,7 +534,7 @@ async fn the_trader_picks_who_answers() {
     t.says("hi").await;
     t.fake.told(4).await;
     t.settled().await;
-    let listed = chats(&t).await;
+    let listed = chats(&t.h).await;
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0]["bot_id"], scout);
 
@@ -545,7 +545,7 @@ async fn the_trader_picks_who_answers() {
     t.says("hi again").await;
     t.fake.told(6).await;
     t.settled().await;
-    assert_eq!(chats(&t).await.len(), 3);
+    assert_eq!(chats(&t.h).await.len(), 3);
 
     assert_eq!(
         t.told("/bot 1").await,
@@ -591,7 +591,7 @@ async fn a_deleted_bot_leaves_the_app_with_the_built_in_one() {
     t.says("still there?").await;
     assert_eq!(t.fake.told(4).await[3], "Two.");
     t.settled().await;
-    assert_eq!(chats(&t).await.len(), 2);
+    assert_eq!(chats(&t.h).await.len(), 2);
 }
 
 /// Masked as the reader sees it: no key and no account id leaves.
@@ -621,7 +621,7 @@ async fn a_page_cannot_speak_for_a_chat_app() {
     let t = paired(vec![first, says("Two.")]).await;
     t.says("NIFTY?").await;
     t.h.fake.wait_for_requests(1).await;
-    let chat = chats(&t).await[0]["id"].clone();
+    let chat = chats(&t.h).await[0]["id"].clone();
     let account = json!({
         "kind": "telegram", "external_id": TRADER.to_string(), "chat_id": TRADER.to_string(),
         "through": "123456",
@@ -637,7 +637,7 @@ async fn a_page_cannot_speak_for_a_chat_app() {
     t.fake.told(2).await;
     t.settled().await;
     assert_eq!(since_paired(&t), ["Looking. Up."]);
-    assert!(!asked_with(&t, 1).0.contains("THIS TURN: A CHAT APP"));
+    assert!(!asked_with(&t.h, 1).0.contains("THIS TURN: A CHAT APP"));
 }
 
 /// The web's `test_the_busy_line`; here the line is bounded: twenty answers a

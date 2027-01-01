@@ -6,6 +6,7 @@ use super::telegram_kit::{button, press, Telegram, ANOTHER_BOT, GROUP, ONE, STRA
 use crate::agent::chat::approval::{Only, SENT_BEFORE};
 use crate::agent::chat::tests::live::order;
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
+use crate::agent::chat::tests::Harness;
 use crate::agent::chat::{self, Caller};
 use crate::agent::chat_apps::store::{self, Account, Pairing};
 use crate::agent::inbox::answering;
@@ -38,18 +39,18 @@ async fn asked_for(script: Vec<Reply>) -> Asked {
     let t = Telegram::new(script).await;
     t.pair().await;
     t.h.ctx().agent.set_toolkits(ORDERS);
-    connected(&t, "zerodha", "AB1234");
+    connected(&t.h, "zerodha", "AB1234");
     t.switch(json!({"trading": true})).await;
     t.says("Buy 1 SBIN").await;
     let card = t.fake.asked("sendMessage", 2).await.swap_remove(1);
     t.settled().await;
-    let item = waiting(&t).await.swap_remove(0);
+    let item = waiting(&t.h).await.swap_remove(0);
     Asked { t, card, item }
 }
 
 /// This account of a broker's is the one connected.
-fn connected(t: &Telegram, broker: &str, account: &str) {
-    let ctx = t.h.ctx();
+pub(super) fn connected(h: &Harness, broker: &str, account: &str) {
+    let ctx = h.ctx();
     ctx.set_broker_session(Some(BrokerSession {
         broker_id: broker.into(),
         auth_token: Secret::new("token"),
@@ -61,8 +62,8 @@ fn connected(t: &Telegram, broker: &str, account: &str) {
 }
 
 /// What waits in the Inbox.
-async fn waiting(t: &Telegram) -> Vec<Value> {
-    let (_, v) = t.h.json("GET", "/agent/api/inbox", None).await;
+pub(super) async fn waiting(h: &Harness) -> Vec<Value> {
+    let (_, v) = h.json("GET", "/agent/api/inbox", None).await;
     v["data"]["rows"].as_array().unwrap().clone()
 }
 
@@ -134,7 +135,7 @@ async fn a_press_of_approve_sends_the_order_and_the_answer_goes_on() {
     assert_eq!(a.t.fake.told(3).await[2], "Placed.");
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 1);
-    assert!(waiting(&a.t).await.is_empty());
+    assert!(waiting(&a.t.h).await.is_empty());
 
     // Pressed again, it says how it ended, and nothing is sent.
     for label in ["Approve", "Deny"] {
@@ -218,7 +219,7 @@ async fn nobody_else_answers_a_request() {
     assert!(a.t.fake.of("editMessageText").is_empty());
     assert_eq!(a.t.fake.texts().len(), 2);
     assert_eq!(a.orders_sent(), 0);
-    assert_eq!(waiting(&a.t).await[0]["id"], a.item["id"], "it waits on");
+    assert_eq!(waiting(&a.t.h).await[0]["id"], a.item["id"], "it waits on");
 }
 
 /// `end` leaves a request that was sent with buttons that approve nothing.
@@ -291,7 +292,7 @@ async fn a_request_ends_with_its_time_its_mode_and_its_account() {
          was done. Ask the bot again.",
     )
     .await;
-    let account = async |t: &Telegram| connected(t, "zerodha", "CD5678");
+    let account = async |t: &Telegram| connected(&t.h, "zerodha", "CD5678");
     approves_nothing_after(
         account,
         "Another broker account was connected after this was asked, so nothing was done. Ask the \
@@ -313,7 +314,7 @@ async fn a_request_ends_with_the_bot_it_was_sent_by() {
     assert!(a.t.fake.of("editMessageText").is_empty());
     assert_eq!(a.t.fake.texts().len(), 2);
     assert_eq!(a.orders_sent(), 0);
-    assert_eq!(waiting(&a.t).await[0]["id"], a.item["id"], "it waits on");
+    assert_eq!(waiting(&a.t.h).await[0]["id"], a.item["id"], "it waits on");
 }
 
 /// The claim itself reads the pairing again: one that changed between the
@@ -338,7 +339,7 @@ async fn the_claim_reads_the_pairing_again() {
     assert_eq!(refused.err().unwrap().message(), SENT_BEFORE);
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 0);
-    assert_eq!(waiting(&a.t).await.len(), 1, "it waits in OpenAlgo");
+    assert_eq!(waiting(&a.t.h).await.len(), 1, "it waits in OpenAlgo");
 }
 
 /// A run that asks again keeps its name. Buttons of its first request do not
@@ -349,7 +350,7 @@ async fn the_buttons_of_one_request_do_not_answer_the_next() {
     assert_eq!(a.says_after("Approve").await, "Approved. Your bot goes on.");
     a.t.fake.told(3).await;
     a.t.settled().await;
-    let next = waiting(&a.t).await.swap_remove(0);
+    let next = waiting(&a.t.h).await.swap_remove(0);
     assert_eq!(next["run_id"], a.item["run_id"]);
     assert_ne!(next["id"], a.item["id"]);
     assert_eq!(a.says_after("Approve").await, "Approved.");
@@ -369,7 +370,7 @@ async fn the_buttons_of_one_request_do_not_answer_the_next() {
     assert_eq!(refused.err().unwrap().status, 409);
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 1, "the first one's");
-    assert_eq!(waiting(&a.t).await.len(), 1);
+    assert_eq!(waiting(&a.t.h).await.len(), 1);
 }
 
 /// A request that could not be shown whole has no Approve, and a made-up
@@ -405,7 +406,7 @@ async fn a_made_up_token_answers_nothing() {
     assert_eq!(told[2..], [ENDED, ENDED, ENDED]);
     a.t.settled().await;
     assert_eq!(a.orders_sent(), 0);
-    assert_eq!(waiting(&a.t).await.len(), 1);
+    assert_eq!(waiting(&a.t.h).await.len(), 1);
 }
 
 /// Trading turned off while the bot works: the app is told that a request

@@ -4,6 +4,8 @@
 //! SECURITY: what may be approved from a phone, and by whom, is decided here
 //! and nowhere else in the chat apps.
 //!
+//! - It is offered and answered only in the account's own chat with the bot,
+//!   never where others read along.
 //! - It is offered only while the trader has trading on for the app; with it
 //!   off the app is told that a request waits, and nothing of it.
 //! - It is approved there only when all of it was shown (`card`).
@@ -73,7 +75,7 @@ impl Turn {
         if pairing.id != self.pairing || session != self.session {
             return false;
         }
-        if !pairing.trading {
+        if !pairing.trading || !self.account.is_private() {
             return self.send(app, WAITS_IN_OPENALGO).await;
         }
         let Some((shown, item)) = self.request(app, run_id, level).await else {
@@ -130,6 +132,9 @@ pub(crate) async fn press(
     token: &str,
     approve: bool,
 ) -> Option<Pressed> {
+    if !account.is_private() {
+        return None;
+    }
     let (pairing, session) = match reached(app, account).await {
         Ok(Reached::Bots(pairing, session)) => (pairing, session),
         Ok(Reached::Nobody) => return None,

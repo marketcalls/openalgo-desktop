@@ -13,6 +13,9 @@
 //!   they quote or forward never gets here (each app's own reading).
 //! - **A request for the trader's approval** is sent with its buttons, and a
 //!   press of one answers it, in `deciding`.
+//! - **Where others read along** ([`Account::reply_to`]), a message is answered
+//!   and no more: nothing trades, nothing is approved and no report is answered
+//!   from there.
 //! - **Who reaches a bot is asked again before everything**: when a message is
 //!   taken, when one that waited starts, and before each message of an answer
 //!   goes out ([`Turn::goes_on`]). Unpaired, paused or signed out, nothing
@@ -21,14 +24,15 @@
 mod deciding;
 mod reading;
 
-pub(super) use deciding::ENDED;
 pub(crate) use deciding::press;
+pub(super) use deciding::ENDED;
 
+use super::commands::slash;
 use super::messenger::{self, leaves, tell, Delivery, Out};
 use super::pairing;
 use super::questions::{self, Answered};
 use super::store::{self, Account, Pairing};
-use crate::agent::bots;
+use crate::agent::bots::{self, lasting};
 use crate::agent::chat::{Caller, Refusal};
 use crate::agent::conversations::store as conversations;
 use crate::agent::conversations::store::NewConversation;
@@ -53,8 +57,6 @@ const TITLE_CHARS: usize = 80;
 const WORKING_EVERY: Duration = Duration::from_secs(4);
 
 const BUSY: &str = "Too many of your messages are waiting. Send this again in a moment.";
-const QUEUED: &str =
-    "Your bot is still answering. It reads this next. Send /stop to stop it and read this now.";
 const AFTER_YOUR_ANSWER: &str =
     "Your bot waits for your answer to its request. It reads this after that.";
 const FAILED: &str = "OpenAlgo could not answer this message. Try again in a moment.";
@@ -166,16 +168,18 @@ async fn ask(
         user: pairing.user.clone(),
         session,
     };
-    let answers = (pairing.tie(), pairing.bot, pairing.trading);
-    match questions::answer(app, &turn.caller(), answers, words).await? {
-        Answered::Nothing => {}
-        Answered::NotOpen => return Ok(Some(questions::NOT_OPEN.into())),
-        Answered::Given(given) => {
-            let Some(frames) = given.frames else {
-                return Ok(Some(QUEUED.into()));
-            };
-            turn.follow(app, frames);
-            return Ok(None);
+    if account.is_private() {
+        let answers = (pairing.tie(), pairing.bot, pairing.trading);
+        match questions::answer(app, &turn.caller(), answers, words).await? {
+            Answered::Nothing => {}
+            Answered::NotOpen => return Ok(Some(questions::NOT_OPEN.into())),
+            Answered::Given(given) => {
+                let Some(frames) = given.frames else {
+                    return Ok(Some(queued(account)));
+                };
+                turn.follow(app, frames);
+                return Ok(None);
+            }
         }
     }
     let (sender, title, now) = (account.clone(), title_of(words), app.now());
@@ -187,7 +191,7 @@ async fn ask(
         "message": words,
         "conversation_id": conversation,
         "surface": "chat",
-        "trading_enabled": pairing.trading,
+        "trading_enabled": pairing.trading && account.is_private(),
         "follow_up": "queue",
     });
     let body = body.as_object().cloned().unwrap_or_default();
@@ -196,7 +200,7 @@ async fn ask(
             turn.follow(app, streaming.frames);
             Ok(None)
         }
-        Sent::FollowUp(became) => Ok(still_waits(&became, words).map(String::from)),
+        Sent::FollowUp(became) => Ok(still_waits(&became, words, account)),
     }
 }
 
@@ -213,6 +217,10 @@ fn title_of(words: &str) -> String {
 /// The chat an account's message goes to: the one it points at while that is
 /// its bot's, else a new one (the web's `chat_for`); none when it is not
 /// paired any more.
+///
+/// SECURITY: where others write too, a message is not taken for the trader's
+/// own word, so its chat counts as one that has read text from outside
+/// ([`lasting`]).
 fn chat_for(
     ctx: &AppState,
     account: &Account,
@@ -227,6 +235,10 @@ fn chat_for(
     if let Some(pointed) = pairing.conversation {
         let chat = conversations::get_conversation(&tx, pointed, &pairing.user)?;
         if chat.is_some_and(|chat| chat.bot_id == pairing.bot) {
+            if !account.is_private() {
+                lasting::remember_outside(&tx, pointed)?;
+                tx.commit()?;
+            }
             return Ok(Some(Ok(pointed)));
         }
     }
@@ -241,21 +253,33 @@ fn chat_for(
     };
     let opened = conversations::insert_conversation(&tx, &new, now)?.id;
     store::point(&tx, pairing.id, pairing.bot, Some(opened))?;
+    if !account.is_private() {
+        lasting::remember_outside(&tx, opened)?;
+    }
     tx.commit()?;
     Ok(Some(Ok(opened)))
 }
 
+/// What the trader is told of a message that waits for an answer to end.
+fn queued(account: &Account) -> String {
+    format!(
+        "Your bot is still answering. It reads this next. Send {}stop to stop it and read this \
+         now.",
+        slash(account.app)
+    )
+}
+
 /// What the trader is told of a message their chat did not take at once; none
 /// when its answer has started.
-fn still_waits(became: &Value, words: &str) -> Option<&'static str> {
+fn still_waits(became: &Value, words: &str, account: &Account) -> Option<String> {
     let waits = became["queue"].as_array()?;
     if !waits.iter().any(|m| m["content"] == words) {
         return None;
     }
     if became["follow_up"]["held"] == Hold::Person.as_str() {
-        return Some(AFTER_YOUR_ANSWER);
+        return Some(AFTER_YOUR_ANSWER.into());
     }
-    Some(QUEUED)
+    Some(queued(account))
 }
 
 /// A message that waited is about to start: whether its app may still ask, and
@@ -270,7 +294,7 @@ pub(crate) async fn may_start(
     };
     match reached(app, account).await.map_err(failed)? {
         Reached::Bots(pairing, _) if pairing.user == caller.user => {
-            if !pairing.trading {
+            if !pairing.trading || !account.is_private() {
                 body.insert("trading_enabled".into(), json!(false));
             }
             Ok(())

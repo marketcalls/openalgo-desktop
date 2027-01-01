@@ -7,8 +7,8 @@
 
 use super::bots::{self, Choice};
 use super::bridge::{self, Reached};
-use super::pairing;
 use super::store::Account;
+use super::{codes, pairing};
 use crate::agent::bots::of_ref;
 use crate::error::AppError;
 use crate::messaging::channels::ChannelName;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// Bots offered as buttons; the rest are picked by their number (the web's
 /// `MAX_BOT_BUTTONS`).
-pub(crate) const MOST_BUTTONS: usize = 20;
+const MOST_BUTTONS: usize = 20;
 
 /// A command as an app read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,7 @@ pub(crate) enum Command {
     Bot(usize),
     /// Talk to the bot a button names ([`bots::picked`]).
     TalkTo(String),
+    Help,
 }
 
 impl Command {
@@ -49,6 +50,30 @@ impl Command {
                 [number] => Some(number.parse().map_or(Command::Bots, Command::Bot)),
                 _ => Some(Command::Bots),
             },
+            _ => None,
+        }
+    }
+
+    /// The command a message in Slack or Discord is, with a slash or without
+    /// one; none when it is words for a bot (the web's `parse`). A command
+    /// stands alone, so a sentence that begins with its name is not one.
+    /// Desktop: the "pair" of a `paired` account is one only with a code. The
+    /// web takes "pair trades in BANKNIFTY?" for a wrong one.
+    pub(super) fn typed(text: &str, paired: bool) -> Option<Command> {
+        let mut words = text.split_whitespace();
+        let name = words.next()?.to_lowercase();
+        let name = name.strip_prefix('/').unwrap_or(&name);
+        let rest: Vec<String> = words.map(String::from).collect();
+        match (name, rest.as_slice()) {
+            ("pair", code) if !paired || code.is_empty() || codes::is_one(&code.concat()) => {
+                Some(Command::Pair(code.join(" ")))
+            }
+            ("unpair", []) => Some(Command::Unpair),
+            ("help", []) => Some(Command::Help),
+            ("new" | "stop" | "bots", []) => Command::of_the_bots(name, &rest),
+            ("bot", [number]) if number.parse::<usize>().is_ok() => {
+                Command::of_the_bots(name, &rest)
+            }
             _ => None,
         }
     }
@@ -80,6 +105,9 @@ pub(crate) enum Said {
     NoBot(usize),
     BotGone,
     NotRead,
+    /// What Slack and Discord answer "help" with; the bots of Telegram and
+    /// WhatsApp have a help of their own.
+    Help,
 }
 
 /// Do what `account` asks, in a chat of its own with the bot (`private`) or
@@ -145,6 +173,7 @@ async fn with_the_bots(
     let chosen = match command {
         Command::Stop if bridge::stop(app, &pairing) => return Ok(Said::Stopped),
         Command::Stop => return Ok(Said::NothingRuns),
+        Command::Help => return Ok(Said::Help),
         Command::New => {
             let bot = bots::talk_to(app, &pairing, pairing.bot).await?;
             return Ok(bot.map_or(Said::BotGone, Said::NewChat));
@@ -167,7 +196,7 @@ async fn with_the_bots(
 }
 
 /// What the commands of `app` begin with.
-fn slash(app: ChannelName) -> &'static str {
+pub(super) fn slash(app: ChannelName) -> &'static str {
     match app {
         ChannelName::Telegram | ChannelName::WhatsApp => "/",
         _ => "",
@@ -175,6 +204,14 @@ fn slash(app: ChannelName) -> &'static str {
 }
 
 impl Said {
+    /// The bots to pick from, as many as are shown as buttons.
+    pub(crate) fn choices(&self) -> &[Choice] {
+        match self {
+            Said::PickOne(choices) => &choices[..choices.len().min(MOST_BUTTONS)],
+            _ => &[],
+        }
+    }
+
     /// The reply, in the words of `app`.
     pub(crate) fn text(&self, app: ChannelName) -> String {
         let telegram = app == ChannelName::Telegram;
@@ -231,6 +268,10 @@ impl Said {
                 format!("That bot is not there any more. Send {slash}bots to pick again.")
             }
             Said::NotRead => "OpenAlgo could not read this pairing. Try again in a moment.".into(),
+            Said::Help => "Commands: pair CODE pairs this account with OpenAlgo; new starts a new \
+                chat; stop stops the answer running; bots lists your bots and bot N picks one; \
+                unpair ends the pairing. Anything else you send goes to your bot."
+                .into(),
         }
     }
 }

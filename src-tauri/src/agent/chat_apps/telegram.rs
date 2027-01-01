@@ -95,7 +95,8 @@ impl Press {
 impl Messenger for Telegram {
     async fn send(&self, what: &Out<'_>) -> Delivery {
         let message = match what {
-            Out::Words(text) => self.message(text),
+            // Its own handler sends the bots to pick from, with their buttons.
+            Out::Words(text) | Out::Bots { text, .. } => self.message(text),
             Out::Request {
                 text,
                 button,

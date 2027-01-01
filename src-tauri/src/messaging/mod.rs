@@ -254,7 +254,8 @@ pub fn register(ctx: &Arc<AppState>) {
 }
 
 /// Bring the bots back, as the web's start-up does: Telegram when it was
-/// started, WhatsApp when a device is paired. Run at each sign-in, when the
+/// started, WhatsApp when a device is paired, and the Agent's own in Slack and
+/// Discord when their tokens are saved. Run at each sign-in, when the
 /// keys that open their tokens are in memory (KEY-01; a logout stops them);
 /// a bot already running is left alone. Telegram returns at once and keeps
 /// trying while Telegram cannot be reached (web openalgo#2789).
@@ -263,6 +264,7 @@ pub fn autostart(ctx: &Arc<AppState>) {
     ctx.spawn(async move {
         let Some(ctx) = weak.upgrade() else { return };
         ctx.messaging.telegram.resume(&ctx).await;
+        crate::agent::chat_apps::connect::start_saved(&ctx).await;
         if whatsapp::WhatsAppService::is_paired(&ctx)
             && !ctx.messaging.whatsapp.tasks_alive().await.1
         {

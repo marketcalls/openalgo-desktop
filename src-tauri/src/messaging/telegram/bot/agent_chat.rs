@@ -8,7 +8,7 @@
 use super::{Bot, From};
 use crate::agent::chat_apps::bots::{picked, Choice};
 use crate::agent::chat_apps::bridge;
-use crate::agent::chat_apps::commands::{self, Command, Said, MOST_BUTTONS};
+use crate::agent::chat_apps::commands::{self, Command, Said};
 use crate::agent::chat_apps::messenger::leaves;
 use crate::agent::chat_apps::pairing;
 use crate::agent::chat_apps::store::Account;
@@ -55,10 +55,10 @@ pub(super) fn is_own(message: &Value) -> bool {
     !from_a_bot && NOT_OWN.iter().all(|field| message.get(field).is_none())
 }
 
-/// One button for each bot, as many as are shown.
+/// One button for each bot.
 fn buttons(choices: &[Choice]) -> Value {
-    let shown = choices.iter().take(MOST_BUTTONS);
-    let rows: Vec<Value> = shown
+    let rows: Vec<Value> = choices
+        .iter()
         .map(|c| json!([{"text": c.name, "callback_data": c.button()}]))
         .collect();
     json!({"inline_keyboard": rows})
@@ -85,6 +85,7 @@ impl Bot {
             chat: chat.to_string(),
             through: self.api.bot().to_string(),
             label: label_of(from),
+            reply_to: None,
         }
     }
 
@@ -131,10 +132,8 @@ impl Bot {
         }
         Self::log(ctx, from.id, name, chat);
         let said = commands::run(ctx, &account, true, command).await;
-        let markup = match &said {
-            Said::PickOne(choices) => Some(buttons(choices)),
-            _ => None,
-        };
+        let choices = said.choices();
+        let markup = (!choices.is_empty()).then(|| buttons(choices));
         if let Some(text) = said_here(ctx, &said).await {
             self.send(chat, &text, false, markup).await;
         }

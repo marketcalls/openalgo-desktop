@@ -61,6 +61,10 @@ pub struct Account {
     pub through: String,
     /// How the settings page names it.
     pub label: String,
+    /// The Discord server channel it wrote this in, where others read along;
+    /// none in its own chat. What came from there is answered there, and says
+    /// and decides less ([`Account::is_private`]).
+    pub reply_to: Option<String>,
 }
 
 impl Account {
@@ -72,6 +76,14 @@ impl Account {
         whose(self) == whose(other)
     }
 
+    /// Whether it wrote in its own chat with the bot.
+    ///
+    /// SECURITY: an order is approved, a report answered and a bot allowed to
+    /// trade only from there.
+    pub(crate) fn is_private(&self) -> bool {
+        self.reply_to.is_none()
+    }
+
     /// As a message that waits in a chat keeps it, with the web's names.
     pub(crate) fn to_json(&self) -> Value {
         json!({
@@ -79,17 +91,23 @@ impl Account {
             "external_id": self.id,
             "chat_id": self.chat,
             "through": self.through,
+            "reply_to": self.reply_to,
         })
     }
 
     pub(crate) fn from_json(kept: &Value) -> Option<Account> {
         let field = |name: &str| kept.get(name)?.as_str();
+        let reply_to = match kept.get("reply_to") {
+            None | Some(Value::Null) => None,
+            Some(channel) => Some(channel.as_str()?.to_string()),
+        };
         Some(Account {
             app: ChannelName::parse(field("kind")?)?,
             id: field("external_id")?.into(),
             chat: field("chat_id")?.into(),
             through: field("through")?.into(),
             label: String::new(),
+            reply_to,
         })
     }
 }
@@ -134,6 +152,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Pairing> {
             chat: r.get(4)?,
             through: r.get(12)?,
             label: r.get(5)?,
+            reply_to: None,
         },
         bot: r.get(6)?,
         conversation: r.get(7)?,
@@ -236,6 +255,22 @@ pub fn of_account(conn: &Connection, account: &Account) -> Result<Option<Pairing
         account.through
     ];
     let found = conn.query_row(&sql, of, from_row);
+    Ok(found.optional()?)
+}
+
+/// The private chat an account was paired in with the bot `through`; none when
+/// it is not paired with that.
+pub fn chat_of(
+    conn: &Connection,
+    app: ChannelName,
+    id: &str,
+    through: &str,
+) -> Result<Option<String>> {
+    let found = conn.query_row(
+        "SELECT chat_id FROM ag_channel WHERE kind = ?1 AND external_id = ?2 AND through = ?3",
+        params![app.name(), id, through],
+        |r| r.get(0),
+    );
     Ok(found.optional()?)
 }
 

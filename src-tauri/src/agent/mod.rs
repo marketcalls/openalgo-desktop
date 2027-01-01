@@ -48,8 +48,9 @@
 //!   `inbox/`: what waits on the trader (migration `151_agent_inbox`);
 //!   `also_send/`: an answer on its way to the alert channels; `leaving`:
 //!   text on its way out of OpenAlgo.
-//! - `chat_apps/`: the trader's own account in Telegram, paired to talk to
-//!   the bots from there (migration `168_agent_chat_apps`).
+//! - `chat_apps/`: the trader's own accounts in Telegram, WhatsApp, Slack and
+//!   Discord, paired to talk to the bots from there (migration
+//!   `168_agent_chat_apps`).
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -306,6 +307,12 @@ impl AgentModule {
             tracing::info!("Stopped {} Agent turn(s)", n);
         }
         n
+    }
+
+    /// Close the connections to Slack and Discord and wait until they are
+    /// over; the next sign-in opens them again.
+    pub async fn close_chat_apps(&self) {
+        self.chat_apps.connections().close_all().await;
     }
 
     /// Wait until the stopped turns have stored what they had and the

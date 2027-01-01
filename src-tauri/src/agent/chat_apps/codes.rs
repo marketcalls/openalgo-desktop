@@ -88,6 +88,12 @@ fn normalized(typed: &str) -> String {
         .collect()
 }
 
+/// Whether `typed` has the form of a code.
+pub(super) fn is_one(typed: &str) -> bool {
+    let symbols = normalized(typed);
+    symbols.len() == LENGTH && symbols.bytes().all(|b| ALPHABET.contains(&b))
+}
+
 /// A new code's symbols, each as likely as any other.
 fn random_symbols() -> String {
     // The largest multiple of the alphabet a byte holds: what is above it

@@ -636,6 +636,7 @@ impl AuthService {
         }
         ctx.messaging.telegram.stop(ctx).await;
         ctx.messaging.whatsapp.stop_bot(ctx).await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
@@ -669,6 +670,7 @@ impl AuthService {
             ctx.flow.stop_all(crate::flow::STOP_GRACE),
         );
         ctx.messaging.shutdown().await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
@@ -860,6 +862,7 @@ impl AuthService {
         }
         ctx.messaging.telegram.stop(ctx).await;
         ctx.messaging.whatsapp.stop_bot(ctx).await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;

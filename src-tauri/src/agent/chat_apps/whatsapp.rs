@@ -48,6 +48,7 @@ fn account_of(linking: &Linking) -> Option<Account> {
         // linked later reaches nothing this one was allowed.
         through: linking.at.clone()?,
         label: "Your WhatsApp".into(),
+        reply_to: None,
     })
 }
 
@@ -188,7 +189,7 @@ pub(super) fn as_written(text: &str) -> Option<String> {
 impl Messenger for WhatsApp {
     async fn send(&self, what: &Out<'_>) -> Delivery {
         let message = match what {
-            Out::Words(text) => text.to_string(),
+            Out::Words(text) | Out::Bots { text, .. } => text.to_string(),
             Out::Request {
                 text,
                 button,

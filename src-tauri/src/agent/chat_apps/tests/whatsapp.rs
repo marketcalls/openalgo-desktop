@@ -3,13 +3,12 @@
 //! sends one order.
 
 use super::bridge::a_bot;
+use super::deciding::{connected, waiting};
 use super::whatsapp_kit::{WhatsApp, ONE};
 use crate::agent::chat::tests::live::{held, order};
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
 use crate::agent::testing::Reply;
 use crate::messaging::whatsapp::testkit::{Received, HERE};
-use crate::security::Secret;
-use crate::state::BrokerSession;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
@@ -196,20 +195,12 @@ async fn asked_by(w: WhatsApp) -> Asked {
     let (s, v) = w.turn_on().await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     w.trades().await;
-    let ctx = w.h.ctx();
-    ctx.agent.set_toolkits(ORDERS);
-    ctx.set_broker_session(Some(BrokerSession {
-        broker_id: "zerodha".into(),
-        auth_token: Secret::new("token"),
-        feed_token: None,
-        user_id: "AB1234".into(),
-        user_name: None,
-        authenticated_at: ctx.now(),
-    }));
+    w.h.ctx().agent.set_toolkits(ORDERS);
+    connected(&w.h, "zerodha", "AB1234");
     w.says("Buy 1 SBIN").await;
     let card = w.phone.told(1).await.swap_remove(0);
     w.settled().await;
-    let item = waiting(&w).await.swap_remove(0);
+    let item = waiting(&w.h).await.swap_remove(0);
     Asked {
         number: number_of(&card),
         w,
@@ -222,11 +213,6 @@ async fn asked_by(w: WhatsApp) -> Asked {
 fn number_of(card: &str) -> u16 {
     let last = card.trim_end_matches('.').rsplit(' ').next().unwrap();
     last.parse().unwrap()
-}
-
-async fn waiting(w: &WhatsApp) -> Vec<Value> {
-    let (_, v) = w.h.json("GET", "/agent/api/inbox", None).await;
-    v["data"]["rows"].as_array().unwrap().clone()
 }
 
 impl Asked {
@@ -302,7 +288,7 @@ async fn an_answer_that_names_no_request_answers_none() {
     }
     a.w.settled().await;
     assert_eq!(a.orders_sent(), 0);
-    assert_eq!(waiting(&a.w).await[0]["id"], a.item["id"], "it waits on");
+    assert_eq!(waiting(&a.w.h).await[0]["id"], a.item["id"], "it waits on");
     assert_eq!(a.w.h.fake.sent().len(), 1, "no bot was asked");
 }
 
@@ -335,7 +321,7 @@ async fn a_request_that_whatsapp_would_not_show_whole_is_denied_there_only() {
     );
     assert!(card.contains("so it cannot be approved here"), "{}", card);
     w.settled().await;
-    let run = waiting(&w).await[0]["run_id"].clone();
+    let run = waiting(&w.h).await[0]["run_id"].clone();
     let told = w.told(&format!("approve {}", n)).await;
     assert_eq!(told, "This request can only be approved in OpenAlgo.");
     assert_eq!(times_sent(&run), 0);
@@ -387,7 +373,7 @@ async fn nothing_the_phone_before_hands_over_is_the_new_ones() {
         assert_eq!(a.w.phone.sent().len(), sent, "{:?}", a.w.phone.sent());
         assert_eq!(a.w.h.fake.sent().len(), 1);
         assert_eq!(a.orders_sent(), 0);
-        assert_eq!(waiting(&a.w).await[0]["id"], a.item["id"], "it waits on");
+        assert_eq!(waiting(&a.w.h).await[0]["id"], a.item["id"], "it waits on");
     }
 }
 

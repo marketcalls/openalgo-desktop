@@ -3,7 +3,7 @@
 //! (`services/agent/channels.py`).
 
 use super::store::{self, Account, Pairing, Switches};
-use super::{through, whatsapp};
+use super::{connect, through, whatsapp};
 use crate::agent::chat::signed_out;
 use crate::agent::check_backs::page::{input, on_rows};
 use crate::agent::events;
@@ -22,7 +22,7 @@ type Reply<T> = Result<T, Refusal>;
 
 const UNKNOWN: &str = "Unknown chat app";
 const NOT_PAIRED: &str = "That chat app is not paired";
-const UNREADABLE: &str = "Could not read the chat apps";
+pub(super) const UNREADABLE: &str = "Could not read the chat apps";
 const NOT_CHANGED: &str = "Could not change the chat app";
 const NOT_UNPAIRED: &str = "Could not unpair the chat app";
 const NO_CODE: &str = "Could not make a code. Try again.";
@@ -44,16 +44,26 @@ struct AppBot {
 
 impl AppBot {
     fn of(ctx: &AppState, conn: &Connection, app: ChannelName) -> Stored<AppBot> {
-        if app != ChannelName::Telegram {
-            return Ok(AppBot {
+        Ok(match app {
+            ChannelName::Telegram => {
+                let config = telegram::get_bot_config(conn, &ctx.security)?;
+                AppBot {
+                    running: config.token.is_some() && config.is_active,
+                    name: config.bot_username.filter(|name| !name.is_empty()),
+                }
+            }
+            // It has none: the trader writes to themselves there.
+            ChannelName::WhatsApp => AppBot {
                 running: false,
                 name: None,
-            });
-        }
-        let config = telegram::get_bot_config(conn, &ctx.security)?;
-        Ok(AppBot {
-            running: config.token.is_some() && config.is_active,
-            name: config.bot_username.filter(|name| !name.is_empty()),
+            },
+            ChannelName::Slack | ChannelName::Discord => {
+                let live = ctx.agent.chat_apps().connections().live(app);
+                AppBot {
+                    running: live.is_some(),
+                    name: live.map(|live| live.whose.bot_name.clone()),
+                }
+            }
         })
     }
 
@@ -106,6 +116,8 @@ pub async fn list(app: &Arc<AppState>, user: &str) -> Reply<Value> {
             "channels": paired.iter().map(Pairing::to_json).collect::<Vec<_>>(),
             "telegram": AppBot::of(ctx, conn, ChannelName::Telegram)?.to_json(),
             "whatsapp": device_json(&device, &user),
+            "slack": connect::standing(ctx, conn, ChannelName::Slack)?,
+            "discord": connect::standing(ctx, conn, ChannelName::Discord)?,
         })))
     });
     Ok(json!({"status": "success", "data": data.await?}))

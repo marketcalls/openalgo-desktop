@@ -5,6 +5,7 @@ use super::store::{self, Pairing};
 use crate::agent::bots;
 use crate::agent::bots::store as all;
 use crate::agent::events;
+use crate::agent::leaving::masked;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result as Stored;
 use crate::state::AppState;
@@ -25,6 +26,7 @@ pub(crate) fn picked(data: &str) -> Option<&str> {
 pub(crate) struct Choice {
     /// None is the built-in one.
     pub bot: Option<i64>,
+    /// As it may leave OpenAlgo: a button shows it.
     pub name: String,
 }
 
@@ -49,7 +51,7 @@ pub(super) async fn choices(app: &Arc<AppState>, user: &str) -> Stored<Vec<Choic
         Ok(choices
             .map(|b| Choice {
                 bot: b.id,
-                name: b.name,
+                name: masked(c, &b.name),
             })
             .collect())
     })

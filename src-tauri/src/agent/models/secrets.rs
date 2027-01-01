@@ -292,7 +292,8 @@ pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
 /// can no longer pass its test, so its test result and default status go
 /// too, and the setup gate asks for a key again rather than letting the
 /// first message fail. A keyless model (a local server) keeps both. The
-/// same goes for a connector that sends a key.
+/// same goes for a connector that sends a key, and whose bots the trader's
+/// Slack and Discord connections were is forgotten.
 pub fn wipe(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "UPDATE ag_provider_model
@@ -305,5 +306,6 @@ pub fn wipe(conn: &Connection) -> Result<()> {
          DELETE FROM ag_secret;",
     )?;
     crate::agent::mcp::store::forget_values(conn)?;
+    crate::agent::chat_apps::connect::forget_all(conn)?;
     Ok(())
 }

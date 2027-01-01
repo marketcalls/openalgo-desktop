@@ -4,9 +4,12 @@
 //! SECURITY: a pairing is of the one it was made through. A connection can
 //! outlive its token or its phone: the Telegram bot of a token that was
 //! replaced polls on until it is stopped, and a phone that was linked before
-//! can come back. What arrives by such a one is nobody's, and no answer goes
-//! out by another one than the account was paired through.
+//! can come back; a bot of Slack or Discord whose tokens were replaced is
+//! followed until its connection has ended. What arrives by such a one is
+//! nobody's, and no answer goes out by another one than the account was paired
+//! through.
 
+use super::connect::saved;
 use super::store::Account;
 use super::whatsapp::linked_to;
 use crate::error::Result;
@@ -28,7 +31,7 @@ pub(super) fn is_in_use(ctx: &AppState, conn: &Connection, account: &Account) ->
             let device = whatsapp::get_config(conn)?;
             linked_to(&device, &account.id).map(|linked| linked.through)
         }
-        _ => None,
+        slack_or_discord => saved::identity(conn, slack_or_discord)?.map(|whose| whose.through()),
     };
     Ok(through.as_ref() == Some(&account.through))
 }

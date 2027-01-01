@@ -25,6 +25,7 @@ fn account(id: &str) -> Account {
         chat: id.into(),
         through: "123456".into(),
         label: "@trader".into(),
+        reply_to: None,
     }
 }
 

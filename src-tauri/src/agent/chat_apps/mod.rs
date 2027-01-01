@@ -16,7 +16,11 @@
 //! - `questions`: the question of a report that was sent to an app, which the
 //!   next message from there answers.
 //! - `through`: the bot, or the linking of a phone, a pairing is of.
-//! - `messenger`: how an app is written to; `telegram`, `whatsapp`: these two.
+//! - `messenger`: how an app is written to; `telegram`, `whatsapp`, `slack`,
+//!   `discord`: each of them.
+//! - `connect`: Slack's and Discord's connections, which the trader's own bots
+//!   there are reached by. The other two come over the connections the
+//!   messaging module has for its own commands.
 //!
 //! Nothing is answered while nobody is signed in to OpenAlgo: a code is taken,
 //! and a bot answers, in the app's own session
@@ -28,10 +32,13 @@ pub(crate) mod bridge;
 mod card;
 pub mod codes;
 pub(crate) mod commands;
+pub(crate) mod connect;
+mod discord;
 mod held;
 pub(crate) mod messenger;
 pub mod pairing;
 pub(crate) mod questions;
+mod slack;
 pub mod store;
 pub(crate) mod telegram;
 mod through;
@@ -54,6 +61,8 @@ pub struct ChatApps {
     cards: held::Cards,
     /// The questions of the reports that were sent.
     questions: questions::Questions,
+    /// Slack's and Discord's connections.
+    connections: connect::Connections,
 }
 
 impl ChatApps {
@@ -69,6 +78,10 @@ impl ChatApps {
 
     pub(crate) fn replies(&self) -> &ReplyLimiter {
         &self.replies
+    }
+
+    pub(crate) fn connections(&self) -> &connect::Connections {
+        &self.connections
     }
 
     /// Forget what waits in memory: a sign-out, a password change, a fresh
