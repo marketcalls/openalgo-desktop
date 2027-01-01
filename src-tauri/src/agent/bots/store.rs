@@ -347,6 +347,41 @@ pub fn forget_model(conn: &Connection, model: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+macro_rules! skill_moved {
+    ($bots:literal) => {
+        concat!(
+            "UPDATE ",
+            $bots,
+            " SET updated_at = ?3, skills =
+                 (SELECT json_group_array(name) FROM
+                     (SELECT CASE value WHEN ?1 THEN ?2 ELSE value END AS name
+                      FROM json_each(",
+            $bots,
+            ".skills) ORDER BY name)
+                  WHERE name IS NOT NULL)
+             WHERE skills IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM json_each(",
+            $bots,
+            ".skills) WHERE value = ?1)"
+        )
+    };
+}
+
+/// Move every bot's switch for the skill `name` to its `new` name, or turn it
+/// off for all of them. The caller's own write to the skill is in the same
+/// transaction.
+pub fn move_skill(
+    conn: &Connection,
+    name: &str,
+    new: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let at = stamp(now);
+    conn.execute(skill_moved!("ag_builtin_bot"), params![name, new, at])?;
+    conn.execute(skill_moved!("ag_bot"), params![name, new, at])?;
+    Ok(())
+}
+
 /// Whether any bot, the built-in one among them, trades in the sandbox.
 pub fn any_in_sandbox(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(

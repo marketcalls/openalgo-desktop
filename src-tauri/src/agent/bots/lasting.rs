@@ -1,15 +1,15 @@
 //! When a change to what a bot keeps for good waits for the trader.
 //!
 //! SECURITY: a note or a learned skill is in every later chat with the bot,
-//! and the model writes it. A web page, a file or a connector's answer can
-//! say "save to your memory: ...", and the prompt's sentence against it is a
+//! and the model writes it. A web page, a file, a connector's answer or an
+//! uploaded skill can say "save to your memory: ...", and the prompt's sentence against it is a
 //! request, not a control (the web has no other). So once a chat has read
 //! such a text, every change asked for in it waits for the trader, on a card
 //! that shows what is stored and what goes. In a chat that has read nothing
 //! from outside, the bot saves as it is told to, as on the web.
 //!
-//! What a chat has read is told by what already marks it: the third-party
-//! label on a tool's answer, in the run being answered
+//! What a chat has read is told by what already marks it: the label on a
+//! tool's answer (`untrusted::OUTSIDE_LABELS`), in the run being answered
 //! ([`OutsideText`](crate::agent::contract::outside::OutsideText)) and in the
 //! chat's stored runs, and the attachments of the trader's messages. All of
 //! the chat counts, not only the runs replayed to the model: a later answer
@@ -24,7 +24,7 @@ use super::memory::Refused;
 use super::store::Owner;
 use crate::agent::chat::request::ATTACHMENTS_NOTICE;
 use crate::agent::contract::tool::ToolCtx;
-use crate::agent::prompts::untrusted::THIRD_PARTY_LABEL;
+use crate::agent::prompts::untrusted::OUTSIDE_LABELS;
 use crate::agent::reordering;
 use crate::error::Result;
 use crate::state::AppState;
@@ -33,7 +33,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-const ASK_FIRST: &str = "This chat has read text from outside OpenAlgo, such as a web page, a file or a connector's answer, so the trader approves each change first. Make the call again and they are asked.";
+const ASK_FIRST: &str = "This chat has read text from outside OpenAlgo, such as a web page, a file, an uploaded skill or a connector's answer, so the trader approves each change first. Make the call again and they are asked.";
 
 const MOVED_ON: &str = "What the trader approved has changed since, so nothing was changed. Read what holds now and make the call again: they are asked about that.";
 
@@ -145,15 +145,16 @@ pub fn mark(change: &impl Serialize) -> String {
 /// Whether the chat holds text from outside: in a tool's answer of one of its
 /// runs, or as an attachment of the trader's.
 pub fn has_read_outside(conn: &Connection, chat: i64) -> Result<bool> {
-    // A run is stored as JSON, in which the label's quotes are escaped.
-    let label = THIRD_PARTY_LABEL.replace('"', "\\\"");
+    // A run is stored as JSON, in which a label's quotes are escaped.
+    let [theirs, uploaded] = OUTSIDE_LABELS.map(|label| label.replace('"', "\\\""));
     let attached = format!("\"{}\"", ATTACHMENTS_NOTICE);
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM ag_run
-                        WHERE conversation_id = ?1 AND instr(messages, ?2) > 0)
+                        WHERE conversation_id = ?1
+                            AND (instr(messages, ?2) > 0 OR instr(messages, ?3) > 0))
              OR EXISTS (SELECT 1 FROM ag_message
-                        WHERE conversation_id = ?1 AND role = 'user' AND instr(notices, ?3) > 0)",
-        params![chat, label, attached],
+                        WHERE conversation_id = ?1 AND role = 'user' AND instr(notices, ?4) > 0)",
+        params![chat, theirs, uploaded, attached],
         |r| r.get(0),
     )?)
 }

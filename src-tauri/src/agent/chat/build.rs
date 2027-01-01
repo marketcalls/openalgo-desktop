@@ -18,6 +18,7 @@ use crate::agent::conversations::{self, TRADING_PANEL_BOT};
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::{history, PausedState};
+use crate::agent::skills::run::RunSkills;
 use crate::agent::tools::build_tools;
 use crate::agent::usage::spend_cap;
 use crate::agent::websearch::prompt::section as web_sources_section;
@@ -296,7 +297,8 @@ fn bot_of(
         }
         bound = paused.sandbox_only;
     }
-    let scope = bot.scope(groups, bound);
+    let mut scope = bot.scope(groups, bound);
+    scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
     Ok((bot, scope))
 }
 

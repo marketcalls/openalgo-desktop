@@ -23,7 +23,8 @@ pub const MAX_BOTS: i64 = 50;
 /// so nothing runs, and never as the built-in bot.
 pub const UNREADABLE: &str = "Could not read this chat's bot. Try again.";
 
-fn failed(what: &'static str) -> impl Fn(AppError) -> Refusal {
+/// A failure of the trader's request, as `what`; why it failed goes to the log.
+pub(crate) fn failed(what: &'static str) -> impl Fn(AppError) -> Refusal {
     move |e| {
         tracing::error!("Agent bots: {}: {}", what, e);
         Refusal::new(500, what, None)
@@ -35,7 +36,7 @@ pub fn unreadable(e: impl std::fmt::Display) -> Refusal {
     Refusal::new(503, UNREADABLE, None)
 }
 
-pub(super) fn not_found() -> Refusal {
+pub(crate) fn not_found() -> Refusal {
     Refusal::new(404, NOT_FOUND, None)
 }
 

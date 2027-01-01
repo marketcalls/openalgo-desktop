@@ -14,7 +14,7 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 /// Shared with the tests of what a bot keeps.
-pub(in crate::agent::bots) mod page;
+pub(in crate::agent) mod page;
 mod routes;
 
 const USER: &str = "trader";
@@ -324,6 +324,18 @@ fn what_a_request_may_not_set_is_refused_and_nothing_else_changes() {
             json!({"connectors": ["gone"]}),
             "connectors names what does not exist: gone",
         ),
+        (
+            json!({"skills": "openscript"}),
+            "skills must be a list of skill names",
+        ),
+        (
+            json!({"skills": ["openscript", 1]}),
+            "skills must be a list of skill names",
+        ),
+        (
+            json!({"skills": ["x", "openscript", "a"]}),
+            "skills names what does not exist: a, x",
+        ),
         (json!({"may_trade": 1}), "may_trade must be true or false"),
         (json!({"may_trade": "true"}), "may_trade must be true or false"),
         (json!({"paper": null}), "paper must be true or false"),
@@ -344,7 +356,7 @@ fn what_a_request_may_not_set_is_refused_and_nothing_else_changes() {
     let set = with(
         &conn,
         &desk,
-        json!({"name": long, "id": 7, "skills": ["x"], "automations_on": false, "user_id": "other"}),
+        json!({"name": long, "id": 7, "automations_on": false, "user_id": "other"}),
     );
     assert_eq!(set, Ok(Bot { name: long, ..desk }));
 }

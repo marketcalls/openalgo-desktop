@@ -9,16 +9,21 @@
 
 use super::embedded::SHIPPED;
 use super::frontmatter::{parse_skill_md, Malformed, Value as Front};
-use super::loader::{load_skill, normalise, short_description, Library, MAX_FILE_BYTES};
+use super::loader::{
+    load_skill, normalise, short_description, Library, LoadedSkill, MAX_FILE_BYTES,
+};
 use super::prompt::skills_section;
 use super::registry::{self, SkillSpec, DEFAULT_REFERENCE_DIRS, DEFAULT_REFERENCE_SUFFIXES};
+use super::run::{Named, RunSkills};
 use super::{shipped, SkillSet};
 use crate::agent::contract::tool::{Capabilities, Surface, Surfaces, ToolOutcome};
-use crate::agent::prompts::{self, SystemPrompt};
-use crate::agent::tools::skills::{tools, SKILL_RESULT_CHARS};
+use crate::agent::prompts::{self, PromptSection, SystemPrompt};
+use crate::agent::tools::skills::{GROUP, SKILL_RESULT_CHARS};
 use crate::agent::tools::testing::ctx;
 use serde_json::{json, Map, Value};
-use std::sync::Arc;
+
+mod service;
+mod uploads;
 
 const DEMO_SKILL_MD: &str = "---
 name: demo
@@ -33,6 +38,7 @@ Read reference/guide.md first.
 
 const DEMO: SkillSpec = SkillSpec {
     name: "demo",
+    title: "Demo",
     folder: ".claude/skills/demo",
     surfaces: Surfaces::CHAT_AND_CHART,
     agent_notes: "Save it with save_demo instead of running validate.py.",
@@ -42,6 +48,7 @@ const DEMO: SkillSpec = SkillSpec {
 
 const CHAT_ONLY: SkillSpec = SkillSpec {
     name: "chat-only",
+    title: "Chat only",
     folder: ".claude/skills/chat-only",
     surfaces: Surfaces::CHAT_ONLY,
     agent_notes: "Chat notes.",
@@ -91,21 +98,39 @@ fn library_with(skill_md: &str, extra: Vec<(&'static str, String)>, cap: usize) 
     )
 }
 
-fn demo_set() -> Arc<SkillSet> {
-    Arc::new(SkillSet::new(
+fn demo_set() -> SkillSet {
+    SkillSet::new(
         &[DEMO, CHAT_ONLY],
         &library_with(DEMO_SKILL_MD, vec![], MAX_FILE_BYTES),
-    ))
+    )
 }
 
-fn set_with(extra: Vec<(&'static str, String)>) -> Arc<SkillSet> {
-    Arc::new(SkillSet::new(
+fn set_with(extra: Vec<(&'static str, String)>) -> SkillSet {
+    SkillSet::new(
         &[DEMO, CHAT_ONLY],
         &library_with(DEMO_SKILL_MD, extra, MAX_FILE_BYTES),
-    ))
+    )
 }
 
-fn demo() -> super::loader::LoadedSkill {
+/// An answer on `surface` whose bot has every skill of `set` on.
+fn all_on(set: &SkillSet, surface: Surface) -> RunSkills {
+    let names: Vec<String> = set.iter().map(|(s, _)| s.name.to_string()).collect();
+    RunSkills::of(set, &names, surface)
+}
+
+fn section(set: &SkillSet, surface: Surface) -> Option<PromptSection> {
+    skills_section(&all_on(set, surface))
+}
+
+/// A skill the app ships, where `surface` offers it.
+fn shipped_one(name: &str, surface: Surface) -> Option<LoadedSkill> {
+    match all_on(shipped(), surface).named(name) {
+        Named::On(skill) => Some(skill.clone()),
+        _ => None,
+    }
+}
+
+fn demo() -> LoadedSkill {
     load_skill(&DEMO, &library_with(DEMO_SKILL_MD, vec![], MAX_FILE_BYTES)).unwrap()
 }
 
@@ -121,18 +146,19 @@ fn payload(outcome: &ToolOutcome) -> Value {
     serde_json::from_str(&lines[1..lines.len() - 1].join("\n")).unwrap()
 }
 
-/// One tool call against `set`, on `surface`.
-async fn call(set: &Arc<SkillSet>, surface: Surface, tool: &str, args: Value) -> ToolOutcome {
+/// One tool call on `surface` with every skill of `set` on.
+async fn call(set: &SkillSet, surface: Surface, tool: &str, args: Value) -> ToolOutcome {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
-    let all = tools(set.clone());
+    let mut ctx = ctx(t.ctx.clone(), surface, Capabilities::default());
+    ctx.scope.skills = all_on(set, surface);
+    let all = (GROUP.build)(&ctx);
     let tool = all.iter().find(|x| x.spec().name == tool).unwrap();
     let args: Map<String, Value> = args.as_object().cloned().unwrap_or_default();
-    tool.call(&ctx(t.ctx.clone(), surface, Capabilities::default()), args)
-        .await
+    tool.call(&ctx, args).await
 }
 
 /// Follow next_offset from 0 to the end: the joined text and the pages.
-async fn read_all(set: &Arc<SkillSet>, tool: &str, mut args: Value) -> (String, Vec<Value>) {
+async fn read_all(set: &SkillSet, tool: &str, mut args: Value) -> (String, Vec<Value>) {
     let mut pages: Vec<Value> = Vec::new();
     let mut offset = Value::from(0);
     while !offset.is_null() {
@@ -240,6 +266,8 @@ fn the_frontmatter_reads_the_yaml_skill_files_use() {
         "  indented: first",
         "description: x\nloose line",
         "description: *alias",
+        "description: |\n    four in\n  two in",
+        "description: |\n  two in\n - one in",
     ] {
         assert!(
             matches!(read(broken), Err(Malformed::NotYaml(_))),
@@ -249,6 +277,30 @@ fn the_frontmatter_reads_the_yaml_skill_files_use() {
     }
     let md = read("name: demo\ndescription: d\nallowed-tools: [Read, Write]").unwrap();
     assert_eq!(md.frontmatter.get("allowed-tools"), Some(&Front::Other));
+    // A list may stand as far left as its key.
+    let md = read("name: demo\ntags:\n- one\n- two\ndescription: d").unwrap();
+    assert_eq!(md.frontmatter.get("tags"), Some(&Front::Other));
+    assert_eq!(md.text("description"), Some("d"));
+}
+
+/// An uploaded file is any text at all. A line of a block that stands further
+/// left than the first may not be cut inside a character of it.
+#[test]
+fn a_block_of_any_text_is_read_or_refused_and_never_cut_inside_a_character() {
+    for line in [
+        "\u{20b9}",
+        " \u{20b9}x",
+        "\u{3000}x",
+        "  \u{20b9}",
+        "\t\u{20b9}",
+    ] {
+        let text = format!("---\ndescription: |\n    four in\n{}\n---\nbody", line);
+        assert!(
+            matches!(parse_skill_md(&text), Err(Malformed::NotYaml(_))),
+            "{:?}",
+            line
+        );
+    }
 }
 
 #[test]
@@ -361,6 +413,7 @@ fn an_oversized_page_is_refused_not_read() {
 fn a_missing_or_malformed_skill_is_skipped_and_the_rest_still_load() {
     const GONE: SkillSpec = SkillSpec {
         name: "gone",
+        title: "Gone",
         folder: ".claude/skills/gone",
         surfaces: Surfaces::CHAT_ONLY,
         agent_notes: "",
@@ -378,13 +431,10 @@ fn a_missing_or_malformed_skill_is_skipped_and_the_rest_still_load() {
         MAX_FILE_BYTES,
     );
     let set = SkillSet::new(&[DEMO, CHAT_ONLY, GONE], &library);
-    let names: Vec<&str> = set
-        .available(Surface::Chat)
-        .iter()
-        .map(|s| s.name())
-        .collect();
+    let run = all_on(&set, Surface::Chat);
+    let names: Vec<&str> = run.readable().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["demo"]);
-    assert_eq!(set.offered(Surface::Chat), ["demo", "chat-only", "gone"]);
+    assert_eq!(run.names_on(), ["demo", "chat-only", "gone"]);
 }
 
 #[test]
@@ -423,20 +473,16 @@ fn a_long_description_is_cut_at_a_sentence() {
 
 #[test]
 fn each_surface_sees_only_its_own_skills() {
-    let specs = [DEMO, CHAT_ONLY];
-    let names = |s| -> Vec<&str> {
-        registry::skills_for_surface(&specs, s)
-            .iter()
-            .map(|x| x.name)
-            .collect()
-    };
-    assert_eq!(names(Surface::Chat), ["demo", "chat-only"]);
-    assert_eq!(names(Surface::Chart), ["demo"]);
-    assert!(names(Surface::Voice).is_empty());
+    let set = demo_set();
     assert_eq!(
-        registry::find_skill(&specs, " DEMO ", Surface::Chart).map(|s| s.name),
-        Some("demo")
+        all_on(&set, Surface::Chat).names_on(),
+        ["demo", "chat-only"]
     );
+    let chart = all_on(&set, Surface::Chart);
+    assert_eq!(chart.names_on(), ["demo"]);
+    assert!(chart.off().is_empty(), "another surface's is not off here");
+    assert_eq!(all_on(&set, Surface::Voice), RunSkills::default());
+    assert!(matches!(chart.named(" DEMO "), Named::On(skill) if skill.name == "demo"));
 }
 
 #[tokio::test]
@@ -472,10 +518,7 @@ async fn an_unknown_name_returns_the_available_ones() {
         payload(&out)["available_skills"],
         json!(["demo", "chat-only"])
     );
-    let broken = Arc::new(SkillSet::new(
-        &[DEMO],
-        &library_with("broken\n", vec![], MAX_FILE_BYTES),
-    ));
+    let broken = SkillSet::new(&[DEMO], &library_with("broken\n", vec![], MAX_FILE_BYTES));
     let p = payload(
         &call(
             &broken,
@@ -599,11 +642,9 @@ async fn long_instructions_reassemble_and_the_first_page_carries_the_notes() {
         .map(|i| format!("Step {}: do the thing carefully.\n", i))
         .collect();
     let md = format!("{}{}", DEMO_SKILL_MD, body);
-    let set = Arc::new(SkillSet::new(
-        &[DEMO],
-        &library_with(&md, vec![], MAX_FILE_BYTES),
-    ));
-    let expected = set.available(Surface::Chat)[0].instructions.clone();
+    let library = library_with(&md, vec![], MAX_FILE_BYTES);
+    let expected = load_skill(&DEMO, &library).unwrap().instructions;
+    let set = SkillSet::new(&[DEMO], &library);
     let (joined, pages) = read_all(
         &set,
         "get_skill_instructions",
@@ -711,7 +752,11 @@ async fn an_unknown_reference_lists_the_real_ones() {
 
 #[test]
 fn the_tools_are_read_only() {
-    let all = tools(demo_set());
+    let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+    let mut ctx = ctx(t.ctx.clone(), Surface::Chat, Capabilities::default());
+    assert!((GROUP.build)(&ctx).is_empty(), "no skill is on");
+    ctx.scope.skills = all_on(&demo_set(), Surface::Chat);
+    let all = (GROUP.build)(&ctx);
     let names: Vec<&str> = all.iter().map(|t| t.spec().name).collect();
     assert_eq!(names, ["get_skill_instructions", "get_skill_reference"]);
     assert!(all.iter().all(|t| !t.spec().needs_approval));
@@ -721,7 +766,7 @@ fn the_tools_are_read_only() {
 
 #[test]
 fn it_lists_each_skill_with_its_description_and_notes() {
-    let section = skills_section(&demo_set(), Surface::Chat).unwrap();
+    let section = section(&demo_set(), Surface::Chat).unwrap();
     let text = section.render();
     assert_eq!((section.key.as_str(), section.order), ("skills", 52));
     assert!(text.starts_with("SKILLS\nSome authoring jobs have a skill"));
@@ -733,9 +778,9 @@ fn it_lists_each_skill_with_its_description_and_notes() {
 
 #[test]
 fn a_surface_with_no_skills_or_none_that_load_gets_no_section() {
-    assert!(skills_section(&demo_set(), Surface::Voice).is_none());
+    assert!(section(&demo_set(), Surface::Voice).is_none());
     let broken = SkillSet::new(&[DEMO], &library_with("broken\n", vec![], MAX_FILE_BYTES));
-    assert!(skills_section(&broken, Surface::Chart).is_none());
+    assert!(section(&broken, Surface::Chart).is_none());
 }
 
 /// Every surface's prompt with its real skills fits the 40,000 budget whole.
@@ -746,15 +791,15 @@ fn every_surface_with_its_real_skills_renders_whole_inside_the_budget() {
         .with_timezone(&chrono_tz::Asia::Kolkata);
     for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
         for (trading, analyzer) in [(false, false), (true, false), (false, true), (true, true)] {
-            let section = skills_section(&shipped(), surface);
-            assert_eq!(section.is_some(), surface != Surface::Voice);
+            let skills = section(shipped(), surface);
+            assert_eq!(skills.is_some(), surface != Surface::Voice);
             let prompt = |max| {
                 prompts::build_system_prompt(&SystemPrompt {
                     surface: Some(surface),
                     trading_enabled: trading,
                     analyzer_mode: analyzer,
                     now: Some(now),
-                    extra_sections: section.iter().cloned().collect(),
+                    extra_sections: skills.iter().cloned().collect(),
                     max_chars: max,
                     ..Default::default()
                 })
@@ -773,9 +818,7 @@ fn every_surface_with_its_real_skills_renders_whole_inside_the_budget() {
 
 #[test]
 fn openscript_loads_with_its_references_and_examples() {
-    let set = shipped();
-    let (_, skill) = set.find("openscript", Surface::Chart).unwrap();
-    let skill = skill.unwrap();
+    let skill = shipped_one("openscript", Surface::Chart).unwrap();
     assert!(!skill.description.is_empty());
     for r in [
         "reference/library.md",
@@ -794,7 +837,7 @@ fn openscript_loads_with_its_references_and_examples() {
         .read_reference("reference/library.md")
         .unwrap()
         .contains("# The OpenScript library"));
-    assert!(set.find("openscript", Surface::Voice).is_none());
+    assert!(shipped_one("openscript", Surface::Voice).is_none());
 }
 
 /// openalgo#2652 lists what the web's server runner refuses at start; the
@@ -823,8 +866,7 @@ fn the_openscript_pages_say_what_a_live_run_here_sends() {
         plan(&intent("place", "lots"), Some(50.0)),
         Planned::Place(_)
     ));
-    let set = shipped();
-    let skill = set.find("openscript", Surface::Chart).unwrap().1.unwrap();
+    let skill = shipped_one("openscript", Surface::Chart).unwrap();
     let page = |path: &str| normalise(&skill.read_reference(path).unwrap());
     let strategies = page("reference/strategies.md");
     assert!(strategies.contains("## What a live run on the desktop will not send"));
@@ -840,10 +882,7 @@ fn the_openscript_pages_say_what_a_live_run_here_sends() {
 /// (lead decision 17). The scripts are never references.
 #[test]
 fn flow_builder_loads_with_its_node_reference_and_the_import_format() {
-    let set = shipped();
-    let (spec, skill) = set.find("flow-builder", Surface::Chat).unwrap();
-    assert_eq!(spec, &registry::FLOW_BUILDER);
-    let skill = skill.unwrap();
+    let skill = shipped_one("flow-builder", Surface::Chat).unwrap();
     assert!(!skill.description.is_empty());
     assert_eq!(
         skill.references,
@@ -882,25 +921,23 @@ fn the_flow_builder_entry_is_the_webs() {
         registry::SKILLS.iter().map(|s| s.name).collect::<Vec<_>>(),
         ["openscript", "flow-builder"]
     );
-    let chat = skills_section(&shipped(), Surface::Chat).unwrap().render();
+    let chat = section(shipped(), Surface::Chat).unwrap().render();
     assert!(
         chat.contains(&format!("\n  Here: {}", WEB_NOTES)),
         "{}",
         chat
     );
-    let set = shipped();
-    let (_, skill) = set.find("flow-builder", Surface::Chat).unwrap();
-    assert_eq!(skill.unwrap().spec.agent_notes, WEB_NOTES);
+    let skill = shipped_one("flow-builder", Surface::Chat).unwrap();
+    assert_eq!(skill.agent_notes, WEB_NOTES);
 }
 
 /// The web's `test_flow_builder_is_not_offered_where_the_flow_tools_are_not`:
 /// chat only, as the Flow toolkit is.
 #[test]
 fn flow_builder_is_not_offered_where_the_flow_tools_are_not() {
-    let set = shipped();
-    assert!(set.find("flow-builder", Surface::Chart).is_none());
-    assert!(set.find("flow-builder", Surface::Voice).is_none());
-    assert!(set.find("openscript", Surface::Voice).is_none());
+    assert!(shipped_one("flow-builder", Surface::Chart).is_none());
+    assert!(shipped_one("flow-builder", Surface::Voice).is_none());
+    assert!(shipped_one("openscript", Surface::Voice).is_none());
     let flow = &crate::agent::tools::flow_gen::GROUP;
     for s in [Surface::Chat, Surface::Chart, Surface::Voice] {
         assert_eq!(
@@ -915,34 +952,27 @@ fn flow_builder_is_not_offered_where_the_flow_tools_are_not() {
 /// none.
 #[test]
 fn the_skills_section_lists_flow_builder_on_chat_only() {
-    let chat = skills_section(&shipped(), Surface::Chat).unwrap().render();
-    let flow = shipped()
-        .available(Surface::Chat)
-        .into_iter()
-        .find(|s| s.name() == "flow-builder")
-        .map(|s| s.description.clone())
-        .unwrap();
+    let chat = section(shipped(), Surface::Chat).unwrap().render();
+    let flow = shipped_one("flow-builder", Surface::Chat)
+        .unwrap()
+        .description;
     assert!(flow.starts_with("Build, edit or debug an OpenAlgo Flow workflow"));
     assert!(chat.contains(&format!("- flow-builder: {}", flow)));
     assert!(chat.contains("Here: You cannot run validate.py, curl or SQL. Validate with validate_flow instead of validate.py, and save with save_flow instead of the import route;"));
     assert!(chat.find("- openscript:") < chat.find("- flow-builder:"));
-    let chart = skills_section(&shipped(), Surface::Chart).unwrap().render();
+    let chart = section(shipped(), Surface::Chart).unwrap().render();
     assert!(chart.contains("- openscript:") && !chart.contains("flow-builder"));
-    assert!(skills_section(&shipped(), Surface::Voice).is_none());
+    assert!(section(shipped(), Surface::Voice).is_none());
 }
 
 #[tokio::test]
 async fn the_largest_shipped_page_reads_to_the_end_through_the_tool() {
-    let set = shipped();
-    let expected = set
-        .find("openscript", Surface::Chat)
-        .unwrap()
-        .1
+    let expected = shipped_one("openscript", Surface::Chat)
         .unwrap()
         .read_reference("reference/library.md")
         .unwrap();
     let (joined, pages) = read_all(
-        &set,
+        shipped(),
         "get_skill_reference",
         json!({"skill_name": "openscript", "reference_path": "reference/library.md"}),
     )

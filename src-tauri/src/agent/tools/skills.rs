@@ -1,10 +1,15 @@
 //! Read a skill's instructions and reference pages, a page at a time (the
 //! web's `services/agent/tools/skills.py`, toolkit `skills`).
 //!
-//! The SKILLS prompt section lists each skill offered on the run's surface;
-//! these two tools are how the model reads one. Both are read-only, and
-//! neither can name a skill the run's surface is not offered or a file
-//! outside the skill's reference folders. Nothing here runs anything.
+//! The SKILLS prompt section lists each skill the run's bot has on; these two
+//! tools are how the model reads one. Both are read-only, and neither can
+//! name a skill that is off or not offered on the surface, or a page the
+//! skill does not list. Nothing here runs anything.
+//!
+//! SECURITY: a page of an uploaded skill is labelled as an attachment is
+//! (`untrusted::OPERATOR_SUPPLIED`): the trader uploaded it and did not
+//! necessarily write it. From then on what the bot keeps for good waits for
+//! the trader (`bots::lasting`).
 //!
 //! **Long text is paged, never truncated.** A reference page runs to 34k
 //! characters and a result is capped at [`SKILL_RESULT_CHARS`]. Cutting it
@@ -19,9 +24,9 @@ use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::prompts::untrusted::{wrap_tool_result, OPERATOR_SUPPLIED};
 use crate::agent::skills::loader::LoadedSkill;
-use crate::agent::skills::{shipped, SkillSet};
+use crate::agent::skills::run::Named;
 use crate::agent::tools::service::py_repr;
 use async_trait::async_trait;
 use serde::Serialize;
@@ -41,36 +46,42 @@ pub const PAGE_CHARS: usize = 30_000;
 const PAGE_HEADROOM: usize = 200;
 
 /// The toolkit (web `ToolkitSpec` `skills`): chat and chart, not voice,
-/// since authoring is a typing job.
+/// since authoring is a typing job. Offered only to a bot with a skill on.
 pub const GROUP: ToolGroup = ToolGroup {
     key: "skills",
     surfaces: Surfaces::CHAT_AND_CHART,
     requires: &[],
     order: 58,
-    description: "Read a skill's authoring instructions and reference pages, live from disk.",
+    description: "Read the instructions and reference pages of the skills turned on.",
     build,
 };
 
-fn build(_ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    tools(shipped())
+fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
+    if !ctx.scope.skills.any_on() {
+        return Vec::new();
+    }
+    specs()
+        .map(|(spec, kind)| Arc::new(SkillTool { spec, kind }) as Arc<dyn AgentTool>)
+        .collect()
 }
 
-/// The two tools over a set of skills (the shipped set; a test's own).
-pub(crate) fn tools(skills: Arc<SkillSet>) -> Vec<Arc<dyn AgentTool>> {
+/// The two tools as the model is told of them.
+fn specs() -> impl Iterator<Item = (ToolSpec, Kind)> {
     [
         ("get_skill_instructions", Kind::Instructions),
         ("get_skill_reference", Kind::Reference),
     ]
     .into_iter()
-    .filter_map(|(name, kind)| {
-        let spec = web_or_log(GROUP.key, name)?;
-        Some(Arc::new(SkillTool {
-            spec,
-            kind,
-            skills: skills.clone(),
-        }) as Arc<dyn AgentTool>)
-    })
-    .collect()
+    .filter_map(|(name, kind)| Some((web_or_log(GROUP.key, name)?, kind)))
+}
+
+/// What the model is sent of the two tools with every message, while any
+/// skill is on.
+pub(crate) fn schemas() -> String {
+    let sent = |(spec, _): (ToolSpec, Kind)| {
+        format!("{} {} {}", spec.name, spec.description, spec.parameters)
+    };
+    specs().map(sent).collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Clone, Copy)]
@@ -82,7 +93,6 @@ enum Kind {
 struct SkillTool {
     spec: ToolSpec,
     kind: Kind,
-    skills: Arc<SkillSet>,
 }
 
 /// A skill that is not here, or not readable, and the ones that are.
@@ -129,14 +139,17 @@ struct Extra<'a> {
 }
 
 /// A payload as the model reads it: ordered JSON within the skill cap,
-/// labelled as data (skill text is the project's own, but it is still text
-/// the model did not write).
-fn result<T: Serialize>(tool: &str, payload: &T) -> ToolOutcome {
+/// labelled as data, and with whose text it is where that is not OpenAlgo's.
+fn result<T: Serialize>(tool: &str, payload: &T, trust: Option<&str>) -> ToolOutcome {
     ToolOutcome::Ok(wrap_tool_result(
         tool,
         &dumps_capped_ordered(payload, SKILL_RESULT_CHARS),
-        &[],
+        &[("trust", trust)],
     ))
+}
+
+fn trust_of(skill: &LoadedSkill) -> Option<&'static str> {
+    skill.uploaded.then_some(OPERATOR_SUPPLIED)
 }
 
 /// Python's truthiness of an argument as sent (`if not offset`).
@@ -166,34 +179,38 @@ fn offset_of(v: Option<&Value>) -> i64 {
 }
 
 impl SkillTool {
-    /// The skill offered on this run's surface, or the finished result
-    /// naming the ones that are.
+    /// The skill named, one the run's bot has on, or the finished result
+    /// naming those it has.
     fn find<'a>(
-        &'a self,
-        ctx: &ToolCtx,
+        &self,
+        ctx: &'a ToolCtx,
         raw: Option<&Value>,
     ) -> Result<&'a LoadedSkill, ToolOutcome> {
-        let tool = self.spec.name;
+        let skills = &ctx.scope.skills;
         let name = raw.and_then(Value::as_str).unwrap_or_default();
-        let available_skills = self.skills.offered(ctx.surface);
-        let error = match self.skills.find(name, ctx.surface) {
-            Some((_, Some(skill))) => return Ok(skill),
-            Some((spec, None)) => format!(
-                "The {} skill could not be read on this server just now. Tell the operator its guidance is unavailable, and carry on carefully without it rather than calling again.",
-                spec.name
+        let error = match skills.named(name) {
+            Named::On(skill) => return Ok(skill),
+            Named::Off(off) => format!(
+                "The {} skill is off for this bot, so it cannot be read. Tell the trader which skill is off and that they turn it on in this bot's Skills settings.",
+                off.name
             ),
-            None => format!(
+            Named::Unreadable => format!(
+                "The {} skill could not be read on this server just now. Tell the operator its guidance is unavailable, and carry on carefully without it rather than calling again.",
+                name.trim().to_lowercase()
+            ),
+            Named::Unknown => format!(
                 "There is no skill called {} here. Call again with one of the available_skills names, or write without a skill if none fits.",
                 py_repr(raw.unwrap_or(&Value::String(String::new())))
             ),
         };
         Err(result(
-            tool,
+            self.spec.name,
             &NoSkill {
                 ok: false,
                 error,
-                available_skills,
+                available_skills: skills.names_on(),
             },
+            None,
         ))
     }
 
@@ -235,7 +252,7 @@ impl SkillTool {
             let next_offset = (end < total).then_some(end);
             let page = Page {
                 ok: true,
-                skill: skill.name(),
+                skill: &skill.name,
                 agent_notes: extra.agent_notes,
                 references: extra.references,
                 reference: extra.reference,
@@ -252,7 +269,7 @@ impl SkillTool {
             };
             let measured = dumps_capped_ordered(&page, usize::MAX).chars().count();
             if measured <= budget || size <= 1 {
-                return result(tool, &page);
+                return result(tool, &page, trust_of(skill));
             }
             // In proportion to the overshoot, and by at least one character,
             // so the loop ends.
@@ -264,7 +281,7 @@ impl SkillTool {
     fn instructions(&self, skill: &LoadedSkill, args: &Map<String, Value>) -> ToolOutcome {
         let first = falsy(args.get("offset"));
         let extra = Extra {
-            agent_notes: first.then_some(skill.spec.agent_notes),
+            agent_notes: first.then_some(skill.agent_notes),
             references: first.then_some(skill.references.as_slice()),
             reference: None,
         };
@@ -289,10 +306,11 @@ impl SkillTool {
                 self.spec.name,
                 &NoPage {
                     ok: false,
-                    skill: skill.name(),
+                    skill: &skill.name,
                     error: e.0,
                     references: &skill.references,
                 },
+                trust_of(skill),
             ),
         }
     }

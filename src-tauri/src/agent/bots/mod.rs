@@ -29,11 +29,12 @@ pub mod memory;
 pub mod service;
 pub mod store;
 #[cfg(test)]
-mod tests;
+pub(in crate::agent) mod tests;
 
 use crate::agent::contract::tool::{BotScope, Surface, ToolGroup};
 use crate::agent::prompts::PromptSection;
 use crate::agent::reply::Refusal;
+use crate::agent::skills::run::RunSkills;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -49,8 +50,8 @@ pub const NOT_FOUND: &str = "Bot not found";
 pub const BUILTIN_STAYS: &str = "The built-in bot answers every chat without a bot of its own, so it cannot be archived or deleted.";
 
 /// The toolkits no bot is set up with: `orders` follows its trading switch,
-/// and `skills` is offered to every bot until a skill is chosen per bot.
-const NOT_CHOSEN: &[&str] = &["orders", "skills"];
+/// `skills` and `skill_card` which skills are on for it and which are not.
+const NOT_CHOSEN: &[&str] = &["orders", "skills", "skill_card"];
 
 /// One bot, whole.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -73,8 +74,7 @@ pub struct Bot {
     pub toolkits: Option<Vec<String>>,
     /// The connectors it may reach; none is every one switched on.
     pub connectors: Option<Vec<String>>,
-    /// The skills turned on for it. Kept for the page; every bot has every
-    /// skill until skills are chosen per bot.
+    /// The skills turned on for it; none is none of them.
     pub skills: Option<Vec<String>>,
     /// Whether its answers may be offered the order tools at all.
     pub may_trade: bool,
@@ -128,7 +128,8 @@ impl Bot {
 
     /// What its runs are narrowed to. The toolkits no bot is set up with are
     /// offered as they would be without one. `sandbox_only` is true already
-    /// for a run that was bound to the sandbox when it paused.
+    /// for a run that was bound to the sandbox when it paused. Its skills are
+    /// read apart (`RunSkills::read`): most are kept in the database.
     pub fn scope(&self, groups: &[ToolGroup], sandbox_only: bool) -> BotScope {
         let set = |names: &Vec<String>| names.iter().cloned().collect::<BTreeSet<_>>();
         let unlisted = || {
@@ -146,6 +147,7 @@ impl Bot {
             }),
             connectors: self.connectors.as_ref().map(set),
             sandbox_only: sandbox_only || self.sandbox,
+            skills: RunSkills::default(),
         }
     }
 

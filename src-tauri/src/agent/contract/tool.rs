@@ -14,6 +14,7 @@
 
 use super::outside::OutsideText;
 use super::viz::VizSink;
+use crate::agent::skills::run::RunSkills;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -136,6 +137,8 @@ pub struct BotScope {
     /// mode says (`services::sandbox_only`). Decided when the run is built
     /// and never widened while it goes on.
     pub sandbox_only: bool,
+    /// The skills it has on, and the ones it could have.
+    pub skills: RunSkills,
 }
 
 impl BotScope {

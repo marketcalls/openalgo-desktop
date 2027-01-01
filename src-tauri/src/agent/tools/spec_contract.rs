@@ -72,12 +72,25 @@ pub fn tool(name: &str) -> &'static Value {
 /// Toolkit descriptions the web changed after the capture, as
 /// `carried.json` lists them for tools: the toolkit, the web commit, and the
 /// words it changed. An entry goes with the next capture that has it.
-const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 1] = [(
-    "openscript_gen",
-    "08a402652",
-    "for the /trading editor",
-    "for the /charts editor",
-)];
+const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 2] = [
+    (
+        "openscript_gen",
+        "08a402652",
+        "for the /trading editor",
+        "for the /charts editor",
+    ),
+    (
+        "skills",
+        "d73365655",
+        "Read a skill's authoring instructions and reference pages, live from disk.",
+        "Read the instructions and reference pages of the skills turned on.",
+    ),
+];
+
+/// What the web asks of a run as a capability and the toolkit answers here
+/// while it builds its tools, from the bot's own skills: that one is on, or
+/// that one is off.
+const ASKED_WHILE_BUILDING: [&str; 2] = ["skills", "skills_off"];
 
 /// The web's tools this version leaves out of a toolkit it has, with the
 /// words of the toolkit's description that speak of them and what stands
@@ -175,8 +188,11 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
     requires.sort_unstable();
     let web_requires: Vec<&str> = web["requires"]
         .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|asked| !ASKED_WHILE_BUILDING.contains(asked))
+        .collect();
     assert_eq!(requires, web_requires, "capabilities of {}", group.key);
     assert_eq!(
         Some(u64::from(group.order)),
@@ -227,6 +243,7 @@ pub fn all_capabilities() -> Capabilities {
 mod tests {
     use super::*;
     use crate::agent::mcp::testing as mcp;
+    use crate::agent::skills::{run::RunSkills, shipped};
     use crate::agent::tools::{build_tools, testing};
 
     #[test]
@@ -254,16 +271,21 @@ mod tests {
             &Arc::default(),
             &Arc::default(),
         );
+        // One skill on and one off, so both toolkits of skills are there.
+        let ctx_on = |surface| {
+            let mut ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            ctx.scope.skills = RunSkills::of(shipped(), &["openscript".into()], surface);
+            ctx
+        };
         for group in TOOLKITS {
             let surface = SURFACES
                 .into_iter()
                 .find(|s| group.surfaces.contains(*s))
                 .unwrap_or(Surface::Chat);
-            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
-            assert_toolkit(group, &ctx);
+            assert_toolkit(group, &ctx_on(surface));
         }
         for surface in SURFACES {
-            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            let ctx = ctx_on(surface);
             let ours: Vec<&str> = build_tools(TOOLKITS, &ctx)
                 .iter()
                 .map(|t| t.spec().name)

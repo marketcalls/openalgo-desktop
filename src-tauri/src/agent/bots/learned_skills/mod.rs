@@ -29,7 +29,6 @@ use crate::agent::prompts::PromptSection;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_SKILLS: usize = 30;
-pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_DESCRIPTION_CHARS: usize = 300;
 pub const MAX_BODY_CHARS: usize = 8_000;
 

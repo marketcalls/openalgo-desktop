@@ -35,6 +35,7 @@ pub mod order_vocab;
 pub mod orders;
 pub mod save_card;
 pub mod service;
+pub mod skill_card;
 pub mod skills;
 #[cfg(test)]
 pub(crate) mod spec_contract;
@@ -65,8 +66,10 @@ pub const TOOLKITS: &[ToolGroup] = &[
     openui::GROUP,
     // Order 50, every surface, requires Trading.
     orders::GROUP,
-    // Order 58, chat and chart.
+    // Order 58, chat and chart, with a skill on for the bot.
     skills::GROUP,
+    // Order 59, chat and chart, with one that is off.
+    skill_card::GROUP,
     // Order 65, chat and chart.
     openscript_gen::GROUP,
     // Order 70, chat only.

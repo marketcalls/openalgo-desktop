@@ -333,6 +333,9 @@ pub fn start(app: &Arc<crate::state::AppState>) {
                     e
                 );
             }
+            if let Err(e) = app.blocking(skills::service::settle_names).await {
+                tracing::warn!("The uploaded skills could not be renamed: {}", e);
+            }
         }
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         loop {

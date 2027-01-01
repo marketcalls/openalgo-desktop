@@ -28,6 +28,8 @@ pub struct Entry<'a> {
     pub name: String,
     /// The bytes it unpacks to, by the archive's own word.
     pub size: u64,
+    /// The file mode it had where it was packed, as Unix writes one.
+    mode: u32,
     encrypted: bool,
     method: u16,
     checksum: u32,
@@ -84,6 +86,7 @@ fn listed(data: &[u8], at: usize) -> Result<(Entry<'_>, usize), Damaged> {
     let entry = Entry {
         name: String::from_utf8_lossy(data.get(named..named + name).ok_or(Damaged)?).into_owned(),
         size: size.into(),
+        mode: u32_at(data, at + 38)? >> 16,
         encrypted: u16_at(data, at + 8)? & 1 != 0,
         method: u16_at(data, at + 10)?,
         checksum: u32_at(data, at + 16)?,
@@ -95,6 +98,11 @@ fn listed(data: &[u8], at: usize) -> Result<(Entry<'_>, usize), Damaged> {
 impl Entry<'_> {
     pub fn is_folder(&self) -> bool {
         self.name.ends_with('/')
+    }
+
+    /// Whether it stands for another file instead of holding one.
+    pub fn is_link(&self) -> bool {
+        self.mode & 0o170_000 == 0o120_000
     }
 
     /// What the entry holds: [`Entry::size`] bytes with the checksum it
@@ -166,6 +174,8 @@ impl<W: Write> ZipWriter<W> {
         };
         let (csize, usize_) = (too_big(packed.len())?, too_big(data.len())?);
         let name_b = name.as_bytes();
+        // Bit 11: the name is UTF-8, and not of the old code page.
+        let flags: u16 = if name.is_ascii() { 0 } else { 0x0800 };
         let name_len = u16::try_from(name_b.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name too long"))?;
         let local_offset = u32::try_from(self.offset)
@@ -175,7 +185,7 @@ impl<W: Write> ZipWriter<W> {
         let mut h = Vec::with_capacity(30 + name_b.len());
         h.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         h.extend_from_slice(&20u16.to_le_bytes());
-        h.extend_from_slice(&0u16.to_le_bytes());
+        h.extend_from_slice(&flags.to_le_bytes());
         h.extend_from_slice(&8u16.to_le_bytes());
         h.extend_from_slice(&time.to_le_bytes());
         h.extend_from_slice(&date.to_le_bytes());
@@ -193,7 +203,7 @@ impl<W: Write> ZipWriter<W> {
         c.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         c.extend_from_slice(&20u16.to_le_bytes());
         c.extend_from_slice(&20u16.to_le_bytes());
-        c.extend_from_slice(&0u16.to_le_bytes());
+        c.extend_from_slice(&flags.to_le_bytes());
         c.extend_from_slice(&8u16.to_le_bytes());
         c.extend_from_slice(&time.to_le_bytes());
         c.extend_from_slice(&date.to_le_bytes());

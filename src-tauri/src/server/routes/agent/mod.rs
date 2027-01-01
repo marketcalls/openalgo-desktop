@@ -25,6 +25,7 @@ pub mod config;
 pub mod conversations;
 pub mod external;
 pub mod orders;
+pub mod skills;
 pub mod usage;
 pub mod voice;
 pub mod websearch;
@@ -57,6 +58,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(bots::table());
     routes.extend(bot_memory::table());
     routes.extend(bot_skills::table());
+    routes.extend(skills::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());

@@ -33,14 +33,17 @@ pub const TAG_ATTACHMENT: &str = "attachment";
 /// The trust a block is given whose text somebody outside OpenAlgo wrote: a
 /// web page, a search result, a connector's answer.
 pub const THIRD_PARTY: &str = "third-party";
-/// [`THIRD_PARTY`] as an opening tag carries it.
-pub const THIRD_PARTY_LABEL: &str = "trust=\"third-party\"";
+/// The trust of a block whose text the trader brought in and did not
+/// necessarily write: a file they attached, a skill they uploaded.
+pub const OPERATOR_SUPPLIED: &str = "operator-supplied";
+/// The two as an opening tag carries them: the marks of text from outside.
+pub const OUTSIDE_LABELS: [&str; 2] = ["trust=\"third-party\"", "trust=\"operator-supplied\""];
 
 /// Whether a tool's answer holds text from outside, by the label its wrapper
-/// gave it. Platform data that happens to contain the label counts too: the
+/// gave it. Platform data that happens to contain a label counts too: the
 /// only cost is that the run is trusted less.
-pub fn is_third_party(answer: &str) -> bool {
-    answer.contains(THIRD_PARTY_LABEL)
+pub fn is_from_outside(answer: &str) -> bool {
+    OUTSIDE_LABELS.iter().any(|label| answer.contains(label))
 }
 
 /// Every tag that means something to the model.
@@ -191,7 +194,7 @@ pub fn wrap_user_text(text: &str, attributes: &[(&str, Option<&str>)]) -> String
 /// A file the trader attached, marked operator-supplied.
 pub fn wrap_attachment(name: &str, text: &str, attributes: &[(&str, Option<&str>)]) -> String {
     let mut attrs: Vec<(&str, Option<&str>)> =
-        vec![("name", Some(name)), ("trust", Some("operator-supplied"))];
+        vec![("name", Some(name)), ("trust", Some(OPERATOR_SUPPLIED))];
     attrs.extend_from_slice(attributes);
     wrap_untrusted(TAG_ATTACHMENT, text, &attrs).unwrap_or_else(|e| refused(&e))
 }
@@ -254,8 +257,9 @@ mod tests {
 
     #[test]
     fn a_name_that_is_not_an_identifier_is_refused() {
-        assert!(is_third_party(&wrap_web_result("duckduckgo", "x", &[])));
-        assert!(!is_third_party(&wrap_tool_result("get_quote", "{}", &[])));
+        assert!(is_from_outside(&wrap_web_result("duckduckgo", "x", &[])));
+        assert!(is_from_outside(&wrap_attachment("note.txt", "x", &[])));
+        assert!(!is_from_outside(&wrap_tool_result("get_quote", "{}", &[])));
         assert!(wrap_untrusted("bad tag", "x", &[]).is_err());
         assert!(wrap_untrusted("ok", "x", &[("a b", Some("1"))]).is_err());
         assert!(

@@ -15,7 +15,7 @@ use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
 use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, Asked, ToolCtx, ToolOutcome};
-use crate::agent::prompts::untrusted::is_third_party;
+use crate::agent::prompts::untrusted::is_from_outside;
 use crate::agent::redact::redact;
 use crate::agent::tool_guard::{self, read_arguments};
 use futures_util::FutureExt;
@@ -174,7 +174,7 @@ impl Calls<'_> {
             }
         }
         let (ToolOutcome::Ok(answer) | ToolOutcome::Retry(answer)) = outcome;
-        if is_third_party(&answer) {
+        if is_from_outside(&answer) {
             self.ctx.outside.note();
         }
         answer

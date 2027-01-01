@@ -106,3 +106,26 @@ fn a_directory_that_points_outside_the_archive_is_refused() {
         assert_eq!(entries(&other).unwrap_err(), Damaged, "field {}", field);
     }
 }
+
+#[test]
+fn a_link_is_told_from_a_file() {
+    let plain = stored("a", LONG);
+    assert!(!entries(&plain).unwrap()[0].is_link());
+    let mut link = plain.clone();
+    let at = directory_field(&link, 0, 38);
+    link[at..at + 4].copy_from_slice(&(0o120_777u32 << 16).to_le_bytes());
+    assert!(entries(&link).unwrap()[0].is_link());
+}
+
+/// A name outside ASCII is marked as UTF-8, or another program reads it in an
+/// old code page.
+#[test]
+fn a_name_in_hindi_says_how_it_is_written() {
+    let archive = build(&[("\u{928}\u{94b}\u{91f}.md", b"x"), ("note.md", b"x")]);
+    let marked = |entry| u16_at(&archive, directory_field(&archive, entry, 8)).unwrap();
+    assert_eq!((marked(0), marked(1)), (0x0800, 0));
+    assert_eq!(
+        entries(&archive).unwrap()[0].name,
+        "\u{928}\u{94b}\u{91f}.md"
+    );
+}

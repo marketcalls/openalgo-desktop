@@ -1,10 +1,11 @@
 //! What one `skill_manage` call makes of a bot's skills, in the web's words.
 //! No database: the skills come in, and what to store goes out.
 
-use super::{Rules, Skill, MAX_BODY_CHARS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_SKILLS};
+use super::{Rules, Skill, MAX_BODY_CHARS, MAX_DESCRIPTION_CHARS, MAX_SKILLS};
 use crate::agent::bots::lasting;
 use crate::agent::bots::memory::text::{clean, mask};
 use crate::agent::bots::memory::Refused;
+use crate::agent::skills::registry::{is_name, MAX_NAME_CHARS};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,13 +90,7 @@ pub fn planned(skills: &[Skill], request: &Request) -> Result<Plan, Refused> {
 /// a key may be spelled like a name, so neither is one.
 pub fn checked_name(raw: &str) -> Result<String, Refused> {
     let name = raw.trim().to_lowercase();
-    let word = |part: &str| {
-        !part.is_empty()
-            && part
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    };
-    if name.len() > MAX_NAME_CHARS || !name.split('-').all(word) {
+    if !is_name(&name) {
         return Err(Refused::new(format!(
             "A skill name is lowercase words joined by hyphens, at most {} characters, such as option-trade-plan.",
             MAX_NAME_CHARS
