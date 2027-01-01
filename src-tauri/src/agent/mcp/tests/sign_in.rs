@@ -501,6 +501,25 @@ async fn a_lock_during_a_reconnect_saves_nothing() {
     assert_eq!(s.d.connector("acme").spec.version, connector.spec.version);
 }
 
+/// The app is locked while the service is still being asked how to sign in:
+/// no sign-in is left waiting for a browser.
+#[tokio::test]
+async fn a_lock_while_a_sign_in_begins_leaves_none_waiting() {
+    let s = signing().await;
+    let client = json!({"client_id": "registered-1", "redirect_uris": []});
+    let slow = Answer::json(201, client).after(Duration::from_millis(300));
+    s.http.script("/register", vec![slow]);
+    let app = &s.d.t.ctx;
+    let locks = async {
+        while s.http.seen_at("/register").is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        relogin(app);
+    };
+    let (refused, ()) = tokio::join!(s.begin(), locks);
+    assert_eq!(refused.unwrap_err().message(), words::SIGNED_OUT_MEANWHILE);
+}
+
 /// Neither for a document nor with a code or a secret.
 #[tokio::test]
 async fn a_redirect_is_not_followed() {

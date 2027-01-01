@@ -800,6 +800,20 @@ async fn every_level_asks_and_what_is_approved_is_sent() {
     }
 }
 
+/// D-017: a yes said aloud answers for an order the trader heard read out,
+/// never for a request, which has to be read on its card.
+#[tokio::test]
+async fn a_spoken_yes_does_not_answer_for_a_request() {
+    let (h, server) = chat_at("ask", note()).await;
+    let on = json!({"trading_enabled": true, "voice_trading_enabled": true});
+    crate::agent::settings::update(h.ctx(), &object(on)).unwrap();
+    let spoken = json!({"message": "Save a note on SBIN", "surface": "voice"});
+    let (_, asked, raw) = h.chat("/agent/api/chat/stream", spoken).await;
+    assert_eq!(cards(&asked)[0]["tool_name"], ACTION, "{}", raw);
+    assert!(h.ctx().agent.voice().windows.is_empty());
+    assert!(sent(&server).is_empty());
+}
+
 /// A request that cannot be made is no question to the trader: the model is
 /// told, and the answer goes on.
 #[tokio::test]

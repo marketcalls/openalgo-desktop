@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatGptStatus } from '@/api/agent'
-import { render, screen, userEvent } from '@/test/test-utils'
+import { agentQueryKeys, type ChatGptStatus } from '@/api/agent'
+import { act, render, screen, userEvent } from '@/test/test-utils'
 import { ChatGptSignInAgainBanner, SIGN_IN_AGAIN_DISMISSED_KEY } from './ChatGptSignInAgainBanner'
 
 let statusAnswer: ChatGptStatus
@@ -38,7 +38,15 @@ function status(overrides: Partial<ChatGptStatus> = {}): ChatGptStatus {
 
 function wrap(node: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  const view = render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  return { client, ...view }
+}
+
+/** The status was read, or refused, and the banner has drawn what follows from it. */
+async function answered(client: QueryClient) {
+  const key = agentQueryKeys.chatgpt()
+  await vi.waitFor(() => expect(client.getQueryState(key)?.status).not.toBe('pending'))
+  await act(() => new Promise((drawn) => setTimeout(drawn, 20)))
 }
 
 const BANNER = { name: 'Sign in to ChatGPT again' }
@@ -117,18 +125,19 @@ describe('ChatGptSignInAgainBanner', () => {
     ['the trader has signed in again', status({ authorised: true })],
   ])('shows nothing when %s', async (_name, answer) => {
     statusAnswer = answer
-    const { container } = wrap(<ChatGptSignInAgainBanner />)
+    const { client, container } = wrap(<ChatGptSignInAgainBanner />)
 
-    await vi.waitFor(() => expect(statusCalls).toHaveBeenCalled())
-    await Promise.resolve()
+    await answered(client)
+    expect(statusCalls).toHaveBeenCalled()
     expect(container.textContent).toBe('')
   })
 
   it('shows nothing when the status cannot be read', async () => {
     statusFails = true
-    const { container } = wrap(<ChatGptSignInAgainBanner />)
+    const { client, container } = wrap(<ChatGptSignInAgainBanner />)
 
-    await vi.waitFor(() => expect(statusCalls).toHaveBeenCalled())
+    await answered(client)
+    expect(statusCalls).toHaveBeenCalled()
     expect(container.textContent).toBe('')
   })
 
