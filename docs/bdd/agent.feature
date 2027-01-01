@@ -1329,3 +1329,30 @@ Feature: The Agent and the chart Assistant
     When the P&L of one of them is missing
     Then that figure is shown as not reported
     And the card shows no total P&L
+
+  # Source: src-tauri/src/agent/switches.rs
+  # Test: src-tauri/src/agent/chat/tests/switches.rs "an_order_asked_for_with_trading_off_shows_the_switchs_card"
+  # Test: src/components/agent/viz/SettingOffCard.test.tsx "names the switch and where it is, and its button opens that page"
+  @FR-AI-138
+  Scenario: An order is asked for while trading from the Agent is off
+    Given Let the agent place orders is off
+    When the trader asks the Agent to buy
+    Then the answer has a card that names the switch and its page, Agent settings, Trading
+    And its button opens that page
+    And the switch is still off
+
+  # Source: src-tauri/src/agent/settings/policy.rs
+  # Test: src-tauri/src/agent/settings/tests.rs "a_run_is_told_the_switches_that_are_off_on_its_surface"
+  # Test: src-tauri/src/agent/mcp/tests/toolkit.rs "the_switch_and_a_connector_decide_the_toolkit_and_the_section"
+  @FR-AI-138
+  Scenario Outline: The switches the Agent names
+    Given <switch> is off
+    When the trader asks <where>
+    Then the Agent <answer>
+
+    Examples:
+      | switch                                     | where                             | answer             |
+      | Let a spoken request reach the order tools | by voice                          | names the switch   |
+      | Let a spoken request reach the order tools | in the chat                       | does not name it   |
+      | Let the agent use connectors               | with a connector set up           | names the switch   |
+      | Let the agent use connectors               | with no connector set up          | does not name it   |

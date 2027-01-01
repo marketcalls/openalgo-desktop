@@ -36,6 +36,18 @@ taken out of the tool's own answer, and the card is refreshed through
   quotes, depth, candles, positions, holdings, order book, funds). The reads of
   the interactive views join with them.
 
+## The card of a switch that is off
+
+`agent::switches` and `agent::tools::settings_card`, the web's `switches.py`
+and `settings_card.py` (#2754).
+
+- **Three switches**: orders, orders by voice and connectors. The web also
+  names a bot's, a chat app's and the commands' switches; each joins with the
+  part it belongs to.
+- **What a run without order tools is told** keeps the desktop's recorded
+  sentence unless a switch is named. Then it is the web's shorter one, so the
+  Agent points to the switch instead of saying that an order is not possible.
+
 ## Which web commit the tools are recorded from
 
 The Agent's tool descriptions are recorded whole at the commit the Agent was

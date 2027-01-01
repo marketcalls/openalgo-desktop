@@ -139,6 +139,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-135 | `src-tauri/src/agent/views/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-136 | `src/components/agent/viz/snapshot/SnapshotCard.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-137 | `src/components/agent/viz/snapshot/AccountCards.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-138 | `src-tauri/src/agent/switches.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

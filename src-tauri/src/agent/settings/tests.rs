@@ -271,6 +271,23 @@ async fn a_run_reads_the_switches_and_voice_trades_only_under_the_master() {
     );
 }
 
+/// The switches a run names: the spoken surface's own only there, and none
+/// once they are on. The connectors' switch is with the connectors' tests.
+#[tokio::test]
+async fn a_run_is_told_the_switches_that_are_off_on_its_surface() {
+    use crate::agent::contract::tool::Surface;
+    use crate::agent::switches::Switch;
+    let t = ctx();
+    let off = |surface| t.ctx.agent.policy().settings(&t.ctx, surface).switches_off;
+    assert_eq!(off(Surface::Chat), [Switch::Trading]);
+    assert_eq!(off(Surface::Voice), [Switch::Trading, Switch::VoiceTrading]);
+    update(&t.ctx, &body(json!({"trading_enabled": true}))).unwrap();
+    assert!(off(Surface::Chart).is_empty());
+    assert_eq!(off(Surface::Voice), [Switch::VoiceTrading]);
+    update(&t.ctx, &body(json!({"voice_trading_enabled": true}))).unwrap();
+    assert!(off(Surface::Voice).is_empty());
+}
+
 #[tokio::test]
 async fn the_kill_switch_panel_sets_both_halves_and_reads_either() {
     let t = ctx();

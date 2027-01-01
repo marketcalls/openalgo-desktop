@@ -85,6 +85,7 @@ pub mod settings;
 pub mod setup_gate;
 pub mod skills;
 pub mod stream;
+pub mod switches;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod tool_guard;

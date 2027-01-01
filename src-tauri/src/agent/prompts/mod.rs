@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::agent::contract::tool::Surface;
+use crate::agent::switches::{self, Switch};
 
 /// One titled part of the system prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -271,19 +272,32 @@ pub fn sections_for(
 
 /// The session section (the web's `runtime_section`): only what changes
 /// rarely, so the prompt stays the same text from one message to the next.
-pub fn runtime_section(trading_enabled: bool, analyzer_mode: bool) -> PromptSection {
-    let lines = [
-        if trading_enabled {
-            "- Trading is enabled for this session. Order tools are available, every one of them pauses for the operator's approval, and a risk check runs inside the tool after that approval."
-        } else {
-            "- Trading is disabled for this session, so you have no order tools at all. You can research, analyse and explain, and you must say plainly that placing the order is not something you can do here rather than pretending to have done it."
-        },
-        if analyzer_mode {
-            "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. Say so whenever you report an order as placed."
-        } else {
-            "- Analyzer mode is off. An order that is approved reaches the real broker account and real money."
-        },
-    ];
+///
+/// `off` are the trader's switches that keep an ability off, named in a line
+/// of their own ([`switches::prompt_line`]; `card`: the run can show the
+/// card of one). Where one of them keeps orders off, that line says what to
+/// answer about an order.
+fn runtime_section(
+    trading_enabled: bool,
+    analyzer_mode: bool,
+    off: &[Switch],
+    card: bool,
+) -> PromptSection {
+    let trading = if trading_enabled {
+        "- Trading is enabled for this session. Order tools are available, every one of them pauses for the operator's approval, and a risk check runs inside the tool after that approval."
+    } else if switches::orders_named(off) {
+        "- Trading is disabled for this session: you have no order tools."
+    } else {
+        "- Trading is disabled for this session, so you have no order tools at all. You can research, analyse and explain, and you must say plainly that placing the order is not something you can do here rather than pretending to have done it."
+    };
+    let analyzer = if analyzer_mode {
+        "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. Say so whenever you report an order as placed."
+    } else {
+        "- Analyzer mode is off. An order that is approved reaches the real broker account and real money."
+    };
+    let mut lines = vec![trading.to_string()];
+    lines.extend(switches::prompt_line(off, card));
+    lines.push(analyzer.to_string());
     PromptSection {
         // Pinned on the desktop (D-013): this is the section that says
         // whether an approved order reaches the real account, and the web's
@@ -392,6 +406,8 @@ pub struct SystemPrompt<'a> {
     pub surface: Option<Surface>,
     pub trading_enabled: bool,
     pub analyzer_mode: bool,
+    /// The trader's switches that keep an ability of the run off.
+    pub switches_off: &'a [Switch],
     /// The time in IST, or `None` to leave it out.
     pub now: Option<DateTime<Tz>>,
     /// The trader's replacement prompt (Agent settings).
@@ -412,13 +428,20 @@ pub struct SystemPrompt<'a> {
 
 /// One run's system prompt (the web's `build_system_prompt`).
 pub fn build_system_prompt(p: &SystemPrompt<'_>) -> String {
+    let surface = p.surface.unwrap_or(Surface::Chat);
     let mut sections = sections_for(
-        p.surface.unwrap_or(Surface::Chat),
+        surface,
         &p.extra_sections,
         p.override_text,
         p.voice_agent_name,
     );
-    sections.push(runtime_section(p.trading_enabled, p.analyzer_mode));
+    sections.push(runtime_section(
+        p.trading_enabled,
+        p.analyzer_mode,
+        p.switches_off,
+        // A spoken answer shows no card.
+        surface != Surface::Voice,
+    ));
     sections.extend(volatile_section(p.now, &p.extra_runtime_lines));
     sections.sort_by_key(|s| s.order);
     if let Some((http, ws)) = &p.addresses {
@@ -559,6 +582,31 @@ mod tests {
         assert!(p.contains(
             "Analyzer mode is off. An order that is approved reaches the real broker account"
         ));
+    }
+
+    /// The web's session section with the platform's switch off
+    /// (`runtime_section`): the switch and its page take the place of saying
+    /// that an order is not possible here.
+    #[test]
+    fn a_switch_that_keeps_orders_off_is_named_with_its_page() {
+        let session = |surface: Surface, off: &[Switch]| {
+            let prompt = build_system_prompt(&SystemPrompt {
+                surface: Some(surface),
+                switches_off: off,
+                ..Default::default()
+            });
+            let from = prompt.split("THIS SESSION\n").nth(1).unwrap().to_string();
+            from.split("\n\n").next().unwrap().to_string()
+        };
+        assert_eq!(
+            session(Surface::Chat, &[Switch::Trading]),
+            "- Trading is disabled for this session: you have no order tools.\n- Switches off: \"Let the agent place orders\" [trading] in Agent settings, Trading. If one blocks a request, name it and its page in one line, call show_setting with its [name] and offer the closest thing; never turn one on or say it was done.\n- Analyzer mode is off. An order that is approved reaches the real broker account and real money."
+        );
+        // No card on the spoken surface, so the model is not sent to one.
+        assert!(!session(Surface::Voice, &[Switch::Trading]).contains("show_setting"));
+        // The connectors' switch says nothing about orders.
+        let connectors = session(Surface::Chat, &[Switch::Connectors]);
+        assert!(connectors.contains("placing the order is not something you can do here"));
     }
 
     /// Maintainer, 2026-10-27: OpenAlgo runs on the trader's computer, at

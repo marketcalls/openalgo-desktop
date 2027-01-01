@@ -53,6 +53,7 @@ fn run(h: &H, session: &str) -> ToolCtx {
             trading_enabled: true,
             ..Default::default()
         },
+        switches_off: Vec::new(),
         analyzer_mode: false,
         operator_message: String::new(),
         operator_history: String::new(),

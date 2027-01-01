@@ -13,6 +13,7 @@
 //! cancellation token.
 
 use super::viz::VizSink;
+use crate::agent::switches::Switch;
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -287,6 +288,9 @@ pub struct ToolCtx {
     /// a result.
     pub api_key: Secret,
     pub caps: Capabilities,
+    /// The trader's switches that keep an ability of this run off, for the
+    /// card that names one (`tools::settings_card`).
+    pub switches_off: Vec<Switch>,
     /// Analyzer mode when the run was built (the risk guard and the prompt;
     /// it never selects tools).
     pub analyzer_mode: bool,
@@ -322,6 +326,7 @@ impl ToolCtx {
             user_id: user.to_string(),
             api_key,
             caps: Capabilities::default(),
+            switches_off: Vec::new(),
             analyzer_mode: false,
             operator_message: String::new(),
             operator_history: String::new(),

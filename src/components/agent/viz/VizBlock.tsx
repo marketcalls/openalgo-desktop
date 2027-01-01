@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `setting_off` | a card that opens the page of a switch that is off | new here |
  * | `snapshot` | a card for what a read returned; the live quotes card once it goes live | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
@@ -43,6 +44,7 @@ import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
+import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
@@ -148,6 +150,8 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
           className={className}
         />
       )
+    case SETTING_OFF_VIZ:
+      return <SettingOffCard spec={item.spec} className={className} />
     case 'payoff':
       // The card computes the curve with strategyMath and draws it with the
       // /strategybuilder chart, so nothing about the payoff lives here.

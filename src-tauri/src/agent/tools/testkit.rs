@@ -178,6 +178,7 @@ impl Kit {
             user_id: "trader".into(),
             api_key: Secret::new(self.key.clone()),
             caps: Capabilities::default(),
+            switches_off: Vec::new(),
             analyzer_mode: false,
             operator_message: String::new(),
             operator_history: String::new(),

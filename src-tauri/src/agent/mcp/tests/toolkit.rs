@@ -454,8 +454,17 @@ fn a_malformed_spec_is_refused() {
 async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     use crate::agent::contract::policy::RunPolicy;
     use crate::agent::settings::{policy::SettingsPolicy, update};
+    use crate::agent::switches::Switch;
     let s = setup();
     let app = &s.t.ctx;
+    // The run names the switch only while it keeps a connector off.
+    let named = || {
+        SettingsPolicy
+            .settings(app, Surface::Chat)
+            .switches_off
+            .contains(&Switch::Connectors)
+    };
+    assert!(!named());
     let caps_on = |surface| Capabilities {
         mcp_enabled: SettingsPolicy.settings(app, surface).mcp_enabled,
         ..Default::default()
@@ -476,6 +485,7 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     update(app, &off).unwrap();
     let caps = caps_on(Surface::Chat);
     assert!(!caps.mcp_enabled);
+    assert!(named());
     let groups = crate::agent::tools::select(
         crate::agent::tools::TOOLKITS,
         &ctx(app.clone(), Surface::Chat, caps),
@@ -490,6 +500,8 @@ async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     let server = Arc::new(FakeServer::default());
     install(app.agent.mcp(), vec![], &server, &s.clock);
     assert!(!SettingsPolicy.settings(app, Surface::Chat).mcp_enabled);
+    update(app, &off).unwrap();
+    assert!(!named(), "there is no connector to turn on");
 }
 
 // --------------------------------------------------------- the prompt

@@ -336,7 +336,39 @@
         ]
       },
       "needs_approval": false
+    },
+    "show_setting": {
+      "description": "Show a card naming a switch that keeps what was asked for off, with a\nbutton to its page. It changes no setting.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "switch": {
+            "type": "string",
+            "description": "The switch's [name] in THIS SESSION, such as ``trading``."
+          }
+        },
+        "required": [
+          "switch"
+        ]
+      },
+      "needs_approval": false
     }
   },
-  "toolkits": []
+  "toolkits": [
+    {
+      "key": "settings_card",
+      "class": "SettingsCardToolkit",
+      "module": "services.agent.tools.settings_card",
+      "order": 90,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [],
+      "description": "Name a switch that keeps an ability off, with a button to its page. Changes no setting.",
+      "tools": [
+        "show_setting"
+      ]
+    }
+  ]
 }

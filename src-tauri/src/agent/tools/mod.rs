@@ -37,6 +37,7 @@ pub mod orders;
 pub mod price_reference;
 pub mod save_card;
 pub mod service;
+pub mod settings_card;
 pub mod skills;
 pub mod snapshot_cards;
 #[cfg(test)]
@@ -79,6 +80,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.
     mcp::GROUP,
+    // Order 90, chat and chart, only while a switch is off.
+    settings_card::GROUP,
 ];
 
 /// The groups a run is offered, ordered by `order` then `key`.
@@ -148,6 +151,7 @@ pub(crate) mod testing {
             user_id: "trader".into(),
             api_key: Secret::new("test-key"),
             caps,
+            switches_off: Vec::new(),
             analyzer_mode: false,
             operator_message: String::new(),
             operator_history: String::new(),

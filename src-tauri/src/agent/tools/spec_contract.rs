@@ -192,6 +192,7 @@ pub fn all_capabilities() -> Capabilities {
 mod tests {
     use super::*;
     use crate::agent::mcp::testing as mcp;
+    use crate::agent::switches::Switch;
     use crate::agent::tools::{build_tools, testing};
 
     #[test]
@@ -224,7 +225,9 @@ mod tests {
                 .into_iter()
                 .find(|s| group.surfaces.contains(*s))
                 .unwrap_or(Surface::Chat);
-            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            let mut ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            // The card that names a switch is offered while one is off.
+            ctx.switches_off = vec![Switch::Connectors];
             assert_toolkit(group, &ctx);
         }
         for surface in SURFACES {
