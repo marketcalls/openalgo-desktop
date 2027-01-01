@@ -16,7 +16,7 @@
 use super::{path_id, refused, Caller, PageAskCaller, PageCaller};
 use crate::agent::apps::reach::{self, INVALID_PARAMS};
 use crate::agent::apps::requests::{self, PageRequest, MAX_BODY_BYTES};
-use crate::agent::apps::serving::{self, FRAME_PAGE, FRAME_PERMISSIONS};
+use crate::agent::apps::serving::{self, FRAME_HEADERS, FRAME_PAGE};
 use crate::agent::reply::Refusal;
 use crate::server::envelope::json_response;
 use crate::server::middleware::source_of;
@@ -40,21 +40,6 @@ static AS_DATA: [(HeaderName, &str); 4] = [
     (
         header::CONTENT_SECURITY_POLICY,
         "default-src 'none'; sandbox",
-    ),
-    (
-        HeaderName::from_static("cross-origin-resource-policy"),
-        "same-origin",
-    ),
-    (header::CACHE_CONTROL, "private, no-store"),
-];
-
-static AS_FRAME: [(HeaderName, &str); 6] = [
-    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
-    (header::REFERRER_POLICY, "no-referrer"),
-    (
-        HeaderName::from_static("permissions-policy"),
-        FRAME_PERMISSIONS,
     ),
     (
         HeaderName::from_static("cross-origin-resource-policy"),
@@ -150,7 +135,7 @@ pub async fn frame(
     let Ok(policy) = policy else {
         return refused(reach::not_found());
     };
-    let mut response = with(Html(FRAME_PAGE).into_response(), &AS_FRAME);
+    let mut response = with(Html(FRAME_PAGE).into_response(), &FRAME_HEADERS);
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     response

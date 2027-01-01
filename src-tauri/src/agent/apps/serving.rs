@@ -12,6 +12,7 @@ use super::policy::{Network, Place};
 use super::reach;
 use crate::agent::reply::Refusal;
 use crate::state::AppState;
+use axum::http::{header, HeaderName};
 use serde_json::{json, Value};
 
 /// The frame's page. It takes one message, from the chat that holds the
@@ -39,7 +40,25 @@ pub const FRAME_PAGE: &str = r#"<!DOCTYPE html>
 /// What the frame's page may not use, whatever OpenAlgo's own pages may: no
 /// microphone, camera, clipboard, screen or place, and nothing that asks the
 /// trader for one.
-pub const FRAME_PERMISSIONS: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()";
+const FRAME_PERMISSIONS: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()";
+
+/// What the frame is sent with besides its policy. Its policy is what lets
+/// OpenAlgo frame it; the older header says the same to a browser that reads
+/// only that one.
+pub static FRAME_HEADERS: [(HeaderName, &str); 6] = [
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+    (header::REFERRER_POLICY, "no-referrer"),
+    (
+        HeaderName::from_static("permissions-policy"),
+        FRAME_PERMISSIONS,
+    ),
+    (
+        HeaderName::from_static("cross-origin-resource-policy"),
+        "same-origin",
+    ),
+    (header::CACHE_CONTROL, "private, no-store"),
+];
 
 /// A page of the trader's chat as the chat writes it into a frame, for
 /// somebody who looks at it on this computer (`seen_here`) or elsewhere.

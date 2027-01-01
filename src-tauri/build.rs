@@ -34,4 +34,15 @@ fn tauri_app() {
     if let Err(e) = tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app)) {
         panic!("tauri build failed: {e:#}");
     }
+    // Tauri gives its manifest to the app's own binary alone. An example with
+    // a window (examples/window_frame) needs the one line of it without which
+    // Windows does not load a program that shows a dialog.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-examples=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-examples=/MANIFESTDEPENDENCY:type='win32' \
+             name='Microsoft.Windows.Common-Controls' version='6.0.0.0' \
+             processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        );
+    }
 }

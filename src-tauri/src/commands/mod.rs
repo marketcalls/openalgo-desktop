@@ -13,6 +13,7 @@
 //! | `restart_to_update` | signed-in user, the main window on the app's own page | install the downloaded, verified update and restart (`services::update` decides; it asks again if new activity appeared) |
 
 pub mod downloads;
+pub mod frames;
 pub mod quit;
 mod save_card;
 

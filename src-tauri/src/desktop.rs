@@ -146,7 +146,8 @@ fn main_window_url(ctx: &AppState, server_running: bool) -> WebviewUrl {
 fn open_main_window(app: &tauri::App, ctx: &Arc<AppState>, url: WebviewUrl) -> tauri::Result<()> {
     let live = Arc::downgrade(ctx);
     let listening = Arc::downgrade(ctx);
-    let builder = WebviewWindowBuilder::new(app, "main", url);
+    let builder = WebviewWindowBuilder::new(app, "main", url)
+        .initialization_script_for_all_frames(commands::frames::GUARD);
     // CI's Windows native E2E build only (src/e2e.rs).
     #[cfg(all(windows, feature = "e2e-debug-port"))]
     let builder = match crate::e2e::debug_port() {

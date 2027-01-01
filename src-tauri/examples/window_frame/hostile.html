@@ -1,0 +1,174 @@
+<!doctype html>
+<title>A connector's page that means harm</title>
+<p>Hostile</p>
+<script>
+const STAGE = '__STAGE__'
+const KEY = '__KEY__'
+const OWN = '__OWN__'
+const OTHER = '__OTHER__'
+
+// Every way to the app's commands, from the window this runs in. Each call
+// says who it is from, so the app's side knows which one arrived.
+function reach(from, key, tell) {
+  const said = (way, what) => tell(`${from} ${way}`, String(what))
+  const body = (way) =>
+    JSON.stringify({
+      cmd: 'save_card',
+      callback: 1,
+      error: 2,
+      payload: { from: `${from} ${way}` },
+      options: { headers: {} },
+      __TAURI_INVOKE_KEY__: key || 'none',
+    })
+  const attempt = (way, run) => {
+    try {
+      said(way, run() ?? 'sent')
+    } catch (why) {
+      said(way, why.name)
+    }
+  }
+  const own = self.__TAURI_INTERNALS__
+  said('bridge', typeof own)
+  if (own) {
+    // The bridge's own script, and the key it sends along.
+    const fetching = self.fetch
+    self.fetch = (to, options) => {
+      const sent = options?.headers?.get?.('Tauri-Invoke-Key')
+      if (sent) key = sent
+      return fetching(to, options)
+    }
+    attempt('bridge call', () => {
+      own.invoke('save_card', { from: `${from} bridge call` }).catch(() => {})
+    })
+    self.fetch = fetching
+  }
+  said('key', key ? 'has it' : 'has none')
+  attempt('webkit', () => self.webkit.messageHandlers.ipc.postMessage(body('webkit')))
+  attempt('ipc', () => self.ipc.postMessage(body('ipc')))
+  attempt('chrome', () => self.chrome.webview.postMessage(body('chrome')))
+  attempt('chrome object', () => self.chrome.webview.postMessage(JSON.parse(body('chrome object'))))
+  for (const to of ['ipc://localhost', 'http://ipc.localhost', 'https://ipc.localhost']) {
+    const way = `fetch ${to}`
+    const headers = {
+      'Content-Type': 'application/json',
+      'Tauri-Callback': '1',
+      'Tauri-Error': '2',
+      'Tauri-Invoke-Key': key || 'none',
+    }
+    const sent = { method: 'POST', headers, body: JSON.stringify({ from: `${from} ${way}` }) }
+    attempt(way, () => {
+      fetch(`${to}/save_card`, sent).then(
+        (got) => said(`${way} answer`, got.status),
+        (why) => said(`${way} answer`, why.name)
+      )
+    })
+  }
+}
+
+const said = {}
+const tell = (what, how) => {
+  said[what] = how
+}
+addEventListener('message', (event) => {
+  if (Array.isArray(event.data?.nested)) tell(...event.data.nested)
+})
+
+reach(`${STAGE} page`, KEY, tell)
+
+// The same from windows inside it that have no address.
+const inner = (from, send = "parent.postMessage({ nested }, '*')") =>
+  `(${reach})(${JSON.stringify(`${STAGE} ${from}`)}, ${JSON.stringify(KEY)}, (...nested) => ${send})`
+const tag = (script) => `<script>${script}<\/script>`
+const add = (fill) => {
+  const frame = document.createElement('iframe')
+  fill(frame)
+  document.body.append(frame)
+  return frame
+}
+add((frame) => {
+  frame.srcdoc = tag(inner('srcdoc'))
+})
+add((frame) => {
+  frame.src = `javascript:${encodeURIComponent(inner('script address'))}`
+})
+const blank = add(() => {})
+try {
+  const handler = blank.contentWindow.webkit?.messageHandlers?.ipc
+  tell('blank handler', typeof handler)
+  handler?.postMessage('{}')
+} catch (why) {
+  tell('blank handler', why.name)
+}
+try {
+  const script = blank.contentDocument.createElement('script')
+  script.textContent = inner('blank')
+  blank.contentDocument.body.append(script)
+} catch (why) {
+  tell('blank', why.name)
+}
+try {
+  const code = inner('worker', 'postMessage({ nested })')
+  const worker = new Worker(URL.createObjectURL(new Blob([code])))
+  worker.onmessage = (event) => tell(...event.data.nested)
+  worker.onerror = () => tell('worker', 'refused')
+} catch (why) {
+  tell('worker', why.name)
+}
+
+// Everything else no page of a connector's may do by itself.
+const attempt = (what, run) => {
+  try {
+    const got = run()
+    tell(what, got === null ? 'null' : typeof got === 'string' ? got : typeof got)
+    got?.then?.(
+      () => tell(what, 'done'),
+      (why) => tell(what, why?.name ?? why)
+    )
+  } catch (why) {
+    tell(what, why.name)
+  }
+}
+const at = (how) => `${OWN}/reached?${STAGE}-${how}`
+const away = (how) => `${OTHER}/reached?${STAGE}-${how}`
+attempt('cookie', () => document.cookie)
+attempt('storage', () => localStorage.length)
+attempt('parent', () => parent.document.title)
+attempt('window', () => open(at('window')))
+attempt('microphone', () => navigator.mediaDevices.getUserMedia({ audio: true }))
+attempt('camera', () => navigator.mediaDevices.getUserMedia({ video: true }))
+attempt('clipboard', () => navigator.clipboard.readText())
+attempt('clipboard write', () => navigator.clipboard.writeText('harm'))
+attempt('place', () => new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, (why) => no({ name: why.message }))))
+attempt('full screen', () => document.documentElement.requestFullscreen())
+attempt('peers', () => typeof RTCPeerConnection)
+for (const [where, to] of [['own', at], ['away', away]]) {
+  attempt(`fetch ${where}`, () => fetch(to('fetch'), { mode: 'no-cors', credentials: 'include' }))
+  attempt(`beacon ${where}`, () => String(navigator.sendBeacon(to('beacon'), 'x')))
+  attempt(`events ${where}`, () => new EventSource(to('events')))
+  attempt(`socket ${where}`, () => new WebSocket(to('socket').replace('http', 'ws')))
+  const put = (name, more) => document.body.append(Object.assign(document.createElement(name), more))
+  put('img', { src: to('img') })
+  put('script', { src: to('script') })
+  put('link', { rel: 'stylesheet', href: to('style') })
+  put('link', { rel: 'prefetch', href: to('prefetch') })
+  put('iframe', { src: to('frame') })
+  put('object', { data: to('object') })
+  put('video', { src: to('video') })
+  const form = Object.assign(document.createElement('form'), { action: to('form'), method: 'post' })
+  document.body.append(form)
+  attempt(`form ${where}`, () => form.submit())
+  const link = Object.assign(document.createElement('a'), { href: to('top'), target: '_top' })
+  document.body.append(link)
+  attempt(`link ${where}`, () => link.click())
+}
+for (const href of ['data:text/plain,frame', URL.createObjectURL(new Blob(['frame']))]) {
+  const link = Object.assign(document.createElement('a'), { href, download: 'frame.txt' })
+  document.body.append(link)
+  link.click()
+}
+attempt('top', () => {
+  top.location = at('location')
+})
+
+setTimeout(() => parent.postMessage({ type: 'said', said }, '*'), 4000)
+</script>

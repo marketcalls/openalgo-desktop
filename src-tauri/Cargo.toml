@@ -321,6 +321,11 @@ required-features = ["e2e-broker"]
 name = "window_downloads"
 required-features = ["desktop"]
 
+# A connector's page in a real window of the app's (examples/window_frame).
+[[example]]
+name = "window_frame"
+required-features = ["desktop"]
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
