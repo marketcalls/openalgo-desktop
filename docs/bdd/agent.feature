@@ -429,6 +429,17 @@ Feature: The Agent and the chart Assistant
     Then it is called "Desk" and has its look
     And it cannot answer in the chat of another bot
 
+  # Source: src-tauri/src/agent/tools/mod.rs
+  # Test: src-tauri/src/agent/tools/chart/tests.rs "the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading"
+  # Test: src-tauri/src/agent/skills/tests.rs "the_skills_section_lists_both_skills_on_chat_and_beside_the_chart"
+  # Test: src-tauri/src/agent/skills/tests.rs "every_tool_a_skill_note_names_is_offered_where_the_skill_is"
+  @FR-AI-291
+  Scenario: A flow written beside the chart
+    Given the Flow skill is on for the built-in bot
+    When the trader asks the Assistant beside the chart for a flow
+    Then it reads the same guide and has the same tools as in a chat
+    And the flow waits for the trader's approval as in a chat, and is saved switched off
+
   # Source: src-tauri/src/agent/bots/memory/service.rs
   # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "a_fact_it_is_asked_to_remember_is_in_its_next_chat_and_in_no_other_bots"
   # Test: src-tauri/src/agent/bots/memory/tests.rs "each_bot_and_each_trader_has_its_own"
@@ -3147,14 +3158,14 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/tools/flow_gen.rs
   # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "saving_pauses_for_approval_with_a_card_that_shows_the_whole_workflow"
-  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice"
+  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "offered_on_chat_and_the_chart_with_any_capabilities_never_on_voice"
   @FR-AI-23
   Scenario: The Agent writes a workflow
-    Given the trader asked on the Agent page for a workflow
+    Given the trader asked on the Agent page or beside the chart for a workflow
     When the Agent wants to save it
     Then a card shows the whole workflow, line by line, and nothing is saved yet
     And after the approval the workflow is in Flow, switched off
-    And the Assistant and voice cannot save a workflow at all
+    And a spoken answer cannot save a workflow at all
 
   # Source: src-tauri/src/agent/tools/openscript_gen.rs
   # Test: src-tauri/src/agent/tools/openscript_gen/tests.rs "an_approved_save_lands_in_the_store_and_nothing_before"

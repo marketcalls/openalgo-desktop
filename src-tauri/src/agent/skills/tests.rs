@@ -546,8 +546,8 @@ fn the_real_registry_never_reaches_a_surface_the_toolkit_is_not_built_for() {
 
 /// Every tool a skill's notes name, that exists at all, is offered on every
 /// surface the skill is: flow-builder's `validate_flow` and `save_flow` on
-/// chat, with every capability combination (the entry waited for the Flow
-/// toolkit for this reason).
+/// chat and beside the chart, with every capability combination (the entry
+/// waited for the Flow toolkit for this reason).
 #[tokio::test]
 async fn every_tool_a_skill_note_names_is_offered_where_the_skill_is() {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
@@ -913,7 +913,7 @@ fn the_flow_builder_entry_is_the_webs() {
     let spec = &registry::FLOW_BUILDER;
     assert_eq!(spec.name, "flow-builder");
     assert_eq!(spec.folder, ".claude/skills/flow-builder");
-    assert_eq!(spec.surfaces, Surfaces::CHAT_ONLY);
+    assert_eq!(spec.surfaces, Surfaces::CHAT_AND_CHART);
     assert_eq!(spec.agent_notes, WEB_NOTES);
     assert_eq!(spec.reference_dirs, ["reference", "references"]);
     assert_eq!(spec.reference_suffixes, [".md", ".txt", ".json"]);
@@ -932,10 +932,10 @@ fn the_flow_builder_entry_is_the_webs() {
 }
 
 /// The web's `test_flow_builder_is_not_offered_where_the_flow_tools_are_not`:
-/// chat only, as the Flow toolkit is.
+/// on chat and beside the chart, as the Flow toolkit is.
 #[test]
 fn flow_builder_is_not_offered_where_the_flow_tools_are_not() {
-    assert!(shipped_one("flow-builder", Surface::Chart).is_none());
+    assert!(shipped_one("flow-builder", Surface::Chart).is_some());
     assert!(shipped_one("flow-builder", Surface::Voice).is_none());
     assert!(shipped_one("openscript", Surface::Voice).is_none());
     let flow = &crate::agent::tools::flow_gen::GROUP;
@@ -947,11 +947,10 @@ fn flow_builder_is_not_offered_where_the_flow_tools_are_not() {
     }
 }
 
-/// A-37: the chat prompt lists both skills, flow-builder with its
-/// description and its notes; the chart panel lists only openscript; voice
-/// none.
+/// A-37: the prompt lists both skills, flow-builder with its description and
+/// its notes, on the conversation page and beside the chart; voice none.
 #[test]
-fn the_skills_section_lists_flow_builder_on_chat_only() {
+fn the_skills_section_lists_both_skills_on_chat_and_beside_the_chart() {
     let chat = section(shipped(), Surface::Chat).unwrap().render();
     let flow = shipped_one("flow-builder", Surface::Chat)
         .unwrap()
@@ -961,7 +960,7 @@ fn the_skills_section_lists_flow_builder_on_chat_only() {
     assert!(chat.contains("Here: You cannot run validate.py, curl or SQL. Validate with validate_flow instead of validate.py, and save with save_flow instead of the import route;"));
     assert!(chat.find("- openscript:") < chat.find("- flow-builder:"));
     let chart = section(shipped(), Surface::Chart).unwrap().render();
-    assert!(chart.contains("- openscript:") && !chart.contains("flow-builder"));
+    assert_eq!(chart, chat);
     assert!(section(shipped(), Surface::Voice).is_none());
 }
 

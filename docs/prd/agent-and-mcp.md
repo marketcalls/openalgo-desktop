@@ -72,6 +72,7 @@ change decide what is sent.
 - **FR-AI-107** Every chat belongs to one bot and is listed under it. `/agent?bot=<number>` opens a new chat with a bot; a spoken question in a bot's chat is answered by that bot. (`src/components/agent/ConversationSidebar.tsx`)
 - **FR-AI-108** A bot's settings open beside the chat. A change shows at once, and is taken back with the reason when it could not be saved; every open window learns of it. (`src/components/agent/bot-panel/BotSidePanel.tsx`)
 - **FR-AI-109** The Assistant beside the chart is the built-in bot, with its name, look, model and switches, and answers in no other bot's chat. (`src/components/trading/AgentPanel.tsx`)
+- **FR-AI-291** The Assistant beside the chart has every tool and every skill of the built-in bot's chats, besides the chart's own. A flow is checked and saved there by the same rules as in a chat, and switched off. (`src-tauri/src/agent/tools/mod.rs`)
 - **FR-AI-290** A bot whose account tools are off is told nothing of the account by its other tools either: not by a payoff diagram, an instrument card, an order watch, or the answer to an order. Its orders are still checked against the position and the funds, and the answer then leaves those figures out. (`src-tauri/src/agent/tools/service.rs`)
 
 ### What a bot keeps and may save

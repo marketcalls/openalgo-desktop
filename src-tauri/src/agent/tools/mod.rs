@@ -12,8 +12,8 @@
 //! toolkit is pinned against the web by `spec_contract`.
 //!
 //! Python strategy generation (`strategy_gen`) is not in this version
-//! (maintainer, 2026-10-27). Flow (`flow_gen`) came with 1.0.5, chat surface
-//! only, as on the web.
+//! (maintainer, 2026-10-27). Every toolkit of the conversation page is beside
+//! the chart too, as on the web (openalgo#2750).
 
 pub mod account;
 pub mod answer;
@@ -88,7 +88,7 @@ pub const TOOLKITS: &[ToolGroup] = &[
     skill_card::GROUP,
     // Order 65, chat and chart.
     openscript_gen::GROUP,
-    // Order 70, chat only.
+    // Order 70, chat and chart.
     flow_gen::GROUP,
     // Order 75, chat and chart.
     memory::GROUP,
