@@ -76,7 +76,7 @@ fn keep_it(c: &Connection, chat: i64, m: Sent<'_>) -> Kept {
         content: m.content,
         options: &m.options,
         files: &m.files,
-        attachments: Some(&attachments).filter(|_| !m.files.is_empty()),
+        attachments: (!m.files.is_empty()).then_some(&attachments),
     };
     keep(c, &new, m.at).unwrap()
 }

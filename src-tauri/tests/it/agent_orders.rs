@@ -54,7 +54,7 @@ fn run(h: &H, session: &str) -> ToolCtx {
             ..Default::default()
         },
         analyzer_mode: false,
-        operator_message: String::new(),
+        operator_message: Default::default(),
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
