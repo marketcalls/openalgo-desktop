@@ -61,7 +61,7 @@ impl Turn<'_> {
             self.take_in(sent_in, out).await;
             let end = match self.ask(out).await {
                 Ok(end) => end,
-                Err(frame) => return LoopEnd::Failed(frame),
+                Err(frame) => return LoopEnd::Failed(*frame),
             };
             if let Some(usage) = end.captured_usage.as_ref() {
                 if let Some(f) = self.meter.record(Totals::from_genai(usage), self.model) {
@@ -142,7 +142,7 @@ impl Turn<'_> {
     /// answer that was cut off comes back as a failure: what was shown
     /// stays, and no tool call is taken from it, since its arguments may be
     /// incomplete.
-    async fn ask(&mut self, out: &mut FrameOut) -> Result<StreamEnd, Frame> {
+    async fn ask(&mut self, out: &mut FrameOut) -> Result<StreamEnd, Box<Frame>> {
         let mut messages = self.history.to_vec();
         messages.extend(self.messages.iter().cloned());
         // Marked on this request only: the stored run keeps no breakpoint.
@@ -156,12 +156,12 @@ impl Turn<'_> {
         let mut stream = match opened {
             Ok(r) => r.stream,
             Err(StreamOpenError::Credentials(e)) => {
-                return Err(Frame::Error {
+                return Err(Box::new(Frame::Error {
                     message: e.message().to_string(),
                     kind: e.kind(),
-                })
+                }))
             }
-            Err(StreamOpenError::Provider(e)) => return Err(self.provider_error(&e)),
+            Err(StreamOpenError::Provider(e)) => return Err(Box::new(self.provider_error(&e))),
         };
         let mut words = Words::new(self.sent.cover());
         let mut end = None;
@@ -181,11 +181,11 @@ impl Turn<'_> {
                 Ok(_) => {}
                 Err(e) => {
                     words.end(out);
-                    return Err(if begun && broken(&e) {
+                    return Err(Box::new(if begun && broken(&e) {
                         self.cut_off(&e.to_string())
                     } else {
                         self.provider_error(&e)
-                    });
+                    }));
                 }
             }
         }
@@ -193,7 +193,8 @@ impl Turn<'_> {
         // Only an answer the provider finished has an end
         // (vendor/genai-0.7.1/VENDORED.md, 5).
         let Some(mut end) = end else {
-            return Err(self.cut_off("The stream ended before the answer did."));
+            let cut_off = self.cut_off("The stream ended before the answer did.");
+            return Err(Box::new(cut_off));
         };
         end.captured_content = end
             .captured_content

@@ -140,10 +140,10 @@ async fn the_ninth_question_reads_a_summary_of_the_first_four() {
     let ninth = ask(&h, Some(conv), "question 8", Reply::Text(vec!["Yes."])).await;
     assert_eq!(
         types(&ninth),
-        ["start", "compaction", "token", "usage", "done"]
+        ["compaction", "start", "token", "usage", "done"]
     );
     assert_eq!(
-        ninth[1],
+        ninth[0],
         json!({"type": "compaction", "by": "auto", "message_id": row.id, "summary": SUMMARY})
     );
     let tenth = ask(&h, Some(conv), "question 9", Reply::Text(vec!["Yes."])).await;
@@ -337,7 +337,7 @@ async fn no_summary_is_written_past_the_monthly_limit() {
     let f = ask(&h, Some(conv), "question 8", Reply::Text(vec!["Yes."])).await;
     assert_eq!(
         types(&f),
-        ["start", "compaction", "notice", "token", "usage", "done"]
+        ["compaction", "notice", "start", "token", "usage", "done"]
     );
 }
 
