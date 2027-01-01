@@ -57,4 +57,17 @@ pub struct StreamerCapturedData {
 	pub thought_signatures: Option<Vec<String>>,
 }
 
+impl StreamerCapturedData {
+	/// Whether the answer is whole, now that its stream is over.
+	///
+	/// A stop reason makes it whole, whether the end mark (`[DONE]`, `message_stop`) followed it
+	/// (`marked`) or not; an empty one, which some gateways send with every chunk, says nothing.
+	/// The mark alone ends the stream and not the answer: it is enough for text, but a tool call
+	/// without a stop reason may have arguments missing.
+	pub fn is_whole(&self, marked: bool) -> bool {
+		let has_reason = self.stop_reason.as_deref().is_some_and(|reason| !reason.is_empty());
+		has_reason || (marked && self.tool_calls.is_none())
+	}
+}
+
 // endregion: --- Streamer Captured Data

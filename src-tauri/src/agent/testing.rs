@@ -31,6 +31,8 @@ pub enum Reply {
     Fail(u16, &'static str),
     /// A raw SSE body (the Responses stream).
     Raw(String),
+    /// A raw SSE body whose connection drops before its end.
+    Dropped(String),
     /// Hold the stream open, sending nothing, until the client closes it.
     Hang,
     /// Say this, wait until the test lets it go on, then answer the rest.
@@ -181,6 +183,8 @@ async fn serve(
         .pop_front()
         .unwrap_or(Reply::Text(vec!["(no script)"]));
     open.0.seen.send_modify(|c| *c += 1);
+    // What the head promises beyond the body that is sent.
+    let missing = usize::from(matches!(reply, Reply::Dropped(_)));
     let (status, payload) = match reply {
         Reply::Fail(status, body) => (status, body.to_string()),
         Reply::Hang => {
@@ -205,7 +209,7 @@ async fn serve(
             let _ = sock.shutdown().await;
             return;
         }
-        Reply::Raw(sse) => (200, sse),
+        Reply::Raw(sse) | Reply::Dropped(sse) => (200, sse),
         other => (200, chat_completions(&other)),
     };
     let kind = if status == 200 {
@@ -217,14 +221,15 @@ async fn serve(
         "HTTP/1.1 {} X\r\nContent-Type: {}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         status,
         kind,
-        payload.len()
+        payload.len() + missing
     );
     let _ = sock.write_all(head.as_bytes()).await;
     let _ = sock.write_all(payload.as_bytes()).await;
     let _ = sock.shutdown().await;
 }
 
-fn chunk(delta: Value, finish: Option<&str>) -> String {
+/// One chat-completions event.
+pub(crate) fn chunk(delta: Value, finish: Option<&str>) -> String {
     let v = json!({
         "id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": "gpt-fake",
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]

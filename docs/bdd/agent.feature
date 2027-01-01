@@ -227,6 +227,36 @@ Feature: The Agent and the chart Assistant
     And the model was asked once
     And the finished answer is stored in the conversation
 
+  # Source: src-tauri/src/agent/run/turn.rs
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "an_answer_cut_off_is_kept_and_said_to_be_incomplete"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "no_call_of_a_stream_that_was_cut_off_runs_or_asks"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "an_order_needs_a_finish_reason_and_text_does_not"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "a_finish_reason_has_to_say_that_the_answer_is_finished"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "half_an_event_cuts_an_answer_off_and_a_reported_failure_does_not"
+  @FR-AI-84
+  Scenario Outline: The provider stops in the middle of an answer
+    Given the provider has sent <a part>
+    When its stream ends before the answer does
+    Then what was shown stays in the conversation
+    And the trader reads that the answer is not complete, also after opening the conversation again
+    And no tool is run and no order is asked for
+
+    Examples:
+      | a part                              |
+      | the beginning of a text             |
+      | an order without its finish reason  |
+      | a tool call without a finish reason |
+
+  # Source: src-tauri/src/agent/run/turn.rs
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "a_finished_answer_is_whole_without_its_end_mark"
+  # Test: src-tauri/src/agent/chat/tests/stream_ends.rs "a_finished_order_is_asked_for_without_its_end_mark"
+  @FR-AI-84
+  Scenario: The connection drops right after a finished answer
+    Given the provider has sent a whole answer and its finish reason
+    When the connection drops before the end of the stream
+    Then the answer is kept, counted and known to the next question
+    And an order in it is asked for on its card
+
   # Source: src/components/agent/ConversationSidebar.tsx
   # Test: src/components/agent/ConversationSidebar.test.tsx "leaves every chat to use while the one on screen answers, and marks those answering"
   # Test: src/pages/agent/AgentChat.address.test.tsx "opens another chat, or a new one, while an answer is being written"

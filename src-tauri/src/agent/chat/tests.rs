@@ -20,6 +20,7 @@ mod live;
 mod model;
 mod sent_key;
 mod session_end;
+mod stream_ends;
 mod web;
 
 const USER: &str = "trader";

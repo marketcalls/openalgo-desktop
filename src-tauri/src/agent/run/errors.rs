@@ -387,18 +387,33 @@ pub fn provider_message(failure: &ProviderFailure, provider_kind: &str, sent: &S
         category(&failure.names, &detail, code),
         provider_label(&detail, Some(provider_kind)),
     );
-    let logged = sent.logged(failure.text.trim());
+    log_failure(&text, &failure.text, sent);
+    text
+}
+
+/// The sentence for an answer the provider did not finish; `cause` goes to
+/// the log as [`provider_message`] writes it.
+pub fn cut_off_message(cause: &str, provider_kind: &str, sent: &SentKey) -> String {
+    let text = format!(
+        "{} stopped partway through this answer, so it is not complete. No order was placed from the unfinished part. Ask again to get a full answer.",
+        provider_label("", Some(provider_kind)).unwrap_or("The AI provider")
+    );
+    log_failure(&text, cause, sent);
+    text
+}
+
+fn log_failure(shown: &str, said: &str, sent: &SentKey) {
+    let logged = sent.logged(said.trim());
     tracing::warn!(
         "Agent run failed ({:?}); shown to the trader as: {} | provider said: {}",
         ErrorKind::Provider,
-        text,
+        shown,
         if logged.is_empty() {
             "The run failed without reporting a reason."
         } else {
             logged.as_str()
         }
     );
-    text
 }
 
 #[cfg(test)]

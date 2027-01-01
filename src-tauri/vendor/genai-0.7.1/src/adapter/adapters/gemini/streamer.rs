@@ -213,12 +213,8 @@ impl futures::Stream for GeminiStreamer {
 					})));
 				}
 				None => {
-					// Defensive fallback: stream closed without a finishReason chunk. Still
-					// emit a terminal End so downstream consumers can finalize.
-					self.queue_end_event();
-					if let Some(event) = self.pop_pending() {
-						return Poll::Ready(Some(Ok(event)));
-					}
+					// Closed without a finishReason chunk: the answer was cut off.
+					self.done = true;
 					return Poll::Ready(None);
 				}
 			}
