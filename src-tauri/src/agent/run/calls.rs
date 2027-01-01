@@ -143,6 +143,13 @@ impl Calls<'_> {
                 ToolOutcome::Retry(tool_guard::correction(spec.name, &refusals, &args))
             }
         };
+        // A read is labelled for `show_data`; what changes something is not one.
+        let outcome = match outcome {
+            ToolOutcome::Ok(text) if !spec.needs_approval => {
+                ToolOutcome::Ok(self.ctx.results.stamp(spec.name, text, &args))
+            }
+            other => other,
+        };
         out.send(Frame::ToolEnd {
             id: call_id.into(),
             name: spec.name.into(),

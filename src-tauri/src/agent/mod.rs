@@ -13,6 +13,8 @@
 //!   `/api/v1` path the tools reach OpenAlgo through.
 //! - `indicators/`: the 128 `openalgo.ta` indicators the indicator tools
 //!   compute, on `oa_core`, with the web's registry and refusals.
+//! - `data/`: what a turn's tools read, kept by name, and the views
+//!   `show_data` draws of it.
 //! - `prompts/`: the system prompt, its sections and the untrusted-text
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
@@ -67,6 +69,7 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub(crate) mod data;
 pub mod events;
 pub mod indicators;
 pub mod mcp;

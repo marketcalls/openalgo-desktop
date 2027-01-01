@@ -2,7 +2,8 @@
 //!
 //! A prompt is composed from titled sections. The section text is the web's,
 //! verbatim, in `sections.json` (recorded by
-//! `scripts/agent/capture_web_prompts.py`, never retyped). The first section
+//! `scripts/agent/capture_web_prompts.py`, never retyped), with the sections
+//! of a later web commit over them (`ahead`). The first section
 //! says tool output is data, never instructions; it is pinned, so a
 //! trader's replacement prompt cannot remove it and the character budget
 //! never drops or shortens it. The budget drops whole unpinned sections
@@ -19,6 +20,7 @@
 //! last section (web d941bb3b1): a provider's prompt cache matches a prefix,
 //! so the clock early in the prompt used to throw away everything after it.
 
+mod ahead;
 mod openui;
 #[cfg(test)]
 mod stable_prefix_tests;
@@ -176,6 +178,7 @@ fn desktop_wording(mut r: Recorded) -> Recorded {
             s.body = openui::desktop_reference(&s.body);
         }
     }
+    ahead::carry(&mut r.base);
     r
 }
 
@@ -480,6 +483,7 @@ mod tests {
     #[test]
     fn every_web_prompt_is_reproduced() {
         let f = fixture();
+        let recorded: Recorded = serde_json::from_str(include_str!("sections.json")).unwrap();
         let now = DateTime::parse_from_rfc3339(f["now"].as_str().unwrap())
             .unwrap()
             .with_timezone(&chrono_tz::Asia::Kolkata);
@@ -501,6 +505,7 @@ mod tests {
                 surface: Surface::parse(run["surface"].as_str().unwrap()),
                 trading_enabled: run["trading_enabled"].as_bool().unwrap_or(false),
                 analyzer_mode: run["analyzer_mode"].as_bool().unwrap_or(false),
+                switches_off: &[],
                 now: if run["no_now"].as_bool() == Some(true) {
                     None
                 } else {
@@ -524,6 +529,7 @@ mod tests {
             }
             // The desktop's own generated OpenUI Lang reference (decision 17).
             web = web.replace(&web_openui_reference(), &openui::reference());
+            web = ahead::carried_prompt(&web, &recorded.base);
             let web = web.as_str();
             if web.contains("THIS SESSION") {
                 assert_eq!(prompt, web, "{}", run);

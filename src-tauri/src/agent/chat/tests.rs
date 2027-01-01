@@ -22,6 +22,7 @@ mod sent_key;
 mod session_end;
 mod stream_ends;
 mod switches;
+mod views;
 mod web;
 
 const USER: &str = "trader";

@@ -51,6 +51,24 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
         })
 });
 
+/// The web's words that would send the model to something the desktop does
+/// not have, and what it reads instead: the tool, the web's words (in its
+/// description once), ours. The web cites a page with `WebSources`, a
+/// component its `render_ui` has and the desktop's has not.
+const DESKTOP_WORDS: [(&str, &str, &str); 1] = [(
+    "show_data",
+    "go to render_ui, cited with WebSources.",
+    "go to render_ui, with the page cited in your answer.",
+)];
+
+/// The web's description of tool `name` in the desktop's words.
+pub(super) fn desktop_words(name: &str, web: &str) -> String {
+    let ours = DESKTOP_WORDS.iter().filter(|words| words.0 == name);
+    ours.fold(web.to_string(), |text, (_, from, to)| {
+        text.replacen(from, to, 1)
+    })
+}
+
 /// The tools recorded from a later web commit than `specs.json`.
 static AHEAD: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("specs_ahead.json")).unwrap_or_else(|e| {
@@ -72,6 +90,11 @@ static SPECS: LazyLock<Value> = LazyLock::new(|| {
         }
         if let Some(newer) = AHEAD.get("tools").and_then(Value::as_object) {
             tools.extend(newer.clone());
+        }
+        for (name, entry) in tools.iter_mut() {
+            if let Some(Value::String(text)) = entry.get_mut("description") {
+                *text = desktop_words(name, text);
+            }
         }
     }
     specs
@@ -238,6 +261,26 @@ mod tests {
         let quote = web("get_quote").unwrap_or_else(|| panic!("get_quote"));
         assert_eq!(quote.parameters["properties"]["display"]["type"], "boolean");
         assert_eq!(quote.required(), vec!["symbol", "exchange"]);
+    }
+
+    /// The desktop's words stand where the web's were, once, and no tool is
+    /// told of a component only the web has.
+    #[test]
+    fn the_desktops_words_replace_the_webs_once() {
+        for (name, from, to) in DESKTOP_WORDS {
+            let newer = ahead()["tools"][name]["description"].as_str();
+            let captured = newer.unwrap_or_else(|| {
+                let older = spec_contract::tool(name)["description"].as_str();
+                older.unwrap_or_default()
+            });
+            assert_eq!(captured.matches(from).count(), 1, "{name}: {from:?}");
+            let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {name}"));
+            assert!(shipped.description.contains(to), "{name}");
+        }
+        for (name, entry) in SPECS["tools"].as_object().into_iter().flatten() {
+            let text = entry["description"].as_str().unwrap_or_default();
+            assert!(!text.contains("WebSources"), "{name}");
+        }
     }
 
     /// A hunk applies to its own tool where its `from` stands once; one the

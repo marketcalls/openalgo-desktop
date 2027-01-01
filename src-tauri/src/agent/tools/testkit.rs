@@ -12,6 +12,7 @@ use crate::agent::contract::tool::{
     AgentTool, Capabilities, Surface, ToolCtx, ToolGroup, ToolOutcome,
 };
 use crate::agent::contract::viz::VizSink;
+use crate::agent::data::results::TurnResults;
 use crate::agent::tool_guard;
 use crate::agent::tools::answer::result_json;
 use crate::brokers::common::symbols::SymToken;
@@ -184,6 +185,7 @@ impl Kit {
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),
+            results: TurnResults::tagged("kqd".into()),
             cancel: CancellationToken::new(),
         }
     }

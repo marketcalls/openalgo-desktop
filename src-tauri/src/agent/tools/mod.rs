@@ -38,6 +38,7 @@ pub mod price_reference;
 pub mod save_card;
 pub mod service;
 pub mod settings_card;
+pub mod show_data;
 pub mod skills;
 pub mod snapshot_cards;
 #[cfg(test)]
@@ -68,6 +69,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     option_viz::GROUP,
     viz::GROUP,
     openui::GROUP,
+    // Order 45, every surface.
+    show_data::GROUP,
     // Order 50, every surface, requires Trading.
     orders::GROUP,
     // Order 58, chat and chart.
@@ -133,6 +136,7 @@ pub(crate) mod testing {
         AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome, ToolSpec,
     };
     use crate::agent::contract::viz::VizSink;
+    use crate::agent::data::results::TurnResults;
     use crate::security::Secret;
     use crate::state::AppState;
     use async_trait::async_trait;
@@ -157,6 +161,7 @@ pub(crate) mod testing {
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::new(),
+            results: TurnResults::tagged("kqd".into()),
             cancel: CancellationToken::new(),
         }
     }

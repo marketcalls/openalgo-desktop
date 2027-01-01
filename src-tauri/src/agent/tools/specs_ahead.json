@@ -246,6 +246,84 @@
       },
       "needs_approval": false
     },
+    "show_data": {
+      "description": "Draw a result this turn already read, as a chart or card. Every read's tool_result carries a label such as result=\"r1-kqd\": pass it as source, or a list of up to 5 for lines or a comparison. Figures from a web page, the operator or your own working go to render_ui, cited with WebSources. shape: ranking (top or bottom by one figure), values (one figure across categories in the order read, such as PE by sector, when the order matters more than who leads), change (up and down), composition (parts of a whole, such as shareholding), composition_over_time, range (before and after, or low and high), meter (one value within its range), series (lines over time: one instrument in its own units, two to five indexed to 100), compare (two to four instruments side by side), headline (one number), table, or auto. A result that does not fit, or a read that left rows out, is drawn as a table that says why. options name columns, never figures: value, values, limit, sort (desc or asc). After it, say what the view shows in a line or two; do not repeat its figures.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "string",
+            "enum": [
+              "ranking",
+              "values",
+              "change",
+              "composition",
+              "composition_over_time",
+              "range",
+              "meter",
+              "series",
+              "compare",
+              "headline",
+              "table",
+              "auto"
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 5
+              }
+            ]
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 25
+              },
+              "sort": {
+                "type": "string",
+                "enum": [
+                  "desc",
+                  "asc"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "shape",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "needs_approval": false
+    },
     "plot_price_chart": {
       "description": "Draw a price chart of one instrument whenever a price, trend or range\nshould be seen, with a one line summary (open, close, high, low, change), so\nno ``get_history`` call is needed for the same range.",
       "parameters": {
@@ -355,6 +433,22 @@
     }
   },
   "toolkits": [
+    {
+      "key": "show_data",
+      "class": "ShowDataToolkit",
+      "module": "services.agent.tools.show_data",
+      "order": 45,
+      "surfaces": [
+        "chat",
+        "chart",
+        "voice"
+      ],
+      "requires": [],
+      "description": "Draw a result this turn read as the chart or card its shape calls for: a ranking, a change, parts of a whole, lines over time and the rest. The view and its figures come from the stored result; the model names it and types no figure.",
+      "tools": [
+        "show_data"
+      ]
+    },
     {
       "key": "settings_card",
       "class": "SettingsCardToolkit",

@@ -13,6 +13,7 @@
 //! cancellation token.
 
 use super::viz::VizSink;
+pub use crate::agent::data::results::TurnResults;
 use crate::agent::switches::Switch;
 use crate::security::Secret;
 use crate::state::AppState;
@@ -307,6 +308,8 @@ pub struct ToolCtx {
     /// Where a rendering tool leaves its frame (charts, cards, OpenUI,
     /// chart commands), so the payload never travels through the model.
     pub viz: VizSink,
+    /// What this turn's tools read, for `show_data`.
+    pub results: TurnResults,
     /// Cancelled when the trader stops the turn, the client goes away, the
     /// turn runs past its limit, or the app locks.
     pub cancel: CancellationToken,
@@ -332,6 +335,7 @@ impl ToolCtx {
             operator_history: String::new(),
             chart_context: None,
             viz: VizSink::none(),
+            results: TurnResults::none(),
             cancel: CancellationToken::new(),
         }
     }

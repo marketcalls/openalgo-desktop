@@ -7,6 +7,7 @@
 //! results are built as this type and serialised from it directly
 //! (`ToolOutcome::json_ordered`).
 
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +98,63 @@ impl Serialize for Json {
     }
 }
 
+/// Read from text with every object's keys in the order they stand there.
+impl<'de> Deserialize<'de> for Json {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(ReadJson)
+    }
+}
+
+struct ReadJson;
+
+impl<'de> Visitor<'de> for ReadJson {
+    type Value = Json;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<Json, E> {
+        Ok(Json::Null)
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Json, E> {
+        Ok(Json::Bool(v))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Json, E> {
+        Ok(Json::Int(v))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Json, E> {
+        Ok(i64::try_from(v).map_or(Json::Num(v as f64), Json::Int))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Json, E> {
+        Ok(Json::Num(v))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Json, E> {
+        Ok(Json::str(v))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Json, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Json::Arr(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
+        let mut pairs = Vec::new();
+        while let Some(pair) = map.next_entry()? {
+            pairs.push(pair);
+        }
+        Ok(Json::Obj(pairs))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +169,16 @@ mod tests {
             r#"{"b":true,"a":null,"c":"x"}"#
         );
         assert_eq!(j.get("c"), Some(&Json::str("x")));
+    }
+
+    #[test]
+    fn text_is_read_with_its_keys_in_their_own_order() {
+        let text = r#"{"z":[1,2.5,null,true],"a":{"k":"v","b":18446744073709551615}}"#;
+        let read: Json = serde_json::from_str(text).expect("JSON");
+        assert_eq!(
+            serde_json::to_string(&read).expect("serialises"),
+            r#"{"z":[1,2.5,null,true],"a":{"k":"v","b":1.8446744073709552e19}}"#
+        );
+        assert!(serde_json::from_str::<Json>("{\"a\":").is_err());
     }
 }

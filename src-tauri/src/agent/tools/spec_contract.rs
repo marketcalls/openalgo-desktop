@@ -113,10 +113,13 @@ pub fn assert_tool(spec: &ToolSpec) {
     let description = web["description"].as_str().unwrap_or_default();
     assert_eq!(
         spec.description.as_ref(),
-        match newer {
-            Some(_) => description.to_string(),
-            None => specs::carry(spec.name, description),
-        },
+        specs::desktop_words(
+            spec.name,
+            &match newer {
+                Some(_) => description.to_string(),
+                None => specs::carry(spec.name, description),
+            }
+        ),
         "description of {}",
         spec.name
     );

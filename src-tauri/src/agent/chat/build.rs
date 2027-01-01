@@ -7,7 +7,7 @@
 use super::{operator_history, paused_state, Caller, Refusal, NOT_FOUND};
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
-use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx};
+use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx, TurnResults};
 use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations::store::{self, Claim, Conversation};
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
@@ -375,6 +375,7 @@ pub async fn run_parts(
         operator_history: r.operator_history,
         chart_context: key.chart_context,
         viz: VizSink::new(),
+        results: TurnResults::new(),
         cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);

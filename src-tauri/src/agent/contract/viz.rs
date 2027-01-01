@@ -17,8 +17,9 @@
 //! drain, when the oldest is dropped rather than memory growing.
 //!
 //! It also keeps what the answer has drawn so far: an answer shows at most
-//! [`MAX_TURN_CHARTS`] charts, and one card of each read a data tool made
-//! (the web's `SnapshotCards`).
+//! [`MAX_TURN_CHARTS`] charts and, counted apart so the reads that gathered
+//! a comparison leave room for it, [`MAX_TURN_VIEWS`] `show_data` views, and
+//! one card of each read a data tool made (the web's `SnapshotCards`).
 
 use super::frames::Frame;
 use parking_lot::Mutex;
@@ -35,10 +36,30 @@ pub const MAX_TURN_CHARTS: usize = 4;
 /// The kind of the card a data tool draws of what it read.
 pub const SNAPSHOT_KIND: &str = "snapshot";
 
-/// Whether an answer's [`MAX_TURN_CHARTS`] counts renderings of `kind`: a
-/// data tool's card has its own cap.
-pub fn counts_as_chart(kind: &str) -> bool {
-    kind != SNAPSHOT_KIND
+/// Most `show_data` views one answer draws, on screen and stored alike.
+pub const MAX_TURN_VIEWS: usize = 4;
+
+/// The kind of a `show_data` view.
+pub const DATA_VIEW_KIND: &str = "data_view";
+
+/// What an answer's caps count a rendering as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counted {
+    Chart,
+    /// A `show_data` view.
+    View,
+    /// A data tool's card.
+    Card,
+}
+
+impl Counted {
+    pub fn of(kind: &str) -> Counted {
+        match kind {
+            SNAPSHOT_KIND => Counted::Card,
+            DATA_VIEW_KIND => Counted::View,
+            _ => Counted::Chart,
+        }
+    }
 }
 
 /// One rendering waiting to go out.
@@ -54,8 +75,30 @@ struct Entry {
 struct Drawn {
     queue: VecDeque<Entry>,
     charts: usize,
+    views: usize,
     /// The reads the answer has a card of, by [`VizSink::claim_card`]'s key.
     cards: HashSet<String>,
+}
+
+impl Drawn {
+    /// Count `frame` against its cap, or refuse it once the answer has its
+    /// most. A data tool's card is counted by the read it shows
+    /// ([`VizSink::claim_card`]).
+    fn has_room_for(&mut self, frame: &Frame) -> bool {
+        let Frame::Viz { kind, .. } = frame else {
+            return true;
+        };
+        let (shown, most) = match Counted::of(kind) {
+            Counted::Chart => (&mut self.charts, MAX_TURN_CHARTS),
+            Counted::View => (&mut self.views, MAX_TURN_VIEWS),
+            Counted::Card => return true,
+        };
+        if *shown >= most {
+            return false;
+        }
+        *shown += 1;
+        true
+    }
 }
 
 /// A run's sink, shared by every tool the run builds. A surface without one
@@ -132,11 +175,8 @@ impl VizSink {
             return false;
         };
         let mut drawn = sink.lock();
-        if matches!(&frame, Frame::Viz { kind, .. } if counts_as_chart(kind)) {
-            if drawn.charts >= MAX_TURN_CHARTS {
-                return false;
-            }
-            drawn.charts += 1;
+        if !drawn.has_room_for(&frame) {
+            return false;
         }
         let q = &mut drawn.queue;
         while q.len() >= MAX_SINK_ENTRIES {
@@ -168,6 +208,18 @@ impl VizSink {
             no_sink_message(what)
         } else {
             left_out_message(what, subject)
+        }
+    }
+
+    /// Why a `show_data` view [`VizSink::emit`] refused was not drawn.
+    pub fn view_not_drawn(&self, subject: &str) -> String {
+        let full = |sink: &Arc<Mutex<Drawn>>| sink.lock().views >= MAX_TURN_VIEWS;
+        if self.0.as_ref().is_some_and(full) {
+            format!(
+                "The view of {subject} is left out: an answer shows at most {MAX_TURN_VIEWS} views."
+            )
+        } else {
+            no_sink_message("view")
         }
     }
 }
@@ -246,6 +298,27 @@ mod tests {
             "Quote INFY"
         ));
         assert_eq!(sink.drain().len(), 1);
+    }
+
+    /// Views have a cap of their own: four charts leave room for them.
+    #[test]
+    fn an_answer_shows_four_views_beside_its_charts() {
+        let sink = VizSink::new();
+        let show = |kind: &str| sink.emit("show_data", kind, Map::new(), "", "");
+        for _ in 0..MAX_TURN_CHARTS {
+            assert!(show("candles"));
+        }
+        for _ in 0..MAX_TURN_VIEWS {
+            assert!(show(DATA_VIEW_KIND));
+        }
+        assert!(!show(DATA_VIEW_KIND) && !show("candles") && show(SNAPSHOT_KIND));
+        assert_eq!(
+            sink.view_not_drawn("r5-kqd (get_quotes get_quotes)"),
+            "The view of r5-kqd (get_quotes get_quotes) is left out: an answer shows at most 4 views."
+        );
+        assert!(VizSink::none()
+            .view_not_drawn("x")
+            .starts_with("The view could not be delivered to this surface"));
     }
 
     #[test]

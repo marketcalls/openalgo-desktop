@@ -3,12 +3,12 @@
 //!
 //! The prose is the token deltas; each tool call is one timeline entry;
 //! everything else beside the prose (notices, errors, a confirmation, up to
-//! four charts and eight data tool cards, the OpenUI markup, the last usage)
-//! goes in `notices`, in the order it happened, with the run id last so an
+//! four charts, four `show_data` views and eight data tool cards, the OpenUI
+//! markup, the last usage) goes in `notices`, in the order it happened, with the run id last so an
 //! edit can forget the run.
 
 use crate::agent::contract::frames::{Frame, Usage};
-use crate::agent::contract::viz::{counts_as_chart, MAX_TURN_CHARTS};
+use crate::agent::contract::viz::{Counted, MAX_TURN_CHARTS, MAX_TURN_VIEWS};
 use serde_json::{json, Map, Value};
 
 /// How many data tool cards one stored turn keeps (the web's
@@ -22,6 +22,7 @@ pub struct TurnRecorder {
     notices: Vec<Value>,
     viz: Vec<Value>,
     charts: usize,
+    views: usize,
     snapshots: usize,
     ui: String,
     usage: Option<Usage>,
@@ -75,9 +76,10 @@ impl TurnRecorder {
                 entry.insert("duration".into(), json!(duration));
             }
             Frame::Viz { kind, .. } => {
-                let (kept, most) = match counts_as_chart(kind) {
-                    true => (&mut self.charts, MAX_TURN_CHARTS),
-                    false => (&mut self.snapshots, MAX_STORED_SNAPSHOTS),
+                let (kept, most) = match Counted::of(kind) {
+                    Counted::Chart => (&mut self.charts, MAX_TURN_CHARTS),
+                    Counted::View => (&mut self.views, MAX_TURN_VIEWS),
+                    Counted::Card => (&mut self.snapshots, MAX_STORED_SNAPSHOTS),
                 };
                 if *kept < most {
                     *kept += 1;
@@ -140,10 +142,10 @@ mod tests {
     use super::*;
     use crate::agent::contract::frames::{DoneReason, NoticeLevel, Usage, WireId};
 
-    /// The cards of the data tools have their own share, so they never push
-    /// a chart out of the stored answer.
+    /// The cards of the data tools and the `show_data` views each have their
+    /// own share, so neither pushes a chart out of the stored answer.
     #[test]
-    fn cards_and_charts_are_kept_apart() {
+    fn cards_views_and_charts_are_kept_apart() {
         let drawn = |kind: &str| Frame::Viz {
             kind: kind.into(),
             spec: Map::new(),
@@ -154,6 +156,9 @@ mod tests {
         for _ in 0..MAX_STORED_SNAPSHOTS + 2 {
             r.observe(&drawn("snapshot"));
         }
+        for _ in 0..MAX_TURN_VIEWS + 2 {
+            r.observe(&drawn("data_view"));
+        }
         for _ in 0..MAX_TURN_CHARTS + 2 {
             r.observe(&drawn("candles"));
         }
@@ -162,7 +167,7 @@ mod tests {
             let entries = kept.as_array().into_iter().flatten();
             entries.filter(|e| e["kind"] == kind).count()
         };
-        assert_eq!((of("snapshot"), of("candles")), (8, 4));
+        assert_eq!((of("snapshot"), of("data_view"), of("candles")), (8, 4, 4));
     }
 
     #[test]
