@@ -47,6 +47,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/agent/c/:conversationId",
     "/agent/config/:section?",
     "/agent/config/connectors/:kind/:name",
+    "/agent/inbox",
     "/alerts",
     "/analyzer",
     "/apikey",
