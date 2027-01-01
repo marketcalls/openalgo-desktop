@@ -154,7 +154,7 @@ fn daily() -> Value {
 }
 
 fn every_minute() -> Value {
-    json!({"kind": "interval", "at": "09:15", "until": "15:30", "every": 1, "days": "12345"})
+    json!({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1, "days": "12345"})
 }
 
 #[test]

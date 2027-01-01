@@ -34,7 +34,7 @@ fn weekdays() -> Value {
 }
 
 fn every_minute() -> Value {
-    json!({"kind": "interval", "at": "09:15", "until": "15:30", "every": 1, "days": "12345"})
+    json!({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1, "days": "12345"})
 }
 
 async fn post(h: &Harness, path: &str, body: Value) -> (StatusCode, Value) {
@@ -259,7 +259,7 @@ async fn a_schedule_is_shown_before_it_is_saved() {
     let sent = json!({"schedule": "every 15m from 9:15 to 15:30 on trading days"});
     let (s, v) = post(&h, "/routines/preview", sent).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
-    assert_eq!(v["data"]["schedule"]["every"], 15);
+    assert_eq!(v["data"]["schedule"]["every_minutes"], 15);
     assert_eq!(v["data"]["runs_per_day"], 26);
     assert_eq!(
         v["data"]["next"],

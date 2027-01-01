@@ -176,7 +176,7 @@ fn clock(raw: &Map<String, Value>, field: &str) -> Said<NaiveTime> {
 }
 
 fn day_and_clock(text: &str) -> Said<NaiveDateTime> {
-    const FORM: &str = "A one-time routine's at is YYYY-MM-DD HH:MM, in IST.";
+    const FORM: &str = "A one-time automation's at is YYYY-MM-DD HH:MM, in IST.";
     let (day, time) = text.split_once([' ', 'T']).ok_or(FORM)?;
     let is_date = day.len() == 10
         && day.bytes().enumerate().all(|(at, b)| match at {
@@ -231,7 +231,7 @@ fn cron_of(raw: &Map<String, Value>) -> Said<CronRule> {
     let line = text_of(raw, "cron");
     if line.is_empty() {
         return Err(format!(
-            "A cron routine needs its line, such as {}, in IST.",
+            "A cron schedule needs its line, such as {}, in IST.",
             cron::EXAMPLE
         ));
     }
@@ -242,7 +242,12 @@ fn interval(raw: &Map<String, Value>, at: NaiveTime, days: Numbers) -> Said<When
     let every = raw.get("every_minutes").and_then(Value::as_i64);
     let every = every
         .filter(|n| (1..=MAX_EVERY).contains(n))
-        .ok_or_else(|| format!("A repeating routine runs every 1 to {} minutes.", MAX_EVERY))?;
+        .ok_or_else(|| {
+            format!(
+                "A repeating automation runs every 1 to {} minutes.",
+                MAX_EVERY
+            )
+        })?;
     let until = clock(raw, "until")?;
     if until <= at {
         return Err("until is later in the day than at.".into());
@@ -266,7 +271,7 @@ pub fn checked(raw: &Map<String, Value>) -> Said<Schedule> {
     let when = match kind.as_str() {
         "once" => {
             if repeat > 1 {
-                return Err("A one-time routine runs once, so it has no repeat.".into());
+                return Err("A one-time automation runs once, so it has no repeat.".into());
             }
             return Ok(Schedule {
                 when: When::Once(day_and_clock(&text_of(raw, "at"))?),
