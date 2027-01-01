@@ -44,6 +44,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
@@ -55,6 +56,7 @@ import {
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
+import { sectionPath } from '@/components/agent/config/sections'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -169,6 +171,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
 
   // The trading switch lives on the config page; the panel only reads it, and
   // shares the cache entry the chat page reads, so both agree.
+  const navigate = useNavigate()
   const settings = useQuery({
     queryKey: agentQueryKeys.settings(),
     queryFn: getSettings,
@@ -468,6 +471,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                   effort={effort}
                   onEffortChange={setEffort}
                   follow={{ modelId: model.followed }}
+                  onManage={() => navigate(sectionPath('models'))}
                   disabled={running || model.moving}
                 />
               }

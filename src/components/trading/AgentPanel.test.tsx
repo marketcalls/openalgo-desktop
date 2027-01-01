@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
 import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { modelInMenu } from '@/test/modelMenu'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
@@ -73,6 +74,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   // none, and no model means the question cannot be answered, which is not a
   // reason to refuse a file.
   listModels: async () => models,
+  listModelCatalog: async () => [],
   getSettings: async () => ({
     data: { trading_enabled: tradingOn, show_usage: usageOn, show_tool_calls: stepsOn },
     defaults: { trading_enabled: false },
@@ -769,7 +771,7 @@ describe('AgentPanel model choice', () => {
     await screen.findByText('It broke out.')
     const pickSonnet = async () => {
       await userEvent.click(await screen.findByRole('button', { name: /^Model gpt-4\.1/ }))
-      await userEvent.click(await screen.findByRole('menuitemradio', { name: /^claude-sonnet/ }))
+      await userEvent.click(await modelInMenu('Anthropic', /^claude-sonnet/))
     }
 
     move = async () => {

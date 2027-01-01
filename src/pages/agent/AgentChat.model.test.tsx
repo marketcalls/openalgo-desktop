@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
+import { modelOfThisAi } from '@/test/modelMenu'
 import AgentChat from './AgentChat'
 
 function modelRow(id: number, name: string, isDefault = false): AgentModel {
@@ -84,6 +85,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listQueued: async () => [],
   listModels: async () => api.models,
+  listModelCatalog: async () => [],
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => api.chats,
@@ -119,7 +121,7 @@ const picker = (name: string) => screen.findByRole('button', { name: new RegExp(
 
 async function pick(shown: string, row: RegExp) {
   await userEvent.click(await picker(shown))
-  await userEvent.click(await screen.findByRole('menuitemradio', { name: row }))
+  await userEvent.click(await modelOfThisAi(row))
 }
 
 async function ask(words: string) {
@@ -180,7 +182,10 @@ describe('AgentChat with a default model', () => {
     await picker('Terra')
     await ask('hello')
 
-    await pick('Terra', /^Use the default model/)
+    await userEvent.click(await picker('Terra'))
+    await userEvent.click(
+      await screen.findByRole('menuitemradio', { name: /^Use the default model/ })
+    )
     await picker('Luna')
     await ask('again')
 

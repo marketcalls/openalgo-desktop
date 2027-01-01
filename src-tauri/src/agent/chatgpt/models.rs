@@ -145,7 +145,7 @@ pub struct PlanModel {
 
 impl PlanModel {
     /// The id a plan row stores.
-    fn id(&self) -> String {
+    pub fn id(&self) -> String {
         format!("{}/{}", PROVIDER, self.slug)
     }
 

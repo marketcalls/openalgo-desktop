@@ -94,6 +94,11 @@ fn hosted(prefix: &str) -> Option<(AdapterKind, &'static str)> {
         .map(|(_, a, e)| (*a, *e))
 }
 
+/// Whether a model whose name starts with this provider can run here.
+pub fn reaches(provider: &str) -> bool {
+    hosted(provider).is_some()
+}
+
 /// The sentence for a provider the desktop does not reach.
 pub fn unreachable_message(provider: &str) -> String {
     format!(

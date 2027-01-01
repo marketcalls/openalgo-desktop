@@ -876,6 +876,31 @@ Feature: The Agent and the chart Assistant
     When the Agent asks for an order through the list of other tools
     Then no approval card shows and nothing is placed
 
+  # Source: src/components/agent/ModelPicker.tsx
+  # Test: src/components/agent/ModelPicker.test.tsx "adds the row of a model never used before, then picks it"
+  # Test: src-tauri/src/agent/models/menu/tests.rs "a_pick_adds_the_listed_model_once_and_never_as_the_default"
+  @FR-AI-182
+  Scenario: A model never used before
+    Given an OpenAI key is saved and one OpenAI model was added in Agent settings
+    When the trader opens the chat's model menu and picks another OpenAI model
+    Then the chat's next question goes to it, and Agent settings list it
+
+  # Source: src/components/agent/ModelPicker.tsx
+  # Test: src/components/agent/ModelPicker.test.tsx "changes nothing while an AI is browsed, and picks only when a model is chosen"
+  @FR-AI-182
+  Scenario: Looking at another AI changes nothing
+    When the trader opens an AI in the menu and closes the menu again
+    Then the chat keeps its model
+
+  # Source: src-tauri/src/agent/models/menu/mod.rs
+  # Test: src-tauri/src/agent/models/menu/tests.rs "a_key_used_at_an_address_of_its_own_brings_no_vendor_models"
+  # Test: src-tauri/src/agent/models/menu/tests.rs "a_key_of_two_providers_adds_for_neither"
+  @FR-AI-182
+  Scenario: A key that may be another server's
+    Given the saved key is used by models of two providers, or at an address the trader entered
+    When the trader opens the model menu
+    Then only the models the trader added are offered for it
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"

@@ -73,6 +73,7 @@ import {
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { sectionPath } from '@/components/agent/config/sections'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -760,6 +761,7 @@ export default function AgentChat() {
                     effort={effort}
                     onEffortChange={setEffort}
                     follow={{ modelId: model.followed }}
+                    onManage={() => navigate(sectionPath('models'))}
                     disabled={running || model.moving}
                   />
                   {/* Renders nothing unless voice is configured and switched

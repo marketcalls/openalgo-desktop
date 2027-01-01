@@ -132,3 +132,18 @@ the desktop does otherwise:
 | --- | --- | --- | --- |
 | A tool behind the list called by its own name | "The requested tool does not exist" | It runs, checked as any other | A chat from before the change shows its model such calls, and the Flow skill names one; nothing that asks the trader first is behind the list |
 | A call the list cannot place (no such tool, an order) | A failed step | No step, as for every other unknown tool here | The same answer to the model either way |
+
+## The model menu (#2657, #2814)
+
+The menu, its pages, what is suggested and searched, the order of a vendor's
+models, the two routes and their sentences are the web's. What the desktop does
+otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| Engines on this computer | An AI each, with a sign-in, a safety test and a model typed by hand | Not listed | The desktop has no engines |
+| The key of the `litellm` kind, used by a model at an address of its own | Offers every model of the provider that model names | Offers the trader's own models only, as the web does for OpenAI and Anthropic | That key may be the other server's; a picked model would send it to the provider |
+| A provider this app cannot reach (Bedrock) | Its models are offered | Only the trader's own row, if any | A picked one could only be refused |
+| The provider's name | Made from the prefix ("Together ai") | The name the settings page shows ("Together AI") | One name for one provider |
+| Two picks of one model at once | The second one is refused by the store and then finds the first one's row | Both read and add in one transaction | The same result |
+| Where it stands | In the chat's header, below 768 pixels in the message box | In the message box | The header belongs to the bots' part of this port |
