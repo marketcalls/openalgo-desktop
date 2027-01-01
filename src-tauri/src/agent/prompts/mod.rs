@@ -46,6 +46,10 @@ pub struct PromptSection {
     /// Lower first; ties keep insertion order.
     #[serde(default = "default_order")]
     pub order: i64,
+    /// Its length is added to the prompt's budget, so it takes no other
+    /// section's place and is never dropped for one (a bot's notes).
+    #[serde(default)]
+    pub own_budget: bool,
 }
 
 fn default_order() -> i64 {
@@ -60,6 +64,7 @@ impl PromptSection {
             body: body.into(),
             pinned: false,
             order,
+            own_budget: false,
         }
     }
 
@@ -298,9 +303,10 @@ fn runtime_section(p: &SystemPrompt<'_>) -> PromptSection {
     }
 }
 
-/// After every other section, so nothing that changes per message sits
-/// ahead of text that does not (the web's `_VOLATILE_ORDER`).
-const VOLATILE_ORDER: i64 = 99;
+/// After every other section, a bot's notes (990) among them, so nothing
+/// that changes per message sits ahead of text that does not (the web's
+/// `_VOLATILE_ORDER`).
+const VOLATILE_ORDER: i64 = 999;
 
 /// The section for what changes with every message (the web's
 /// `volatile_section`): the clock and the chart's current symbol. It is the
@@ -334,7 +340,8 @@ pub(crate) fn volatile_section(
 }
 
 /// Render sections, dropping whole unpinned sections from the end to fit
-/// `max_chars` (the web's `render_sections`).
+/// `max_chars` (the web's `render_sections`). Each section with a budget of
+/// its own raises the limit by its length.
 pub fn render_sections(sections: &[PromptSection], max_chars: Option<usize>) -> String {
     const SEPARATOR: &str = "\n\n";
     let rendered: Vec<(usize, &PromptSection, String)> = sections
@@ -349,12 +356,18 @@ pub fn render_sections(sections: &[PromptSection], max_chars: Option<usize>) -> 
         .collect::<Vec<_>>()
         .join(SEPARATOR);
     let Some(max) = max_chars else { return joined };
+    let max = max
+        + rendered
+            .iter()
+            .filter(|(_, s, _)| s.own_budget)
+            .map(|(_, _, t)| t.chars().count() + SEPARATOR.len())
+            .sum::<usize>();
     if joined.chars().count() <= max {
         return joined;
     }
     let mut kept: Vec<(usize, &str)> = rendered
         .iter()
-        .filter(|(_, s, _)| s.pinned)
+        .filter(|(_, s, _)| s.pinned || s.own_budget)
         .map(|(i, _, t)| (*i, t.as_str()))
         .collect();
     let mut budget = kept
@@ -366,7 +379,7 @@ pub fn render_sections(sections: &[PromptSection], max_chars: Option<usize>) -> 
         .count();
     let mut dropped: Vec<&str> = Vec::new();
     for (i, s, t) in &rendered {
-        if s.pinned {
+        if s.pinned || s.own_budget {
             continue;
         }
         let cost = t.chars().count() + if kept.is_empty() { 0 } else { SEPARATOR.len() };

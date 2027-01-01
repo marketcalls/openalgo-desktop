@@ -100,7 +100,7 @@ pub fn search(
 }
 
 /// The text with LIKE's own characters escaped, so `50%` finds `50%`.
-fn as_typed(needle: &str) -> String {
+pub(crate) fn as_typed(needle: &str) -> String {
     needle
         .replace('\\', "\\\\")
         .replace('%', "\\%")

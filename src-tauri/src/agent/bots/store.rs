@@ -12,7 +12,7 @@
 //! have every tool and trade.
 
 use super::history::Change;
-use super::Bot;
+use super::{memory, Bot};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
@@ -278,8 +278,9 @@ pub fn save(conn: &Connection, user: &str, bot: Bot, now: DateTime<Utc>) -> Resu
     })
 }
 
-/// Remove a bot with its history. Its chats and what they spent stay, under
-/// the built-in bot. False when there is no such bot.
+/// Remove a bot with its history and all it kept: its memory. Its chats and
+/// what they spent stay, under the built-in bot. False when there is no such
+/// bot.
 ///
 /// An approval that waits in one of them ends here: it was asked for with
 /// this bot's switches, and the built-in bot may trade where this one may
@@ -311,6 +312,11 @@ pub fn delete(conn: &Connection, id: i64, user: &str, now: DateTime<Utc>) -> Res
         "DELETE FROM ag_bot_change WHERE bot_id = ?1 AND user_id = ?2",
         params![id, user],
     )?;
+    let owner = Owner {
+        user: user.to_string(),
+        bot: Some(id),
+    };
+    memory::store::delete(&tx, &owner)?;
     tx.commit()?;
     Ok(true)
 }
@@ -349,9 +355,39 @@ pub fn any_in_sandbox(conn: &Connection) -> Result<bool> {
     )?)
 }
 
-/// The built-in bot in `ag_bot_change` (the web's `BUILTIN_BOT_KEY`).
+/// The built-in bot in the tables that keep something for a bot (the web's
+/// `BUILTIN_BOT_KEY`).
 fn key(id: Option<i64>) -> i64 {
     id.unwrap_or(0)
+}
+
+/// One bot of one trader, as what it keeps is stored under it: its memory
+/// and its skills.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub user: String,
+    /// None for the built-in bot.
+    pub bot: Option<i64>,
+}
+
+impl Owner {
+    pub fn key(&self) -> i64 {
+        key(self.bot)
+    }
+}
+
+/// Whether the trader still has the bot. What a bot keeps is written in the
+/// transaction that asks this, so an answer that runs on after its bot was
+/// deleted leaves nothing behind under its id.
+pub fn exists(conn: &Connection, owner: &Owner) -> Result<bool> {
+    let Some(id) = owner.bot else {
+        return Ok(true);
+    };
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ag_bot WHERE id = ?1 AND user_id = ?2)",
+        params![id, owner.user],
+        |r| r.get(0),
+    )?)
 }
 
 /// Keep what one save of the trader's changed.

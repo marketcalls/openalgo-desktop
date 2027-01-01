@@ -80,7 +80,7 @@ fn chat_of(conn: &Connection, bot_id: Option<i64>) -> i64 {
 }
 
 /// Every row of a table as text, in order.
-fn rows(conn: &Connection, table: &str) -> Vec<String> {
+pub(super) fn rows(conn: &Connection, table: &str) -> Vec<String> {
     let mut st = conn
         .prepare(&format!("SELECT * FROM {} ORDER BY 1", table))
         .unwrap();

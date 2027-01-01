@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod bots;
-mod live;
+pub(crate) mod live;
 mod model;
 mod sent_key;
 mod session_end;

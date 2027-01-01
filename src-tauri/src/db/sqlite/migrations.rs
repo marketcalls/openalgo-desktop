@@ -172,6 +172,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         crate::agent::models::key_server::migrate,
     ),
     ("127_agent_bots", crate::agent::bots::store::migrate),
+    (
+        "128_agent_bot_memory",
+        crate::agent::bots::memory::store::migrate,
+    ),
 ];
 
 /// Run all database migrations

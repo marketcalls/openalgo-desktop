@@ -24,6 +24,7 @@ pub mod instrument;
 pub mod live;
 pub mod market;
 pub mod mcp;
+pub mod memory;
 pub mod numbers;
 pub mod openscript_gen;
 pub mod openui;
@@ -70,6 +71,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     openscript_gen::GROUP,
     // Order 70, chat only.
     flow_gen::GROUP,
+    // Order 75, chat and chart.
+    memory::GROUP,
     // Order 80, every surface, requires WebSearch.
     websearch::GROUP,
     // Order 85, every surface, requires Mcp.

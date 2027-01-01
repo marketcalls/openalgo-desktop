@@ -254,6 +254,8 @@ struct Reads {
     bot: Bot,
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
+    /// What the bot is told of what it keeps.
+    kept: Vec<PromptSection>,
     settings: crate::agent::contract::policy::RunSettings,
     analyzer: bool,
     history: Vec<String>,
@@ -352,9 +354,11 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         } else {
             (Vec::new(), String::new())
         };
+        let kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
         Ok(Ok(Reads {
             bot,
             scope,
+            kept,
             settings,
             analyzer,
             history,
@@ -455,7 +459,7 @@ pub async fn run_parts(
         cancel,
     };
     let tools = build_tools(app.agent.toolkits(), &ctx);
-    let extra = extra_sections(&ctx, &r.bot, &r.web_sources);
+    let extra = extra_sections(&ctx, &r.bot, r.kept, &r.web_sources);
     let system_prompt = prompts::build_system_prompt(&SystemPrompt {
         surface: Some(key.surface),
         trading_enabled: trading,
@@ -496,10 +500,15 @@ pub async fn run_parts(
 }
 
 /// The sections other parts add to a run's prompt (skills, external data),
-/// its bot's own and, on a run offered the web tools, where company figures
-/// are looked for first (the web's `_web_section`; `web_sources` is empty
-/// otherwise).
-fn extra_sections(ctx: &ToolCtx, bot: &Bot, web_sources: &[String]) -> Vec<PromptSection> {
+/// its bot's own, what the bot keeps and, on a run offered the web tools,
+/// where company figures are looked for first (the web's `_web_section`;
+/// `web_sources` is empty otherwise).
+fn extra_sections(
+    ctx: &ToolCtx,
+    bot: &Bot,
+    kept: Vec<PromptSection>,
+    web_sources: &[String],
+) -> Vec<PromptSection> {
     let app = &ctx.app;
     let mut extra: Vec<PromptSection> = app
         .agent
@@ -508,6 +517,7 @@ fn extra_sections(ctx: &ToolCtx, bot: &Bot, web_sources: &[String]) -> Vec<Promp
         .flat_map(|s| s.sections(app, ctx.surface, &ctx.caps, &ctx.scope))
         .collect();
     extra.extend(bot.section());
+    extra.extend(kept);
     extra.extend(web_sources_section(web_sources));
     extra
 }
