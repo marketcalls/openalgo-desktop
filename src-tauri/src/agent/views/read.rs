@@ -13,6 +13,7 @@ use crate::agent::chat::build::owned_conversation;
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
 use crate::agent::contract::viz::VizSink;
 use crate::agent::tool_guard;
+use crate::agent::tools::account;
 use crate::agent::tools::answer::result_json;
 use crate::agent::tools::market::normalise::daily_interval;
 use crate::agent::tools::market::BrokerIntervals;
@@ -75,11 +76,23 @@ pub async fn read(
         });
     }
     let checked = view.checked_args(args)?;
+    if view.reaches_account(&checked) && !scope.may_use(account::GROUP.key) {
+        return Err(ViewRefused {
+            status: 403,
+            message: format!(
+                "{} has its {} tools off, so this view cannot read {} from the account.",
+                bot.name,
+                account::GROUP.key,
+                view.label.to_lowercase()
+            ),
+            state: RefusedState::Off,
+        });
+    }
     let mut ctx = ToolCtx::for_page(app, user, trader_key(app).await?);
     // The account of a bot that trades in the sandbox is the sandbox's.
     ctx.scope = scope;
-    if view.figures == Figures::Premium {
-        // Its figures are in the chart the tool draws. The sink ends with
+    if matches!(view.figures, Figures::Premium | Figures::Card(_)) {
+        // Its figures are in what the tool draws. The sink ends with
         // this read, so nothing of it reaches an answer.
         ctx.viz = VizSink::new();
     }
@@ -93,6 +106,13 @@ pub async fn read(
             state: RefusedState::TooLarge,
         });
     }
+    // Nothing else on a view says whose positions or P&L these are.
+    let is_sandbox = view.group.key == account::GROUP.key && data["mode"] == account::ANALYZE;
+    let source = if is_sandbox {
+        format!("{source} (sandbox)")
+    } else {
+        source
+    };
     Ok(ViewAnswer {
         data,
         source,
@@ -175,6 +195,7 @@ async fn figures(
         (Figures::WithReference, Some(data)) => Some(with_reference(ctx, data).await),
         (Figures::OpenInterest, Some(chain)) => Some(shapes::open_interest(&chain)),
         (Figures::Premium, _) => shapes::premium(&ctx.viz.drain()),
+        (Figures::Card(kind), _) => shapes::card(ctx.viz.drain(), kind),
         (_, None) => None,
     };
     shaped.ok_or_else(|| ViewRefused {

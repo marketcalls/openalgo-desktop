@@ -175,7 +175,7 @@ async fn the_chart_panel_has_orders_only_with_trading_and_no_chat_only_tools() {
     let chart = keys(true);
     assert!(chart.contains(&"orders"), "{:?}", chart);
     assert!(!keys(false).contains(&"orders"));
-    for chat_only in ["openui", "strategy_gen", "flow_gen"] {
+    for chat_only in ["strategy_gen", "flow_gen"] {
         assert!(!chart.contains(&chat_only), "{} on the chart", chat_only);
     }
 }

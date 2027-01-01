@@ -23,5 +23,28 @@
       "pinned": false,
       "order": 56
     }
+  ],
+  "view": {
+    "key": "openui_lang",
+    "title": "DRAWING A VIEW",
+    "body": "Asked to chart or visualise, draw it in your first answer, not only a table.\nFigures from a web page, the operator or your own working (shareholding,\nfundamentals, results, macro) are drawn with render_ui as a root = Dashboard(\nview: composition, rankings and trends alike. Cite the pages in WebSources;\nfigures with no page are labelled \"Numbers typed by the assistant\".\n\nCall `read_ui_guide` with topic dashboard before your first root = Dashboard(\nview in a conversation. Call `read_ui_guide` with topic openui before your\nfirst root = Col( view. Write the markup as the guide shows, never from memory.\n\n{core}",
+    "pinned": true,
+    "order": 56
+  },
+  "guides": [
+    {
+      "key": "openui_lang",
+      "title": "OPENUI LANG: WHAT render_ui TAKES",
+      "body": "This is the guide to the `markup` argument of the render_ui tool. Your reply\nstays markdown; render_ui is one deliberate call inside it. Each render_ui call\ndraws one view, and several calls draw several views, in order. Do not repeat a\nview's numbers as a markdown table underneath it.\n\n{guide}",
+      "pinned": false,
+      "order": 56
+    },
+    {
+      "key": "openui_dashboard",
+      "title": "OPENUI LANG DASHBOARD: WHAT render_ui TAKES FOR root = Dashboard",
+      "body": "This is the guide to the `markup` argument of the render_ui tool. Your reply\nstays markdown; render_ui is one deliberate call inside it. Each render_ui call\ndraws one view, and several calls draw several views, in order. Do not repeat a\nview's numbers as a markdown table underneath it.\n\n{guide}",
+      "pinned": false,
+      "order": 56
+    }
   ]
 }

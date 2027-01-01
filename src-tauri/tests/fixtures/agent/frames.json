@@ -125,6 +125,14 @@
         "default": {
           "required": true
         }
+      },
+      {
+        "name": "view",
+        "default": ""
+      },
+      {
+        "name": "pages",
+        "default": []
       }
     ],
     "viz": [
@@ -507,9 +515,22 @@
     {
       "dict": {
         "type": "ui",
-        "delta": "root = Card()"
+        "delta": "root = Card()",
+        "view": "",
+        "pages": []
       },
-      "sse": "data: {\"type\":\"ui\",\"delta\":\"root = Card()\"}\n\n"
+      "sse": "data: {\"type\":\"ui\",\"delta\":\"root = Card()\",\"view\":\"\",\"pages\":[]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "ui",
+        "delta": "root = Dashboard([])",
+        "view": "0123456789ab",
+        "pages": [
+          "https://www.nseindia.com/a"
+        ]
+      },
+      "sse": "data: {\"type\":\"ui\",\"delta\":\"root = Dashboard([])\",\"view\":\"0123456789ab\",\"pages\":[\"https://www.nseindia.com/a\"]}\n\n"
     },
     {
       "dict": {

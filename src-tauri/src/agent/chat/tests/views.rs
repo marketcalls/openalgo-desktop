@@ -6,7 +6,7 @@ use super::follow_ups::{answered, steer};
 use super::live::{asked_until_words, chat_of, held, idle};
 use super::*;
 use crate::agent::prompts::untrusted::wrap_tool_result;
-use crate::agent::tools::{ask, show_data};
+use crate::agent::tools::{ask, memory, show_data};
 
 /// A read of three changes, and a save that answers like one.
 struct Gainers(ToolSpec);
@@ -129,6 +129,60 @@ async fn an_approved_calls_answer_is_never_a_read() {
         result.starts_with("<tool_result tool=\"save_scan\">"),
         "{raw}"
     );
+}
+
+/// [`READS`], and what a bot keeps for itself.
+const READS_AND_MEMORY: &[ToolGroup] = &[
+    ToolGroup { ..READS[0] },
+    ToolGroup { ..READS[1] },
+    memory::GROUP,
+];
+
+/// A bot's own notes and skills change with no approval of the tool's own,
+/// and the answer to such a change is no read either. Each read beside it is
+/// labelled, one of the same tool included.
+#[tokio::test]
+async fn a_change_that_asks_nobody_has_no_label_and_every_read_has() {
+    let skill = |action: &str| {
+        json!({
+            "action": action,
+            "name": "covered-calls",
+            "description": "Use when the trader asks for a covered call.",
+            "body": "Name the strike first.",
+        })
+        .to_string()
+    };
+    let keep = json!({"action": "append", "text": "Trades only SBIN"});
+    let h = harness(vec![
+        Reply::Calls(vec![
+            ("c1", "scan_symbols", "{}".into()),
+            ("c2", "memory_update", keep.to_string()),
+            ("c3", "skill_manage", skill("create")),
+            ("c4", "skill_manage", skill("read")),
+            ("c5", "memory_search", json!({"query": "SBIN"}).to_string()),
+        ]),
+        Reply::Text(vec!["Noted."]),
+    ])
+    .await;
+    h.ctx().agent.set_toolkits(READS_AND_MEMORY);
+    let asked = json!({"message": "Remember that I trade only SBIN"});
+    let (_, f, raw) = h.chat("/agent/api/chat/stream", asked).await;
+    idle(&h).await;
+    let steps = |kind: &str, field: &str| -> Vec<Value> {
+        let of_kind = f.iter().filter(|x| x["type"] == kind);
+        of_kind.map(|x| x[field].clone()).collect()
+    };
+    assert_eq!(steps("tool_end", "ok"), vec![json!(true); 5], "{}", raw);
+    let changed = [false, true, true, false, false];
+    assert_eq!(json!(steps("tool_start", "writes")), json!(changed));
+    let told = results(&h.fake.sent()[1]);
+    // A label would have had its place in every one of them.
+    assert!(told.iter().all(|r| r.starts_with("<tool_result ")));
+    let labels: Vec<String> = told
+        .iter()
+        .map(|r| label(r).chars().take_while(|c| *c != '-').collect())
+        .collect();
+    assert_eq!(labels, ["r1", "", "", "r2", "r3"], "{:?}", told);
 }
 
 /// [`READS`], and the questions with buttons.

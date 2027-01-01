@@ -1,9 +1,19 @@
 import path from 'path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
+import { chartNumbersInIndia } from './vite/chartNumbers'
+import { dashboardLegend } from './vite/dashboardLegend'
+import { dashboardNumbersInIndia } from './vite/dashboardNumbers'
+import { viewLanguage } from './vite/viewLanguage'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    dashboardNumbersInIndia(),
+    chartNumbersInIndia(),
+    dashboardLegend(),
+    viewLanguage(),
+  ],
   oxc: {
     jsx: {
       runtime: 'automatic',
@@ -74,10 +84,24 @@ export default defineConfig({
       },
     },
     css: true,
+    server: {
+      deps: {
+        inline: [
+          /@openuidev[\\/](dashboard-library|react-components|intelligent-ui-library)/,
+          // Desktop: vite/viewLanguage.ts changes how the language adds up.
+          /@openuidev[\\/](react-lang|lang-core)/,
+        ],
+      },
+    },
   },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      '@openuidev/devtools': path.resolve(__dirname, './src/lib/agent/openuiDevtoolsStub.ts'),
+      'lucide-react/dynamicIconImports.mjs': path.resolve(
+        __dirname,
+        './src/lib/agent/viewIcons.ts'
+      ),
     },
   },
 })

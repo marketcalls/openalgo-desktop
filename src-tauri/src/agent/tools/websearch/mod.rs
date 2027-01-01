@@ -86,7 +86,7 @@ fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
         operator_message: ctx.operator_message.clone(),
         operator_history: taint::redact(&ctx.operator_history),
         budget: Budget::new(),
-        run: RunState::default(),
+        run: RunState::new(ctx.pages.clone()),
         net: providers::net(),
     });
     let mut tools: Vec<Arc<dyn AgentTool>> = Vec::new();

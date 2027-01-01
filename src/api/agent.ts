@@ -1003,7 +1003,14 @@ export type MessageNotice =
       paper?: boolean
       level?: string
     }
-  | { type: 'ui'; content: string }
+  | {
+      type: 'ui'
+      content: string
+      view?: string
+      state?: Record<string, unknown>
+      /** The cited page addresses the server accepted for the view's `WebSources`. */
+      pages?: string[]
+    }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | { type: 'question'; id: string; questions: unknown[] }
   | { type: 'quick_model'; model: string }

@@ -62,6 +62,7 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
         chart_context: None,
         viz: VizSink::new(),
         results: TurnResults::new(),
+        pages: Default::default(),
         outside: Default::default(),
         cancel: CancellationToken::new(),
     }

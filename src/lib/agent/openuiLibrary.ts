@@ -1,386 +1,169 @@
 /**
- * The OpenUI component library the agent may compose, and the prompt that
- * teaches it.
+ * The files the backend reads about views, generated from the library the browser renders with.
  *
- * One module owns both halves on purpose. The renderer accepts exactly the
- * components in `AGENT_UI_COMPONENTS` and the prompt is **generated from that
- * same library object**, so the two cannot drift: adding a component to the
- * list teaches the model about it and lets the renderer draw it in the same
- * edit, and removing one does both too.
+ * - `docs/prompt/openui-lang.md`: the guide the model reads with
+ *   `read_ui_guide` before drawing a view.
+ * - `docs/prompt/openui-dashboard.md`: the guide to a view rooted at
+ *   `Dashboard`, read with `read_ui_guide` topic dashboard.
+ * - `docs/prompt/openui-core.md`: the few lines on views every prompt carries.
+ * - `docs/prompt/openui-components.json`: the component, action and function
+ *   names `render_ui` checks a program against, and each component's
+ *   positional parameters, for both libraries.
  *
- * Three things about the generation call, all of them measured rather than
- * assumed, because the wrong call **fails silently**:
- *
- * - `library.prompt(options)` and
- *   `generateSystemPrompt({library: library.toSpec(), promptOptions})` produce
- *   the identical string. Anything else, including
- *   `generateSystemPrompt(library, options)` and
- *   `generateSystemPrompt({library, promptOptions})`, produces a plausible
- *   prompt in which every component name is the literal `undefined`, because
- *   the per-component signature the generator reads exists only on `toSpec()`.
- *   `openuiLibrary.test.ts` pins both the correct count of zero and the wrong
- *   calls' count of one per component, so a future refactor to the "simpler"
- *   call fails CI instead of shipping a useless prompt.
- * - `openuiChatLibrary` is **already a built Library**, so `createLibrary` on
- *   it throws `input.components is not iterable`. Its `components` map is what
- *   a subset is built from.
- * - The shipped `openuiChatAdditionalRules` and `openuiChatExamples` describe
- *   the **full 58 component library**. Carried unfiltered onto a subset they
- *   teach the model to emit `FollowUpBlock`, `Carousel` and `Form`, none of
- *   which the renderer has, so the output fails to parse. `usableWithSubset`
- *   drops those mechanically, from the component list itself, so the filter
- *   cannot go stale when the list changes.
- *
- * Two of that filter's three clauses are product rules rather than
- * housekeeping, and they are the reason it is not just a name check:
- *
- * - **No URL, ever.** `Message.tsx` blocks markdown images outright because a
- *   fetched URL is an exfiltration channel, and a rule telling the model to
- *   emit `https://picsum.photos/...` would walk straight around that.
- * - **Nothing that invites invented data.** OpenUI ships with "When asked
- *   about data, generate realistic/plausible data", which is the exact
- *   opposite of this product's provenance rule. This is the one renderer tier
- *   whose numbers the model types itself, so the rule has to live here.
+ * Desktop: all are compiled into the app (`src-tauri/src/agent/prompts/openui.rs`
+ * and `src-tauri/src/agent/openui/library.rs`), so they are committed and the
+ * Rust build needs no Node.js. `scripts/generate-openui-prompt.mjs` writes
+ * them and `openuiLibrary.test.ts` regenerates and compares. This module
+ * imports no renderer, so Node can load it directly. The guides differ from
+ * the web's in one thing: a view here does not read a connector's tools, so
+ * the model is not taught to.
  */
 
+import type { Library } from '@openuidev/react-lang'
+import { componentParameters } from './componentParameters.ts'
+import { buildDashboardLibrary, buildDashboardUiGuide } from './dashboardViews.ts'
 import {
-  type ComponentRenderProps,
-  createLibrary,
-  defineComponent,
-  type Library,
-  type PromptOptions,
-} from '@openuidev/react-lang'
-import {
-  openuiChatAdditionalRules,
-  openuiChatExamples,
-  openuiChatLibrary,
-} from '@openuidev/react-ui/genui-lib'
-import { createElement, type FC } from 'react'
+  buildAgentLibrary,
+  buildAgentUiGuide,
+  libraryNames,
+  NO_RENDERERS,
+  type ViewRegistry,
+} from './openuiViews.ts'
 
-/**
- * The components the agent may compose, and the only ones it is taught.
- *
- * Chosen for what a trading answer actually needs: text and callouts, a table,
- * the four 2D chart shapes, a pie, tags, lists and collapsible sections.
- *
- * Three deliberate omissions:
- *
- * - **Every image component** (`Image`, `ImageBlock`, `ImageGallery`,
- *   `Carousel`). A rendered image is a fetch to a URL the model chose, which
- *   is the exfiltration channel `Message.tsx` already closes for markdown.
- * - **Every form component** (`Form`, `Input`, `Select`, `Button`, ...). A
- *   form implies an action, and every action in this product goes through a
- *   tool with a confirmation and a risk guard behind it.
- * - **Scatter** (`ScatterChart`, `ScatterSeries`, `Point`). Purely a budget
- *   cut, and the least costly one: scatter is the only 2D shape whose two axes
- *   are both numbers the model composes, and it costs 291 prompt characters
- *   this prompt does not have. See `AGENT_UI_PROMPT_MAX_CHARS`.
- */
-export const AGENT_UI_COMPONENTS: readonly string[] = [
-  'Card',
-  'CardHeader',
-  'TextContent',
-  'MarkDownRenderer',
-  'Callout',
-  'TextCallout',
-  'Separator',
-  'Table',
-  'Col',
-  'BarChart',
-  'LineChart',
-  'AreaChart',
-  'HorizontalBarChart',
-  'Series',
-  'PieChart',
-  'Slice',
-  'TagBlock',
-  'Tag',
-  'ListBlock',
-  'ListItem',
-  'SectionBlock',
-  'SectionItem',
-]
+export const AGENT_UI_PROMPT_PATH = 'docs/prompt/openui-lang.md'
+export const AGENT_UI_COMPONENTS_PATH = 'docs/prompt/openui-components.json'
+export const AGENT_UI_DASHBOARD_PATH = 'docs/prompt/openui-dashboard.md'
+export const AGENT_UI_CORE_PATH = 'docs/prompt/openui-core.md'
+export const VIEW_REGISTRY_PATH = 'src/lib/agent/viewTools.generated.json'
 
-/**
- * The rules this product adds on top of the ones OpenUI ships.
- *
- * The first is the provenance rule. The `viz` frame carries a chart a tool
- * built from a service call, so the model never types those numbers; this tier
- * is the one where it does, which is why the rule lives in the prompt here
- * rather than in the plumbing.
- */
-const AGENT_UI_RULES: readonly string[] = [
-  'Every number here comes from a tool result you actually received in this conversation. Never type a price, a quantity, a P&L or a Greek you remember, were told, or worked out.',
-  'Never emit a URL, a link or an image. Nothing here fetches one, and a fetched URL is how data leaves the machine.',
-  'Plain text only: no emoji and no decorative icons.',
-]
-
-/**
- * The budget for the generated prompt **file**, in characters.
- *
- * `build_agent` caps the whole system prompt at `DEFAULT_MAX_PROMPT_CHARS`
- * (30000) and `render_sections` enforces it by dropping **whole** unpinned
- * sections from the end, with nothing but a log line to say so. Overshooting
- * therefore does not truncate this section; it silently deletes another one.
- *
- * The arithmetic, measured on 2026-09-03 against the running instance:
- *
- * | part | chars |
- * | --- | --- |
- * | cap, `DEFAULT_MAX_PROMPT_CHARS` | 30000 |
- * | `build_system_prompt(surface='chat', trading_enabled=True)` | 15060 |
- * | section title and the two separators around it | about 45 |
- * | left for this prompt | about 8895 |
- *
- * Note the base prompt is 15060 and not the 12768 an earlier measurement
- * found: it has grown by the web search and visualization sections since. The
- * headroom is what moves, so the test asserts against this constant and this
- * constant is what a future measurement updates.
- */
-export const AGENT_UI_PROMPT_MAX_CHARS = 8800
-
-/** Every component name the shipped chat library defines, subset or not. */
-const ALL_CHAT_COMPONENTS: readonly string[] = Object.keys(openuiChatLibrary.components)
-
-/** Shipped guidance that names a component the subset does not have. */
-const OUTSIDE_SUBSET: readonly string[] = ALL_CHAT_COMPONENTS.filter(
-  (name) => !AGENT_UI_COMPONENTS.includes(name)
-)
-
-/** Anything that would have the model fetch something. */
-const URL_LIKE = /https?:\/\//i
-
-/** Anything that invites the model to make the numbers up. */
-const INVENTS_DATA = /\b(realistic|plausible)\b/i
-
-/**
- * Whether a shipped rule or example is safe to carry onto the subset.
- *
- * @param text - One entry of `openuiChatAdditionalRules` or
- *   `openuiChatExamples`.
- * @returns True when it names no component outside the subset, contains no
- *   URL, and does not ask for invented data.
- */
-export function usableWithSubset(text: string): boolean {
-  if (URL_LIKE.test(text)) return false
-  if (INVENTS_DATA.test(text)) return false
-  return !OUTSIDE_SUBSET.some((name) => new RegExp(`\\b${name}\\b`).test(text))
+/** The library with stand-in renderers: the same spec as the browser's, for generation. */
+export function generationLibrary(): Library {
+  return buildAgentLibrary(NO_RENDERERS)
 }
 
-/** The prompt options the subset is generated with. */
-const AGENT_UI_PROMPT_OPTIONS: PromptOptions = {
-  additionalRules: [...openuiChatAdditionalRules.filter(usableWithSubset), ...AGENT_UI_RULES],
-  examples: openuiChatExamples.filter(usableWithSubset),
+/** The dashboard library with stand-in renderers, for generation. */
+export function generationDashboardLibrary(): Library {
+  return buildDashboardLibrary(NO_RENDERERS)
 }
 
 /**
- * Names in `AGENT_UI_COMPONENTS` the installed package does not define.
+ * Replace the few non-ASCII characters OpenUI's generated guide contains.
  *
- * Empty in a healthy install. A `@openuidev` upgrade that renames or removes a
- * component makes it non-empty, and `openuiLibrary.test.ts` fails on that
- * rather than the chat page throwing at import time: a renamed component is
- * one component missing from a chat, not a dead page.
- *
- * @returns The missing names, in list order.
- */
-export function missingAgentUiComponents(): string[] {
-  const defined = openuiChatLibrary.components
-  return AGENT_UI_COMPONENTS.filter((name) => !defined[name])
-}
-
-/**
- * The shipped list components, narrowed to text (desktop, D-022).
- *
- * The shipped `ListItem` takes an `image` (`{src, alt}`, drawn as an `<img>`
- * when its `ListBlock` uses the `"image"` variant) and an `action`, typed
- * `ActionExpression`. The subset above left out every image and form
- * component, but these two props came in with `ListBlock`, and the second one
- * is what makes the generator write a whole "Action - Button Behavior" section
- * teaching `Button` and `@OpenUrl("https://...")`: an image is a fetch to an
- * address the model chose, and an action is a click that navigates to one.
- *
- * Narrowing the definitions closes both halves at once, because the prompt is
- * generated from the same objects the renderer draws with: the model is no
- * longer taught an image, an action, a button or a URL, and an image or an
- * action that arrives anyway is dropped before the shipped list draws, which
- * then always uses its numbered variant.
- */
-type ShippedComponent = (typeof openuiChatLibrary.components)[string]
-
-/** The zod v4 object behind a shipped definition's props, as used here. */
-interface PropsObject {
-  pick(mask: Record<string, true>): PropsObject
-  omit(mask: Record<string, true>): PropsObject
-  extend(shape: Record<string, unknown>): PropsObject
-}
-
-function shipped(name: string): ShippedComponent {
-  return openuiChatLibrary.components[name]
-}
-
-function propsOf(name: string): PropsObject {
-  return shipped(name).props as unknown as PropsObject
-}
-
-function asProps(schema: PropsObject): ShippedComponent['props'] {
-  return schema as unknown as ShippedComponent['props']
-}
-
-/** One list item, keeping only the text a shipped item draws. */
-function textItem(item: unknown): unknown {
-  if (!item || typeof item !== 'object') return item
-  const props = (item as { props?: Record<string, unknown> }).props ?? {}
-  return { ...item, props: { title: props.title, subtitle: props.subtitle } }
-}
-
-const agentListItem = defineComponent({
-  name: 'ListItem',
-  props: asProps(propsOf('ListItem').pick({ title: true, subtitle: true })),
-  description: 'Item in a ListBlock - a title with an optional subtitle.',
-  component: () => null,
-})
-
-const agentListBlock = defineComponent({
-  name: 'ListBlock',
-  props: asProps(
-    propsOf('ListBlock')
-      .omit({ variant: true })
-      .extend({ items: (agentListItem.ref as unknown as { array(): unknown }).array() })
-  ),
-  description: 'A numbered list of items.',
-  component: (render: ComponentRenderProps) => {
-    const items = Array.isArray(render.props.items) ? render.props.items : []
-    return createElement(shipped('ListBlock').component as FC<ComponentRenderProps>, {
-      ...render,
-      props: { items: items.map(textItem), variant: 'number' },
-    })
-  },
-})
-
-/** The definitions the agent library uses in place of the shipped ones. */
-const NARROWED: Record<string, ShippedComponent> = {
-  ListItem: agentListItem as unknown as ShippedComponent,
-  ListBlock: agentListBlock as unknown as ShippedComponent,
-}
-
-/**
- * The library the `Renderer` draws with, and the one the prompt is built from.
- *
- * Built once at module load. `root` is carried over from the shipped chat
- * library, which is what makes `root = Card(...)` the entry point the prompt
- * describes.
- */
-export const agentUiLibrary: Library = createLibrary({
-  components: AGENT_UI_COMPONENTS.map(
-    (name) => NARROWED[name] ?? openuiChatLibrary.components[name]
-  ).filter(Boolean),
-  root: openuiChatLibrary.root,
-})
-
-/**
- * Replace the few non-ASCII characters the shipped prompt contains.
- *
- * The repository is ASCII only, and this string is written to a tracked file.
- * Folding also costs the model nothing: an em dash spelled ` - ` reads the
- * same and tokenises no worse.
- *
- * @param text - The generated prompt.
+ * @param text - The generated guide.
  * @returns The same text with typographic punctuation replaced.
  */
 export function foldToAscii(text: string): string {
-  // Written as escapes rather than as the characters themselves, because
-  // this repository is ASCII only and a file that folds smart quotes must
-  // not contain any.
   return text
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/\s*\u2014\s*/g, ' - ')
     .replace(/\s*\u2013\s*/g, '-')
+    .replace(/\u2192/g, '->')
     .replace(/\u2026/g, '...')
     .replace(/\u00a0/g, ' ')
-}
-
-/** A parenthesised union of type names, as a signature spells its children. */
-const UNION = /\(([A-Za-z][A-Za-z0-9]*(?: \| [A-Za-z][A-Za-z0-9]*)+)\)/g
-
-/**
- * Narrow the child unions in a signature to the components that exist.
- *
- * Subsetting a library narrows which components are **defined**, but it does
- * not narrow the zod schema of the ones that survive, so `Card`'s generated
- * signature still advertises `Image`, `ImageGallery`, `Form` and `Carousel` as
- * legal children when none of them is in the library. That is not cosmetic:
- * the model is being told it may emit a component that cannot parse, and the
- * image ones are precisely the exfiltration channel `Message.tsx` closes for
- * markdown.
- *
- * A union is only rewritten when **every** member is a known component name,
- * so a union of string literals such as `("pie" | "donut")` is left alone, and
- * so is one naming a type this filter does not recognise.
- *
- * @param prompt - The generated prompt.
- * @returns The prompt with every child union reduced to the subset.
- */
-export function pruneUnknownComponents(prompt: string): string {
-  return prompt.replace(UNION, (whole, body: string) => {
-    const members = body.split(' | ')
-    if (!members.every((name) => ALL_CHAT_COMPONENTS.includes(name))) return whole
-    const kept = members.filter((name) => AGENT_UI_COMPONENTS.includes(name))
-    // A union that empties out would leave a signature reading `()[]`, which
-    // says less than the wrong list does. Nothing in the subset does this, and
-    // the test would catch it if a future cut did.
-    return kept.length > 0 ? `(${kept.join(' | ')})` : whole
-  })
+    .replace(/\u00b7/g, '-')
+    .replace(/\u00d7/g, 'x')
+    .replace(/\u2264/g, '<=')
+    .replace(/\u2265/g, '>=')
+    .replace(/\u20ac/g, 'EUR ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
 }
 
 /**
- * The system prompt that teaches the model this library.
+ * The guide, ASCII folded.
  *
- * @returns The prompt, pruned and ASCII folded, ready to be handed to the
- *   backend as one prompt section. Deterministic: the same installed package
- *   always produces the same string, which is what lets the generated file be
- *   compared.
+ * @param registry - The view reads, `viewTools.generated.json`.
  */
-export function buildAgentUiPrompt(): string {
-  return pruneUnknownComponents(foldToAscii(agentUiLibrary.prompt(AGENT_UI_PROMPT_OPTIONS)))
+export function buildAgentUiPrompt(registry: ViewRegistry): string {
+  return foldToAscii(buildAgentUiGuide(generationLibrary(), registry))
 }
 
-/**
- * Where the generated prompt is written, relative to the repository root.
- *
- * `docs/prompt/` is where this repository already keeps text that is fed to a
- * model verbatim; `flow-import-format.md` is the precedent. The backend reads
- * the file rather than the frontend posting it, so the prompt costs nothing at
- * request time and is reviewable in a diff.
- */
-export const AGENT_UI_PROMPT_PATH = 'docs/prompt/openui-lang.md'
+/** The dashboard guide, ASCII folded. */
+export function buildDashboardUiPrompt(registry: ViewRegistry): string {
+  return foldToAscii(buildDashboardUiGuide(generationDashboardLibrary(), registry))
+}
 
-/**
- * The generated file, banner and all.
- *
- * Both the generator script and the test that guards it call this, so the
- * comparison is against one definition of the file rather than against a
- * second copy of the formatting that can drift from the first.
- *
- * The banner is a markdown comment, so a backend that feeds the whole file to
- * the model as one prompt section pays about 150 characters for provenance and
- * renders nothing. That is why `AGENT_UI_PROMPT_MAX_CHARS` is measured against
- * this whole file and not against the prompt inside it: the file is what the
- * budget actually has to hold. The banner deliberately carries no package
- * version, because the file tracks the prompt's **content**: an upgrade that
- * changes nothing needs no commit, and one that changes something fails the
- * test whatever its version number says.
- *
- * @returns The file's exact contents, ending in a newline.
- */
-export function renderAgentUiPromptFile(): string {
+function generatedFile(source: string, text: string): string {
   return [
     '<!--',
-    'GENERATED by scripts/generate-openui-prompt.mjs from the component subset',
-    'in src/lib/agent/openuiLibrary.ts. Do not edit by hand.',
+    'GENERATED by scripts/generate-openui-prompt.mjs from',
+    `src/lib/agent/${source} and the view reads in`,
+    'src/lib/agent/viewTools.generated.json. Do not edit by hand.',
     '-->',
     '',
-    buildAgentUiPrompt().trimEnd(),
+    text.trimEnd(),
     '',
   ].join('\n')
+}
+
+/** The guide file, banner and all, ending in a newline. */
+export function renderAgentUiPromptFile(registry: ViewRegistry): string {
+  return generatedFile('openuiViews.ts', buildAgentUiPrompt(registry))
+}
+
+/** The dashboard guide file, banner and all, ending in a newline. */
+export function renderAgentUiDashboardFile(registry: ViewRegistry): string {
+  return generatedFile('dashboardViews.ts', buildDashboardUiPrompt(registry))
+}
+
+const CORE_CHARTS = [
+  'TimeSeries',
+  'SmallMultiples',
+  'Bars',
+  'Leaderboard',
+  'Donut',
+  'SegmentedBar',
+  'Kpi',
+  'Column',
+] as const
+
+/**
+ * The lines on views every prompt carries, so a first view is right before
+ * any guide is read: both roots, the chooser, the data rules and the
+ * signatures of the charts a first answer most often needs.
+ */
+export function buildViewCore(): string {
+  const parameters = componentParameters(generationDashboardLibrary())
+  const signature = (name: (typeof CORE_CHARTS)[number]) =>
+    `${name}(${(parameters[name] ?? [])
+      .slice(0, name === 'TimeSeries' ? 5 : 4)
+      .map((parameter) => parameter.name + (parameter.required ? '' : '?'))
+      .join(', ')})`
+  const [timeSeries, smallMultiples, bars, leaderboard, donut, segmentedBar, kpi, column] =
+    CORE_CHARTS.map(signature)
+  return [
+    'Two roots. root = Dashboard([...]) draws figures as KPIs, charts and tables with the dashboard library. root = Col([...]) draws market components (Candlestick, LiveQuote, LiveCombo, Payoff), pickers and buttons. Before your first render_ui in a conversation, call read_ui_guide with topic dashboard for a Dashboard, or topic openui for a Col, and write the markup as it shows.',
+    '',
+    'Pick the group by the question, then the chart:',
+    `- Over time: ${timeSeries}, type "line", "area" or "bar". Share over time: stacked "percent". More than 8 series of one measure: ${smallMultiples}.`,
+    `- Across categories: ${bars}. A ranked top-N list: ${leaderboard}.`,
+    `- Part of a whole, never a line: ${donut}, up to 8 parts, or ${segmentedBar} as a strip.`,
+    `- Headline numbers: Kpis([${kpi}]). Several measures per row: Table([${column}]).`,
+    '- Layout: Dashboard([Section(title, [Kpis([...]), Row([Card(title, [chart], width?, subtitle?)])]), src]). Every chart sits in a Card; a Section titled "" leads.',
+    '',
+    'Data:',
+    '- A figure a read can bring is bound with Query and plucked: pos = Query("positions", {}, {positions: []}, 30), then pos.positions.pnl. The default has the result\'s shape with empty lists. Never type a price, a candle, volume, open interest, a Greek, a change or P&L.',
+    '- Figures from a page you opened this turn (a shareholding pattern, quarterly results) are written as literals and cited with src = WebSources(pages), pages as [{url, title}] at the addresses you opened, last in Dashboard([...]); the card names the site. Figures the operator gave or you worked out are labelled "Numbers typed by the assistant".',
+    '- Numbers stay raw with a format: "number", "percent", "compact", or {type: "currency", currency: "INR"}.',
+    '',
+    'root = Dashboard([lead, src])',
+    'lead = Section("", [Row([Card("RELIANCE shareholding", [Donut(["Promoters", "FIIs", "DIIs", "Public"], [50.1, 19.2, 19.5, 11.2], "percent")], "half", "Percent of shares")])])',
+    'src = WebSources([{url: "<the address you opened>", title: "Shareholding pattern"}])',
+  ].join('\n')
+}
+
+/** The core file, banner and all, ending in a newline. */
+export function renderAgentUiCoreFile(): string {
+  return generatedFile('openuiLibrary.ts', buildViewCore())
+}
+
+/** The names and parameters file, ending in a newline. */
+export function renderAgentUiComponentsFile(): string {
+  const names = (library: Library) => ({
+    ...libraryNames(library),
+    parameters: componentParameters(library),
+  })
+  const file = { ...names(generationLibrary()), dashboard: names(generationDashboardLibrary()) }
+  return `${JSON.stringify(file, null, 2)}\n`
 }
