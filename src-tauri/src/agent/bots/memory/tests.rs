@@ -3,6 +3,7 @@
 //! with what the desktop holds besides: every text masked where it is
 //! stored, and a bot's memory gone with the bot.
 
+mod escaped;
 mod outside;
 mod recall;
 mod routes;

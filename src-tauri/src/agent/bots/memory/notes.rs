@@ -2,7 +2,7 @@
 //! clock: the memory, the day and the chat are arguments.
 
 use super::imported::FROM_FILE;
-use super::text::{clean, filled_lines, first_chars, lines, one_spaced, quoted, Phrase};
+use super::text::{clean, filled_lines, first_chars, lines, one_spaced, quoted, unescaped, Phrase};
 use super::{Refused, State, MAX_BYTES, MAX_LINES};
 use crate::agent::bots::lasting;
 use chrono::NaiveDate;
@@ -526,6 +526,11 @@ pub fn forgotten_with(state: &State, left: &State) -> Option<(String, Vec<String
     (!added.is_empty()).then(|| (all.join("\n"), added))
 }
 
+/// How deep JSON text is read inside JSON text: a result that was cut holds
+/// its beginning as a text (`contract::json`), and that may hold JSON from a
+/// server.
+const NESTED_JSON: usize = 3;
+
 /// The forgotten phrases, ready to look for in a passage.
 pub struct Forgotten(Vec<Option<Phrase>>);
 
@@ -534,24 +539,25 @@ impl Forgotten {
         Forgotten(forgotten(state).iter().map(|p| Phrase::new(p)).collect())
     }
 
-    /// Whether `text` names one of them. A phrase that cannot be looked for
-    /// counts as named: what was forgotten is never shown by mistake.
+    /// Whether `text` names one of them, as it stands or with its escapes
+    /// read: a tool's result is kept as JSON text, in which a line break is a
+    /// backslash and an `n`, so the word after it would begin with that `n`.
+    /// A phrase that cannot be looked for counts as named: what was forgotten
+    /// is never shown by mistake.
     pub fn named_in(&self, text: &str) -> bool {
-        self.0
-            .iter()
-            .any(|phrase| phrase.as_ref().is_none_or(|p| p.find(text).is_some()))
+        let named = |text: &str| {
+            let mut phrases = self.0.iter();
+            phrases.any(|phrase| phrase.as_ref().is_none_or(|p| p.find(text).is_some()))
+        };
+        let read = || std::iter::successors(unescaped(text), |last| unescaped(last));
+        !self.0.is_empty() && (named(text) || read().take(NESTED_JSON).any(|text| named(&text)))
     }
 
     /// Whether a text, a number or a field's name anywhere in `value` names
-    /// one. Each is looked at by itself, and JSON kept as a text is read: a
-    /// line break inside JSON text is two other characters.
+    /// one, each looked at by itself.
     pub fn named_in_value(&self, value: &Value) -> bool {
         match value {
-            Value::String(text) => {
-                let is_json = text.trim_start().starts_with(['{', '[']);
-                let inner = is_json.then(|| serde_json::from_str::<Value>(text).ok());
-                self.named_in(text) || inner.flatten().is_some_and(|v| self.named_in_value(&v))
-            }
+            Value::String(text) => self.named_in(text),
             Value::Number(number) => self.named_in(&number.to_string()),
             Value::Array(items) => items.iter().any(|item| self.named_in_value(item)),
             Value::Object(fields) => fields

@@ -5,6 +5,7 @@ use super::*;
 use crate::agent::bots::learned_skills::{store as skills, Rules};
 use crate::agent::bots::memory::store::Actor;
 use crate::agent::safety::audit::{Entry, Phase};
+use crate::agent::tools::answer::json_result;
 use regex::Regex;
 
 const LEFT_OUT: &str = "(left out: it names something this bot was asked to forget)";
@@ -93,8 +94,9 @@ async fn nothing_a_bot_forgot_is_in_its_file() {
         0,
     );
     learns(&h, bot, "- Size first", "Made it shorter", 1);
-    let step = json!([{"id": "c1", "name": "web_read", "args": {}, "ok": true,
-        "result": json!({"text": "by the quiet\nriver"}).to_string()}]);
+    let page = json_result("fetch_url", &json!({"text": "North.\nQuiet river"}), &[]);
+    let step = json!([{"id": "c1", "name": "fetch_url", "args": {}, "ok": true,
+        "result": page.text()}]);
     let own = chat(
         &h,
         Some(bot),
