@@ -292,6 +292,8 @@ export interface AgentSettings {
    * does the other one.
    */
   follow_up_default: 'steer' | 'queue'
+  /** Whether a chat shows each tool step and the bot's reasoning, and not only what it does in plain words. */
+  show_tool_calls: boolean
 }
 
 /**
@@ -736,8 +738,27 @@ export interface ToolCall {
   ok?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
+  /**
+   * The call changes something the trader owns (an order, a save), as the
+   * server classes it: one that did not go through always shows.
+   */
+  writes?: boolean
+  /**
+   * The call did not do what it was asked, as the server read it: it raised, or
+   * the platform, the broker or a connector refused it.
+   */
+  failed?: boolean
+  /** Why a failed call did not go through, in its result's own words, when it gives them. */
+  reason?: string
+  /** Desktop: the call was sent and no clear answer came back, so it may have been done. */
+  unclear?: boolean
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
+  /**
+   * How much of the answer's text came before the call, in UTF-16 code units:
+   * where the answer splits into the messages either side of the step.
+   */
+  at?: number
 }
 
 /**

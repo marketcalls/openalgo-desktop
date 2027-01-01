@@ -57,6 +57,7 @@ import type {
   UsageBilling,
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
+import { failureOf } from './failedActions'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { writtenAt } from './timeStamps'
 import {
@@ -194,6 +195,9 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(entry.writes === true ? { writes: true } : {}),
+      ...failureOf(entry),
+      ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }
   return tools

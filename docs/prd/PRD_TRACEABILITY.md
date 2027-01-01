@@ -145,6 +145,11 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-171 | `src-tauri/src/agent/usage/ledger.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-172 | `src-tauri/src/agent/long_chats/folds.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-173 | `src-tauri/src/agent/long_chats/store.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-174 | `src-tauri/src/agent/run/status.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-175 | `src/components/agent/ToolTimeline.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-176 | `src-tauri/src/agent/run/failures.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-177 | `src/lib/agent/failedActions.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-178 | `src-tauri/src/agent/run/repeats.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

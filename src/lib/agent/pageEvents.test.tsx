@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentQueryKeys } from '@/api/agent'
 import { testSocket as socket } from '@/test/fakeSocket'
+import { useChatStep } from './liveStatus'
 import { useAgentEvents } from './pageEvents'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
@@ -91,9 +92,21 @@ describe('useAgentEvents', () => {
     )
   })
 
+  it("keeps a chat's step for its row in the list, until its turn ends", async () => {
+    mountAll()
+    const row = renderHook(() => useChatStep(7))
+
+    socket.push('agent_status', { conversation_id: 7, step: 'prices' })
+    socket.push('agent_status', { conversation_id: 7, step: 'get_quotes' })
+    await waitFor(() => expect(row.result.current).toBe('prices'))
+
+    socket.push('agent_conversations', { conversation_id: 7, running: false })
+    await waitFor(() => expect(row.result.current).toBeNull())
+  })
+
   it('stops listening when the page goes', () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(3)
+    expect(socket.listeners()).toBe(4)
 
     view.unmount()
 

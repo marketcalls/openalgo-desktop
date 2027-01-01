@@ -697,6 +697,104 @@ Feature: The Agent and the chart Assistant
     Then the card takes no answer and the message is asked
     And a summary in its place would have left the card as it was
 
+  # Source: src-tauri/src/agent/run/status.rs
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_answer_says_what_it_does_and_stores_none_of_it"
+  # Test: src-tauri/src/agent/tools/phrases.rs "every_tool_has_words"
+  # Test: src/components/agent/Message.steps.test.tsx "stays for the whole turn, saying what the bot does in plain words"
+  @FR-AI-174
+  Scenario: The line under an answer being written
+    When the trader asks for the price of INFY
+    Then a line under the answer says "Thinking" and then "Checking the INFY price"
+    And it is gone when the answer ends, and not there when the conversation is opened again
+
+  # Source: src-tauri/src/agent/tools/phrases.rs
+  # Test: src-tauri/src/agent/tools/phrases.rs "an_argument_that_is_no_symbol_or_holds_a_secret_is_not_shown"
+  # Test: src-tauri/src/agent/run/status/tests.rs "words_that_name_a_tool_or_read_as_code_are_never_a_phrase"
+  @FR-AI-174
+  Scenario Outline: What the line leaves out
+    When the Agent works on something that holds <what>
+    Then the line does without it
+
+    Examples:
+      | what                  |
+      | the name of a tool    |
+      | code                  |
+      | a password or a key   |
+
+  # Source: src/components/agent/RunningLine.tsx
+  # Test: src/lib/agent/pageEvents.test.tsx "keeps a chat's step for its row in the list, until its turn ends"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "says what is being done in a running chat, in plain words"
+  @FR-AI-174
+  Scenario: The list of conversations while one answers
+    When a conversation that is not on screen looks up prices
+    Then its row in the list says "Checking prices" and names no symbol
+
+  # Source: src/components/agent/Message.tsx
+  # Test: src/components/agent/Message.steps.test.tsx "hides the steps and the reasoning, and keeps a refused order"
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "show only while they are switched on: %s"
+  # Test: src/components/trading/AgentPanel.test.tsx "show only when they are switched on: %s"
+  @FR-AI-175
+  Scenario Outline: The steps of an answer
+    Given "Show tool calls" is <switch> in the Agent's settings
+    When an answer has taken steps
+    Then its steps and the model's reasoning are <shown>
+
+    Examples:
+      | switch           | shown     |
+      | off, as at first | not shown |
+      | on               | shown     |
+
+  # Source: src/components/agent/Message.tsx
+  # Test: src/components/agent/Message.steps.test.tsx "stacks what the bot said before a step and after it as two messages"
+  # Test: src-tauri/src/agent/run/recorder.rs "a_step_keeps_its_place_and_what_became_of_it"
+  @FR-AI-175
+  Scenario: What is said around a step
+    When the Agent writes, takes a step and writes on
+    Then what it wrote before and after the step stands as two messages, also when the conversation is opened again
+
+  # Source: src-tauri/src/agent/run/failures.rs
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_order_that_did_not_go_through_says_so_and_why"
+  # Test: src-tauri/tests/it/agent_orders.rs "a_broker_refusal_gives_the_claim_back_and_says_why"
+  # Test: src/components/agent/Message.steps.test.tsx "shows the steps and the reasoning when switched on, and still says why an order was refused"
+  @FR-AI-176
+  Scenario: The broker rejects an approved order
+    Given the trader approved an order
+    When the broker rejects it
+    Then a line under the answer says that the order did not go through, and why
+    And it says so whatever the Agent writes of it, and whether its steps show or not
+
+  # Source: src-tauri/src/agent/run/calls.rs
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_approved_order_that_may_no_longer_run_says_so"
+  @FR-AI-176
+  Scenario: Trading is switched off before the trader approves
+    Given an order waits for approval
+    When trading for the Agent is switched off and the trader then approves the order
+    Then no order is sent, and a line under the answer says so
+
+  # Source: src/lib/agent/failedActions.ts
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "an_order_whose_answer_was_lost_is_unclear_and_not_failed"
+  # Test: src/lib/agent/failedActions.test.ts "is never said to have failed, or the trader places it twice"
+  # Test: src/lib/agent/failedActions.test.ts "is one that had not ended when the answer stopped, and not one that still runs"
+  @FR-AI-177
+  Scenario Outline: An order whose outcome is not known
+    Given the trader approved an order
+    When <happens>
+    Then a line says that the order may or may not have gone through
+    And it asks the trader to check the order book and positions before asking again
+
+    Examples:
+      | happens                                             |
+      | the broker gives no clear answer                    |
+      | the answer is stopped while the order is on its way |
+
+  # Source: src-tauri/src/agent/run/repeats.rs
+  # Test: src-tauri/src/agent/run/repeats.rs "the_fifth_tenth_and_twentieth_identical_call_are_told"
+  # Test: src-tauri/src/agent/chat/tests/steps.rs "a_model_that_runs_in_a_circle_is_told_of_once_at_the_fifth_call"
+  @FR-AI-178
+  Scenario: The Agent runs in a circle
+    When the Agent looks up the same price for the fifth time in one answer
+    Then the trader is told that it may be stuck and that Stop ends it
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"

@@ -61,6 +61,8 @@ let tradingOn = false
 
 /** Whether the operator has asked to see what each answer used. */
 let usageOn = false
+/** And each step an answer took. */
+let stepsOn = false
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -72,7 +74,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   // reason to refuse a file.
   listModels: async () => models,
   getSettings: async () => ({
-    data: { trading_enabled: tradingOn, show_usage: usageOn },
+    data: { trading_enabled: tradingOn, show_usage: usageOn, show_tool_calls: stepsOn },
     defaults: { trading_enabled: false },
   }),
   getConversation: async (id: number) => {
@@ -179,6 +181,7 @@ beforeEach(() => {
   configured = true
   tradingOn = false
   usageOn = false
+  stepsOn = false
   models = []
   chats = {}
   localStorage.clear()
@@ -330,6 +333,25 @@ describe('AgentPanel token usage', () => {
     await screen.findByText('Support holds.')
 
     expect(screen.queryAllByText('1,024 in')).toHaveLength(shown)
+  })
+})
+
+describe('the steps of an answer beside the chart', () => {
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])('show only when they are switched on: %s', async (on, shown) => {
+    stepsOn = on
+    replies = [
+      { type: 'tool_start', id: 'a', name: 'get_quotes', args: {} },
+      { type: 'tool_end', id: 'a', name: 'get_quotes', ok: true, result: 'x', duration: 1 },
+      { type: 'token', delta: 'Support holds.' },
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+
+    expect(screen.queryAllByTestId('tool-step')).toHaveLength(shown)
   })
 })
 

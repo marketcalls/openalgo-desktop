@@ -56,6 +56,7 @@ import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { failedActions } from '@/lib/agent/failedActions'
 import { isSaveTool, shownWhole } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
@@ -70,6 +71,7 @@ import { OrderApproval } from './OrderApproval'
 import { QuestionCard } from './QuestionCard'
 import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
+import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
 
@@ -222,16 +224,32 @@ export function splitAtOpenFence(text: string): FenceSplit {
 // Interleaving the visualizations with the prose
 // ---------------------------------------------------------------------------
 
-/** One prose run and the visualization that follows it, if any. */
-interface TurnPart {
+/** Where the finished prose is cut, and what goes there; null is a bare cut. */
+interface TurnBlock {
   key: string
-  /** Finished markdown. Empty when two blocks arrived with nothing between. */
-  text: string
+  at: number
   viz: AgentVizItem | null
 }
 
+/** One prose run and the visualization that follows it, if any. */
+interface TurnPart extends Omit<TurnBlock, 'at'> {
+  /** Finished markdown. Empty when two blocks arrived with nothing between. */
+  text: string
+}
+
 /**
- * Cut the finished prose at each visualization's anchor.
+ * The blocks with a bare cut wherever a tool step began inside the prose, so
+ * what the bot said before a step and after it stand as two messages.
+ */
+function withStepCuts(blocks: TurnBlock[], steps: readonly number[], length: number): TurnBlock[] {
+  const inside = [...new Set(steps)].filter((at) => at > 0 && at < length)
+  if (inside.length === 0) return blocks
+  const cuts = inside.map((at) => ({ key: `step-${at}`, at, viz: null }))
+  return [...blocks, ...cuts].sort((a, b) => a.at - b.at)
+}
+
+/**
+ * Cut the finished prose at each visualization's anchor and at each tool step.
  *
  * The anchors are non-decreasing because prose only grows, but they are read
  * off the wire, so each one is clamped forward to the previous cut and back to
@@ -240,21 +258,28 @@ interface TurnPart {
  *
  * @param prose - The finished markdown, before any unterminated fence.
  * @param viz - The turn's visualizations, in arrival order.
+ * @param steps - Where each tool step began in the prose.
  * @returns The parts, in render order. Each prose run keeps a stable key, so
  *   a flush that appended one token re-parses the tail and nothing else.
  */
-export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPart[] {
-  if (viz.length === 0) {
+export function splitTurn(
+  prose: string,
+  viz: readonly AgentVizItem[],
+  steps: readonly number[] = []
+): TurnPart[] {
+  const drawn = viz.map((item, index) => ({ key: `viz-${index}`, at: item.at, viz: item }))
+  const blocks = withStepCuts(drawn, steps, prose.length)
+  if (blocks.length === 0) {
     return prose ? [{ key: 'prose-0', text: prose, viz: null }] : []
   }
 
   const parts: TurnPart[] = []
   let cursor = 0
-  viz.forEach((item, index) => {
-    const at = Math.min(Math.max(item.at, cursor), prose.length)
-    parts.push({ key: `viz-${index}`, text: prose.slice(cursor, at), viz: item })
+  for (const block of blocks) {
+    const at = Math.min(Math.max(block.at, cursor), prose.length)
+    parts.push({ key: block.key, text: prose.slice(cursor, at), viz: block.viz })
     cursor = at
-  })
+  }
 
   const tail = prose.slice(cursor)
   if (tail) parts.push({ key: 'prose-tail', text: tail, viz: null })
@@ -264,19 +289,6 @@ export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPar
 // ---------------------------------------------------------------------------
 // Turn parts
 // ---------------------------------------------------------------------------
-
-function ThinkingIndicator() {
-  return (
-    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-      <span className="flex gap-1" aria-hidden>
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:200ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:400ms]" />
-      </span>
-      <span>Thinking</span>
-    </div>
-  )
-}
 
 function Reasoning({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
@@ -455,6 +467,12 @@ export interface MessageProps {
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
   showUsage?: boolean
+  /**
+   * Whether the turn's tool steps and reasoning show: the `show_tool_calls`
+   * agent setting. Off, the turn shows its live status line and its answer;
+   * approvals, questions, charts, errors and failed actions show either way.
+   */
+  showToolCalls?: boolean
   className?: string
 }
 
@@ -472,6 +490,7 @@ export const Message = memo(function Message({
   onUndoFreshStart,
   busy = false,
   showUsage = false,
+  showToolCalls = true,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -480,9 +499,17 @@ export const Message = memo(function Message({
     () => (message.role === 'assistant' ? splitAtOpenFence(message.content) : null),
     [message.role, message.content]
   )
+  const steps = useMemo(
+    () => message.tools.flatMap((tool) => (typeof tool.at === 'number' ? [tool.at] : [])),
+    [message.tools]
+  )
   const parts = useMemo(
-    () => splitByViz(split?.closed ?? '', message.viz),
-    [split?.closed, message.viz]
+    () => splitTurn(split?.closed ?? '', message.viz, steps),
+    [split?.closed, message.viz, steps]
+  )
+  const failed = useMemo(
+    () => failedActions(message.tools, message.streaming),
+    [message.tools, message.streaming]
   )
 
   if (message.compaction) {
@@ -553,13 +580,12 @@ export const Message = memo(function Message({
     )
   }
 
-  const empty =
-    !message.content && !message.reasoning && message.tools.length === 0 && message.viz.length === 0
-
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id} {...time.props}>
-      {message.reasoning && <Reasoning text={message.reasoning} />}
-      {message.tools.length > 0 && <ToolTimeline tools={message.tools} />}
+      {showToolCalls && message.reasoning && <Reasoning text={message.reasoning} />}
+      {showToolCalls && message.tools.length > 0 && (
+        <ToolTimeline tools={message.tools} live={message.streaming} />
+      )}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (
@@ -571,7 +597,21 @@ export const Message = memo(function Message({
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
-      {message.streaming && empty && <ThinkingIndicator />}
+      {/* Desktop: also when the steps show, where a refused order says only
+          that it failed until it is opened. */}
+      {failed.map((item) => (
+        <p
+          key={item.id}
+          className={cn(
+            'rounded-md border px-2.5 py-1.5 text-xs leading-relaxed',
+            NOTICE_CLASSES.error
+          )}
+          data-testid="failed-action"
+        >
+          {item.text}
+        </p>
+      ))}
+      {message.streaming && <TurnStatusLine answerId={message.id} />}
       <Notices notices={message.notices} />
       {message.questions.map((set) => (
         <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />

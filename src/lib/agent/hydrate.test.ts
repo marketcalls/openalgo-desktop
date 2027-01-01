@@ -270,6 +270,35 @@ describe('hydrateMessages', () => {
     expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
   })
 
+  it('keeps where a stored step stands in the answer and what became of it', () => {
+    const [{ tools }] = hydrateMessages([
+      storedMessage({
+        tools: [
+          { id: 'a', name: 'get_funds', ok: true, at: 0 },
+          {
+            id: 'b',
+            name: 'place_order',
+            ok: true,
+            at: 9,
+            writes: true,
+            failed: true,
+            reason: 'x',
+          },
+          { id: 'c', name: 'place_order', ok: true, at: 9, writes: true, unclear: true },
+          { id: 'd', name: 'get_quotes', ok: false },
+        ],
+      }),
+    ])
+
+    expect(tools[0]).toMatchObject({ at: 0, ok: true })
+    expect(tools[1]).toMatchObject({ at: 9, writes: true, failed: true, reason: 'x' })
+    expect(tools[2]).toMatchObject({ writes: true, unclear: true })
+    // A row of an earlier version says none of it.
+    for (const field of ['at', 'writes', 'failed', 'reason', 'unclear']) {
+      expect(tools[3]).not.toHaveProperty(field)
+    }
+  })
+
   it('keeps the questions a stored answer ended with', () => {
     const asked = { question: 'Which expiry?', options: [{ label: 'Weekly' }] }
     const [message] = hydrateMessages([

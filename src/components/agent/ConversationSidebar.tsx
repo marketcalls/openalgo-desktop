@@ -73,7 +73,7 @@ import { SEARCH_ARIA_KEYS, SEARCH_KEYS, useSearchShortcut } from '@/lib/agent/se
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { ChatSearch, ChatSearchBox, SEARCH_LABEL } from './ChatSearch'
-import { WorkingDots } from './WorkingDots'
+import { RunningLine } from './RunningLine'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -483,12 +483,7 @@ export function ConversationSidebar({
                       {label}
                     </span>
                     {conversation.running ? (
-                      <span className="flex items-center gap-1.5 text-[11px] leading-none text-foreground/80">
-                        <WorkingDots />
-                        {conversation.queued
-                          ? `Answering · ${conversation.queued} queued`
-                          : 'Answering'}
-                      </span>
+                      <RunningLine conversation={conversation} />
                     ) : (
                       <span className="text-[11px] leading-none text-muted-foreground">
                         {conversation.queued

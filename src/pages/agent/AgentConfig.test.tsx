@@ -47,6 +47,9 @@ vi.mock('@/components/agent/config/FollowUpDefaultRow', () => ({
 vi.mock('@/components/agent/config/ShowUsageRow', () => ({
   ShowUsageRow: stub('show usage row'),
 }))
+vi.mock('@/components/agent/config/ShowToolCallsRow', () => ({
+  ShowToolCallsRow: stub('show tool calls row'),
+}))
 vi.mock('@/components/agent/config/SpendLimitRow', () => ({
   SpendLimitRow: stub('spend limit row'),
 }))

@@ -6,6 +6,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { _resetLiveStatusForTests, turnStatus } from './liveStatus'
 import type { AgentFrame, AgentStreamRequest } from './stream'
 import { createAgentMessage, useAgentStream } from './useAgentStream'
 
@@ -146,7 +147,7 @@ describe('useAgentStream rejoin', () => {
       { type: 'token', delta: ' said to nobody' },
     ]
     const { result } = renderHook(() => useAgentStream())
-    let first: Promise<void> = Promise.resolve()
+    let first: Promise<unknown> = Promise.resolve()
     act(() => {
       first = result.current.send('first question')
     })
@@ -173,7 +174,7 @@ describe('useAgentStream rejoin', () => {
     const held = gate()
     replies = [liveStart, held.step]
     const { result } = renderHook(() => useAgentStream())
-    let first: Promise<void> = Promise.resolve()
+    let first: Promise<unknown> = Promise.resolve()
     act(() => {
       first = result.current.send('first question')
     })
@@ -201,7 +202,7 @@ describe('useAgentStream stop', () => {
     const held = gate()
     replies = [held.step, liveStart, untilAborted]
     const { result } = renderHook(() => useAgentStream())
-    let turn: Promise<void> = Promise.resolve()
+    let turn: Promise<unknown> = Promise.resolve()
     act(() => {
       turn = result.current.send('sell everything')
     })
@@ -223,7 +224,7 @@ describe('useAgentStream stop', () => {
   it('stops waiting for a name on a second press', async () => {
     replies = [untilAborted]
     const { result } = renderHook(() => useAgentStream())
-    let turn: Promise<void> = Promise.resolve()
+    let turn: Promise<unknown> = Promise.resolve()
     act(() => {
       turn = result.current.send('hello')
     })
@@ -334,6 +335,109 @@ describe('useAgentStream questions', () => {
     expect(result.current.messages[1].questions).toEqual([
       { id: 'q_1', questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }] },
     ])
+  })
+})
+
+describe('useAgentStream steps', () => {
+  const begun: AgentFrame = {
+    type: 'start',
+    run_id: 'run-1',
+    session_id: 'session-1',
+    conversation_id: 7,
+  }
+
+  it('keeps where each step stands in the answer and what became of it', async () => {
+    replies = [
+      begun,
+      { type: 'token', delta: 'Placing it.' },
+      { type: 'tool_start', id: 'c1', name: 'place_order', args: {}, writes: true },
+      {
+        type: 'tool_end',
+        id: 'c1',
+        name: 'place_order',
+        ok: true,
+        result: 'x',
+        duration: 1,
+        failed: true,
+        reason: 'Margin is short.',
+      },
+      { type: 'token', delta: 'It was' },
+      { type: 'token', delta: ' refused.' },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+    await act(async () => {
+      await result.current.send('Buy 1 SBIN')
+    })
+
+    const answer = result.current.messages[1]
+    expect(answer.content).toBe('Placing it.\n\nIt was refused.')
+    expect(answer.tools[0]).toMatchObject({
+      at: 'Placing it.'.length,
+      writes: true,
+      failed: true,
+      reason: 'Margin is short.',
+    })
+  })
+
+  it('says what an answer does while it runs, and nothing of it once it ended or a message went in', async () => {
+    _resetLiveStatusForTests()
+    const [working, steered, over] = [gate(), gate(), gate()]
+    replies = [
+      begun,
+      { type: 'token', delta: 'Let me look.' },
+      { type: 'status', phrase: 'Checking the NIFTY price', step: 'prices' },
+      working.step,
+      { type: 'steered', content: 'And SBIN?', message_id: 41, answer_id: 40 },
+      steered.step,
+      { type: 'status', phrase: '', step: 'writing' },
+      over.step,
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+    let sent: Promise<unknown> = Promise.resolve()
+    act(() => {
+      sent = result.current.send('How is NIFTY?')
+    })
+    const answering = () => result.current.messages[result.current.messages.length - 1]
+    await waitFor(() =>
+      expect(turnStatus(answering().id)).toEqual({
+        phrase: 'Checking the NIFTY price',
+        step: 'prices',
+      })
+    )
+    const { id } = answering()
+
+    await act(async () => working.open())
+    await waitFor(() => expect(result.current.messages).toHaveLength(4))
+    expect(answering().id).toBe(id)
+    expect(turnStatus(id)).toBeNull()
+
+    await act(async () => steered.open())
+    await waitFor(() => expect(turnStatus(id)).toEqual({ phrase: '', step: 'writing' }))
+    await act(async () => {
+      over.open()
+      await sent
+    })
+    expect(turnStatus(id)).toBeNull()
+  })
+
+  it('forgets what an answer left for another chat was doing', async () => {
+    _resetLiveStatusForTests()
+    replies = [begun, { type: 'status', phrase: 'Reading up', step: 'reading' }, untilAborted]
+    const { result } = renderHook(() => useAgentStream())
+    let sent: Promise<unknown> = Promise.resolve()
+    act(() => {
+      sent = result.current.send('How is NIFTY?')
+    })
+    const { id } = result.current.messages[1]
+    await waitFor(() => expect(turnStatus(id)).not.toBeNull())
+
+    await act(async () => {
+      result.current.setConversation(9)
+      await sent
+    })
+    expect(turnStatus(id)).toBeNull()
   })
 })
 

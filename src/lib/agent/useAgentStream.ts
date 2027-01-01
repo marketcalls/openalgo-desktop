@@ -51,6 +51,9 @@ import {
   attachmentPayload,
 } from './attachments'
 import { shouldDraw, startDrawing } from './chartReplay'
+import { failureOf } from './failedActions'
+import { putTurnStatus } from './liveStatus'
+import { proseAfterStep } from './proseAfterStep'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import {
   type AgentChartCommand,
@@ -521,10 +524,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         }
-        case 'token':
-          draft.content += frame.delta
+        case 'token': {
+          const step = draft.tools[draft.tools.length - 1]
+          draft.content +=
+            step?.at === draft.content.length
+              ? proseAfterStep(draft.content, frame.delta)
+              : frame.delta
           scheduleFlush()
           break
+        }
         case 'reasoning':
           draft.reasoning += frame.delta
           scheduleFlush()
@@ -560,7 +568,16 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'tool_start':
-          draft.tools = [...draft.tools, { id: frame.id, name: frame.name, args: frame.args ?? {} }]
+          draft.tools = [
+            ...draft.tools,
+            {
+              id: frame.id,
+              name: frame.name,
+              args: frame.args ?? {},
+              at: draft.content.length,
+              ...(frame.writes === true ? { writes: true } : {}),
+            },
+          ]
           scheduleFlush()
           break
         case 'tool_end': {
@@ -571,6 +588,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.ok = frame.ok
             started.result = frame.result
             started.duration = frame.duration
+            Object.assign(started, failureOf(frame))
           } else {
             draft.tools = [
               ...draft.tools,
@@ -580,6 +598,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 ok: frame.ok,
                 result: frame.result,
                 duration: frame.duration,
+                ...failureOf(frame),
               },
             ]
           }
@@ -610,6 +629,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
           break
+        case 'status':
+          // Kept off the message list, so a frame re-renders only the line that shows it.
+          putTurnStatus(draft.id, { phrase: frame.phrase, step: frame.step })
+          break
         case 'question': {
           const asked = readQuestionSet(frame)
           if (asked) draft.questions = [...draft.questions, asked]
@@ -624,6 +647,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         case 'steered':
           // In one commit, so the answer so far is never on screen twice.
           onSteeredFrame(frame, draft, setMessages)
+          // What follows is a new answer; the server begins its line again too.
+          putTurnStatus(draft.id, null)
           dirtyRef.current = true
           flushNow()
           break
@@ -734,6 +759,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
+        putTurnStatus(draft.id, null)
         if (stopWantedRef.current === draft) stopWantedRef.current = null
         // A run left for another conversation no longer owns the refs: the run
         // that conversation started may already be using them.

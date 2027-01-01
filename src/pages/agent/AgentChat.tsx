@@ -320,6 +320,7 @@ export default function AgentChat() {
 
   const stamped = useStampedIds(messages)
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
   // The composer and the sidebar wait for a summary or a fresh start, so the
@@ -700,6 +701,7 @@ export default function AgentChat() {
                     onUndoFreshStart={message.id === undoable ? context.undoFreshStart : undefined}
                     busy={running}
                     showUsage={showUsage}
+                    showToolCalls={showToolCalls}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />

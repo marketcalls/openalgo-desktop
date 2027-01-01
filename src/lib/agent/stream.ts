@@ -98,6 +98,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** It changes something the trader owns: an order or a save. */
+  writes?: boolean
 }
 
 /**
@@ -115,6 +117,12 @@ export interface ToolEndFrame {
   result: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration: number | null
+  /** It did not do what it was asked: it raised, or its result says so. */
+  failed?: boolean
+  /** Why, in the words of its result, when it gives them. */
+  reason?: string | null
+  /** Desktop: it was sent and no clear answer came back, so it may have been done. */
+  unclear?: boolean
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */
@@ -185,6 +193,39 @@ export interface NoticeFrame {
   type: 'notice'
   level: NoticeLevel
   message: string
+}
+
+/** The kinds of step a running turn can be on (`Step` in `agent/contract/frames.rs`). */
+export type StatusStep =
+  | 'thinking'
+  | 'writing'
+  | 'waiting'
+  | 'asking'
+  | 'prices'
+  | 'options'
+  | 'account'
+  | 'orders'
+  | 'charts'
+  | 'analysis'
+  | 'symbols'
+  | 'web'
+  | 'connector'
+  | 'memory'
+  | 'building'
+  | 'planning'
+  | 'reading'
+  | 'working'
+
+/**
+ * What the bot is doing now, for the line under the answer. Live only.
+ *
+ * `phrase` is plain words with secrets masked, at most 60 characters, or empty
+ * when the page should use its own words for `step`.
+ */
+export interface StatusFrame {
+  type: 'status'
+  phrase: string
+  step: StatusStep
 }
 
 /**
@@ -260,6 +301,7 @@ export type AgentFrame =
   | ChartCommandFrame
   | ConfirmFrame
   | NoticeFrame
+  | StatusFrame
   | UsageFrame
   | CompactionFrame
   | SteeredFrame

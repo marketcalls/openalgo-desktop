@@ -176,6 +176,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   })
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
 
   const {
     messages,
@@ -387,6 +388,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                       message={message}
                       busy={running}
                       showUsage={showUsage}
+                      showToolCalls={showToolCalls}
                       onConfirm={handleConfirm}
                       onAnswer={message === newest ? handleAnswer : undefined}
                       onUndoFreshStart={

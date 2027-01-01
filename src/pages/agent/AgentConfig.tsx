@@ -42,6 +42,7 @@ import { McpPanel } from '@/components/agent/config/McpPanel'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
+import { ShowToolCallsRow } from '@/components/agent/config/ShowToolCallsRow'
 import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
 import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import {
@@ -199,6 +200,7 @@ function SectionBody({
           <ReasoningRow />
           <FollowUpDefaultRow />
           <ShowUsageRow />
+          <ShowToolCallsRow />
           <SpendLimitRow />
         </SettingsGroup>
       )

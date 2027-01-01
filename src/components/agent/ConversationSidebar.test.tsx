@@ -1,10 +1,11 @@
 /** The chat list while an answer is being written (web #2604), and its search (web #2607). */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Conversation, MessageHit, SearchMessagesParams } from '@/api/agent'
+import { _resetLiveStatusForTests, putChatStep } from '@/lib/agent/liveStatus'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
 
 function chat(id: number, title: string): Conversation {
@@ -78,13 +79,25 @@ function renderSidebar(first: Partial<ConversationSidebarProps>) {
 }
 
 describe('ConversationSidebar answering', () => {
+  it('says what is being done in a running chat, in plain words', async () => {
+    _resetLiveStatusForTests()
+    answering.add(2)
+    renderSidebar({ activeId: 1 })
+    const answeringRow = await screen.findByRole('button', { name: /^Weekly straddle/ })
+
+    act(() => putChatStep(2, 'prices'))
+
+    expect(await within(answeringRow).findByText('Checking prices')).toBeInTheDocument()
+    _resetLiveStatusForTests()
+  })
+
   it('leaves every chat to use while the one on screen answers, and marks those answering', async () => {
     answering.add(2)
     renderSidebar({ activeId: 1, answering: true })
 
     const answeringRow = await screen.findByRole('button', { name: /^Weekly straddle/ })
     expect(answeringRow).toBeEnabled()
-    expect(within(answeringRow).getByText('Answering')).toBeInTheDocument()
+    expect(within(answeringRow).getByText('Thinking')).toBeInTheDocument()
     expect(within(answeringRow).getByTestId('working-dots')).toBeInTheDocument()
     expect(
       within(screen.getByRole('button', { name: /^Nifty outlook/ })).queryByTestId('working-dots')

@@ -79,3 +79,27 @@ what of a turn it is written from are the web's word for word
 Left out with the engines, which are not decided yet: an engine's own summary of
 its session, and its line in the chat. `/compact` and `/context` are two words
 the message box answers itself, not the web's commands.
+
+## The line under an answer and its steps (#2779, #2762, #2618)
+
+The phrases, the order in which a phrase is chosen, the two gaps and the words of
+each step are the web's. What the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| An order with no clear answer from the broker | "Place order did not go through." | "Place order may or may not have gone through", with what to check | It may be at the broker, and "did not go through" invites a second one |
+| An order still on its way when the answer is stopped | Nothing is said | The same as above | The same |
+| A rejected order while the steps show | Its step reads as completed and folds into "3 steps", and nothing else is said | The step reads as failed and stands alone, and the line with the reason shows too | The trader must see it |
+| The reason | The text the model reads, with the guard's code ("[kill_switch]") and what only tells the model what to do ("Do not call the tool again") | Without either | A trader reads it |
+| An approved call whose tool was switched off before the trader approved | Nothing is said | It is said to have failed, and why | The trader approved it and would take it as sent |
+| The same call again and again | Quotes the call: `get_quote(symbol="INFY")` | Says the step as the line does | No tool names in a trader's text |
+| A message sent into an answer | The line goes on | The line begins again | What follows is a new answer, whose page knows nothing yet |
+| The shimmer of the phrase | Never moves: two animations stand on one element, and only the last counts | Moves, and is plain text in Windows' contrast themes | What the web meant |
+
+Left out: "Waiting for your approval" and "Waiting for your answer" (an answer
+ends at either here, so nothing is running to say it under), the two silence
+limits (an answer ends after 15 minutes and a page stops waiting after 5), the
+marks for a call that only loaded a tool's details, was misnamed or declined, and
+a command's output as it comes (all from engines, which are not decided yet), the
+bot's mascot in front of the line (with the bots), and a connector's own view and
+media (with the connectors).
