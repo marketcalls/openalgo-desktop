@@ -6,6 +6,7 @@
  */
 
 import type { ComponentProps, ReactNode } from 'react'
+import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -66,6 +67,20 @@ export function SidebarIconButton({
           {badge}
         </Badge>
       )}
+    </Button>
+  )
+}
+
+interface SidebarIconLinkProps {
+  to: string
+  label: string
+  children: ReactNode
+}
+
+export function SidebarIconLink({ to, label, children }: SidebarIconLinkProps) {
+  return (
+    <Button asChild {...iconLook({ label })}>
+      <Link to={to}>{children}</Link>
     </Button>
   )
 }

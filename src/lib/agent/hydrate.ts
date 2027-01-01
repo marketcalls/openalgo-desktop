@@ -17,6 +17,7 @@
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
  * | `{type: 'question', id, questions}` | one entry of `questions` |
+ * | `{type: 'report', routine, run_id, run_chat, at, question?}` | `report` |
  * | `{type: 'quick_model', model}` | `quickModel` |
  *
  * A row of role `compaction` is not a turn: it is the divider of a summary or
@@ -61,6 +62,7 @@ import type { AgentAttachmentMeta } from './attachments'
 import { failureOf } from './failedActions'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
+import { type AgentReport, readReport } from './reports'
 import { writtenAt } from './timeStamps'
 import {
   type AgentMessage,
@@ -229,6 +231,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
   let pending: AgentPendingConfirm | null = null
   const questions: AgentQuestionSet[] = []
   let quickModel: string | null = null
+  let report: AgentReport | null = null
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -293,6 +296,10 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
         if (asked) questions.push(asked)
         break
       }
+      case 'report':
+        report = readReport(entry)
+        if (report?.question) questions.push(report.question)
+        break
       case 'quick_model':
         quickModel = toText(entry.model) || null
         break
@@ -325,6 +332,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     quickModel,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
     sentMidTurn: row.sent_mid_turn === true,
+    report,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

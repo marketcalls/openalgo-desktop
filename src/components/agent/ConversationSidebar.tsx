@@ -39,7 +39,14 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react'
+import {
+  AlertCircle,
+  CalendarClock,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AgentSurface,
@@ -63,6 +70,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { automationsPath } from '@/lib/agent/automations'
 import { botOf, builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { SEARCH_ARIA_KEYS, SEARCH_KEYS, useSearchShortcut } from '@/lib/agent/searchShortcut'
@@ -72,6 +80,7 @@ import { ArchivedBots } from './ArchivedBots'
 import { type BotActions, BotSection, titleOf } from './BotSection'
 import { ChatSearch, ChatSearchBox, SEARCH_LABEL } from './ChatSearch'
 import { InboxButton } from './Inbox'
+import { SidebarIconLink } from './SidebarIconButton'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -338,12 +347,17 @@ export function ConversationSidebar({
     })
   }, [])
 
-  const inbox = (
-    <InboxButton
-      bots={listing.data ?? NO_BOTS}
-      busy={busy}
-      onOpenChat={(id) => void handleOpen(id)}
-    />
+  const pages = (
+    <>
+      <InboxButton
+        bots={listing.data ?? NO_BOTS}
+        busy={busy}
+        onOpenChat={(id) => void handleOpen(id)}
+      />
+      <SidebarIconLink to={automationsPath('all')} label="Automations">
+        <CalendarClock className="h-4 w-4" aria-hidden />
+      </SidebarIconLink>
+    </>
   )
 
   if (collapsed) {
@@ -375,7 +389,7 @@ export function ConversationSidebar({
         >
           <Search className="h-4 w-4" aria-hidden />
         </Button>
-        {inbox}
+        {pages}
         <Button
           type="button"
           variant="ghost"
@@ -408,7 +422,7 @@ export function ConversationSidebar({
           <Plus className="h-4 w-4" aria-hidden />
           New chat
         </Button>
-        {inbox}
+        {pages}
         <Button
           type="button"
           variant="ghost"

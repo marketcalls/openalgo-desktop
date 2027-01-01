@@ -78,6 +78,7 @@ import { MessageEditor } from './MessageEditor'
 import { ExactTimeLine, useExactTime } from './MessageTime'
 import { OpeningLine } from './OpeningLine'
 import { QuestionCard } from './QuestionCard'
+import { ReportCaption } from './ReportCaption'
 import { ToolTimeline } from './ToolTimeline'
 import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
@@ -588,6 +589,7 @@ export const Message = memo(function Message({
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id} {...time.props}>
+      <ReportCaption report={message.report} />
       {showToolCalls && message.reasoning && <Reasoning text={message.reasoning} />}
       {showToolCalls && message.tools.length > 0 && (
         <ToolTimeline tools={message.tools} live={message.streaming} />

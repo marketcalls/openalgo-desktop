@@ -56,6 +56,7 @@ import { failureOf } from './failedActions'
 import { putTurnStatus } from './liveStatus'
 import { proseAfterStep } from './proseAfterStep'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
+import type { AgentReport } from './reports'
 import {
   type AgentChartCommand,
   type AgentFrame,
@@ -161,6 +162,8 @@ export interface AgentMessage {
   origin: MessageOrigin | null
   /** A user message the running answer took in while it worked. */
   sentMidTurn: boolean
+  /** Set on an automation's report, which no turn of this chat wrote. */
+  report: AgentReport | null
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -205,6 +208,7 @@ export function createAgentMessage(
     quickModel: null,
     origin: null,
     sentMidTurn: false,
+    report: null,
     streaming: false,
     runId: null,
     sessionId: null,

@@ -16,6 +16,7 @@ import {
 } from '@/api/agent'
 import { botOf } from '@/lib/agent/builtinBot'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { routine } from '@/test/automationFixtures'
 import { builtinBot, ownBot, refusal } from '@/test/botFixtures'
 import { modelOfThisAi } from '@/test/modelMenu'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
@@ -119,6 +120,12 @@ vi.mock('@/api/agentSkills', async (importOriginal) => ({
     base_tokens: 300,
     tokens_on: owner === 7 ? 500 : 0,
   }),
+}))
+
+vi.mock('@/api/agentRoutines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentRoutines')>()),
+  listRoutines: async (bot: BotRef) =>
+    bot === 7 ? [routine(1), routine(2, { enabled: false }), routine(4)] : [],
 }))
 
 vi.mock('@/api/agentCommands', async (importOriginal) => ({
@@ -256,6 +263,16 @@ describe('BotSidePanel', () => {
     expect(handlers.onOpenMemory).toHaveBeenCalledWith(
       expect.objectContaining({ id: null, name: 'OpenAlgo' })
     )
+  })
+
+  it("says how many of the bot's automations are on, and opens its page of them", async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const row = await screen.findByRole('button', { name: /^Automations.*2 on/ })
+    await user.click(row)
+
+    expect(window.location.pathname).toBe('/agent/automations/7')
   })
 
   it.each([
@@ -601,9 +618,7 @@ describe('BotSidePanel', () => {
     renderPanel({ botId: null })
 
     await screen.findByRole('switch', { name: 'May place orders' })
-    for (const gone of ['Automations', 'Commands']) {
-      expect(screen.queryByText(gone)).toBeNull()
-    }
+    expect(screen.queryByText('Commands')).toBeNull()
   })
 
   it('edits every field of the built-in bot as it does another bot', async () => {

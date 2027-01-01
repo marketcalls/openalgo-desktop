@@ -168,6 +168,16 @@ describe('ConversationSidebar bots', () => {
     expect(asked).toContainEqual({ surface: 'chat', bot_id: 'builtin' })
   })
 
+  it("links to every bot's automations, the list open or folded", async () => {
+    const user = userEvent.setup()
+    renderSidebar({})
+
+    const link = () => screen.getByRole('link', { name: 'Automations' })
+    expect(link()).toHaveAttribute('href', '/agent/automations/all')
+    await user.click(screen.getByRole('button', { name: 'Hide conversations' }))
+    expect(link()).toHaveAttribute('href', '/agent/automations/all')
+  })
+
   it('shows six chats under a bot and the rest behind Show all', async () => {
     const user = userEvent.setup()
     renderSidebar({ activeBotId: OPTIONS_DESK.id })

@@ -1104,6 +1104,17 @@ export type MessageNotice =
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | { type: 'question'; id: string; questions: unknown[] }
+  /** An automation's report; `question` and `item` are set when its run asked something. */
+  | {
+      type: 'report'
+      routine_id: number
+      routine: string
+      run_id: number
+      run_chat: number | null
+      at: string
+      question?: string
+      item?: string
+    }
   | { type: 'quick_model'; model: string }
   | ({ type: 'usage' } & Usage)
   | {
