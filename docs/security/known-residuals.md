@@ -420,3 +420,12 @@ most once, and at most four such words in one query, so a long
 conversation does not widen what one query can carry
 (`agent::websearch::tests::taint`); the web counts every earlier word as
 the turn's.
+
+An option of a question card that the trader picks is the trader's word, so
+what the model wrote on it can go out once it is picked. Nothing on it is
+there unseen (`agent/reordering.rs`), and the question itself never counts
+(`agent/words/said.rs`). Residual: a joiner stays where a script needs it
+(beside a virama in the Indian scripts, after a letter in the joined ones such
+as Urdu), and there it can be added or left out without the trader noticing;
+an emoji's selector likewise. That is at most a bit or two a letter or emoji in
+a label of at most 120 characters that the trader has to pick.

@@ -37,6 +37,63 @@ fn a_label_given_twice_or_not_at_all_is_dropped() {
     assert_eq!(asked[0]["options"], json!([{"label": "Weekly"}]));
 }
 
+/// Desktop: what the trader cannot see is not on the card, in any of its
+/// texts. A question keeps its lines, and words keep their joiners and
+/// emojis their form.
+#[test]
+fn nothing_on_the_card_is_there_unseen() {
+    let hindi = "\u{0930}\u{094D}\u{200D}\u{092F} \u{2764}\u{FE0F}";
+    let asked = parsed(json!([{
+        "question": "Which\u{202E} expiry\u{E0041}?\r\nOr none\u{FE00}",
+        "header": "Ex\u{200B}piry\u{2800}",
+        "options": [
+            {"label": "Wee\u{200B}kly\u{E0049}", "description": "The\u{3164}next\u{034F} one"},
+            hindi,
+            "\u{E0041}\u{2800}",
+        ],
+    }]));
+    assert_eq!(
+        asked,
+        json!([{
+            "question": "Which expiry?\nOr none", "header": "Expiry",
+            "options": [
+                {"label": "Weekly", "description": "The next one"},
+                {"label": hindi},
+            ],
+        }])
+    );
+}
+
+/// Two labels that look the same are one option.
+#[test]
+fn a_label_that_looks_like_one_before_it_is_dropped() {
+    let options = json!([
+        "Weekly",
+        "Week\u{200B}ly",
+        " Weekly\u{E0041}",
+        "\u{0930}\u{094D}\u{092F}",
+        "\u{0930}\u{094D}\u{200D}\u{092F}",
+        "Monthly"
+    ]);
+    let asked = parsed(json!([{"question": "Which expiry?", "options": options}]));
+    assert_eq!(
+        asked[0]["options"],
+        json!([{"label": "Weekly"}, {"label": "\u{0930}\u{094D}\u{092F}"}, {"label": "Monthly"}])
+    );
+}
+
+/// A cut can leave a joiner with nothing to join.
+#[test]
+fn a_cut_leaves_nothing_unseen() {
+    let long = format!(
+        "{}\u{1F468}\u{200D}\u{1F4BB}",
+        "x".repeat(MAX_LABEL_CHARS - 2)
+    );
+    let asked = parsed(json!([{"question": "Who?", "options": [long]}]));
+    let label = asked[0]["options"][0]["label"].as_str().unwrap();
+    assert!(label.ends_with("x\u{1F468}"), "{:?}", label);
+}
+
 /// Web `test_several_picks_are_asked_for_in_either_spelling`.
 #[test]
 fn several_picks_are_asked_for_in_either_spelling() {

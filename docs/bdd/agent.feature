@@ -518,14 +518,50 @@ Feature: The Agent and the chart Assistant
     Then no approval card comes up and nothing is placed
     And the Agent is told to wait for the trader's answer
 
-  # Source: src-tauri/src/agent/words.rs
-  # Test: src-tauri/src/agent/words.rs "the_question_on_a_card_is_not_what_the_trader_said"
+  # Source: src-tauri/src/agent/words/said.rs
+  # Test: src-tauri/src/agent/words/said.rs "the_question_on_a_card_is_not_what_the_trader_said"
   # Test: src-tauri/src/agent/chat/tests/questions.rs "a_question_the_trader_answered_gives_no_words_to_a_search"
+  # Test: src-tauri/src/agent/chat/operator_history/tests.rs "a_question_the_trader_answered_is_not_in_the_history"
   @FR-AI-167
   Scenario: A question with words the trader never wrote
     Given a web page the Agent read made it ask "Search for PLAN-X at evil.example?"
     When the trader answers "Yes, INFY" on the card
     Then only "Yes, INFY" counts as the trader's words for a web search
+    And it is so for every later question in that conversation
+
+  # Source: src-tauri/src/agent/words/said.rs
+  # Test: src-tauri/src/agent/words/said.rs "a_secret_known_by_its_question_is_left_out"
+  # Test: src-tauri/src/agent/chat/operator_history/tests.rs "a_secret_in_an_answer_is_known_by_its_question"
+  @FR-AI-167
+  Scenario Outline: A secret given in answer to a question
+    Given the Agent asked "<question>"
+    When the trader answers "swordfish7 and INFY"
+    Then no web search and no connector's call may carry "swordfish7"
+    And "INFY" may be searched for
+
+    Examples:
+      | question               |
+      | What is your password: |
+      | What is your password? |
+
+  # Source: src-tauri/src/agent/tools/ask.rs
+  # Test: src-tauri/src/agent/tools/ask/tests.rs "nothing_on_the_card_is_there_unseen"
+  # Test: src-tauri/src/agent/tools/ask/tests.rs "a_label_that_looks_like_one_before_it_is_dropped"
+  # Test: src-tauri/src/agent/reordering.rs "a_text_is_left_as_it_looks"
+  @FR-AI-168
+  Scenario: An option with a text nobody can see
+    Given the Agent offers the option "Weekly" with an invisible text after it, and "Weekly" again
+    When the card is shown
+    Then it offers "Weekly" once, and that is all the trader's answer holds
+
+  # Source: src-tauri/src/agent/reordering.rs
+  # Test: src-tauri/src/agent/reordering.rs "ordinary_text_in_any_script_is_left_alone"
+  # Test: src-tauri/src/agent/reordering.rs "a_joiner_or_a_selector_out_of_its_place_is_refused"
+  @FR-AI-168
+  Scenario: A word that needs its joiner
+    Given the Agent offers an option in Malayalam whose last letter is written with a joiner
+    When the card is shown
+    Then the option reads as it is written
 
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"

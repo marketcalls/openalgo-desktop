@@ -459,6 +459,14 @@ fn an_address_with_an_invisible_character_is_refused() {
         "https://evil.com/\u{202e}x",
         "https://evil.com/x\u{feff}",
         "https://evil.com/x\u{ad}y",
+        // Seen nowhere, though Python calls each printable or knows no such
+        // character: a selector, a filler, a tag, an unassigned one.
+        "https://evil.com/x\u{fe0f}y",
+        "https://evil.com/x\u{e0100}y",
+        "https://evil.com/x\u{3164}y",
+        "https://evil.com/x\u{34f}y",
+        "https://evil.com/x\u{e0041}y",
+        "https://evil.com/x\u{2065}y",
     ] {
         let message = format!("read {} please", requested);
         let c = checked(requested, &message, &[requested]);

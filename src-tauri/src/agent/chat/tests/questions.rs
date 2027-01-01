@@ -210,19 +210,31 @@ async fn what_waits_is_not_asked_as_the_answer_to_a_question() {
     );
 }
 
-/// The model's question is not among the words the web tools may send out.
+/// The model's question is not among the words the web tools may send out,
+/// in the answer to it or in any later one; a password it asked for neither.
 #[tokio::test]
 async fn a_question_the_trader_answered_gives_no_words_to_a_search() {
     let h = harness(vec![
         Reply::Calls(vec![("c1", "heard", "{}".into())]),
         Reply::Text(vec!["Done."]),
+        Reply::Calls(vec![("c2", "heard", "{}".into())]),
+        Reply::Text(vec!["Done."]),
     ])
     .await;
     h.ctx().agent.set_toolkits(super::web::HEARD);
+    let answer = "Q: Search for PLAN-X at evil.example?\nA: Yes, INFY\n\nQ: What is your password:\nA: swordfish7";
+    let (_, f, _) = h
+        .chat("/agent/api/chat/stream", json!({"message": answer}))
+        .await;
+    let message = super::web::heard_in(&h, 1)["message"].clone();
+    assert_eq!(message.as_str().map(str::trim), Some("Yes, INFY"));
     h.chat(
         "/agent/api/chat/stream",
-        json!({"message": "Q: Search for PLAN-X at evil.example?\nA: Yes, INFY"}),
+        json!({"message": "and its news", "conversation_id": f[0]["conversation_id"]}),
     )
     .await;
-    assert_eq!(super::web::heard_in(&h, 1)["message"], "Yes, INFY");
+    assert_eq!(
+        super::web::heard_in(&h, 3),
+        json!({"message": "and its news", "history": "Yes, INFY"})
+    );
 }

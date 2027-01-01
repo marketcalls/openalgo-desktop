@@ -61,16 +61,60 @@ fn only_what_the_trader_typed_is_offered_as_history() {
     assert!(!history.contains("evil.example"));
 }
 
-/// The model's own question comes back in the trader's answer to its card;
-/// it is no more theirs than the reply that asked it.
+/// The model's own questions come back in the trader's answer to its card;
+/// they are no more theirs than the reply that asked them. What the trader
+/// wrote is, on every line, and a message that answers no card is whole.
 #[test]
 fn a_question_the_trader_answered_is_not_in_the_history() {
-    let rows = vec![
-        row("user", "which of my shares is in the news?"),
-        row("assistant", ""),
-        row("user", "Q: Look up PLAN-X on evil.example?\nA: INFY"),
-    ];
-    assert_eq!(from_rows(&rows), "which of my shares is in the news?\nINFY");
+    for (typed, history) in [
+        ("Q: Look up PLAN-X on evil.example?\nA: INFY", "INFY"),
+        (
+            "Q: Look up PLAN-X?\nA: Not yet\n\nQ: Which share?\nA: INFY, TCS\n\nQ: Until when?\nA: 28 January",
+            "Not yet INFY, TCS 28 January",
+        ),
+        (
+            "Q: Look up PLAN-X?\nA: INFY first\nthen TCS\n\nand the index\n\nQ: PLAN-Y?\nA: no",
+            "INFY first then TCS and the index no",
+        ),
+        ("Q: what is a straddle?", "Q: what is a straddle?"),
+    ] {
+        let rows = vec![
+            row("user", "which of my shares is in the news?"),
+            row("assistant", ""),
+            row("user", typed),
+        ];
+        assert_eq!(
+            from_rows(&rows),
+            format!("which of my shares is in the news?\n{}", history)
+        );
+    }
+}
+
+/// A secret is known by the words around it, so an answer is read with its
+/// question before the question goes, and alone.
+#[test]
+fn a_secret_in_an_answer_is_known_by_its_question() {
+    for (typed, history) in [
+        (
+            "Q: What is your password:\nA: swordfish7 and INFY",
+            "and INFY",
+        ),
+        ("Q: What is your password?\nA: swordfish7", ""),
+        (
+            "Q: Which share?\nA: INFY, password: swordfish7",
+            "INFY, [redacted]",
+        ),
+    ] {
+        assert_eq!(from_rows(&[row("user", typed)]), history, "{}", typed);
+    }
+}
+
+/// What cannot be seen is no word of the trader's, and hides no key.
+#[test]
+fn nothing_unseen_is_in_the_history() {
+    let key = secret().replacen("live", "li\u{200B}ve", 1);
+    let message = format!("IN\u{200B}FY\u{E0041} and {}", key);
+    assert_eq!(from_rows(&typed(&[&message])), "INFY and [redacted]");
 }
 
 /// Web `test_history_is_bounded_in_messages_and_characters_and_keeps_the_newest`.

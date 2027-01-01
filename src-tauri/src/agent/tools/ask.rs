@@ -12,9 +12,12 @@
 //! question is not asked for at all ([`alongside`]).
 //!
 //! The questions are the model's text, so they are read leniently and cut,
-//! not trusted: an option given as plain text is a label, a label given twice
-//! is dropped (the answer could not say which row was picked), and text past
-//! a limit is cut. Only a call with no question in it is refused.
+//! not trusted: an option given as plain text is a label, a label that looks
+//! like one before it is dropped (neither the trader nor the answer could say
+//! which row was picked), and text past a limit is cut. A label becomes the
+//! trader's word once it is picked, so nothing on the card is there that they
+//! cannot see ([`reordering::seen`]). Only a call with no question in it is
+//! refused.
 
 use super::specs;
 use crate::agent::contract::frames::{AnswerOption, CardQuestion, Frame};
@@ -22,6 +25,7 @@ use crate::agent::contract::tool::{
     AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
 use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::reordering;
 use crate::agent::words;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
@@ -70,15 +74,19 @@ pub fn alongside(tool: &str) -> String {
     )
 }
 
-/// One line of at most `limit` characters.
+/// One line of at most `limit` characters that can be seen.
 fn line(value: Option<&Value>, limit: usize) -> Option<String> {
-    let joined = words::split(value?.as_str()?).collect::<Vec<_>>().join(" ");
-    cut(&joined, limit)
+    let text = reordering::seen(value?.as_str()?);
+    cut(&words::split(&text).collect::<Vec<_>>().join(" "), limit)
 }
 
-/// At most `limit` characters of a text; none when nothing is left.
+/// At most `limit` characters of a text, all of them seen; none when nothing
+/// is left. Read again after the cut, which can leave a joiner with nothing
+/// to join.
 fn cut(text: &str, limit: usize) -> Option<String> {
+    let text = reordering::seen(text);
     let kept: String = text.trim().chars().take(limit).collect();
+    let kept = reordering::seen(&kept);
     let kept = kept.trim();
     (!kept.is_empty()).then(|| kept.to_string())
 }
@@ -102,7 +110,8 @@ fn question(value: &Value) -> Option<CardQuestion> {
         if options.len() == MAX_OPTIONS {
             break;
         }
-        if options.iter().all(|o| o.label != next.label) {
+        let look = reordering::look(&next.label);
+        if options.iter().all(|o| reordering::look(&o.label) != look) {
             options.push(next);
         }
     }

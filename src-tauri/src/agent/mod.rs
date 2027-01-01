@@ -26,10 +26,10 @@
 //! - `tool_guard`: a call's arguments read, checked and coerced before the
 //!   tool runs, and the correction the model reads when they do not fit.
 //! - `redact`: secrets out of anything shown, stored or logged.
-//! - `reordering`: the invisible characters that make text read differently
-//!   from what is saved.
+//! - `reordering`: the characters that cannot be seen, refused in what is
+//!   saved and taken out of a question's card and of the trader's words.
 //! - `words`: what a word of a message is to the two taint boundaries
-//!   (web search and external data).
+//!   (web search and external data), and which words are the trader's.
 //! - `chat/`: the chat service the routes call; `run/`: one turn, its loop
 //!   and its stored state; `follow_ups/`: what the trader sends while a chat
 //!   answers (migration `144_agent_follow_ups`); `stream/`: a turn's frames

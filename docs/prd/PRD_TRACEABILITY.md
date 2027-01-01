@@ -138,7 +138,8 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-164 | `src/components/agent/Composer.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-165 | `src-tauri/src/agent/tools/ask.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-166 | `src-tauri/src/agent/run/calls.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
-| FR-AI-167 | `src-tauri/src/agent/words.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-167 | `src-tauri/src/agent/words/said.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-168 | `src-tauri/src/agent/reordering.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
