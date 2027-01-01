@@ -390,3 +390,64 @@ async fn held_quantities_follow_aliceblues_contracts_to_their_symbols() {
     let legs = legs_of(book, "sensex");
     assert_eq!(legs[0].symbol, "SENSEX28JAN27FUT", "{legs:?}");
 }
+
+/// A Sensex 50 option and an M&M future saved under the cut names of
+/// Shoonya's old master (web openalgo#3001) follow their contracts, in the
+/// sandbox and the strategy book. A row saved as a Sensex future stays one.
+/// A desktop deviation: the web moves nothing.
+#[tokio::test]
+async fn held_quantities_follow_shoonyas_bse_contracts_to_their_whole_names() {
+    let rows = [
+        (1, 75, "SENSEX5027JANFUT", "XX", 0),
+        (2, 25, "SENSEX27JANFUT", "XX", 0),
+        (3, 75, "SENSEX5027JAN28400PE", "PE", 28400),
+        (4, 200, "M&M27JANFUT", "XX", 0),
+    ]
+    .map(|(token, lot, tsym, option, strike)| {
+        format!("BFO,{token},{lot},CODE,{tsym},28-JAN-2027,FUTIDX,{option},{strike},0.05,")
+    });
+    let file = format!(
+        "Exchange,Token,LotSize,Symbol,TradingSymbol,Expiry,Instrument,OptionType,StrikePrice,TickSize,\n{}\n",
+        rows.join("\n")
+    );
+    let config = crate::brokers::shoonya::config();
+    let master = crate::brokers::families::noren::master_contract::parse_file(config, "BFO", &file);
+    let shoonya = Arc::new(MockBroker::new("shoonya"));
+    *shoonya.master.lock() = Some(Ok(master));
+    let now = chrono_tz::Asia::Kolkata
+        .with_ymd_and_hms(2027, 1, 4, 10, 0, 0)
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let shoonya: Arc<dyn Broker> = shoonya;
+    let t = build(BrokerRegistry::with(vec![shoonya.clone()]), now);
+    let user = t.ctx.sandbox.user_id().to_string();
+    t.ctx
+        .sandbox
+        .db()
+        .with_tx(|tx| {
+            for symbol in ["SENSEX28JAN2728400PE", "SENSEX28JAN27FUT"] {
+                tx.execute(
+                    "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity,
+                       average_price, created_at, updated_at)
+                     VALUES (?1, ?2, 'BFO', 'NRML', 75, '10', ?3, ?3)",
+                    params![user, symbol, "2026-12-30 10:00:00"],
+                )?;
+            }
+            Ok::<_, rusqlite::Error>(())
+        })
+        .unwrap();
+    let book = &t.ctx.strategy.book;
+    let contract = ["M28JAN27FUT", "BFO", "NRML"];
+    trade(book, ("K1", "mnm"), contract, ("BUY", 200.0, 3600.0));
+
+    download(&t.ctx, &shoonya, &AuthToken::new("t"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sandbox_symbols(&t, "sandbox_positions"),
+        ["SENSEX5028JAN2728400PE", "SENSEX28JAN27FUT"]
+    );
+    let legs = legs_of(book, "mnm");
+    assert_eq!(legs[0].symbol, "M&M28JAN27FUT", "{legs:?}");
+}

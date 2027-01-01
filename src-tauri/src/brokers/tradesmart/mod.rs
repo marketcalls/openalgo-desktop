@@ -16,6 +16,7 @@
 //! (pre-open bars set the first open, bars at the close fold into the last
 //! session bar), and today's daily bar needs a full quote (web #2570).
 
+use crate::brokers::common::history::DiscoveredPrice;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
 
@@ -87,11 +88,13 @@ pub static CONFIG: NorenConfig = NorenConfig {
     eod_index_lookup: true,
     history_repair: true,
     day_end_repair: false,
+    currency_bars_scaled: false,
     drop_flat_open_bar: true,
     eod_widen: false,
     strict_candles: true,
-    pre_open_from_calendar: true,
+    pre_open_from_calendar: Some(DiscoveredPrice::LastBar),
     fold_after_close: true,
+    drop_holiday_bars: false,
     today_bar_utc: true,
     quote_identity_retries: 0,
     multiquote_batch: 10,

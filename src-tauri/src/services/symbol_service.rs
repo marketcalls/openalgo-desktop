@@ -431,8 +431,9 @@ mod tests {
     }
 
     /// Web test/test_migrate_qty_freeze.py::test_the_seed_holds_the_circular_and_a_limit_for_every_underlying:
-    /// the NSE index limits in force from 1 December 2026 (NSE/FAOP/77683)
-    /// and, of NSE's Quantity Freeze file of 30 December, every row.
+    /// the NSE index limits in force from 1 December 2026 (NSE/FAOP/77683),
+    /// unchanged for January 2027, and, of NSE's Quantity Freeze file of 31
+    /// December, every row.
     #[test]
     fn the_table_holds_the_circular_and_a_limit_for_every_underlying() {
         for (index, limit) in [
@@ -472,6 +473,21 @@ mod tests {
         // not lead to it (web openalgo#2204).
         assert_eq!(freeze_qty("360ONE", "NFO"), 20000);
         assert_eq!(freeze_qty_for_option("360ONE28JAN27FUT", "NFO"), 0);
+    }
+
+    /// NSE's file of 31 December 2026: 20 stocks have another limit in
+    /// January, 14 a lower one. An order cut by the old one is refused.
+    #[test]
+    fn stock_freeze_limits_follow_the_january_list() {
+        for (contract, limit) in [
+            ("BIOCON28JAN27FUT", 50000),
+            ("SUNPHARMA28JAN27FUT", 10500),
+            ("INDUSINDBK28JAN27FUT", 21000),
+            ("COALINDIA28JAN27FUT", 67500),
+            ("IOC28JAN27FUT", 195000),
+        ] {
+            assert_eq!(freeze_qty_for_option(contract, "NFO"), limit, "{contract}");
+        }
     }
 
     /// Web test/test_migrate_qty_freeze.py::test_niftyfpi_options_resolve_their_own_limit:

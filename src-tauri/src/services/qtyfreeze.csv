@@ -19,9 +19,9 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 18   ,AMBUJACEM ,67500          
 19   ,ANANDRATHI,10000          
 20   ,ANGELONE  ,75000          
-21   ,APARINDS  ,2000           
+21   ,APARINDS  ,1500           
 22   ,APLAPOLLO ,10500          
-23   ,APOLLOHOSP,3000           
+23   ,APOLLOHOSP,2250           
 24   ,ASHOKLEY  ,150000         
 25   ,ASIANPAINT,10000          
 26   ,ASTRAL    ,17000          
@@ -40,7 +40,7 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 39   ,BHARATFORG,15000          
 40   ,BHARTIARTL,14250          
 41   ,BHEL      ,50000          
-42   ,BIOCON    ,75000          
+42   ,BIOCON    ,50000          
 43   ,BLUESTARCO,14000          
 44   ,BOSCHLTD  ,9000           
 45   ,BPCL      ,79000          
@@ -49,10 +49,10 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 48   ,CAMS      ,33000          
 49   ,CANBK     ,202500         
 50   ,CDSL      ,19000          
-51   ,CGPOWER   ,25500          
+51   ,CGPOWER   ,34000          
 52   ,CHOLAFIN  ,12000          
 53   ,CIPLA     ,17000          
-54   ,COALINDIA ,54000          
+54   ,COALINDIA ,67500          
 55   ,COCHINSHIP,20000          
 56   ,COFORGE   ,14250          
 57   ,COLPAL    ,13750          
@@ -74,11 +74,11 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 73   ,ENRIN     ,7000           
 74   ,ETERNAL   ,72750          
 75   ,FEDERALBNK,75000          
-76   ,FORCEMOT  ,1200           
+76   ,FORCEMOT  ,900            
 77   ,FORTIS    ,31000          
 78   ,GAIL      ,142000         
-79   ,GLENMARK  ,11250          
-80   ,GMRAIRPORT,209250         
+79   ,GLENMARK  ,7500           
+80   ,GMRAIRPORT,279000         
 81   ,GODFRYPHLP,13750          
 82   ,GODREJCP  ,24000          
 83   ,GODREJPROP,13000          
@@ -106,26 +106,26 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 105  ,INDHOTEL  ,30000          
 106  ,INDIANB   ,30000          
 107  ,INDIGO    ,4500           
-108  ,INDUSINDBK,28000          
+108  ,INDUSINDBK,21000          
 109  ,INDUSTOWER,68000          
 110  ,INFY      ,20000          
-111  ,IOC       ,146250         
+111  ,IOC       ,195000         
 112  ,IRFC      ,258000         
 113  ,ITC       ,79000          
 114  ,JINDALSTEL,25000          
 115  ,JIOFIN    ,117500         
-116  ,JSWENERGY ,43000          
+116  ,JSWENERGY ,53750          
 117  ,JSWSTEEL  ,20250          
 118  ,JUBLFOOD  ,50000          
 119  ,KALYANKJIL,40500          
 120  ,KARURVYSYA,62000          
 121  ,KAYNES    ,7500           
-122  ,KEI       ,5250           
+122  ,KEI       ,7000           
 123  ,KFINTECH  ,23000          
 124  ,KOTAKBANK ,60000          
-125  ,KPITTECH  ,48750          
-126  ,LAURUSLABS,12750          
-127  ,LENSKART  ,36250          
+125  ,KPITTECH  ,39000          
+126  ,LAURUSLABS,8500           
+127  ,LENSKART  ,29000          
 128  ,LICHSGFIN ,40000          
 129  ,LICI      ,56000          
 130  ,LLOYDSME  ,14000          
@@ -150,7 +150,7 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 149  ,MUTHOOTFIN,8250           
 150  ,NAM-INDIA ,25000          
 151  ,NATIONALUM,75000          
-152  ,NAUKRI    ,22000          
+152  ,NAUKRI    ,16500          
 153  ,NAVINFLUOR,2250           
 154  ,NBCC      ,325000         
 155  ,NESTLEIND ,20000          
@@ -195,12 +195,12 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 194  ,SIEMENS   ,7000           
 195  ,SOLARINDS ,1250           
 196  ,SONACOMS  ,24500          
-197  ,SRF       ,10000          
-198  ,SUNPHARMA ,14000          
+197  ,SRF       ,8000           
+198  ,SUNPHARMA ,10500          
 199  ,SUPREMEIND,7000           
 200  ,SUZLON    ,635000         
 201  ,SWIGGY    ,96250          
-202  ,SYRMA     ,16250          
+202  ,SYRMA     ,13000          
 203  ,TATACONSUM,22000          
 204  ,TATAELXSI ,7000           
 205  ,TATAPOWER ,72500          
@@ -226,6 +226,6 @@ S.No.,SYMBOL    ,VOL_FRZ_QTY
 225  ,VOLTAS    ,19000          
 226  ,WAAREEENER,9000           
 227  ,WIPRO     ,120000         
-228  ,WOCKPHARMA,11250          
+228  ,WOCKPHARMA,9000           
 229  ,YESBANK   ,933000         
 230  ,ZYDUSLIFE ,18000          

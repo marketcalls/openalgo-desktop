@@ -144,6 +144,19 @@ pub fn migrate_owner(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `112_forget_cut_bse_names`: a master Shoonya's or Zebu's parser
+/// stored before web openalgo#3001 names the Sensex 50 futures as the Sensex
+/// ones, so an order for a Sensex future goes to the other contract. Without
+/// an owner it is never loaded, and the first sign-in or resume after the
+/// update downloads it, instead of the first one after the next cutoff.
+pub fn forget_cut_bse_names(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM symtoken_owner WHERE broker IN ('shoonya', 'zebu')",
+        [],
+    )?;
+    Ok(())
+}
+
 /// The stored master's owner; `None` when unknown (nothing stored since the
 /// owner table was added).
 pub fn owner(conn: &Connection) -> Result<Option<MasterOwner>> {
@@ -579,5 +592,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(owner(&conn).unwrap().unwrap().broker, "zerodha");
+    }
+
+    /// Migration 112: the update that corrects the BFO names of Shoonya and
+    /// Zebu must not go on with the list stored under the wrong ones today.
+    /// The next sign-in or resume downloads it; another broker's list stays.
+    #[test]
+    fn a_master_with_cut_bse_names_is_downloaded_again_after_the_update() {
+        use crate::services::master_contract_service::should_download_at;
+        let at = |time: &str| -> DateTime<Utc> { time.parse().unwrap() };
+        let (stored, now) = (
+            at("2026-12-31T09:00:00+05:30"),
+            at("2026-12-31T11:00:00+05:30"),
+        );
+        for (broker, downloads) in [("shoonya", true), ("zebu", true), ("zerodha", false)] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            crate::db::sqlite::migrations::run_migrations(&conn).unwrap();
+            let future = sym("SENSEX31DEC26FUT", "SENSEX5026DECFUT", "BFO", "1138868");
+            store_symbols(&mut conn, broker, stored, &[future]).unwrap();
+            let needed = |conn: &Connection| {
+                let owner = owner(conn).unwrap().map(|o| o.broker);
+                should_download_at(broker, Some(stored), owner.as_deref(), now).0
+            };
+            assert!(!needed(&conn), "{broker}");
+            forget_cut_bse_names(&conn).unwrap();
+            assert_eq!(needed(&conn), downloads, "{broker}");
+            assert_eq!(count_symbols(&conn).unwrap(), 1);
+        }
     }
 }

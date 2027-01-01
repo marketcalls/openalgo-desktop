@@ -83,7 +83,7 @@ Seen failing on the code of 1.0.15 (`flow/nodes/data_tests/strategy_modes.rs`):
   far the run is with it, because an order without an answer, or a run that could
   not be read back, sends nothing and cannot be closed there, and the question
   has to say so. The web closes at once. That
-  a run itself takes such a close into account is planned for 1.0.17.
+  a run itself takes such a close into account is planned for 2.0.0.
 - **A Live leg is kept under the product of the broker's books.** The web keys it
   by the product of the order. At Nubra, which shows a carried derivative as CNC,
   and at Motilal Oswal, which shows every F&O position as NRML, that is in no row

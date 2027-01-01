@@ -2,6 +2,7 @@
 //! Bearer REST dialect, chart endpoints on the jKey form, GenAcsTok login,
 //! quote-identity retries, per-interval history windows.
 
+use crate::brokers::common::history::DiscoveredPrice;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
 
@@ -57,7 +58,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
             zipped: true,
         },
     ],
-    tick_rule: TickRule::CashInPaise,
+    tick_rule: TickRule::Raw,
     tick_source: None,
     index_naming: IndexNaming::StripAndOverride,
     bse_indices: BseIndices::Manual,
@@ -66,7 +67,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
     nse_all_eq: true,
     bse_drop_without_exchange: false,
     bse_drop_zero_tick: false,
-    bfo_naming: BfoNaming::LeadingLetters,
+    bfo_naming: BfoNaming::TradingSymbolStem,
     timeframes: TIMEFRAMES_WITH_4H,
     history_window_secs: Some(shoonya_history_window),
     eod_index_names: &[
@@ -80,11 +81,13 @@ pub static CONFIG: NorenConfig = NorenConfig {
     eod_index_lookup: false,
     history_repair: true,
     day_end_repair: true,
+    currency_bars_scaled: true,
     drop_flat_open_bar: false,
     eod_widen: false,
     strict_candles: false,
-    pre_open_from_calendar: false,
-    fold_after_close: false,
+    pre_open_from_calendar: Some(DiscoveredPrice::LastTradedBar),
+    fold_after_close: true,
+    drop_holiday_bars: true,
     today_bar_utc: true,
     quote_identity_retries: 3,
     multiquote_batch: 20,
@@ -120,3 +123,6 @@ pub fn config() -> &'static NorenConfig {
 pub fn broker(symbols: SymbolResolver) -> NorenBroker {
     NorenBroker::new(&CONFIG, symbols)
 }
+
+#[cfg(test)]
+mod tests;

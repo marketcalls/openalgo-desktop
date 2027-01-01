@@ -217,7 +217,11 @@ call (web openalgo#2463).
   AliceBlue's BSE names are the third case (#273): the day with its ordinal,
   and no year in the year of expiry, so one old name can fit contracts of two
   years. Such a rule also needs to know when the row was saved
-  (`ordinal_date_renames`). Any
+  (`ordinal_date_renames`). Shoonya's and Zebu's cut BFO names are the
+  fourth (web openalgo#3001): `SENSEX5028JAN2728400PE` was saved as
+  `SENSEX28JAN2728400PE` (`cut_name_renames`). A cut name that is another
+  contract's symbol (`SENSEX28JAN27FUT`) never moves, so the CHANGELOG tells
+  the trader to close such a position before the update. Any
   master change that alters an existing instrument's OpenAlgo symbol needs
   such a rule, derived from the stored master alone.
 - **A symbol search that finds HFCL proves nothing about its symbol.**

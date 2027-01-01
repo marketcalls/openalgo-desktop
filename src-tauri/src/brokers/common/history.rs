@@ -17,6 +17,39 @@ use std::sync::Arc;
 /// adapter calls it on the blocking pool.
 pub type SessionReader = Arc<dyn Fn(NaiveDate) -> Result<Option<(i64, i64)>> + Send + Sync>;
 
+/// The pre-open bars in a broker's intraday history, which the history
+/// service leaves out (`Broker::history_pre_open`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreOpenBars {
+    /// The bar length in minutes.
+    pub minutes: i64,
+    /// Which of them gives the session its opening price.
+    pub price: DiscoveredPrice,
+}
+
+/// The pre-open bar whose close is the price the pre-open discovered, where
+/// the session opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveredPrice {
+    /// The day's last one, whatever its volume (Flattrade, TradeSmart).
+    LastBar,
+    /// The day's last one with volume. Shoonya's pre-open bars without any
+    /// only repeat an old price (SBIN 2-11-2026: 965.00 at 09:14, while the
+    /// session opened at 968.75), so a day with no other keeps its own open
+    /// (web openalgo#3001).
+    LastTradedBar,
+}
+
+impl DiscoveredPrice {
+    /// Whether the pre-open bar `bar` can hold the price.
+    pub(crate) fn is_in(self, bar: &Candle) -> bool {
+        match self {
+            Self::LastBar => true,
+            Self::LastTradedBar => bar.volume > 0,
+        }
+    }
+}
+
 /// Inclusive date ranges of at most `max_days` days covering `[start, end]`.
 pub fn chunks(start: NaiveDate, end: NaiveDate, max_days: i64) -> Vec<(NaiveDate, NaiveDate)> {
     let step = max_days.max(1);

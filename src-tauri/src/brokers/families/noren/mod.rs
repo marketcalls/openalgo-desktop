@@ -25,10 +25,13 @@ pub mod orders;
 mod slm_tests;
 pub mod streaming;
 #[cfg(test)]
+pub(crate) mod testkit;
+#[cfg(test)]
 mod tests;
 pub mod transport;
 pub mod zip;
 
+use crate::brokers::common::history::{DiscoveredPrice, PreOpenBars};
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
@@ -86,11 +89,8 @@ pub struct MasterFile {
 /// Tick-size column handling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TickRule {
-    /// NSE/BSE tick sizes are paise (divide by 100); derivatives are rupees
-    /// (shoonya).
-    CashInPaise,
-    /// Stored as published (zebu; tradesmart, whose NSE and BSE files give
-    /// rupees: RELIANCE 0.1, MRF 5, web #2475).
+    /// Stored as published, in rupees on every segment: RELIANCE 0.1, MRF 5
+    /// on NSE (zebu; tradesmart, web #2475; shoonya, web #3001).
     Raw,
     /// Not published: 0.05 everywhere, 0.0025 on CDS (flattrade, which
     /// then takes the tick of every token its `tick_source` lists).
@@ -122,15 +122,12 @@ pub enum BfoNaming {
     /// The `Symbol` and `OptionType` columns, as on every other segment
     /// (flattrade).
     Columns,
-    /// The leading letters of the trading symbol, the type from its
-    /// suffix (shoonya, zebu: web `re.match("[A-Za-z]+")`, so SENSEX50
-    /// reads SENSEX and M&M reads M).
-    LeadingLetters,
     /// The trading symbol less its expiry, strike and type, anchored on
-    /// the expiry's year, the type from its suffix (tradesmart, web #2475):
-    /// its BFO `Symbol` column holds codes (`BSXOPT`, `SX50FUT`), and the
-    /// stem keeps SENSEX50, M&M, BAJAJ-AUTO and 360ONE whole
-    /// (`master_contract::bfo_stem`).
+    /// the expiry's year, the type from its suffix (tradesmart, web #2475;
+    /// shoonya, web #3001; zebu, whose file is the same and whose web code
+    /// still takes the leading letters): the BFO `Symbol` column holds codes
+    /// (`BSXOPT`, `SX50FUT`), and the stem keeps SENSEX50, M&M, BAJAJ-AUTO
+    /// and 360ONE whole (`master_contract::bfo_stem`).
     TradingSymbolStem,
 }
 
@@ -321,6 +318,9 @@ pub struct NorenConfig {
     /// TPSeries reply spanning several days folds the next day's first 1m
     /// bar into it (shoonya, web #2343; `data::day_end`).
     pub day_end_repair: bool,
+    /// TPSeries sends the currency prices of every interval above 1m
+    /// multiplied by 100,000 (shoonya, web #3001; `data::currency`).
+    pub currency_bars_scaled: bool,
     /// Drop the bar intraday TPSeries opens an IST date with when it holds
     /// the pre-open discovered price: flat, no volume, and more bars that
     /// date (tradesmart, web #2475, QA HS-07; `data::flat_open_bar`).
@@ -339,15 +339,20 @@ pub struct NorenConfig {
     pub strict_candles: bool,
     /// TPSeries bars include the pre-open, which the history service
     /// folds into each session's opening price from the market calendar
-    /// (flattrade, web #2482; tradesmart, web #2570;
-    /// `Broker::history_pre_open_minutes`): a flat 09:14 bar on a normal
-    /// day, 14:05 to 14:19 on Muhurat 2026.
-    pub pre_open_from_calendar: bool,
+    /// (flattrade, web #2482; tradesmart, web #2570; shoonya, web #3001;
+    /// `Broker::history_pre_open`): a flat 09:14 bar on a normal day, 14:05
+    /// to 14:19 on Muhurat 2026. Which bar holds the opening price, or
+    /// `None` where the bars are left as sent (zebu).
+    pub pre_open_from_calendar: Option<DiscoveredPrice>,
     /// TPSeries bars can start at or after the session close (a CDS bar at
     /// 15:30, BFO minutes at 15:41), which the history service folds into
     /// the day's last session bar from the market calendar (tradesmart, web
-    /// #2570; `Broker::history_folds_after_close`).
+    /// #2570; shoonya, web #3001; `Broker::history_folds_after_close`).
     pub fold_after_close: bool,
+    /// TPSeries has bars on days the exchange was closed, which the history
+    /// service leaves out by the market calendar (shoonya, web #3001;
+    /// `Broker::history_drops_holiday_bars`).
+    pub drop_holiday_bars: bool,
     /// Today's synthetic daily bar at UTC midnight of the IST date (true)
     /// or at IST midnight (zebu).
     pub today_bar_utc: bool,
@@ -855,12 +860,16 @@ impl Broker for NorenBroker {
         data::get_history(self, auth, req).await
     }
 
-    fn history_pre_open_minutes(&self, req: &HistoryRequest) -> Option<i64> {
-        data::pre_open_minutes(self.cfg, &req.interval)
+    fn history_pre_open(&self, req: &HistoryRequest) -> Option<PreOpenBars> {
+        data::pre_open(self.cfg, &req.interval)
     }
 
     fn history_folds_after_close(&self, req: &HistoryRequest) -> bool {
         data::folds_after_close(self.cfg, &req.interval)
+    }
+
+    fn history_drops_holiday_bars(&self, req: &HistoryRequest) -> bool {
+        data::drops_holiday_bars(self.cfg, &req.interval)
     }
 
     async fn download_master_contract(&self, _auth: &AuthToken) -> Result<Vec<SymbolData>> {

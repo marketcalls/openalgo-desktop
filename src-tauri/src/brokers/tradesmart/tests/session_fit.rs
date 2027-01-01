@@ -8,10 +8,8 @@
 
 use super::*;
 use crate::brokers::families::noren::data::today_candle;
+use crate::brokers::families::noren::testkit::{at, HistoryKit, Row};
 use crate::brokers::types::Candle;
-use crate::brokers::BrokerRegistry;
-use crate::state::testing::{build, TestCtx};
-use crate::state::BrokerSession;
 
 /// A quote with every price (web `quote`), as `GetQuotes` answers it.
 fn full_quote() -> Value {
@@ -54,65 +52,13 @@ fn today_candle_left_out_when_the_quote_lacks_a_price() {
     }
 }
 
-/// The app signed in to TradeSmart on its master, TPSeries answering
-/// `rows`.
-async fn signed_in(rows: Vec<Value>) -> TestCtx {
-    let fake = Arc::new(Fake::default());
-    *fake.tpseries.lock() = rows;
-    let host = serve(fake).await;
-    let symbols = SymbolResolver::new();
-    let endpoints = NorenEndpoints::rebased(config(), &host, "ws://127.0.0.1:1");
-    let tradesmart = NorenBroker::with_endpoints(config(), symbols.clone(), endpoints);
-    let t = build(
-        BrokerRegistry::with_symbols(symbols, vec![Arc::new(tradesmart) as Arc<dyn Broker>]),
-        chrono::Utc::now(),
-    );
-    t.ctx.load_symbol_cache(tradesmart_master());
-    t.ctx.set_broker_session(Some(BrokerSession {
-        broker_id: "tradesmart".into(),
-        auth_token: crate::security::Secret::new("<USER_ID>:::sess-tok"),
-        feed_token: None,
-        user_id: "<USER_ID>".into(),
-        user_name: None,
-        authenticated_at: t.ctx.now(),
-    }));
-    t
-}
-
-type Row = (String, f64, f64, f64, f64, i64);
-
-/// `/api/v1/history` for RELIANCE on 9 Nov 2026, read back as `(HH:MM, o,
-/// h, l, c, volume)`.
+/// `/api/v1/history` for RELIANCE on 9 Nov 2026, TPSeries answering `rows`.
 async fn history_of(rows: Vec<Value>, interval: &str) -> Vec<Row> {
-    let t = signed_in(rows).await;
     let day = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
-    let r = crate::services::market_data_service::history(
-        &t.ctx, "RELIANCE", "NSE", interval, day, day, "api",
-    )
-    .await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    r.body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| {
-            let ts = c["timestamp"].as_i64().unwrap();
-            let t = Kolkata
-                .timestamp_opt(ts, 0)
-                .unwrap()
-                .format("%H:%M")
-                .to_string();
-            let n = |k: &str| c[k].as_f64().unwrap();
-            (
-                t,
-                n("open"),
-                n("high"),
-                n("low"),
-                n("close"),
-                c["volume"].as_i64().unwrap(),
-            )
-        })
-        .collect()
+    HistoryKit::new(config(), tradesmart_master(), rows)
+        .await
+        .read(("NSE", "RELIANCE"), interval, (day, day))
+        .await
 }
 
 /// A TPSeries row on 9 Nov 2026 at `time` IST with `fields`.
@@ -122,10 +68,6 @@ fn bar(time: &str, fields: Value) -> Value {
         row[k] = v.clone();
     }
     row
-}
-
-fn at(t: &str, o: f64, h: f64, l: f64, c: f64, v: i64) -> Row {
-    (t.to_string(), o, h, l, c, v)
 }
 
 /// The fit through the history service and the shipped calendar: a 09:14
@@ -143,8 +85,8 @@ async fn bars_outside_the_session_are_fitted_into_it() {
     assert_eq!(
         history_of(rows, "1m").await,
         [
-            at("09:15", 1370.5, 1372.0, 1370.5, 1371.5, 1000),
-            at("15:29", 1380.0, 1382.0, 1379.0, 1381.0, 250),
+            at("09 09:15:00", 1370.5, 1372.0, 1370.5, 1371.5, 1000),
+            at("09 15:29:00", 1380.0, 1382.0, 1379.0, 1381.0, 250),
         ]
     );
 }
@@ -167,7 +109,7 @@ async fn a_bar_without_a_price_outside_the_session_leaves_the_session_bar_intact
     ];
     assert_eq!(
         history_of(rows, "15m").await,
-        [at("15:15", 88.10, 88.20, 88.05, 88.15, 100)]
+        [at("09 15:15:00", 88.10, 88.20, 88.05, 88.15, 100)]
     );
 }
 
@@ -186,6 +128,6 @@ async fn a_pre_open_bar_without_a_price_does_not_set_the_open() {
     ];
     assert_eq!(
         history_of(rows, "15m").await,
-        [at("09:15", 1302.0, 1305.0, 1301.0, 1304.0, 500)]
+        [at("09 09:15:00", 1302.0, 1305.0, 1301.0, 1304.0, 500)]
     );
 }

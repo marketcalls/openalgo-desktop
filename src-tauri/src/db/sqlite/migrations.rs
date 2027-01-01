@@ -143,6 +143,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "111_strategy_book_modes",
         crate::strategy::book::migrate_modes,
     ),
+    (
+        "112_forget_cut_bse_names",
+        super::symbol::forget_cut_bse_names,
+    ),
 ];
 
 /// Run all database migrations

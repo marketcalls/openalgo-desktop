@@ -191,10 +191,9 @@ fn the_master_holds_each_symbol_once() {
 }
 
 /// The other members keep the rules their own web code has: on the same
-/// files Shoonya keeps the `12:` rows and reads the BFO underlying from the
-/// leading letters (SENSEX50 reads SENSEX, M&M reads M), and Zebu stores the
-/// series as the type and types its indices INDEX. Shoonya typed them so too
-/// until web #3000.
+/// files Shoonya keeps the `12:` rows, and Zebu stores the series as the type
+/// and types its indices INDEX. Shoonya typed them so too until web #3000.
+/// The BFO names are the same for all three (web #3001).
 #[test]
 fn other_noren_members_keep_their_master_rules() {
     let cfg = shoonya::config();
@@ -207,19 +206,19 @@ fn other_noren_members_keep_their_master_rules() {
     let bse = parse_file(cfg, "BSE", fixture!("BSE_symbols.txt"));
     assert_eq!(bse.iter().filter(|r| r.brsymbol == "12:").count(), 4);
     assert_eq!(row(&bse, "BSE_INDEX", "SENSEX").instrument_type, "EQ");
-    let bfo = parse_file(cfg, "BFO", fixture!("BFO_symbols.txt"));
-    assert_eq!(row(&bfo, "BFO", "M26NOV26FUT").brsymbol, "M&M26NOVFUT");
-    let sensex_futures = bfo
-        .iter()
-        .filter(|r| r.symbol == "SENSEX26NOV26FUT")
-        .count();
-    assert_eq!(sensex_futures, 2, "SENSEX50 reads SENSEX on Shoonya");
+    let symbols = |cfg| -> Vec<String> {
+        let rows = parse_file(cfg, "BFO", fixture!("BFO_symbols.txt"));
+        rows.into_iter().map(|r| r.symbol).collect()
+    };
+    for cfg in [shoonya::config(), zebu::config()] {
+        assert_eq!(symbols(cfg), symbols(config()), "{}", cfg.id);
+    }
 }
 
 /// QA TS-01/04/05/06, MC-11: TradeSmart's NSE and BSE files give the tick
 /// size in rupees (RELIANCE 0.1, BAJAJ-AUTO 1, MRF 5), and dividing it as
 /// paise stored RELIANCE at 0.001 and MRF at 0.05. Every file is stored as
-/// sent, derivatives as before; Shoonya's paise rule is unchanged.
+/// sent, derivatives as before, and Shoonya's likewise (web #3001).
 #[test]
 fn nse_and_bse_ticks_are_stored_in_rupees() {
     let rows = tradesmart_master();
@@ -243,7 +242,7 @@ fn nse_and_bse_ticks_are_stored_in_rupees() {
         );
     }
     let shoonya = parse_file(shoonya::config(), "NSE", fixture!("NSE_symbols.txt"));
-    assert_eq!(row(&shoonya, "NSE", "MRF").tick_size, 0.05);
+    assert_eq!(row(&shoonya, "NSE", "MRF").tick_size, 5.0);
 }
 
 // ---------------------------------------------------------------------------

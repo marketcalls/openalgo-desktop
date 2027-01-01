@@ -135,6 +135,6 @@ The desktop ships NSE's NFO freeze limits built in and lets you add your own on
 the **Freeze Quantities** page (`/admin/freeze`); your entries take precedence.
 Use `splitorder` (or `splitsize` on options orders) to break a large order into
 pieces below the freeze quantity. NSE revises these limits every month (the
-built-in list carries those of December 2026: NIFTY 1,800, BANKNIFTY 600,
+built-in list carries those of January 2027: NIFTY 1,800, BANKNIFTY 600,
 FINNIFTY 1,200); a new desktop release brings the new list. A limit you entered
 yourself does not change with it, so check yours after a revision.

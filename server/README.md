@@ -714,12 +714,12 @@ changed then. To check an image yourself:
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/marketcalls/openalgo-server:1.0.16
+  ghcr.io/marketcalls/openalgo-server:2.0.0
 ```
 
 A good signature prints the verified claims; anything else is an error.
-The release notes list each image's digest. Tags: `1.0.16` (a release),
-`1.0` (the newest 1.0.x) and `latest` (the newest release), which move when
+The release notes list each image's digest. Tags: `2.0.0` (a release),
+`2.0` (the newest 2.0.x) and `latest` (the newest release), which move when
 a release is published, and `edge` (the newest build of the main branch, for
 testing only).
 
@@ -733,9 +733,9 @@ refuse a package whose signature does not check (`--skip-verify` again is
 the only way past). By hand, in the folder with both files:
 
 ```bash
-cosign verify-blob --bundle openalgo-server_1.0.16_amd64.deb.sigstore.json \
+cosign verify-blob --bundle openalgo-server_2.0.0_amd64.deb.sigstore.json \
   --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?|heads/master)$' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com openalgo-server_1.0.16_amd64.deb
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com openalgo-server_2.0.0_amd64.deb
 ```
 
 An image is also refused when its version label is not the version its tag

@@ -5,6 +5,7 @@ use super::transport::{
     emsg, is_no_data, is_session_error, noren_error, session, stat_ok, Category, Session,
 };
 use super::{NorenBroker, NorenConfig};
+use crate::brokers::common::history::PreOpenBars;
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
@@ -12,7 +13,9 @@ use crate::error::{AppError, Result};
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
+mod currency;
 mod day_end;
 mod flat_open_bar;
 mod index_eod_name;
@@ -242,16 +245,18 @@ pub fn parse_candle_strict(el: &Value) -> Option<Candle> {
     candle_from(el, true)
 }
 
+/// A chart row as an object: EODChartData sends each one as its JSON text.
+fn row_object(el: &Value) -> Option<Cow<'_, Value>> {
+    match el {
+        Value::String(s) => serde_json::from_str::<Value>(s).ok().map(Cow::Owned),
+        Value::Object(_) => Some(Cow::Borrowed(el)),
+        _ => None,
+    }
+}
+
 fn candle_from(el: &Value, strict: bool) -> Option<Candle> {
-    let owned;
-    let c = match el {
-        Value::String(s) => {
-            owned = serde_json::from_str::<Value>(s).ok()?;
-            &owned
-        }
-        Value::Object(_) => el,
-        _ => return None,
-    };
+    let row = row_object(el)?;
+    let c: &Value = &row;
     let (o, h, l, cl) = if strict {
         (
             candle_number(c, "into")?,
@@ -314,22 +319,22 @@ fn candle_from(el: &Value, strict: bool) -> Option<Candle> {
 /// bar-to-bar difference goes negative and a chart refuses the whole
 /// history on one such bar. The pre-open bars stay: the history service
 /// folds them into the session's opening price from the market calendar
-/// (`pre_open_minutes`, web #2482, which replaced the fixed 09:15 drop).
+/// (`pre_open`, web #2482, which replaced the fixed 09:15 drop).
 pub fn clean_intraday(candles: &mut [Candle]) {
     for c in candles.iter_mut() {
         c.volume = c.volume.max(0);
     }
 }
 
-/// The bar length of `interval` in minutes (the member's `intrv`) when its
-/// TPSeries bars include the pre-open (`NorenConfig::pre_open_from_calendar`,
-/// web flattrade `int(self.timeframe_map[interval])`); `None` for daily
-/// bars and for every other member.
-pub(crate) fn pre_open_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64> {
-    if !cfg.pre_open_from_calendar {
-        return None;
-    }
-    bar_minutes(cfg, interval)
+/// The pre-open bars among `interval`'s TPSeries bars
+/// (`NorenConfig::pre_open_from_calendar`), their length the member's
+/// `intrv` (web flattrade `int(self.timeframe_map[interval])`); `None` for
+/// daily bars and for every other member.
+pub(crate) fn pre_open(cfg: &NorenConfig, interval: &str) -> Option<PreOpenBars> {
+    Some(PreOpenBars {
+        price: cfg.pre_open_from_calendar?,
+        minutes: bar_minutes(cfg, interval)?,
+    })
 }
 
 /// Whether the history service folds `interval`'s bars at or after the
@@ -337,6 +342,12 @@ pub(crate) fn pre_open_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64>
 /// (`NorenConfig::fold_after_close`): intraday bars only.
 pub(crate) fn folds_after_close(cfg: &NorenConfig, interval: &str) -> bool {
     cfg.fold_after_close && bar_minutes(cfg, interval).is_some()
+}
+
+/// Whether the history service leaves `interval`'s bars on a holiday out
+/// (`NorenConfig::drop_holiday_bars`): intraday bars only.
+pub(crate) fn drops_holiday_bars(cfg: &NorenConfig, interval: &str) -> bool {
+    cfg.drop_holiday_bars && bar_minutes(cfg, interval).is_some()
 }
 
 /// The member's `intrv` for `interval` in minutes; `None` for daily bars
@@ -352,7 +363,8 @@ fn bar_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64> {
 /// `_today_candle`, #2570). `None` where the open, high, low or last price
 /// is absent, not positive or not finite, as before the market opens: an
 /// absent price reads as 0, which passes the repair and is charted as a
-/// drop to zero. The web still charts it for Flattrade, Shoonya and Zebu.
+/// drop to zero. The web leaves it out for TradeSmart and Shoonya (#3001)
+/// and still charts it for Flattrade and Zebu.
 pub(crate) fn today_candle(cfg: &NorenConfig, q: &Value, ts: i64) -> Option<Candle> {
     let c = Candle {
         timestamp: ts,
@@ -455,7 +467,7 @@ pub async fn get_history(
     let raw = fetch_chart(b, &s, &chart, &req.interval, (start_ts, end_ts))
         .await?
         .rows;
-    let mut candles = parse_history(b.cfg, &raw, daily);
+    let mut candles = parse_history(b.cfg, &raw, &chart);
     if daily {
         let today_ts = today_bar_ts(b.cfg);
         let max = candles.iter().map(|c| c.timestamp).max();
@@ -488,6 +500,12 @@ struct Chart<'a> {
     intrv: &'a str,
 }
 
+impl Chart<'_> {
+    fn daily(&self) -> bool {
+        self.intrv == "D"
+    }
+}
+
 /// What [`fetch_chart`] read: the raw rows, unparsed, and the epoch range
 /// of each chunk that failed, so a caller can tell which part is missing.
 struct ChartRows {
@@ -508,7 +526,7 @@ async fn fetch_chart(
     interval: &str,
     (start_ts, end_ts): (i64, i64),
 ) -> Result<ChartRows> {
-    let daily = chart.intrv == "D";
+    let daily = chart.daily();
     let window = b
         .cfg
         .history_window_secs
@@ -561,17 +579,30 @@ async fn fetch_chart(
     })
 }
 
-/// The history rows as candles: strictly parsed where the broker's rows
+/// The rows of `chart` as candles: strictly parsed where the broker's rows
 /// can lack a price (the skipped ones logged, and intraday bars cleaned),
-/// and daily bars widened to their open and close where the broker needs
-/// it.
-fn parse_history(cfg: &NorenConfig, raw: &[Value], daily: bool) -> Vec<Candle> {
+/// currency prices without their factor where the broker sends one, and
+/// daily bars widened to their open and close where the broker needs it.
+fn parse_history(cfg: &NorenConfig, raw: &[Value], chart: &Chart<'_>) -> Vec<Candle> {
+    let daily = chart.daily();
     let parse = if cfg.strict_candles {
         parse_candle_strict
     } else {
         parse_candle
     };
-    let mut candles: Vec<Candle> = raw.iter().filter_map(parse).collect();
+    let scaled = cfg.currency_bars_scaled && chart.exch == "CDS" && !daily;
+    let mut candles: Vec<Candle> = raw
+        .iter()
+        .filter_map(|el| {
+            let row = row_object(el)?;
+            let bar = parse(&row)?;
+            Some(if scaled {
+                currency::unscaled(&row, bar)
+            } else {
+                bar
+            })
+        })
+        .collect();
     if cfg.strict_candles {
         let skipped = raw.len() - candles.len();
         if skipped > 0 {

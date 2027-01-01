@@ -13,7 +13,7 @@
 //! a bar out before any fit.
 
 use super::open_at_discovered_price;
-use crate::brokers::common::history::fold_bars_after_close;
+use crate::brokers::common::history::{fold_bars_after_close, DiscoveredPrice, PreOpenBars};
 use crate::brokers::types::Candle;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Asia::Kolkata;
@@ -55,7 +55,11 @@ fn fit(bars: Vec<Candle>, bar_minutes: i64, sessions: Sessions) -> Vec<Candle> {
         .iter()
         .map(|(d, _, c)| (day(d), at(&format!("{d} {c}")) * 1000))
         .collect();
-    let opened = open_at_discovered_price(bars, bar_minutes, &opens);
+    let pre_open = PreOpenBars {
+        minutes: bar_minutes,
+        price: DiscoveredPrice::LastBar,
+    };
+    let opened = open_at_discovered_price(bars, pre_open, &opens);
     fold_bars_after_close(opened, |d| closes.get(&d).copied())
 }
 

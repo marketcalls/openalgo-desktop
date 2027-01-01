@@ -4,7 +4,7 @@ What the next OpenAlgo Desktop releases will carry. Each item points at the Open
 
 The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated 2026-12-29. Web triaged up to `d043002c9` (2026-12-28).
+Last updated 2027-01-01. Web triaged up to `59a10bb48` (2026-12-31).
 
 ## Released
 
@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent's new layout, in 1.0.17 or later.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent's new layout, in 2.0.0.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -106,7 +106,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 come with the Agent's engines, after 1.0.17. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 come with the Agent's engines, in 2.0.0. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
@@ -226,17 +226,26 @@ A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) an
 - The web's side menu, scroll bars and account menu, Charts at `/charts`, and the 2027 holidays.
 - Today's daily bar of the Noren brokers waits for a full quote; domutils 4.1.2.
 
-## 1.0.17 and later: the AI Agent
+## 2.0.0: everything OpenAlgo web has, the AI Agent included
 
-1.0.17 begins with the Agent's chat and settings. It also takes the items under [Left for a later release](#left-for-a-later-release) that are ready in time, and lets a running strategy know of a close pressed elsewhere.
+Decided by the maintainer on 2027-01-01: there is no 1.0.17. What was built for it ships in 2.0.0, together with every web pull request merged up to `59a10bb48` (2026-12-31) that the desktop does not have yet.
 
-Every feature of the web's Agent pages and their settings is carried (maintainer, 2026-12-26), in three parts, each a release of its own: chat and settings, then bots, then the engines.
+- **Built for 1.0.17:** orders for Sensex futures at Shoonya and Zebu (#3001), and NSE's freeze limits of January 2027.
+- **Outside the Agent, three web pull requests are left** of the 288 merged since 1 December 2026:
+  - The sandbox's margin, reversals and triggered stop-limit orders (#2891), and its contract sizes, crypto prices and quantities, and settlement (#2908).
+  - Firstock: seconds charts, OCO orders, live order updates, and fixes to its history and feed (#3009).
+- **The AI Agent**, below.
+- The items under [Left for a later release](#left-for-a-later-release) that are ready in time, and a running strategy that knows of a close pressed elsewhere.
 
-This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first, and on 2026-12-26 behind the scalping fixes, which became 1.0.16. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
+### The AI Agent
+
+Every feature of the web's Agent pages and their settings is carried (maintainer, 2026-12-26), built in three parts: chat and settings, then bots, then the engines.
+
+This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 165 web pull requests from #2567 to #2930. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first, and on 2026-12-26 behind the scalping fixes, which became 1.0.16. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
 - The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /charts Assistant's model, switched-off skills, uploads, prompt wording).
 
-### Part 1: chat and settings
+#### Part 1: chat and settings
 
 - **The Agent's screens:**
   - Agent is a tab in the top bar, with one settings page.
@@ -255,7 +264,7 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
   - Save a chart or card as a PNG or PDF.
   - Read a link from public addresses only.
 - **Views:**
-  - Interactive views on real data and live ticks.
+  - Interactive views on real data and live ticks, drawn with the full dashboard library (#2888).
   - Figures a tool read drawn as the chart their shape calls for.
   - Charts with an IST time axis and Indian numbers.
 - **Connectors:**
@@ -264,7 +273,7 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
   - A slow tool is waited for and never sent twice.
   - Images and videos from connectors show in the chat.
 
-### Part 2: bots
+#### Part 2: bots
 
 - **Each bot:**
   - A panel, a sidebar menu, a shape and an animated mascot.
@@ -277,6 +286,7 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
 - **Trading:**
   - Bots trade in sandbox mode, and a bot's limits hold on every path into its chat.
   - Bots run commands only when the trader turns that on.
+  - One approval level per bot for every tool (#2886).
 - **Automations:**
   - Check-backs, price and order watches.
   - Routines on a schedule to the minute, or started by a webhook or an OpenAlgo event, as Code, AI or Check then AI, with a daily AI limit.
@@ -284,13 +294,14 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
   - A scheduled routine trades on its own only when the trader switches it on, and the risk limits still apply.
 - **Reports and chat apps:**
   - An Inbox for what needs the trader, and reports to the alert channels.
-  - Talk to your bots from Telegram and WhatsApp.
+  - Talk to your bots from Telegram, WhatsApp, Slack and Discord (#2887).
+  - Usage by source and by bot, with a weekly report (#2885).
 - **More:** export and import everything; a backtesting skill; the /charts panel runs the default agent.
 
-### Part 3: engines
+#### Part 3: engines
 
 Separated from chat and bots on 2026-12-26: engines run other companies' programs on the trader's computer, and the web is still changing how they are set up. The engine work needs a design note the maintainer approves before it is built.
-- **Engines:** Claude Code, Codex and OpenCode as engines, and Sign in with ChatGPT.
+- **Engines:** Claude Code, Codex, OpenCode, Antigravity and Grok Build (#2883) as engines, and Sign in with ChatGPT. One Set up button installs, signs in and tests an engine (#2930).
 - **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
 - **Safety:** an egress guard for the engines' own web tools, a safety test after each engine update, and saved agent keys sealed under the agent's own key.

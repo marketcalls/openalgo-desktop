@@ -117,8 +117,6 @@ fn tick_size(rule: TickRule, exchange: &str, raw: &str) -> f64 {
     let v = raw.trim().parse::<f64>().unwrap_or(0.0);
     match rule {
         TickRule::Raw => v,
-        TickRule::CashInPaise if matches!(exchange, "NSE" | "BSE") => v / 100.0,
-        TickRule::CashInPaise => v,
         TickRule::Fixed if exchange == "CDS" => 0.0025,
         TickRule::Fixed => 0.05,
     }
@@ -215,18 +213,14 @@ fn underlying(cfg: &NorenConfig, exchange: &str, t: &RowText, exp: &str) -> Stri
     }
     match cfg.bfo_naming {
         BfoNaming::Columns => t.name.clone(),
-        BfoNaming::LeadingLetters => t
-            .tsym
-            .chars()
-            .take_while(|c| c.is_ascii_alphabetic())
-            .collect(),
         BfoNaming::TradingSymbolStem => bfo_stem(&t.tsym, exp).to_string(),
     }
 }
 
 /// The underlying of a BFO trading symbol: the symbol less its expiry,
 /// strike and type, anchored on the expiry's two-digit year (web
-/// tradesmart `extract_name`, marketcalls/openalgo#2475, the pattern
+/// tradesmart and shoonya `extract_name`, marketcalls/openalgo#2475 and
+/// #3001, the pattern
 /// `^(.+?){yy}(?:[A-Z]{3}|[1-9OND]\d{2})(?:\d+(?:\.\d+)?)?(?:CE|PE|FUT)$`).
 /// Monthly `SENSEX5026NOVFUT` is SENSEX50, weekly `SENSEX26D0389500PE`
 /// SENSEX, `M&M26NOVFUT` M&M. Any two digits stand for the year when
