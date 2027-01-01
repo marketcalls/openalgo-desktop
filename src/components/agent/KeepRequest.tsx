@@ -6,11 +6,17 @@ import { WholeText } from './SaveRequest'
 interface KeepRequestProps {
   tool: string
   args: Record<string, unknown>
+  /** Why the bot asks here, in the server's words. */
+  reason?: string
 }
 
 /** What is stored and what goes, whole, with why the bot asks here. */
-export function KeepRequest({ tool, args }: KeepRequestProps) {
+export function KeepRequest({ tool, args, reason }: KeepRequestProps) {
   const change = keepChange(tool, args)
+  const why = [
+    reason,
+    'Every later chat with this bot can use what it keeps, so approve it only if you want it.',
+  ]
   return (
     <li className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40">
       <p className="text-xs font-medium text-foreground">
@@ -18,7 +24,7 @@ export function KeepRequest({ tool, args }: KeepRequestProps) {
       </p>
       <p className="mt-1 text-xs text-muted-foreground">
         {change
-          ? 'This chat has read a web page, a file or a connector, which may have asked for this. Every later chat with this bot can use what it keeps, so approve it only if you want it.'
+          ? why.filter(Boolean).join(' ')
           : 'What would change did not arrive, so it cannot be approved. Reject it and ask again.'}
       </p>
       {change?.keeps && (

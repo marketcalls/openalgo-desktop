@@ -22,6 +22,7 @@ function renderCard(args: Record<string, unknown>, tool = 'memory_update') {
     args,
     kind: 'confirmation',
     missing: [],
+    reason: 'This bot uses a skill you uploaded, so OpenAlgo asks before it keeps anything.',
   }
   const message = createAgentMessage('assistant', '', {
     pending: { runId: 'run-1', sessionId: 's', requirements: [requirement], paper: true },
@@ -82,7 +83,9 @@ describe('the approval card for a change to what a bot keeps', () => {
     const shown = [...card.querySelectorAll('pre')].map((block) => block.textContent)
     expect(shown).toEqual(texts)
     for (const line of says) expect(within(card).getByText(line)).toBeInTheDocument()
-    expect(within(card).getByText(/which may have asked for this/)).toBeInTheDocument()
+    expect(
+      within(card).getByText(/asks before it keeps anything. Every later chat with this bot/)
+    ).toBeInTheDocument()
     expect(screen.queryByText(/trades in the sandbox/)).toBeNull()
 
     await user.click(approve())

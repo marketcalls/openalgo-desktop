@@ -893,6 +893,8 @@ export interface ConfirmRequirement {
    */
   missing?: string[]
   kind: RequirementKind
+  /** Desktop: why the trader is asked, where the call would run without a card elsewhere. */
+  reason?: string
 }
 
 /** Approve or reject one pending call, in the list form `/chat/confirm` takes. */

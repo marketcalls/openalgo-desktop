@@ -14,9 +14,9 @@ export function MemoryNoticeRow() {
     <SettingSwitchRow setting="memory_notice" title={MEMORY_NOTICE_TITLE} noun="noticing setting">
       After every six messages you type in a chat, a model looks for sentences in which you say
       something lasting about yourself, such as how you trade, and that bot's memory keeps them word
-      for word, marked noticed. A message that looks pasted is left out, and so is a chat that has
-      read a web page, a file, an uploaded skill or a connector's answer. Each read is a model call
-      billed like an answer.
+      for word, marked noticed. A message that looks pasted is left out. Nothing is kept from a chat
+      that has read a web page, a file, an uploaded skill or a connector's answer, nor while the bot
+      uses a skill you uploaded. Each read is a model call billed like an answer.
     </SettingSwitchRow>
   )
 }

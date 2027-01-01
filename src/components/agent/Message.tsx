@@ -404,12 +404,14 @@ function PendingConfirm({
               tool={requirement.tool_name}
               args={requirement.args ?? {}}
               missing={requirement.missing ?? []}
+              reason={requirement.reason}
             />
           ) : isKeepTool(requirement.tool_name) ? (
             <KeepRequest
               key={requirement.id || requirement.tool_call_id}
               tool={requirement.tool_name}
               args={requirement.args ?? {}}
+              reason={requirement.reason}
             />
           ) : (
             <li

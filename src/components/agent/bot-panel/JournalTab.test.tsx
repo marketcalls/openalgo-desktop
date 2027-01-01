@@ -163,18 +163,19 @@ describe('the journal', () => {
     expect(within(left).queryByText(/Live|Sandbox/)).toBeNull()
   })
 
-  it('says when noticing kept nothing of a chat, and why', async () => {
+  it.each([
+    ['kept_nothing', 'Kept nothing: this chat has read text from outside OpenAlgo'],
+    ['kept_nothing_skill', 'Kept nothing: this bot uses a skill you uploaded'],
+  ] as const)('says when noticing kept nothing of a chat, and why (%s)', async (outcome, says) => {
     const passedOver = { tool: 'noticing', line: 'messages=6', paper: null, order_ids: [] }
     state.days.today = journal({
       next: null,
-      calls: [{ ...ORDER, ...passedOver, outcome: 'kept_nothing' }],
+      calls: [{ ...ORDER, ...passedOver, outcome }],
     })
     renderJournal()
 
     const row = await screen.findByRole('listitem')
-    expect(
-      within(row).getByText('Kept nothing: this chat has read text from outside OpenAlgo')
-    ).toBeInTheDocument()
+    expect(within(row).getByText(says)).toBeInTheDocument()
     expect(within(row).getByRole('link', { name: 'Morning plan' })).toBeInTheDocument()
   })
 
