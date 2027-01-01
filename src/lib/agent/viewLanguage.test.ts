@@ -58,9 +58,11 @@ describe('the changes to the language of a view', () => {
           (name) => `${board}/composition/${name}/${name}.mjs`
         ),
         'dashboard-library/dist/lib/metrics/Kpi/index.mjs',
+        ...['GeoMap', 'PointMap'].map(
+          (name) => `dashboard-library/dist/lib/maps/${name}/index.mjs`
+        ),
         `${board}/flow/Flow/Flow.mjs`,
         `${board}/flow/Funnel/Funnel.mjs`,
-        `${board}/maps/PointMap/PointMap.mjs`,
         `${board}/metrics/Kpi/Kpi.mjs`,
         `${board}/shared/PartNote/PartNote.mjs`,
         `${board}/tables/Table/Table.mjs`,

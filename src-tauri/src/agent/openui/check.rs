@@ -27,7 +27,7 @@ use super::budget::{number_text, Budget, TooLarge};
 use super::constant::{constant, scalar};
 use super::dashboard;
 use super::figures::Refusal;
-use super::library::{library, Library, Parameter, COL, DASHBOARD};
+use super::library::{library, Library, Parameter, COL, DASHBOARD, MAPS};
 use super::names::{resolved, reused_loop_variable};
 use super::parse::{holds_inline_query, parse, Fault, Kind, Program, BUILTIN_FUNCTIONS};
 use super::reader::MAX_DEPTH;
@@ -372,6 +372,11 @@ fn check_calls(program: &Program, known: &Library) -> Check {
             return refuse(
                 "it holds a Mutation, and nothing in a view writes",
                 "Remove the Mutation.",
+            );
+        } else if MAPS.contains(&name) {
+            return refuse(
+                "it draws a map, and OpenAlgo Desktop shows none",
+                "Rank the places with Leaderboard(labels, values) in a root = Dashboard([...]) view, or list them in a Table. Do not draw the map with Svg either.",
             );
         } else if call.is_component() && !known.components.contains(name) {
             unknown.insert(name);

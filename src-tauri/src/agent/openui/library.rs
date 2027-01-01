@@ -16,6 +16,12 @@ pub const DASHBOARD: &str = "Dashboard";
 /// The root of every other view.
 pub const COL: &str = "Col";
 
+/// The parts of the web's dashboard library that draw a map. The files they
+/// draw from leave Gilgit, Skardu, Muzaffarabad and Aksai Chin out of India,
+/// so no view shows one here: neither list below names them, and a program
+/// that does is told what to draw in their place.
+pub const MAPS: [&str; 2] = ["GeoMap", "PointMap"];
+
 /// What [`Parameter::holds`] says of one that draws figures.
 pub const FIGURE: &str = "figure";
 

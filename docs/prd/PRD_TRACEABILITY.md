@@ -168,6 +168,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-154 | `src-tauri/src/agent/run/recorder.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-155 | `src-tauri/src/agent/openui/budget.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-156 | `vite/viewLanguage.ts` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-157 | `src-tauri/src/agent/openui/library.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

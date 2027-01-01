@@ -317,6 +317,8 @@ export const AGENT_UI_RULES: readonly string[] = [
   'A figure a Query can read is bound with Query, never copied into the view, and prices come from a market component. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working. Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), traded volume, open interest, a Greek, or an account figure (your P&L, funds, holdings, positions): read it with a Query or draw it with a market component.',
   "A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it: {positions: []} for positions. The card shows defaults as if they were read, so a default holding a number or text is a typed figure in disguise and is refused.",
   'No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".',
+  // Desktop: see MAP_COMPONENTS in dashboardViews.ts.
+  'No view draws a map, and none is drawn with Svg: rank or list the places instead.',
 ]
 
 /** The library's own rules about components a view does not have, rewritten or left out. */
@@ -427,7 +429,7 @@ const DROPPED_SECTIONS = /^## (Mutation|Forms|Data Workflow|Interactive Filters|
 
 /** Text that must not survive into the guide. */
 export const FORBIDDEN_GUIDE_TEXT =
-  /mock data|realistic|plausible|condensed|Mutation|OpenUrl|open_url|https?:\/\/|FormControl|HtmlView|YouTube|\bImage\(|\bLink\(|\bphotos?\b/i
+  /mock data|realistic|plausible|condensed|Mutation|OpenUrl|open_url|https?:\/\/|FormControl|HtmlView|YouTube|\bImage\(|\bLink\(|\bphotos?\b|GeoMap|PointMap/i
 
 /** The guide's lines that teach something a view refuses; a page address may stand only in a WebSources call. */
 export function forbiddenGuideLines(guide: string): string[] {

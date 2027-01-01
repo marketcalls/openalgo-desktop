@@ -435,7 +435,7 @@ impl<'a> Figures<'a> {
     }
 
     /// Every literal `node` can show as its value, or as a part of it.
-    pub fn held(&self, node: Option<&N>) -> Answer<Vec<Held>> {
+    fn held(&self, node: Option<&N>) -> Answer<Vec<Held>> {
         match node {
             Some(node) => Reader::new(self.statements, self.budget).values(node),
             None => Ok(Vec::new()),

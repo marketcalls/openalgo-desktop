@@ -6,6 +6,8 @@
  * its library by its root: `root = Col(...)` is drawn with the agent library
  * of `openuiViews.ts`, `root = Dashboard(...)` with this one, so Row, Card and
  * Table mean what the library the view was written for means by them.
+ *
+ * Desktop: without the library's maps (`MAP_COMPONENTS`).
  */
 
 import {
@@ -15,6 +17,7 @@ import {
 } from '@openuidev/dashboard-library'
 import {
   type ComponentGroup,
+  type ComponentRenderer,
   createLibrary,
   type DefinedComponent,
   defineComponent,
@@ -32,6 +35,13 @@ import {
 
 /** The root a dashboard view is written with. */
 export const DASHBOARD_ROOT = 'Dashboard'
+
+/**
+ * Desktop: the parts that draw a map, which no view here does. The files they
+ * draw from (world-atlas) leave Gilgit, Skardu, Muzaffarabad and Aksai Chin out
+ * of India. `render_ui` refuses them (`src-tauri/src/agent/openui/library.rs`).
+ */
+export const MAP_COMPONENTS: readonly string[] = ['GeoMap', 'PointMap']
 
 /** The guide's group for citing the web in a dashboard. */
 export const DASHBOARD_WEB_GROUP: ComponentGroup = {
@@ -63,21 +73,34 @@ function dashboardWithSources(base: AnyComponent, sources: AnyComponent): AnyCom
  *
  * @param render - The renderers; only `render.WebSources` is used, the dashboard
  *   components keep their own.
+ * @param mapRows - Desktop: what the page draws where a program that got past
+ *   the check has a map. Without it, as for the guide, the library has no map.
  * @returns Every dashboard component in the library's order, then `WebSources`,
  *   rooted at `Dashboard`, with no actions.
  */
-export function buildDashboardLibrary(render: ViewRenderers): Library {
+export function buildDashboardLibrary(
+  render: ViewRenderers,
+  mapRows?: ComponentRenderer<any>
+): Library {
   const sources = webSourcesComponent(render)
-  return createLibrary({
+  const library = createLibrary({
     components: [
-      ...dashboardComponents.map((component) =>
-        component.name === DASHBOARD_ROOT ? dashboardWithSources(component, sources) : component
-      ),
+      ...dashboardComponents.map((component) => {
+        if (component.name === DASHBOARD_ROOT) return dashboardWithSources(component, sources)
+        const isMap = mapRows && MAP_COMPONENTS.includes(component.name)
+        return isMap ? { ...component, component: mapRows } : component
+      }),
       sources,
     ],
-    componentGroups: [...dashboardGroups, DASHBOARD_WEB_GROUP],
+    componentGroups: [
+      ...dashboardGroups.filter(
+        ({ components }) => !components.some((name) => MAP_COMPONENTS.includes(name))
+      ),
+      DASHBOARD_WEB_GROUP,
+    ],
     root: DASHBOARD_ROOT,
   })
+  return mapRows ? library : library.extend({ components: { remove: [...MAP_COMPONENTS] } })
 }
 
 /** The dashboard library's own rules about writing, forms and invented data, rewritten for a view. */
@@ -116,9 +139,10 @@ export function dashboardLibraryRules(): string[] {
 export const DASHBOARD_UI_RULES: readonly string[] = [
   'Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), traded volume, open interest, a Greek, or an account figure (your P&L, funds, holdings, positions): read it with a Query, or draw it with a market component in a root = Col( view. A part whose label, title, subtitle, axis or row names one of them and that holds a written number is refused, a fallback such as q.quote.ltp || 0 too. A $variable holds what the trader picks, never a figure.',
   'Written figures are labelled "Numbers typed by the assistant" unless WebSources, last in Dashboard([...]), cites the page they came from; then the card names its site.',
-  'A TimeSeries holds at most 8 series: draw more of one measure as SmallMultiples. PointMap takes no value below zero: use GeoMap or Leaderboard. Part of a whole is never a line: Donut or SegmentedBar for one moment, a TimeSeries stacked "percent" for shares over time.',
+  'A TimeSeries holds at most 8 series: draw more of one measure as SmallMultiples. Part of a whole is never a line: Donut or SegmentedBar for one moment, a TimeSeries stacked "percent" for shares over time.',
   'Money is in rupees: write its format as {type: "currency", currency: "INR"}, or a number with a suffix such as {type: "number", suffix: " cr"} for crores.',
   'No URLs, links or images anywhere but the page addresses in WebSources: a Column never has kind "link".',
+  'No view draws a map: rank countries, states or cities with Leaderboard, or list them in a Table.',
 ]
 
 /** Examples of whole dashboards on OpenAlgo's data and on figures from the web, shown in the guide. */
@@ -167,6 +191,18 @@ const DASHBOARD_REWRITES: ReadonlyArray<[RegExp, string]> = [
   [/^- Refresh all queries: .*\n?/m, ''],
   [/ \| "link"/g, ''],
   [/ "link" \(a URL, shown without https:\/\/ and opened in a new tab\),/, ''],
+  // Desktop: maps.
+  [
+    /560 for tables, GeoMap and Flow, 480 for PointMap and Cohorts/,
+    '560 for tables and Flow, 480 for Cohorts',
+  ],
+  [/on a Kpi, Stat, Leaderboard or GeoMap shows/, 'on a Kpi, Stat or Leaderboard shows'],
+  [
+    /, Relationships \(two measures or axes\), Maps \(by place\)\./,
+    ', Relationships (two measures or axes).',
+  ],
+  [/, Leaderboard, GeoMap\)/, ', Leaderboard)'],
+  [/Every chart, map, Table,/, 'Every chart, Table,'],
 ]
 
 /**
@@ -181,7 +217,7 @@ const DASHBOARD_REWRITES: ReadonlyArray<[RegExp, string]> = [
 export function buildDashboardUiGuide(library: Library, registry: ViewRegistry): string {
   const generated = library.prompt({
     preamble:
-      'openui-lang is the declarative UI language a view is written in. A dashboard is rooted at Dashboard and drawn with the dashboard library: KPIs, trends, comparisons, composition, tables and maps.',
+      'openui-lang is the declarative UI language a view is written in. A dashboard is rooted at Dashboard and drawn with the dashboard library: KPIs, trends, comparisons, composition and tables.',
     bindings: true,
     tools: viewToolSpecs(registry),
     toolExamples: [...DASHBOARD_EXAMPLES],

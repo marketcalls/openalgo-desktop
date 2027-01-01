@@ -4,8 +4,8 @@
 //! or a figure held in a `$variable` ([`super::figures`]); a `TimeSeries` of
 //! more series than can be told apart; parts of a whole drawn as a line;
 //! a `WebSources` anywhere but among the dashboard's own parts, where it is
-//! drawn; a `PointMap` of a value below zero, which has no size to draw; and
-//! a column of links.
+//! drawn; and a column of links. The web has one more, for a `PointMap` of a
+//! value below zero; no map is drawn here ([`super::library::MAPS`]).
 
 use super::budget::{Budget, TooLarge};
 use super::check::{listed_calls, refuse, WEB_SOURCES};
@@ -14,7 +14,7 @@ use super::figures::{argument, Figures, Refusal};
 use super::library::{Library, Parameter};
 use super::names::{resolved, without_loops};
 use super::parse::{Program, Statements};
-use super::tree::{identity, Literal, Node, N};
+use super::tree::{identity, Node, N};
 use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -49,7 +49,6 @@ pub(super) fn check(program: &Program, library: &Library, budget: &Budget) -> Ch
         match &*call.name {
             "Column" => check_column(&figures, &args)?,
             "TimeSeries" => check_time_series(&program.statements, &args, budget)?,
-            "PointMap" => check_point_map(&figures, &args)?,
             _ => {}
         }
     }
@@ -82,18 +81,6 @@ fn check_sources(program: &Program) -> Check {
                 "List it last among the dashboard's parts: root = Dashboard([lead, src]) with src = WebSources([...]).",
             );
         }
-    }
-    Ok(())
-}
-
-fn check_point_map(figures: &Figures<'_>, args: &Args<'_>) -> Check {
-    let held = figures.held(argument(args, "values"))?;
-    let is_below_zero = |value: &Literal| matches!(value, Literal::Number(n) if *n < 0.0);
-    if held.iter().any(|part| is_below_zero(&part.value)) {
-        return refuse(
-            "its PointMap holds a value below zero, and a point's size cannot show one",
-            "Draw values that can be negative with GeoMap, or with Leaderboard(labels, values).",
-        );
     }
     Ok(())
 }

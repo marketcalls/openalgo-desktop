@@ -11,7 +11,8 @@ interface Patch {
 const LANGUAGE = /[\\/]@openuidev[\\/]lang-core[\\/]dist[\\/]validation-[\w-]+\.mjs$/
 const PARTS = String.raw`[\\/]@openuidev[\\/]intelligent-ui-library[\\/]dist[\\/]lib[\\/]`
 const FUNCTIONS = String.raw`${PARTS}functions[\\/]`
-const BOARD = String.raw`[\\/]@openuidev[\\/]dashboard-library[\\/]dist[\\/]components[\\/]`
+const BOARD_LIBRARY = String.raw`[\\/]@openuidev[\\/]dashboard-library[\\/]dist[\\/]`
+const BOARD = String.raw`${BOARD_LIBRARY}components[\\/]`
 const STATES_IMPORT = 'import { Empty } from "../../shared/States/States.mjs";'
 const STEPS_NOTE_IMPORT = 'import { stepsNote } from "../../shared/PartNote/PartNote.mjs";'
 /** Steps that add up to each other are drawn when every one of them is known. */
@@ -43,7 +44,7 @@ const MOST_MILLISECONDS = 5e3;
 const LONGEST_TEXT = 2e4;
 const MOST_DRAWN = 5e5;
 const MOST_LETTERS = 4e6;
-const CHARTS = new Set(["Bars", "Candlestick", "Chart", "Cohorts", "Distribution", "Donut", "Dumbbell", "Flow", "Funnel", "GeoMap", "Heatmap", "Intervals", "LiveCombo", "LiveDepth", "LiveQuote", "LiveTable", "Payoff", "PointMap", "Scatter", "SmallMultiples", "Sparkline", "Split", "TimeSeries", "Treemap", "Trend", "Waterfall"]);
+const CHARTS = new Set(["Bars", "Candlestick", "Chart", "Cohorts", "Distribution", "Donut", "Dumbbell", "Flow", "Funnel", "Heatmap", "Intervals", "LiveCombo", "LiveDepth", "LiveQuote", "LiveTable", "Payoff", "Scatter", "SmallMultiples", "Sparkline", "Split", "TimeSeries", "Treemap", "Trend", "Waterfall"]);
 const TOO_LARGE = "the view stands for more than one view may draw";
 let pass = null;
 function spend(cost) {
@@ -379,11 +380,15 @@ const textFunctions = [`,
       ],
     ],
   },
-  {
-    // A bubble for a loss would have no size a browser can draw.
-    module: new RegExp(`${BOARD}maps[\\\\/]PointMap[\\\\/]PointMap\\.mjs$`),
-    changes: [['Math.sqrt(value / max)', 'Math.sqrt(Math.max(0, value) / max)']],
-  },
+  ...['GeoMap', 'PointMap'].map((name) => ({
+    module: new RegExp(`${BOARD_LIBRARY}lib[\\\\/]maps[\\\\/]${name}[\\\\/]index\\.mjs$`),
+    changes: [
+      [
+        `import { ${name} } from "../../../components/maps/${name}/${name}.mjs";`,
+        `const ${name} = () => null;`,
+      ] as const,
+    ],
+  })),
   {
     module: new RegExp(`${BOARD}flow[\\\\/]Funnel[\\\\/]Funnel\\.mjs$`),
     changes: [
@@ -416,6 +421,10 @@ const textFunctions = [`,
  * draws nothing and says so, and no text it joins grows past the longest
  * program.
  *
+ * **No map.** The library draws a country's borders from world-atlas, which
+ * leaves parts of India out of India (`MAP_COMPONENTS` in `dashboardViews.ts`).
+ * Its map parts, and with them the files of borders, are not in the build.
+ *
  * With them go a name for a list without one, and zod told not to try `new
  * Function`, which the app's policy refuses.
  *
@@ -434,18 +443,41 @@ export function changedViewLanguage(code: string, id: string): string | null {
       const found = text.split(was).length - 1
       if (found !== 1) {
         throw new Error(
-          `${id} holds ${found} of "${was}", not 1: check how a view counts a missing figure, and what bounds it, before upgrading @openuidev`
+          `${id} holds ${found} of "${was}", not 1: check how a view counts a missing figure, what bounds it, and that no map is in it, before upgrading @openuidev`
         )
       }
       return text.replace(was, () => is)
     }, code)
 }
 
-/** Vite, Vitest and dependency pre-bundling plugin applying {@link changedViewLanguage}. */
+/** The packages that bring a country's borders. */
+const BORDERS = /^(?:world-atlas|us-atlas|topojson-client)(?:[\\/]|$)/
+
+/** Whether a file is of borders, in the format these packages use (TopoJSON). */
+const holdsBorders = (text: string) => /\bTopology\b/.test(text) && /\barcs\b/.test(text)
+
+/**
+ * Vite, Vitest and dependency pre-bundling plugin applying
+ * {@link changedViewLanguage}. A build that would hold a country's borders
+ * fails, whichever module brings them.
+ */
 export function viewLanguage(): Plugin {
   return {
     name: 'view-language',
     enforce: 'pre',
+    resolveId(source, importer) {
+      if (BORDERS.test(source)) {
+        throw new Error(`${importer} brings a map (${source}), and OpenAlgo Desktop ships none`)
+      }
+    },
+    generateBundle(_, bundle) {
+      for (const [name, file] of Object.entries(bundle)) {
+        const text = file.type === 'chunk' ? file.code : String(file.source)
+        if (holdsBorders(text)) {
+          throw new Error(`${name} holds a map's borders, and OpenAlgo Desktop ships none`)
+        }
+      }
+    },
     transform(code, id) {
       const changed = changedViewLanguage(code, id.split('?')[0])
       return changed === null ? null : { code: changed, map: null }

@@ -112,8 +112,57 @@ loaded when a view or a card is drawn, and on no other page.
   `fixtures/stored-cards.json`, and a part that cannot be drawn is shown as its
   words under a sentence that says so.
 - **The library's developer panel** is left out of the build
-  (`openuiDevtoolsStub.ts`), and its map data is served by the app, so a map
-  asks no other address.
+  (`openuiDevtoolsStub.ts`).
+- **The library's maps** are left out of the build, see "No maps".
+
+## No maps
+
+The web's dashboards can draw a map of the world, or of the United States
+(`GeoMap`, `PointMap`). The desktop draws neither. This is deliberate, and the
+web should look at it too.
+
+The library takes the world from `world-atlas` 2.0.2, `countries-110m.json`,
+which is Natural Earth's map of who controls a place, not India's. In which
+country its shapes put a place, measured with each place's position:
+
+| Place | As shipped (110m) | 50m | 10m |
+| --- | --- | --- | --- |
+| Srinagar | India | India | India |
+| Leh | India | India | India |
+| Muzaffarabad | **Pakistan** | Pakistan | Pakistan |
+| Gilgit | **Pakistan** | Pakistan | Pakistan |
+| Skardu | **Pakistan** | Pakistan | Pakistan |
+| Aksai Chin | **China** | China | China |
+| Shaksgam valley | **China** | China | China |
+| Tawang | **Bhutan** | India | India |
+| Itanagar | India | India | India |
+| Walong | India | India | India |
+
+India's own maps show all ten in India. A finer file of the same package does
+not help, so a map needs another source, one that follows the Survey of India.
+
+What the desktop does instead:
+
+- `render_ui` refuses both parts, in any view, with "it draws a map, and
+  OpenAlgo Desktop shows none", and says to rank the places with Leaderboard or
+  list them in a Table. Two of the 808 recorded programs draw a map (a value
+  below zero in a `PointMap`); they are the declared difference in
+  `openui::tests`, refused here for the map itself.
+- The guides and the list of parts name no map, and say what to draw for
+  countries, states and cities. `show_data` has eleven shapes, none of them a
+  map.
+- A map that reaches the page all the same is one line, "Maps are not shown in
+  OpenAlgo Desktop.", above its places, ranked with their figures
+  (`MapRows.tsx`).
+- `world-atlas`, `us-atlas`, `topojson-client` and the map parts are not in the
+  built files. A build that would hold them, or a copy of such a file, fails
+  (`vite/viewLanguage.ts`, `viewMaps.test.ts`).
+
+Looked at as well: the four OpenUI packages hold no flag and no other picture
+with borders. The icons a view may use include `flag`, `globe` and `map-pin`,
+which are line drawings without a country. Plotly is built with lines, bars,
+candles and surfaces only, so it has no map either. What cannot be checked is an outline the model draws by hand with `Svg`; the guide
+tells it not to.
 
 ## What a view may read (marketcalls/openalgo#2746, #2888)
 

@@ -11,12 +11,13 @@ import { DASHBOARD_THEME } from '@/lib/agent/dashboardTheme'
 import { buildDashboardLibrary } from '@/lib/agent/dashboardViews'
 import { programReader } from '@/lib/agent/writtenFigures'
 import { cn } from '@/lib/utils'
+import { MapRows } from './MapRows'
 import { VIEW_RENDERERS } from './viewComponents'
 import { ViewStage, type ViewStageProps, viewLibrary } from './viewStage'
 import './dashboardView.css'
 
 /** The library views rooted at `Dashboard` are drawn with in the browser. */
-export const dashboardViewLibrary = buildDashboardLibrary(VIEW_RENDERERS)
+export const dashboardViewLibrary = buildDashboardLibrary(VIEW_RENDERERS, MapRows)
 
 const DASHBOARD_VIEW = viewLibrary(dashboardViewLibrary, programReader(dashboardViewLibrary))
 

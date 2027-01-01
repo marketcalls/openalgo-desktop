@@ -19,6 +19,7 @@ import { AgentChart } from '@/components/agent/viz/AgentChart'
 import { dashboardViewLibrary } from '@/components/agent/viz/dashboardView'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
 import { componentParameters, type ParameterHolds } from './componentParameters'
+import { MAP_COMPONENTS } from './dashboardViews'
 import {
   AGENT_UI_COMPONENTS_PATH,
   AGENT_UI_CORE_PATH,
@@ -314,8 +315,22 @@ describe('the guide', () => {
 })
 
 describe('the dashboard library', () => {
-  it('is the same in the browser as the one its guide is generated from', () => {
-    expect(dashboardViewLibrary.toSpec()).toEqual(generationDashboardLibrary().toSpec())
+  // Desktop: the browser knows a map to say that none is shown, and the model
+  // is told of none.
+  it('is the same in the browser as the one its guide is generated from, but for the maps', () => {
+    const withoutMaps = dashboardViewLibrary.extend?.({
+      components: { remove: [...MAP_COMPONENTS] },
+    })
+    expect(withoutMaps?.toSpec()).toEqual(generationDashboardLibrary().toSpec())
+    for (const map of MAP_COMPONENTS) {
+      expect(Object.keys(dashboardViewLibrary.components)).toContain(map)
+      expect(Object.keys(generationDashboardLibrary().components)).not.toContain(map)
+      expect(renderAgentUiComponentsFile()).not.toContain(map)
+      for (const guide of [buildAgentUiPrompt(registry), buildViewCore()]) {
+        expect(guide).not.toContain(map)
+      }
+      expect(buildDashboardUiPrompt(registry)).not.toContain(map)
+    }
   })
 
   it('is every dashboard component, drawn as the library ships it, with WebSources, rooted at Dashboard', () => {
@@ -324,6 +339,7 @@ describe('the dashboard library', () => {
     expect(names).toEqual([...dashboardComponents.map((component) => component.name), WEB_SOURCES])
     expect(dashboardViewLibrary.root).toBe('Dashboard')
     for (const component of dashboardComponents) {
+      if (MAP_COMPONENTS.includes(component.name)) continue
       expect(dashboardViewLibrary.components[component.name].component).toBe(component.component)
     }
     expect(Object.keys(dashboardViewLibrary.actions ?? {})).toEqual([])
@@ -339,13 +355,23 @@ describe('the dashboard guide', () => {
   const guide = buildDashboardUiPrompt(registry)
 
   it("names every component and every read, with the library's chooser notes", () => {
-    for (const name of Object.keys(dashboardViewLibrary.components)) expect(guide).toContain(name)
+    for (const name of Object.keys(generationDashboardLibrary().components)) {
+      expect(guide).toContain(name)
+    }
     for (const view of registry.views.filter((entry) => entry.served !== 'component')) {
       expect(guide).toContain(view.name)
     }
     expect(guide).toContain('Pick the group by the question, then the chart')
     expect(guide).toContain('Many series of one measure -> SmallMultiples')
     expect(guide).toContain('- positions: {positions: []}')
+  })
+
+  it('has nothing left that only a map would need, and says what to draw instead', () => {
+    const left = guide.split('\n').filter((line) => /\bmaps?\b/i.test(line))
+    expect(left).toEqual([
+      expect.stringContaining('"badge" (tones maps statuses to'),
+      '- No view draws a map: rank countries, states or cities with Leaderboard, or list them in a Table.',
+    ])
   })
 
   it('teaches nothing a view refuses, and is plain ASCII', () => {

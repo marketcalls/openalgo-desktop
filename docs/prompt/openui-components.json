@@ -1413,7 +1413,6 @@
       "FilterBar",
       "Flow",
       "Funnel",
-      "GeoMap",
       "Goal",
       "Heatmap",
       "Intervals",
@@ -1425,7 +1424,6 @@
       "Marker",
       "MultiSelectFilter",
       "PeriodPicker",
-      "PointMap",
       "Progress",
       "Reference",
       "Row",
@@ -1844,57 +1842,6 @@
           ]
         }
       ],
-      "GeoMap": [
-        {
-          "name": "region",
-          "required": true,
-          "enum": [
-            "world",
-            "us"
-          ]
-        },
-        {
-          "name": "labels",
-          "required": true
-        },
-        {
-          "name": "values",
-          "required": true,
-          "holds": "figure"
-        },
-        {
-          "name": "format",
-          "required": false,
-          "holds": "options"
-        },
-        {
-          "name": "previous",
-          "required": false,
-          "holds": "figure"
-        },
-        {
-          "name": "goodWhen",
-          "required": false,
-          "enum": [
-            "up",
-            "down",
-            "neutral"
-          ]
-        },
-        {
-          "name": "limit",
-          "required": false,
-          "holds": "size"
-        },
-        {
-          "name": "view",
-          "required": false,
-          "enum": [
-            "count",
-            "total"
-          ]
-        }
-      ],
       "Goal": [
         {
           "name": "label",
@@ -2178,62 +2125,6 @@
           "name": "options",
           "required": true,
           "holds": "options"
-        }
-      ],
-      "PointMap": [
-        {
-          "name": "region",
-          "required": true,
-          "enum": [
-            "world",
-            "us"
-          ]
-        },
-        {
-          "name": "labels",
-          "required": true
-        },
-        {
-          "name": "lats",
-          "required": true,
-          "holds": "place"
-        },
-        {
-          "name": "lons",
-          "required": true,
-          "holds": "place"
-        },
-        {
-          "name": "values",
-          "required": true,
-          "holds": "figure"
-        },
-        {
-          "name": "format",
-          "required": false,
-          "holds": "options"
-        },
-        {
-          "name": "previous",
-          "required": false,
-          "holds": "figure"
-        },
-        {
-          "name": "goodWhen",
-          "required": false,
-          "enum": [
-            "up",
-            "down",
-            "neutral"
-          ]
-        },
-        {
-          "name": "groups",
-          "required": false
-        },
-        {
-          "name": "valueLabel",
-          "required": false
         }
       ],
       "Progress": [

@@ -117,12 +117,20 @@ mod tests {
     }
 
     /// Nothing the model is taught opens a page or changes anything, and a
-    /// connector's tools are not among the reads here.
+    /// connector's tools are not among the reads here, nor a map among the
+    /// parts.
     #[test]
-    fn no_guide_teaches_a_page_to_open_a_change_or_a_connector_read() {
+    fn no_guide_teaches_what_a_view_may_not_hold() {
         for topic in guide_topics() {
             let text = guide(topic).unwrap();
-            for taught in ["OpenUrl", "Mutation(", "mcp:", "connector"] {
+            for taught in [
+                "OpenUrl",
+                "Mutation(",
+                "mcp:",
+                "connector",
+                "GeoMap",
+                "PointMap",
+            ] {
                 assert!(!text.contains(taught), "{topic} teaches {taught}");
             }
         }

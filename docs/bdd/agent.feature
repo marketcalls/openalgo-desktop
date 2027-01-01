@@ -1995,3 +1995,32 @@ Feature: The Agent and the chart Assistant
     Then the chart names the strike that is left out
     When it draws them as steps that add up
     Then it is not drawn, and the strike without a value is named
+
+  # Source: src-tauri/src/agent/openui/check.rs
+  # Test: openui::tests::a_map_is_refused_and_named_to_no_model
+  # Test: src/lib/agent/openuiLibrary.test.ts "has nothing left that only a map would need, and says what to draw instead"
+  @FR-AI-157
+  Scenario: The Agent asks for a map
+    Given a trader who asks where a company's exports go
+    When the Agent writes a view with a map of the world
+    Then no view is shown
+    And the Agent is told to rank the countries or list them in a table
+
+  # Source: src/components/agent/viz/MapRows.tsx
+  # Test: src/components/agent/viz/OpenUiViz.maps.test.tsx "of the %s by country or state is its rows, and no shape"
+  @FR-AI-157
+  Scenario: A map that reaches the page
+    Given an answer with a view that holds a map with figures for India and Nepal
+    When the trader opens the chat
+    Then its card says that maps are not shown in OpenAlgo Desktop
+    And India and Nepal are ranked below it with their figures
+
+  # Source: vite/viewLanguage.ts
+  # Test: src/lib/agent/viewMaps.test.ts "are not in a build with the plugin, nor is a map"
+  # Test: src/lib/agent/viewMaps.test.ts "fail the build when anything brings them back"
+  @FR-AI-157
+  Scenario: The app is built without a file of borders
+    Given a chart library that brings maps of the world and of the United States
+    When the app is built
+    Then no map and no file of a country's borders is in it
+    And a build that would hold one fails
