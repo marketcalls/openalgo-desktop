@@ -194,6 +194,18 @@ describe('the market data proxy', () => {
   })
 })
 
+describe('the runs the Agent starts itself', () => {
+  it('shows how many work and how many wait, and nothing when it is not told', () => {
+    const runs = { running: { ai: 1 }, queued: { ai: 2 }, caps: { ai: 2 } }
+    const rows = asMap({ ...EVENTLET_DEFAULT, agent_background_runs: runs })
+    expect(rows['Agent background runs']).toBe('1 working, 2 waiting')
+    for (const none of [null, undefined, {}]) {
+      const untold = asMap({ ...EVENTLET_DEFAULT, agent_background_runs: none })
+      expect(untold).not.toHaveProperty('Agent background runs')
+    }
+  })
+})
+
 describe('webServerKind', () => {
   it('prefers what the worker registered', () => {
     expect(webServerKind({ worker_class: 'gthread', eventlet_active: true })).toBe('gthread')

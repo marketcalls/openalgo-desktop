@@ -98,6 +98,8 @@ struct Waiting {
     again: Option<DateTime<Utc>>,
     /// Since it waits, a start of it has come to nothing.
     tried: bool,
+    /// Not its turn that it waits for ([`Work::held`]).
+    held: bool,
 }
 
 impl Waiting {
@@ -108,6 +110,7 @@ impl Waiting {
             since: now,
             again: None,
             tried: false,
+            held: work.held,
         }
     }
 
@@ -165,6 +168,14 @@ impl Drop for Slot {
             self.bell.notify_one();
         }
     }
+}
+
+/// The runs OpenAlgo starts itself, for the system page (the web's
+/// `run_queue.status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    pub working: usize,
+    pub waiting: usize,
 }
 
 /// What the line does with a piece of work it is offered.
@@ -238,6 +249,7 @@ impl Line {
             let was = was.filter(|w| w.due == work.due).copied();
             let mut waits = was.unwrap_or_else(|| Waiting::new(work, now));
             waits.again = waits.again.filter(|_| !waits.may_start(now));
+            waits.held = work.held;
             inner.waiting.push(waits);
         }
         inner.waiting.extend(
@@ -313,6 +325,16 @@ impl Line {
         inner.open += 1;
         inner.last_start = Some(now);
         Ok(self.slot())
+    }
+
+    /// How many answer now, and how many wait for their turn. Work whose own
+    /// chat has no room for it waits for that, not for its turn.
+    pub fn counts(&self) -> Counts {
+        let inner = self.inner.lock();
+        Counts {
+            working: inner.open,
+            waiting: inner.waiting.iter().filter(|w| !w.held).count(),
+        }
     }
 
     /// How many wait ahead of a piece of work; none when it does not wait.

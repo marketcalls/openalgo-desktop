@@ -4190,6 +4190,16 @@ Feature: The Agent and the chart Assistant
     And the next one starts as one of them ends
     And the trader's own question is answered as at any other time
 
+  # Source: src-tauri/src/services/system_info.rs
+  # Test: src-tauri/src/agent/unattended/tests.rs "the_system_page_counts_the_runs_that_work_and_wait"
+  # Test: src/pages/admin/webServerSummary.test.ts "shows how many work and how many wait, and nothing when it is not told"
+  @FR-AI-201
+  Scenario: The system page counts the answers OpenAlgo started
+    Given an answer OpenAlgo started is being written and two more wait for their turn
+    When the trader opens Diagnostics
+    Then it says that one works and two wait
+    And the report for a support request says the same
+
   # Source: src-tauri/src/agent/unattended/line.rs
   # Test: src-tauri/src/agent/unattended/tests.rs "what_waited_ten_minutes_is_skipped_and_says_so_once"
   # Test: src-tauri/src/agent/unattended/tests.rs "work_whose_chat_stays_busy_is_tried_now_and_then_and_skipped_in_time"

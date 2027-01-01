@@ -6,6 +6,7 @@
 //! set / not set, and there is nothing from the environment except the one
 //! development-port switch.
 
+use crate::agent::unattended::line::MAX_AI_TURNS;
 use crate::db::sqlite::monitor::{self as store, ErrorEntry};
 use crate::error::Result;
 use crate::services::error_log::fingerprint;
@@ -265,6 +266,17 @@ fn listeners(ctx: &AppState) -> Vec<Value> {
     ]
 }
 
+/// The runs the Agent starts itself, working and waiting, in the web's shape
+/// (`run_queue.status`); there are no engines and no code runs to count here.
+fn agent_background_runs(ctx: &AppState) -> Value {
+    let counts = ctx.agent.unattended().line().counts();
+    json!({
+        "running": {"ai": counts.working},
+        "queued": {"ai": counts.waiting},
+        "caps": {"ai": MAX_AI_TURNS},
+    })
+}
+
 /// `GET /admin/api/system` data.
 pub fn system_payload(
     ctx: &AppState,
@@ -286,6 +298,7 @@ pub fn system_payload(
             "process_uptime_seconds": process_start().elapsed().as_secs(),
             "active_threads": crate::services::health_service::process_stats().threads,
             "background_tasks": ctx.task_count(),
+            "agent_background_runs": agent_background_runs(ctx),
             "listeners": listeners(ctx),
             "notes": [],
         },
@@ -599,6 +612,12 @@ fn section_lines(l: &mut Vec<String>, payload: &Value, md: bool) {
             l.push(kv(md, label, &payload[*key][*f]));
         }
         if *key == "runtime" {
+            let runs = &payload["runtime"]["agent_background_runs"];
+            let counted = format!(
+                "{} working, {} waiting",
+                runs["running"]["ai"], runs["queued"]["ai"]
+            );
+            l.push(kv(md, "Agent background runs", &json!(counted)));
             if let Some(ls) = payload["runtime"]["listeners"].as_array() {
                 for x in ls {
                     l.push(format!(

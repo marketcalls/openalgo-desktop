@@ -227,7 +227,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-189 | `src-tauri/src/agent/follow_ups/store.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-190 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-200 | `src-tauri/src/agent/unattended/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
-| FR-AI-201 | `src-tauri/src/agent/unattended/line.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-201 | `src-tauri/src/agent/unattended/line.rs` | [agent](../bdd/agent.feature) | 4 of 4 |
 | FR-AI-202 | `src-tauri/src/agent/bots/lasting.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-203 | `src-tauri/src/agent/unattended/ties.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-204 | `src-tauri/src/agent/inbox/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
