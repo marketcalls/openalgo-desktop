@@ -50,10 +50,8 @@ fn a_request_is_for_the_account_the_pairing_and_the_session_it_was_sent_in() {
     assert!(card.is_for(&first, "s1"));
     assert!(!card.is_for(&first, "s2"), "signed in again");
     for account in [account("8", "7"), account("7", "-100")] {
-        let other = Pairing {
-            account,
-            ..first.clone()
-        };
+        let mut other = first.clone();
+        other.account = account;
         assert!(!card.is_for(&other, "s1"));
     }
     for off in [
