@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  BookOpen,
   Brain,
   ChevronDown,
   FileText,
@@ -22,6 +23,7 @@ import {
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { getSkillSwitches, skillQueryKeys } from '@/api/agentSkills'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -87,6 +89,7 @@ export function DetailsTab({
         hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
         onClick={() => onOpen('instructions')}
       />
+      <SkillsRow owner={botRef(bot)} onOpen={() => onOpen('skills')} />
 
       <SectionLabel>What it may do</SectionLabel>
       <NavRow
@@ -130,6 +133,24 @@ export function DetailsTab({
         onNewChat={onNewChat}
       />
     </div>
+  )
+}
+
+function SkillsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const listing = useQuery({
+    queryKey: skillQueryKeys.switches(owner),
+    queryFn: () => getSkillSwitches(owner),
+  })
+  const on = listing.data?.skills.filter((skill) => skill.on).length
+  return (
+    <NavRow
+      flat
+      icon={BookOpen}
+      title="Skills"
+      hint="Guides it reads for a kind of task"
+      value={on === undefined ? undefined : on > 0 ? `${on} on` : 'None on'}
+      onClick={onOpen}
+    />
   )
 }
 

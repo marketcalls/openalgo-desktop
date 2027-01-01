@@ -18,6 +18,7 @@ import { DetailsTab } from './DetailsTab'
 import { PanelHero } from './PanelHero'
 import { ConnectorsPage, HistoryPage, InstructionsPage, SettingsPage, ToolsPage } from './pages'
 import { PageHeader, ROUND_BUTTON } from './rows'
+import { SkillsPage } from './SkillsPage'
 
 export interface BotSidePanelProps {
   bot: AnyBot
@@ -242,6 +243,8 @@ function PageBody({
       return <ToolsPage bot={bot} toolkits={toolkits} onPatch={onPatch} />
     case 'connectors':
       return <ConnectorsPage bot={bot} onPatch={onPatch} />
+    case 'skills':
+      return <SkillsPage key={botRef(bot)} owner={botRef(bot)} color={bot.color} />
     case 'history':
       return <HistoryPage bot={bot} onRestore={onRestore} />
   }

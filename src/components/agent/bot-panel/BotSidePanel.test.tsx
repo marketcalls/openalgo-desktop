@@ -100,6 +100,25 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
 }))
 
+vi.mock('@/api/agentSkills', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentSkills')>()),
+  getSkillSwitches: async (owner: BotRef) => ({
+    skills: ['OpenScript', 'Flow'].map((title) => ({
+      name: title.toLowerCase(),
+      title,
+      description: `Writes ${title}.`,
+      source: 'builtin',
+      on: owner === 7 && title === 'Flow',
+      tokens: 200,
+      readable: true,
+      surfaces: ['chat'],
+      toolkits: [],
+    })),
+    base_tokens: 300,
+    tokens_on: owner === 7 ? 500 : 0,
+  }),
+}))
+
 vi.mock('@/api/agentMcp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentMcp')>()),
   getMcpConnectors: async () => ({ enabled: true, servers: [], max_custom: 10 }),
@@ -474,11 +493,30 @@ describe('BotSidePanel', () => {
     expect(screen.getByRole('button', { name: /^Job: Every chat without a bot/ })).toBeVisible()
   })
 
+  it('says how many skills this bot has on and opens the switches', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const row = await screen.findByRole('button', { name: /^Skills/ })
+    await waitFor(() => expect(row).toHaveTextContent('1 on'))
+    await user.click(row)
+
+    expect(await screen.findByRole('switch', { name: 'Flow skill' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'OpenScript skill' })).not.toBeChecked()
+  })
+
+  it("shows the built-in bot's own skills, none on", async () => {
+    renderPanel({ botId: null })
+
+    const row = await screen.findByRole('button', { name: /^Skills/ })
+    await waitFor(() => expect(row).toHaveTextContent('None on'))
+  })
+
   it('shows no row for what the desktop does not have', async () => {
     renderPanel({ botId: null })
 
     await screen.findByRole('switch', { name: 'May place orders' })
-    for (const gone of ['Skills', 'Automations', 'Commands', 'Approval level']) {
+    for (const gone of ['Automations', 'Commands', 'Approval level']) {
       expect(screen.queryByText(gone)).toBeNull()
     }
     expect(screen.queryByRole('tablist')).toBeNull()

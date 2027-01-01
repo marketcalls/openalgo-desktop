@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `setting_off` | a card that opens the page of a switch that is off | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
  * chart by mounting `CandleViz` in its inline variant, so the number of things
@@ -41,6 +42,7 @@ import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
+import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
@@ -88,6 +90,8 @@ export interface VizBlockProps {
  * @param className - Extra classes on the block.
  */
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
+  if (item.kind === SETTING_OFF_VIZ)
+    return <SettingOffCard spec={item.spec} className={className} />
   switch (item.kind) {
     case 'candles':
       return (
