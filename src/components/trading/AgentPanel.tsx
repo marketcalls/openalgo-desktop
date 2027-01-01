@@ -425,7 +425,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               onSend={handleSend}
               onStop={handleStop}
               running={running}
-              placeholder="Ask about this chart"
+              placeholder={`Ask ${bot.name} about this chart`}
               // The row the picker shows, so the attach control and the turn
               // agree about which model has to read a file or a screenshot.
               modelId={model.own ?? model.followed}

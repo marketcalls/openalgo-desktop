@@ -597,6 +597,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     const header = await screen.findByRole('button', { name: 'Desk' })
     expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
     expect(screen.getByText('Ask Desk about this chart')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Ask Desk about this chart')).toBeInTheDocument()
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body).not.toHaveProperty('bot_id')

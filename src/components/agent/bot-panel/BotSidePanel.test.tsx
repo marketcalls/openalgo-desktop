@@ -439,6 +439,9 @@ describe('BotSidePanel', () => {
     await user.click(screen.getByRole('button', { name: 'Delete Options desk' }))
     const confirm = screen.getByRole('dialog', { name: 'Delete Options desk?' })
     expect(confirm).toHaveTextContent('Its chats stay, under OpenAlgo.')
+    expect(confirm).toHaveTextContent(
+      'An order that waits for your approval in them is not placed.'
+    )
     expect(server.deleted).toEqual([])
 
     await user.click(within(confirm).getByRole('button', { name: 'Delete' }))
