@@ -2148,6 +2148,7 @@ export const agentQueryKeys = {
   inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
   checkBacks: (conversationId: number) =>
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
+  watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
   reportChannels: () => [...agentQueryKeys.all, 'report-channels'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
@@ -2211,6 +2212,45 @@ export interface CheckBack {
   sent: Partial<Record<ReportChannel, string>> | null
 }
 
+/** A price or an order the bot watches in a chat: one still on, or one that ended unmet. */
+export interface Watch {
+  id: number
+  conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
+  symbol: string
+  exchange: string
+  /** Set on an order watch, which its order's update ends rather than a price. */
+  orderid: string | null
+  /** A price watch is met at or past `level`; an order watch has `order` and level 0. */
+  condition: 'above' | 'below' | 'order'
+  level: number
+  note: string
+  /** A paused one is not checked, and still ends at `expires_at`. */
+  status: 'watching' | 'paused' | 'expired'
+  /** The price when it was set; null when it could not be read then. */
+  set_price: number | null
+  last_price: number | null
+  /** UTC ISO. */
+  expires_at: string
+  created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  send_places?: SendPlaces
+}
+
+export async function listWatches(conversationId: number): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/watches`
+  )
+  return response.data.data ?? []
+}
+
+/** Stop a watch, or clear one that ended unmet. */
+export async function cancelWatch(conversationId: number, watchId: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`)
+}
+
 export async function listCheckBacks(conversationId: number): Promise<CheckBack[]> {
   const response = await webClient.get<{ data: CheckBack[] }>(
     `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
@@ -2228,6 +2268,17 @@ export async function changeCheckBackSendTo(
     `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`,
     { send_to: sendTo }
   )
+}
+
+/** Change where a watch's answer also goes. */
+export async function changeWatchSendTo(
+  conversationId: number,
+  watchId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`, {
+    send_to: sendTo,
+  })
 }
 
 /** Cancel a waiting check-back, or clear a failed one. */

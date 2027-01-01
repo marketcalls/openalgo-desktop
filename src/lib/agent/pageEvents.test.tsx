@@ -24,6 +24,8 @@ const KEYS = {
   bots: agentQueryKeys.bots(),
   checkBacks: agentQueryKeys.checkBacks(7),
   checkBacksElsewhere: agentQueryKeys.checkBacks(8),
+  watches: agentQueryKeys.watches(7),
+  watchesElsewhere: agentQueryKeys.watches(8),
   inbox: agentQueryKeys.inbox(),
   botChanges: agentQueryKeys.botChanges(3),
 }
@@ -97,6 +99,16 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ checkBacksElsewhere: 1, list: 1, open: 1 })
   })
 
+  it("reads a chat's watches again when one changes, and no other chat's", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.watches).toBe(1))
+
+    socket.push('agent_watches', { conversation_id: 7 })
+
+    await waitFor(() => expect(reads.watches).toBe(2))
+    expect(reads).toMatchObject({ watchesElsewhere: 1, checkBacks: 1, list: 1, open: 1 })
+  })
+
   it("reads a chat's waiting messages again when they change, and the lists that count them", async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.waiting).toBe(1))
@@ -126,6 +138,8 @@ describe('useAgentEvents', () => {
         bots: 2,
         checkBacks: 2,
         checkBacksElsewhere: 2,
+        watches: 2,
+        watchesElsewhere: 2,
         inbox: 2,
         botChanges: 2,
       })
@@ -146,7 +160,7 @@ describe('useAgentEvents', () => {
 
   it('stops listening when the page goes', () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(7)
+    expect(socket.listeners()).toBe(8)
 
     view.unmount()
 

@@ -92,6 +92,7 @@ import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
+import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { botOf } from '@/lib/agent/builtinBot'
@@ -114,6 +115,7 @@ import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
+import { useWatches } from '@/lib/agent/watches'
 import { cn } from '@/lib/utils'
 
 /**
@@ -534,6 +536,7 @@ export default function AgentChat() {
     [showConversation]
   )
   const checkBacks = useCheckBacks(conversationId)
+  const watches = useWatches(conversationId)
   const reportChannels = useReportChannels()
   const followUps = useFollowUps({
     conversationId,
@@ -887,6 +890,14 @@ export default function AgentChat() {
               onCancel={checkBacks.cancel}
               channels={reportChannels.channels}
               onSendTo={checkBacks.sendTo}
+            />
+            <Watches
+              items={watches.items}
+              error={watches.error}
+              botName={drawn.name}
+              onCancel={watches.cancel}
+              channels={reportChannels.channels}
+              onSendTo={watches.sendTo}
             />
             <QueuedMessages
               items={waiting.items}

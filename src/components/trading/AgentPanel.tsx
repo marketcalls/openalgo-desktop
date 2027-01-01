@@ -69,6 +69,7 @@ import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
@@ -92,6 +93,7 @@ import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useWatches } from '@/lib/agent/watches'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
@@ -340,6 +342,7 @@ export function AgentPanel({
   }, [reset, startNewModel])
 
   const checkBacks = useCheckBacks(conversationId)
+  const watches = useWatches(conversationId)
   const reportChannels = useReportChannels()
   const followUps = useFollowUps({
     conversationId,
@@ -522,6 +525,14 @@ export function AgentPanel({
               onCancel={checkBacks.cancel}
               channels={reportChannels.channels}
               onSendTo={checkBacks.sendTo}
+            />
+            <Watches
+              items={watches.items}
+              error={watches.error}
+              botName={bot.name}
+              onCancel={watches.cancel}
+              channels={reportChannels.channels}
+              onSendTo={watches.sendTo}
             />
             {/* Above the box, and withheld while a turn runs: a chip that
                 appeared under a streaming answer would move the composer down
