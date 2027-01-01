@@ -194,6 +194,7 @@ fn capabilities(app: &AppState, catalog: &Catalog, row: &ModelRow, id: &str) -> 
         reasoning: capable(catalog, id, row.supports_reasoning, Probe::Reasoning),
         default_reasoning_effort: effort,
         vision: capable(catalog, id, row.supports_vision, Probe::Vision),
+        pdf: capable(catalog, id, false, Probe::Pdf),
         tools_unreliable: row.tools_unreliable,
     }
 }

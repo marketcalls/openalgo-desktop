@@ -342,3 +342,60 @@ async fn a_tool_named_web_fetch_is_sent_as_ours() {
     .await;
     assert!(problems.is_empty(), "{:#?}", problems);
 }
+
+/// A PDF goes to each kind of provider as the web sends it (LiteLLM 1.106.6):
+/// whole, with its name where the provider takes one.
+#[tokio::test]
+async fn a_pdf_is_sent_to_each_provider_in_its_own_form() {
+    use genai::adapter::AdapterKind as A;
+    use genai::chat::{Binary, ChatMessage, ContentPart, MessageContent};
+    let fake = FakeProvider::start(vec![]).await;
+    let client = ModelClient::new().unwrap();
+    let data_url = "data:application/pdf;base64,JVBERi0=";
+    let expected = [
+        (
+            A::OpenAI,
+            json!({"type": "file", "file": {"filename": "q3.pdf", "file_data": data_url}}),
+        ),
+        (
+            A::OpenAIResp,
+            json!({"type": "input_file", "filename": "q3.pdf", "file_data": data_url}),
+        ),
+        (
+            A::Anthropic,
+            json!({"type": "document", "source": {
+                "type": "base64", "media_type": "application/pdf", "data": "JVBERi0="}}),
+        ),
+        (
+            A::Gemini,
+            json!({"inline_data": {"mime_type": "application/pdf", "data": "JVBERi0="}}),
+        ),
+    ];
+    for (n, (adapter, part)) in expected.into_iter().enumerate() {
+        let pdf = Binary::from_base64("application/pdf", "JVBERi0=", Some("q3.pdf".into()));
+        let message = ChatMessage::user(MessageContent::from_parts(vec![
+            ContentPart::Text("Summarise it".into()),
+            ContentPart::Binary(pdf),
+        ]));
+        let request = ChatRequest::new(vec![message]);
+        if let Ok(resp) = client
+            .stream(&fake_model(&fake.endpoint(), adapter), request, None)
+            .await
+        {
+            let mut stream = resp.stream;
+            while let Some(Ok(_)) = stream.next().await {}
+        }
+        let waited = fake.wait_for_requests(n + 1);
+        tokio::time::timeout(std::time::Duration::from_secs(10), waited)
+            .await
+            .expect("a request");
+        let sent = fake.sent()[n].clone();
+        let parts = [
+            "/messages/0/content/1",
+            "/input/0/content/1",
+            "/contents/0/parts/1",
+        ];
+        let got = parts.iter().find_map(|at| sent.pointer(at));
+        assert_eq!(got, Some(&part), "{:?}: {}", adapter, sent);
+    }
+}

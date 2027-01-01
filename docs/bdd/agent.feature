@@ -936,6 +936,120 @@ Feature: The Agent and the chart Assistant
     When the trader opens the chat again
     Then the chat shows at once
 
+  # Source: src-tauri/src/agent/documents/word.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "paragraphs_tabs_breaks_and_table_rows_read_in_order"
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "a_word_file_reaches_any_model_as_an_attachment"
+  @FR-AI-184
+  Scenario: A contract note in Word
+    Given the chosen model reads neither images nor PDF files
+    When the trader attaches a Word document with a table of trades and asks for the net
+    Then the model is sent the document's text, one line for each row
+    And only the file's name and size are kept with the question
+
+  # Source: src-tauri/src/agent/documents/excel.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "every_sheet_reads_as_csv_with_strings_dates_and_gaps"
+  # Test: src-tauri/src/agent/documents/tests.rs "the_1904_date_system_is_followed"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_number_that_is_no_day_is_shown_as_it_is"
+  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a workbook when the model cannot see"
+  @FR-AI-184
+  Scenario: A trade log in Excel
+    When the trader attaches a workbook of two sheets
+    Then the model is sent each sheet as CSV under its name, dates written as dates
+
+  # Source: src-tauri/src/agent/attachments.rs
+  # Test: src-tauri/src/agent/attachments/tests.rs "a_cut_document_says_how_much_of_it_was_read"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_long_sheet_stops_at_the_limit"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_huge_table_row_stops_at_the_limit_before_it_ends"
+  @FR-AI-184
+  Scenario: A workbook longer than a question can carry
+    When the trader attaches a workbook of many thousand rows
+    Then its first 20,000 characters are read
+    And the model is told that it sees only the beginning
+
+  # Source: src-tauri/src/agent/documents/archive.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "a_part_past_its_size_is_refused_before_it_is_unpacked"
+  # Test: src-tauri/src/agent/documents/tests.rs "everything_unpacked_together_is_bounded"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_part_packed_far_too_tightly_is_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_part_that_holds_more_than_it_says_is_damaged"
+  # Test: src-tauri/src/agent/documents/tests.rs "files_that_share_their_bytes_are_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "too_many_files_are_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_file_that_takes_too_long_is_refused"
+  @FR-AI-185
+  Scenario: A file that unpacks to far more than it should
+    When the trader attaches a small file that would unpack to gigabytes
+    Then the question is refused before the file is unpacked
+    And the reason names the file and says what to attach instead
+
+  # Source: src-tauri/src/agent/documents/xml.rs
+  # Test: src-tauri/src/agent/documents/tests.rs "a_doctype_or_an_entity_is_refused"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_sheet_is_found_by_its_target_inside_the_archive_only"
+  # Test: src-tauri/src/agent/documents/tests.rs "xml_deeper_or_wider_than_office_writes_is_refused"
+  @FR-AI-185
+  Scenario: A file that names a file of this computer
+    Given a Word document that names a file of this computer to be read into its text
+    When the trader attaches it
+    Then the question is refused and nothing outside the document is read
+
+  # Source: src-tauri/src/agent/attachments.rs
+  # Test: src-tauri/src/agent/attachments/tests.rs "a_refused_document_names_the_file_and_the_way_out"
+  # Test: src-tauri/src/agent/documents/tests.rs "a_password_protected_document_is_refused"
+  @FR-AI-185
+  Scenario: A workbook with a password
+    When the trader attaches a workbook saved with a password
+    Then the question is refused, and the reason says to save it without one
+
+  # Source: src-tauri/src/agent/chat/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "a_pdf_needs_a_model_that_reads_it_and_no_vision"
+  # Test: src-tauri/src/agent/run/tests.rs "a_pdf_is_sent_to_each_provider_in_its_own_form"
+  # Test: src-tauri/src/agent/chatgpt/tests/request.rs "a_pdf_goes_to_the_plan_with_its_name"
+  @FR-AI-186
+  Scenario: Asking about a PDF
+    Given the chosen model reads PDF files
+    When the trader attaches a quarterly report and asks about its margins
+    Then the model is sent the whole report with its name
+
+  # Source: src/components/agent/Composer.tsx
+  # Test: src/components/agent/Composer.test.tsx "takes a PDF on a model that reads one and refuses it by name on one that does not"
+  # Test: src-tauri/src/agent/models/tests.rs "the_list_says_which_models_read_a_pdf"
+  @FR-AI-186
+  Scenario: A PDF for a model that reads none
+    Given the chosen model reads no PDF files
+    When the trader attaches one
+    Then it is refused at once, and the reason names the model
+
+  # Source: src-tauri/src/agent/attachments.rs
+  # Test: src-tauri/src/agent/attachments/tests.rs "a_locked_pdf_is_refused_with_what_to_do"
+  @FR-AI-186
+  Scenario: A PDF with a password
+    When the trader attaches a PDF that needs a password
+    Then it is refused, and the reason says to save a copy without one
+
+  # Source: src-tauri/src/agent/run/history.rs
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "a_pdf_is_sent_on_its_own_turn_only"
+  # Test: src-tauri/src/agent/run/history.rs "a_pdf_is_kept_by_name_only"
+  @FR-AI-187
+  Scenario: The question after a PDF
+    Given the trader asked about a PDF
+    When the trader asks the next question in the same chat
+    Then the PDF is not sent again
+    And the model is told that it was attached earlier and can be asked for
+
+  # Source: src-tauri/src/agent/run/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/attachments.rs "an_approved_turn_still_has_its_pdf"
+  @FR-AI-187
+  Scenario: An order from a PDF
+    Given the Agent asks to approve an order it read from an attached PDF
+    When the trader approves it
+    Then the answer goes on with the PDF
+
+  # Source: src-tauri/src/agent/run/history.rs
+  # Test: src-tauri/src/agent/run/history.rs "long_arguments_are_replayed_as_a_note"
+  @FR-AI-187
+  Scenario: The question after a long Flow was saved
+    Given the Agent saved a Flow of thirty thousand characters
+    When the trader asks the next question
+    Then the Flow's text is not sent again, and the result of saving it is
+
   # Source: src/components/agent/config/sections.ts
   # Test: src-tauri/src/server/spa.rs "agent_settings_sections_are_served"
   # Test: src/pages/agent/AgentConfig.test.tsx "opens a section straight from a link to it"
@@ -1242,7 +1356,7 @@ Feature: The Agent and the chart Assistant
     Then it is refused with the reason, and no other model answers it
 
   # Source: src/components/agent/Composer.tsx
-  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a text file when the model cannot see"
+  # Test: src/components/agent/Composer.test.tsx "refuses an image but takes a workbook when the model cannot see"
   # Test: src-tauri/src/agent/chat/tests.rs "bodies_are_bounded_and_images_need_a_model_that_sees"
   @FR-AI-67
   Scenario Outline: A file for a model that reads no images
@@ -1253,6 +1367,7 @@ Feature: The Agent and the chart Assistant
     Examples:
       | file              | outcome                          |
       | a CSV of trades   | attached and sent                |
+      | an Excel workbook | attached and sent                |
       | a chart image     | refused, with the model's name   |
 
   # Source: src/lib/agent/timeStamps.ts

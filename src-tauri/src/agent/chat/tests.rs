@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod attachments;
 mod directory;
 mod follow_ups;
 mod live;

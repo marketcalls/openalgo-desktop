@@ -164,3 +164,25 @@ its sources, Copy and CSV. What the desktop does otherwise:
 | The CSV's name | The browser's date and time | The day in India, as every other export here | One way to name an export |
 | Green and red | The chart theme's | The ones of the cards in the same answer | They come from one constant; the views part of this port changes it for both |
 | Copy when the browser refuses the clipboard | Nothing happens | The older way is tried | `src/lib/clipboard.ts`, shared with the settings |
+
+## Attachments (#2612, #2615, #2835)
+
+What a file is taken for, what a Word, Excel or zip file reads to, the limits on
+its length, which models read a PDF and that a PDF is sent on its own question
+only are the web's, with its cases as tests (`test_agent_documents.py`,
+`test_agent_pdf_attachments.py`, `test_agent_connector_call_size.py`). The
+archive is read with `zip`, its XML with `quick-xml`; both were in the lock file
+already. What the desktop does otherwise:
+
+| What | The web | The desktop | Why |
+| --- | --- | --- | --- |
+| A part that would unpack to more than 16 MB, or all of them to more than 48 MB | Unpacked until the limit or until the text is long enough | Refused by the sizes the archive states, before anything is unpacked; a part that holds more than it states is damaged | The cost is known before it is paid |
+| How tightly a part may be packed, parts that share their bytes, elements nested in each other, the time in all | No limit | 200 times (from 1 MB on), none, 256, ten seconds | Each lets a file of a few kilobytes keep a processor busy |
+| A DOCTYPE or an entity | Refused, with those words | Refused; the reason says to save the file again from Word or Excel | The trader can act on it |
+| A part in UTF-16 | Read | Refused with the way out | Word and Excel write UTF-8 |
+| A number format of many thousand brackets | Searched in the square of its length (`_FORMAT_NOISE`), so one part can hold a worker for hours | Cut at 255 characters, Excel's own limit, before it is searched | A web defect |
+| Reading a file | On the request's thread | On the pool for blocking work | A large workbook holds no other request up |
+| A PDF of an earlier question | Left out each time a question is sent, and kept in the store | Taken out when its answer has ended | The same for the model; the chat's file does not grow by every PDF |
+| A PDF on the ChatGPT plan | Sent by LiteLLM's bridge | Sent in the same form by the plan's own request | It was left out before this change, as every part that is no text or image was |
+| A PDF for an engine on this computer | Claude Code reads one | Left out | The desktop has no engines |
+| A link to a PDF (`web_fetch`) | The reader without a key says to download and attach it (#2617) | Left to the trader's search provider | That reader is not part of this port's chat work |

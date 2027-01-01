@@ -376,6 +376,7 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         "supports_reasoning",
         "default_reasoning_effort",
         "supports_vision",
+        "supports_pdf",
         "tools_unreliable",
         "last_tested_at",
         "last_test_ok",
@@ -408,6 +409,35 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
     let known = crate::agent::catalog::current().input_window("openai/gpt-3.5-turbo");
     assert!(known.is_some());
     assert_eq!(listed["data"][0]["context_window"], json!(known));
+}
+
+/// The web's `test_the_model_list_says_which_models_read_a_pdf` and
+/// `test_a_model_litellm_has_never_heard_of_reads_no_pdf`.
+#[tokio::test]
+async fn the_list_says_which_models_read_a_pdf() {
+    let t = ctx();
+    for (kind, model) in [
+        ("openai", "gpt-4o-mini"),
+        ("anthropic", "claude-haiku-4-5"),
+        ("litellm", "deepseek/deepseek-chat"),
+        ("openai", "a-model-nobody-has-heard-of"),
+    ] {
+        service::create(
+            &t.ctx,
+            &body(json!({"provider_kind": kind, "model_name": model, "supports_vision": true})),
+        )
+        .unwrap();
+    }
+    let listed = service::list(&t.ctx).unwrap();
+    let reads = |name: &str| {
+        let rows = listed["data"].as_array().unwrap();
+        let row = rows.iter().find(|m| m["model_name"] == name).unwrap();
+        row["supports_pdf"].clone()
+    };
+    assert_eq!(reads("gpt-4o-mini"), json!(true));
+    assert_eq!(reads("claude-haiku-4-5"), json!(true));
+    assert_eq!(reads("deepseek/deepseek-chat"), json!(false));
+    assert_eq!(reads("a-model-nobody-has-heard-of"), json!(false));
 }
 
 #[tokio::test]

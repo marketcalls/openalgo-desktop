@@ -5,6 +5,7 @@
 //! web's status and sentence before the stream opens.
 
 use super::{operator_history, paused_state, still_answering, Caller, Refusal, NOT_FOUND};
+use crate::agent::attachments::Carried;
 use crate::agent::contract::approval::{Decision, DecisionScope};
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
@@ -223,9 +224,8 @@ pub struct Turnkey {
     pub runtime_lines: Vec<String>,
     pub model_id: Option<i64>,
     pub effort: Option<String>,
-    pub require_vision: bool,
-    /// How many files ride with the question.
-    pub files: usize,
+    /// What rides with the question, which its model must be able to read.
+    pub files: Carried,
     /// A resume: a failure reads "Could not resume the run".
     pub resuming: bool,
     /// When the request came in ([`ToolCtx::approved_at`]).
@@ -321,11 +321,8 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey) -> Result<Answerer, Refus
         .resolve(app, key.model_id)
         .await
         .map_err(model_refusal)?;
-    if key.require_vision && !model.capabilities.vision {
-        return Err(model_refusal(ModelError::VisionUnsupported(format!(
-            "{} cannot read images. Remove the image, or choose a model that supports vision.",
-            model.display_name
-        ))));
+    if let Some(unreadable) = unreadable(key, &model) {
+        return Err(model_refusal(ModelError::FileUnsupported(unreadable)));
     }
     if model.capabilities.tools_unreliable {
         tracing::warn!(
@@ -347,7 +344,7 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey) -> Result<Answerer, Refus
         &model,
         key.conversation.id,
         &key.operator_message,
-        key.files,
+        key.files.count,
     )
     .await;
     let is_quick = quick.is_some();
@@ -357,6 +354,21 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey) -> Result<Answerer, Refus
         model,
         quick: is_quick,
         notice,
+    })
+}
+
+/// The turn carries a file the model cannot read: what to do about it. A
+/// file is never dropped in silence, or a confident answer would hide that
+/// nobody looked at it.
+fn unreadable(key: &Turnkey, model: &ResolvedModel) -> Option<String> {
+    let name = &model.display_name;
+    if key.files.images && !model.capabilities.vision {
+        return Some(format!(
+            "{name} cannot read images. Remove the image, or choose a model that supports vision."
+        ));
+    }
+    (key.files.pdfs && !model.capabilities.pdf).then(|| {
+        format!("{name} cannot read PDF files. Remove the PDF, or choose a model that reads them.")
     })
 }
 

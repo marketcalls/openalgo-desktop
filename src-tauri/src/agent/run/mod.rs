@@ -322,6 +322,16 @@ async fn finish(
     }
 }
 
+/// The run's messages as they are stored. One that waits for an approval
+/// keeps its PDFs, because it goes on with the same turn.
+fn stored_as(messages: &[ChatMessage], ending: &Ending) -> String {
+    match ending {
+        Ending::Done(_) => serde_json::to_string(&history::kept(messages)),
+        _ => serde_json::to_string(messages),
+    }
+    .unwrap_or_else(|_| "[]".into())
+}
+
 /// Store the run's messages and status, a pause, and the answer; never
 /// fails the turn (a lost transcript is logged).
 async fn persist(
@@ -337,7 +347,7 @@ async fn persist(
     let session_id = ctx.session_id.clone();
     let conversation = ctx.conversation_id;
     let user = ctx.user_id.clone();
-    let json = serde_json::to_string(messages).unwrap_or_else(|_| "[]".into());
+    let json = stored_as(messages, &ending);
     let paused = match &ending {
         Ending::Paused(state, requirements) => Some((state.clone(), requirements.clone())),
         Ending::StillPaused(state) => Some((state.clone(), Vec::new())),

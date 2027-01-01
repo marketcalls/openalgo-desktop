@@ -69,6 +69,7 @@ pub mod chat;
 pub mod chatgpt;
 pub mod contract;
 pub mod conversations;
+pub mod documents;
 pub mod events;
 pub mod follow_ups;
 pub mod indicators;

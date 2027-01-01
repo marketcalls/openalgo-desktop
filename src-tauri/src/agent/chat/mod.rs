@@ -137,8 +137,7 @@ pub async fn start(
     let message = request::message_of(body)?;
     let surface = request::surface_of(body)?;
     let effort = request::effort_of(body)?;
-    let files = attachments::parse_attachments(body.get("attachments"))
-        .map_err(|e| Refusal::new(400, e.0, Some(json!({"kind": "input"}))))?;
+    let files = request::files_of(app, body).await?;
     let web_search = request::web_search_of(body);
     let model_id = build::model_id_of(body)?;
     let (conversation, opened_here) =
@@ -160,8 +159,7 @@ pub async fn start(
         runtime_lines: lines.clone(),
         model_id: build::model_of_turn(&conversation, model_id),
         effort: effort.clone(),
-        require_vision: attachments::has_image(&files),
-        files: files.len(),
+        files: attachments::Carried::by(&files),
         resuming: false,
         asked_at,
     };
@@ -199,8 +197,9 @@ pub async fn start(
     ))
 }
 
-/// What the model reads for the turn: the message, the text files wrapped
-/// as attachments after it, and the images beside it.
+/// What the model reads for the turn: the message, the text files and
+/// documents wrapped as attachments after it, and the images and PDFs
+/// beside it.
 fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage {
     let block = attachments::prompt_block(files);
     let text = if block.is_empty() {
@@ -209,7 +208,7 @@ fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage 
         format!("{}\n\n{}", message, block)
     };
     let mut parts = vec![ContentPart::Text(text)];
-    for f in files.iter().filter(|f| f.kind == attachments::Kind::Image) {
+    for f in files.iter().filter(|f| f.kind.is_media()) {
         use base64::Engine;
         let b64 = base64::engine::general_purpose::STANDARD.encode(&f.data);
         parts.push(ContentPart::Binary(Binary::from_base64(
@@ -380,8 +379,7 @@ pub async fn resume(
         runtime_lines: lines,
         model_id,
         effort: effort.or(stored_effort),
-        require_vision: false,
-        files: 0,
+        files: attachments::Carried::default(),
         resuming: true,
         asked_at,
     };

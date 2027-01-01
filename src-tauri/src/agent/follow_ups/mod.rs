@@ -24,7 +24,6 @@ pub mod admission;
 pub mod owners;
 pub mod store;
 
-use crate::agent::attachments;
 use crate::agent::chat::{self, build, request, Caller, Refusal, Streaming, NOT_FOUND};
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store as conversations;
@@ -282,13 +281,15 @@ async fn keep(
 ) -> Result<Waiting, Refusal> {
     let message = request::message_of(body)?;
     let options = options_of(body)?;
-    let raw = body.get("attachments");
-    let files: Vec<Value> = attachments::parse_attachments(raw)
-        .map_err(|e| Refusal::new(400, e.0, Some(json!({"kind": "input"}))))?
+    let files: Vec<Value> = request::files_of(app, body)
+        .await?
         .iter()
         .map(|f| json!({"name": f.name, "kind": f.kind.as_str()}))
         .collect();
-    let attachments = raw.filter(|_| !files.is_empty()).cloned();
+    let attachments = body
+        .get("attachments")
+        .filter(|_| !files.is_empty())
+        .cloned();
     let (user, now) = (caller.user.clone(), app.now());
     let kept = db(app, NOT_SAVED, move |c| {
         store::keep(

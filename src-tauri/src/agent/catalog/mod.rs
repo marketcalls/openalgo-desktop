@@ -56,6 +56,7 @@ pub struct Entry {
     pub cache_read_cost: Option<f64>,
     pub supports_function_calling: Option<bool>,
     pub supports_vision: Option<bool>,
+    pub supports_pdf_input: Option<bool>,
     pub supports_reasoning: Option<bool>,
 }
 

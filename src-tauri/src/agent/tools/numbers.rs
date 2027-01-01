@@ -147,7 +147,7 @@ pub fn py_round(x: f64, digits: usize) -> f64 {
 }
 
 /// Thousands separators in the integer part of a formatted number.
-fn grouped(text: &str) -> String {
+pub(crate) fn grouped(text: &str) -> String {
     let (sign, rest) = match text.strip_prefix('-') {
         Some(r) => ("-", r),
         None => ("", text),
