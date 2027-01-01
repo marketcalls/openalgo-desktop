@@ -132,7 +132,7 @@ fn trigger_of(values: &Map<String, Value>) -> Said<Trigger> {
         Some(raw) => raw
             .as_str()
             .and_then(Trigger::named)
-            .ok_or_else(|| "trigger is schedule or event.".into()),
+            .ok_or_else(|| "trigger is schedule, event or webhook.".into()),
     }
 }
 

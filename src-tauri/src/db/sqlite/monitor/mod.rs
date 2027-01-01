@@ -218,10 +218,15 @@ fn applied(conn: &Connection, name: &str) -> Result<bool> {
 }
 
 /// Paths whose next segment is the credential itself (the strategy webhook
-/// token, the Chartink webhook id, the Flow webhook token; a Flow symbol
-/// segment after it is kept).
-const SECRET_PATH_PREFIXES: [&str; 3] =
-    ["/strategy/webhook/", "/chartink/webhook/", "/flow/webhook/"];
+/// token, the Chartink webhook id, the Flow webhook token, the token of an
+/// automation's address; a Flow symbol segment after it is kept), in any
+/// case: a mistyped address is logged too.
+const SECRET_PATH_PREFIXES: [&str; 4] = [
+    "/strategy/webhook/",
+    "/chartink/webhook/",
+    "/flow/webhook/",
+    crate::agent::routines::webhooks::PATH,
+];
 pub const REDACTED: &str = "<redacted>";
 
 /// `text` (a path, or a stored list of paths) with every webhook secret
@@ -230,10 +235,12 @@ pub const REDACTED: &str = "<redacted>";
 pub fn redact_secret_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    let lowered = text.to_ascii_lowercase();
     loop {
+        let left = &lowered[text.len() - rest.len()..];
         let next = SECRET_PATH_PREFIXES
             .iter()
-            .filter_map(|p| rest.find(p).map(|i| (i, *p)))
+            .filter_map(|p| left.find(p).map(|i| (i, *p)))
             .min_by_key(|(i, _)| *i);
         let Some((i, prefix)) = next else {
             out.push_str(rest);

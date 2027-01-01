@@ -464,7 +464,7 @@ function Body(props: BodyProps) {
       <EmptyState
         icon={CalendarClock}
         title="No automations yet"
-        description={`Tasks ${doer} on a schedule, or when something happens to your orders. Each run answers in a chat of its own.`}
+        description={`Tasks ${doer} on a schedule, when a webhook is called or when something happens to your orders. Each run answers in a chat of its own.`}
         action={
           <div className="mt-4 flex flex-col items-center gap-3">
             <NewAutomation bot={bot} bots={bots} onAdd={onAdd} />

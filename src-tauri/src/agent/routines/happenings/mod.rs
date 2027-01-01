@@ -20,7 +20,7 @@ pub mod origin;
 #[cfg(test)]
 mod tests;
 
-use super::store::calls::{self as rows, NewCall};
+use super::store::calls::{self as rows, Delivery, NewCall};
 use super::store::runs::Source;
 use super::store::{self, Routine};
 use super::triggers::On;
@@ -347,10 +347,11 @@ fn decide(ctx: &AppState, user: &str, happening: &Happening) -> Result<Decided> 
     let first = rows::first_notice(&tx, &happening.key, now)?;
     let (mut any, mut told) = (false, After::default());
     if first && traders {
+        let delivery = Delivery::Named(happening.key.clone());
         for routine in waiting(&tx, user, happening)? {
             let call = NewCall {
                 source: Source::Event,
-                delivery: &happening.key,
+                delivery: &delivery,
                 said: &happening.said,
             };
             let (_, new) = calls::admit(&tx, &routine, call, now)?;

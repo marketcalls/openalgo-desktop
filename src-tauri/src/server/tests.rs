@@ -281,6 +281,8 @@ mod agent_events;
 mod agent_external;
 // What a card in an answer reads (blueprints/agent_views.py).
 mod agent_views;
+// The address a service calls to start an automation.
+mod agent_webhook;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).
@@ -793,6 +795,7 @@ fn api_namespaces_are_told_apart_from_pages() {
         "/scalping/api/nope",
         "/flow/api/workflows/abc",
         "/flow/webhook/token/a/b",
+        "/agent/webhook/token/a",
     ] {
         assert!(super::is_api_path(path), "{}", path);
     }
@@ -959,6 +962,9 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
+            // The address of an automation (the URL token is the credential;
+            // only its digest is kept).
+            "POST /agent/webhook/{token}",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",

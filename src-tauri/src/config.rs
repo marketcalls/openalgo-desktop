@@ -137,6 +137,16 @@ impl ServerConfig {
         }
     }
 
+    /// The base of the addresses another service calls: the Host Server URL
+    /// (pinned to the tunnel's while it is on), else this computer's own
+    /// address, at `port`.
+    pub fn webhook_base(&self, port: u16) -> String {
+        match &self.host_server {
+            Some(host) => host.trim_end_matches('/').to_string(),
+            None => format!("http://127.0.0.1:{}", port),
+        }
+    }
+
     /// Redirect URL registered with the broker: the stored value when the
     /// trader set one, otherwise `<base>/<broker>/callback` (byte-identical
     /// to the web convention).

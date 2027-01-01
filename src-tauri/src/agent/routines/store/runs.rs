@@ -58,6 +58,8 @@ pub enum Source {
     Manual,
     /// Something that happened to an order or a position.
     Event,
+    /// A call to its address.
+    Webhook,
 }
 
 impl Source {
@@ -66,14 +68,20 @@ impl Source {
             Source::Schedule => "schedule",
             Source::Manual => "manual",
             Source::Event => "event",
+            Source::Webhook => "webhook",
         }
     }
 
     /// The source a row names.
     pub fn named(name: &str) -> Option<Source> {
-        [Source::Schedule, Source::Manual, Source::Event]
-            .into_iter()
-            .find(|source| source.as_str() == name)
+        [
+            Source::Schedule,
+            Source::Manual,
+            Source::Event,
+            Source::Webhook,
+        ]
+        .into_iter()
+        .find(|source| source.as_str() == name)
     }
 }
 

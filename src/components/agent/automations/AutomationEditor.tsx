@@ -68,6 +68,7 @@ const SYMBOL_CHARS = 40
 const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => String(index + 1))
 const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
   { trigger: 'schedule', label: 'Schedule' },
+  { trigger: 'webhook', label: 'Webhook' },
   { trigger: 'event', label: 'Event' },
 ]
 

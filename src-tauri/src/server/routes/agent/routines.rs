@@ -56,6 +56,9 @@ pub fn table() -> Vec<RouteSpec> {
             delete(remove)
         }),
         spec("/agent/api/routines/{id}/undo", Method::POST, || post(undo)),
+        spec("/agent/api/routines/{id}/address", Method::POST, || {
+            post(replace_address)
+        }),
         spec("/agent/api/routines/{id}/run", Method::POST, || {
             post(run_now)
         }),
@@ -172,6 +175,21 @@ pub async fn undo(
         Ok(id) => answer(service::undo(&ctx, &c.user, id).await, StatusCode::OK),
         Err(r) => *r,
     }
+}
+
+/// `POST routines/{id}/address`: another webhook address, shown this once.
+pub async fn replace_address(
+    State(ctx): Ctx,
+    Caller(c): ApiCaller,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match path_id(&id, uri.path()) {
+        Ok(id) => id,
+        Err(r) => return *r,
+    };
+    let replaced = service::replace_address(&ctx, &c.user, id).await;
+    answer(replaced, StatusCode::OK)
 }
 
 /// `POST routines/{id}/run`: a run now. It counts as an answer that is

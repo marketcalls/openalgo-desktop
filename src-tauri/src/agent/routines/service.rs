@@ -8,8 +8,8 @@ use super::running::{self, trading_day, Begun, Claimed};
 use super::schedule::Said;
 use super::seen::{self, Seen, NEXT_SHOWN};
 use super::store::runs::{self, Source};
-use super::store::{self, shown, ReportTo, Routine, NOT_FOUND};
-use super::{ahead, changes, checks, switches, told};
+use super::store::{self, shown, ReportTo, Routine, Trigger, NOT_FOUND};
+use super::{ahead, changes, checks, switches, told, webhooks};
 use crate::agent::also_send::SendTo;
 use crate::agent::bots;
 use crate::agent::bots::store::Owner;
@@ -35,6 +35,7 @@ const STILL_RUNNING: &str =
     "The run before is still answering: wait for it to finish, then run it again.";
 const NO_BOT: &str = "That bot was deleted, so it takes no automation.";
 const NOT_STARTED: &str = "Could not start the run. Try again.";
+const NO_ADDRESS: &str = "Only an automation started by its webhook has an address.";
 
 /// A failure of the trader's request, as `what`; why it failed goes to the log.
 fn failed(what: &'static str) -> impl Fn(AppError) -> Refusal {
@@ -188,13 +189,37 @@ pub async fn create(
             Err(why) => return Ok(Err(Refusal::bad_request(why))),
         };
         let tx = write_transaction(conn)?;
-        let made = make(&tx, owner, &asked, now)?;
+        let mut made = match make(&tx, owner, &asked, now)? {
+            Ok(made) => made,
+            Err(why) => return Ok(Err(Refusal::bad_request(why))),
+        };
+        let token = match made.trigger {
+            Trigger::Webhook => Some(webhooks::give(&tx, &mut made, now)?),
+            _ => None,
+        };
         tx.commit()?;
-        Ok(made.map_err(Refusal::bad_request))
+        Ok(Ok((made, token)))
     });
-    let made = made.await?;
+    let (made, token) = made.await?;
     events::routines_changed(app);
-    card(app, made, now).await
+    let mut answer = card(app, made, now).await?;
+    if let Some(token) = token {
+        answer["data"]["address"] = webhooks::address::full(app, &token).into();
+    }
+    Ok(answer)
+}
+
+/// `POST /agent/api/routines/{id}/address`: another address for one that a
+/// call starts, shown this once. The one before it stops at once.
+pub async fn replace_address(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
+    let (what, now) = ("Could not replace the address. Try again.", app.now());
+    let token = on_one(app, user, id, what, move |_, tx, mut stored| {
+        if stored.trigger != Trigger::Webhook {
+            return Ok(Err(Refusal::bad_request(NO_ADDRESS)));
+        }
+        webhooks::give(tx, &mut stored, now).map(Ok)
+    });
+    success(json!({"address": webhooks::address::full(app, &token.await?)}))
 }
 
 /// An automation that was just written, as its card shows it.
@@ -211,15 +236,15 @@ async fn card(app: &Arc<AppState>, routine: Routine, now: DateTime<Utc>) -> Answ
 
 /// Do one piece of work on an automation of the trader's, in one
 /// transaction, and tell the pages.
-async fn on_one(
+async fn on_one<T: Send + 'static>(
     app: &Arc<AppState>,
     user: &str,
     id: i64,
     what: &'static str,
-    work: impl FnOnce(&AppState, &Connection, Routine) -> Result<std::result::Result<Routine, Refusal>>
+    work: impl FnOnce(&AppState, &Connection, Routine) -> Result<std::result::Result<T, Refusal>>
         + Send
         + 'static,
-) -> std::result::Result<Routine, Refusal> {
+) -> std::result::Result<T, Refusal> {
     let user = user.to_string();
     let done = app.blocking(move |ctx| {
         let conn = ctx.sqlite.conn()?;
@@ -233,9 +258,9 @@ async fn on_one(
         }
         Ok(done)
     });
-    let routine = done.await.map_err(failed(what))??;
+    let done = done.await.map_err(failed(what))??;
     events::routines_changed(app);
-    Ok(routine)
+    Ok(done)
 }
 
 /// Change an automation in the caller's transaction; or why not. `undoable`:

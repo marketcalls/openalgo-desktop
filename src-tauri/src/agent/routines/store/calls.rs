@@ -19,6 +19,9 @@ use serde_json::json;
 /// strategy book knows whose an order is.
 const NOTICED_FOR: Duration = Duration::days(30);
 
+/// How long the same body sent again is the same call.
+const SAME_WITHIN: Duration = Duration::seconds(60);
+
 /// Migration `162_agent_routine_calls`.
 pub fn migrate(conn: &Connection) -> Result<()> {
     add_column(conn, "ag_routine", "event", "TEXT")?;
@@ -49,18 +52,28 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// What came, as the run it starts is told of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Said {
-    /// What happened, in OpenAlgo's own words.
+    /// What happened, in OpenAlgo's own words; empty for a call.
     pub happened: String,
     /// What somebody outside OpenAlgo wrote of it.
     pub text: String,
+}
+
+/// What makes an event or a call the same when it comes again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// A name it has: an event's own, or the one its sender gave it.
+    Named(String),
+    /// A call is known by what it says alone, and so for [`SAME_WITHIN`]
+    /// only: a sender that thinks the first did not arrive sends it again,
+    /// and an alert may say the same thing later.
+    Unnamed(String),
 }
 
 /// An event or a call to record for one automation.
 #[derive(Debug, Clone, Copy)]
 pub struct NewCall<'a> {
     pub source: Source,
-    /// What makes it the same when it comes again.
-    pub delivery: &'a str,
+    pub delivery: &'a Delivery,
     pub said: &'a Said,
 }
 
@@ -72,6 +85,10 @@ pub fn wait(
     call: NewCall<'_>,
     now: DateTime<Utc>,
 ) -> Result<i64> {
+    let delivery = match call.delivery {
+        Delivery::Named(name) => name.clone(),
+        Delivery::Unnamed(body) => format!("{}@{}", body, stamp(now)),
+    };
     tx.execute(
         "INSERT INTO ag_routine_run
              (routine_id, user_id, scheduled_for, source, status, delivery, said, created_at)
@@ -81,7 +98,7 @@ pub fn wait(
             routine.owner.user,
             stamp(now),
             call.source.as_str(),
-            call.delivery,
+            delivery,
             json!(call.said).to_string(),
         ],
     )?;
@@ -91,9 +108,26 @@ pub fn wait(
 }
 
 /// The run a delivery has.
-pub fn delivered(conn: &Connection, routine: i64, delivery: &str) -> Result<Option<i64>> {
-    let sql = "SELECT id FROM ag_routine_run WHERE routine_id = ?1 AND delivery = ?2";
-    let row = conn.query_row(sql, params![routine, delivery], |r| r.get(0));
+pub fn delivered(
+    conn: &Connection,
+    routine: i64,
+    delivery: &Delivery,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let row = match delivery {
+        Delivery::Named(name) => conn.query_row(
+            "SELECT id FROM ag_routine_run WHERE routine_id = ?1 AND delivery = ?2",
+            params![routine, name],
+            |r| r.get(0),
+        ),
+        Delivery::Unnamed(body) => conn.query_row(
+            "SELECT id FROM ag_routine_run
+             WHERE routine_id = ?1 AND substr(delivery, 1, length(?2)) = ?2 AND created_at > ?3
+             ORDER BY id DESC LIMIT 1",
+            params![routine, format!("{}@", body), stamp(now - SAME_WITHIN)],
+            |r| r.get(0),
+        ),
+    };
     Ok(row.optional()?)
 }
 

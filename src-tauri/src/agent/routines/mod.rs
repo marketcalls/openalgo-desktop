@@ -8,8 +8,8 @@
 //!   back. [`openings`]: what the bot is told. [`reports`]: what the trader
 //!   is told.
 //! - [`triggers`]: what starts one besides a time. [`happenings`]: what
-//!   happens to the trader's orders, and whose an order is. [`calls`]: the
-//!   runs such a thing starts.
+//!   happens to the trader's orders, and whose an order is. [`webhooks`]:
+//!   the addresses a service calls. [`calls`]: the runs such a thing starts.
 //! - [`checks`], [`changes`], [`service`]: making and changing one.
 //!   [`ahead`], [`seen`]: what the page shows.
 //! - [`store`]: the tables. [`told`]: the lines in the Inbox.
@@ -39,6 +39,7 @@ pub mod switches;
 mod tests;
 pub mod told;
 pub mod triggers;
+pub mod webhooks;
 
 use crate::agent::bots::store::Owner;
 use crate::error::Result;

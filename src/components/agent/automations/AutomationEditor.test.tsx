@@ -188,6 +188,24 @@ describe('AutomationEditor', () => {
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('schedule')
   })
 
+  it('makes an automation that a webhook starts, and says whose words its bot obeys', async () => {
+    const user = userEvent.setup()
+    const { onSave } = renderEditor()
+
+    await user.type(screen.getByLabelText('Name'), 'Alerts')
+    await user.type(screen.getByLabelText('What to do each run'), 'Read the alert')
+    await user.click(screen.getByRole('tab', { name: 'Webhook' }))
+    expect(screen.queryByLabelText('Repeats')).not.toBeInTheDocument()
+    expect(screen.getByText(/^Its address is shown once you add it\./)).toHaveTextContent(
+      'the instructions above are always yours'
+    )
+    await user.click(screen.getByRole('button', { name: 'Add automation' }))
+
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({ trigger: 'webhook' })
+    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('schedule')
+    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('event')
+  })
+
   it('says the alert channels are being read rather than asking to set one up', async () => {
     let answer: (channels: ReportChannel[]) => void = () => {}
     server.channels = new Promise((resolve) => {

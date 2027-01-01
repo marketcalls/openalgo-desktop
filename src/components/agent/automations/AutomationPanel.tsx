@@ -1,6 +1,7 @@
 import { Loader2, Pause, Pencil, Play, RotateCcw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import type { Routine } from '@/api/agentRoutines'
+import { FlowWebhookReachability } from '@/components/desktop/FlowWebhookReachability'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -261,6 +262,7 @@ function AddressSection({
             Paste it into TradingView, Chartink or any app that sends webhooks. Anyone who has it
             can start this automation, so keep it private.
           </p>
+          <FlowWebhookReachability webhookUrl={address} compact />
           <div className="flex items-center gap-2">
             <CopyButton text={address} label="Copy address" />
             <Button type="button" size="sm" variant="ghost" onClick={onDone}>
@@ -273,6 +275,10 @@ function AddressSection({
           The address was shown once, when it was made. Replace it to get a new one.
         </p>
       )}
+      <p className="text-xs text-muted-foreground">
+        While it is paused, or you are signed out, a call starts nothing: its sender is told that
+        the address is unknown.
+      </p>
       <Button
         type="button"
         size="sm"

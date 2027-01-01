@@ -103,8 +103,8 @@ export function AutomationsCalendar({
           {rangeLabel(start, addDays(start, WEEK - 1))}
         </h2>
         <p className="ml-auto text-xs text-text-3">
-          IST. Runs past an automation's daily AI limit show as skipped. Event automations run when
-          their event happens, so they are not shown.
+          IST. Runs past an automation's daily AI limit show as skipped. Webhook and event
+          automations run when called, so they are not shown.
         </p>
       </div>
       <fieldset className="m-0 grid grid-cols-7 gap-1 border-0 p-0 md:hidden">

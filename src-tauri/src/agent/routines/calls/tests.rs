@@ -7,6 +7,7 @@ use crate::agent::routines::checks::asked;
 use crate::agent::routines::reports::reading::RULES;
 use crate::agent::routines::schedule::from_ist;
 use crate::agent::routines::service;
+use crate::agent::routines::store::calls::{Delivery, Said};
 use crate::agent::routines::store::runs::{Run, Source as By};
 use crate::brokers::BrokerRegistry;
 use crate::db::sqlite::DbConn;
@@ -67,7 +68,7 @@ impl Bench {
     fn admits(&self, delivery: &str, now: DateTime<Utc>) -> Admitted {
         let call = NewCall {
             source: By::Event,
-            delivery,
+            delivery: &Delivery::Named(delivery.into()),
             said: &said(),
         };
         admit(&self.conn(), &self.routine(), call, now).unwrap().0

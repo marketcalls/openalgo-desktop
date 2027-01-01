@@ -23,12 +23,12 @@ vi.mock('@/api/agentRoutines', async (importOriginal) => ({
   listRoutineRuns: async () => server.runs,
 }))
 
-function renderPanel(shown: Routine) {
+function renderPanel(shown: Routine, address: string | null = null) {
   const noop = () => {}
   renderWithQuery(
     <AutomationPanel
       routine={shown}
-      address={null}
+      address={address}
       onAddressDone={noop}
       on={shown.enabled}
       switching={false}
@@ -80,6 +80,25 @@ describe('AutomationPanel', () => {
     expect(screen.getByRole('region', { name: 'AI runs' })).toBeInTheDocument()
     expect(screen.getByText('Each run is asked')).toBeInTheDocument()
     expect(screen.queryByText(/Waiting for a free slot/)).toBeNull()
+  })
+
+  it('shows a new address once, and says when nothing outside can reach it', () => {
+    const called = routine(1, { trigger: 'webhook', has_address: true })
+    renderPanel(called, 'http://127.0.0.1:5000/agent/webhook/oaar_x')
+
+    expect(screen.getByLabelText('Webhook address', { selector: 'input' })).toHaveValue(
+      'http://127.0.0.1:5000/agent/webhook/oaar_x'
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('built-in ngrok tunnel')
+  })
+
+  it('says of an address it no longer has what a call to it does now', () => {
+    renderPanel(routine(1, { trigger: 'webhook', has_address: true }))
+
+    const section = screen.getByRole('region', { name: 'Webhook address' })
+    expect(section).toHaveTextContent('The address was shown once')
+    expect(section).toHaveTextContent('While it is paused, or you are signed out')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('says how many runs wait ahead while its run waits behind others for a free slot', () => {

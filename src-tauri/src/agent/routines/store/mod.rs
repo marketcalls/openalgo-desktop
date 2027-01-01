@@ -11,6 +11,7 @@
 //! A time is claimed by the row of its run: a scheduled time has one row at
 //! most, whoever finds it due first.
 
+pub mod address;
 pub mod calls;
 pub mod chats;
 pub mod reports;
@@ -115,6 +116,8 @@ pub enum Trigger {
     Schedule,
     /// Something that happens to an order or a position.
     Event,
+    /// A call to its address ([`super::webhooks`]).
+    Webhook,
 }
 
 impl Trigger {
@@ -122,11 +125,12 @@ impl Trigger {
         match self {
             Trigger::Schedule => "schedule",
             Trigger::Event => "event",
+            Trigger::Webhook => "webhook",
         }
     }
 
     pub fn named(name: &str) -> Option<Trigger> {
-        [Trigger::Schedule, Trigger::Event]
+        [Trigger::Schedule, Trigger::Event, Trigger::Webhook]
             .into_iter()
             .find(|t| t.as_str() == name)
     }
@@ -200,6 +204,8 @@ pub struct Routine {
     pub owner: Owner,
     pub trigger: Trigger,
     pub fields: Fields,
+    /// It has an address to be called at. The address itself is not kept.
+    pub has_address: bool,
     /// The runs left of a schedule that stops after so many; none for no end.
     pub runs_left: Option<i64>,
     /// Runs in a row that could not start, and when the last did not.
@@ -230,7 +236,7 @@ impl Routine {
             "trigger": self.trigger.as_str(),
             "schedule": fields.schedule.as_ref().map(Schedule::to_json),
             "event": fields.event,
-            "has_address": false,
+            "has_address": self.has_address,
             "enabled": fields.enabled,
             "options": fields.options,
             "kind": "ai",
@@ -279,6 +285,7 @@ impl Routine {
             updated_at: moment(r, 17)?,
             delivery_error: r.get(18)?,
             delivery_failed_at: maybe_moment(r, 19)?,
+            has_address: r.get(21)?,
         })
     }
 }
@@ -289,7 +296,8 @@ macro_rules! routines {
         concat!(
             "SELECT id, user_id, bot_id, trigger, name, task, search_words, schedule, enabled, \
              options, ai_runs_per_day, runs_left, failures, failed_at, due_from, undo, \
-             created_at, updated_at, delivery_error, delivery_failed_at, event \
+             created_at, updated_at, delivery_error, delivery_failed_at, event, \
+             webhook_hash IS NOT NULL \
              FROM ag_routine WHERE ",
             $which
         )
@@ -409,6 +417,7 @@ pub fn insert(
         owner: owner.clone(),
         trigger,
         fields,
+        has_address: false,
         runs_left,
         failures: 0,
         failed_at: None,

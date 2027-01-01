@@ -1,5 +1,6 @@
 //! What starts an automation besides a time: something that happens to an
-//! order or a position of the trader's (the web's `routine_triggers.py`).
+//! order or a position of the trader's, or a call to its address
+//! ([`super::webhooks`]; the web's `routine_triggers.py`).
 
 use super::schedule::Said;
 use super::store::{Routine, Trigger};
@@ -97,6 +98,7 @@ pub fn described(routine: &Routine) -> String {
     let said = match routine.trigger {
         Trigger::Schedule => fields.schedule.as_ref().map(|s| s.describe()),
         Trigger::Event => fields.event.as_ref().map(WaitsFor::describe),
+        Trigger::Webhook => Some("When its webhook is called".into()),
     };
     said.unwrap_or_default()
 }

@@ -526,7 +526,7 @@ fn settle(
         TurnStart::Busy => {
             match run.source {
                 By::Schedule | By::Manual => runs::give_back(&tx, run.run)?,
-                By::Event => calls::wait_again(&tx, run.run)?,
+                By::Event | By::Webhook => calls::wait_again(&tx, run.run)?,
             }
             delete_in(&tx, run.chat)?;
             After::default()

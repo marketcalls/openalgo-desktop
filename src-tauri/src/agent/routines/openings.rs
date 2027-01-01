@@ -3,8 +3,9 @@
 
 use super::reports::reading::RULES;
 use super::schedule::ist;
-use super::store::calls::Said;
-use super::store::Routine;
+use super::store::calls::WaitingRun;
+use super::store::runs::Source;
+use super::store::{Routine, Trigger};
 use crate::agent::prompts::untrusted::wrap_outside_event;
 use crate::error::{AppError, Result};
 use chrono::{DateTime, Duration, Utc};
@@ -20,15 +21,19 @@ pub fn ist_label(at: DateTime<Utc>) -> String {
 /// The opening of a run that something outside the chat started: what came
 /// stands in a block of its own, as text from outside. The task is the
 /// trader's own.
-pub fn of_a_call(routine: &Routine, said: &Said, at: DateTime<Utc>) -> Result<String> {
-    let fields = &routine.fields;
-    let block = wrap_outside_event("event", &said.text, &[("routine", Some(&fields.name))]);
+pub fn of_a_call(routine: &Routine, run: &WaitingRun) -> Result<String> {
+    let (fields, source) = (&routine.fields, run.source.as_str());
+    let block = wrap_outside_event(source, &run.said.text, &[("routine", Some(&fields.name))]);
     let block = block.map_err(|e| AppError::Internal(format!("an opening: {}", e)))?;
+    let why = match run.source {
+        Source::Webhook => "called by its webhook".into(),
+        _ => format!("started because {}", run.said.happened),
+    };
     Ok(format!(
-        "[Routine] {}, started because {} at {}. Task: {}\n\n{}\n\n{}",
+        "[Routine] {}, {} at {}. Task: {}\n\n{}\n\n{}",
         fields.name,
-        said.happened,
-        ist_label(at),
+        why,
+        ist_label(run.at),
         fields.task,
         block,
         RULES
@@ -38,9 +43,13 @@ pub fn of_a_call(routine: &Routine, said: &Said, at: DateTime<Utc>) -> Result<St
 /// The opening of a Run now of an automation that waits for something other
 /// than a time.
 pub fn of_a_trial(routine: &Routine) -> String {
+    let what = match routine.trigger {
+        Trigger::Webhook => "no webhook was called",
+        _ => "no event happened",
+    };
     format!(
-        "[Routine] {}, a test run from the Automations page. Task: {}\n\nThis is a test: no event happened. Do not place, change or cancel any order. Say what you would look at and what you would do when it comes for real.\n\n{}",
-        routine.fields.name, routine.fields.task, RULES
+        "[Routine] {}, a test run from the Automations page. Task: {}\n\nThis is a test: {}. Do not place, change or cancel any order. Say what you would look at and what you would do when it comes for real.\n\n{}",
+        routine.fields.name, routine.fields.task, what, RULES
     )
 }
 

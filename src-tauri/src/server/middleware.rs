@@ -371,6 +371,8 @@ fn csrf_exempt(path: &str) -> bool {
         // Flow's webhook: its token and secret (the web exempts both views,
         // `app.py` 452-453).
         || path.starts_with("/flow/webhook/")
+        // An automation's address: its token.
+        || path.starts_with(crate::agent::routines::webhooks::PATH)
         // MCP: bearer token, never the browser session.
         || path == "/mcp"
         // Device sign-in's machine endpoints: the device code or refresh
@@ -691,6 +693,7 @@ fn credential_route(path: &str, headers: &HeaderMap) -> bool {
         || path.starts_with("/strategy/webhook/")
         || path.starts_with("/chartink/webhook/")
         || path.starts_with("/flow/webhook/")
+        || path.starts_with(crate::agent::routines::webhooks::PATH)
         || path == crate::server::routes::agent::chatgpt::IMPORT_PATH
         || path == "/oauth/device/token"
         || path == "/oauth/device/revoke"

@@ -18,7 +18,7 @@
 mod tests;
 
 use super::running::{self, Begun, Claimed};
-use super::store::calls::{self as rows, NewCall, Said, WaitingRun};
+use super::store::calls::{self as rows, NewCall, WaitingRun};
 use super::store::runs::{self, NewRun, Status};
 use super::store::{self, chats, Routine};
 use super::{limits, openings, switches};
@@ -75,7 +75,7 @@ pub fn admit(
     call: NewCall<'_>,
     now: DateTime<Utc>,
 ) -> Result<(Admitted, After)> {
-    if let Some(run) = rows::delivered(tx, routine.id, call.delivery)? {
+    if let Some(run) = rows::delivered(tx, routine.id, call.delivery, now)? {
         return Ok((Admitted::Repeated(run), After::default()));
     }
     let limit = routine.fields.ai_runs_per_day;
@@ -192,7 +192,8 @@ fn find(conn: &Connection, user: &str, now: DateTime<Utc>) -> Result<(Vec<Work>,
     Ok((work, passed))
 }
 
-fn pass_by(tx: &Connection, run: i64, why: &str, now: DateTime<Utc>) -> Result<bool> {
+/// A run that waits will not have its turn, and why.
+pub(super) fn pass_by(tx: &Connection, run: i64, why: &str, now: DateTime<Utc>) -> Result<bool> {
     let passed = rows::pass_by(tx, run, why, now)?;
     rows::forget_said(tx, run)?;
     Ok(passed)
@@ -218,7 +219,7 @@ fn take(tx: &Connection, user: &str, run: i64, now: DateTime<Utc>) -> Result<Opt
         run: run.id,
         chat,
         source: run.source,
-        message: openings::of_a_call(&routine, &run.said, run.at)?,
+        message: openings::of_a_call(&routine, &run)?,
         trading: routine.fields.options.trading_enabled,
         carries_outside: true,
         routine,

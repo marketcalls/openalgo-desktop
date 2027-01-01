@@ -32,20 +32,12 @@ use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-/// The base of the webhook addresses: the Host Server address (pinned to
-/// the tunnel's while it is on), else this computer's.
-fn base(app: &AppState) -> String {
-    match app.server_config().host_server {
-        Some(h) => h.trim_end_matches('/').to_string(),
-        None => format!("http://127.0.0.1:{}", app.listening_port()),
-    }
-}
-
 /// The webhook settings as the web answers them.
 fn settings(app: &AppState, w: &Workflow) -> Map<String, Value> {
     let token = w.webhook_token.clone().unwrap_or_default();
+    let base = app.server_config().webhook_base(app.listening_port());
     let secret = w.webhook_secret.as_ref().map(|s| s.expose().to_string());
-    let url = format!("{}/flow/webhook/{}", base(app), token);
+    let url = format!("{}/flow/webhook/{}", base, token);
     let mut m = Map::new();
     m.insert("webhook_token".into(), json!(w.webhook_token));
     m.insert("webhook_secret".into(), json!(secret));
