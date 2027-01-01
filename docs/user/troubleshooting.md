@@ -3,6 +3,7 @@
 - [Windows: "MSVCP140.dll was not found"](#windows-msvcp140dll-was-not-found)
 - [Windows: "This app can't run on your PC"](#windows-this-app-cant-run-on-your-pc)
 - [Mac: the window stays blank, or macOS does not open the app](#mac-the-window-stays-blank-or-macos-does-not-open-the-app)
+- [Mac: an exported file is not in Downloads](#mac-an-exported-file-is-not-in-downloads)
 - [The app says a port is already in use](#the-app-says-a-port-is-already-in-use)
 - [Broker sign-in fails](#broker-sign-in-fails)
 - [Master contract errors](#master-contract-errors)
@@ -67,6 +68,22 @@ OpenAlgo's pages. The Apple menu, **About This Mac**, shows your version.
   [releases page](https://github.com/marketcalls/openalgo-desktop/releases/tag/v1.0.14)
   and install it over the new one. Your data is as 1.0.14 left it, as long as
   1.0.15 never opened it.
+
+## Mac: an exported file is not in Downloads
+
+Up to version 1.0.16 no file you exported in the OpenAlgo window was saved on a
+Mac: the Order Book, Trade Book and Positions as CSV, a chart as a picture, a
+Flow workflow or a watchlist. The page said "Downloaded", but nothing was in the
+folder. From 2.0.0 the file is in your **Downloads** folder. Until you update,
+open `http://127.0.0.1:5000` in your browser, sign in and export there.
+
+The first time, macOS can ask whether OpenAlgo Desktop may use your Downloads
+folder. Choose **Allow**. If you chose Don't Allow, OpenAlgo says that the file
+could not be saved:
+
+1. Open **System Settings**, **Privacy & Security**, **Files and Folders**.
+2. Turn on **Downloads Folder** under OpenAlgo Desktop.
+3. Export the file again.
 
 ## The app says a port is already in use
 

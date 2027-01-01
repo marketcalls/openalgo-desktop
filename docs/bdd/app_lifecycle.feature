@@ -367,3 +367,21 @@ Feature: Starting, quitting, sleeping and updating
     Then it is refused
     When the trader opens the notice in a browser tab
     Then it sends them to the OpenAlgo window instead of offering Update
+
+  # Source: src-tauri/src/commands/downloads.rs
+  # Test: src-tauri/examples/window_downloads.rs (run by ci.yml, "A page's file reaches the Downloads folder")
+  @FR-APP-40 @desktop
+  Scenario: An export in the Mac app is saved
+    Given the OpenAlgo window on a Mac
+    When the trader exports the order book, saves a chart as a picture and exports the logs
+    Then each file is in the Downloads folder
+    When macOS lets no more files into that folder and the trader exports again
+    Then OpenAlgo says that the file could not be saved and where to allow it
+
+  # Source: src-tauri/src/commands/downloads.rs
+  # Test: src-tauri/src/commands/downloads.rs "only_the_apps_own_pages_save_a_file"
+  @FR-APP-40 @desktop
+  Scenario: A broker's sign-in page saves nothing
+    Given a broker's sign-in page open in the OpenAlgo window on a Mac
+    When that page starts a download
+    Then no file is saved

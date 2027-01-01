@@ -12,6 +12,7 @@
 //! | `save_card` | signed-in user, the main window on the app's own page | save a card of the Agent's answer as PNG or PDF where the trader says in the system's save window (`save_card`) |
 //! | `restart_to_update` | signed-in user, the main window on the app's own page | install the downloaded, verified update and restart (`services::update` decides; it asks again if new activity appeared) |
 
+pub mod downloads;
 pub mod quit;
 mod save_card;
 

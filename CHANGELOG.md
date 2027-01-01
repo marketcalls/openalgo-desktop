@@ -149,6 +149,17 @@ position in the Sensex future and leave the Sensex 50 one open.**
   equity leverage, which crypto does not use.
 - An order refused for its quantity says what a quantity has to be.
 
+### macOS
+
+- **What you export in the OpenAlgo window on a Mac is now saved.** Until now it
+  was not: the page said "Downloaded", and no file came.
+  That was so for the Order Book, Trade Book, Positions, Holdings, GTT orders
+  and logs as CSV, a chart or the Sector Rotation map as a picture, Flow
+  workflows, watchlists and saved chart layouts. The file goes to your Downloads
+  folder; one with the same name is kept and the new one gets a number. The first
+  time, macOS can ask whether OpenAlgo may use that folder: choose Allow. If a
+  file cannot be saved, OpenAlgo says so.
+
 ### The Agent's bots
 
 - **The Agent has bots.** Make one with New bot: a name, a job, a look, its own

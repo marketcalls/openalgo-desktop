@@ -185,6 +185,19 @@ jobs:
           cargo nextest run --locked --lib --config-file ../.github/nextest.toml
           --run-ignored only --no-tests=fail --no-capture
           -E 'test(=server::tests::flow_triggers::triggers_do_not_leak)'
+      - if: matrix.os == 'ubuntu-22.04' && !cancelled()
+        name: A screen for the window check
+        uses: ./.github/actions/apt-cached
+        with:
+          name: xvfb
+          packages: xvfb
+          minutes: "10"
+      - name: A page's file reaches the Downloads folder
+        # The web view on macOS asks the app about each download and drops
+        # it unanswered, so up to 1.0.16 no export was saved there. A real
+        # web view, on the systems where a test build can open one.
+        if: (matrix.os == 'macos-latest' || matrix.os == 'ubuntu-22.04') && !cancelled()
+        run: scripts/ci/window_downloads.sh
       - name: Upload JUnit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

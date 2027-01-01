@@ -153,7 +153,7 @@ fn open_main_window(app: &tauri::App, ctx: &Arc<AppState>, url: WebviewUrl) -> t
         Some(port) => builder.additional_browser_args(&crate::e2e::browser_args(port)),
         None => builder,
     };
-    let _window = builder
+    let builder = builder
         .on_navigation(move |to| {
             let port = live.upgrade().map(|c| c.live_port());
             let ok =
@@ -165,7 +165,19 @@ fn open_main_window(app: &tauri::App, ctx: &Arc<AppState>, url: WebviewUrl) -> t
             }
             ok
         })
-        .on_permission_request(move |_, kind| microphone_permission(&listening, kind))
+        .on_permission_request(move |_, kind| microphone_permission(&listening, kind));
+    // Windows and Linux save a page's file by themselves, where the trader's
+    // system puts downloads.
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let saving = Arc::downgrade(ctx);
+        let port = move || saving.upgrade().map_or(0, |c| c.live_port());
+        builder.on_download(commands::downloads::handler(
+            port,
+            commands::downloads::say_not_saved,
+        ))
+    };
+    let _window = builder
         .title("OpenAlgo Desktop")
         .inner_size(1400.0, 900.0)
         .min_inner_size(1024.0, 768.0)

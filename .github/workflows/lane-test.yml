@@ -8,7 +8,8 @@ name: Lane test
 #
 # `filter` is a nextest filter expression; the default runs every test
 # whose name starts with flow::. `machine` is Linux unless a test fails on
-# Windows only: Windows builds for about 25 minutes when it finds no cache.
+# Windows or macOS only: Windows builds for about 25 minutes when it finds no
+# cache.
 # `count` runs each test that often, for one that fails now and then.
 
 on:
@@ -31,6 +32,12 @@ on:
         options:
           - ubuntu-22.04
           - windows-latest
+          - macos-latest
+      window:
+        description: also save files from a real window (Linux and macOS)
+        type: boolean
+        required: false
+        default: false
       count:
         description: how often each test runs
         type: number
@@ -87,6 +94,16 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
+      - if: inputs.window && runner.os == 'Linux'
+        name: A screen for the window check
+        uses: ./.github/actions/apt-cached
+        with:
+          name: xvfb
+          packages: xvfb
+          minutes: "10"
+      - name: A page's file reaches the Downloads folder
+        if: inputs.window && runner.os != 'Windows'
+        run: scripts/ci/window_downloads.sh
       - name: Clippy
         if: inputs.clippy
         working-directory: src-tauri
