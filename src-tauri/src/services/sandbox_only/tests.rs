@@ -57,6 +57,10 @@ async fn in_sandbox(kit: &Kit, endpoint: &str, body: Value) -> Value {
         endpoint,
         reply
     );
+    // A basket answers 200 even when each of its legs was refused.
+    for leg in reply["results"].as_array().into_iter().flatten() {
+        assert_eq!(leg["status"], "success", "{}: {}", endpoint, reply);
+    }
     reply
 }
 
@@ -65,9 +69,10 @@ fn order(price: f64) -> Value {
         "quantity": 10, "product": "MIS", "pricetype": "LIMIT", "price": price})
 }
 
+/// Waits for SBIN to fall to 700, so it is still there to change and cancel.
 fn gtt() -> Value {
     json!({"strategy": "t", "trigger_type": "SINGLE", "exchange": "NSE", "symbol": "SBIN",
-        "action": "BUY", "product": "CNC", "quantity": 1, "price": 900, "triggerprice_sl": 905})
+        "action": "BUY", "product": "CNC", "quantity": 1, "price": 705, "triggerprice_sl": 700})
 }
 
 /// Every order endpoint, each with a body the sandbox accepts.
@@ -95,16 +100,18 @@ async fn every_order_path(kit: &Kit) {
     in_sandbox(kit, "placesmartorder", smart).await;
     in_sandbox(kit, "closeposition", json!({"strategy": "t"})).await;
 
-    let mut leg = order(0.0);
-    leg["pricetype"] = json!("MARKET");
+    let leg = json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY",
+        "quantity": 10, "product": "MIS", "pricetype": "MARKET"});
     in_sandbox(
         kit,
         "basketorder",
         json!({"strategy": "t", "orders": [leg.clone(), leg.clone()]}),
     )
     .await;
-    leg["splitsize"] = json!(4);
-    in_sandbox(kit, "splitorder", leg).await;
+    let mut split = leg;
+    split["strategy"] = json!("t");
+    split["splitsize"] = json!(4);
+    in_sandbox(kit, "splitorder", split).await;
 
     let option = json!({"strategy": "t", "underlying": "NIFTY", "exchange": "NSE_INDEX",
         "expiry_date": "13OCT26", "offset": "ATM", "option_type": "CE", "action": "BUY",
@@ -127,7 +134,7 @@ async fn every_order_path(kit: &Kit) {
     let trigger = id(&in_sandbox(kit, "placegttorder", gtt()).await, "trigger_id");
     let mut moved = gtt();
     moved["trigger_id"] = json!(trigger);
-    moved["price"] = json!(910);
+    moved["price"] = json!(710);
     in_sandbox(kit, "modifygttorder", moved).await;
     in_sandbox(
         kit,

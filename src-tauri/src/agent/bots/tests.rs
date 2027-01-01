@@ -87,7 +87,10 @@ fn rows(conn: &Connection, table: &str) -> Vec<String> {
     let width = st.column_count();
     st.query_map([], |r| {
         let cells: Result<Vec<String>, _> = (0..width)
-            .map(|n| r.get_ref(n).map(|v| format!("{:?}", v)))
+            .map(|n| {
+                r.get::<_, rusqlite::types::Value>(n)
+                    .map(|v| format!("{:?}", v))
+            })
             .collect();
         cells.map(|c| c.join("|"))
     })
